@@ -147,10 +147,20 @@ macro_rules! mat4_type {
 
 mat4_type!(
     /// A 32-bit four by four matrix.
-    Mat4, f32, Vec3, Vec4, Quat);
+    Mat4,
+    f32,
+    Vec3,
+    Vec4,
+    Quat
+);
 mat4_type!(
     /// A 64-bit four by four matrix.
-    DMat4, f64, DVec3, DVec4, DQuat);
+    DMat4,
+    f64,
+    DVec3,
+    DVec4,
+    DQuat
+);
 
 #[cfg(test)]
 mod tests {

@@ -183,6 +183,7 @@ impl ClientModule for TestSceneClient {
         let look_at = SCENE_CENTER + DVec3::new(0.0, 1.0, 0.0);
         context.set_camera(CameraDesc {
             transform: Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
+            exposure_ev100: CameraDesc::SUNLIGHT_EV100,
             projection: Projection::Perspective {
                 fov_y_rad: 55.0_f32.to_radians(),
                 near_m: 0.1,

@@ -92,6 +92,14 @@ pub struct CameraDesc {
     pub transform: Transform,
     /// The projection.
     pub projection: Projection,
+    /// How sensitive the camera is to light, as an exposure value at ISO 100.
+    /// About 15 suits full sun, 12 an overcast day and 7 a lit room.
+    pub exposure_ev100: f32,
+}
+
+impl CameraDesc {
+    /// The exposure value that suits a scene lit by full sun.
+    pub const SUNLIGHT_EV100: f32 = 15.0;
 }
 
 impl Default for CameraDesc {
@@ -103,6 +111,7 @@ impl Default for CameraDesc {
                 near_m: 0.1,
                 far_m: 100_000.0,
             },
+            exposure_ev100: Self::SUNLIGHT_EV100,
         }
     }
 }

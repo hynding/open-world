@@ -81,10 +81,16 @@ macro_rules! aabb_type {
 
 aabb_type!(
     /// A 32-bit axis-aligned box, for object-local bounds.
-    Aabb, f32, Vec3);
+    Aabb,
+    f32,
+    Vec3
+);
 aabb_type!(
     /// A 64-bit axis-aligned box, for bounds in world coordinates.
-    DAabb, f64, DVec3);
+    DAabb,
+    f64,
+    DVec3
+);
 
 #[cfg(test)]
 mod tests {

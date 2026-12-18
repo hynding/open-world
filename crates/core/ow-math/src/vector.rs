@@ -160,22 +160,46 @@ macro_rules! vector_type {
 
 vector_type!(
     /// A 32-bit two component vector.
-    Vec2, f32, 2, [x, y]);
+    Vec2,
+    f32,
+    2,
+    [x, y]
+);
 vector_type!(
     /// A 32-bit three component vector.
-    Vec3, f32, 3, [x, y, z]);
+    Vec3,
+    f32,
+    3,
+    [x, y, z]
+);
 vector_type!(
     /// A 32-bit four component vector.
-    Vec4, f32, 4, [x, y, z, w]);
+    Vec4,
+    f32,
+    4,
+    [x, y, z, w]
+);
 vector_type!(
     /// A 64-bit two component vector.
-    DVec2, f64, 2, [x, y]);
+    DVec2,
+    f64,
+    2,
+    [x, y]
+);
 vector_type!(
     /// A 64-bit three component vector, used for world positions in metres.
-    DVec3, f64, 3, [x, y, z]);
+    DVec3,
+    f64,
+    3,
+    [x, y, z]
+);
 vector_type!(
     /// A 64-bit four component vector.
-    DVec4, f64, 4, [x, y, z, w]);
+    DVec4,
+    f64,
+    4,
+    [x, y, z, w]
+);
 
 macro_rules! vector3_extras {
     ($name:ident, $scalar:ty) => {

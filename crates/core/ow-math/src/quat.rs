@@ -184,10 +184,16 @@ macro_rules! quat_type {
 
 quat_type!(
     /// A 32-bit rotation.
-    Quat, f32, Vec3);
+    Quat,
+    f32,
+    Vec3
+);
 quat_type!(
     /// A 64-bit rotation.
-    DQuat, f64, DVec3);
+    DQuat,
+    f64,
+    DVec3
+);
 
 impl DQuat {
     /// Narrows to 32 bits.
