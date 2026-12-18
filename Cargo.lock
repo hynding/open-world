@@ -159,6 +159,7 @@ name = "ow-runtime"
 version = "0.1.0"
 dependencies = [
  "ow-entity",
+ "ow-geo",
  "ow-math",
  "ow-null",
  "ow-port-animation",
@@ -178,7 +179,10 @@ dependencies = [
  "ow-port-telemetry",
  "ow-port-ui",
  "ow-session",
+ "ow-sky",
+ "ow-terrain",
  "ow-time",
+ "ow-world",
 ]
 
 [[package]]
@@ -205,6 +209,16 @@ dependencies = [
  "ow-geo",
  "ow-math",
  "ow-wire",
+]
+
+[[package]]
+name = "ow-tile-store"
+version = "0.1.0"
+dependencies = [
+ "ow-conformance",
+ "ow-null",
+ "ow-port-geodata",
+ "ow-port-storage",
 ]
 
 [[package]]

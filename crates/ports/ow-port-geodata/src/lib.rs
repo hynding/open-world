@@ -78,10 +78,30 @@ pub struct TileResponse {
     pub result: Result<Vec<u8>, GeodataError>,
 }
 
+/// A finished request for a tileset's index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexResponse {
+    /// The request this answers.
+    pub id: TileRequestId,
+    /// The layer that was asked for.
+    pub layer: String,
+    /// The state that was asked for.
+    pub state: String,
+    /// The index in the project's tileset index format, which lists the
+    /// tiles that exist, or the failure.
+    pub result: Result<Vec<u8>, GeodataError>,
+}
+
 /// What the core needs from a source of map tiles.
 pub trait GeodataPort: Send {
     /// What this source offers.
     fn capabilities(&self) -> GeodataCapabilities;
+    /// Asks for the index of a layer in a state: the list of tiles that
+    /// exist. The core reads it before asking for any tile. The answer
+    /// arrives through [`GeodataPort::poll_indexes`].
+    fn request_index(&mut self, layer: &str, state: &str) -> TileRequestId;
+    /// Collects every index request that has finished since the last call.
+    fn poll_indexes(&mut self) -> Vec<IndexResponse>;
     /// Asks for a tile. `priority` orders waiting requests, larger first.
     fn request(&mut self, address: TileAddress, priority: f32) -> TileRequestId;
     /// Changes the priority of a request that has not started yet.
@@ -90,6 +110,6 @@ pub trait GeodataPort: Send {
     fn cancel(&mut self, id: TileRequestId);
     /// Collects every request that has finished since the last call.
     fn poll(&mut self) -> Vec<TileResponse>;
-    /// The number of requests not yet answered.
+    /// The number of requests, for tiles and indexes, not yet answered.
     fn pending(&self) -> usize;
 }

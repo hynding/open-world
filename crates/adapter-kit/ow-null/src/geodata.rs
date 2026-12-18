@@ -1,7 +1,8 @@
 //! A tile source held in memory.
 
 use ow_port_geodata::{
-    GeodataCapabilities, GeodataError, GeodataPort, TileAddress, TileRequestId, TileResponse,
+    GeodataCapabilities, GeodataError, GeodataPort, IndexResponse, TileAddress, TileRequestId,
+    TileResponse,
 };
 use std::collections::BTreeMap;
 
@@ -12,13 +13,21 @@ use std::collections::BTreeMap;
 pub struct NullGeodata {
     next_id: u64,
     tiles: BTreeMap<TileAddress, Vec<u8>>,
+    indexes: BTreeMap<(String, String), Vec<u8>>,
     waiting: Vec<(TileRequestId, TileAddress, f32)>,
+    waiting_indexes: Vec<(TileRequestId, String, String)>,
 }
 
 impl NullGeodata {
     /// A source with no tiles.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Adds the index of a layer in a state to the source.
+    pub fn insert_index(&mut self, layer: &str, state: &str, bytes: Vec<u8>) {
+        self.indexes
+            .insert((layer.to_owned(), state.to_owned()), bytes);
     }
 
     /// Adds a tile to the source.
@@ -42,6 +51,33 @@ impl GeodataPort for NullGeodata {
             states,
             max_level: self.tiles.keys().map(|a| a.level).max().unwrap_or(0),
         }
+    }
+
+    fn request_index(&mut self, layer: &str, state: &str) -> TileRequestId {
+        self.next_id += 1;
+        let id = TileRequestId(self.next_id);
+        self.waiting_indexes
+            .push((id, layer.to_owned(), state.to_owned()));
+        id
+    }
+
+    fn poll_indexes(&mut self) -> Vec<IndexResponse> {
+        std::mem::take(&mut self.waiting_indexes)
+            .into_iter()
+            .map(|(id, layer, state)| {
+                let result = self
+                    .indexes
+                    .get(&(layer.clone(), state.clone()))
+                    .cloned()
+                    .ok_or(GeodataError::NoSuchTile);
+                IndexResponse {
+                    id,
+                    layer,
+                    state,
+                    result,
+                }
+            })
+            .collect()
     }
 
     fn request(&mut self, address: TileAddress, priority: f32) -> TileRequestId {
@@ -82,6 +118,6 @@ impl GeodataPort for NullGeodata {
     }
 
     fn pending(&self) -> usize {
-        self.waiting.len()
+        self.waiting.len() + self.waiting_indexes.len()
     }
 }

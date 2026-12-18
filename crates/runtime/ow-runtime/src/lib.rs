@@ -8,6 +8,7 @@
 //! client are the same code with different adapters.
 
 mod client;
+pub mod earth;
 mod origin;
 mod ports;
 mod presentation;

@@ -9,6 +9,10 @@ repository.workspace = true
 
 [dependencies]
 ow-math.workspace = true
+ow-geo.workspace = true
+ow-terrain.workspace = true
+ow-world.workspace = true
+ow-sky.workspace = true
 ow-entity.workspace = true
 ow-time.workspace = true
 ow-session.workspace = true

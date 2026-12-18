@@ -15,7 +15,8 @@ which builds the first world on top of this one.
 crates/
   core/          the simulation: maths, entities, time, replication, ...
   ports/         one crate per port: traits and plain data, no library types
-  adapter-kit/   ow-null (a null adapter per port) and ow-conformance
+  adapter-kit/   ow-null (a null adapter per port), ow-conformance and
+                 ow-tile-store (tiles from any storage port)
   runtime/       ow-runtime: server and client halves wired to adapters
 tools/ow-ci/     the dependency policy and layering check
 ci/check.sh      the whole of continuous integration, run locally

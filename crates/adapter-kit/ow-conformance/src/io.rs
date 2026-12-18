@@ -170,6 +170,32 @@ pub fn check_geodata(port: &mut dyn GeodataPort) -> Report {
         ensure_eq(port.pending(), 0, "pending after cancelling")
     });
 
+    report.check(
+        "an index the source lacks is reported, not invented",
+        || {
+            let id = port.request_index(&missing.layer, &missing.state);
+            let answers = poll_until(|| port.poll_indexes(), 1);
+            let answer = answers
+                .into_iter()
+                .find(|response| response.id == id)
+                .ok_or("the index request was never answered")?;
+            ensure_eq(
+                &answer.layer,
+                &missing.layer,
+                "layer echoed in the response",
+            )?;
+            ensure_eq(
+                &answer.state,
+                &missing.state,
+                "state echoed in the response",
+            )?;
+            ensure(answer.result.is_err(), || {
+                "an index was delivered for a layer that does not exist".to_owned()
+            })?;
+            ensure_eq(port.pending(), 0, "pending after the index answer")
+        },
+    );
+
     report
 }
 
