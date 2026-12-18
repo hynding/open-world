@@ -1,0 +1,251 @@
+//! Turning snapshots into a drawn scene.
+
+use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
+use ow_math::{Transform, Vec3};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
+};
+use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot};
+use std::collections::{BTreeMap, HashMap};
+
+/// The number of divisions around a primitive sphere.
+const SPHERE_SEGMENTS: u32 = 32;
+/// The colour of the box drawn in place of a model that is not loaded.
+const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
+
+struct Drawn {
+    instance: InstanceHandle,
+    appearance: Appearance,
+}
+
+/// Keeps the renderer's scene in step with the latest snapshot: one instance
+/// per replicated entity, created, moved and removed as the snapshot changes.
+#[derive(Default)]
+pub struct Presenter {
+    drawn: BTreeMap<NetId, Drawn>,
+    meshes: HashMap<PrimitiveShape, MeshHandle>,
+    materials: HashMap<[u32; 4], MaterialHandle>,
+}
+
+impl Presenter {
+    /// A presenter that has drawn nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The number of entities currently drawn.
+    pub fn drawn_count(&self) -> usize {
+        self.drawn.len()
+    }
+
+    fn mesh(
+        &mut self,
+        shape: PrimitiveShape,
+        render: &mut dyn RenderPort,
+    ) -> Result<MeshHandle, RenderError> {
+        if let Some(handle) = self.meshes.get(&shape) {
+            return Ok(*handle);
+        }
+        let data = match shape {
+            PrimitiveShape::Cuboid => cuboid_mesh(),
+            PrimitiveShape::Sphere => sphere_mesh(SPHERE_SEGMENTS),
+            PrimitiveShape::Plane => plane_mesh(),
+        };
+        let handle = render.create_mesh(data)?;
+        self.meshes.insert(shape, handle);
+        Ok(handle)
+    }
+
+    fn material(
+        &mut self,
+        color: [f32; 4],
+        render: &mut dyn RenderPort,
+    ) -> Result<MaterialHandle, RenderError> {
+        let key = color.map(f32::to_bits);
+        if let Some(handle) = self.materials.get(&key) {
+            return Ok(*handle);
+        }
+        let handle = render.create_material(MaterialDesc::colored(color))?;
+        self.materials.insert(key, handle);
+        Ok(handle)
+    }
+
+    /// What to draw for an appearance: a shape, its size and its colour.
+    /// Models are drawn as a placeholder box until model loading arrives.
+    fn look(appearance: &Appearance) -> Option<(PrimitiveShape, Vec3, [f32; 4])> {
+        match appearance {
+            Appearance::Hidden => None,
+            Appearance::Primitive { shape, size, color } => Some((*shape, *size, *color)),
+            Appearance::Model { .. } => {
+                Some((PrimitiveShape::Cuboid, Vec3::ONE, PLACEHOLDER_COLOR))
+            }
+        }
+    }
+
+    fn placed(entity: &ReplicatedEntity, size: Vec3) -> Transform {
+        Transform {
+            scale: entity.transform.scale.mul_elements(size),
+            ..entity.transform
+        }
+    }
+
+    fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        match self.drawn.remove(&id) {
+            Some(drawn) => render.despawn_instance(drawn.instance),
+            None => Ok(()),
+        }
+    }
+
+    /// Brings the renderer's scene in line with `snapshot`.
+    pub fn sync(
+        &mut self,
+        snapshot: &Snapshot,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let gone: Vec<NetId> = self
+            .drawn
+            .keys()
+            .filter(|id| {
+                snapshot
+                    .entities
+                    .binary_search_by_key(*id, |entity| entity.id)
+                    .is_err()
+            })
+            .copied()
+            .collect();
+        for id in gone {
+            self.remove(id, render)?;
+        }
+        for entity in &snapshot.entities {
+            let Some((shape, size, color)) = Self::look(&entity.appearance) else {
+                self.remove(entity.id, render)?;
+                continue;
+            };
+            let transform = Self::placed(entity, size);
+            if let Some(drawn) = self.drawn.get(&entity.id)
+                && drawn.appearance == entity.appearance
+            {
+                render.set_instance_transform(drawn.instance, transform)?;
+                continue;
+            }
+            self.remove(entity.id, render)?;
+            let mesh = self.mesh(shape, render)?;
+            let material = self.material(color, render)?;
+            let instance = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+            self.drawn.insert(
+                entity.id,
+                Drawn {
+                    instance,
+                    appearance: entity.appearance.clone(),
+                },
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_math::DVec3;
+    use ow_null::NullRender;
+
+    fn entity(id: u64, x: f64, appearance: Appearance) -> ReplicatedEntity {
+        ReplicatedEntity {
+            id: NetId(id),
+            transform: Transform::from_translation(DVec3::new(x, 0.0, 0.0)),
+            appearance,
+        }
+    }
+
+    fn ball(color: [f32; 4]) -> Appearance {
+        Appearance::Primitive {
+            shape: PrimitiveShape::Sphere,
+            size: Vec3::splat(2.0),
+            color,
+        }
+    }
+
+    #[test]
+    fn entities_are_drawn_moved_and_removed_with_the_snapshot() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let first = Snapshot {
+            tick: 1,
+            entities: vec![entity(1, 0.0, ball(red)), entity(2, 5.0, ball(red))],
+        };
+        presenter.sync(&first, &mut render).unwrap();
+        assert_eq!(render.stats().instances, 2);
+        assert_eq!(
+            (render.stats().meshes, render.stats().materials),
+            (1, 1),
+            "shapes and colours are shared"
+        );
+        let (_, placed) = render.instances().next().unwrap();
+        assert_eq!(placed.transform.scale, Vec3::splat(2.0));
+
+        let second = Snapshot {
+            tick: 2,
+            entities: vec![entity(2, 9.0, ball(red))],
+        };
+        presenter.sync(&second, &mut render).unwrap();
+        assert_eq!(render.stats().instances, 1);
+        let (_, moved) = render.instances().next().unwrap();
+        assert_eq!(moved.transform.translation.x, 9.0);
+    }
+
+    #[test]
+    fn a_changed_appearance_replaces_the_instance_and_hidden_removes_it() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 1,
+                    entities: vec![entity(1, 0.0, ball([1.0, 0.0, 0.0, 1.0]))],
+                },
+                &mut render,
+            )
+            .unwrap();
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 2,
+                    entities: vec![entity(1, 0.0, ball([0.0, 1.0, 0.0, 1.0]))],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!((render.stats().instances, render.stats().materials), (1, 2));
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 3,
+                    entities: vec![entity(1, 0.0, Appearance::Hidden)],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!((render.stats().instances, presenter.drawn_count()), (0, 0));
+    }
+
+    #[test]
+    fn a_model_is_drawn_as_a_placeholder_until_models_load() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let model = Appearance::Model {
+            asset: "props/bench.glb".to_owned(),
+        };
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 1,
+                    entities: vec![entity(1, 0.0, model)],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!(render.stats().instances, 1);
+    }
+}

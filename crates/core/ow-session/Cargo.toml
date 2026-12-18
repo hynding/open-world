@@ -1,0 +1,16 @@
+[package]
+name = "ow-session"
+description = "Players, authority and the replication snapshot shared by server and client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-wire.workspace = true
+ow-entity.workspace = true
+
+[lints]
+workspace = true

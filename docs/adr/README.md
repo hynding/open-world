@@ -1,0 +1,15 @@
+# Architecture decision records
+
+One short file per decision: context, options, decision, consequences. A record
+is required for a new or changed port, a new dependency, a format change, a new
+core crate, and any exception to the engineering standards.
+
+| No. | Decision |
+| --- | --- |
+| [0001](0001-standard-library-only-core.md) | The core uses the standard library only |
+| [0002](0002-own-entity-store.md) | The core owns its entity store |
+| [0003](0003-server-and-client-halves.md) | Server and client halves from the first commit |
+| [0004](0004-core-crate-order.md) | Fixed core crate order, and the added `ow-wire` crate |
+| [0005](0005-port-shape.md) | The shape every port follows |
+| [0006](0006-working-null-adapters.md) | Three null adapters do real work |
+| [0007](0007-local-ci.md) | Checks run from a local script, with no hosted workflows |

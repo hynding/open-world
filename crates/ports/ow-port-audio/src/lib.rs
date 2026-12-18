@@ -1,0 +1,127 @@
+//! The audio port.
+//!
+//! The core decides what makes a sound, where, and how loud; an adapter mixes
+//! and plays it. Positions are in world metres, like everything else.
+
+use ow_math::{DVec3, Transform, Vec3};
+use std::fmt;
+
+/// A decoded sound held by the adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SoundHandle(pub u64);
+/// One playing sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct VoiceHandle(pub u64);
+
+/// Why an audio call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioError {
+    /// The sound is not loaded.
+    UnknownSound(SoundHandle),
+    /// The voice has finished or never existed.
+    UnknownVoice(VoiceHandle),
+    /// The sound data could not be decoded; the text says why.
+    Malformed(String),
+    /// No audio device is available.
+    NoDevice,
+}
+
+impl fmt::Display for AudioError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownSound(s) => write!(f, "unknown sound {}", s.0),
+            Self::UnknownVoice(v) => write!(f, "unknown voice {}", v.0),
+            Self::Malformed(why) => write!(f, "sound data is malformed: {why}"),
+            Self::NoDevice => write!(f, "no audio device is available"),
+        }
+    }
+}
+
+impl std::error::Error for AudioError {}
+
+/// What an audio adapter can do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioCapabilities {
+    /// A name for logs.
+    pub adapter_name: String,
+    /// Sound actually reaches a device. False for the null adapter.
+    pub audible: bool,
+    /// Sounds can be placed in space and attenuate with distance.
+    pub spatial: bool,
+    /// The most sounds that can play at once.
+    pub max_voices: u32,
+}
+
+/// The mixing group a sound belongs to, so the player can set volumes by kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AudioBus {
+    /// World sound effects.
+    Effects,
+    /// Background ambience.
+    Ambience,
+    /// Music.
+    Music,
+    /// Speech.
+    Voice,
+    /// Interface sounds.
+    Interface,
+}
+
+/// How to play a sound.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayDesc {
+    /// Where the sound comes from in world metres, or `None` to play it
+    /// without position, as for music and interface sounds.
+    pub position: Option<DVec3>,
+    /// The source's velocity in metres per second, for the Doppler effect.
+    pub velocity: Vec3,
+    /// Volume as a linear gain, where 1 is the recorded level.
+    pub gain: f32,
+    /// Playback speed, where 1 is the recorded pitch.
+    pub pitch: f32,
+    /// Start again from the beginning when the end is reached.
+    pub looped: bool,
+    /// The distance in metres at which the sound is at its recorded level.
+    pub reference_distance_m: f32,
+    /// The distance in metres beyond which the sound is silent.
+    pub max_distance_m: f32,
+    /// The mixing group.
+    pub bus: AudioBus,
+}
+
+impl Default for PlayDesc {
+    fn default() -> Self {
+        Self {
+            position: None,
+            velocity: Vec3::ZERO,
+            gain: 1.0,
+            pitch: 1.0,
+            looped: false,
+            reference_distance_m: 1.0,
+            max_distance_m: 200.0,
+            bus: AudioBus::Effects,
+        }
+    }
+}
+
+/// What the core needs from an audio engine.
+pub trait AudioPort: Send {
+    /// What this adapter can do.
+    fn capabilities(&self) -> AudioCapabilities;
+    /// Decodes and stores a sound from the bytes of an audio file.
+    fn load_sound(&mut self, bytes: &[u8]) -> Result<SoundHandle, AudioError>;
+    /// Releases a sound.
+    fn unload_sound(&mut self, sound: SoundHandle) -> Result<(), AudioError>;
+    /// Starts playing a sound.
+    fn play(&mut self, sound: SoundHandle, desc: PlayDesc) -> Result<VoiceHandle, AudioError>;
+    /// Updates a playing sound's position, velocity, gain and pitch.
+    fn update_voice(&mut self, voice: VoiceHandle, desc: PlayDesc) -> Result<(), AudioError>;
+    /// Stops a playing sound, fading out over the given seconds.
+    fn stop(&mut self, voice: VoiceHandle, fade_out_seconds: f32) -> Result<(), AudioError>;
+    /// Sets where the listener is and which way they face.
+    fn set_listener(&mut self, transform: Transform, velocity: Vec3);
+    /// Sets the volume of one mixing group as a linear gain.
+    fn set_bus_gain(&mut self, bus: AudioBus, gain: f32);
+    /// The number of sounds playing now.
+    fn active_voices(&self) -> usize;
+}

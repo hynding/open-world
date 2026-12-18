@@ -1,0 +1,26 @@
+//! The conformance suite.
+//!
+//! Every adapter, null or real, is run through the checks for its port. A
+//! check states one promise the core relies on, such as "a handle is usable as
+//! soon as it is returned" or "an unknown handle is an error, not a crash".
+//! Checks ask the adapter for its capabilities and skip what it does not claim
+//! to do, so the same suite fits a headless adapter and a full one.
+//!
+//! Each function takes a freshly made adapter and returns a [`Report`]. A test
+//! calls [`Report::into_result`] and unwraps it.
+
+mod io;
+mod media;
+mod physics;
+mod render;
+mod report;
+mod system;
+
+pub use io::{check_codec, check_geodata, check_net_pair, check_storage};
+pub use media::{check_animation, check_audio, check_models, check_ui};
+pub use physics::check_physics;
+pub use render::check_render;
+pub use report::{CheckResult, Report};
+pub use system::{
+    check_dialogue, check_nav, check_platform, check_script, check_task, check_telemetry,
+};

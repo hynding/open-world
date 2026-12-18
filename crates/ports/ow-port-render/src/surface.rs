@@ -1,0 +1,217 @@
+//! Meshes, textures and materials as plain data.
+
+use crate::{RenderError, TextureHandle};
+use ow_math::Aabb;
+use ow_math::Vec3;
+
+/// A triangle mesh in its own local space.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MeshData {
+    /// Vertex positions in metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit normals, one per vertex. Empty means the renderer computes them.
+    pub normals: Vec<[f32; 3]>,
+    /// Texture coordinates, one per vertex. Empty means none.
+    pub uvs: Vec<[f32; 2]>,
+    /// Linear colours, one per vertex, each channel 0 to 1. Empty means none.
+    pub colors: Vec<[f32; 4]>,
+    /// Vertex indices, three per triangle, wound anticlockwise seen from outside.
+    pub indices: Vec<u32>,
+}
+
+impl MeshData {
+    /// The number of triangles.
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// The box around every vertex, or `None` for a mesh with no vertices.
+    pub fn bounds(&self) -> Option<Aabb> {
+        Aabb::from_points(self.positions.iter().map(|p| Vec3::from_array(*p)))
+    }
+
+    /// Checks that the mesh is internally consistent, so adapters do not each
+    /// have to repeat the checks.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let vertices = self.positions.len();
+        let invalid = |why: String| Err(RenderError::InvalidData(why));
+        if vertices == 0 {
+            return invalid("mesh has no vertices".to_owned());
+        }
+        if !self.indices.len().is_multiple_of(3) {
+            return invalid(format!(
+                "index count {} is not a multiple of three",
+                self.indices.len()
+            ));
+        }
+        for (name, len) in [
+            ("normals", self.normals.len()),
+            ("uvs", self.uvs.len()),
+            ("colors", self.colors.len()),
+        ] {
+            if len != 0 && len != vertices {
+                return invalid(format!("{name} has {len} entries for {vertices} vertices"));
+            }
+        }
+        if let Some(bad) = self.indices.iter().find(|i| **i as usize >= vertices) {
+            return invalid(format!(
+                "index {bad} is past the last vertex {}",
+                vertices - 1
+            ));
+        }
+        if self.positions.iter().flatten().any(|v| !v.is_finite()) {
+            return invalid("a vertex position is not finite".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// How the bytes of a texture are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureFormat {
+    /// Four bytes per pixel, colour stored with the sRGB curve.
+    Rgba8Srgb,
+    /// Four bytes per pixel, values stored linearly, for data such as normals.
+    Rgba8Linear,
+}
+
+/// Uncompressed pixels ready to upload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureData {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The layout of `pixels`.
+    pub format: TextureFormat,
+    /// The pixels, row by row from the top, four bytes each.
+    pub pixels: Vec<u8>,
+    /// Repeat the texture outside 0 to 1 instead of clamping its edge.
+    pub repeat: bool,
+}
+
+impl TextureData {
+    /// Checks that the pixel buffer matches the stated size.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let expected = u64::from(self.width) * u64::from(self.height) * 4;
+        if self.width == 0 || self.height == 0 {
+            return Err(RenderError::InvalidData(
+                "texture has zero width or height".to_owned(),
+            ));
+        }
+        if self.pixels.len() as u64 != expected {
+            return Err(RenderError::InvalidData(format!(
+                "texture {}x{} needs {expected} bytes but has {}",
+                self.width,
+                self.height,
+                self.pixels.len()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// A physically based surface, following the glTF material model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialDesc {
+    /// Base colour as linear red, green, blue and alpha, each 0 to 1.
+    pub base_color: [f32; 4],
+    /// An image multiplied into the base colour.
+    pub base_color_texture: Option<TextureHandle>,
+    /// 0 for a non-metal, 1 for a metal.
+    pub metallic: f32,
+    /// 0 for a mirror, 1 for fully rough.
+    pub roughness: f32,
+    /// Light the surface gives off, as linear red, green and blue.
+    pub emissive: [f32; 3],
+    /// Draw at full brightness, ignoring lights.
+    pub unlit: bool,
+    /// Draw both faces of each triangle.
+    pub double_sided: bool,
+    /// Blend with what is behind using the alpha channel.
+    pub alpha_blend: bool,
+}
+
+impl Default for MaterialDesc {
+    fn default() -> Self {
+        Self {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            base_color_texture: None,
+            metallic: 0.0,
+            roughness: 0.8,
+            emissive: [0.0, 0.0, 0.0],
+            unlit: false,
+            double_sided: false,
+            alpha_blend: false,
+        }
+    }
+}
+
+impl MaterialDesc {
+    /// A plain, rough, non-metal surface of one colour.
+    pub fn colored(base_color: [f32; 4]) -> Self {
+        Self {
+            base_color,
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle() -> MeshData {
+        MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            indices: vec![0, 1, 2],
+            ..MeshData::default()
+        }
+    }
+
+    #[test]
+    fn a_simple_triangle_is_valid_and_bounded() {
+        let mesh = triangle();
+        assert_eq!(mesh.validate(), Ok(()));
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.bounds().unwrap().max, Vec3::new(1.0, 2.0, 0.0));
+    }
+
+    #[test]
+    fn inconsistent_meshes_are_rejected() {
+        assert!(MeshData::default().validate().is_err());
+        let mut bad_index = triangle();
+        bad_index.indices = vec![0, 1, 3];
+        assert!(bad_index.validate().is_err());
+        let mut bad_count = triangle();
+        bad_count.indices = vec![0, 1];
+        assert!(bad_count.validate().is_err());
+        let mut bad_normals = triangle();
+        bad_normals.normals = vec![[0.0, 0.0, 1.0]];
+        assert!(bad_normals.validate().is_err());
+        let mut not_finite = triangle();
+        not_finite.positions[0][1] = f32::NAN;
+        assert!(not_finite.validate().is_err());
+    }
+
+    #[test]
+    fn texture_size_must_match_its_pixels() {
+        let good = TextureData {
+            width: 2,
+            height: 2,
+            format: TextureFormat::Rgba8Srgb,
+            pixels: vec![0; 16],
+            repeat: false,
+        };
+        assert_eq!(good.validate(), Ok(()));
+        assert!(
+            TextureData {
+                pixels: vec![0; 15],
+                ..good.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(TextureData { width: 0, ..good }.validate().is_err());
+    }
+}

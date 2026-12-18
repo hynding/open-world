@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core/*",
+    "crates/ports/*",
+    "crates/adapter-kit/*",
+    "crates/runtime/*",
+    "tools/*",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/hynding/open-world"
+
+# Every dependency in this workspace is another crate in this workspace.
+# The dependency policy check (tools/ow-ci) fails the build on anything else.
+[workspace.dependencies]
+ow-math = { path = "crates/core/ow-math", version = "0.1.0" }
+ow-wire = { path = "crates/core/ow-wire", version = "0.1.0" }
+ow-entity = { path = "crates/core/ow-entity", version = "0.1.0" }
+ow-time = { path = "crates/core/ow-time", version = "0.1.0" }
+ow-session = { path = "crates/core/ow-session", version = "0.1.0" }
+ow-port-render = { path = "crates/ports/ow-port-render", version = "0.1.0" }
+ow-port-physics = { path = "crates/ports/ow-port-physics", version = "0.1.0" }
+ow-port-animation = { path = "crates/ports/ow-port-animation", version = "0.1.0" }
+ow-port-models = { path = "crates/ports/ow-port-models", version = "0.1.0" }
+ow-port-codec = { path = "crates/ports/ow-port-codec", version = "0.1.0" }
+ow-port-geodata = { path = "crates/ports/ow-port-geodata", version = "0.1.0" }
+ow-port-storage = { path = "crates/ports/ow-port-storage", version = "0.1.0" }
+ow-port-net = { path = "crates/ports/ow-port-net", version = "0.1.0" }
+ow-port-script = { path = "crates/ports/ow-port-script", version = "0.1.0" }
+ow-port-audio = { path = "crates/ports/ow-port-audio", version = "0.1.0" }
+ow-port-ui = { path = "crates/ports/ow-port-ui", version = "0.1.0" }
+ow-port-platform = { path = "crates/ports/ow-port-platform", version = "0.1.0" }
+ow-port-task = { path = "crates/ports/ow-port-task", version = "0.1.0" }
+ow-port-nav = { path = "crates/ports/ow-port-nav", version = "0.1.0" }
+ow-port-telemetry = { path = "crates/ports/ow-port-telemetry", version = "0.1.0" }
+ow-port-dialogue = { path = "crates/ports/ow-port-dialogue", version = "0.1.0" }
+ow-null = { path = "crates/adapter-kit/ow-null", version = "0.1.0" }
+ow-conformance = { path = "crates/adapter-kit/ow-conformance", version = "0.1.0" }
+ow-runtime = { path = "crates/runtime/ow-runtime", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"

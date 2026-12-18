@@ -1,0 +1,8 @@
+# The fixed order of the core crates. A core crate may depend only on core
+# crates listed above it. Adding a crate here, or moving one, needs a decision
+# record in docs/adr/.
+ow-math
+ow-wire
+ow-entity
+ow-time
+ow-session
