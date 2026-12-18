@@ -13,3 +13,4 @@ core crate, and any exception to the engineering standards.
 | [0005](0005-port-shape.md) | The shape every port follows |
 | [0006](0006-working-null-adapters.md) | Three null adapters do real work |
 | [0007](0007-local-ci.md) | Checks run from a local script, with no hosted workflows |
+| [0008](0008-earth-and-streaming-core-crates.md) | Core crates for the Earth, terrain, streaming and sky |

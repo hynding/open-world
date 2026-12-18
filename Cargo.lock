@@ -35,6 +35,13 @@ name = "ow-entity"
 version = "0.1.0"
 
 [[package]]
+name = "ow-geo"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+]
+
+[[package]]
 name = "ow-math"
 version = "0.1.0"
 
@@ -184,9 +191,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-sky"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+]
+
+[[package]]
+name = "ow-terrain"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-wire",
+]
+
+[[package]]
 name = "ow-time"
 version = "0.1.0"
 
 [[package]]
 name = "ow-wire"
 version = "0.1.0"
+
+[[package]]
+name = "ow-world"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-terrain",
+]

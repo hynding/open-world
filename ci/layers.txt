@@ -2,7 +2,11 @@
 # crates listed above it. Adding a crate here, or moving one, needs a decision
 # record in docs/adr/.
 ow-math
+ow-geo
 ow-wire
+ow-terrain
+ow-world
+ow-sky
 ow-entity
 ow-time
 ow-session

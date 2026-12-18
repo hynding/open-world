@@ -19,6 +19,10 @@ repository = "https://github.com/hynding/open-world"
 # The dependency policy check (tools/ow-ci) fails the build on anything else.
 [workspace.dependencies]
 ow-math = { path = "crates/core/ow-math", version = "0.1.0" }
+ow-geo = { path = "crates/core/ow-geo", version = "0.1.0" }
+ow-terrain = { path = "crates/core/ow-terrain", version = "0.1.0" }
+ow-world = { path = "crates/core/ow-world", version = "0.1.0" }
+ow-sky = { path = "crates/core/ow-sky", version = "0.1.0" }
 ow-wire = { path = "crates/core/ow-wire", version = "0.1.0" }
 ow-entity = { path = "crates/core/ow-entity", version = "0.1.0" }
 ow-time = { path = "crates/core/ow-time", version = "0.1.0" }
