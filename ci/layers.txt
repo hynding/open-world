@@ -5,6 +5,7 @@ ow-math
 ow-geo
 ow-wire
 ow-terrain
+ow-built
 ow-world
 ow-sky
 ow-entity

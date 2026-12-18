@@ -1,11 +1,30 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
-use crate::earth::{CameraPose, FlyCamera, SkyLayer, TerrainLayer, TerrainStats, Tour};
+use crate::earth::{
+    BuiltLayer, CameraPose, FlyCamera, LayerStats, SkyLayer, TerrainLayer, TerrainStats, TileInbox,
+    Tour, place_labels,
+};
 use crate::{ClientContext, ClientModule};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_telemetry::Severity;
+use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
+
+/// The lowest the camera sits when the map view opens, in metres above the
+/// ellipsoid, so a neighbourhood fits on screen.
+const MAP_MIN_HEIGHT_M: f64 = 1_500.0;
+/// The map view looks this far from straight down, in radians, so that
+/// north stays up on screen.
+const MAP_TILT_RAD: f64 = 0.01;
+/// The map view shows names from this many times further than the ground
+/// view does.
+const MAP_LABEL_REACH: f64 = 4.0;
+/// The height of the credit line, in logical pixels.
+const CREDIT_TEXT_PX: f32 = 11.0;
+/// The gap between the credit line and the screen's corner, in logical
+/// pixels.
+const CREDIT_MARGIN_PX: f32 = 8.0;
 
 /// How an [`EarthViewer`] starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +49,13 @@ pub struct EarthViewerConfig {
     /// A camera path to follow from the start. Tab hands control to the
     /// player and back.
     pub tour: Option<Tour>,
+    /// Draw buildings, roads and trees where the tileset has them.
+    pub built: bool,
+    /// Show place names. L turns them on and off.
+    pub labels: bool,
+    /// Start in the map view: straight down with north up. M switches
+    /// between the map and the ground view.
+    pub map: bool,
 }
 
 impl EarthViewerConfig {
@@ -46,6 +72,9 @@ impl EarthViewerConfig {
             tier: None,
             adaptive_detail: true,
             tour: None,
+            built: true,
+            labels: true,
+            map: false,
         }
     }
 }
@@ -54,12 +83,18 @@ impl EarthViewerConfig {
 ///
 /// Controls: W, A, S and D fly, E and Q rise and sink, a held pointer
 /// button or the arrow keys look around, the wheel changes height, Shift
-/// flies faster, Tab starts or stops the tour and Escape closes the
-/// application.
+/// flies faster, M opens and closes the map view, L shows and hides place
+/// names, Tab starts or stops the tour and Escape closes the application.
 pub struct EarthViewer {
     config: EarthViewerConfig,
     camera: FlyCamera,
     terrain: Option<TerrainLayer>,
+    built: Option<BuiltLayer>,
+    inbox: TileInbox,
+    labels_on: bool,
+    map_on: bool,
+    /// The heading and pitch to return to when the map view closes.
+    before_map: Option<(f64, f64)>,
     sky: SkyLayer,
     governor: Governor,
     tier: QualityTier,
@@ -77,6 +112,11 @@ impl EarthViewer {
         Self {
             camera: FlyCamera::new(config.start),
             terrain: None,
+            built: None,
+            inbox: TileInbox::new(),
+            labels_on: config.labels,
+            map_on: false,
+            before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             governor: Governor::new(60.0),
             tier: config.tier.unwrap_or(QualityTier::Medium),
@@ -107,9 +147,88 @@ impl EarthViewer {
             .unwrap_or_default()
     }
 
-    /// True once the terrain for the current view is fully loaded.
+    /// What the built layer holds. All zero when the tileset has none.
+    pub fn built_stats(&self) -> LayerStats {
+        self.built
+            .as_ref()
+            .map(BuiltLayer::stats)
+            .unwrap_or_default()
+    }
+
+    /// True once everything for the current view is fully loaded.
     pub fn is_settled(&self) -> bool {
         self.terrain.as_ref().is_some_and(TerrainLayer::is_settled)
+            && self.built.as_ref().is_none_or(BuiltLayer::is_settled)
+    }
+
+    /// True while the map view is open.
+    pub fn is_map(&self) -> bool {
+        self.map_on
+    }
+
+    /// Opens or closes the map view.
+    pub fn set_map(&mut self, on: bool) {
+        if on == self.map_on {
+            return;
+        }
+        self.map_on = on;
+        let mut pose = self.camera.pose();
+        if on {
+            self.before_map = Some((pose.heading_rad, pose.pitch_rad));
+            pose.position.height_m = pose.position.height_m.max(MAP_MIN_HEIGHT_M);
+            pose.heading_rad = 0.0;
+            pose.pitch_rad = MAP_TILT_RAD - std::f64::consts::FRAC_PI_2;
+        } else if let Some((heading, pitch)) = self.before_map.take() {
+            pose.heading_rad = heading;
+            pose.pitch_rad = pitch;
+        }
+        self.camera.set_pose(pose);
+    }
+
+    /// Moves the camera in the map view: the keys slide the map and change
+    /// height, and the view stays straight down with north up.
+    fn advance_map(&mut self, context: &ClientContext<'_>, ground: Option<f64>) {
+        let mut pose = self.camera.pose();
+        pose.heading_rad = 0.0;
+        pose.pitch_rad = 0.0;
+        self.camera.set_pose(pose);
+        self.camera.apply_input(context.input);
+        self.camera.advance(context.elapsed_seconds, ground);
+        let mut pose = self.camera.pose();
+        pose.heading_rad = 0.0;
+        pose.pitch_rad = MAP_TILT_RAD - std::f64::consts::FRAC_PI_2;
+        self.camera.set_pose(pose);
+    }
+
+    /// The names and the data credit to draw over the scene.
+    fn interface(&self, view: &ow_world::View, viewport: ow_port_platform::Viewport) -> UiFrame {
+        let mut widgets = Vec::new();
+        if self.labels_on
+            && let Some(built) = &self.built
+        {
+            let reach = if self.map_on { MAP_LABEL_REACH } else { 1.0 };
+            widgets = place_labels(built.labels(), view, viewport, reach);
+        }
+        let credits: Vec<&str> = [
+            self.terrain.as_ref().and_then(TerrainLayer::attribution),
+            self.built.as_ref().and_then(BuiltLayer::attribution),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|credit| !credit.is_empty())
+        .collect();
+        if !credits.is_empty() {
+            widgets.push(PlacedWidget {
+                anchor: Anchor::BottomLeft,
+                offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
+                widget: Widget::Text {
+                    text: credits.join(" | "),
+                    size_px: CREDIT_TEXT_PX,
+                    color: [1.0, 1.0, 1.0, 0.85],
+                },
+            });
+        }
+        UiFrame { widgets }
     }
 
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
@@ -145,6 +264,12 @@ impl ClientModule for EarthViewer {
             &self.config.state,
             settings,
         ));
+        if self.config.built {
+            self.built = Some(BuiltLayer::new(&self.config.state, settings));
+        }
+        if self.config.map {
+            self.set_map(true);
+        }
         context.ports.telemetry.log(
             Severity::Info,
             "earth_viewer",
@@ -164,6 +289,12 @@ impl ClientModule for EarthViewer {
         }
         if Self::pressed(context.input, Key::Tab) && self.config.tour.is_some() {
             self.touring = !self.touring;
+        }
+        if Self::pressed(context.input, Key::M) {
+            self.set_map(!self.map_on);
+        }
+        if Self::pressed(context.input, Key::L) {
+            self.labels_on = !self.labels_on;
         }
         let place = self.camera.pose().position;
         let ground = self
@@ -185,6 +316,8 @@ impl ClientModule for EarthViewer {
             if let Some(ground) = ground {
                 self.camera.keep_above(ground);
             }
+        } else if self.map_on {
+            self.advance_map(context, ground);
         } else {
             self.camera.apply_input(context.input);
             self.camera.advance(context.elapsed_seconds, ground);
@@ -203,25 +336,49 @@ impl ClientModule for EarthViewer {
             1.0
         };
         let view = self.camera.view(context.viewport);
+        self.inbox.collect(context.ports);
         if let Some(terrain) = &mut self.terrain {
-            terrain.update(context.ports, &view, error_scale);
+            terrain.update(context.ports, &mut self.inbox, &view, error_scale);
             let stats = terrain.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
             telemetry.gauge("terrain.tiles_waiting", stats.waiting as f64);
             telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
-            if terrain.is_settled() && !self.announced_settled {
-                self.announced_settled = true;
-                telemetry.log(
-                    Severity::Info,
-                    "earth_viewer",
-                    &format!(
-                        "terrain settled after {} frames: {} tiles shown to level {}, {} loaded",
-                        self.frames, stats.shown, stats.finest_level_shown, stats.loaded
-                    ),
-                );
-            }
         }
+        if let Some(built) = &mut self.built {
+            built.update(context.ports, &mut self.inbox, &view, error_scale);
+            let stats = built.stats();
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("built.tiles_shown", stats.shown as f64);
+            telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
+            telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
+        }
+        if self.is_settled() && !self.announced_settled {
+            self.announced_settled = true;
+            let terrain = self.terrain_stats();
+            let built = self.built_stats();
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
+                     built: {} tiles shown to level {}, {} loaded",
+                    self.frames,
+                    terrain.shown,
+                    terrain.finest_level_shown,
+                    terrain.loaded,
+                    built.shown,
+                    built.finest_level_shown,
+                    built.loaded
+                ),
+            );
+        }
+        // A frame the interface adapter will not draw is not worth stopping
+        // for; the scene is still shown.
+        let _ = context
+            .ports
+            .ui
+            .submit(self.interface(&view, context.viewport));
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);

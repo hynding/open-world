@@ -69,6 +69,10 @@ pub struct TilesetIndex {
 }
 
 impl TilesetIndex {
+    /// The most tiles a tileset may have at its coarsest level. A tileset
+    /// with more should add a coarser level above them.
+    pub const MAX_ROOTS: usize = 4_096;
+
     /// An empty index for a layer and state.
     pub fn new(layer: &str, state: &str, samples: u16, attribution: &str) -> Self {
         Self {
@@ -119,6 +123,36 @@ impl TilesetIndex {
     pub fn has_children(&self, id: TileId) -> bool {
         id.children()
             .is_some_and(|children| children.iter().all(|child| self.contains(*child)))
+    }
+
+    /// The coarsest level with any tiles, or `None` when the index is empty.
+    pub fn min_level(&self) -> Option<u8> {
+        self.levels
+            .iter()
+            .position(|ranges| !ranges.is_empty())
+            .and_then(|level| u8::try_from(level).ok())
+    }
+
+    /// The tiles of the coarsest level, where streaming starts. For a
+    /// tileset that covers the globe these are the two hemispheres; for one
+    /// that covers a region they are the region's coarsest tiles. At most
+    /// [`TilesetIndex::MAX_ROOTS`] are returned.
+    pub fn roots(&self) -> Vec<TileId> {
+        let Some(level) = self.min_level() else {
+            return Vec::new();
+        };
+        let mut roots: Vec<TileId> = self
+            .levels
+            .get(usize::from(level))
+            .into_iter()
+            .flatten()
+            .flat_map(|r| (r.y0..=r.y1).flat_map(move |y| (r.x0..=r.x1).map(move |x| (x, y))))
+            .filter_map(|(x, y)| TileId::new(level, x, y))
+            .take(Self::MAX_ROOTS)
+            .collect();
+        roots.sort();
+        roots.dedup();
+        roots
     }
 
     /// The finest level with any tiles, or `None` when the index is empty.

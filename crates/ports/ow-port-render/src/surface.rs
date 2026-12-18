@@ -130,6 +130,13 @@ pub struct MaterialDesc {
     pub double_sided: bool,
     /// Blend with what is behind using the alpha channel.
     pub alpha_blend: bool,
+    /// Treats the surface as nearer the camera than it is when deciding
+    /// what hides what, by this fraction of its distance. A thin thing lying
+    /// on another surface, such as a road on the ground or a marking on a
+    /// road, sets a small value such as 0.002 so it does not flicker or sink
+    /// where the two surfaces nearly coincide. 0 for none; values are
+    /// expected between 0 and 0.1.
+    pub depth_bias_fraction: f32,
 }
 
 impl Default for MaterialDesc {
@@ -143,6 +150,7 @@ impl Default for MaterialDesc {
             unlit: false,
             double_sided: false,
             alpha_blend: false,
+            depth_bias_fraction: 0.0,
         }
     }
 }

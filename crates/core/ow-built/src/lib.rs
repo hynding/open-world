@@ -1,0 +1,22 @@
+//! The built world: what people put on the ground, and what grows there.
+//!
+//! A built tile lists the buildings, roads, trees and place labels whose
+//! anchor falls inside one quadtree tile. It holds meaning, not triangles: a
+//! footprint and a height, a centre line and a width. The meshes are made
+//! from that when the tile loads, so the same tile can be drawn in different
+//! styles and stays small on the wire.
+//!
+//! Heights are metres above the ellipsoid and are baked by whoever writes
+//! the tile, from the same ground the terrain tiles hold, so that nothing
+//! floats or sinks.
+
+mod mesh;
+mod polygon;
+mod tile;
+
+pub use mesh::{BuiltMesh, ROAD_LIFT_M, buildings_mesh, roads_mesh, trees_mesh};
+pub use polygon::{signed_area_m2, triangulate};
+pub use tile::{
+    BUILT_TILE_FORMAT_VERSION, Building, BuiltTile, BuiltTileError, GeoPoint, Label, LabelKind,
+    Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+};

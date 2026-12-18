@@ -167,6 +167,14 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.create_material(material_with_ghost),
             "a material naming an unknown texture",
         )?;
+        let biased = must(
+            port.create_material(MaterialDesc {
+                depth_bias_fraction: 0.002,
+                ..MaterialDesc::default()
+            }),
+            "a material with a depth bias",
+        )?;
+        must(port.destroy_material(biased), "destroy_material")?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(
             port.create_material(MaterialDesc::default()),

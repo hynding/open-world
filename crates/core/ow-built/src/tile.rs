@@ -1,0 +1,660 @@
+//! The built tile and its file format.
+
+use ow_geo::TileId;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+use std::fmt;
+
+/// The version of the built tile file format this crate reads and writes.
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 1;
+
+const MAGIC: [u8; 4] = *b"OWBT";
+/// Positions are stored in steps of this many degrees: about a centimetre.
+const DEGREES_PER_STEP: f64 = 1e-7;
+/// Heights are stored in steps of this many metres.
+const METRES_PER_STEP: f64 = 0.01;
+/// The most corners a footprint or points a road may have.
+const MAX_POINTS: usize = 4_096;
+/// The longest label, in bytes.
+const MAX_LABEL_BYTES: usize = 200;
+
+/// A place on the ground.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeoPoint {
+    /// Degrees east of Greenwich.
+    pub longitude_deg: f64,
+    /// Degrees north of the equator.
+    pub latitude_deg: f64,
+}
+
+impl GeoPoint {
+    /// A point from degrees east and degrees north.
+    pub const fn new(longitude_deg: f64, latitude_deg: f64) -> Self {
+        Self {
+            longitude_deg,
+            latitude_deg,
+        }
+    }
+}
+
+/// The shape of a roof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Roof {
+    /// Level with the top of the walls.
+    #[default]
+    Flat,
+    /// Two slopes meeting at a ridge along the building's length. Drawn for
+    /// four-cornered footprints; others fall back to flat.
+    Gabled,
+    /// Four slopes with a shorter ridge. Drawn for four-cornered footprints.
+    Hipped,
+    /// Slopes meeting at a point over the middle.
+    Pyramid,
+}
+
+/// One building.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Building {
+    /// The outline of the walls on the ground, without repeating the first
+    /// corner at the end. Either direction is accepted.
+    pub footprint: Vec<GeoPoint>,
+    /// The height of the ground at the lowest corner, in metres above the
+    /// ellipsoid. The walls start here.
+    pub base_m: f32,
+    /// The height of the walls above the base, in metres.
+    pub height_m: f32,
+    /// The shape of the roof.
+    pub roof: Roof,
+    /// How far the roof rises above the walls, in metres. Ignored when flat.
+    pub roof_height_m: f32,
+    /// The colour of the walls, as sRGB red, green and blue.
+    pub wall_color: [u8; 3],
+    /// The colour of the roof, as sRGB red, green and blue.
+    pub roof_color: [u8; 3],
+}
+
+/// What kind of way a road is. The kind sets its colour; the width is
+/// stored with each road.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RoadKind {
+    /// A divided, limited-access road.
+    Motorway,
+    /// A main road through a town.
+    Major,
+    /// A road that collects traffic from side streets.
+    Minor,
+    /// A street with houses on it.
+    #[default]
+    Residential,
+    /// An alley, driveway or car park aisle.
+    Service,
+    /// A way for people on foot or on bicycles.
+    Path,
+    /// A railway track.
+    Rail,
+    /// A runway or taxiway.
+    Runway,
+}
+
+/// One point along a road's centre line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoadPoint {
+    /// Where the centre line is.
+    pub point: GeoPoint,
+    /// The height of the road surface here, in metres above the ellipsoid.
+    pub height_m: f32,
+}
+
+/// One stretch of road.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Road {
+    /// The centre line, in order.
+    pub points: Vec<RoadPoint>,
+    /// The width of the surface, in metres.
+    pub width_m: f32,
+    /// The kind of way.
+    pub kind: RoadKind,
+}
+
+/// The general shape of a tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TreeKind {
+    /// A rounded crown.
+    #[default]
+    Broadleaf,
+    /// A cone.
+    Conifer,
+    /// A tall bare trunk with a small crown on top.
+    Palm,
+}
+
+/// One tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tree {
+    /// Where the trunk stands.
+    pub point: GeoPoint,
+    /// The height of the ground there, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// The height of the tree, in metres.
+    pub height_m: f32,
+    /// The radius of the crown, in metres.
+    pub crown_radius_m: f32,
+    /// The general shape.
+    pub kind: TreeKind,
+}
+
+/// What a label names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LabelKind {
+    /// A city or town.
+    City,
+    /// A neighbourhood or district.
+    #[default]
+    Neighbourhood,
+    /// A named building, pier, park or other single place.
+    Landmark,
+    /// A street.
+    Road,
+    /// A sea, bay, lake or river.
+    Water,
+    /// A summit.
+    Peak,
+}
+
+/// One place name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    /// Where the name belongs.
+    pub point: GeoPoint,
+    /// The height of the place, in metres above the ellipsoid.
+    pub height_m: f32,
+    /// The name.
+    pub text: String,
+    /// What the label names.
+    pub kind: LabelKind,
+    /// How important the place is: 0 is shown first and from furthest away.
+    pub rank: u8,
+}
+
+/// Why a built tile could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuiltTileError {
+    /// The bytes are not a built tile; the inner error says how.
+    Wire(WireError),
+    /// The tile's own address is not a valid tile.
+    BadAddress,
+    /// A code for a roof, road, tree or label kind is not one this version knows.
+    UnknownKind(u8),
+    /// A footprint, road or label is longer than the format allows.
+    TooLong,
+}
+
+impl fmt::Display for BuiltTileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wire(error) => write!(f, "built tile is malformed: {error}"),
+            Self::BadAddress => write!(f, "built tile has an invalid address"),
+            Self::UnknownKind(code) => write!(f, "built tile uses unknown kind code {code}"),
+            Self::TooLong => write!(f, "built tile holds an over-long item"),
+        }
+    }
+}
+
+impl std::error::Error for BuiltTileError {}
+
+impl From<WireError> for BuiltTileError {
+    fn from(error: WireError) -> Self {
+        Self::Wire(error)
+    }
+}
+
+/// Everything built or growing whose anchor is inside one quadtree tile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuiltTile {
+    /// The tile's address.
+    pub id: TileId,
+    /// The buildings.
+    pub buildings: Vec<Building>,
+    /// The roads.
+    pub roads: Vec<Road>,
+    /// The trees.
+    pub trees: Vec<Tree>,
+    /// The place names.
+    pub labels: Vec<Label>,
+}
+
+macro_rules! coded {
+    ($kind:ty { $($variant:ident = $code:literal),+ $(,)? }) => {
+        impl $kind {
+            fn code(self) -> u8 {
+                match self { $(Self::$variant => $code),+ }
+            }
+            fn from_code(code: u8) -> Result<Self, BuiltTileError> {
+                match code {
+                    $($code => Ok(Self::$variant),)+
+                    other => Err(BuiltTileError::UnknownKind(other)),
+                }
+            }
+        }
+    };
+}
+
+coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3 });
+coded!(RoadKind {
+    Motorway = 0, Major = 1, Minor = 2, Residential = 3, Service = 4, Path = 5, Rail = 6,
+    Runway = 7,
+});
+coded!(TreeKind { Broadleaf = 0, Conifer = 1, Palm = 2 });
+coded!(LabelKind { City = 0, Neighbourhood = 1, Landmark = 2, Road = 3, Water = 4, Peak = 5 });
+
+/// Writes points as steps from the tile's south-west corner, each as its
+/// difference from the one before.
+struct PointCoder {
+    west_deg: f64,
+    south_deg: f64,
+    previous: (i64, i64),
+}
+
+impl PointCoder {
+    fn new(id: TileId) -> Self {
+        let bounds = id.bounds();
+        Self {
+            west_deg: bounds.west_rad.to_degrees(),
+            south_deg: bounds.south_rad.to_degrees(),
+            previous: (0, 0),
+        }
+    }
+
+    fn restart(&mut self) {
+        self.previous = (0, 0);
+    }
+
+    fn write(&mut self, w: &mut ByteWriter, point: GeoPoint) {
+        let east = ((point.longitude_deg - self.west_deg) / DEGREES_PER_STEP).round() as i64;
+        let north = ((point.latitude_deg - self.south_deg) / DEGREES_PER_STEP).round() as i64;
+        w.signed_varint(east - self.previous.0);
+        w.signed_varint(north - self.previous.1);
+        self.previous = (east, north);
+    }
+
+    fn read(&mut self, r: &mut ByteReader<'_>) -> Result<GeoPoint, WireError> {
+        let east = self.previous.0.saturating_add(r.signed_varint()?);
+        let north = self.previous.1.saturating_add(r.signed_varint()?);
+        self.previous = (east, north);
+        Ok(GeoPoint::new(
+            self.west_deg + east as f64 * DEGREES_PER_STEP,
+            self.south_deg + north as f64 * DEGREES_PER_STEP,
+        ))
+    }
+}
+
+fn write_height(w: &mut ByteWriter, metres: f32) {
+    let metres = if metres.is_finite() {
+        f64::from(metres)
+    } else {
+        0.0
+    };
+    w.signed_varint((metres / METRES_PER_STEP).round() as i64);
+}
+
+fn read_height(r: &mut ByteReader<'_>) -> Result<f32, WireError> {
+    Ok((r.signed_varint()? as f64 * METRES_PER_STEP) as f32)
+}
+
+fn write_color(w: &mut ByteWriter, color: [u8; 3]) {
+    for channel in color {
+        w.u8(channel);
+    }
+}
+
+fn read_color(r: &mut ByteReader<'_>) -> Result<[u8; 3], WireError> {
+    Ok([r.u8()?, r.u8()?, r.u8()?])
+}
+
+impl BuiltTile {
+    /// A tile with nothing in it.
+    pub fn empty(id: TileId) -> Self {
+        Self {
+            id,
+            buildings: Vec::new(),
+            roads: Vec::new(),
+            trees: Vec::new(),
+            labels: Vec::new(),
+        }
+    }
+
+    /// True when the tile holds nothing at all.
+    pub fn is_empty(&self) -> bool {
+        self.buildings.is_empty()
+            && self.roads.is_empty()
+            && self.trees.is_empty()
+            && self.labels.is_empty()
+    }
+
+    /// The lowest and highest heights of anything in the tile, in metres
+    /// above the ellipsoid, or `None` for an empty tile.
+    pub fn height_range_m(&self) -> Option<(f32, f32)> {
+        let mut range: Option<(f32, f32)> = None;
+        let mut include = |low: f32, high: f32| {
+            let (min, max) = range.unwrap_or((low, high));
+            range = Some((min.min(low), max.max(high)));
+        };
+        for building in &self.buildings {
+            let top = building.base_m + building.height_m + building.roof_height_m.max(0.0);
+            include(building.base_m, top);
+        }
+        for point in self.roads.iter().flat_map(|road| &road.points) {
+            include(point.height_m, point.height_m);
+        }
+        for tree in &self.trees {
+            include(tree.base_m, tree.base_m + tree.height_m);
+        }
+        for label in &self.labels {
+            include(label.height_m, label.height_m);
+        }
+        range
+    }
+
+    /// Writes the tile in the built tile file format. Positions are rounded
+    /// to about a centimetre and heights to a centimetre. Items longer than
+    /// the format allows are cut short.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ByteWriter::new();
+        for byte in MAGIC {
+            w.u8(byte);
+        }
+        w.varint(u64::from(BUILT_TILE_FORMAT_VERSION));
+        w.u8(self.id.level);
+        w.varint(u64::from(self.id.x));
+        w.varint(u64::from(self.id.y));
+        let mut coder = PointCoder::new(self.id);
+
+        w.varint(self.buildings.len() as u64);
+        for building in &self.buildings {
+            let corners = building
+                .footprint
+                .get(..MAX_POINTS)
+                .unwrap_or(&building.footprint);
+            w.varint(corners.len() as u64);
+            coder.restart();
+            for corner in corners {
+                coder.write(&mut w, *corner);
+            }
+            write_height(&mut w, building.base_m);
+            write_height(&mut w, building.height_m);
+            w.u8(building.roof.code());
+            write_height(&mut w, building.roof_height_m);
+            write_color(&mut w, building.wall_color);
+            write_color(&mut w, building.roof_color);
+        }
+
+        w.varint(self.roads.len() as u64);
+        for road in &self.roads {
+            let points = road.points.get(..MAX_POINTS).unwrap_or(&road.points);
+            w.varint(points.len() as u64);
+            coder.restart();
+            let mut previous_height = 0_i64;
+            for point in points {
+                coder.write(&mut w, point.point);
+                let height = (f64::from(point.height_m) / METRES_PER_STEP).round() as i64;
+                w.signed_varint(height - previous_height);
+                previous_height = height;
+            }
+            write_height(&mut w, road.width_m);
+            w.u8(road.kind.code());
+        }
+
+        w.varint(self.trees.len() as u64);
+        coder.restart();
+        for tree in &self.trees {
+            coder.write(&mut w, tree.point);
+            write_height(&mut w, tree.base_m);
+            write_height(&mut w, tree.height_m);
+            write_height(&mut w, tree.crown_radius_m);
+            w.u8(tree.kind.code());
+        }
+
+        w.varint(self.labels.len() as u64);
+        coder.restart();
+        for label in &self.labels {
+            coder.write(&mut w, label.point);
+            write_height(&mut w, label.height_m);
+            let mut end = label.text.len().min(MAX_LABEL_BYTES);
+            while !label.text.is_char_boundary(end) {
+                end -= 1;
+            }
+            w.string(label.text.get(..end).unwrap_or(""));
+            w.u8(label.kind.code());
+            w.u8(label.rank);
+        }
+        w.into_bytes()
+    }
+
+    /// Reads a tile, rejecting anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<Self, BuiltTileError> {
+        let mut r = ByteReader::new(bytes);
+        for expected in MAGIC {
+            if r.u8()? != expected {
+                return Err(WireError::WrongMagic.into());
+            }
+        }
+        let version = r.varint()?;
+        if version != u64::from(BUILT_TILE_FORMAT_VERSION) {
+            return Err(
+                WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
+            );
+        }
+        let level = r.u8()?;
+        let x = u32::try_from(r.varint()?).map_err(|_| BuiltTileError::BadAddress)?;
+        let y = u32::try_from(r.varint()?).map_err(|_| BuiltTileError::BadAddress)?;
+        let id = TileId::new(level, x, y).ok_or(BuiltTileError::BadAddress)?;
+        let mut coder = PointCoder::new(id);
+        let short = |count: usize| {
+            if count > MAX_POINTS {
+                Err(BuiltTileError::TooLong)
+            } else {
+                Ok(count)
+            }
+        };
+
+        // A building takes at least 13 bytes, a road 4, a tree 6, a label 6;
+        // counts that could not fit in what is left are refused before any
+        // memory is set aside for them.
+        let mut buildings = Vec::new();
+        for _ in 0..r.count(13)? {
+            let corners = short(r.count(2)?)?;
+            coder.restart();
+            let mut footprint = Vec::with_capacity(corners);
+            for _ in 0..corners {
+                footprint.push(coder.read(&mut r)?);
+            }
+            buildings.push(Building {
+                footprint,
+                base_m: read_height(&mut r)?,
+                height_m: read_height(&mut r)?,
+                roof: Roof::from_code(r.u8()?)?,
+                roof_height_m: read_height(&mut r)?,
+                wall_color: read_color(&mut r)?,
+                roof_color: read_color(&mut r)?,
+            });
+        }
+
+        let mut roads = Vec::new();
+        for _ in 0..r.count(4)? {
+            let count = short(r.count(3)?)?;
+            coder.restart();
+            let mut points = Vec::with_capacity(count);
+            let mut height = 0_i64;
+            for _ in 0..count {
+                let point = coder.read(&mut r)?;
+                height = height.saturating_add(r.signed_varint()?);
+                points.push(RoadPoint {
+                    point,
+                    height_m: (height as f64 * METRES_PER_STEP) as f32,
+                });
+            }
+            roads.push(Road {
+                points,
+                width_m: read_height(&mut r)?,
+                kind: RoadKind::from_code(r.u8()?)?,
+            });
+        }
+
+        let mut trees = Vec::new();
+        coder.restart();
+        for _ in 0..r.count(6)? {
+            trees.push(Tree {
+                point: coder.read(&mut r)?,
+                base_m: read_height(&mut r)?,
+                height_m: read_height(&mut r)?,
+                crown_radius_m: read_height(&mut r)?,
+                kind: TreeKind::from_code(r.u8()?)?,
+            });
+        }
+
+        let mut labels = Vec::new();
+        coder.restart();
+        for _ in 0..r.count(6)? {
+            let point = coder.read(&mut r)?;
+            let height_m = read_height(&mut r)?;
+            let text = r.string()?;
+            if text.len() > MAX_LABEL_BYTES {
+                return Err(BuiltTileError::TooLong);
+            }
+            labels.push(Label {
+                point,
+                height_m,
+                text: text.to_owned(),
+                kind: LabelKind::from_code(r.u8()?)?,
+                rank: r.u8()?,
+            });
+        }
+        Ok(Self {
+            id,
+            buildings,
+            roads,
+            trees,
+            labels,
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn sample_id() -> TileId {
+        TileId::containing(15, 34.0086_f64.to_radians(), (-118.4986_f64).to_radians())
+    }
+
+    /// A tile with one of everything, near Santa Monica Pier.
+    pub(crate) fn sample() -> BuiltTile {
+        let at = |east_m: f64, north_m: f64| {
+            GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)
+        };
+        BuiltTile {
+            id: sample_id(),
+            buildings: vec![Building {
+                footprint: vec![at(0.0, 0.0), at(20.0, 0.0), at(20.0, 10.0), at(0.0, 10.0)],
+                base_m: 12.5,
+                height_m: 6.0,
+                roof: Roof::Gabled,
+                roof_height_m: 2.0,
+                wall_color: [220, 210, 190],
+                roof_color: [120, 70, 60],
+            }],
+            roads: vec![Road {
+                points: vec![
+                    RoadPoint {
+                        point: at(-30.0, -10.0),
+                        height_m: 12.0,
+                    },
+                    RoadPoint {
+                        point: at(10.0, -10.0),
+                        height_m: 12.4,
+                    },
+                    RoadPoint {
+                        point: at(50.0, -5.0),
+                        height_m: 13.1,
+                    },
+                ],
+                width_m: 9.0,
+                kind: RoadKind::Residential,
+            }],
+            trees: vec![Tree {
+                point: at(30.0, 5.0),
+                base_m: 12.8,
+                height_m: 14.0,
+                crown_radius_m: 1.8,
+                kind: TreeKind::Palm,
+            }],
+            labels: vec![Label {
+                point: at(0.0, -40.0),
+                height_m: 10.0,
+                text: "Santa Monica Pier".to_owned(),
+                kind: LabelKind::Landmark,
+                rank: 1,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_tile_survives_the_file_format_to_the_centimetre() {
+        let tile = sample();
+        let bytes = tile.encode();
+        assert!(bytes.len() < 200, "{} bytes", bytes.len());
+        let back = BuiltTile::decode(&bytes).unwrap();
+        assert_eq!(back.id, tile.id);
+        assert_eq!(back.labels[0].text, tile.labels[0].text);
+        assert_eq!(back.labels[0].kind, LabelKind::Landmark);
+        assert_eq!(back.labels[0].rank, 1);
+        assert!(
+            (back.labels[0].point.longitude_deg - tile.labels[0].point.longitude_deg).abs() < 1e-7
+        );
+        assert!(
+            (back.labels[0].point.latitude_deg - tile.labels[0].point.latitude_deg).abs() < 1e-7
+        );
+        assert_eq!(back.buildings[0].roof, Roof::Gabled);
+        assert_eq!(back.buildings[0].wall_color, [220, 210, 190]);
+        for (a, b) in back.buildings[0]
+            .footprint
+            .iter()
+            .zip(&tile.buildings[0].footprint)
+        {
+            assert!((a.longitude_deg - b.longitude_deg).abs() < 1e-7);
+            assert!((a.latitude_deg - b.latitude_deg).abs() < 1e-7);
+        }
+        assert!((back.roads[0].points[2].height_m - 13.1).abs() < 0.006);
+        assert_eq!(back.roads[0].kind, RoadKind::Residential);
+        assert!((back.trees[0].height_m - 14.0).abs() < 0.006);
+        // Encoding what was decoded gives the same bytes: nothing drifts.
+        assert_eq!(back.encode(), bytes);
+    }
+
+    #[test]
+    fn the_height_range_covers_everything() {
+        let (low, high) = sample().height_range_m().unwrap();
+        assert_eq!(low, 10.0);
+        assert!((high - 26.8).abs() < 1e-4);
+        assert_eq!(BuiltTile::empty(sample_id()).height_range_m(), None);
+        assert!(BuiltTile::empty(sample_id()).is_empty());
+    }
+
+    #[test]
+    fn damaged_bytes_are_refused_without_panicking() {
+        let bytes = sample().encode();
+        assert!(BuiltTile::decode(b"OWTT").is_err());
+        for cut in 0..bytes.len() {
+            assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut wrong_version = bytes.clone();
+        wrong_version[4] = 9;
+        assert!(matches!(
+            BuiltTile::decode(&wrong_version),
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(9)))
+        ));
+        // A count far larger than the bytes that follow must not allocate.
+        let mut huge = bytes[..7].to_vec();
+        huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x0f]);
+        assert!(BuiltTile::decode(&huge).is_err());
+    }
+}

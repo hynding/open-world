@@ -2,6 +2,10 @@
 //! The Earth viewer, headless: a small made-up tileset streamed through the
 //! null adapters.
 
+use ow_built::{
+    Building, BuiltTile, GeoPoint, Label, LabelKind, Road, RoadKind, RoadPoint, Roof, Tree,
+    TreeKind,
+};
 use ow_geo::{Geodetic, TileId};
 use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
@@ -182,4 +186,203 @@ fn a_missing_tileset_draws_nothing_and_does_not_stop_the_client() {
         assert_eq!(simulation.advance(FRAME), FrameControl::Continue);
     }
     assert_eq!(client(&simulation).ports().render.stats().instances, 0);
+}
+
+/// The coarsest and finest levels of the made-up built layer.
+const BUILT_LEVELS: (u8, u8) = (11, 12);
+
+fn point(east_deg: f64, north_deg: f64) -> GeoPoint {
+    GeoPoint {
+        longitude_deg: -118.4986 + east_deg,
+        latitude_deg: 34.0086 + north_deg,
+    }
+}
+
+/// One house, one street, one tree and one name beside the pier.
+fn city_block(id: TileId) -> BuiltTile {
+    let ground = GROUND_M;
+    BuiltTile {
+        id,
+        buildings: vec![Building {
+            footprint: vec![
+                point(0.0001, 0.0001),
+                point(0.0003, 0.0001),
+                point(0.0003, 0.0002),
+                point(0.0001, 0.0002),
+            ],
+            base_m: ground,
+            height_m: 9.0,
+            roof: Roof::Gabled,
+            roof_height_m: 2.0,
+            wall_color: [220, 210, 190],
+            roof_color: [150, 80, 60],
+        }],
+        roads: vec![Road {
+            points: vec![
+                RoadPoint {
+                    point: point(0.0, 0.00005),
+                    height_m: ground,
+                },
+                RoadPoint {
+                    point: point(0.0005, 0.00005),
+                    height_m: ground,
+                },
+            ],
+            width_m: 8.0,
+            kind: RoadKind::Residential,
+        }],
+        trees: vec![Tree {
+            point: point(0.0004, 0.00015),
+            base_m: ground,
+            height_m: 12.0,
+            crown_radius_m: 2.0,
+            kind: TreeKind::Palm,
+        }],
+        labels: vec![Label {
+            point: point(0.0002, 0.00015),
+            height_m: ground,
+            text: "Made-up Pier".to_owned(),
+            kind: LabelKind::Landmark,
+            rank: 1,
+        }],
+    }
+}
+
+/// The terrain of [`geodata`] with a built layer in `state` around the pier.
+fn geodata_with_city(state: &str) -> NullGeodata {
+    let mut geodata = geodata();
+    let mut index = TilesetIndex::new("built", state, SAMPLES, "made-up buildings");
+    let place = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
+    for level in BUILT_LEVELS.0..=BUILT_LEVELS.1 {
+        let at = TileId::containing(level, place.latitude_rad, place.longitude_rad);
+        let (x0, y0, x1, y1) = if level == BUILT_LEVELS.0 {
+            (at.x, at.y, at.x, at.y)
+        } else {
+            (at.x & !1, at.y & !1, at.x | 1, at.y | 1)
+        };
+        index.add_range(level, x0, y0, x1, y1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let id = TileId::new(level, x, y).unwrap();
+                let tile = if id == at {
+                    city_block(id)
+                } else {
+                    BuiltTile::empty(id)
+                };
+                let address = TileAddress {
+                    layer: "built".to_owned(),
+                    state: state.to_owned(),
+                    level,
+                    x,
+                    y,
+                };
+                geodata.insert_tile(address, tile.encode());
+            }
+        }
+    }
+    geodata.insert_index("built", state, index.to_text().into_bytes());
+    geodata
+}
+
+fn city_viewer(
+    geodata: NullGeodata,
+    config: EarthViewerConfig,
+) -> (Simulation, Arc<Mutex<EarthViewer>>) {
+    let mut ports = ClientPorts::null();
+    ports.geodata = Box::new(geodata);
+    let mut simulation = Simulation::single_player(ServerPorts::null(), ports, 60.0);
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(config)));
+    simulation
+        .client_mut()
+        .unwrap()
+        .add_module(Box::new(Shared(viewer.clone())));
+    (simulation, viewer)
+}
+
+#[test]
+fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
+    let (mut simulation, viewer) =
+        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+    run_until_settled(&mut simulation, &viewer);
+    let terrain = viewer.lock().unwrap().terrain_stats();
+    let built = viewer.lock().unwrap().built_stats();
+    assert_eq!(terrain.finest_level_shown, FINEST, "{terrain:?}");
+    assert_eq!(built.finest_level_shown, BUILT_LEVELS.1, "{built:?}");
+    assert!(built.shown >= 1, "{built:?}");
+    let render = client(&simulation).ports().render.stats();
+    // Each loaded built level holds the block once: a mesh and an instance
+    // each for its buildings, roads and trees, drawn with three materials
+    // shared by every tile.
+    let blocks = usize::from(BUILT_LEVELS.1 - BUILT_LEVELS.0) + 1;
+    assert_eq!(render.instances, terrain.loaded + 3 * blocks);
+    assert_eq!(render.materials, terrain.loaded + 3);
+}
+
+#[test]
+fn from_orbit_no_city_is_asked_for() {
+    let (mut simulation, viewer) =
+        city_viewer(geodata_with_city("base"), config(pier(20_000_000.0, -90.0)));
+    run_until_settled(&mut simulation, &viewer);
+    let built = viewer.lock().unwrap().built_stats();
+    assert_eq!((built.shown, built.loaded), (0, 0), "{built:?}");
+}
+
+#[test]
+fn a_state_without_its_own_layers_is_drawn_from_the_base_state() {
+    let (mut simulation, viewer) = city_viewer(
+        geodata_with_city("base"),
+        EarthViewerConfig {
+            state: "aftermath".to_owned(),
+            ..config(pier(300.0, -30.0))
+        },
+    );
+    run_until_settled(&mut simulation, &viewer);
+    let viewer = viewer.lock().unwrap();
+    assert_eq!(viewer.terrain_stats().finest_level_shown, FINEST);
+    assert!(viewer.built_stats().shown >= 1);
+}
+
+#[test]
+fn a_state_with_its_own_city_uses_it_and_the_base_terrain() {
+    let mut geodata = geodata_with_city("aftermath");
+    // The base state has a built index with no tiles at all.
+    let empty = TilesetIndex::new("built", "base", SAMPLES, "nothing");
+    geodata.insert_index("built", "base", empty.to_text().into_bytes());
+    let (mut simulation, viewer) = city_viewer(
+        geodata,
+        EarthViewerConfig {
+            state: "aftermath".to_owned(),
+            ..config(pier(300.0, -30.0))
+        },
+    );
+    run_until_settled(&mut simulation, &viewer);
+    let viewer = viewer.lock().unwrap();
+    assert_eq!(viewer.terrain_stats().finest_level_shown, FINEST);
+    assert!(viewer.built_stats().shown >= 1);
+}
+
+#[test]
+fn the_map_view_looks_straight_down_with_north_up_and_gives_the_view_back() {
+    let start = pier(300.0, -10.0);
+    let (mut simulation, viewer) = city_viewer(
+        geodata_with_city("base"),
+        EarthViewerConfig {
+            map: true,
+            ..config(CameraPose {
+                heading_rad: 1.0,
+                ..start
+            })
+        },
+    );
+    run_until_settled(&mut simulation, &viewer);
+    let mut viewer = viewer.lock().unwrap();
+    assert!(viewer.is_map());
+    let pose = viewer.pose();
+    assert!(pose.pitch_rad < -1.5, "{pose:?}");
+    assert_eq!(pose.heading_rad, 0.0);
+    assert!(pose.position.height_m >= 1_500.0);
+    viewer.set_map(false);
+    let pose = viewer.pose();
+    assert!((pose.heading_rad - 1.0).abs() < 1e-9, "{pose:?}");
+    assert!((pose.pitch_rad - start.pitch_rad).abs() < 1e-9, "{pose:?}");
 }

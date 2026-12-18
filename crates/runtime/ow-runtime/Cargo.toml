@@ -11,6 +11,7 @@ repository.workspace = true
 ow-math.workspace = true
 ow-geo.workspace = true
 ow-terrain.workspace = true
+ow-built.workspace = true
 ow-world.workspace = true
 ow-sky.workspace = true
 ow-entity.workspace = true

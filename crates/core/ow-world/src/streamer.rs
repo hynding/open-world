@@ -228,9 +228,19 @@ impl TileStreamer {
         let max_error_px = self.settings.max_screen_error_px * error_scale.max(1.0);
         let mut update = StreamUpdate::default();
         let mut wanted = BTreeMap::new();
-        for root in TileId::ROOTS {
-            if !self.index.contains(root) {
-                continue;
+        // A tileset that covers the globe always has its hemispheres
+        // loaded. One that covers a region starts from that region's
+        // coarsest tiles, and only where they are in view and near enough
+        // that a tile twice as coarse would not have done.
+        let regional = self.index.min_level().is_some_and(|level| level > 0);
+        for root in self.index.roots() {
+            let mut priority = ROOT_PRIORITY;
+            if regional {
+                let error = self.screen_error_px(root, view);
+                if error * 2.0 <= max_error_px || !self.region(root).is_visible(view) {
+                    continue;
+                }
+                priority = error as f32;
             }
             match self.tiles.get(&root) {
                 Some(TileState::Ready { .. }) => {
@@ -238,7 +248,7 @@ impl TileStreamer {
                 }
                 Some(TileState::Failed) => {}
                 Some(TileState::Requested) | None => {
-                    wanted.insert(root, ROOT_PRIORITY);
+                    wanted.insert(root, priority);
                 }
             }
         }
@@ -394,6 +404,61 @@ mod tests {
             .filter(|tile| TileId::containing(tile.level, latitude, longitude) == **tile)
             .count()
             == 1
+    }
+
+    /// A layer that covers only Santa Monica, from level 11 to level 15,
+    /// with a quarter of the terrain's samples so it refines four times
+    /// further away.
+    fn regional_index() -> TilesetIndex {
+        let mut index = TilesetIndex::new("built", "base", 17, "test");
+        let area = GeoRect::from_degrees(-118.6, 33.98, -118.44, 34.13);
+        for level in 11..=15 {
+            let (x0, y0, x1, y1) = TileId::range_covering(level, &area);
+            let shift = level - 11;
+            // Whole pyramids under each coarsest tile.
+            index.add_range(
+                level,
+                (x0 >> shift) << shift,
+                (y0 >> shift) << shift,
+                (((x1 >> shift) + 1) << shift) - 1,
+                (((y1 >> shift) + 1) << shift) - 1,
+            );
+        }
+        index
+    }
+
+    #[test]
+    fn a_regional_layer_is_ignored_from_far_away_and_refines_close_up() {
+        let index = regional_index();
+        assert_eq!(index.min_level(), Some(11));
+        assert!(!index.roots().is_empty());
+        let mut streamer = TileStreamer::new(index, QualityTier::High.settings(false));
+
+        let orbit = looking_down(34.03, -118.5, 5_000_000.0);
+        let far = streamer.update(&orbit, 1.0);
+        assert!(far.requests.is_empty() && far.visible.is_empty());
+
+        let elsewhere = looking_down(40.0, -100.0, 2_000.0);
+        let away = streamer.update(&elsewhere, 1.0);
+        assert!(away.requests.is_empty() && away.visible.is_empty());
+
+        let high = looking_down(34.03, -118.5, 50_000.0);
+        let coarse = settle(&mut streamer, &high);
+        assert!(!coarse.visible.is_empty());
+        assert!(
+            coarse.visible.iter().all(|tile| tile.level <= 12),
+            "{:?}",
+            coarse.visible
+        );
+
+        let low = looking_down(34.03, -118.5, 600.0);
+        let fine = settle(&mut streamer, &low);
+        assert!(fine.visible.iter().any(|tile| tile.level == 15));
+        assert!(covers_exactly_once(&fine.visible, 34.03, -118.5));
+
+        // Back in orbit the layer asks for nothing and draws nothing.
+        let gone = streamer.update(&orbit, 1.0);
+        assert!(gone.visible.is_empty() && gone.requests.is_empty());
     }
 
     #[test]

@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "ow-built"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-wire",
+]
+
+[[package]]
 name = "ow-ci"
 version = "0.1.0"
 
@@ -158,6 +167,7 @@ version = "0.1.0"
 name = "ow-runtime"
 version = "0.1.0"
 dependencies = [
+ "ow-built",
  "ow-entity",
  "ow-geo",
  "ow-math",
