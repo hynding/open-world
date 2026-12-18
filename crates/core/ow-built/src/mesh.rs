@@ -13,13 +13,18 @@ pub const ROAD_LIFT_M: f64 = 0.25;
 const MAX_MITER: f64 = 2.5;
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
+/// The number of sides of a tree's trunk.
+const TRUNK_SIDES: usize = 3;
 
 /// Triangles for part of a built tile.
 ///
 /// Positions are metres relative to `center`, in the Earth-centred frame's
-/// orientation, so the mesh is placed by translation alone. Every triangle
-/// has its own three vertices and a flat normal, and carries its colour on
-/// its vertices, so one plain material draws the whole mesh.
+/// orientation, so the mesh is placed by translation alone. Colour is
+/// carried on the vertices, so one plain material draws the whole mesh.
+/// Faces are flat: the triangles of one wall or one flat roof share their
+/// corners, and no vertex is shared between faces that meet at an edge.
+/// Roads and trees share vertices along their length and around their
+/// crowns, to keep their meshes small.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuiltMesh {
     /// The point the positions are relative to, in Earth-centred metres.
@@ -74,10 +79,40 @@ impl BuiltMesh {
         }
     }
 
+    /// Adds one vertex that triangles may share, and returns its index.
+    /// `None` when the mesh is full.
+    fn vertex(&mut self, position: DVec3, normal: DVec3, color: [f32; 4]) -> Option<u32> {
+        let index = u32::try_from(self.positions.len()).ok()?;
+        self.positions
+            .push((position - self.center).as_vec3().to_array());
+        self.normals
+            .push(normal.normalize_or(DVec3::Y).as_vec3().to_array());
+        self.colors.push(color);
+        Some(index)
+    }
+
+    /// Adds a triangle between vertices already in the mesh.
+    fn join(&mut self, corners: [Option<u32>; 3]) {
+        if let [Some(a), Some(b), Some(c)] = corners {
+            self.indices.extend([a, b, c]);
+        }
+    }
+
+    /// A flat four-cornered face whose two triangles share its corners.
     fn quad(&mut self, corners: [DVec3; 4], color: [f32; 4]) {
         let [a, b, c, d] = corners;
-        self.triangle([a, b, c], color);
-        self.triangle([a, c, d], color);
+        // The normal comes from whichever half has area, so a face with
+        // two corners together is still drawn.
+        let Some(normal) = (b - a)
+            .cross(c - a)
+            .try_normalize()
+            .or_else(|| (c - a).cross(d - a).try_normalize())
+        else {
+            return;
+        };
+        let [a, b, c, d] = corners.map(|corner| self.vertex(corner, normal, color));
+        self.join([a, b, c]);
+        self.join([a, c, d]);
     }
 }
 
@@ -225,8 +260,14 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building) {
             }
         }
         _ => {
+            // A flat roof: its triangles share the outline's corners.
+            let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+            let ring: Vec<Option<u32>> = (0..count)
+                .map(|index| mesh.vertex(top(index), up, roof))
+                .collect();
+            let pick = |index: usize| ring.get(index).copied().flatten();
             for [a, b, c] in triangulate(&corners) {
-                mesh.triangle([top(a), top(b), top(c)], roof);
+                mesh.join([pick(a), pick(b), pick(c)]);
             }
         }
     }
@@ -276,7 +317,8 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
     };
     // The left and right edge at each point, widened at bends so the road
     // keeps its width.
-    let mut edges: Vec<(DVec3, DVec3)> = Vec::with_capacity(line.len());
+    let mut edges: Vec<(Option<u32>, Option<u32>)> = Vec::with_capacity(line.len());
+    let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
     for (index, here) in line.iter().enumerate() {
         let before = index
             .checked_sub(1)
@@ -300,14 +342,17 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
         };
         // Left of the direction of travel, seen from above.
         let left = (-direction.1 * half * widen, direction.0 * half * widen);
+        let left_edge = site.world(here.0 + left.0, here.1 + left.1, here.2);
+        let right_edge = site.world(here.0 - left.0, here.1 - left.1, here.2);
         edges.push((
-            site.world(here.0 + left.0, here.1 + left.1, here.2),
-            site.world(here.0 - left.0, here.1 - left.1, here.2),
+            mesh.vertex(left_edge, up, color),
+            mesh.vertex(right_edge, up, color),
         ));
     }
     for pair in edges.windows(2) {
         if let [(left_a, right_a), (left_b, right_b)] = pair {
-            mesh.quad([*right_a, *right_b, *left_b, *left_a], color);
+            mesh.join([*right_a, *right_b, *left_b]);
+            mesh.join([*right_a, *left_b, *left_a]);
         }
     }
 }
@@ -321,14 +366,25 @@ pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
     mesh
 }
 
-/// A ring of points around the trunk line at a height and radius.
-fn ring(site: &Site, height: f64, radius: f64, turn: f64) -> [DVec3; CROWN_SIDES] {
-    let mut points = [DVec3::ZERO; CROWN_SIDES];
-    for (index, point) in points.iter_mut().enumerate() {
-        let angle = turn + std::f64::consts::TAU * index as f64 / CROWN_SIDES as f64;
-        *point = site.world(angle.cos() * radius, angle.sin() * radius, height);
+/// A ring of shared vertices around the trunk line at a height and
+/// radius, with normals pointing outwards and tilted by `lean` (0 is level,
+/// 1 is 45 degrees upwards).
+fn ring<const N: usize>(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (height, radius, turn, lean): (f64, f64, f64, f64),
+    color: [f32; 4],
+) -> [Option<u32>; N] {
+    let mut vertices = [None; N];
+    let centre = site.world(0.0, 0.0, height);
+    for (index, vertex) in vertices.iter_mut().enumerate() {
+        let angle = turn + std::f64::consts::TAU * index as f64 / N as f64;
+        let (east, north) = (angle.cos(), angle.sin());
+        let position = site.world(east * radius, north * radius, height);
+        let outward = site.world(east, north, height + lean) - centre;
+        *vertex = mesh.vertex(position, outward, color);
     }
-    points
+    vertices
 }
 
 fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
@@ -348,30 +404,33 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
     };
     let bark = linear([92, 72, 54], tone);
     let leaf = linear(leaf, tone);
+    let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
 
-    // The trunk: a thin column that tapers a little.
+    // The trunk: a thin three-sided column that tapers a little.
     let trunk_radius = (height * 0.025).max(0.12);
-    let foot = ring(&site, 0.0, trunk_radius, turn);
-    let neck = ring(&site, height * trunk_top, trunk_radius * 0.7, turn);
+    let foot: [Option<u32>; TRUNK_SIDES] = ring(mesh, &site, (0.0, trunk_radius, turn, 0.0), bark);
+    let neck: [Option<u32>; TRUNK_SIDES] = ring(
+        mesh,
+        &site,
+        (height * trunk_top, trunk_radius * 0.7, turn, 0.0),
+        bark,
+    );
+    for index in 0..TRUNK_SIDES {
+        let next = (index + 1) % TRUNK_SIDES;
+        let pick = |ring: &[Option<u32>; TRUNK_SIDES], i: usize| ring.get(i).copied().flatten();
+        mesh.join([pick(&foot, index), pick(&foot, next), pick(&neck, next)]);
+        mesh.join([pick(&foot, index), pick(&neck, next), pick(&neck, index)]);
+    }
     // The crown: a point below, a wide ring, a point above.
-    let wide = ring(&site, height * crown_wide, radius, turn);
-    let below = site.world(0.0, 0.0, height * crown_low);
-    let above = site.world(0.0, 0.0, height * crown_high);
+    let wide: [Option<u32>; CROWN_SIDES] =
+        ring(mesh, &site, (height * crown_wide, radius, turn, 0.35), leaf);
+    let below = mesh.vertex(site.world(0.0, 0.0, height * crown_low), -up, leaf);
+    let above = mesh.vertex(site.world(0.0, 0.0, height * crown_high), up, leaf);
     for index in 0..CROWN_SIDES {
         let next = (index + 1) % CROWN_SIDES;
-        let pick =
-            |points: &[DVec3; CROWN_SIDES], i: usize| points.get(i).copied().unwrap_or(DVec3::ZERO);
-        mesh.quad(
-            [
-                pick(&foot, index),
-                pick(&foot, next),
-                pick(&neck, next),
-                pick(&neck, index),
-            ],
-            bark,
-        );
-        mesh.triangle([pick(&wide, index), pick(&wide, next), above], leaf);
-        mesh.triangle([pick(&wide, next), pick(&wide, index), below], leaf);
+        let pick = |i: usize| wide.get(i).copied().flatten();
+        mesh.join([pick(index), pick(next), above]);
+        mesh.join([pick(next), pick(index), below]);
     }
 }
 
@@ -437,7 +496,8 @@ mod tests {
             .iter()
             .filter(|n| Vec3::from_array(**n).dot(up).abs() < 1e-3)
             .count();
-        assert_eq!(level, (4 * 2 + 2) * 3);
+        // Four walls of four shared corners each and two gable ends.
+        assert_eq!(level, 4 * 4 + 2 * 3);
         assert!(
             mesh.normals
                 .iter()
@@ -502,8 +562,10 @@ mod tests {
         assert!((low - (12.0 + ROAD_LIFT_M)).abs() < 0.02, "{low}");
         assert!((high - (13.1 + ROAD_LIFT_M)).abs() < 0.02, "{high}");
         // The first cross-section is as wide as the road.
+        // Vertices are shared: two for each of the road's three points.
+        assert_eq!(mesh.positions.len(), 3 * 2);
         let a = Vec3::from_array(mesh.positions[0]);
-        let d = Vec3::from_array(mesh.positions[5]);
+        let d = Vec3::from_array(mesh.positions[1]);
         assert!(
             ((a - d).length() - 9.0).abs() < 0.01,
             "{}",
@@ -516,7 +578,8 @@ mod tests {
         let tile = sample();
         let mesh = trees_mesh(&tile);
         check_sound(&mesh);
-        assert_eq!(mesh.triangle_count(), CROWN_SIDES * 4);
+        assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 2 + CROWN_SIDES * 2);
+        assert_eq!(mesh.positions.len(), TRUNK_SIDES * 2 + CROWN_SIDES + 2);
         let (low, high) = heights(&mesh);
         assert!(
             (low - 12.8).abs() < 0.01 && (high - 26.8).abs() < 0.01,

@@ -407,7 +407,8 @@ impl ClientModule for EarthViewer {
                 &format!(
                     "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
                      built: {} tiles shown to level {}, {} loaded; camera at {:.1} m, ground {:.1} m; \
-                     tile memory {:.0} MB of {:.0} MB allowed",
+                     tile memory {:.0} MB of {:.0} MB allowed \
+                     (terrain {:.0} MB, built {:.0} MB)",
                     self.frames,
                     terrain.shown,
                     terrain.finest_level_shown,
@@ -418,7 +419,9 @@ impl ClientModule for EarthViewer {
                     place.height_m,
                     ground.unwrap_or(f64::NAN),
                     (terrain.bytes + built.bytes) as f64 / 1_048_576.0,
-                    self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0
+                    self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0,
+                    terrain.bytes as f64 / 1_048_576.0,
+                    built.bytes as f64 / 1_048_576.0
                 ),
             );
         }
