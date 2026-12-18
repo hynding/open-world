@@ -18,11 +18,6 @@ const MAX_PICTURE_SIZE_PX: u32 = 2_048;
 const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
 /// Ground is rough: it has no mirror-like shine.
 const GROUND_ROUGHNESS: f32 = 1.0;
-/// Open water is smooth enough to shine under the sun.
-const WATER_ROUGHNESS: f32 = 0.35;
-/// A tile is open water when all of it lies within this many metres of sea
-/// level.
-const WATER_FLATNESS_M: f32 = 0.3;
 /// Heights are drawn at true scale.
 const TRUE_SCALE: f64 = 1.0;
 /// Bytes per mesh vertex: a position, a normal and a picture coordinate.
@@ -63,7 +58,6 @@ impl TileContent for TerrainContent {
             + mesh.indices.len() as u64 * 4
             + bytes.len() as u64;
         let (low, high) = tile.height_range_m();
-        let is_water = low.abs() <= WATER_FLATNESS_M && high.abs() <= WATER_FLATNESS_M;
         let failed = |error: RenderError| error.to_string();
         let picture = if tile.imagery().is_empty() {
             None
@@ -119,11 +113,7 @@ impl TileContent for TerrainContent {
                 BARE_GROUND_COLOR
             },
             base_color_texture: texture,
-            roughness: if is_water {
-                WATER_ROUGHNESS
-            } else {
-                GROUND_ROUGHNESS
-            },
+            roughness: GROUND_ROUGHNESS,
             ..MaterialDesc::default()
         }) {
             Ok(handle) => handle,

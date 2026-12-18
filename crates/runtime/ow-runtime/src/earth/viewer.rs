@@ -20,6 +20,12 @@ const MAP_TILT_RAD: f64 = 0.01;
 /// The map view shows names from this many times further than the ground
 /// view does.
 const MAP_LABEL_REACH: f64 = 4.0;
+/// How many frames after the first view has loaded the camera still
+/// returns to its starting height.
+const FRAMES_HELD_AFTER_LOADING: u64 = 3;
+/// The terrain may use the whole tile budget and the built layer half as
+/// much again.
+const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
 /// The height of the credit line, in logical pixels.
 const CREDIT_TEXT_PX: f32 = 11.0;
 /// The gap between the credit line and the screen's corner, in logical
@@ -93,6 +99,14 @@ pub struct EarthViewer {
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
+    /// True until the first view has loaded or the player moves: the
+    /// camera keeps returning to its starting height, so that a start at
+    /// street level is not left hanging where coarse early terrain pushed it.
+    holding_start_height: bool,
+    /// The frame on which the first view finished loading.
+    settled_at: Option<u64>,
+    /// The tier's tile memory budget for one layer, in bytes.
+    tile_memory_bytes: u64,
     /// The heading and pitch to return to when the map view closes.
     before_map: Option<(f64, f64)>,
     sky: SkyLayer,
@@ -116,6 +130,9 @@ impl EarthViewer {
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
+            holding_start_height: true,
+            settled_at: None,
+            tile_memory_bytes: 0,
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             governor: Governor::new(60.0),
@@ -259,6 +276,7 @@ impl ClientModule for EarthViewer {
             .unwrap_or_else(|| QualityTier::for_device(&device));
         let settings = self.tier.settings(platform.browser);
         self.governor = Governor::new(settings.target_frames_per_second);
+        self.tile_memory_bytes = settings.tile_memory_bytes;
         self.terrain = Some(TerrainLayer::new(
             &self.config.layer,
             &self.config.state,
@@ -319,6 +337,31 @@ impl ClientModule for EarthViewer {
         } else if self.map_on {
             self.advance_map(context, ground);
         } else {
+            // Only a press or a scroll is the player taking the controls; a
+            // pointer passing over the window, or a key released as the
+            // window opens, is not.
+            let steered = context.input.iter().any(|event| {
+                matches!(
+                    event,
+                    InputEvent::Key { pressed: true, .. }
+                        | InputEvent::PointerButton { pressed: true, .. }
+                        | InputEvent::Scroll { .. }
+                )
+            });
+            // The ground height read this frame comes from the tiles of the
+            // frame before, so hold on for a few frames after the view has
+            // loaded to pick up the finest ground.
+            let loaded = self
+                .settled_at
+                .is_some_and(|frame| self.frames > frame + FRAMES_HELD_AFTER_LOADING);
+            if steered || loaded {
+                self.holding_start_height = false;
+            }
+            if self.holding_start_height {
+                let mut pose = self.camera.pose();
+                pose.position.height_m = self.config.start.position.height_m;
+                self.camera.set_pose(pose);
+            }
             self.camera.apply_input(context.input);
             self.camera.advance(context.elapsed_seconds, ground);
         }
@@ -355,6 +398,7 @@ impl ClientModule for EarthViewer {
         }
         if self.is_settled() && !self.announced_settled {
             self.announced_settled = true;
+            self.settled_at = Some(self.frames);
             let terrain = self.terrain_stats();
             let built = self.built_stats();
             context.ports.telemetry.log(
@@ -362,14 +406,19 @@ impl ClientModule for EarthViewer {
                 "earth_viewer",
                 &format!(
                     "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
-                     built: {} tiles shown to level {}, {} loaded",
+                     built: {} tiles shown to level {}, {} loaded; camera at {:.1} m, ground {:.1} m; \
+                     tile memory {:.0} MB of {:.0} MB allowed",
                     self.frames,
                     terrain.shown,
                     terrain.finest_level_shown,
                     terrain.loaded,
                     built.shown,
                     built.finest_level_shown,
-                    built.loaded
+                    built.loaded,
+                    place.height_m,
+                    ground.unwrap_or(f64::NAN),
+                    (terrain.bytes + built.bytes) as f64 / 1_048_576.0,
+                    self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0
                 ),
             );
         }

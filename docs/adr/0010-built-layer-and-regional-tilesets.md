@@ -49,10 +49,11 @@ everything that did not change.
   the tiles being drawn, keeps the most important that do not overlap, and
   submits them as text widgets with the data credit. No new port call was
   needed.
-- **Open water is terrain with a smoother surface for now.** A terrain tile
-  lying wholly at sea level is drawn with low roughness so it shines under
-  the sun. Waves, shore foam and depth colour belong to the water work in a
-  later phase.
+- **Open water stays part of the terrain picture for now.** Making whole
+  sea tiles smoother was tried and rejected: tiles that hold both land and
+  sea cannot be smoothed, so the sea showed its tiles as patches. A water
+  surface of its own, with waves, shore foam and depth colour, belongs to
+  the water work in a later phase.
 
 ## Consequences
 
@@ -63,5 +64,3 @@ everything that did not change.
   important buildings later; the tile format has a version number for that.
 - The built layer has its own memory share (half the tier's tile budget) on
   top of the terrain's.
-- A coast tile that holds both land and sea is not shiny; the seam is
-  visible in strong sun glint. Accepted until water has its own surface.
