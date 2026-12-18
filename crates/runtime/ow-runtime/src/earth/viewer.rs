@@ -67,6 +67,7 @@ pub struct EarthViewer {
     tour_seconds: f64,
     pointer_captured: bool,
     announced_settled: bool,
+    frames: u64,
 }
 
 impl EarthViewer {
@@ -83,6 +84,7 @@ impl EarthViewer {
             tour_seconds: 0.0,
             pointer_captured: false,
             announced_settled: false,
+            frames: 0,
             config,
         }
     }
@@ -156,6 +158,7 @@ impl ClientModule for EarthViewer {
     }
 
     fn frame(&mut self, context: &mut ClientContext<'_>) {
+        self.frames += 1;
         if Self::pressed(context.input, Key::Escape) {
             context.request_exit();
         }
@@ -213,8 +216,8 @@ impl ClientModule for EarthViewer {
                     Severity::Info,
                     "earth_viewer",
                     &format!(
-                        "terrain settled: {} tiles shown to level {}, {} loaded",
-                        stats.shown, stats.finest_level_shown, stats.loaded
+                        "terrain settled after {} frames: {} tiles shown to level {}, {} loaded",
+                        self.frames, stats.shown, stats.finest_level_shown, stats.loaded
                     ),
                 );
             }

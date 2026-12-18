@@ -111,10 +111,13 @@ impl QualityTier {
             max_requests_in_flight,
             max_tile_builds_per_frame,
         ) = match self {
-            Self::Low => (6.0, 192, 6, 2),
-            Self::Medium => (4.0, 384, 8, 3),
-            Self::High => (2.5, 768, 12, 4),
-            Self::Ultra => (1.5, 1536, 16, 6),
+            // A tile's geometric error is about one pixel of its picture, so
+            // the allowed error is also how many screen pixels one picture
+            // pixel may cover: 1 is as sharp as the data, 3 is soft.
+            Self::Low => (3.0, 192, 8, 3),
+            Self::Medium => (2.0, 384, 12, 4),
+            Self::High => (1.5, 768, 16, 6),
+            Self::Ultra => (1.0, 1536, 24, 8),
         };
         QualitySettings {
             max_screen_error_px,
