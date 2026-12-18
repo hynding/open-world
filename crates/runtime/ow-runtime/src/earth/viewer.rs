@@ -26,6 +26,11 @@ const FRAMES_HELD_AFTER_LOADING: u64 = 3;
 /// The terrain may use the whole tile budget and the built layer half as
 /// much again.
 const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
+/// From this height above the ground, in metres, names are shown from
+/// their full distance.
+const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
+/// The share of their full distance names are shown from at eye height.
+const GROUND_LABEL_REACH: f64 = 0.12;
 /// The height of the credit line, in logical pixels.
 const CREDIT_TEXT_PX: f32 = 11.0;
 /// The gap between the credit line and the screen's corner, in logical
@@ -218,12 +223,24 @@ impl EarthViewer {
     }
 
     /// The names and the data credit to draw over the scene.
-    fn interface(&self, view: &ow_world::View, viewport: ow_port_platform::Viewport) -> UiFrame {
+    fn interface(
+        &self,
+        view: &ow_world::View,
+        viewport: ow_port_platform::Viewport,
+        above_ground_m: f64,
+    ) -> UiFrame {
         let mut widgets = Vec::new();
         if self.labels_on
             && let Some(built) = &self.built
         {
-            let reach = if self.map_on { MAP_LABEL_REACH } else { 1.0 };
+            // Names are not hidden by what stands in front of them, so
+            // near the ground, where buildings fill the view, only names
+            // close by are shown.
+            let reach = if self.map_on {
+                MAP_LABEL_REACH
+            } else {
+                (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
+            };
             widgets = place_labels(built.labels(), view, viewport, reach);
         }
         let credits: Vec<&str> = [
@@ -427,10 +444,11 @@ impl ClientModule for EarthViewer {
         }
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
-        let _ = context
-            .ports
-            .ui
-            .submit(self.interface(&view, context.viewport));
+        let _ = context.ports.ui.submit(self.interface(
+            &view,
+            context.viewport,
+            place.height_m - ground.unwrap_or(0.0),
+        ));
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
