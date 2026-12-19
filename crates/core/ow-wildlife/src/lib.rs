@@ -6,9 +6,14 @@
 //! your neighbours, stay with the group) around a point that wanders
 //! over its habitat. Everything is drawn from a seed, the same on every
 //! machine.
+//!
+//! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
+//! it cannot follow and cowers when the ground shakes.
 
+mod dog;
 mod group;
 mod species;
 
+pub use dog::{Dog, DogMood, DogRules, DogSees};
 pub use group::{Animal, Group};
 pub use species::{Habitat, Species, WildlifeRules};

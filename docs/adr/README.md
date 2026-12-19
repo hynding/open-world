@@ -25,3 +25,4 @@ core crate, and any exception to the engineering standards.
 | [0017](0017-pushes-and-the-law.md) | Pushes and the law |
 | [0018](0018-the-submersible.md) | The submersible |
 | [0019](0019-earthquakes.md) | Earthquakes |
+| [0020](0020-the-pet-dog.md) | The pet dog |

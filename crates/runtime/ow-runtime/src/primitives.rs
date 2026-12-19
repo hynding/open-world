@@ -549,6 +549,50 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 shade(color, 0.7),
             );
         }
+        StandIn::Dog => {
+            // Four legs, a body, a neck and head, ears and a tail.
+            let legs = h * 0.42;
+            for (x, z) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.32), (0.3, 0.32)] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * x, floor + legs * 0.5, l * z),
+                    Vec3::new(w * 0.25, legs, l * 0.1),
+                    shade(color, 0.8),
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + legs + h * 0.16, l * 0.02),
+                Vec3::new(w, h * 0.32, l * 0.72),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.82, -l * 0.4),
+                Vec3::new(w * 0.7, h * 0.3, l * 0.2),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.76, -l * 0.47),
+                Vec3::new(w * 0.4, h * 0.14, l * 0.06),
+                shade(color, 0.6),
+            );
+            for side in [-0.28, 0.28] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * side, floor + h * 0.96, -l * 0.36),
+                    Vec3::new(w * 0.14, h * 0.08, l * 0.06),
+                    shade(color, 0.6),
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.72, l * 0.44),
+                Vec3::new(w * 0.14, h * 0.3, l * 0.12),
+                shade(color, 0.8),
+            );
+        }
         StandIn::Submersible => {
             // Two skids, the pressure hull, a glass nose, a hatch tower
             // on top and a thruster each side of the stern.
@@ -647,6 +691,7 @@ mod figure_tests {
             (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
+            (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());

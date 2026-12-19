@@ -29,6 +29,7 @@ mod day;
 mod fire;
 mod knock;
 mod law;
+mod pet;
 mod quake;
 mod replay;
 mod sub;
@@ -41,6 +42,7 @@ pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use fire::{FireReport, check_fire};
 pub use knock::{KnockReport, check_knock};
 pub use law::{LawReport, check_law};
+pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use sub::{SubReport, check_sub};
@@ -470,6 +472,8 @@ struct Shared {
     traffic: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
     animals: (usize, usize),
+    /// Where every dog drawn is.
+    dogs: Vec<Geodetic>,
     /// How many of the people are shopkeepers at their counters.
     keepers: usize,
     /// What the server has said is not as built.
@@ -559,6 +563,21 @@ impl ClientModule for Scripted {
                 .count()
         };
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
+        shared.dogs = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Dog,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
         shared.traffic = context
             .snapshot
             .entities
@@ -702,6 +721,19 @@ impl Session {
     fn people_out(&self) -> usize {
         let shared = lock(&self.shared);
         shared.people.len().saturating_sub(shared.keepers)
+    }
+
+    /// Where every dog the client is shown is, in metres east and north
+    /// of the start.
+    fn dogs(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .dogs
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
     }
 
     /// How many birds and how many dolphins the client is shown.

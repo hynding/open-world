@@ -55,11 +55,15 @@ pub enum StandIn {
     /// A small submersible. The size is width, height and length; the
     /// origin is at the middle of the hull.
     Submersible,
+    /// A dog on its four legs. The size is width, height to the top of
+    /// the head and length nose to tail; the origin is on the ground
+    /// under its middle and -Z is nose first.
+    Dog,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -71,6 +75,7 @@ impl StandIn {
         Self::Bird,
         Self::Dolphin,
         Self::Submersible,
+        Self::Dog,
     ];
 }
 
