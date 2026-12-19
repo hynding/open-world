@@ -133,8 +133,13 @@ pub struct PlayControls {
     push_presses: u32,
     /// The name being typed into the search, while one is.
     typing: Option<String>,
+    /// Whether what is being typed is to be said to the session, not
+    /// searched for.
+    saying: bool,
     /// A name that has been typed and not yet taken.
     asked: Option<String>,
+    /// Something typed to say and not yet taken.
+    said: Option<String>,
     sequence: u32,
 }
 
@@ -152,14 +157,31 @@ impl PlayControls {
             bag_presses: 0,
             push_presses: 0,
             typing: None,
+            saying: false,
             asked: None,
+            said: None,
             sequence: 0,
         }
     }
 
     /// The name being typed into the search, while one is.
     pub fn typing(&self) -> Option<&str> {
-        self.typing.as_deref()
+        self.typing.as_deref().filter(|_| !self.saying)
+    }
+
+    /// What is being typed to say to the session, while something is.
+    pub fn saying(&self) -> Option<&str> {
+        self.typing.as_deref().filter(|_| self.saying)
+    }
+
+    /// Whether the keys are spelling something out.
+    pub fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    /// What the player has finished typing to say, once.
+    pub fn take_said(&mut self) -> Option<String> {
+        self.said.take()
     }
 
     /// The name the player has finished typing, once. An empty name means
@@ -179,14 +201,26 @@ impl PlayControls {
             return;
         };
         match key {
+            Key::Enter if self.saying => {
+                self.said = self.typing.take().filter(|text| !text.trim().is_empty());
+                self.saying = false;
+            }
             Key::Enter => self.asked = self.typing.take(),
-            Key::Escape => self.typing = None,
+            Key::Escape => {
+                self.typing = None;
+                self.saying = false;
+            }
             Key::Backspace => {
                 text.pop();
             }
             other => {
                 if let Some(letter) = typed(other)
-                    && text.chars().count() < MAX_SEARCH_CHARS
+                    && text.chars().count()
+                        < if self.saying {
+                            ow_session::MAX_CHAT_CHARS
+                        } else {
+                            MAX_SEARCH_CHARS
+                        }
                 {
                     text.push(letter);
                 }
@@ -240,13 +274,14 @@ impl PlayControls {
                             self.push_presses = self.push_presses.wrapping_add(1);
                         }
                         Key::Escape if pressed => self.choose(0),
-                        Key::T if pressed => {
+                        Key::T | Key::Enter if pressed => {
                             // Nothing stays held while a name is typed.
                             self.held = Held {
                                 pointer: self.held.pointer,
                                 ..Held::default()
                             };
                             self.typing = Some(String::new());
+                            self.saying = key == Key::Enter;
                         }
                         other if pressed => {
                             if let Some(number) = digit(other) {
@@ -374,6 +409,34 @@ mod tests {
 
     fn key(key: Key, pressed: bool) -> InputEvent {
         InputEvent::Key { key, pressed }
+    }
+
+    #[test]
+    fn enter_opens_a_line_to_say_and_enter_sends_it() {
+        let mut controls = PlayControls::new(1.0);
+        let moving = controls.handle(&[key(Key::W, true)], 0.016);
+        assert_eq!(moving.forward, 1.0);
+        let typing = controls.handle(
+            &[
+                key(Key::Enter, true),
+                key(Key::H, true),
+                key(Key::I, true),
+                key(Key::W, true),
+            ],
+            0.016,
+        );
+        // Nothing is held while typing, and the keys spell words.
+        assert_eq!(typing.forward, 0.0);
+        assert_eq!(controls.saying(), Some("hiw"));
+        assert!(controls.typing().is_none() && controls.is_typing());
+        controls.handle(&[key(Key::Backspace, true), key(Key::Enter, true)], 0.016);
+        assert_eq!(controls.take_said().as_deref(), Some("hi"));
+        assert!(controls.take_said().is_none() && !controls.is_typing());
+        // Escape gives up a line, and an empty line says nothing.
+        controls.handle(&[key(Key::Enter, true), key(Key::A, true)], 0.016);
+        controls.handle(&[key(Key::Escape, true)], 0.016);
+        controls.handle(&[key(Key::Enter, true), key(Key::Enter, true)], 0.016);
+        assert!(controls.take_said().is_none() && controls.take_search().is_none());
     }
 
     #[test]

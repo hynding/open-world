@@ -29,9 +29,9 @@ library carries them is decided in open-world-earth.
   first time, on a change and on a refresh.
 - **Nothing is acknowledged.** Every entity a client holds is sent
   again in full within `net.refresh_seconds`, where something comes to
-  rest is sent twice, and a client forgets what it has not heard of
-  for `net.keep_seconds`. A lost update is made good in a second and a
-  lost farewell in five.
+  rest is sent twice, a farewell is said in three updates, and a
+  client forgets what it has not heard of for `net.keep_seconds`. A
+  lost update is made good in a second.
 - **Rate, priority and budget.** `net.send_hz` updates a second.
   Things beyond `net.near_m` go in one update of `net.far_every`. Each
   client has `net.budget_bytes_s`; new things and nearer things go

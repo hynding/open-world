@@ -29,6 +29,8 @@ pub const UPDATE_MAGIC: [u8; 4] = *b"OWUP";
 const MIN_ENTRY_BYTES: usize = 1 + 1 + 12 + 8;
 /// The bytes an update takes before its first entry, at most.
 const HEADER_BYTES: usize = 4 + 5 + 10 + 4 + 10 + 24 + 5 + 5;
+/// In how many updates a client is told to forget an entity.
+const FAREWELLS: u8 = 3;
 /// How many places of an entity a client keeps to move between.
 const SAMPLES_KEPT: usize = 4;
 /// Nothing is led ahead of what was told when that would have it going
@@ -275,6 +277,10 @@ pub struct PeerView {
     /// Bytes this client may still be sent, carried from earlier sends.
     allowance: f64,
     sends: u64,
+    /// Entities the client is being told to forget, and in how many
+    /// more updates it will be told: a farewell is said several times
+    /// in case one is lost.
+    farewells: BTreeMap<NetId, u8>,
 }
 
 struct Due<'a> {
@@ -370,7 +376,15 @@ impl PeerView {
             .collect();
         for id in &gone {
             self.sent.remove(id);
+            self.farewells.insert(*id, FAREWELLS);
         }
+        // Whatever has come back is not to be forgotten after all.
+        self.farewells.retain(|id, _| !wanted.contains_key(id));
+        let gone: Vec<NetId> = self.farewells.keys().copied().collect();
+        self.farewells.retain(|_, left| {
+            *left -= 1;
+            *left > 0
+        });
 
         let origin_m = eye
             .or_else(|| snapshot.entities.first().map(|e| e.transform.translation))
@@ -783,9 +797,15 @@ mod tests {
         assert!(later[0].entries.iter().all(|entry| entry.look.is_some()));
         // One leaves the world and is said to be gone.
         moved.remove(1);
-        let after = view.updates(&world(83, moved), eye, &rules, HZ, 1 << 20);
+        let after = view.updates(&world(83, moved.clone()), eye, &rules, HZ, 1 << 20);
         assert_eq!(after[0].gone, vec![NetId(2)]);
         assert_eq!(view.held(), 1);
+        // The farewell is said three times in all, in case one is lost.
+        let again = view.updates(&world(86, moved.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(again[0].gone, vec![NetId(2)]);
+        let _ = view.updates(&world(89, moved.clone()), eye, &rules, HZ, 1 << 20);
+        let quiet = view.updates(&world(92, moved), eye, &rules, HZ, 1 << 20);
+        assert!(quiet[0].gone.is_empty());
     }
 
     #[test]

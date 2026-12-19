@@ -9,6 +9,7 @@
 
 mod client;
 pub mod earth;
+mod lobby;
 mod origin;
 pub mod play;
 mod ports;
@@ -18,7 +19,8 @@ mod server;
 mod simulation;
 pub mod test_scene;
 
-pub use client::{Client, ClientContext, ClientModule};
+pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use lobby::{AdminRequest, AdminRequests, LobbyRules, Member, Members, ServerName};
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;

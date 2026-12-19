@@ -27,6 +27,16 @@ pub enum MessageKind {
     Damage,
     /// An [`crate::Update`]: what one client is told of the world.
     Update,
+    /// A [`crate::Hello`].
+    Hello,
+    /// A [`crate::Welcome`].
+    Welcome,
+    /// A [`crate::Refusal`].
+    Refusal,
+    /// A [`crate::Chat`].
+    Chat,
+    /// A [`crate::Roster`].
+    Roster,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -37,6 +47,11 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == STATUS_MAGIC => Some(MessageKind::Status),
         magic if magic == ow_destruction::DAMAGE_MAGIC => Some(MessageKind::Damage),
         magic if magic == crate::UPDATE_MAGIC => Some(MessageKind::Update),
+        magic if magic == crate::HELLO_MAGIC => Some(MessageKind::Hello),
+        magic if magic == crate::WELCOME_MAGIC => Some(MessageKind::Welcome),
+        magic if magic == crate::REFUSAL_MAGIC => Some(MessageKind::Refusal),
+        magic if magic == crate::CHAT_MAGIC => Some(MessageKind::Chat),
+        magic if magic == crate::ROSTER_MAGIC => Some(MessageKind::Roster),
         _ => None,
     }
 }

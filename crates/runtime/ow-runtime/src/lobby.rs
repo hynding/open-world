@@ -1,0 +1,448 @@
+//! Who is let into a session, what they are called, and what is said.
+//!
+//! The server half runs this before its modules on every tick. A
+//! client in the same process is a member from the moment it connects.
+//! A client across a network must say hello first: it is welcomed, or
+//! refused and cut off. Members' talk is passed on to everyone, whoever
+//! runs the server can put someone out or keep them out, and the list
+//! of members is sent to all whenever it changes.
+
+use crate::Eyes;
+use ow_entity::World;
+use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
+use ow_port_telemetry::{Severity, TelemetryPort};
+use ow_rules::rule_struct;
+use ow_session::{
+    Chat, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Welcome,
+    clean_chat, clean_name, message_kind,
+};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// The name of a player who gave none.
+const DEFAULT_NAME: &str = "Player";
+/// The span over which talk is counted, in seconds.
+const CHAT_WINDOW_S: f64 = 10.0;
+
+rule_struct! {
+    /// Who may join a session and how much they may say.
+    pub struct LobbyRules under "session" {
+        /// The most players a session holds.
+        max_players: 32.0,
+        /// A player who comes back within this long is put back where
+        /// they were, with what they had, in seconds.
+        rejoin_seconds: 120.0,
+        /// The most lines one player may say in ten seconds.
+        chat_lines: 5.0,
+    }
+}
+
+/// One member of the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// The name they go by.
+    pub name: String,
+    /// The private number their device gave; 0 for none.
+    pub token: u64,
+}
+
+/// Who is in the session, kept as a resource of the server's world.
+#[derive(Debug, Clone, Default)]
+pub struct Members {
+    members: BTreeMap<PeerId, Member>,
+    left: Vec<(PeerId, Member)>,
+}
+
+impl Members {
+    /// One member.
+    pub fn of(&self, peer: PeerId) -> Option<&Member> {
+        self.members.get(&peer)
+    }
+
+    /// Every member.
+    pub fn iter(&self) -> impl Iterator<Item = (PeerId, &Member)> {
+        self.members.iter().map(|(peer, member)| (*peer, member))
+    }
+
+    /// How many members there are.
+    pub fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Whether nobody is in the session.
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
+    /// The members who left since the last tick.
+    pub fn left(&self) -> &[(PeerId, Member)] {
+        &self.left
+    }
+}
+
+/// Something whoever runs the server asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminRequest {
+    /// Put the member of this name out. They may come back.
+    Kick(String),
+    /// Put the member of this name out and keep them out.
+    Ban(String),
+    /// Say something to everyone as the server.
+    Say(String),
+}
+
+/// What whoever runs the server has asked for, put in the server's
+/// world as a resource by the host. It is taken on the next tick.
+#[derive(Debug, Clone, Default)]
+pub struct AdminRequests(pub Vec<AdminRequest>);
+
+/// What the server calls itself, as a resource of its world.
+#[derive(Debug, Clone, Default)]
+pub struct ServerName(pub String);
+
+/// The server's doorkeeper.
+#[derive(Default)]
+pub(crate) struct Lobby {
+    banned_tokens: BTreeSet<u64>,
+    banned_names: BTreeSet<String>,
+    /// When each member last spoke, in seconds.
+    spoke: BTreeMap<PeerId, VecDeque<f64>>,
+    /// When each token last left, in seconds.
+    went: BTreeMap<u64, f64>,
+    roster_sent: Roster,
+}
+
+fn send(net: &mut dyn NetPort, telemetry: &mut dyn TelemetryPort, to: PeerId, bytes: Vec<u8>) {
+    if let Err(error) = net.send(to, Delivery::ReliableOrdered, bytes) {
+        telemetry.log(
+            Severity::Warning,
+            "lobby",
+            &format!("message not sent to peer {}: {error}", to.0),
+        );
+    }
+}
+
+impl Lobby {
+    fn refuse(
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        peer: PeerId,
+        reason: RefusalReason,
+        words: String,
+    ) {
+        telemetry.log(
+            Severity::Info,
+            "lobby",
+            &format!("peer {} was refused: {words}", peer.0),
+        );
+        send(net, telemetry, peer, Refusal { reason, words }.encode());
+        net.disconnect(peer);
+    }
+
+    fn free_name(members: &Members, wanted: &str) -> String {
+        let taken = |name: &str| members.members.values().any(|member| member.name == name);
+        if !taken(wanted) {
+            return wanted.to_owned();
+        }
+        (2..)
+            .map(|number| format!("{wanted} {number}"))
+            .find(|name| !taken(name))
+            .unwrap_or_else(|| wanted.to_owned())
+    }
+
+    fn say_to_all(
+        members: &Members,
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        chat: &Chat,
+    ) {
+        let bytes = chat.encode();
+        for peer in members.members.keys() {
+            send(net, telemetry, *peer, bytes.clone());
+        }
+    }
+
+    fn put_out(
+        &mut self,
+        members: &mut Members,
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        name: &str,
+        ban: bool,
+    ) {
+        let Some((peer, member)) = members
+            .members
+            .iter()
+            .find(|(_, member)| member.name == name)
+            .map(|(peer, member)| (*peer, member.clone()))
+        else {
+            telemetry.log(
+                Severity::Info,
+                "lobby",
+                &format!("nobody here is called {name}"),
+            );
+            return;
+        };
+        let (reason, words) = if ban {
+            if member.token != 0 {
+                self.banned_tokens.insert(member.token);
+            }
+            self.banned_names.insert(member.name.clone());
+            (
+                RefusalReason::Banned,
+                "You have been banned from this server.",
+            )
+        } else {
+            (
+                RefusalReason::Kicked,
+                "You have been put out of the session.",
+            )
+        };
+        Self::refuse(net, telemetry, peer, reason, words.to_owned());
+        members.members.remove(&peer);
+        // Someone put out is not put back where they were.
+        self.went.remove(&member.token);
+        // With no number, so that no place is kept for them.
+        members.left.push((
+            peer,
+            Member {
+                name: member.name.clone(),
+                token: 0,
+            },
+        ));
+        let said = Chat {
+            from: String::new(),
+            text: format!(
+                "{} was {}.",
+                member.name,
+                if ban { "banned" } else { "put out" }
+            ),
+        };
+        Self::say_to_all(members, net, telemetry, &said);
+    }
+
+    /// One tick of the door: takes what arrived, lets people in and
+    /// out, passes talk on and sends the list of members if it changed.
+    pub(crate) fn take(
+        &mut self,
+        events: &[NetEvent],
+        world: &mut World,
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        seconds: f64,
+    ) {
+        let rules = world.resource::<LobbyRules>().copied().unwrap_or_default();
+        let server_name = world
+            .resource::<ServerName>()
+            .map(|name| name.0.clone())
+            .unwrap_or_default();
+        let remote = net.capabilities().remote;
+        let mut members = world.resource::<Members>().cloned().unwrap_or_default();
+        members.left.clear();
+
+        for event in events {
+            match event {
+                NetEvent::Connected(peer) if !remote => {
+                    let name = Self::free_name(&members, DEFAULT_NAME);
+                    members.members.insert(*peer, Member { name, token: 0 });
+                }
+                NetEvent::Connected(_) => {}
+                NetEvent::Disconnected(peer, _) => {
+                    self.spoke.remove(peer);
+                    if let Some(member) = members.members.remove(peer) {
+                        if member.token != 0 {
+                            self.went.insert(member.token, seconds);
+                        }
+                        telemetry.log(
+                            Severity::Info,
+                            "lobby",
+                            &format!("{} left; {} in the session", member.name, members.len()),
+                        );
+                        members.left.push((*peer, member));
+                    }
+                }
+                NetEvent::Message { from, bytes, .. } => match message_kind(bytes) {
+                    Some(MessageKind::Hello) => {
+                        let Ok(hello) = Hello::decode(bytes) else {
+                            continue;
+                        };
+                        if let Some(member) = members.members.get(from).cloned() {
+                            // Already in: a hello only renames, as from a
+                            // client in the same process.
+                            if let Some(name) = clean_name(&hello.name)
+                                && name != member.name
+                            {
+                                let mut others = members.clone();
+                                others.members.remove(from);
+                                let name = Self::free_name(&others, &name);
+                                members.members.insert(
+                                    *from,
+                                    Member {
+                                        name,
+                                        token: hello.token,
+                                    },
+                                );
+                            }
+                            continue;
+                        }
+                        let Some(wanted) = clean_name(&hello.name) else {
+                            Self::refuse(
+                                net,
+                                telemetry,
+                                *from,
+                                RefusalReason::BadName,
+                                "That name cannot be used.".to_owned(),
+                            );
+                            continue;
+                        };
+                        if hello.play_version != PLAY_FORMAT_VERSION {
+                            Self::refuse(
+                                net,
+                                telemetry,
+                                *from,
+                                RefusalReason::WrongVersion,
+                                format!(
+                                    "This server speaks version {PLAY_FORMAT_VERSION} and you \
+                                     speak version {}. Update to join.",
+                                    hello.play_version
+                                ),
+                            );
+                            continue;
+                        }
+                        if self.banned_tokens.contains(&hello.token)
+                            || self.banned_names.contains(&wanted)
+                        {
+                            Self::refuse(
+                                net,
+                                telemetry,
+                                *from,
+                                RefusalReason::Banned,
+                                "You are banned from this server.".to_owned(),
+                            );
+                            continue;
+                        }
+                        if members.len() as f64 >= rules.max_players {
+                            Self::refuse(
+                                net,
+                                telemetry,
+                                *from,
+                                RefusalReason::Full,
+                                format!("The session is full ({} players).", members.len()),
+                            );
+                            continue;
+                        }
+                        let name = Self::free_name(&members, &wanted);
+                        let back = hello.token != 0
+                            && self
+                                .went
+                                .remove(&hello.token)
+                                .is_some_and(|went| seconds - went <= rules.rejoin_seconds);
+                        members.members.insert(
+                            *from,
+                            Member {
+                                name: name.clone(),
+                                token: hello.token,
+                            },
+                        );
+                        telemetry.log(
+                            Severity::Info,
+                            "lobby",
+                            &format!(
+                                "{name} {}; {} in the session",
+                                if back { "came back" } else { "joined" },
+                                members.len()
+                            ),
+                        );
+                        send(
+                            net,
+                            telemetry,
+                            *from,
+                            Welcome {
+                                name: name.clone(),
+                                server_name: server_name.clone(),
+                                max_players: rules.max_players.max(0.0) as u32,
+                                back,
+                            }
+                            .encode(),
+                        );
+                        let said = Chat {
+                            from: String::new(),
+                            text: format!("{name} {}.", if back { "is back" } else { "joined" }),
+                        };
+                        Self::say_to_all(&members, net, telemetry, &said);
+                    }
+                    Some(MessageKind::Chat) => {
+                        let Some(member) = members.members.get(from) else {
+                            continue;
+                        };
+                        let Some(text) = Chat::decode(bytes)
+                            .ok()
+                            .and_then(|chat| clean_chat(&chat.text))
+                        else {
+                            continue;
+                        };
+                        let spoke = self.spoke.entry(*from).or_default();
+                        while spoke.front().is_some_and(|at| seconds - at > CHAT_WINDOW_S) {
+                            spoke.pop_front();
+                        }
+                        if spoke.len() as f64 >= rules.chat_lines {
+                            // Too much at once: the rest is not passed on.
+                            continue;
+                        }
+                        spoke.push_back(seconds);
+                        let said = Chat {
+                            from: member.name.clone(),
+                            text,
+                        };
+                        Self::say_to_all(&members, net, telemetry, &said);
+                    }
+                    _ => {}
+                },
+            }
+        }
+
+        let asked = world
+            .remove_resource::<AdminRequests>()
+            .map(|requests| requests.0)
+            .unwrap_or_default();
+        for request in asked {
+            match request {
+                AdminRequest::Kick(name) => {
+                    self.put_out(&mut members, net, telemetry, &name, false);
+                }
+                AdminRequest::Ban(name) => self.put_out(&mut members, net, telemetry, &name, true),
+                AdminRequest::Say(text) => {
+                    if let Some(text) = clean_chat(&text) {
+                        let said = Chat {
+                            from: String::new(),
+                            text,
+                        };
+                        Self::say_to_all(&members, net, telemetry, &said);
+                    }
+                }
+            }
+        }
+
+        // The list of members, to all of them, when it is not what
+        // they were last sent.
+        let roster = Roster {
+            members: members
+                .members
+                .iter()
+                .map(|(peer, member)| {
+                    let figure = world
+                        .resource::<Eyes>()
+                        .and_then(|eyes| eyes.figure_of(*peer));
+                    (member.name.clone(), figure)
+                })
+                .collect(),
+        };
+        if remote && roster != self.roster_sent {
+            let bytes = roster.encode();
+            for peer in members.members.keys() {
+                send(net, telemetry, *peer, bytes.clone());
+            }
+            self.roster_sent = roster;
+        }
+        world.insert_resource(members);
+    }
+}

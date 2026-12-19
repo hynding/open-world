@@ -65,15 +65,15 @@ pub struct TogetherReport {
 }
 
 /// One player's end of the session.
-struct Seat {
-    client: Client,
-    shared: Arc<Mutex<Shared>>,
-    peer: PeerId,
+pub(super) struct Seat {
+    pub(super) client: Client,
+    pub(super) shared: Arc<Mutex<Shared>>,
+    pub(super) peer: PeerId,
 }
 
 impl Seat {
     /// Where this player's own screen has them: metres east and north.
-    fn own(&self, frame: &LocalFrame) -> Option<(f64, f64)> {
+    pub(super) fn own(&self, frame: &LocalFrame) -> Option<(f64, f64)> {
         let place = lock(&self.shared).followed?;
         let local = frame.to_local(place.to_ecef());
         Some((local.x, -local.z))
@@ -91,7 +91,20 @@ impl Seat {
             .collect()
     }
 
-    fn activity(&self) -> Option<PlayerActivity> {
+    /// Says something to everyone, as the player would.
+    pub(super) fn say(&mut self, text: &str) {
+        let chat = ow_session::Chat {
+            from: String::new(),
+            text: text.to_owned(),
+        };
+        let _ = self
+            .client
+            .ports_mut()
+            .net
+            .broadcast(ow_port_net::Delivery::ReliableOrdered, chat.encode());
+    }
+
+    pub(super) fn activity(&self) -> Option<PlayerActivity> {
         lock(&self.shared)
             .status
             .as_ref()
@@ -100,21 +113,49 @@ impl Seat {
 }
 
 /// A server and its players on one hub.
-struct Table {
-    hub: NetHub,
-    server: Server,
-    seats: Vec<Seat>,
-    frame: LocalFrame,
-    frames: u32,
+pub(super) struct Table {
+    pub(super) hub: NetHub,
+    pub(super) server: Server,
+    pub(super) seats: Vec<Seat>,
+    pub(super) frame: LocalFrame,
+    pub(super) frames: u32,
 }
 
 impl Table {
     fn sit(&mut self) {
+        let next = self.seats.len() as u64 + 1;
+        self.sit_named(Some((&format!("Player {next}"), 1_000 + next)));
+    }
+
+    /// Seats a player who says hello by this name, with this private
+    /// number.
+    pub(super) fn sit_as(&mut self, name: &str, token: u64) {
+        self.sit_named(Some((name, token)));
+    }
+
+    /// Seats a client that connects and sends its controls but never
+    /// says hello.
+    pub(super) fn sit_silent(&mut self) {
+        self.sit_named(None);
+    }
+
+    /// Has the player in a seat leave, and takes the seat away.
+    pub(super) fn leave(&mut self, seat: usize) {
+        if seat < self.seats.len() {
+            let mut seat = self.seats.remove(seat);
+            seat.client.ports_mut().net.disconnect(NetHub::SERVER);
+        }
+    }
+
+    fn sit_named(&mut self, identity: Option<(&str, u64)>) {
         let net = self.hub.join();
         let peer = net.id();
         let mut ports = ClientPorts::null();
         ports.net = Box::new(net);
         let mut client = Client::new(ports);
+        if let Some((name, token)) = identity {
+            client.set_identity(name, token);
+        }
         let shared = Arc::new(Mutex::new(Shared::default()));
         client.add_module(Box::new(Scripted(shared.clone())));
         self.seats.push(Seat {
@@ -134,13 +175,13 @@ impl Table {
         self.frames += 1;
     }
 
-    fn run(&mut self, seconds: f64) {
+    pub(super) fn run(&mut self, seconds: f64) {
         for _ in 0..(seconds * RATE_HZ) as u32 {
             self.step();
         }
     }
 
-    fn until(
+    pub(super) fn until(
         &mut self,
         what: &str,
         seconds: f64,
@@ -177,7 +218,17 @@ impl Table {
         Some(worst)
     }
 
-    fn everyone_sees(&self, others: usize) -> bool {
+    /// Whether everyone but the player in one seat is on foot and
+    /// sees this many others.
+    pub(super) fn everyone_but(&self, seat: usize, others: usize) -> bool {
+        self.seats.iter().enumerate().all(|(index, held)| {
+            index == seat
+                || (held.activity() == Some(PlayerActivity::OnFoot)
+                    && lock(&held.shared).people.len() == others)
+        })
+    }
+
+    pub(super) fn everyone_sees(&self, others: usize) -> bool {
         self.seats.iter().all(|seat| {
             seat.activity() == Some(PlayerActivity::OnFoot)
                 && lock(&seat.shared).people.len() == others
@@ -185,7 +236,7 @@ impl Table {
     }
 }
 
-fn table(
+pub(super) fn table(
     physics: Box<dyn PhysicsPort>,
     adjust: impl FnOnce(&mut PlayConfig),
 ) -> Result<Table, String> {

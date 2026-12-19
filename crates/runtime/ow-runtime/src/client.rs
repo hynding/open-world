@@ -7,8 +7,29 @@ use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_session::{
-    ClientView, MessageKind, PlayerInput, PlayerStatus, Snapshot, Update, message_kind,
+    Chat, ClientView, Hello, MessageKind, PLAY_FORMAT_VERSION, PlayerInput, PlayerStatus, Refusal,
+    Roster, Snapshot, Update, Welcome, message_kind,
 };
+
+/// How many lines of talk a client keeps.
+const CHAT_KEPT: usize = 50;
+
+/// What a client knows of the session it is in, beyond the world.
+#[derive(Debug, Clone, Default)]
+pub struct SessionNews {
+    /// The server's welcome, once it has come.
+    pub welcome: Option<Welcome>,
+    /// The server's refusal, if it refused this client or put it out.
+    pub refusal: Option<Refusal>,
+    /// Why the connection ended, once it has.
+    pub ended: Option<String>,
+    /// Who is in the session.
+    pub roster: Roster,
+    /// The last things said, oldest first.
+    pub chat: Vec<Chat>,
+    /// How many things have been said in all: it goes up with each.
+    pub chat_count: u64,
+}
 
 /// What a client module can reach during a frame.
 pub struct ClientContext<'a> {
@@ -21,6 +42,8 @@ pub struct ClientContext<'a> {
     /// Everything the server has said is not as built, and how many times
     /// it has said so: the count goes up with each new record.
     pub damage: (&'a DamageBook, u64),
+    /// The session beyond the world: the welcome, who is here and talk.
+    pub session: &'a SessionNews,
     /// Input since the previous frame, in the order it happened.
     pub input: &'a [InputEvent],
     /// The size of the drawing area.
@@ -39,6 +62,18 @@ impl ClientContext<'_> {
             .ports
             .net
             .broadcast(Delivery::Unreliable, input.encode());
+    }
+
+    /// Says something to everyone in the session.
+    pub fn say(&mut self, text: &str) {
+        let chat = Chat {
+            from: String::new(),
+            text: text.to_owned(),
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, chat.encode());
     }
 
     /// Sets the camera, moving the renderer's origin to stay near it.
@@ -75,6 +110,9 @@ pub struct Client {
     origin: OriginTracker,
     snapshot: Snapshot,
     view: ClientView,
+    session: SessionNews,
+    /// The name and private number this client says hello with.
+    identity: Option<(String, u64)>,
     status: Option<PlayerStatus>,
     damage: DamageBook,
     damage_news: u64,
@@ -93,6 +131,8 @@ impl Client {
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
             view: ClientView::new(),
+            session: SessionNews::default(),
+            identity: None,
             status: None,
             damage: DamageBook::new(),
             damage_news: 0,
@@ -100,6 +140,33 @@ impl Client {
             started: false,
             exit_requested: false,
         }
+    }
+
+    /// Sets the name this client goes by and the private number that
+    /// lets a server know it again. It says hello with them when it
+    /// connects; a server across a network lets nobody in without.
+    pub fn set_identity(&mut self, name: &str, token: u64) {
+        self.identity = Some((name.to_owned(), token));
+    }
+
+    /// What this client knows of its session beyond the world.
+    pub fn session(&self) -> &SessionNews {
+        &self.session
+    }
+
+    fn say_hello(&mut self) {
+        let Some((name, token)) = &self.identity else {
+            return;
+        };
+        let hello = Hello {
+            play_version: PLAY_FORMAT_VERSION,
+            name: name.clone(),
+            token: *token,
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, hello.encode());
     }
 
     /// Adds a module. It runs after those added before it.
@@ -134,8 +201,17 @@ impl Client {
 
     fn receive(&mut self) {
         for event in self.ports.net.poll() {
-            let NetEvent::Message { bytes, .. } = event else {
-                continue;
+            let bytes = match event {
+                NetEvent::Message { bytes, .. } => bytes,
+                NetEvent::Connected(_) => {
+                    self.session.ended = None;
+                    self.say_hello();
+                    continue;
+                }
+                NetEvent::Disconnected(_, why) => {
+                    self.session.ended = Some(why);
+                    continue;
+                }
             };
             let outcome: Result<(), String> = match message_kind(&bytes) {
                 Some(MessageKind::Snapshot) => Snapshot::decode(&bytes)
@@ -172,8 +248,29 @@ impl Client {
                         self.damage_news += 1;
                     })
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Welcome) => Welcome::decode(&bytes)
+                    .map(|welcome| {
+                        self.session.refusal = None;
+                        self.session.welcome = Some(welcome);
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Refusal) => Refusal::decode(&bytes)
+                    .map(|refusal| self.session.refusal = Some(refusal))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Roster) => Roster::decode(&bytes)
+                    .map(|roster| self.session.roster = roster)
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Chat) => Chat::decode(&bytes)
+                    .map(|chat| {
+                        self.session.chat.push(chat);
+                        if self.session.chat.len() > CHAT_KEPT {
+                            self.session.chat.remove(0);
+                        }
+                        self.session.chat_count += 1;
+                    })
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
-                Some(MessageKind::Input) | None => Ok(()),
+                Some(MessageKind::Input | MessageKind::Hello) | None => Ok(()),
             };
             if let Err(error) = outcome {
                 self.ports.telemetry.log(
@@ -221,6 +318,7 @@ impl Client {
             origin,
             snapshot,
             status,
+            session,
             damage,
             damage_news,
             started,
@@ -232,6 +330,7 @@ impl Client {
             snapshot,
             status: status.as_ref(),
             damage: (damage, *damage_news),
+            session,
             input: &input,
             viewport,
             elapsed_seconds,

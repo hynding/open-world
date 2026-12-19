@@ -38,6 +38,11 @@ const PANEL_LINE_PX: f32 = 26.0;
 /// How far down the screen an open list starts, in logical pixels.
 const PANEL_TOP_PX: f32 = 150.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// How far above the bottom of the window talk begins, in pixels: clear
+/// of the credits.
+const TALK_ABOVE_PX: f32 = 60.0;
+/// How many things said are shown at once.
+const TALK_LINES: usize = 5;
 const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 
 /// A small round map, drawn with the player's heading at the top.
@@ -349,6 +354,50 @@ impl Hud {
     /// The map, to redraw when [`Hud::map_is_due`] says so.
     pub fn map_mut(&mut self) -> &mut Minimap {
         &mut self.map
+    }
+
+    /// The widgets for talk: the last things said, what the player is
+    /// typing to say, and a notice in the middle when the session has
+    /// ended or the server said no.
+    pub fn talk_widgets(lines: &[String], saying: Option<&str>, notice: &str) -> Vec<PlacedWidget> {
+        let text = |anchor, offset_px, text: String, size_px| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text,
+                size_px,
+                color: WHITE,
+            },
+        };
+        let mut widgets = Vec::new();
+        let mut y = -TALK_ABOVE_PX;
+        if let Some(saying) = saying {
+            widgets.push(text(
+                Anchor::BottomLeft,
+                [MARGIN_PX, y],
+                format!("Say: {saying}_"),
+                TEXT_PX,
+            ));
+            y -= TEXT_PX + 4.0;
+        }
+        for line in lines.iter().rev().take(TALK_LINES) {
+            widgets.push(text(
+                Anchor::BottomLeft,
+                [MARGIN_PX, y],
+                line.clone(),
+                TEXT_PX - 2.0,
+            ));
+            y -= TEXT_PX + 2.0;
+        }
+        if !notice.is_empty() {
+            widgets.push(text(
+                Anchor::Center,
+                [0.0, 0.0],
+                notice.to_owned(),
+                TEXT_PX + 2.0,
+            ));
+        }
+        widgets
     }
 
     /// The widgets for a player's status. `typing` is the name being

@@ -252,6 +252,16 @@ struct Prop {
     mass_kg: f32,
 }
 
+/// What is kept of a player who left, for when they come back.
+struct Parked {
+    place: Geodetic,
+    facing_rad: f64,
+    health: f64,
+    inventory: Inventory,
+    /// The second of play after which it is kept no longer.
+    until_s: f64,
+}
+
 /// A loose thing to put down: metres ahead, metres right, its solid shape,
 /// its drawn size in metres, its colour, its drawn shape and its density in
 /// kilograms per cubic metre.
@@ -438,6 +448,11 @@ pub struct PlayServer {
     surges: surge::Surges,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
+    /// Who may join and how long a place is kept for someone who left.
+    lobby_rules: crate::LobbyRules,
+    /// Players who left a short while ago, by the private number of
+    /// their device: where they were and what they had.
+    parked: BTreeMap<u64, Parked>,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -512,6 +527,7 @@ impl PlayServer {
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut view_rules = ow_session::ViewRules::default();
+        let mut lobby_rules = crate::LobbyRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -533,6 +549,7 @@ impl PlayServer {
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
+            .and_then(|()| lobby_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -558,6 +575,8 @@ impl PlayServer {
             surf: surf::Surfing::new(surf_rules),
             surges: surge::Surges::new(surge_rules),
             view_rules,
+            lobby_rules,
+            parked: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -597,6 +616,7 @@ impl PlayServer {
             self.surf.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.view_rules.rule_set(),
+            self.lobby_rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -744,11 +764,44 @@ impl PlayServer {
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
         }
+        // Someone who left a short while ago is put back where they
+        // were, with what they had.
+        let seconds = context.clock.simulated_seconds();
+        self.parked.retain(|_, parked| parked.until_s >= seconds);
+        let token = context
+            .world
+            .resource::<crate::Members>()
+            .and_then(|members| members.of(peer))
+            .map_or(0, |member| member.token);
+        let mut back = false;
+        if let Some(parked) = self.parked.remove(&token) {
+            place = parked.place;
+            place.height_m = 0.0;
+            character.facing_rad = parked.facing_rad;
+            character.health = parked.health;
+            inventory = parked.inventory;
+            back = true;
+        }
         let (entity, net_id) = spawn_replicated(
             context.world,
-            Self::person_transform(place, self.config.heading_rad),
+            Self::person_transform(place, character.facing_rad),
             Appearance::Hidden,
         );
+        if !self.players.is_empty() || back {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "a player {}; {} in the session",
+                    if back {
+                        "came back to where they were"
+                    } else {
+                        "joined"
+                    },
+                    self.players.len() + 1
+                ),
+            );
+        }
         self.players.insert(
             peer,
             Player {
@@ -796,6 +849,30 @@ impl PlayServer {
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
+        }
+        // Their place is kept for a while, unless they were put out.
+        let token = context
+            .world
+            .resource::<crate::Members>()
+            .and_then(|members| {
+                members
+                    .left()
+                    .iter()
+                    .find(|(left, _)| *left == peer)
+                    .map(|(_, member)| member.token)
+            })
+            .unwrap_or(0);
+        if token != 0 && self.lobby_rules.rejoin_seconds > 0.0 {
+            self.parked.insert(
+                token,
+                Parked {
+                    place: player.place,
+                    facing_rad: player.character.facing_rad,
+                    health: player.character.health,
+                    inventory: player.inventory.clone(),
+                    until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
+                },
+            );
         }
         if let Some(body) = player.body {
             let _ = context.ports.physics.remove_body(body);
@@ -1637,7 +1714,7 @@ impl PlayServer {
         let hour = self.hour(seconds);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             for (peer, player) in &self.players {
-                eyes.set(*peer, player.place.to_ecef());
+                eyes.set(*peer, player.place.to_ecef(), Some(player.net_id));
             }
         }
         // Across a network, a player is told how they are as often as
@@ -1720,6 +1797,7 @@ impl ServerModule for PlayServer {
 
     fn start(&mut self, context: &mut ServerContext<'_>) {
         context.world.insert_resource(self.view_rules);
+        context.world.insert_resource(self.lobby_rules);
         context.world.insert_resource(crate::Eyes::default());
         if let Some(problem) = &self.rule_problem {
             context.ports.telemetry.log(

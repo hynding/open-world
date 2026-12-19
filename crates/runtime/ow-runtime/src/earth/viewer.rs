@@ -18,6 +18,9 @@ use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
 
+/// How long something said stays on the screen, in seconds.
+const TALK_SHOWN_S: f64 = 10.0;
+
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -193,6 +196,9 @@ struct Play {
     notice: (String, u32),
     /// The money the player was last seen to have, so a change can be logged.
     money_cents: Option<i64>,
+    /// How many things said the player has been shown, and for how many
+    /// more seconds the last of them stay up.
+    talk: (u64, f64),
 }
 
 impl Play {
@@ -266,6 +272,7 @@ impl EarthViewer {
                 guide_drawn: None,
                 guide_material: None,
                 notice: (String::new(), 0),
+                talk: (0, 0.0),
                 money_cents: None,
             }),
             camera: FlyCamera::new(config.start),
@@ -369,8 +376,32 @@ impl EarthViewer {
         viewport: ow_port_platform::Viewport,
         above_ground_m: f64,
         status: Option<&PlayerStatus>,
+        session: &crate::SessionNews,
     ) -> UiFrame {
         let mut widgets = Vec::new();
+        if let Some(play) = &self.play {
+            let lines: Vec<String> = if play.talk.1 > 0.0 || play.controls.saying().is_some() {
+                session
+                    .chat
+                    .iter()
+                    .map(|chat| {
+                        if chat.from.is_empty() {
+                            format!("* {}", chat.text)
+                        } else {
+                            format!("{}: {}", chat.from, chat.text)
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let notice = match (&session.refusal, &session.ended) {
+                (Some(refusal), _) => refusal.words.clone(),
+                (None, Some(why)) => format!("The connection to the server ended: {why}."),
+                (None, None) => String::new(),
+            };
+            widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+        }
         // An open list is read without names written across it.
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
@@ -445,6 +476,14 @@ impl EarthViewer {
         };
         let input = play.controls.handle(context.input, context.elapsed_seconds);
         context.send_input(&input);
+        if let Some(text) = play.controls.take_said() {
+            context.say(&text);
+        }
+        if context.session.chat_count != play.talk.0 {
+            play.talk = (context.session.chat_count, TALK_SHOWN_S);
+        } else {
+            play.talk.1 = (play.talk.1 - context.elapsed_seconds).max(0.0);
+        }
         let Some(status) = context.status else {
             return false;
         };
@@ -713,7 +752,7 @@ impl ClientModule for EarthViewer {
         let typing = self
             .play
             .as_ref()
-            .is_some_and(|play| play.controls.typing().is_some());
+            .is_some_and(|play| play.controls.is_typing());
         let list_open = self.play.is_some()
             && context
                 .status
@@ -872,6 +911,7 @@ impl ClientModule for EarthViewer {
             context.viewport,
             place.height_m - ground.unwrap_or(0.0),
             context.status,
+            context.session,
         ));
         let light = self
             .sky

@@ -50,7 +50,13 @@ impl PlayServer {
                 .cloned()
                 .unwrap_or_default();
             let gone = inputs.gone().to_vec();
-            return (inputs, context.ports.net.peers(), gone);
+            // The members of the session, where a door is kept; on a
+            // bare server, whoever is connected.
+            let peers = match context.world.resource::<crate::Members>() {
+                Some(members) => members.iter().map(|(peer, _)| peer).collect(),
+                None => context.ports.net.peers(),
+            };
+            return (inputs, peers, gone);
         };
         let mut inputs = PlayerInputs::default();
         // After the last recorded tick the players stay as they were.

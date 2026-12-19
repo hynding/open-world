@@ -40,12 +40,13 @@ impl PlayerInputs {
         self.latest.insert(peer, input);
     }
 
-    fn take(&mut self, events: &[NetEvent]) {
+    fn take(&mut self, events: &[NetEvent], members: Option<&crate::Members>) {
         self.gone.clear();
         for event in events {
             match event {
                 NetEvent::Message { from, bytes, .. }
-                    if message_kind(bytes) == Some(MessageKind::Input) =>
+                    if message_kind(bytes) == Some(MessageKind::Input)
+                        && members.is_none_or(|members| members.of(*from).is_some()) =>
                 {
                     let Ok(input) = PlayerInput::decode(bytes) else {
                         continue;
@@ -74,18 +75,29 @@ impl PlayerInputs {
 /// is near its player; one with no place here is sent everything.
 #[derive(Debug, Clone, Default)]
 pub struct Eyes {
-    places: BTreeMap<PeerId, ow_math::DVec3>,
+    places: BTreeMap<PeerId, (ow_math::DVec3, Option<ow_session::NetId>)>,
 }
 
 impl Eyes {
     /// Where one player is, in metres in the Earth's frame.
     pub fn of(&self, peer: PeerId) -> Option<ow_math::DVec3> {
-        self.places.get(&peer).copied()
+        self.places.get(&peer).map(|(place, _)| *place)
     }
 
-    /// Says where one player is, in metres in the Earth's frame.
-    pub fn set(&mut self, peer: PeerId, place_m: ow_math::DVec3) {
-        self.places.insert(peer, place_m);
+    /// The entity that is one player, as clients know it.
+    pub fn figure_of(&self, peer: PeerId) -> Option<ow_session::NetId> {
+        self.places.get(&peer).and_then(|(_, figure)| *figure)
+    }
+
+    /// Says where one player is, in metres in the Earth's frame, and
+    /// which entity they are.
+    pub fn set(
+        &mut self,
+        peer: PeerId,
+        place_m: ow_math::DVec3,
+        figure: Option<ow_session::NetId>,
+    ) {
+        self.places.insert(peer, (place_m, figure));
     }
 
     /// Forgets a player who has gone.
@@ -146,6 +158,7 @@ pub struct Server {
     modules: Vec<Box<dyn ServerModule>>,
     /// What each client has been sent.
     views: BTreeMap<PeerId, PeerView>,
+    lobby: crate::lobby::Lobby,
     started: bool,
 }
 
@@ -161,6 +174,7 @@ impl Server {
             ports,
             modules: Vec::new(),
             views: BTreeMap::new(),
+            lobby: crate::lobby::Lobby::default(),
             started: false,
         }
     }
@@ -205,6 +219,7 @@ impl Server {
             ports,
             modules,
             views,
+            lobby,
             started,
         } = self;
         if !*started {
@@ -220,8 +235,26 @@ impl Server {
         let tick = clock.advance();
         // What the players' controls say now, for the modules to act on.
         let events = ports.net.poll();
+        lobby.take(
+            &events,
+            world,
+            ports.net.as_mut(),
+            ports.telemetry.as_mut(),
+            clock.tick().0 as f64 * clock.step_seconds(),
+        );
+        // Only members' controls count, and a member put out this tick
+        // is gone as surely as one who left.
+        let members = world.resource::<crate::Members>().cloned();
         if let Some(inputs) = world.resource_mut::<PlayerInputs>() {
-            inputs.take(&events);
+            inputs.take(&events, members.as_ref());
+            if let Some(members) = &members {
+                for (peer, _) in members.left() {
+                    if inputs.latest.remove(peer).is_some() || !inputs.gone.contains(peer) {
+                        inputs.gone.push(*peer);
+                    }
+                }
+                inputs.gone.dedup();
+            }
         }
         for module in modules.iter_mut() {
             let span = ports.telemetry.begin_span(module.name());
