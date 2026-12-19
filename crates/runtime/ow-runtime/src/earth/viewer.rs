@@ -199,6 +199,9 @@ struct Play {
     /// How many things said the player has been shown, and for how many
     /// more seconds the last of them stay up.
     talk: (u64, f64),
+    /// What of the session the log has been told: whether the welcome,
+    /// how many members, and whether the ending.
+    session_told: (bool, usize, bool),
 }
 
 impl Play {
@@ -273,6 +276,7 @@ impl EarthViewer {
                 guide_material: None,
                 notice: (String::new(), 0),
                 talk: (0, 0.0),
+                session_told: (false, 0, false),
                 money_cents: None,
             }),
             camera: FlyCamera::new(config.start),
@@ -478,6 +482,66 @@ impl EarthViewer {
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
             context.say(&text);
+        }
+        let session = context.session;
+        let mut news = Vec::new();
+        if let (Some(welcome), false) = (&session.welcome, play.session_told.0) {
+            play.session_told.0 = true;
+            news.push(format!(
+                "session: welcomed to \"{}\" as {}{}; it holds {}",
+                welcome.server_name,
+                welcome.name,
+                if welcome.back {
+                    ", back where they were"
+                } else {
+                    ""
+                },
+                welcome.max_players
+            ));
+        }
+        if session.roster.members.len() != play.session_told.1 {
+            play.session_told.1 = session.roster.members.len();
+            let names: Vec<&str> = session
+                .roster
+                .members
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
+            news.push(format!(
+                "session: {} here: {}",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        if session.chat_count != play.talk.0 {
+            // Only the newest lines are kept, so at most that many are told.
+            let fresh = usize::try_from(session.chat_count - play.talk.0).unwrap_or(usize::MAX);
+            let skip = session.chat.len().saturating_sub(fresh);
+            for chat in session.chat.iter().skip(skip) {
+                let from = if chat.from.is_empty() {
+                    "the server"
+                } else {
+                    &chat.from
+                };
+                news.push(format!("session: {from} said: {}", chat.text));
+            }
+        }
+        if !play.session_told.2 {
+            let ending = match (&session.refusal, &session.ended) {
+                (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
+                (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
+                (None, None) => None,
+            };
+            if let Some(ending) = ending {
+                play.session_told.2 = true;
+                news.push(ending);
+            }
+        }
+        for line in &news {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", line);
         }
         if context.session.chat_count != play.talk.0 {
             play.talk = (context.session.chat_count, TALK_SHOWN_S);
