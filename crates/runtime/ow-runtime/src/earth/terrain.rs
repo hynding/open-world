@@ -9,7 +9,7 @@ use ow_port_render::{
     RenderPort, TextureHandle,
 };
 use ow_port_telemetry::Severity;
-use ow_terrain::{TerrainTile, build_mesh, skirt_height_m};
+use ow_terrain::{TerrainTile, build_mesh, build_water_mesh, skirt_height_m};
 use ow_world::{QualitySettings, View};
 
 /// The largest side, in pixels, of a tile picture that will be accepted.
@@ -20,6 +20,16 @@ const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
 const GROUND_ROUGHNESS: f32 = 1.0;
 /// Heights are drawn at true scale.
 const TRUE_SCALE: f64 = 1.0;
+/// The level of the sea's surface, in metres above the ellipsoid.
+const SEA_LEVEL_M: f64 = 0.0;
+/// Water is drawn over ground lower than this far above the sea's level,
+/// in metres, so it reaches a little way under the shore.
+const WATER_REACH_M: f64 = 0.3;
+/// The colour of the water's surface: a deep blue-green that lets the
+/// ground beneath show through near the shore.
+const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
+/// Water is smooth enough to glint in the sun.
+const WATER_ROUGHNESS: f32 = 0.12;
 /// Bytes per mesh vertex: a position, a normal and a picture coordinate.
 const BYTES_PER_VERTEX: u64 = 32;
 
@@ -29,6 +39,8 @@ pub(crate) struct DrawnTile {
     texture: Option<TextureHandle>,
     material: MaterialHandle,
     instance: InstanceHandle,
+    /// The water surface over the tile's sea, when it has any.
+    water: Option<(MeshHandle, InstanceHandle)>,
     /// The heights, kept for ground queries.
     tile: TerrainTile,
 }
@@ -37,7 +49,69 @@ pub(crate) struct DrawnTile {
 pub type TerrainStats = LayerStats;
 
 /// How terrain tiles are built.
-pub(crate) struct TerrainContent;
+#[derive(Default)]
+pub(crate) struct TerrainContent {
+    /// The one material every tile's water shares, made when first needed.
+    water_material: Option<MaterialHandle>,
+}
+
+impl TerrainContent {
+    /// Adds the water surface over a tile's sea. A tile with no ground
+    /// below the sea's level has none, and a renderer that refuses it
+    /// leaves the tile without, which is not worth losing the ground for.
+    fn water(
+        &mut self,
+        render: &mut dyn RenderPort,
+        tile: &TerrainTile,
+    ) -> Option<(MeshHandle, InstanceHandle, u64)> {
+        // Only ground truly under the sea counts; a shore at the sea's own
+        // level is not water.
+        if f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M {
+            return None;
+        }
+        let water = build_water_mesh(tile, SEA_LEVEL_M, WATER_REACH_M)?;
+        let material = match self.water_material {
+            Some(material) => material,
+            None => {
+                let material = render
+                    .create_material(MaterialDesc {
+                        base_color: WATER_COLOR,
+                        roughness: WATER_ROUGHNESS,
+                        alpha_blend: true,
+                        double_sided: true,
+                        ..MaterialDesc::default()
+                    })
+                    .ok()?;
+                self.water_material = Some(material);
+                material
+            }
+        };
+        let bytes =
+            water.positions.len() as u64 * BYTES_PER_VERTEX + water.indices.len() as u64 * 4;
+        let mesh = render
+            .create_mesh(MeshData {
+                positions: water.positions,
+                normals: water.normals,
+                uvs: water.uvs,
+                colors: Vec::new(),
+                indices: water.indices,
+            })
+            .ok()?;
+        match render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform::from_translation(water.center),
+            casts_shadows: false,
+            visible: false,
+        }) {
+            Ok(instance) => Some((mesh, instance, bytes)),
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
+                None
+            }
+        }
+    }
+}
 
 impl TileContent for TerrainContent {
     type Drawn = DrawnTile;
@@ -136,12 +210,17 @@ impl TileContent for TerrainContent {
                 return Err(failed(error));
             }
         };
+        let water = self.water(render, &tile).map(|(mesh, instance, bytes)| {
+            size += bytes;
+            (mesh, instance)
+        });
         Ok(Built {
             drawn: DrawnTile {
                 mesh: mesh_handle,
                 texture,
                 material,
                 instance,
+                water,
                 tile,
             },
             bytes: size,
@@ -152,12 +231,19 @@ impl TileContent for TerrainContent {
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile, visible: bool) {
         let _ = render.set_instance_visible(drawn.instance, visible);
+        if let Some((_, water)) = drawn.water {
+            let _ = render.set_instance_visible(water, visible);
+        }
     }
 
     fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile) {
         // Each handle was created by this layer and is released once, so a
         // failure here could only mean the renderer already dropped it.
         let _ = render.despawn_instance(drawn.instance);
+        if let Some((mesh, instance)) = drawn.water {
+            let _ = render.despawn_instance(instance);
+            let _ = render.destroy_mesh(mesh);
+        }
         let _ = render.destroy_material(drawn.material);
         if let Some(texture) = drawn.texture {
             let _ = render.destroy_texture(texture);
@@ -184,7 +270,7 @@ impl TerrainLayer {
                 Some(crate::earth::BASE_STATE),
                 Need::Required,
                 settings,
-                TerrainContent,
+                TerrainContent::default(),
             ),
         }
     }

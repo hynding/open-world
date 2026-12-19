@@ -70,7 +70,7 @@ pub struct PlayConfig {
 }
 
 impl PlayConfig {
-    /// Free play at a place, with realistic rules and a light swell.
+    /// Free play at a place, with realistic rules and a calm sea.
     pub fn free_play(start: Geodetic, heading_rad: f64) -> Self {
         Self {
             start,
@@ -85,7 +85,9 @@ impl PlayConfig {
             },
             rules: RuleSet::new(),
             arcade: false,
-            ocean: Ocean::with_swell(0.0, 0.6, 1.2, 2024),
+            // Flat, like the water the viewer draws. Swell comes back when
+            // the drawn surface moves with it.
+            ocean: Ocean::calm(0.0),
         }
     }
 }
@@ -1131,10 +1133,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn free_play_has_no_steps_and_a_sea() {
+    fn free_play_has_no_steps_and_a_calm_sea() {
         let config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
         assert!(config.scenario.steps.is_empty());
-        assert!(!config.ocean.waves.is_empty());
+        assert!(config.ocean.waves.is_empty());
         let server = PlayServer::new(config);
         assert_eq!(server.player_count(), 0);
         assert!(server.rule_problem.is_none());

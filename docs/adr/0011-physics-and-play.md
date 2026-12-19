@@ -73,6 +73,12 @@ test passes on the null physics adapter and on a real one.
   for a view do not fit the tier's budget, the streamer raises the error it
   accepts step by step until they do, and lowers it again when there is
   room. A view is settled only once it has stopped squeezing.
+- **Water is drawn by the terrain layer.** A terrain tile with ground
+  below sea level gets a second, flat, see-through mesh at the sea's level
+  (`ow_terrain::build_water_mesh`), reaching a little under the shore so
+  the rising ground draws the water's edge. All tiles share one water
+  material. The surface does not move yet, so free play uses a calm sea;
+  waves drawn and felt alike belong to the water work in the terrain plan.
 - **One check for every physics adapter.** `ow_runtime::play::check_play`
   runs a scripted session on a made-up coast: stand, walk, get in, drive,
   steer, stop, get out, run into the sea, swim and come back, failing if

@@ -471,3 +471,45 @@ fn when_playing_the_camera_follows_the_person_the_keys_move() {
     assert!(status.speed_m_s > 1.0, "{status:?}");
     assert!(status.footsteps > 0);
 }
+
+#[test]
+fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
+    // The same made-up tileset, with the finest tiles under 5 m of sea.
+    let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a test");
+    let mut geodata = NullGeodata::new();
+    let place = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
+    for level in 0..=FINEST {
+        let (x0, y0, x1, y1) = if level <= 3 {
+            (0, 0, TileId::columns(level) - 1, TileId::rows(level) - 1)
+        } else {
+            let at = TileId::containing(level, place.latitude_rad, place.longitude_rad);
+            (at.x & !1, at.y & !1, at.x | 1, at.y | 1)
+        };
+        index.add_range(level, x0, y0, x1, y1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let id = TileId::new(level, x, y).unwrap();
+                let height = if level == FINEST { -5.0 } else { GROUND_M };
+                let tile = TerrainTile::flat(id, SAMPLES, height).unwrap();
+                let address = TileAddress {
+                    layer: "terrain".to_owned(),
+                    state: "base".to_owned(),
+                    level,
+                    x,
+                    y,
+                };
+                geodata.insert_tile(address, tile.encode());
+            }
+        }
+    }
+    geodata.insert_index("terrain", "base", index.to_text().into_bytes());
+    let (mut simulation, viewer) = city_viewer(geodata, config(pier(60.0, -30.0)));
+    run_until_settled(&mut simulation, &viewer);
+    let stats = client(&simulation).ports().render.stats();
+    let loaded = viewer.lock().unwrap().terrain_stats().loaded;
+    // Each of the four finest tiles holds a second mesh and instance for
+    // its water, and all of them share one more material.
+    assert_eq!(stats.meshes, loaded + 4, "{stats:?}");
+    assert_eq!(stats.instances, loaded + 4, "{stats:?}");
+    assert_eq!(stats.materials, loaded + 1, "{stats:?}");
+}

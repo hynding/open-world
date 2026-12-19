@@ -326,3 +326,169 @@ mod tests {
         assert!((Geodetic::from_ecef(vertex(&mesh, 12)).height_m - 300.0).abs() < 0.05);
     }
 }
+
+/// How many height samples one cell of a water mesh spans along each side.
+const WATER_CELL_SAMPLES: i32 = 4;
+
+/// Builds the flat water surface over the parts of a tile that lie under
+/// water, or `None` when the whole tile is dry.
+///
+/// The surface stands at `level_m` metres above the ellipsoid. It is made of
+/// square cells a few samples across, and a cell is included when any
+/// ground in or around it is lower than `level_m + reach_m`, so the water
+/// runs a little way under the shore and the ground rising through it
+/// draws the water's edge. Picture coordinates are metres east and north
+/// of the tile's south-west corner, for anything that wants to move a
+/// pattern across the water.
+pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Option<TerrainMesh> {
+    let samples = i32::from(tile.samples());
+    let (low, _) = tile.height_range_m();
+    if f64::from(low) >= level_m + reach_m {
+        return None;
+    }
+    let bounds = tile.id().bounds();
+    let cells = ((samples - 1) / WATER_CELL_SAMPLES).max(1);
+    let side = (cells + 1) as u32;
+    // Which cells hold water: any sample in the cell, or one step outside
+    // it, low enough.
+    let wet = |cell_column: i32, cell_row: i32| {
+        let first_column = cell_column * WATER_CELL_SAMPLES;
+        let first_row = cell_row * WATER_CELL_SAMPLES;
+        let last_column = if cell_column == cells - 1 {
+            samples - 1
+        } else {
+            first_column + WATER_CELL_SAMPLES
+        };
+        let last_row = if cell_row == cells - 1 {
+            samples - 1
+        } else {
+            first_row + WATER_CELL_SAMPLES
+        };
+        (first_row - 1..=last_row + 1).any(|row| {
+            (first_column - 1..=last_column + 1)
+                .any(|column| f64::from(tile.height_m(column, row)) < level_m + reach_m)
+        })
+    };
+    let mut center_position = bounds.center();
+    center_position.height_m = level_m;
+    let center = center_position.to_ecef();
+    let mut mesh = TerrainMesh {
+        center,
+        positions: Vec::new(),
+        normals: Vec::new(),
+        uvs: Vec::new(),
+        indices: Vec::new(),
+        radius_m: 0.0,
+    };
+    let width_m =
+        (bounds.width_rad() * bounds.center().latitude_rad.cos()).abs() * ow_geo::MEAN_RADIUS_M;
+    let height_m = bounds.height_rad() * ow_geo::MEAN_RADIUS_M;
+    // Every corner is made, so cells share vertices; only wet cells get
+    // triangles.
+    for row in 0..=cells {
+        let v = f64::from((row * WATER_CELL_SAMPLES).min(samples - 1)) / f64::from(samples - 1);
+        let v = if row == cells { 1.0 } else { v };
+        let latitude = bounds.south_rad + bounds.height_rad() * v;
+        for column in 0..=cells {
+            let u =
+                f64::from((column * WATER_CELL_SAMPLES).min(samples - 1)) / f64::from(samples - 1);
+            let u = if column == cells { 1.0 } else { u };
+            let longitude = bounds.west_rad + bounds.width_rad() * u;
+            let position = Geodetic::new(latitude, longitude, level_m);
+            let point = position.to_ecef();
+            mesh.push(
+                point - center,
+                ow_geo::LocalFrame::at(position).up,
+                [(u * width_m) as f32, (v * height_m) as f32],
+            );
+        }
+    }
+    for row in 0..cells {
+        for column in 0..cells {
+            if !wet(column, row) {
+                continue;
+            }
+            let a = row as u32 * side + column as u32;
+            let (b, c, d) = (a + 1, a + side + 1, a + side);
+            mesh.indices.extend([a, b, c, a, c, d]);
+        }
+    }
+    (!mesh.indices.is_empty()).then_some(mesh)
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+    use ow_geo::TileId;
+
+    fn tile_with(height: impl Fn(i32, i32) -> f32) -> TerrainTile {
+        let id = TileId::containing(15, 0.5935, -2.0682);
+        let samples = 33_i32;
+        let mut heights = Vec::new();
+        for row in -1..=samples {
+            for column in -1..=samples {
+                heights.push(height(column, row));
+            }
+        }
+        TerrainTile::new(id, samples as u16, heights, Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn dry_land_has_no_water() {
+        assert!(build_water_mesh(&tile_with(|_, _| 12.0), 0.0, 0.3).is_none());
+    }
+
+    #[test]
+    fn open_sea_is_covered_edge_to_edge_at_sea_level() {
+        let tile = tile_with(|_, _| -8.0);
+        let water = build_water_mesh(&tile, 0.0, 0.3).unwrap();
+        // 33 samples make 8 cells a side.
+        assert_eq!(water.indices.len(), 8 * 8 * 6);
+        assert_eq!(water.positions.len(), 9 * 9);
+        // Every vertex stands on the ellipsoid, and its normal points up.
+        for (position, normal) in water.positions.iter().zip(&water.normals) {
+            let point = water.center
+                + DVec3::new(
+                    f64::from(position[0]),
+                    f64::from(position[1]),
+                    f64::from(position[2]),
+                );
+            let height = Geodetic::from_ecef(point).height_m;
+            assert!(height.abs() < 0.01, "{height}");
+            let up = point.normalize_or(DVec3::Z);
+            let dot = f64::from(normal[0]) * up.x
+                + f64::from(normal[1]) * up.y
+                + f64::from(normal[2]) * up.z;
+            assert!(dot > 0.999);
+        }
+        // Triangles face up: counter-clockwise seen from above.
+        let corner = |index: u32| {
+            let p = water.positions[index as usize];
+            DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
+        };
+        let (a, b, c) = (
+            corner(water.indices[0]),
+            corner(water.indices[1]),
+            corner(water.indices[2]),
+        );
+        assert!(
+            (b - a)
+                .cross(c - a)
+                .dot(water.center.normalize_or(DVec3::Z))
+                > 0.0
+        );
+    }
+
+    #[test]
+    fn a_shore_gets_water_only_on_its_wet_side_and_a_little_under_the_beach() {
+        // Sea in the west, rising steadily to land in the east.
+        let tile = tile_with(|column, _| (column - 10) as f32);
+        let water = build_water_mesh(&tile, 0.0, 0.3).unwrap();
+        // Columns of samples 0..=10 are at or below sea level; cells are 4
+        // samples wide, so cells 0, 1 and 2 are wet and the rest dry.
+        assert_eq!(water.indices.len(), 3 * 8 * 6);
+        // Raising the sea floods more.
+        let higher = build_water_mesh(&tile, 6.0, 0.3).unwrap();
+        assert!(higher.indices.len() > water.indices.len());
+    }
+}
