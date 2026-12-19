@@ -18,6 +18,7 @@ use ow_flight::{
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, NetId, PlayerActivity, PlayerInput, StandIn};
@@ -420,7 +421,9 @@ impl PlayServer {
 
         if !self.craft_spawned[2] {
             // The nearest water deep enough to float in, looking outward
-            // from the start along eight compass lines.
+            // from the start along eight compass lines. A place whose
+            // ground has not arrived stops the search for now, so that the
+            // same world always moors the boat in the same place.
             let mut found = None;
             let mut all_known = true;
             let mut out = BOAT_SEARCH_STEP_M;
@@ -434,7 +437,10 @@ impl PlayServer {
                             break 'search;
                         }
                         Some(_) => {}
-                        None => all_known = false,
+                        None => {
+                            all_known = false;
+                            break 'search;
+                        }
                     }
                 }
                 out += BOAT_SEARCH_STEP_M;
@@ -442,6 +448,15 @@ impl PlayServer {
             if let Some((at, bearing)) = found {
                 self.craft_spawned[2] = true;
                 let place = Geodetic::new(at.latitude_rad, at.longitude_rad, sea);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "the boat is moored at {:.5}, {:.5}",
+                        at.latitude_rad.to_degrees(),
+                        at.longitude_rad.to_degrees()
+                    ),
+                );
                 // Bow out to sea.
                 self.add_craft(
                     context,
