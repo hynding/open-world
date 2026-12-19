@@ -586,6 +586,20 @@ impl Town {
         true
     }
 
+    /// Where the people who stand in a walker's way are, in
+    /// Earth-centred metres: everyone on their feet, if the rules have
+    /// people solid.
+    pub(super) fn people_standing(&self) -> Vec<DVec3> {
+        if self.conflict.solid < 0.5 {
+            return Vec::new();
+        }
+        self.people
+            .iter()
+            .filter(|person| !person.composure.is_down())
+            .map(|person| person.place.to_ecef())
+            .collect()
+    }
+
     /// Walks everyone on the streets for `dt` seconds. People stop for
     /// anything in `in_the_way` and stand still while they are `talking`.
     fn walk(

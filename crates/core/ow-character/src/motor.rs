@@ -52,6 +52,59 @@ pub struct Blocked {
     pub normal: Vec3,
 }
 
+impl Blocked {
+    /// Whether an upright round thing stands in the way of a move over
+    /// the ground, and where it stops the mover.
+    ///
+    /// `from` is where the mover is and `motion` how far it would go,
+    /// in metres east and south; `centre` is the thing's middle and
+    /// `apart_m` the nearest the two middles may come: the sum of
+    /// their radii. A mover already nearer than that is stopped from
+    /// going further in and is free to back out.
+    pub fn by_disc(
+        from: (f64, f64),
+        motion: (f64, f64),
+        centre: (f64, f64),
+        apart_m: f64,
+    ) -> Option<Self> {
+        let length = motion.0.hypot(motion.1);
+        if length.is_nan() || apart_m.is_nan() || length <= f64::EPSILON || apart_m <= 0.0 {
+            return None;
+        }
+        let along = (motion.0 / length, motion.1 / length);
+        let out = (from.0 - centre.0, from.1 - centre.1);
+        let nearing = -(out.0 * along.0 + out.1 * along.1);
+        if nearing <= 0.0 {
+            // Level with it or moving away.
+            return None;
+        }
+        let gap_sq = out.0 * out.0 + out.1 * out.1 - apart_m * apart_m;
+        let normal_at = |east: f64, south: f64| {
+            let size = east.hypot(south);
+            if size > f64::EPSILON {
+                Vec3::new((east / size) as f32, 0.0, (south / size) as f32)
+            } else {
+                Vec3::new(-along.0 as f32, 0.0, -along.1 as f32)
+            }
+        };
+        if gap_sq <= 0.0 {
+            return Some(Self {
+                distance_m: 0.0,
+                normal: normal_at(out.0, out.1),
+            });
+        }
+        let under = nearing * nearing - gap_sq;
+        if under < 0.0 {
+            return None;
+        }
+        let distance_m = nearing - under.sqrt();
+        (distance_m <= length).then(|| Self {
+            distance_m,
+            normal: normal_at(out.0 + along.0 * distance_m, out.1 + along.1 * distance_m),
+        })
+    }
+}
+
 /// What a character can find out about the world around it.
 pub trait Surroundings {
     /// The highest surface at a place that is not above `below_m`, such as
@@ -733,6 +786,28 @@ mod tests {
         // It runs out, and comes back only in spells after a rest.
         assert!(made < 600, "hard effort for {made} steps of 1000");
         assert!(person.stamina_s < rules.stamina_s);
+    }
+
+    #[test]
+    fn a_round_thing_stops_a_mover_at_its_edge_and_lets_them_back_out() {
+        // Straight at it from 3 m: stopped a metre short of its middle.
+        let hit = Blocked::by_disc((0.0, 0.0), (5.0, 0.0), (3.0, 0.0), 1.0).unwrap();
+        assert!((hit.distance_m - 2.0).abs() < 1e-9);
+        assert!((hit.normal.x + 1.0).abs() < 1e-6 && hit.normal.z.abs() < 1e-6);
+        // Too short a step to reach it, a path that passes beside it,
+        // and a move away from it are all free.
+        assert!(Blocked::by_disc((0.0, 0.0), (1.5, 0.0), (3.0, 0.0), 1.0).is_none());
+        assert!(Blocked::by_disc((0.0, 1.2), (5.0, 0.0), (3.0, 0.0), 1.0).is_none());
+        assert!(Blocked::by_disc((0.0, 0.0), (-5.0, 0.0), (3.0, 0.0), 1.0).is_none());
+        // A glancing path is stopped where the edges meet.
+        let glance = Blocked::by_disc((0.0, 0.6), (5.0, 0.0), (3.0, 0.0), 1.0).unwrap();
+        assert!((glance.distance_m - 2.2).abs() < 1e-9, "{glance:?}");
+        assert!(glance.normal.z > 0.5);
+        // Already inside: not a step further in, but out is free.
+        let inside = Blocked::by_disc((2.5, 0.0), (1.0, 0.0), (3.0, 0.0), 1.0).unwrap();
+        assert_eq!(inside.distance_m, 0.0);
+        assert!(Blocked::by_disc((2.5, 0.0), (-1.0, 0.0), (3.0, 0.0), 1.0).is_none());
+        assert!(Blocked::by_disc((0.0, 0.0), (0.0, 0.0), (3.0, 0.0), 1.0).is_none());
     }
 
     #[test]

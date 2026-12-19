@@ -12,6 +12,9 @@ rule_struct! {
     pub struct ConflictRules under "conflict" {
         /// 1 lets people be knocked down; 0 leaves everyone on their feet.
         enabled: 1.0,
+        /// 1 has people on their feet stand in the way of a player on
+        /// foot; 0 lets players walk through them.
+        solid: 1.0,
         /// Something moving slower than this does not knock anyone
         /// down, in metres per second.
         knock_least_m_s: 2.0,

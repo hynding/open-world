@@ -257,9 +257,48 @@ struct Around<'a> {
     seconds: f64,
     ignore: Option<BodyId>,
     rules: &'a CharacterRules,
+    /// Where the people who stand in a walker's way are, in
+    /// Earth-centred metres.
+    people: &'a [DVec3],
 }
 
 impl Around<'_> {
+    /// What the physics adapter has in the way of a move.
+    fn sweep_solid(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+        if !self.physics.capabilities().shape_casts {
+            return None;
+        }
+        let distance = motion.length();
+        if distance <= f64::EPSILON {
+            return None;
+        }
+        // The body from step height up, so kerbs and low steps do not block.
+        let radius = self.rules.radius_m;
+        let lift = self.rules.step_height_m;
+        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
+        let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
+        let from = Transform::from_translation(self.frame.to_world(middle))
+            .with_rotation(self.frame.orientation().as_quat());
+        let direction = self.frame.direction_to_world(motion).as_vec3();
+        let hit = self.physics.cast_shape(
+            &Shape::Capsule {
+                half_height_m: half as f32,
+                radius_m: radius as f32,
+            },
+            from,
+            direction,
+            distance,
+            self.ignore,
+        )?;
+        Some(Blocked {
+            distance_m: hit.distance_m,
+            normal: self
+                .frame
+                .direction_to_local(hit.normal.as_dvec3())
+                .as_vec3(),
+        })
+    }
+
     fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
         Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)))
     }
@@ -336,38 +375,33 @@ impl Surroundings for Around<'_> {
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
-        if !self.physics.capabilities().shape_casts {
-            return None;
+        let solid = self.sweep_solid(feet, motion);
+        // Someone standing in the way: both are as wide as the rules say.
+        let apart_m = self.rules.radius_m * 2.0;
+        let person = self
+            .people
+            .iter()
+            .filter_map(|at| {
+                let middle = self.frame.to_local(*at);
+                if (middle.y - feet.y).abs() > self.rules.height_m {
+                    return None;
+                }
+                Blocked::by_disc(
+                    (feet.x, feet.z),
+                    (motion.x, motion.z),
+                    (middle.x, middle.z),
+                    apart_m,
+                )
+            })
+            .min_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
+        match (solid, person) {
+            (Some(solid), Some(person)) => Some(if person.distance_m < solid.distance_m {
+                person
+            } else {
+                solid
+            }),
+            (solid, person) => solid.or(person),
         }
-        let distance = motion.length();
-        if distance <= f64::EPSILON {
-            return None;
-        }
-        // The body from step height up, so kerbs and low steps do not block.
-        let radius = self.rules.radius_m;
-        let lift = self.rules.step_height_m;
-        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
-        let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
-        let from = Transform::from_translation(self.frame.to_world(middle))
-            .with_rotation(self.frame.orientation().as_quat());
-        let direction = self.frame.direction_to_world(motion).as_vec3();
-        let hit = self.physics.cast_shape(
-            &Shape::Capsule {
-                half_height_m: half as f32,
-                radius_m: radius as f32,
-            },
-            from,
-            direction,
-            distance,
-            self.ignore,
-        )?;
-        Some(Blocked {
-            distance_m: hit.distance_m,
-            normal: self
-                .frame
-                .direction_to_local(hit.normal.as_dvec3())
-                .as_vec3(),
-        })
     }
 }
 
@@ -1308,6 +1342,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let conflict = self.town.conflict;
+        let people_in_the_way = self.town.people_standing();
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
             let Some(player) = self.players.get_mut(&peer) else {
@@ -1344,6 +1379,7 @@ impl PlayServer {
                     seconds,
                     ignore: player.body,
                     rules: &rules,
+                    people: &people_in_the_way,
                 };
                 // Nobody moves until everything solid around them is there.
                 let ready = self

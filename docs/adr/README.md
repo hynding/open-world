@@ -29,3 +29,4 @@ core crate, and any exception to the engineering standards.
 | [0021](0021-fishing.md) | Fishing |
 | [0022](0022-the-bicycle.md) | The bicycle |
 | [0023](0023-crashes-with-traffic.md) | Crashes with cars in traffic |
+| [0024](0024-people-stand-in-the-way.md) | People stand in a walker's way |

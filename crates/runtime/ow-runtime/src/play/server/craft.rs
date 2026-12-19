@@ -910,6 +910,7 @@ impl PlayServer {
             seconds,
             ignore: player.body,
             rules: &self.character_rules,
+            people: &[],
         };
         let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
         let pitch = f64::from(input.pitch_rad);
@@ -967,6 +968,7 @@ impl PlayServer {
                 seconds,
                 ignore: None,
                 rules: &self.character_rules,
+                people: &[],
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let height = unit.place.height_m;
@@ -1273,6 +1275,7 @@ impl PlayServer {
                 seconds,
                 ignore: player.body,
                 rules: &self.character_rules,
+                people: &[],
             };
             let here = DVec3::new(0.0, player.place.height_m, 0.0);
             let density = air_density_kg_m3(here.y);
