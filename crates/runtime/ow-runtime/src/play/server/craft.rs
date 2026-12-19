@@ -25,7 +25,8 @@ use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, NetId, PlayerActivity, PlayerInput, StandIn};
 use ow_vehicles::{
-    Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls, SubRules,
+    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls,
+    SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -47,6 +48,8 @@ const THROTTLE_PER_S: f64 = 0.6;
 const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
 const BIKE_PARKED_AT_M: (f64, f64) = (2.0, -5.5);
+/// Where the bicycle is parked: metres ahead and to the right of the start.
+const BICYCLE_PARKED_AT_M: (f64, f64) = (-2.0, -7.5);
 /// How far from the start a boat is looked for water to float in, in metres.
 const BOAT_SEARCH_M: f64 = 400.0;
 /// The spacing of the places tried for the boat, in metres.
@@ -81,6 +84,8 @@ const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
 const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The colour of the motorcycle.
 const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
+/// The colour of the bicycle.
+const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
 const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
 /// The least depth of water the submersible is moored in, in metres:
@@ -100,6 +105,7 @@ pub(super) struct GearRules {
     pub(super) plane: PlaneRules,
     pub(super) boat: BoatRules,
     pub(super) bike: BikeRules,
+    pub(super) bicycle: BicycleRules,
     pub(super) sub: SubRules,
 }
 
@@ -116,6 +122,7 @@ impl GearRules {
                 plane: PlaneRules::arcade(),
                 boat: BoatRules::arcade(),
                 bike: BikeRules::arcade(),
+                bicycle: BicycleRules::default(),
                 sub: SubRules::arcade(),
             }
         } else {
@@ -128,6 +135,7 @@ impl GearRules {
                 plane: PlaneRules::realistic(),
                 boat: BoatRules::realistic(),
                 bike: BikeRules::realistic(),
+                bicycle: BicycleRules::default(),
                 sub: SubRules::realistic(),
             }
         }
@@ -143,6 +151,7 @@ impl GearRules {
         self.plane.apply(rules)?;
         self.boat.apply(rules)?;
         self.sub.apply(rules)?;
+        self.bicycle.apply(rules)?;
         self.bike.apply(rules)
     }
 
@@ -157,6 +166,7 @@ impl GearRules {
             self.plane.rule_set(),
             self.boat.rule_set(),
             self.bike.rule_set(),
+            self.bicycle.rule_set(),
             self.sub.rule_set(),
         ] {
             rules.overlay(&part);
@@ -214,6 +224,8 @@ pub(super) enum Craft {
     },
     Boat(Boat),
     Bike(Bike),
+    /// A bicycle: it moves as a motorcycle does, on its rider's legs.
+    Cycle(Bike),
     Sub(Sub),
 }
 
@@ -222,7 +234,7 @@ impl Craft {
         match self {
             Self::Plane { .. } => PlayerActivity::Flying,
             Self::Boat(_) => PlayerActivity::Boating,
-            Self::Bike(_) => PlayerActivity::Riding,
+            Self::Bike(_) | Self::Cycle(_) => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
         }
     }
@@ -231,7 +243,7 @@ impl Craft {
         match self {
             Self::Plane { flyer, .. } => flyer.velocity,
             Self::Boat(boat) => boat.velocity(),
-            Self::Bike(bike) => bike.velocity(),
+            Self::Bike(bike) | Self::Cycle(bike) => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
         }
     }
@@ -241,6 +253,7 @@ impl Craft {
             Self::Plane { .. } => "fly",
             Self::Boat(_) => "take the boat",
             Self::Bike(_) => "ride",
+            Self::Cycle(_) => "ride the bicycle",
             Self::Sub(_) => "take the submersible",
         }
     }
@@ -404,8 +417,8 @@ impl PlayServer {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Puts out the aeroplane, the motorcycle, the boat and the
-    /// submersible, each once the ground where it goes has arrived.
+    /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and
+    /// the submersible, each once the ground where it goes has arrived.
     pub(super) fn spawn_crafts(&mut self, context: &mut ServerContext<'_>) {
         let start = self.config.start;
         let frame = frame_under(start);
@@ -464,6 +477,21 @@ impl PlayServer {
                 if height > sea + 0.2 {
                     let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
                     self.add_craft(context, Craft::Bike(Bike::new(heading)), place, heading);
+                }
+            }
+        }
+
+        if !self.craft_spawned[4] {
+            let at = spot(BICYCLE_PARKED_AT_M.0, BICYCLE_PARKED_AT_M.1);
+            if self.gear.bicycle.present < 0.5 {
+                self.craft_spawned[4] = true;
+            } else if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            {
+                self.craft_spawned[4] = true;
+                if height > sea + 0.2 {
+                    let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
+                    self.add_craft(context, Craft::Cycle(Bike::new(heading)), place, heading);
                 }
             }
         }
@@ -628,6 +656,16 @@ impl PlayServer {
                 color: BIKE_COLOR,
                 ground_drop: 0.0,
             },
+            Craft::Cycle(_) => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.bicycle.width_m as f32,
+                    self.gear.bicycle.height_m as f32,
+                    self.gear.bicycle.length_m as f32,
+                ),
+                color: BICYCLE_COLOR,
+                ground_drop: 0.0,
+            },
         };
         let frame = LocalFrame::at(place);
         let transform = Transform::from_translation(frame.origin).with_rotation(attitude(
@@ -744,7 +782,7 @@ impl PlayServer {
                 fresh(player, &self.character_rules);
                 player.place = place;
             }
-            Craft::Boat(_) | Craft::Bike(_) => {
+            Craft::Boat(_) | Craft::Bike(_) | Craft::Cycle(_) => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
@@ -932,6 +970,7 @@ impl PlayServer {
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let height = unit.place.height_m;
+            let pedalled = matches!(unit.craft, Craft::Cycle(_));
             let (position, rotation) = match &mut unit.craft {
                 Craft::Plane {
                     flyer,
@@ -1065,7 +1104,20 @@ impl PlayServer {
                     }
                     (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
                 }
-                Craft::Bike(bike) => {
+                Craft::Bike(bike) | Craft::Cycle(bike) => {
+                    let moving = if pedalled {
+                        // Sprinting on the pedals costs what it costs on foot.
+                        let hard = input.is_some_and(|input| input.sprint && input.forward > 0.0);
+                        let made = unit
+                            .rider
+                            .and_then(|peer| self.players.get_mut(&peer))
+                            .is_some_and(|player| {
+                                player.character.exert(dt, hard, &self.character_rules)
+                            });
+                        gear.bicycle.moving(made)
+                    } else {
+                        gear.bike
+                    };
                     let Some((here, _)) = surface(&around, 0.0, 0.0, height + 1.0) else {
                         continue;
                     };
@@ -1084,7 +1136,7 @@ impl PlayServer {
                             steer: f64::from(input.right),
                         },
                     );
-                    let (east, south) = bike.step(dt, &gear.bike, &controls, slope);
+                    let (east, south) = bike.step(dt, &moving, &controls, slope);
                     let mut motion = DVec3::new(east, 0.0, south);
                     let feet = DVec3::new(0.0, here, 0.0);
                     if let Some(blocked) = around.sweep(feet, motion)

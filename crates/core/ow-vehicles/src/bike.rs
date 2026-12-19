@@ -70,6 +70,66 @@ impl BikeRules {
     }
 }
 
+rule_struct! {
+    /// One bicycle with its rider. The defaults are a beach cruiser with
+    /// gears and an everyday rider.
+    pub struct BicycleRules under "bicycle" {
+        /// 1 parks a bicycle near where a session starts; 0 leaves it out.
+        present: 1.0,
+        /// Mass with a rider, in kilograms.
+        mass_kg: 88.0,
+        /// Overall length in metres.
+        length_m: 1.8,
+        /// Width at the handlebars in metres.
+        width_m: 0.62,
+        /// Height at the rider's head in metres.
+        height_m: 1.6,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 1.08,
+        /// The power the rider puts out at ease, in watts.
+        cruise_w: 180.0,
+        /// The power the rider puts out when sprinting, in watts.
+        sprint_w: 600.0,
+        /// The hardest the rear tyre is pushed from rest, in newtons.
+        drive_n: 320.0,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 5.5,
+        /// Drag area of bicycle and rider, in square metres.
+        drag_area_m2: 0.55,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.007,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.6,
+        /// The furthest the bicycle leans, in radians.
+        max_lean_rad: 0.6,
+    }
+}
+
+impl BicycleRules {
+    /// The bicycle as something `Bike` can move, with the rider at ease
+    /// or sprinting.
+    pub fn moving(&self, sprinting: bool) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if sprinting {
+                self.sprint_w.max(self.cruise_w)
+            } else {
+                self.cruise_w
+            },
+            drive_n: self.drive_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+        }
+    }
+}
+
 /// What the rider asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BikeControls {
@@ -221,6 +281,30 @@ mod tests {
             bike.speed_m_s
         );
         assert!(south < -2_000.0 && east.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_bicycle_cruises_sprints_climbs_slowly_and_coasts_downhill() {
+        let rules = BicycleRules::default();
+        let top = |sprinting: bool, slope: f64, throttle: f64| {
+            let moving = rules.moving(sprinting);
+            let mut bike = Bike::new(0.0);
+            bike.speed_m_s = 3.0;
+            let controls = BikeControls { throttle, ..GO };
+            for _ in 0..(180.0 / DT) as u32 {
+                bike.step(DT, &moving, &controls, slope);
+            }
+            bike.speed_m_s
+        };
+        let cruise = top(false, 0.0, 1.0);
+        let sprint = top(true, 0.0, 1.0);
+        let climb = top(false, 0.06, 1.0);
+        let coast = top(false, -0.06, 0.0);
+        // About 26 km/h at ease and 40 km/h flat out.
+        assert!((6.5..8.5).contains(&cruise), "cruise {cruise}");
+        assert!((10.5..13.0).contains(&sprint), "sprint {sprint}");
+        assert!((2.0..4.5).contains(&climb), "climb {climb}");
+        assert!(coast > cruise, "coasting down at {coast}");
     }
 
     #[test]

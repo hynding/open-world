@@ -19,7 +19,7 @@ mod boat;
 mod car;
 mod sub;
 
-pub use bike::{Bike, BikeControls, BikeRules};
+pub use bike::{BicycleRules, Bike, BikeControls, BikeRules};
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
 pub use sub::{Sub, SubControls, SubRules};

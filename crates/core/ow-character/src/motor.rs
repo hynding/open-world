@@ -169,6 +169,31 @@ fn approach(current: DVec3, target: DVec3, step: f64) -> DVec3 {
 }
 
 impl Character {
+    /// Spends or wins back stamina for effort that is not made on foot,
+    /// such as pedalling. `hard` asks for the effort of a sprint. Returns
+    /// true when that effort is made: there is stamina for it and the
+    /// character is not winded.
+    pub fn exert(&mut self, dt_seconds: f64, hard: bool, rules: &CharacterRules) -> bool {
+        let dt_seconds = if dt_seconds.is_finite() {
+            dt_seconds.max(0.0)
+        } else {
+            0.0
+        };
+        if self.stamina_s <= 0.0 {
+            self.winded = true;
+        } else if self.stamina_s >= rules.second_wind_s.min(rules.stamina_s) {
+            self.winded = false;
+        }
+        let made = hard && !self.winded && self.is_alive();
+        if made {
+            self.stamina_s = (self.stamina_s - dt_seconds).max(0.0);
+        } else {
+            self.stamina_s =
+                (self.stamina_s + rules.stamina_recovery * dt_seconds).min(rules.stamina_s);
+        }
+        made
+    }
+
     /// A character standing at a place with full health and stamina.
     pub fn new(position: DVec3, facing_rad: f64, rules: &CharacterRules) -> Self {
         Self {
@@ -691,6 +716,23 @@ mod tests {
         assert!(person.velocity.x > 1.0 && person.velocity.x < 1.5);
         assert!(person.velocity.z.abs() < 1e-6);
         assert!((person.facing_rad - std::f64::consts::FRAC_PI_2).abs() < 0.01);
+    }
+
+    #[test]
+    fn hard_effort_off_the_feet_spends_stamina_until_winded() {
+        let rules = CharacterRules::default();
+        let mut person = Character::new(DVec3::ZERO, 0.0, &rules);
+        assert!(person.exert(2.0, true, &rules));
+        assert!((person.stamina_s - (rules.stamina_s - 2.0)).abs() < 1e-9);
+        assert!(!person.exert(1.0, false, &rules));
+        assert!(person.stamina_s > rules.stamina_s - 2.0);
+        let mut made = 0;
+        for _ in 0..1_000 {
+            made += u32::from(person.exert(0.1, true, &rules));
+        }
+        // It runs out, and comes back only in spells after a rest.
+        assert!(made < 600, "hard effort for {made} steps of 1000");
+        assert!(person.stamina_s < rules.stamina_s);
     }
 
     #[test]

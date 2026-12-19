@@ -381,7 +381,7 @@ pub struct PlayServer {
     crafts: Vec<CraftUnit>,
     /// Whether the aeroplane, the motorcycle, the boat and the submersible have been dealt
     /// with: put out, or found to have nowhere to go.
-    craft_spawned: [bool; 4],
+    craft_spawned: [bool; 5],
     gear: GearRules,
     town: Town,
     traffic: traffic::Traffic,
@@ -492,7 +492,7 @@ impl PlayServer {
             players: BTreeMap::new(),
             cars: Vec::new(),
             crafts: Vec::new(),
-            craft_spawned: [false; 4],
+            craft_spawned: [false; 5],
             gear,
             town: Town::new(economy, conflict_rules, law_rules),
             traffic: traffic::Traffic::new(traffic_rules),
