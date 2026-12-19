@@ -8,7 +8,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 4;
+pub const PLAY_FORMAT_VERSION: u32 = 5;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -274,6 +274,9 @@ pub struct PlayerStatus {
     /// Fuel left in whatever is being flown, 0 to 1; negative when there
     /// is nothing with a tank.
     pub fuel: f32,
+    /// How much of its strength the car being driven has lost to
+    /// crashes, 0 for none to 1 for a wreck.
+    pub vehicle_damage: f32,
     /// Breath left, 0 to 1.
     pub air: f32,
     /// Footsteps since the session began, for sound.
@@ -368,6 +371,7 @@ impl PlayerStatus {
         w.f32(self.above_m);
         w.f32(self.climb_m_s);
         w.f32(self.fuel);
+        w.f32(self.vehicle_damage);
         w.f32(self.air);
         w.varint(u64::from(self.footsteps));
         w.varint(u64::from(self.landings));
@@ -418,6 +422,7 @@ impl PlayerStatus {
             above_m: r.f32()?,
             climb_m_s: r.f32()?,
             fuel: r.f32()?,
+            vehicle_damage: r.f32()?.clamp(0.0, 1.0),
             air: r.f32()?,
             footsteps: small(r.varint()?),
             landings: small(r.varint()?),
@@ -554,6 +559,7 @@ mod tests {
             above_m: 310.5,
             climb_m_s: -4.5,
             fuel: 0.6,
+            vehicle_damage: 0.35,
             air: 1.0,
             footsteps: 12,
             landings: 1,

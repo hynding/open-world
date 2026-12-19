@@ -97,6 +97,8 @@ pub(super) enum Panel {
     Bag { said: String },
     /// A talk with someone on the street, and what they last said.
     Talk { person: u64, said: String },
+    /// A damaged car being looked over.
+    Car { car: usize },
 }
 
 struct ShopUnit {
@@ -762,6 +764,10 @@ impl PlayServer {
         for player in self.players.values_mut() {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } => true,
+                Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
+                    player.driving.is_none()
+                        && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
+                }),
                 Panel::Shop { shop, .. } => self
                     .town
                     .shops
@@ -901,6 +907,7 @@ impl PlayServer {
             Panel::Shop { shop, .. } => self.buy(peer, shop, line, context),
             Panel::Bag { .. } => self.use_carried(peer, line),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
+            Panel::Car { car } => self.choose_at_car(peer, car, line, context),
         }
     }
 
@@ -1079,6 +1086,7 @@ impl PlayServer {
         let catalogue = &self.town.catalogue;
         match &player.panel {
             Panel::Closed => Vec::new(),
+            Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Shop { shop, said } => {
                 let Some(unit) = self.town.shops.get(*shop) else {
                     return Vec::new();

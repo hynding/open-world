@@ -25,12 +25,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod damage;
 mod day;
+mod fire;
 mod replay;
 mod town;
 mod traversal;
 
-pub use damage::{DamageReport, check_damage};
+pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
+pub use fire::{FireReport, check_fire};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
@@ -82,6 +84,19 @@ const SAPLING_GAP_M: f64 = 1.4;
 const SAPLINGS_EAST_M: f64 = 3.5;
 /// How tall the young trees are, in metres.
 const SAPLING_HEIGHT_M: f32 = 5.0;
+/// How many trees the grove has along each side.
+const GROVE_SIDE: u32 = 7;
+/// How far apart the grove's trees stand, in metres.
+const GROVE_GAP_M: f64 = 6.0;
+/// How tall the grove's trees are, in metres.
+const GROVE_TREE_HEIGHT_M: f32 = 8.0;
+/// The radius of their crowns, in metres.
+const GROVE_CROWN_M: f32 = 2.5;
+/// How far east of the grove's middle the tree that stands apart is, in
+/// metres: further than fire can pass in any wind the check uses.
+const GROVE_APART_EAST_M: f64 = 160.0;
+/// Where the tree beside the start is, in metres east and north of it.
+const GROVE_BESIDE_START_M: (f64, f64) = (-2.5, 1.0);
 /// How far inside the south wall a walker may be found, in metres, before
 /// the check says they walked through it.
 const WALL_SLACK_M: f64 = 0.1;
@@ -132,9 +147,14 @@ struct Coast {
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
-    /// A row of young trees across the way north, this many metres north
-    /// of the start.
-    saplings_north_m: Option<f64>,
+    /// A row of trees across the way north: how many metres north of the
+    /// start it stands, how tall its trees are in metres, and how far
+    /// apart they stand in metres.
+    saplings: Option<(f64, f32, f64)>,
+    /// A square grove of trees with its middle this many metres north of
+    /// the start, one tree standing well apart from it to the east, and
+    /// one beside the start.
+    grove_north_m: Option<f64>,
 }
 
 impl Coast {
@@ -179,7 +199,8 @@ impl Coast {
             start,
             tiles,
             town: false,
-            saplings_north_m: None,
+            saplings: None,
+            grove_north_m: None,
         })
     }
 
@@ -263,11 +284,11 @@ impl Coast {
 
     /// A row of young trees from west to east, close enough together
     /// that a car going north must strike one.
-    fn saplings(&self, north_m: f64) -> Vec<Tree> {
+    fn saplings(&self, north_m: f64, height_m: f32, gap_m: f64) -> Vec<Tree> {
         (0..SAPLINGS)
             .map(|index| {
-                let east_m = (f64::from(index) - f64::from(SAPLINGS - 1) * 0.5) * SAPLING_GAP_M
-                    + SAPLINGS_EAST_M;
+                let east_m =
+                    (f64::from(index) - f64::from(SAPLINGS - 1) * 0.5) * gap_m + SAPLINGS_EAST_M;
                 let at = self.place(east_m, north_m);
                 Tree {
                     point: GeoPoint::new(
@@ -275,12 +296,42 @@ impl Coast {
                         at.latitude_rad.to_degrees(),
                     ),
                     base_m: coast_height_m(north_m) as f32,
-                    height_m: SAPLING_HEIGHT_M,
+                    height_m,
                     crown_radius_m: 1.2,
                     kind: TreeKind::Broadleaf,
                 }
             })
             .collect()
+    }
+
+    /// A tree of the grove's kind a distance east and north of the start.
+    fn grove_tree(&self, east_m: f64, north_m: f64) -> Tree {
+        let at = self.place(east_m, north_m);
+        Tree {
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            base_m: coast_height_m(north_m) as f32,
+            height_m: GROVE_TREE_HEIGHT_M,
+            crown_radius_m: GROVE_CROWN_M,
+            kind: TreeKind::Broadleaf,
+        }
+    }
+
+    /// The grove: a square of trees with their crowns nearly touching,
+    /// then the tree that stands apart, then the tree beside the start.
+    fn grove(&self, north_m: f64) -> Vec<Tree> {
+        let half = f64::from(GROVE_SIDE - 1) * 0.5;
+        let mut trees: Vec<Tree> = (0..GROVE_SIDE * GROVE_SIDE)
+            .map(|index| {
+                let (row, column) = (index / GROVE_SIDE, index % GROVE_SIDE);
+                self.grove_tree(
+                    (f64::from(column) - half) * GROVE_GAP_M,
+                    north_m + (f64::from(row) - half) * GROVE_GAP_M,
+                )
+            })
+            .collect();
+        trees.push(self.grove_tree(GROVE_APART_EAST_M, north_m));
+        trees.push(self.grove_tree(GROVE_BESIDE_START_M.0, GROVE_BESIDE_START_M.1));
+        trees
     }
 
     fn geodata(&self) -> NullGeodata {
@@ -297,10 +348,24 @@ impl Coast {
             if id == house_tile {
                 things.buildings.push(self.house());
             }
-            if let Some(north_m) = self.saplings_north_m {
+            if let Some((north_m, height_m, gap_m)) = self.saplings {
                 things
                     .trees
-                    .extend(self.saplings(north_m).into_iter().filter(|tree| {
+                    .extend(
+                        self.saplings(north_m, height_m, gap_m)
+                            .into_iter()
+                            .filter(|tree| {
+                                id.bounds().contains(
+                                    tree.point.latitude_deg.to_radians(),
+                                    tree.point.longitude_deg.to_radians(),
+                                )
+                            }),
+                    );
+            }
+            if let Some(north_m) = self.grove_north_m {
+                things
+                    .trees
+                    .extend(self.grove(north_m).into_iter().filter(|tree| {
                         id.bounds().contains(
                             tree.point.latitude_deg.to_radians(),
                             tree.point.longitude_deg.to_radians(),

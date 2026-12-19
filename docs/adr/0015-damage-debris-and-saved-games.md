@@ -49,10 +49,30 @@ cannot live in the tiles, and there has been no saved game at all.
   as built and the weather are made again from the tiles, the seed and
   the clock. The server keeps the save up to date as a resource of its
   world, once a second; `PlayConfig::load` starts a session from one.
-- **Rules**: `destruction.*` (enabled, strength_scale, energy_share,
-  least_speed_m_s, debris_seconds, most_pieces, repair_seconds,
-  repair_dollars_per_tonne) are in force now. `fire.*` is defined with
-  the model and comes into force with fire in the next stage.
+- **Fire is a line in the same record.** A burning thing is one whose
+  condition says so. Twice a second each burning tree in the tiles the
+  session holds burns further, by its size and the rain, and may pass
+  the fire from crown to crown, by the gap, the wind, the damp and the
+  rain (`catch_chance`). Whether it passes is drawn from the session's
+  seed, the step and the two trees, so the same session burns the same
+  way every time. A tree that burns out is drawn as a black trunk and
+  is no longer solid; rain as heavy as `fire.rain_stops_mm_h` puts fire
+  out; anyone on foot within `fire.harm_within_m` of a burning thing
+  loses health. A fire is started by a scenario's script
+  (`light_fire(metres)`) or by a tool or a check leaving an `Ignite`
+  request in the server's world. Nothing in free play starts one.
+- **A vehicle is damaged by what stops it.** A car that loses speed
+  harder than `destruction.crash_g` has crashed: it loses strength by
+  the energy of the change (`crash`), everyone in it loses health beyond
+  `destruction.crash_safe_m_s`, and bringing a tree down counts as the
+  speed the tree took. Below `destruction.limp_below` the engine loses
+  power, and with nothing left it does not go. The use key at a damaged
+  car opens a panel: get in, or pay to have it mended
+  (`destruction.repair_dollars_per_tonne`), which takes
+  `destruction.repair_seconds` for a wreck while nobody drives it. The
+  status message carries the car's damage (play messages version 5).
+- **Rules**: `destruction.*` and `fire.*` are in force and are listed
+  by `PlayServer::rules_in_force` with every other rule.
 
 ## Consequences
 
@@ -73,9 +93,13 @@ cannot live in the tiles, and there has been no saved game at all.
 
 ## Not yet done
 
-- Only trees take damage, and only from the player's car. Buildings,
-  street fittings, vehicles themselves, fire spreading and repair come
-  in the next stages; `Condition` and `ObjectKind` already have room for
-  them.
+- Only trees are broken or burnt, and only the player's car breaks
+  them or is damaged. Buildings and street fittings neither break nor
+  burn yet, traffic, aircraft, boats and motorcycles take no damage, and
+  a car's damage is not in the save; `Condition` and `ObjectKind` have
+  room for buildings and fittings.
+- Fire in a tile nobody is near waits until the tile is read again.
+- Fire has no flames, smoke or sound of its own: a burning tree is
+  drawn with a crown the colour of flame.
 - Saving and loading are reached from the applications' options, not
   from a key or a menu in play.

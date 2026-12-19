@@ -41,6 +41,12 @@ const TRUNK_RADIUS_SHARE: f64 = 0.025;
 const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
 /// How much of a felled tree's trunk is left standing, in metres.
 const STUMP_HEIGHT_M: f64 = 0.4;
+/// The colour of burnt wood.
+const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
+/// The colour of flame.
+const FLAME_COLOR: [u8; 3] = [255, 120, 20];
+/// How many times brighter than a sunlit white surface flame is drawn.
+const FLAME_GLOW: f32 = 6.0;
 
 /// Triangles for part of a built tile.
 ///
@@ -681,11 +687,41 @@ pub fn trunk_of(tree: &Tree) -> Option<(f64, f64)> {
     ))
 }
 
-/// The stump a felled tree leaves: a short piece of its trunk.
-fn add_stump(mesh: &mut BuiltMesh, tree: &Tree) {
-    let Some((trunk_radius, _)) = trunk_of(tree) else {
+/// How a tree is to be drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TreeLook {
+    /// As it grew.
+    #[default]
+    Standing,
+    /// On fire: its crown the colour of flame.
+    Burning,
+    /// Burnt out: a black trunk with no crown.
+    Charred,
+    /// Felled: a stump.
+    Stump,
+}
+
+/// The stump a felled tree leaves, or the black trunk a burnt one does.
+fn add_trunk_only(mesh: &mut BuiltMesh, tree: &Tree, charred: bool) {
+    let Some((trunk_radius, bare_m)) = trunk_of(tree) else {
         return;
     };
+    if charred {
+        let site = Site::at(tree.point, f64::from(tree.base_m));
+        let turn = f64::from(variation(tree.point)) * std::f64::consts::TAU;
+        let soot = linear(CHARRED_COLOR, 1.0);
+        let top_m = (bare_m * 1.4).min(f64::from(tree.height_m));
+        let foot: [Option<u32>; TRUNK_SIDES] =
+            ring(mesh, &site, (0.0, trunk_radius, turn, 0.0), soot);
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        let tip = mesh.vertex(site.world(0.0, 0.0, top_m), up, soot);
+        for index in 0..TRUNK_SIDES {
+            let next = (index + 1) % TRUNK_SIDES;
+            let pick = |i: usize| foot.get(i).copied().flatten();
+            mesh.join([pick(index), pick(next), tip]);
+        }
+        return;
+    }
     let site = Site::at(tree.point, f64::from(tree.base_m));
     let chance = variation(tree.point);
     let turn = f64::from(chance) * std::f64::consts::TAU;
@@ -705,7 +741,7 @@ fn add_stump(mesh: &mut BuiltMesh, tree: &Tree) {
     }
 }
 
-fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
+fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
     if !positive(height) || !positive(radius) {
@@ -721,8 +757,19 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
         TreeKind::Conifer => (0.18, 0.18, 1.0, [38, 72, 46]),
         TreeKind::Palm => (0.84, 0.9, 1.0, [70, 104, 52]),
     };
-    let bark = linear([92, 72, 54], tone);
-    let leaf = linear(leaf, tone);
+    let bark = linear(if burning { CHARRED_COLOR } else { [92, 72, 54] }, tone);
+    let leaf = if burning {
+        // Brighter than anything lit by the sun, so it glows at night too.
+        let flame = linear(FLAME_COLOR, tone);
+        [
+            flame[0] * FLAME_GLOW,
+            flame[1] * FLAME_GLOW,
+            flame[2] * FLAME_GLOW,
+            flame[3],
+        ]
+    } else {
+        linear(leaf, tone)
+    };
     let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
 
     // The trunk: a thin three-sided column that tapers a little.
@@ -755,19 +802,19 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
 
 /// The mesh of every tree in a tile.
 pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
-    trees_mesh_where(tile, &|_| true)
+    trees_mesh_as(tile, &|_| TreeLook::Standing)
 }
 
-/// The mesh of the trees in a tile, with a stump in place of each tree
-/// for which `standing`, asked with the tree's place in the tile's list,
-/// says false.
-pub fn trees_mesh_where(tile: &BuiltTile, standing: &dyn Fn(u32) -> bool) -> BuiltMesh {
+/// The mesh of the trees in a tile, each drawn the way `look` says when
+/// asked with the tree's place in the tile's list.
+pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
-        if standing(index as u32) {
-            add_tree(&mut mesh, tree);
-        } else {
-            add_stump(&mut mesh, tree);
+        match look(index as u32) {
+            TreeLook::Standing => add_tree(&mut mesh, tree, false),
+            TreeLook::Burning => add_tree(&mut mesh, tree, true),
+            TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
+            TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
     }
     mesh
@@ -922,7 +969,7 @@ mod tests {
     #[test]
     fn a_felled_tree_leaves_a_stump_the_width_of_its_trunk() {
         let tile = sample();
-        let mesh = trees_mesh_where(&tile, &|_| false);
+        let mesh = trees_mesh_as(&tile, &|_| TreeLook::Stump);
         check_sound(&mesh);
         assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 3);
         let (low, high) = heights(&mesh);
@@ -936,7 +983,30 @@ mod tests {
             "{radius} {bare}"
         );
         // Asking about every tree gives the plain mesh.
-        assert_eq!(trees_mesh_where(&tile, &|_| true), trees_mesh(&tile));
+        assert_eq!(
+            trees_mesh_as(&tile, &|_| TreeLook::Standing),
+            trees_mesh(&tile)
+        );
+    }
+
+    #[test]
+    fn a_burning_tree_keeps_its_shape_and_a_burnt_one_is_a_bare_black_trunk() {
+        let tile = sample();
+        let whole = trees_mesh(&tile);
+        let alight = trees_mesh_as(&tile, &|_| TreeLook::Burning);
+        check_sound(&alight);
+        assert_eq!(alight.positions, whole.positions);
+        assert_ne!(alight.colors, whole.colors);
+        assert!(alight.colors.iter().any(|color| color[0] > 1.0));
+        let burnt = trees_mesh_as(&tile, &|_| TreeLook::Charred);
+        check_sound(&burnt);
+        assert_eq!(burnt.triangle_count(), TRUNK_SIDES);
+        let (low, high) = heights(&burnt);
+        assert!(
+            (low - 12.8).abs() < 0.01 && high > 14.0 && high < 26.8,
+            "{low} {high}"
+        );
+        assert!(burnt.colors.iter().all(|color| color[0] < 0.02));
     }
 
     #[test]

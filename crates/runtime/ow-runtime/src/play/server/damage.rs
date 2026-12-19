@@ -14,8 +14,8 @@ use super::PlayServer;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{Tree, TreeKind, trunk_of};
 use ow_destruction::{
-    Condition, DamageBook, Debris, DebrisStage, DestructionRules, Material, ObjectKey, ObjectKind,
-    damage_from, impact_energy_j, lengths,
+    Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
+    ObjectKind, damage_from, impact_energy_j, lengths,
 };
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -71,6 +71,10 @@ pub struct DamageWatch {
     pub pieces: usize,
     /// How many trees have come down in this session.
     pub felled: u32,
+    /// How many things are on fire.
+    pub burning: usize,
+    /// How many things have burnt out.
+    pub burnt_out: usize,
     /// The tiles of buildings and trees the session holds.
     pub tiles_held: Vec<TileId>,
 }
@@ -117,7 +121,13 @@ struct PieceUnit {
 /// The damage done in a session and the things it has left lying about.
 pub(super) struct Damage {
     pub(super) rules: DestructionRules,
+    pub(super) fire_rules: FireRules,
     pub(super) book: DamageBook,
+    /// How many times fire has been stepped.
+    pub(super) fire_steps: u64,
+    /// How many things were burning and how many had burnt out when the
+    /// log was last told.
+    pub(super) fire_told: (usize, usize),
     trunks: BTreeMap<TreeKey, Trunk>,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
@@ -133,10 +143,13 @@ pub(super) struct Damage {
 }
 
 impl Damage {
-    pub(super) fn new(rules: DestructionRules, book: DamageBook) -> Self {
+    pub(super) fn new(rules: DestructionRules, fire_rules: FireRules, book: DamageBook) -> Self {
         Self {
             rules,
+            fire_rules,
             book,
+            fire_steps: 0,
+            fire_told: (0, 0),
             trunks: BTreeMap::new(),
             pieces: VecDeque::new(),
             against: BTreeSet::new(),
@@ -147,7 +160,7 @@ impl Damage {
         }
     }
 
-    fn tree_key(index: u32) -> ObjectKey {
+    pub(super) fn tree_key(index: u32) -> ObjectKey {
         ObjectKey::new(ObjectKind::Tree, index)
     }
 
@@ -250,6 +263,12 @@ impl Damage {
                 );
             }
         }
+    }
+
+    /// Takes away a tree's trunk when the tree is no longer something
+    /// to run into.
+    pub(super) fn forget_trunk(&mut self, key: (TileId, u32), physics: &mut dyn PhysicsPort) {
+        let _ = self.drop_trunk(key, physics);
     }
 
     fn drop_trunk(&mut self, key: TreeKey, physics: &mut dyn PhysicsPort) -> Option<Trunk> {
@@ -489,6 +508,9 @@ impl PlayServer {
         let half_long = self.car_rules.length_m * 0.5;
         let car_mass_kg = self.car_rules.mass_kg;
         self.damage.car_velocity.resize(self.cars.len(), Vec3::ZERO);
+        // Each car's loss of speed this tick and the speed it had, in
+        // metres per second.
+        let mut crashes: Vec<(usize, f64, f64)> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
@@ -502,9 +524,17 @@ impl PlayServer {
             if let Some(slot) = self.damage.car_velocity.get_mut(index) {
                 *slot = state.linear_velocity;
             }
+            // A car that lost speed faster than brakes can take it off
+            // has hit something: it and whoever is in it are the worse
+            // for it. A tree brought down counts further on.
+            crashes.push((
+                index,
+                f64::from((before - state.linear_velocity).length()),
+                f64::from(before.length()),
+            ));
             // The faster of now and a tick ago: the trunk may already have
             // taken the speed off.
-            let struck_at = if before.length() > state.linear_velocity.length() {
+            let mut struck_at = if before.length() > state.linear_velocity.length() {
                 before
             } else {
                 state.linear_velocity
@@ -527,6 +557,7 @@ impl PlayServer {
             self.damage
                 .against
                 .retain(|(car, key)| *car != index || reached.contains(key));
+            let mut felled_before = false;
             for key in reached {
                 if !self.damage.against.insert((index, key)) {
                     continue;
@@ -570,6 +601,19 @@ impl PlayServer {
                     if let Some(slot) = self.damage.car_velocity.get_mut(index) {
                         *slot = struck_at * keeps;
                     }
+                    // The trunk gave way before it could stop the car, so
+                    // this tick's count of the crash is replaced by what
+                    // bringing the tree down took off.
+                    let lost_m_s = speed * f64::from(1.0 - keeps);
+                    match crashes.iter_mut().find(|(car, _, _)| *car == index) {
+                        Some(crash) if felled_before => crash.1 += lost_m_s,
+                        Some(crash) => crash.1 = lost_m_s,
+                        None => crashes.push((index, lost_m_s, speed)),
+                    }
+                    felled_before = true;
+                    // A second tree in the same tick is struck with what
+                    // the first left.
+                    struck_at *= keeps;
                     if let Some(trunk) = self.damage.drop_trunk(key, context.ports.physics.as_mut())
                     {
                         self.damage.fell(key, &trunk, struck_at, context);
@@ -597,7 +641,57 @@ impl PlayServer {
             }
         }
 
+        for (index, lost_m_s, from_m_s) in crashes {
+            let (share, harm) = ow_destruction::crash(lost_m_s, dt, &self.damage.rules);
+            let Some(unit) = self.cars.get_mut(index) else {
+                continue;
+            };
+            if share <= 0.0 {
+                continue;
+            }
+            let was = unit.health;
+            unit.health = (unit.health - share).max(0.0);
+            unit.mending = false;
+            if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
+                player.character.health = (player.character.health - harm).max(0.0);
+            }
+            // Scrapes are not worth a line; a real crash is.
+            if was - unit.health >= 0.02 {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a car going {from_m_s:.0} m/s lost {lost_m_s:.0} m/s in a crash and has \
+                         {:.0}% of its strength left",
+                        unit.health * 100.0
+                    ),
+                );
+            }
+        }
+        // A car being mended gets its strength back while nobody drives it.
+        let mend_s = self.damage.rules.repair_seconds.max(1e-3);
+        for unit in &mut self.cars {
+            if unit.mending && unit.driver.is_none() {
+                unit.health = (unit.health + dt / mend_s).min(1.0);
+                if unit.health >= 1.0 {
+                    unit.mending = false;
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a car has been mended and is as good as new",
+                    );
+                }
+            }
+        }
+
         self.damage.step_pieces(dt, context);
+        if self
+            .damage
+            .ticks
+            .is_multiple_of(super::fire::FIRE_EVERY_TICKS)
+        {
+            self.step_fire(dt * super::fire::FIRE_EVERY_TICKS as f64, context);
+        }
         // Blows are counted above from where things are, the same on every
         // adapter. Nothing reads the adapter's own list of contacts yet;
         // taking it each tick keeps it from growing for ever.
@@ -631,6 +725,8 @@ impl PlayServer {
                 trunks: self.damage.trunk_count(),
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
+                burning: self.damage.fire_told.0,
+                burnt_out: self.damage.fire_told.1,
                 tiles_held: self.ground.built_tiles().map(|tile| tile.id).collect(),
             });
         }

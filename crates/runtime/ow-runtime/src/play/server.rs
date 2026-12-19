@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 mod craft;
 mod damage;
+mod fire;
 mod replay;
 mod script;
 mod town;
@@ -30,6 +31,7 @@ mod wildlife;
 
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use fire::Ignite;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -208,6 +210,10 @@ struct CarUnit {
     net_id: NetId,
     driver: Option<PeerId>,
     place: Geodetic,
+    /// The share of its strength the car has left, 0 to 1.
+    health: f64,
+    /// True while a mending that has been paid for is under way.
+    mending: bool,
 }
 
 struct Prop {
@@ -413,6 +419,7 @@ impl PlayServer {
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
+        let mut fire_rules = ow_destruction::FireRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -425,6 +432,7 @@ impl PlayServer {
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
             .and_then(|()| destruction_rules.apply(&rules))
+            .and_then(|()| fire_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -443,7 +451,7 @@ impl PlayServer {
             town: Town::new(economy),
             traffic: traffic::Traffic::new(traffic_rules),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
-            damage: damage::Damage::new(destruction_rules, book),
+            damage: damage::Damage::new(destruction_rules, fire_rules, book),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -474,6 +482,7 @@ impl PlayServer {
             self.traffic.rules.rule_set(),
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
+            self.damage.fire_rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -756,6 +765,8 @@ impl PlayServer {
                 net_id,
                 driver: None,
                 place,
+                health: 1.0,
+                mending: false,
             });
         }
 
@@ -920,12 +931,15 @@ impl PlayServer {
                 Some(input) => {
                     let pull = -input.forward.min(0.0);
                     let reversing = pull > 0.0 && forward_speed < REVERSE_BELOW_M_S;
+                    // A damaged car limps and a wrecked one does not go.
+                    let power = ow_destruction::power_left(unit.health, &self.damage.rules) as f32;
                     CarControls {
-                        throttle: if reversing {
-                            pull
-                        } else {
-                            input.forward.max(0.0)
-                        },
+                        throttle: power
+                            * if reversing {
+                                pull
+                            } else {
+                                input.forward.max(0.0)
+                            },
                         brake: if reversing { 0.0 } else { pull },
                         steer: input.right,
                         handbrake: input.jump,
@@ -1043,13 +1057,12 @@ impl PlayServer {
         if let Some((index, distance)) = nearest_car
             && distance <= CAR_REACH_M
         {
-            player.driving = Some(index);
-            self.cars[index].driver = Some(peer);
-            if let Some(body) = player.body.take() {
-                let _ = physics.remove_body(body);
-            }
-            if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
-                *appearance = Appearance::Hidden;
+            // A sound car is got into. A damaged one is looked over
+            // first: get in, or have it mended.
+            if self.cars.get(index).is_some_and(|unit| unit.health < 1.0) {
+                player.panel = Panel::Car { car: index };
+            } else {
+                self.enter_car(peer, index, context);
             }
             return;
         }
@@ -1071,6 +1084,112 @@ impl PlayServer {
             let _ =
                 physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
         }
+    }
+
+    /// Puts a player on foot into a car nobody is driving.
+    fn enter_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
+        else {
+            return;
+        };
+        if unit.driver.is_some() || player.driving.is_some() {
+            return;
+        }
+        player.driving = Some(index);
+        player.panel = Panel::Closed;
+        unit.driver = Some(peer);
+        // Work on a car stops when it is driven off.
+        unit.mending = false;
+        if let Some(body) = player.body.take() {
+            let _ = context.ports.physics.remove_body(body);
+        }
+        if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
+            *appearance = Appearance::Hidden;
+        }
+    }
+
+    /// What mending a car would cost now, in cents.
+    fn mending_cents(&self, unit: &CarUnit) -> i64 {
+        let tonnes = self.car_rules.mass_kg / 1_000.0;
+        (self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health) * 100.0)
+            .round()
+            .max(0.0) as i64
+    }
+
+    /// Acts on a choice made at a damaged car: 1 gets in, 2 has it mended.
+    fn choose_at_car(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        match line {
+            0 => self.enter_car(peer, index, context),
+            1 => {
+                let Some(unit) = self.cars.get(index) else {
+                    return;
+                };
+                let price = self.mending_cents(unit);
+                let (Some(player), Some(unit)) =
+                    (self.players.get_mut(&peer), self.cars.get_mut(index))
+                else {
+                    return;
+                };
+                if unit.mending || unit.health >= 1.0 {
+                    return;
+                }
+                if player.inventory.pay(price).is_ok() {
+                    unit.mending = true;
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "a player paid {} to have a car at {:.0}% mended",
+                            ow_inventory::money_text(price),
+                            unit.health * 100.0
+                        ),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The lines of the panel a player sees at a damaged car.
+    fn car_panel_lines(&self, player: &Player, index: usize) -> Vec<String> {
+        let Some(unit) = self.cars.get(index) else {
+            return Vec::new();
+        };
+        let money = ow_inventory::money_text(player.inventory.money_cents);
+        let price = self.mending_cents(unit);
+        let state = if unit.health <= 0.0 {
+            "The car is wrecked".to_owned()
+        } else {
+            // Rounded down, so that it reads 100% only when it is whole.
+            format!(
+                "The car has {:.0}% of its strength",
+                (unit.health * 100.0).floor()
+            )
+        };
+        let mend = if unit.mending {
+            "2 It is being mended: stand clear".to_owned()
+        } else if unit.health >= 1.0 {
+            "2 It is as good as new".to_owned()
+        } else if player.inventory.money_cents < price {
+            format!(
+                "2 Mend it: {} (you cannot pay)",
+                ow_inventory::money_text(price)
+            )
+        } else {
+            format!("2 Mend it: {}", ow_inventory::money_text(price))
+        };
+        vec![
+            format!("{state}. You have {money}."),
+            "1 Get in".to_owned(),
+            mend,
+            "0 Leave".to_owned(),
+        ]
     }
 
     fn prompt(&self, player: &Player, hour: f64) -> String {
@@ -1283,6 +1402,7 @@ impl PlayServer {
                 above_m: player.above_m,
                 climb_m_s: player.climb_m_s,
                 fuel: self.fuel(player),
+                vehicle_damage: unit.map_or(0.0, |unit| (1.0 - unit.health) as f32),
                 air: (player.character.air_s / breath_s.max(1.0)) as f32,
                 footsteps: player.footsteps,
                 landings: player.landings,

@@ -494,11 +494,20 @@ impl Hud {
                     gear if gear < 0 => "R".to_owned(),
                     gear => gear.to_string(),
                 };
-                format!(
+                let mut line = format!(
                     "{:.0} km/h   gear {gear}   {:.0} rpm",
                     status.speed_m_s.abs() * 3.6,
                     status.engine_rpm
-                )
+                );
+                if status.vehicle_damage >= 0.995 {
+                    line.push_str("   wrecked");
+                } else if status.vehicle_damage > 0.005 {
+                    line.push_str(&format!(
+                        "   car {:.0}%",
+                        (1.0 - status.vehicle_damage) * 100.0
+                    ));
+                }
+                line
             }
             PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
             PlayerActivity::Diving => format!(

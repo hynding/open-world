@@ -30,7 +30,7 @@ const LONGEST_LINE: usize = 200;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 24] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 26] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -82,6 +82,11 @@ pub const HOST_FUNCTIONS: [(&str, &str); 24] = [
         "how many people are out on the streets around the players",
     ),
     ("cars()", "how many cars are in traffic around the players"),
+    (
+        "light_fire(metres)",
+        "sets fire to the nearest standing tree within that many metres of the player; false if there is none",
+    ),
+    ("fires()", "how many things are on fire"),
 ];
 
 /// The scenario's script, once loaded.
@@ -187,6 +192,12 @@ impl ScriptHost for Host<'_> {
                 self.server.weather_model.hold(kind);
                 Unit
             }
+            "light_fire" => {
+                let within_m = number(arguments, 0)?.clamp(0.0, 200.0);
+                let at = self.player()?.place;
+                Bool(self.server.light_nearest_tree(at, within_m).is_some())
+            }
+            "fires" => Int(self.server.fires().0 as i64),
             "rain" => Float(weather.rain_mm_h),
             "wind" => Float(weather.wind_speed_m_s()),
             "temperature" => Float(weather.temperature_c),

@@ -27,12 +27,53 @@ rule_struct! {
         /// What mending a wholly broken thing costs, in dollars for each
         /// tonne of it.
         repair_dollars_per_tonne: 40.0,
+        /// A vehicle slowed or turned harder than this is in a crash, in
+        /// multiples of the pull of gravity.
+        crash_g: 6.0,
+        /// The energy of a crash that wrecks a vehicle outright, in
+        /// joules for each kilogram of it.
+        vehicle_strength_j_kg: 90.0,
+        /// The speed a crash may take off a vehicle without hurting
+        /// anyone in it, in metres per second.
+        crash_safe_m_s: 3.0,
+        /// The health everyone in a vehicle loses for each metre per
+        /// second a crash takes off it beyond that.
+        crash_harm_per_m_s: 4.0,
+        /// A vehicle with less of its strength left than this loses
+        /// power, 0 to 1; with none left its engine is dead.
+        limp_below: 0.5,
     }
 }
 
 /// The energy of a mass moving at a speed, in joules.
 pub fn impact_energy_j(mass_kg: f64, speed_m_s: f64) -> f64 {
     0.5 * mass_kg.max(0.0) * speed_m_s * speed_m_s
+}
+
+/// The share of its strength, 0 to 1, that a vehicle loses to a crash
+/// that changes its speed by `lost_m_s` metres per second within
+/// `dt` seconds, and the health each person in it loses. Nothing is lost
+/// to a change gentler than the rules' `crash_g`.
+pub fn crash(lost_m_s: f64, dt: f64, rules: &DestructionRules) -> (f64, f64) {
+    /// The pull of gravity, in metres per second squared.
+    const G_M_S2: f64 = 9.806_65;
+    let lost_m_s = lost_m_s.abs();
+    if rules.enabled < 0.5 || dt <= 0.0 || lost_m_s / dt < rules.crash_g * G_M_S2 {
+        return (0.0, 0.0);
+    }
+    let per_kg = 0.5 * lost_m_s * lost_m_s * rules.energy_share.clamp(0.0, 1.0);
+    let share = per_kg / (rules.vehicle_strength_j_kg * rules.strength_scale).max(1e-6);
+    let harm = (lost_m_s - rules.crash_safe_m_s).max(0.0) * rules.crash_harm_per_m_s.max(0.0);
+    (share.clamp(0.0, 1.0), harm)
+}
+
+/// How much of its power a vehicle with `health` of its strength left
+/// still has, 0 to 1.
+pub fn power_left(health: f64, rules: &DestructionRules) -> f64 {
+    if rules.limp_below <= 0.0 {
+        return if health > 0.0 { 1.0 } else { 0.0 };
+    }
+    (health / rules.limp_below).clamp(0.0, 1.0)
 }
 
 /// The share of its strength, 0 to 1, that a thing of `material` and
@@ -96,6 +137,34 @@ mod tests {
             ),
             0.0
         );
+    }
+
+    #[test]
+    fn a_crash_at_town_speed_cripples_a_car_and_braking_does_nothing() {
+        let rules = DestructionRules::default();
+        let tick = 1.0 / 60.0;
+        // Braking as hard as tyres allow: one g.
+        assert_eq!(crash(9.8 * tick, tick, &rules), (0.0, 0.0));
+        // A parking bump.
+        let (share, harm) = crash(2.0, tick, &rules);
+        assert!(share > 0.0 && share < 0.03 && harm == 0.0, "{share} {harm}");
+        // Into a wall at 54 km/h.
+        let (share, harm) = crash(15.0, tick, &rules);
+        assert!(share > 0.5 && share < 0.8, "{share}");
+        assert!(harm > 30.0 && harm < 60.0, "{harm}");
+        // And at motorway speed the car is wrecked.
+        assert_eq!(crash(30.0, tick, &rules).0, 1.0);
+        // The same loss of speed spread over a second is a hard stop, not a crash.
+        assert_eq!(crash(15.0, 1.0, &rules), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_damaged_car_limps_and_a_wrecked_one_does_not_go() {
+        let rules = DestructionRules::default();
+        assert_eq!(power_left(1.0, &rules), 1.0);
+        assert_eq!(power_left(0.5, &rules), 1.0);
+        assert!((power_left(0.25, &rules) - 0.5).abs() < 1e-12);
+        assert_eq!(power_left(0.0, &rules), 0.0);
     }
 
     #[test]

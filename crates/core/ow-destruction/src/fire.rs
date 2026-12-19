@@ -35,6 +35,10 @@ rule_struct! {
         catch_per_second: 0.05,
         /// Rain at and above this puts fires out, in millimetres an hour.
         rain_stops_mm_h: 2.0,
+        /// How near a burning thing a person is hurt, in metres.
+        harm_within_m: 4.0,
+        /// The health a person that near loses each second.
+        harm_per_second: 12.0,
     }
 }
 

@@ -145,6 +145,12 @@ impl Server {
         &self.world
     }
 
+    /// The server's world, for a tool or a check to leave a request in
+    /// as a resource for a module to take up on its next tick.
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
     /// The simulation clock.
     pub fn clock(&self) -> &SimClock {
         &self.clock

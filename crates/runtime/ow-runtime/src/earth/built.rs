@@ -4,8 +4,8 @@ use crate::ClientPorts;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use ow_built::{
-    BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Road, Tree, buildings_mesh, door_of, roads_mesh,
-    trees_mesh_where,
+    BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Road, Tree, TreeLook, buildings_mesh, door_of,
+    roads_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -51,8 +51,9 @@ pub(crate) struct DrawnBuilt {
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
     trees: Vec<Tree>,
-    /// The trees drawn as stumps, by their place in the tile's list.
-    felled: Vec<u32>,
+    /// The trees not drawn as they grew, by their place in the tile's
+    /// list, with how each is drawn.
+    felled: Vec<(u32, TreeLook)>,
     labels: Vec<Label>,
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
@@ -72,21 +73,48 @@ pub(crate) struct BuiltContent {
     damage: DamageBook,
 }
 
-/// The trees of a tile that are down, by their place in the tile's list.
-fn felled_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
+/// A tree more burnt than this, 0 to 1, when it lost the last of its
+/// strength was burnt down, not knocked down.
+const BURNT_DOWN_ABOVE: f32 = 0.5;
+
+/// The trees of a tile that are not drawn as they grew, in the order of
+/// their places in the tile's list, with how each is drawn: on fire,
+/// burnt to a black trunk, or felled to a stump.
+fn felled_in(damage: &DamageBook, id: TileId) -> Vec<(u32, TreeLook)> {
     damage.tile(id).map_or_else(Vec::new, |tile| {
         tile.iter()
-            .filter(|(key, condition)| key.kind == ObjectKind::Tree && condition.is_destroyed())
-            .map(|(key, _)| key.index)
+            .filter(|(key, _)| key.kind == ObjectKind::Tree)
+            .filter_map(|(key, condition)| {
+                let look = if condition.burning {
+                    TreeLook::Burning
+                } else if !condition.is_destroyed() {
+                    return None;
+                } else if condition.burnt > BURNT_DOWN_ABOVE {
+                    TreeLook::Charred
+                } else {
+                    TreeLook::Stump
+                };
+                Some((key.index, look))
+            })
             .collect()
     })
 }
 
-/// The mesh of a tile's trees with stumps for the ones that are down.
-fn trees_of(id: TileId, trees: &[Tree], felled: &[u32]) -> BuiltMesh {
+/// How the tree at a place in a tile's list is drawn.
+fn look_of(felled: &[(u32, TreeLook)], index: u32) -> TreeLook {
+    felled
+        .binary_search_by_key(&index, |(index, _)| *index)
+        .ok()
+        .and_then(|found| felled.get(found))
+        .map_or(TreeLook::Standing, |(_, look)| *look)
+}
+
+/// The mesh of a tile's trees, with the ones that are not as they grew
+/// drawn as they are.
+fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)]) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
     tile.trees = trees.to_vec();
-    trees_mesh_where(&tile, &|index| !felled.contains(&index))
+    trees_mesh_as(&tile, &|index| look_of(felled, index))
 }
 
 impl BuiltContent {
@@ -242,7 +270,7 @@ impl TileContent for BuiltContent {
             (Part::Roads, roads_mesh(&tile)),
             (
                 Part::Trees,
-                trees_mesh_where(&tile, &|index| !felled.contains(&index)),
+                trees_mesh_as(&tile, &|index| look_of(&felled, index)),
             ),
         ];
         for (part, mesh) in parts {
@@ -362,8 +390,8 @@ impl BuiltLayer {
         self.tiles.is_settled()
     }
 
-    /// Draws the world as `damage` says it is: a stump for every tree
-    /// that is down, in the tiles held now and in those built later.
+    /// Draws the world as `damage` says it is: every tree that is down, on fire
+    /// or burnt drawn as it is, in the tiles held now and in those built later.
     /// Returns how many tiles were drawn again.
     pub fn show_damage(&mut self, render: &mut dyn RenderPort, damage: &DamageBook) -> usize {
         // Kept for the tiles still to come as well as those held now.
@@ -492,7 +520,7 @@ mod tests {
             .damage
             .set(id, ObjectKey::new(ObjectKind::Tree, 2), struck);
         assert!(content.redraw_trees(render, id, &mut drawn, true).is_ok());
-        assert_eq!(drawn.felled, vec![1]);
+        assert_eq!(drawn.felled, vec![(1, TreeLook::Stump)]);
         let trees_after: Vec<_> = drawn
             .parts
             .iter()
@@ -504,14 +532,38 @@ mod tests {
 
         // A tile built after the damage is built with the stump.
         let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
-        assert_eq!(later.map(|built| built.drawn.felled).ok(), Some(vec![1]));
+        assert_eq!(
+            later.map(|built| built.drawn.felled).ok(),
+            Some(vec![(1, TreeLook::Stump)])
+        );
+
+        // The first tree catches fire and then burns out.
+        let mut alight = Condition::AS_BUILT;
+        alight.burning = true;
+        let first = ObjectKey::new(ObjectKind::Tree, 0);
+        content.damage.set(id, first, alight);
+        let render = ports.render.as_mut();
+        assert!(content.redraw_trees(render, id, &mut drawn, true).is_ok());
+        assert_eq!(
+            drawn.felled,
+            vec![(0, TreeLook::Burning), (1, TreeLook::Stump)]
+        );
+        alight.burnt = 1.0;
+        alight.burning = false;
+        alight.hit(1.0);
+        content.damage.set(id, first, alight);
+        assert!(content.redraw_trees(render, id, &mut drawn, true).is_ok());
+        assert_eq!(
+            drawn.felled,
+            vec![(0, TreeLook::Charred), (1, TreeLook::Stump)]
+        );
     }
 
     #[test]
     fn a_stump_has_fewer_triangles_than_the_tree_it_was() {
         let tile = tile_with_trees();
         let whole = trees_of(tile.id, &tile.trees, &[]);
-        let one_down = trees_of(tile.id, &tile.trees, &[1]);
+        let one_down = trees_of(tile.id, &tile.trees, &[(1, TreeLook::Stump)]);
         assert!(one_down.triangle_count() < whole.triangle_count());
         assert!(!one_down.is_empty());
     }

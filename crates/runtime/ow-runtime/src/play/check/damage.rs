@@ -70,7 +70,11 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     use PlayerActivity::{Driving, OnFoot};
     let coast = || -> Result<Coast, String> {
         let mut coast = Coast::reaching(RINGS)?;
-        coast.saplings_north_m = Some(SAPLINGS_NORTH_M);
+        coast.saplings = Some((
+            SAPLINGS_NORTH_M,
+            super::SAPLING_HEIGHT_M,
+            super::SAPLING_GAP_M,
+        ));
         Ok(coast)
     };
     let mut session = Session::start(physics(), coast()?, |_| {})?;
@@ -266,6 +270,164 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     })
 }
 
+/// How far north of the start the row of trees the car crashes through
+/// stands, in metres.
+const CRASH_ROW_NORTH_M: f64 = 400.0;
+/// How tall those trees are, in metres: thick enough to take a good
+/// deal of the car's speed and thin enough to come down.
+const CRASH_TREE_HEIGHT_M: f32 = 8.0;
+/// How far apart they stand, in metres: about a car and a trunk, so the
+/// car strikes one or two.
+const CRASH_ROW_GAP_M: f64 = 3.0;
+
+/// What the crash check measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrashReport {
+    /// How fast the car was going when it reached the trees, in metres
+    /// per second.
+    pub struck_at_m_s: f64,
+    /// How fast it was going just after, in metres per second.
+    pub kept_m_s: f64,
+    /// The share of its strength the car had left, 0 to 1.
+    pub car_left: f64,
+    /// The share of their health the driver lost, 0 to 1.
+    pub driver_lost: f64,
+    /// What mending the car cost, in cents.
+    pub mending_cents: i64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Crashes a car through a row of trees on `physics`, has it mended and
+/// drives it away, and reports what happened, or says what went wrong.
+pub fn check_crash(physics: Box<dyn PhysicsPort>) -> Result<CrashReport, String> {
+    use PlayerActivity::{Driving, OnFoot};
+    let mut coast = Coast::new()?;
+    coast.saplings = Some((CRASH_ROW_NORTH_M, CRASH_TREE_HEIGHT_M, CRASH_ROW_GAP_M));
+    let mut session = Session::start(physics, coast, |_| {})?;
+    let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = (3.5_f64).atan2(7.0) as f32;
+    });
+    session.until("walking to the car", 8.0, |m| m.distance_m(&stood) >= 5.0)?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    // A sound car is got into without being looked over.
+    session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    session.set(|input| input.forward = 1.0);
+    let nearing = session.until("driving to the trees", 120.0, |m| {
+        m.north_m >= CRASH_ROW_NORTH_M - 8.0
+    })?;
+    expect(session.status().vehicle_damage == 0.0, || {
+        "the car was damaged by being driven up a road".to_owned()
+    })?;
+    let through = session.until("crashing through the trees", 10.0, |m| {
+        m.north_m >= CRASH_ROW_NORTH_M + 6.0
+    })?;
+    let crashed = session.status();
+    let car_left = 1.0 - f64::from(crashed.vehicle_damage);
+    let driver_lost = nearing.health - through.health;
+    expect(
+        car_left < 0.97 && through.speed_m_s < nearing.speed_m_s - 2.0,
+        || {
+            format!(
+                "crashing through trees at {:.1} m/s left the car at {:.0}% doing {:.1} m/s",
+                nearing.speed_m_s,
+                car_left * 100.0,
+                through.speed_m_s
+            )
+        },
+    )?;
+    expect(driver_lost > 0.0 && through.health > 0.0, || {
+        format!(
+            "the driver's health went from {} to {} in the crash",
+            nearing.health, through.health
+        )
+    })?;
+
+    // Stop, get out, look the car over and pay to have it mended.
+    session.set(|input| {
+        input.forward = 0.0;
+        input.jump = true;
+    });
+    session.until("stopping the car", 60.0, |m| m.speed_m_s < 0.3)?;
+    session.set(|input| {
+        input.jump = false;
+        input.use_presses += 1;
+    });
+    session.until("getting out of the car", 1.0, |m| m.activity == OnFoot)?;
+    let money = session.status().money_cents;
+    session.set(|input| input.use_presses += 1);
+    session.run("looking the car over", 0.3)?;
+    let looked = session.status();
+    expect(
+        looked.panel.len() == 4 && looked.panel[2].starts_with("2 Mend it: $"),
+        || format!("a damaged car should offer to be mended: {looked:?}"),
+    )?;
+    session.set(|input| {
+        input.choice = 2;
+        input.choice_presses += 1;
+    });
+    session.run("paying", 0.3)?;
+    let paid = session.status();
+    let mending_cents = money - paid.money_cents;
+    expect(
+        mending_cents > 0
+            && paid
+                .panel
+                .get(2)
+                .is_some_and(|line| line.contains("being mended")),
+        || format!("paying for the mending did not start it: {paid:?}"),
+    )?;
+    let mut mended = false;
+    for _ in 0..(40.0 * super::RATE_HZ) as u32 {
+        session.step()?;
+        if session
+            .status()
+            .panel
+            .get(2)
+            .is_some_and(|line| line.contains("as good as new"))
+        {
+            mended = true;
+            break;
+        }
+    }
+    expect(mended, || {
+        format!("the car was never mended: {:?}", session.status().panel)
+    })?;
+    expect(session.status().money_cents == paid.money_cents, || {
+        "the mending was paid for twice".to_owned()
+    })?;
+
+    // Get in through the panel and drive off as before.
+    session.set(|input| {
+        input.choice = 1;
+        input.choice_presses += 1;
+    });
+    session.until("getting back in", 1.0, |m| m.activity == Driving)?;
+    expect(session.status().vehicle_damage == 0.0, || {
+        "the mended car is still damaged".to_owned()
+    })?;
+    session.set(|input| input.forward = 1.0);
+    let away = session.run("driving off", 3.0)?;
+    expect(away.speed_m_s > 4.0, || {
+        format!("the mended car would not go: {away:?}")
+    })?;
+
+    Ok(CrashReport {
+        struck_at_m_s: nearing.speed_m_s,
+        kept_m_s: through.speed_m_s,
+        car_left,
+        driver_lost,
+        mending_cents,
+        frames: session.frames,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +439,14 @@ mod tests {
         assert!(report.felled >= 1, "{report:?}");
         assert!(report.kept_m_s < report.struck_at_m_s, "{report:?}");
         assert!(report.save_bytes > 60, "{report:?}");
+    }
+
+    #[test]
+    fn a_car_crashed_through_trees_is_damaged_and_can_be_mended() {
+        let report = check_crash(Box::new(NullPhysics::new())).unwrap();
+        assert!(
+            report.car_left < 0.97 && report.mending_cents > 0,
+            "{report:?}"
+        );
     }
 }
