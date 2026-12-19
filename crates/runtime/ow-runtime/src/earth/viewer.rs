@@ -148,6 +148,8 @@ struct Play {
     sounds: PlaySounds,
     /// Where the followed entity was last seen.
     followed: Option<Geodetic>,
+    /// What the player was last seen doing, so a change can be logged.
+    activity: Option<PlayerActivity>,
 }
 
 impl EarthViewer {
@@ -160,6 +162,7 @@ impl EarthViewer {
                 hud: Hud::new(),
                 sounds: PlaySounds::new(),
                 followed: None,
+                activity: None,
             }),
             camera: FlyCamera::new(config.start),
             terrain: None,
@@ -337,6 +340,28 @@ impl EarthViewer {
                 .view(&followed.transform, status.activity, &ground_m);
         let place = Geodetic::from_ecef(followed.transform.translation);
         play.followed = Some(place);
+        if play.activity != Some(status.activity) {
+            play.activity = Some(status.activity);
+            let above = ground_m(place.latitude_rad, place.longitude_rad)
+                .map_or(f64::NAN, |ground| place.height_m - ground);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: now {} at {:.5}, {:.5}, {:.1} m above the ground",
+                    match status.activity {
+                        PlayerActivity::Waiting => "waiting",
+                        PlayerActivity::OnFoot => "on foot",
+                        PlayerActivity::Falling => "falling",
+                        PlayerActivity::Swimming => "swimming",
+                        PlayerActivity::Driving => "driving",
+                    },
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees(),
+                    above
+                ),
+            );
+        }
         if self.map_on {
             let mut pose = self.camera.pose();
             pose.position.latitude_rad = place.latitude_rad;

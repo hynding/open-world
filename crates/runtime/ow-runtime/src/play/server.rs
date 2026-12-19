@@ -563,8 +563,8 @@ impl PlayServer {
                 180.0,
             ),
             (
-                5.3,
-                -2.5,
+                5.35,
+                -2.55,
                 Shape::Cuboid {
                     half_extents_m: Vec3::splat(0.3),
                 },
