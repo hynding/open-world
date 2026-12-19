@@ -265,6 +265,8 @@ struct Sent {
     appearance: Appearance,
     /// The tick it was last sent in full.
     refreshed: u64,
+    /// The tick it was last sent at all.
+    told: u64,
     /// Whether it had moved when it was last sent. Where it comes to
     /// rest is sent twice, in case the first is lost.
     moving: bool,
@@ -288,6 +290,22 @@ struct Due<'a> {
     full: bool,
     /// Lower goes first.
     rank: (u8, u64),
+}
+
+/// The distance at which something has to have waited twice as long as
+/// something at the client's feet to go before it, in millimetres.
+const CLOSE_MM: u64 = 10_000;
+
+/// The place in the queue of something the client already holds: the
+/// longer it has waited and the nearer it is, the sooner it goes. When
+/// there is room for everything this is nearest first; when there is
+/// not, the far things take turns instead of never being sent.
+fn turn_rank(waited_ticks: u64, millimetres: u64) -> u64 {
+    let urgency = waited_ticks
+        .saturating_mul(1_000_000)
+        .saturating_mul(CLOSE_MM)
+        / (CLOSE_MM + millimetres);
+    u64::MAX - urgency
 }
 
 impl PeerView {
@@ -318,6 +336,7 @@ impl PeerView {
         let every = rules.send_every_ticks(tick_hz);
         let refresh_ticks = (rules.refresh_seconds * tick_hz).max(1.0) as u64;
         let far_every = rules.far_every.max(1.0) as u64;
+        let keep_ticks = (rules.keep_seconds * tick_hz).max(1.0) as u64;
         self.sends += 1;
         self.allowance = (self.allowance + rules.budget_bytes_s * every as f64 / tick_hz)
             .min(rules.budget_bytes_s.max(0.0));
@@ -331,7 +350,13 @@ impl PeerView {
             }
             wanted.insert(entity.id, ());
             let millimetres = (distance * 1000.0).min(1e15) as u64;
-            match self.sent.get(&entity.id) {
+            // What has waited so long that the client has forgotten it
+            // is new to the client again.
+            let held = self
+                .sent
+                .get(&entity.id)
+                .filter(|sent| tick.saturating_sub(sent.told) < keep_ticks);
+            match held {
                 None => due.push(Due {
                     entity,
                     full: true,
@@ -354,13 +379,13 @@ impl PeerView {
                         due.push(Due {
                             entity,
                             full: stale,
-                            rank: (1, millimetres),
+                            rank: (1, turn_rank(tick.saturating_sub(sent.told), millimetres)),
                         });
                     } else if stale {
                         due.push(Due {
                             entity,
                             full: true,
-                            rank: (2, millimetres),
+                            rank: (1, turn_rank(tick.saturating_sub(sent.told), millimetres)),
                         });
                     }
                 }
@@ -433,6 +458,7 @@ impl PeerView {
                     transform: due.entity.transform,
                     appearance: due.entity.appearance.clone(),
                     refreshed,
+                    told: tick,
                     moving,
                 },
             );
@@ -864,6 +890,47 @@ mod tests {
             view.updates(&world(tick, things.clone()), eye, &rules, HZ, 1 << 20);
         }
         assert_eq!(view.held(), 400);
+    }
+
+    #[test]
+    fn when_everything_moves_the_far_things_take_turns() {
+        // Room for about a quarter of 200 moving things in each send.
+        let rules = ViewRules {
+            budget_bytes_s: 20_000.0,
+            ..remote()
+        };
+        let eye = Some(DVec3::ZERO);
+        let keep_ticks = (rules.keep_seconds * HZ) as u64;
+        let mut view = PeerView::new();
+        let mut last_told: BTreeMap<NetId, u64> = BTreeMap::new();
+        let mut longest_wait: BTreeMap<NetId, u64> = BTreeMap::new();
+        let mut tick = 0;
+        while tick < 1_200 {
+            tick += 3;
+            let things: Vec<_> = (1..=200)
+                .map(|i| {
+                    let mut moved = thing(i, i as f64);
+                    moved.transform.translation.z = tick as f64 * 0.01;
+                    moved
+                })
+                .collect();
+            for update in view.updates(&world(tick, things), eye, &rules, HZ, 1 << 20) {
+                for entry in &update.entries {
+                    if let Some(before) = last_told.insert(entry.id, tick)
+                        && tick > 600
+                    {
+                        let wait = longest_wait.entry(entry.id).or_insert(0);
+                        *wait = (*wait).max(tick - before);
+                    }
+                }
+            }
+        }
+        // Nothing is left out, and nothing waits long enough to be forgotten.
+        assert_eq!(longest_wait.len(), 200);
+        let (nearest, farthest) = (longest_wait[&NetId(1)], longest_wait[&NetId(200)]);
+        assert!(farthest < keep_ticks, "{farthest} of {keep_ticks}");
+        // The nearest is still told most often.
+        assert!(nearest < farthest, "{nearest} {farthest}");
     }
 
     #[test]

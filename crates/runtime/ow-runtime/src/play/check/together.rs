@@ -90,7 +90,7 @@ impl Seat {
     }
 
     /// Where this player's screen has everyone else.
-    fn others(&self, frame: &LocalFrame) -> Vec<(f64, f64)> {
+    pub(super) fn others(&self, frame: &LocalFrame) -> Vec<(f64, f64)> {
         lock(&self.shared)
             .people
             .iter()
@@ -132,7 +132,7 @@ pub(super) struct Table {
 }
 
 impl Table {
-    fn sit(&mut self) {
+    pub(super) fn sit(&mut self) {
         let next = self.seats.len() as u64 + 1;
         self.sit_named(Some((&format!("Player {next}"), 1_000 + next)));
     }
