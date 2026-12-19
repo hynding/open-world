@@ -28,6 +28,7 @@ mod quake;
 mod replay;
 mod script;
 mod surf;
+mod surge;
 mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
@@ -46,6 +47,7 @@ pub use pet::PetWatch;
 pub use quake::{QuakeWatch, Shake};
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
+pub use surge::{Flood, SurgeWatch};
 pub use town::{ConflictWatch, LawWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -433,6 +435,7 @@ pub struct PlayServer {
     pets: pet::Pets,
     fishing: fishing::Fishing,
     surf: surf::Surfing,
+    surges: surge::Surges,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -505,6 +508,7 @@ impl PlayServer {
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
+        let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -524,6 +528,7 @@ impl PlayServer {
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
+            .and_then(|()| surge_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -547,6 +552,7 @@ impl PlayServer {
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
+            surges: surge::Surges::new(surge_rules),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -584,6 +590,7 @@ impl PlayServer {
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.surf.rules.rule_set(),
+            self.surges.rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -1830,6 +1837,7 @@ impl ServerModule for PlayServer {
         self.step_surf(&inputs, context);
         self.walk(&inputs, dt, context);
         self.step_quake(context);
+        self.step_surge(context);
         self.step_town(dt, context);
         self.step_traffic(dt, context);
         self.step_wildlife(dt, context);

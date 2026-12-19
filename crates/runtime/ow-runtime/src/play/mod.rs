@@ -20,7 +20,7 @@ pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
 pub use server::{
-    ConflictWatch, DamageWatch, FishingWatch, HOST_FUNCTIONS, Ignite, LawWatch, PetWatch,
-    PlayConfig, PlayServer, QuakeWatch, Shake, SurfWatch, TimeRules, TrafficWatch,
+    ConflictWatch, DamageWatch, FishingWatch, Flood, HOST_FUNCTIONS, Ignite, LawWatch, PetWatch,
+    PlayConfig, PlayServer, QuakeWatch, Shake, SurfWatch, SurgeWatch, TimeRules, TrafficWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};
