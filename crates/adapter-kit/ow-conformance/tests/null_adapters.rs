@@ -40,6 +40,16 @@ fn null_geodata_conforms() {
 }
 
 #[test]
+fn hub_net_conforms() {
+    let hub = ow_null::NetHub::new(1);
+    let mut server = hub.server();
+    let mut client = hub.join();
+    conformance::check_net_pair(&mut server, &mut client)
+        .into_result()
+        .unwrap();
+}
+
+#[test]
 fn loopback_net_conforms() {
     let (mut server, mut client) = LoopbackNet::pair();
     conformance::check_net_pair(&mut server, &mut client)
