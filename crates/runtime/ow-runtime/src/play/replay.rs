@@ -148,6 +148,7 @@ impl Recording {
             weather_seed: self.weather_seed,
             lockstep: true,
             record: false,
+            load: None,
         })
     }
 

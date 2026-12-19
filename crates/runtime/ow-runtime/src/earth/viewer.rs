@@ -138,6 +138,9 @@ pub struct EarthViewer {
     camera: FlyCamera,
     terrain: Option<TerrainLayer>,
     built: Option<BuiltLayer>,
+    /// The count of damage records from the server that the built layer
+    /// was last drawn to.
+    damage_shown: Option<u64>,
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
@@ -263,6 +266,7 @@ impl EarthViewer {
             camera: FlyCamera::new(config.start),
             terrain: None,
             built: None,
+            damage_shown: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
@@ -671,6 +675,7 @@ impl ClientModule for EarthViewer {
         ));
         if self.config.built {
             self.built = Some(BuiltLayer::new(&self.config.state, settings));
+            self.damage_shown = None;
         }
         if self.config.map {
             self.set_map(true);
@@ -794,6 +799,20 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
         }
         if let Some(built) = &mut self.built {
+            if self.damage_shown != Some(context.damage.1) {
+                self.damage_shown = Some(context.damage.1);
+                let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
+                if redrawn > 0 {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!(
+                            "{} things in the world are not as built; {redrawn} tiles drawn again",
+                            context.damage.0.len()
+                        ),
+                    );
+                }
+            }
             built.update(context.ports, &mut self.inbox, &view, error_scale);
             let stats = built.stats();
             let telemetry = &mut context.ports.telemetry;

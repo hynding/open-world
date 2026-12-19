@@ -28,6 +28,7 @@ ow-agents.workspace = true
 ow-weather.workspace = true
 ow-traffic.workspace = true
 ow-wildlife.workspace = true
+ow-destruction.workspace = true
 ow-entity.workspace = true
 ow-time.workspace = true
 ow-session.workspace = true

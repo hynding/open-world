@@ -8,7 +8,10 @@
 
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
-use ow_built::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof};
+use ow_built::{
+    Building, BuiltTile, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+};
+use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_null::NullGeodata;
@@ -20,11 +23,13 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod damage;
 mod day;
 mod replay;
 mod town;
 mod traversal;
 
+pub use damage::{DamageReport, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use town::{TownReport, check_town};
@@ -68,6 +73,15 @@ const STREET_NORTH_M: f64 = 14.0;
 const STREET_REACH_M: f64 = 120.0;
 /// The width of the made-up street, in metres.
 const STREET_WIDTH_M: f32 = 7.0;
+/// How many young trees stand in the row a car is driven at.
+const SAPLINGS: u32 = 31;
+/// How far apart the young trees stand, in metres: less than a car is wide.
+const SAPLING_GAP_M: f64 = 1.4;
+/// Where the middle of the row is, in metres east of the start: in front
+/// of the parked car.
+const SAPLINGS_EAST_M: f64 = 3.5;
+/// How tall the young trees are, in metres.
+const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How far inside the south wall a walker may be found, in metres, before
 /// the check says they walked through it.
 const WALL_SLACK_M: f64 = 0.1;
@@ -118,6 +132,9 @@ struct Coast {
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
+    /// A row of young trees across the way north, this many metres north
+    /// of the start.
+    saplings_north_m: Option<f64>,
 }
 
 impl Coast {
@@ -162,6 +179,7 @@ impl Coast {
             start,
             tiles,
             town: false,
+            saplings_north_m: None,
         })
     }
 
@@ -243,6 +261,28 @@ impl Coast {
         }
     }
 
+    /// A row of young trees from west to east, close enough together
+    /// that a car going north must strike one.
+    fn saplings(&self, north_m: f64) -> Vec<Tree> {
+        (0..SAPLINGS)
+            .map(|index| {
+                let east_m = (f64::from(index) - f64::from(SAPLINGS - 1) * 0.5) * SAPLING_GAP_M
+                    + SAPLINGS_EAST_M;
+                let at = self.place(east_m, north_m);
+                Tree {
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                    height_m: SAPLING_HEIGHT_M,
+                    crown_radius_m: 1.2,
+                    kind: TreeKind::Broadleaf,
+                }
+            })
+            .collect()
+    }
+
     fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
         let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
@@ -256,6 +296,16 @@ impl Coast {
             let mut things = BuiltTile::empty(id);
             if id == house_tile {
                 things.buildings.push(self.house());
+            }
+            if let Some(north_m) = self.saplings_north_m {
+                things
+                    .trees
+                    .extend(self.saplings(north_m).into_iter().filter(|tree| {
+                        id.bounds().contains(
+                            tree.point.latitude_deg.to_radians(),
+                            tree.point.longitude_deg.to_radians(),
+                        )
+                    }));
             }
             if self.town {
                 let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
@@ -326,6 +376,8 @@ struct Shared {
     animals: (usize, usize),
     /// How many of the people are shopkeepers at their counters.
     keepers: usize,
+    /// What the server has said is not as built.
+    damage: DamageBook,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -350,6 +402,9 @@ impl ClientModule for Scripted {
         let input = shared.input;
         context.send_input(&input);
         shared.status = context.status.cloned();
+        if shared.damage != *context.damage.0 {
+            shared.damage = context.damage.0.clone();
+        }
         let followed = context
             .status
             .and_then(|status| status.follow)

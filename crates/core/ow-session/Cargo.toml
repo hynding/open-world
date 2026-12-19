@@ -12,6 +12,10 @@ ow-math.workspace = true
 ow-wire.workspace = true
 ow-entity.workspace = true
 ow-weather.workspace = true
+ow-destruction.workspace = true
+
+[dev-dependencies]
+ow-geo.workspace = true
 
 [lints]
 workspace = true

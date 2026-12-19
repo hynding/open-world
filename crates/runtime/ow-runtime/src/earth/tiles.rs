@@ -55,7 +55,7 @@ pub(crate) struct ProblemLog {
 }
 
 impl ProblemLog {
-    fn new(topic: &str) -> Self {
+    pub(crate) fn new(topic: &str) -> Self {
         Self {
             topic: topic.to_owned(),
             logged: 0,
@@ -233,6 +233,20 @@ impl<C: TileContent> TileLayer<C> {
         self.held
             .iter()
             .map(|(id, held)| (*id, &held.drawn, held.shown))
+    }
+
+    /// Hands every built tile, with its address and whether it is shown,
+    /// to `each` along with the layer's content, so that what a tile
+    /// holds can be made again when something outside the tiles changes.
+    pub(crate) fn rework(&mut self, mut each: impl FnMut(&mut C, TileId, &mut C::Drawn, bool)) {
+        for (id, held) in &mut self.held {
+            each(&mut self.content, *id, &mut held.drawn, held.shown);
+        }
+    }
+
+    /// The layer's content, for changing.
+    pub(crate) fn rework_content(&mut self, change: impl FnOnce(&mut C)) {
+        change(&mut self.content);
     }
 
     /// The built tile with an address, shown or not.

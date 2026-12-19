@@ -4,9 +4,10 @@ use crate::ClientPorts;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use ow_built::{
-    BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Road, buildings_mesh, door_of, roads_mesh,
-    trees_mesh,
+    BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Road, Tree, buildings_mesh, door_of, roads_mesh,
+    trees_mesh_where,
 };
+use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -46,7 +47,12 @@ enum Part {
 
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
-    parts: Vec<(MeshHandle, InstanceHandle)>,
+    parts: Vec<(Part, MeshHandle, InstanceHandle)>,
+    /// The tile's trees, kept so that they can be drawn again when one
+    /// comes down or is put back.
+    trees: Vec<Tree>,
+    /// The trees drawn as stumps, by their place in the tile's list.
+    felled: Vec<u32>,
     labels: Vec<Label>,
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
@@ -62,6 +68,25 @@ pub(crate) struct BuiltContent {
     buildings: Option<MaterialHandle>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
+    /// What the server has said is not as built; tiles are built to it.
+    damage: DamageBook,
+}
+
+/// The trees of a tile that are down, by their place in the tile's list.
+fn felled_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
+    damage.tile(id).map_or_else(Vec::new, |tile| {
+        tile.iter()
+            .filter(|(key, condition)| key.kind == ObjectKind::Tree && condition.is_destroyed())
+            .map(|(key, _)| key.index)
+            .collect()
+    })
+}
+
+/// The mesh of a tile's trees with stumps for the ones that are down.
+fn trees_of(id: TileId, trees: &[Tree], felled: &[u32]) -> BuiltMesh {
+    let mut tile = BuiltTile::empty(id);
+    tile.trees = trees.to_vec();
+    trees_mesh_where(&tile, &|index| !felled.contains(&index))
 }
 
 impl BuiltContent {
@@ -134,8 +159,56 @@ impl BuiltContent {
                 return Err(error);
             }
         };
-        drawn.parts.push((handle, instance));
+        drawn.parts.push((part, handle, instance));
         Ok(bytes)
+    }
+
+    /// Draws a tile's trees again after one has come down or been put
+    /// back. The tile keeps its old trees if the new ones cannot be made.
+    fn redraw_trees(
+        &mut self,
+        render: &mut dyn RenderPort,
+        id: TileId,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+    ) -> Result<(), RenderError> {
+        let felled = felled_in(&self.damage, id);
+        if felled == drawn.felled {
+            return Ok(());
+        }
+        let old: Vec<(MeshHandle, InstanceHandle)> = drawn
+            .parts
+            .iter()
+            .filter(|(part, _, _)| *part == Part::Trees)
+            .map(|(_, mesh, instance)| (*mesh, *instance))
+            .collect();
+        drawn.parts.retain(|(part, _, _)| *part != Part::Trees);
+        let made = self.add_part(
+            render,
+            Part::Trees,
+            trees_of(id, &drawn.trees, &felled),
+            drawn,
+        );
+        if let Err(error) = made {
+            drawn.parts.extend(
+                old.into_iter()
+                    .map(|(mesh, instance)| (Part::Trees, mesh, instance)),
+            );
+            return Err(error);
+        }
+        for (mesh, instance) in old {
+            let _ = render.despawn_instance(instance);
+            let _ = render.destroy_mesh(mesh);
+        }
+        if shown {
+            for (part, _, instance) in &drawn.parts {
+                if *part == Part::Trees {
+                    let _ = render.set_instance_visible(*instance, true);
+                }
+            }
+        }
+        drawn.felled = felled;
+        Ok(())
     }
 }
 
@@ -154,8 +227,11 @@ impl TileContent for BuiltContent {
             return Err("the tile's own address does not match its file".to_owned());
         }
         let render = ports.render.as_mut();
+        let felled = felled_in(&self.damage, id);
         let mut drawn = DrawnBuilt {
             parts: Vec::new(),
+            trees: tile.trees.clone(),
+            felled: felled.clone(),
             labels: Vec::new(),
             roads: Vec::new(),
             signs: Vec::new(),
@@ -164,7 +240,10 @@ impl TileContent for BuiltContent {
         let parts = [
             (Part::Buildings, buildings_mesh(&tile)),
             (Part::Roads, roads_mesh(&tile)),
-            (Part::Trees, trees_mesh(&tile)),
+            (
+                Part::Trees,
+                trees_mesh_where(&tile, &|index| !felled.contains(&index)),
+            ),
         ];
         for (part, mesh) in parts {
             match self.add_part(render, part, mesh, &mut drawn) {
@@ -205,7 +284,7 @@ impl TileContent for BuiltContent {
     }
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
-        for (_, instance) in &drawn.parts {
+        for (_, _, instance) in &drawn.parts {
             let _ = render.set_instance_visible(*instance, visible);
         }
     }
@@ -213,7 +292,7 @@ impl TileContent for BuiltContent {
     fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt) {
         // Each handle was created by this layer and is released once, so a
         // failure here could only mean the renderer already dropped it.
-        for (mesh, instance) in &drawn.parts {
+        for (_, mesh, instance) in &drawn.parts {
             let _ = render.despawn_instance(*instance);
             let _ = render.destroy_mesh(*mesh);
         }
@@ -283,6 +362,26 @@ impl BuiltLayer {
         self.tiles.is_settled()
     }
 
+    /// Draws the world as `damage` says it is: a stump for every tree
+    /// that is down, in the tiles held now and in those built later.
+    /// Returns how many tiles were drawn again.
+    pub fn show_damage(&mut self, render: &mut dyn RenderPort, damage: &DamageBook) -> usize {
+        // Kept for the tiles still to come as well as those held now.
+        self.tiles.rework_content(|content| {
+            if content.damage != *damage {
+                content.damage = damage.clone();
+            }
+        });
+        let mut redrawn = 0;
+        self.tiles.rework(|content, id, drawn, shown| {
+            let before = drawn.felled.clone();
+            if content.redraw_trees(render, id, drawn, shown).is_ok() && drawn.felled != before {
+                redrawn += 1;
+            }
+        });
+        redrawn
+    }
+
     /// The place names of the tiles being drawn.
     pub fn labels(&self) -> impl Iterator<Item = &Label> {
         self.tiles
@@ -319,5 +418,101 @@ impl BuiltLayer {
         // The three shared materials live as long as the layer; the
         // renderer frees them with everything else when it shuts down.
         self.tiles.update(ports, inbox, view, error_scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::{GeoPoint, TreeKind};
+    use ow_destruction::{Condition, ObjectKey};
+
+    fn tile_with_trees() -> BuiltTile {
+        let id = TileId::containing(16, 34.0_f64.to_radians(), (-118.5_f64).to_radians());
+        let middle = id.bounds().center();
+        let mut tile = BuiltTile::empty(id);
+        for step in 0..3 {
+            tile.trees.push(Tree {
+                point: GeoPoint::new(
+                    middle.longitude_rad.to_degrees() + f64::from(step) * 1e-4,
+                    middle.latitude_rad.to_degrees(),
+                ),
+                base_m: 10.0,
+                height_m: 8.0,
+                crown_radius_m: 2.0,
+                kind: TreeKind::Broadleaf,
+            });
+        }
+        tile
+    }
+
+    #[test]
+    fn a_tile_is_built_to_the_damage_and_drawn_again_when_it_changes() {
+        let tile = tile_with_trees();
+        let id = tile.id;
+        let mut ports = ClientPorts::null();
+        let mut content = BuiltContent::default();
+        let mut problems = ProblemLog::new("test");
+        let built = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let mut drawn = match built {
+            Ok(built) => built.drawn,
+            Err(error) => panic!("{error}"),
+        };
+        assert!(drawn.felled.is_empty() && drawn.trees.len() == 3);
+        let trees_before: Vec<_> = drawn
+            .parts
+            .iter()
+            .filter(|(part, _, _)| *part == Part::Trees)
+            .map(|(_, mesh, _)| *mesh)
+            .collect();
+        assert_eq!(trees_before.len(), 1);
+
+        // Nothing changed: nothing is made again.
+        let render = ports.render.as_mut();
+        assert!(content.redraw_trees(render, id, &mut drawn, true).is_ok());
+        assert_eq!(
+            drawn
+                .parts
+                .iter()
+                .filter(|(part, _, _)| *part == Part::Trees)
+                .count(),
+            1
+        );
+
+        // The middle tree comes down.
+        let mut felled = Condition::AS_BUILT;
+        felled.hit(1.0);
+        content
+            .damage
+            .set(id, ObjectKey::new(ObjectKind::Tree, 1), felled);
+        // A struck tree that still stands is drawn standing.
+        let mut struck = Condition::AS_BUILT;
+        struck.hit(0.4);
+        content
+            .damage
+            .set(id, ObjectKey::new(ObjectKind::Tree, 2), struck);
+        assert!(content.redraw_trees(render, id, &mut drawn, true).is_ok());
+        assert_eq!(drawn.felled, vec![1]);
+        let trees_after: Vec<_> = drawn
+            .parts
+            .iter()
+            .filter(|(part, _, _)| *part == Part::Trees)
+            .map(|(_, mesh, _)| *mesh)
+            .collect();
+        assert_eq!(trees_after.len(), 1);
+        assert_ne!(trees_after, trees_before);
+
+        // A tile built after the damage is built with the stump.
+        let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        assert_eq!(later.map(|built| built.drawn.felled).ok(), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_stump_has_fewer_triangles_than_the_tree_it_was() {
+        let tile = tile_with_trees();
+        let whole = trees_of(tile.id, &tile.trees, &[]);
+        let one_down = trees_of(tile.id, &tile.trees, &[1]);
+        assert!(one_down.triangle_count() < whole.triangle_count());
+        assert!(!one_down.is_empty());
     }
 }

@@ -20,6 +20,7 @@ ow-agents
 ow-weather
 ow-traffic
 ow-wildlife
+ow-destruction
 ow-scenario
 ow-entity
 ow-time

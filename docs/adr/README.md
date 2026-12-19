@@ -20,3 +20,4 @@ core crate, and any exception to the engineering standards.
 | [0012](0012-air-water-and-traversal-gear.md) | Air, water and traversal gear |
 | [0013](0013-people-shops-and-belongings.md) | People, shops and belongings |
 | [0014](0014-weather-traffic-wildlife-scripts-and-replays.md) | Weather, traffic, wildlife, scripts and replays |
+| [0015](0015-damage-debris-and-saved-games.md) | Damage, debris and saved games |

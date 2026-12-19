@@ -12,11 +12,14 @@ use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Sha
 use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario};
-use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, StandIn};
+use ow_session::{
+    Appearance, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame, StandIn,
+};
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod craft;
+mod damage;
 mod replay;
 mod script;
 mod town;
@@ -26,6 +29,7 @@ mod weather;
 mod wildlife;
 
 use craft::{Air, CraftUnit, GearRules};
+pub use damage::DamageWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -105,6 +109,10 @@ pub struct PlayConfig {
     /// Keep a recording of the session as a resource of the server's
     /// world. Recording turns `lockstep` on.
     pub record: bool,
+    /// A saved game to carry on from: its place, moment, belongings and
+    /// damage take the place of the start. A session carried on from a
+    /// save is not recorded.
+    pub load: Option<SaveGame>,
 }
 
 impl PlayConfig {
@@ -133,6 +141,7 @@ impl PlayConfig {
             weather_seed: 0,
             lockstep: false,
             record: false,
+            load: None,
         }
     }
 
@@ -351,6 +360,7 @@ pub struct PlayServer {
     town: Town,
     traffic: traffic::Traffic,
     wildlife: wildlife::Wildlife,
+    damage: damage::Damage,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -365,11 +375,32 @@ pub struct PlayServer {
     world_spawned: bool,
     origin: Option<DVec3>,
     rule_problem: Option<String>,
+    /// Something about the save the session was carried on from that the
+    /// player should be told.
+    load_problem: Option<String>,
 }
 
 impl PlayServer {
     /// A play session that has not started yet.
-    pub fn new(config: PlayConfig) -> Self {
+    pub fn new(mut config: PlayConfig) -> Self {
+        let mut load_problem = None;
+        if let Some(save) = &config.load {
+            config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
+            config.heading_rad = save.facing_rad;
+            config.start_time = WorldTime::from_unix_seconds(save.world_seconds);
+            config.weather_seed = save.weather_seed;
+            config.state = save.state.clone();
+            config.aloft_m = None;
+            if config.record {
+                config.record = false;
+                load_problem = Some("a session carried on from a save is not recorded".to_owned());
+            }
+        }
+        let book = config
+            .load
+            .as_ref()
+            .map(|save| save.damage.clone())
+            .unwrap_or_default();
         let (mut character_rules, mut car_rules) = if config.arcade {
             (CharacterRules::arcade(), CarRules::arcade())
         } else {
@@ -381,6 +412,7 @@ impl PlayServer {
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
+        let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -392,6 +424,7 @@ impl PlayServer {
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
+            .and_then(|()| destruction_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -410,6 +443,7 @@ impl PlayServer {
             town: Town::new(economy),
             traffic: traffic::Traffic::new(traffic_rules),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
+            damage: damage::Damage::new(destruction_rules, book),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -421,6 +455,7 @@ impl PlayServer {
             world_spawned: false,
             origin: None,
             rule_problem,
+            load_problem,
         }
     }
 
@@ -438,6 +473,7 @@ impl PlayServer {
             self.weather_model.rules().rule_set(),
             self.traffic.rules.rule_set(),
             self.wildlife.rules.rule_set(),
+            self.damage.rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -568,8 +604,19 @@ impl PlayServer {
         let side = self.players.len() as f64 * 1.5;
         let mut place = Geodetic::from_ecef(frame.to_world(DVec3::new(side, 0.0, 0.0)));
         place.height_m = 0.0;
-        let character = Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
-        let inventory = self.starting_inventory();
+        let mut character =
+            Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
+        let mut inventory = self.starting_inventory();
+        // The first player of a session carried on from a save is the
+        // one who saved it.
+        if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
+            character.health = f64::from(save.health) * self.character_rules.health;
+            inventory = Inventory::new(save.money_cents, inventory.capacity_kg);
+            for (item, count) in &save.belongings {
+                // A thing the catalogue no longer lists is left behind.
+                let _ = inventory.add(item, *count, &self.town.catalogue);
+            }
+        }
         let (entity, net_id) = spawn_replicated(
             context.world,
             Self::person_transform(place, self.config.heading_rad),
@@ -1290,6 +1337,22 @@ impl ServerModule for PlayServer {
                 &format!("rules not applied: {problem}"),
             );
         }
+        if let Some(problem) = &self.load_problem {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Warning, "play", problem);
+        }
+        if let Some(save) = &self.config.load {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "carrying on from a save: {} things in the world are not as built",
+                    save.damage.len()
+                ),
+            );
+        }
     }
 
     fn tick(&mut self, context: &mut ServerContext<'_>) {
@@ -1401,6 +1464,7 @@ impl ServerModule for PlayServer {
         self.step_town(dt, context);
         self.step_traffic(dt, context);
         self.step_wildlife(dt, context);
+        self.step_damage(dt, context);
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);

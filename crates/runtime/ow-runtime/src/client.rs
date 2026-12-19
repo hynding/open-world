@@ -1,6 +1,7 @@
 //! The client half: it receives snapshots and presents them.
 
 use crate::{ClientPorts, OriginTracker, Presenter};
+use ow_destruction::DamageBook;
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -15,6 +16,9 @@ pub struct ClientContext<'a> {
     pub snapshot: &'a Snapshot,
     /// What the server last said about this player, once it has said anything.
     pub status: Option<&'a PlayerStatus>,
+    /// Everything the server has said is not as built, and how many times
+    /// it has said so: the count goes up with each new record.
+    pub damage: (&'a DamageBook, u64),
     /// Input since the previous frame, in the order it happened.
     pub input: &'a [InputEvent],
     /// The size of the drawing area.
@@ -69,6 +73,8 @@ pub struct Client {
     origin: OriginTracker,
     snapshot: Snapshot,
     status: Option<PlayerStatus>,
+    damage: DamageBook,
+    damage_news: u64,
     snapshots_received: u64,
     started: bool,
     exit_requested: bool,
@@ -84,6 +90,8 @@ impl Client {
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
             status: None,
+            damage: DamageBook::new(),
+            damage_news: 0,
             snapshots_received: 0,
             started: false,
             exit_requested: false,
@@ -125,23 +133,35 @@ impl Client {
             let NetEvent::Message { bytes, .. } = event else {
                 continue;
             };
-            let outcome = match message_kind(&bytes) {
-                Some(MessageKind::Snapshot) => Snapshot::decode(&bytes).map(|snapshot| {
-                    // Unreliable delivery can reorder; an older snapshot is dropped.
-                    if snapshot.tick >= self.snapshot.tick {
-                        self.snapshot = snapshot;
-                        self.snapshots_received += 1;
-                    }
-                }),
-                Some(MessageKind::Status) => PlayerStatus::decode(&bytes).map(|status| {
-                    if self
-                        .status
-                        .as_ref()
-                        .is_none_or(|held| status.tick >= held.tick)
-                    {
-                        self.status = Some(status);
-                    }
-                }),
+            let outcome: Result<(), String> = match message_kind(&bytes) {
+                Some(MessageKind::Snapshot) => Snapshot::decode(&bytes)
+                    .map(|snapshot| {
+                        // Unreliable delivery can reorder; an older snapshot is dropped.
+                        if snapshot.tick >= self.snapshot.tick {
+                            self.snapshot = snapshot;
+                            self.snapshots_received += 1;
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Status) => PlayerStatus::decode(&bytes)
+                    .map(|status| {
+                        if self
+                            .status
+                            .as_ref()
+                            .is_none_or(|held| status.tick >= held.tick)
+                        {
+                            self.status = Some(status);
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                // The record is sent whole and in order, so the newest
+                // replaces whatever was held.
+                Some(MessageKind::Damage) => DamageBook::decode(&bytes)
+                    .map(|book| {
+                        self.damage = book;
+                        self.damage_news += 1;
+                    })
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(MessageKind::Input) | None => Ok(()),
             };
@@ -158,6 +178,11 @@ impl Client {
     /// What the server last said about this player.
     pub fn status(&self) -> Option<&PlayerStatus> {
         self.status.as_ref()
+    }
+
+    /// Everything the server has said is not as built.
+    pub fn damage(&self) -> &DamageBook {
+        &self.damage
     }
 
     /// Runs one frame: receive, present, then every module in order.
@@ -181,6 +206,8 @@ impl Client {
             origin,
             snapshot,
             status,
+            damage,
+            damage_news,
             started,
             exit_requested,
             ..
@@ -189,6 +216,7 @@ impl Client {
             ports,
             snapshot,
             status: status.as_ref(),
+            damage: (damage, *damage_news),
             input: &input,
             viewport,
             elapsed_seconds,

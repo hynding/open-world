@@ -56,6 +56,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-destruction"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-rules",
+ "ow-wire",
+]
+
+[[package]]
 name = "ow-economy"
 version = "0.1.0"
 dependencies = [
@@ -222,6 +232,7 @@ dependencies = [
  "ow-agents",
  "ow-built",
  "ow-character",
+ "ow-destruction",
  "ow-economy",
  "ow-entity",
  "ow-flight",
@@ -272,7 +283,9 @@ dependencies = [
 name = "ow-session"
 version = "0.1.0"
 dependencies = [
+ "ow-destruction",
  "ow-entity",
+ "ow-geo",
  "ow-math",
  "ow-weather",
  "ow-wire",

@@ -8,6 +8,7 @@
 mod appearance;
 mod play;
 mod replication;
+mod save;
 mod snapshot;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
@@ -16,4 +17,5 @@ pub use play::{
     message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
+pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};

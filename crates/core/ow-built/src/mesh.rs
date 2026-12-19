@@ -35,6 +35,12 @@ const CEILING: [u8; 3] = [236, 236, 232];
 const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
 const TRUNK_SIDES: usize = 3;
+/// A trunk's radius at the foot as a share of the tree's height.
+const TRUNK_RADIUS_SHARE: f64 = 0.025;
+/// The thinnest a trunk is drawn, as a radius in metres.
+const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
+/// How much of a felled tree's trunk is left standing, in metres.
+const STUMP_HEIGHT_M: f64 = 0.4;
 
 /// Triangles for part of a built tile.
 ///
@@ -652,6 +658,53 @@ fn ring<const N: usize>(
     vertices
 }
 
+/// The share of a tree's height that is bare trunk, by kind.
+fn trunk_share(kind: TreeKind) -> f64 {
+    match kind {
+        TreeKind::Broadleaf => 0.35,
+        TreeKind::Conifer => 0.2,
+        TreeKind::Palm => 0.9,
+    }
+}
+
+/// The trunk of a tree as something solid: its radius at the foot and
+/// the height of bare trunk under the crown, both in metres. `None` for a
+/// tree with no size.
+pub fn trunk_of(tree: &Tree) -> Option<(f64, f64)> {
+    let height = f64::from(tree.height_m);
+    if !positive(height) || !positive(f64::from(tree.crown_radius_m)) {
+        return None;
+    }
+    Some((
+        (height * TRUNK_RADIUS_SHARE).max(LEAST_TRUNK_RADIUS_M),
+        height * trunk_share(tree.kind),
+    ))
+}
+
+/// The stump a felled tree leaves: a short piece of its trunk.
+fn add_stump(mesh: &mut BuiltMesh, tree: &Tree) {
+    let Some((trunk_radius, _)) = trunk_of(tree) else {
+        return;
+    };
+    let site = Site::at(tree.point, f64::from(tree.base_m));
+    let chance = variation(tree.point);
+    let turn = f64::from(chance) * std::f64::consts::TAU;
+    let bark = linear([92, 72, 54], 0.8 + 0.4 * chance);
+    let pale = linear([186, 150, 108], 1.0);
+    let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+    let foot: [Option<u32>; TRUNK_SIDES] = ring(mesh, &site, (0.0, trunk_radius, turn, 0.0), bark);
+    let top: [Option<u32>; TRUNK_SIDES] =
+        ring(mesh, &site, (STUMP_HEIGHT_M, trunk_radius, turn, 0.0), bark);
+    let cut = mesh.vertex(site.world(0.0, 0.0, STUMP_HEIGHT_M), up, pale);
+    for index in 0..TRUNK_SIDES {
+        let next = (index + 1) % TRUNK_SIDES;
+        let pick = |ring: &[Option<u32>; TRUNK_SIDES], i: usize| ring.get(i).copied().flatten();
+        mesh.join([pick(&foot, index), pick(&foot, next), pick(&top, next)]);
+        mesh.join([pick(&foot, index), pick(&top, next), pick(&top, index)]);
+        mesh.join([pick(&top, index), pick(&top, next), cut]);
+    }
+}
+
 fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
@@ -662,17 +715,18 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
     let chance = variation(tree.point);
     let turn = f64::from(chance) * std::f64::consts::TAU;
     let tone = 0.8 + 0.4 * chance;
-    let (trunk_top, crown_low, crown_wide, crown_high, leaf) = match tree.kind {
-        TreeKind::Broadleaf => (0.35, 0.3, 0.62, 1.0, [58, 92, 44]),
-        TreeKind::Conifer => (0.2, 0.18, 0.18, 1.0, [38, 72, 46]),
-        TreeKind::Palm => (0.9, 0.84, 0.9, 1.0, [70, 104, 52]),
+    let trunk_top = trunk_share(tree.kind);
+    let (crown_low, crown_wide, crown_high, leaf) = match tree.kind {
+        TreeKind::Broadleaf => (0.3, 0.62, 1.0, [58, 92, 44]),
+        TreeKind::Conifer => (0.18, 0.18, 1.0, [38, 72, 46]),
+        TreeKind::Palm => (0.84, 0.9, 1.0, [70, 104, 52]),
     };
     let bark = linear([92, 72, 54], tone);
     let leaf = linear(leaf, tone);
     let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
 
     // The trunk: a thin three-sided column that tapers a little.
-    let trunk_radius = (height * 0.025).max(0.12);
+    let trunk_radius = (height * TRUNK_RADIUS_SHARE).max(LEAST_TRUNK_RADIUS_M);
     let foot: [Option<u32>; TRUNK_SIDES] = ring(mesh, &site, (0.0, trunk_radius, turn, 0.0), bark);
     let neck: [Option<u32>; TRUNK_SIDES] = ring(
         mesh,
@@ -701,9 +755,20 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree) {
 
 /// The mesh of every tree in a tile.
 pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
+    trees_mesh_where(tile, &|_| true)
+}
+
+/// The mesh of the trees in a tile, with a stump in place of each tree
+/// for which `standing`, asked with the tree's place in the tile's list,
+/// says false.
+pub fn trees_mesh_where(tile: &BuiltTile, standing: &dyn Fn(u32) -> bool) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    for tree in &tile.trees {
-        add_tree(&mut mesh, tree);
+    for (index, tree) in tile.trees.iter().enumerate() {
+        if standing(index as u32) {
+            add_tree(&mut mesh, tree);
+        } else {
+            add_stump(&mut mesh, tree);
+        }
     }
     mesh
 }
@@ -852,6 +917,26 @@ mod tests {
             (low - 12.8).abs() < 0.01 && (high - 26.8).abs() < 0.01,
             "{low} {high}"
         );
+    }
+
+    #[test]
+    fn a_felled_tree_leaves_a_stump_the_width_of_its_trunk() {
+        let tile = sample();
+        let mesh = trees_mesh_where(&tile, &|_| false);
+        check_sound(&mesh);
+        assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 3);
+        let (low, high) = heights(&mesh);
+        assert!(
+            (low - 12.8).abs() < 0.01 && (high - 12.8 - STUMP_HEIGHT_M).abs() < 0.01,
+            "{low} {high}"
+        );
+        let (radius, bare) = trunk_of(&tile.trees[0]).unwrap();
+        assert!(
+            (radius - 0.35).abs() < 1e-6 && bare > 1.0 && bare < 14.0,
+            "{radius} {bare}"
+        );
+        // Asking about every tree gives the plain mesh.
+        assert_eq!(trees_mesh_where(&tile, &|_| true), trees_mesh(&tile));
     }
 
     #[test]

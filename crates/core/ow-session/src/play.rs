@@ -23,6 +23,8 @@ pub enum MessageKind {
     Input,
     /// A [`PlayerStatus`].
     Status,
+    /// An [`ow_destruction::DamageBook`]: everything that is not as built.
+    Damage,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -31,6 +33,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == SNAPSHOT_MAGIC => Some(MessageKind::Snapshot),
         magic if magic == INPUT_MAGIC => Some(MessageKind::Input),
         magic if magic == STATUS_MAGIC => Some(MessageKind::Status),
+        magic if magic == ow_destruction::DAMAGE_MAGIC => Some(MessageKind::Damage),
         _ => None,
     }
 }
