@@ -1,0 +1,272 @@
+//! Being knocked down, getting up, and running from trouble.
+//!
+//! Nobody is killed by any of this: with the rules as shipped a person
+//! struck by a car goes down, lies for a few seconds, gets up and walks
+//! on, and the people who saw it run. How hard it is, and whether it
+//! happens at all, is in the `conflict` rules.
+
+use ow_rules::rule_struct;
+
+rule_struct! {
+    /// How people come to harm and what follows.
+    pub struct ConflictRules under "conflict" {
+        /// 1 lets people be knocked down; 0 leaves everyone on their feet.
+        enabled: 1.0,
+        /// Something moving slower than this does not knock anyone
+        /// down, in metres per second.
+        knock_least_m_s: 2.0,
+        /// How long someone knocked down lies before getting up, in seconds.
+        down_seconds: 5.0,
+        /// How long getting up takes, in seconds.
+        rise_seconds: 1.5,
+        /// The share of its speed that what struck someone gives them, 0 to 1.
+        throw_share: 0.7,
+        /// How fast someone struck is thrown upward, in metres per second.
+        lift_m_s: 2.5,
+        /// How quickly someone sliding on the ground loses speed, in
+        /// metres per second squared.
+        slide_m_s2: 6.0,
+        /// People this near someone being knocked down run, in metres.
+        flee_within_m: 25.0,
+        /// How long they run for, in seconds.
+        flee_seconds: 12.0,
+        /// How many times their walking speed they run at.
+        flee_speed_times: 2.4,
+        /// What knocking someone down costs whoever did it, in dollars.
+        fine_dollars: 75.0,
+        /// A player who lands faster than this is knocked down, in
+        /// metres per second.
+        fall_knock_m_s: 9.0,
+    }
+}
+
+/// The pull of gravity, in metres per second squared.
+const G_M_S2: f64 = 9.806_65;
+
+/// How someone is holding up.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Composure {
+    /// Going about their day.
+    #[default]
+    Calm,
+    /// Running from something, for this many more seconds.
+    Fleeing {
+        /// The seconds of running left.
+        left_s: f64,
+    },
+    /// Knocked down, for this many more seconds.
+    Down {
+        /// The seconds of lying left.
+        left_s: f64,
+    },
+    /// Getting up, for this many more seconds.
+    Rising {
+        /// The seconds of getting up left.
+        left_s: f64,
+    },
+    /// On their feet and walking back to where they were going.
+    Returning,
+}
+
+impl Composure {
+    /// True while they are on the ground or getting up from it.
+    pub fn is_down(self) -> bool {
+        matches!(self, Self::Down { .. } | Self::Rising { .. })
+    }
+
+    /// True while they lie flat.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Self::Down { .. })
+    }
+
+    /// True while they are running from something.
+    pub fn is_fleeing(self) -> bool {
+        matches!(self, Self::Fleeing { .. })
+    }
+
+    /// True when they can be knocked down: anyone on their feet.
+    pub fn can_be_knocked(self) -> bool {
+        !self.is_down()
+    }
+
+    /// Knocks them down, if the rules allow it and whatever struck them
+    /// was moving at `speed_m_s` or more. Returns true when they went down.
+    pub fn knock(&mut self, speed_m_s: f64, rules: &ConflictRules) -> bool {
+        if rules.enabled < 0.5
+            || !self.can_be_knocked()
+            || !speed_m_s.is_finite()
+            || speed_m_s < rules.knock_least_m_s
+        {
+            return false;
+        }
+        *self = Self::Down {
+            left_s: rules.down_seconds.max(0.0),
+        };
+        true
+    }
+
+    /// Sets someone calm to running; those already running run on for
+    /// the full time again. Returns true when they started to run.
+    pub fn frighten(&mut self, rules: &ConflictRules) -> bool {
+        let left_s = rules.flee_seconds.max(0.0);
+        match self {
+            Self::Calm if rules.enabled >= 0.5 && left_s > 0.0 => {
+                *self = Self::Fleeing { left_s };
+                true
+            }
+            Self::Fleeing { left_s: left } => {
+                *left = left.max(left_s);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Lets `dt` seconds pass. Someone down gets up when their time is
+    /// over, then walks back; someone running calms down.
+    pub fn pass(&mut self, dt: f64, rules: &ConflictRules) {
+        let dt = dt.max(0.0);
+        *self = match *self {
+            Self::Down { left_s } if left_s > dt => Self::Down {
+                left_s: left_s - dt,
+            },
+            Self::Down { .. } => Self::Rising {
+                left_s: rules.rise_seconds.max(0.0),
+            },
+            Self::Rising { left_s } if left_s > dt => Self::Rising {
+                left_s: left_s - dt,
+            },
+            Self::Rising { .. } => Self::Returning,
+            Self::Fleeing { left_s } if left_s > dt => Self::Fleeing {
+                left_s: left_s - dt,
+            },
+            Self::Fleeing { .. } => Self::Calm,
+            other => other,
+        };
+    }
+}
+
+/// Someone thrown by a blow: where they are and how they are moving,
+/// in metres east, north and up of some fixed point, and metres per second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thrown {
+    /// Where they are: east, north and up, in metres.
+    pub at: (f64, f64, f64),
+    /// How they are moving: east, north and up, in metres per second.
+    pub velocity: (f64, f64, f64),
+}
+
+impl Thrown {
+    /// Someone at `at` struck by something moving at `struck_by`, both
+    /// east, north and up.
+    pub fn new(at: (f64, f64, f64), struck_by: (f64, f64, f64), rules: &ConflictRules) -> Self {
+        let share = rules.throw_share.clamp(0.0, 1.0);
+        Self {
+            at,
+            velocity: (
+                struck_by.0 * share,
+                struck_by.1 * share,
+                rules.lift_m_s.max(0.0),
+            ),
+        }
+    }
+
+    /// Moves them for `dt` seconds over ground at `ground_up_m`: through
+    /// the air under gravity, then sliding to a stop. Returns true once
+    /// they lie still.
+    pub fn step(&mut self, dt: f64, ground_up_m: f64, rules: &ConflictRules) -> bool {
+        let dt = dt.max(0.0);
+        self.at.0 += self.velocity.0 * dt;
+        self.at.1 += self.velocity.1 * dt;
+        self.at.2 += self.velocity.2 * dt;
+        if self.at.2 > ground_up_m {
+            self.velocity.2 -= G_M_S2 * dt;
+            return false;
+        }
+        self.at.2 = ground_up_m;
+        self.velocity.2 = 0.0;
+        let speed = self.velocity.0.hypot(self.velocity.1);
+        let slower = speed - rules.slide_m_s2.max(0.0) * dt;
+        if slower <= 0.0 || speed <= 0.0 {
+            self.velocity = (0.0, 0.0, 0.0);
+            return true;
+        }
+        let keep = slower / speed;
+        self.velocity.0 *= keep;
+        self.velocity.1 *= keep;
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn someone_struck_goes_down_gets_up_and_walks_back() {
+        let rules = ConflictRules::default();
+        let mut person = Composure::Calm;
+        assert!(!person.knock(1.0, &rules), "a nudge knocks nobody down");
+        assert!(person.knock(8.0, &rules));
+        assert!(person.is_flat() && !person.can_be_knocked());
+        assert!(!person.knock(8.0, &rules), "nobody is knocked down twice");
+        assert!(!person.frighten(&rules), "someone down does not run");
+        let mut seconds = 0.0;
+        while person.is_flat() {
+            person.pass(0.1, &rules);
+            seconds += 0.1;
+            assert!(seconds < 60.0);
+        }
+        assert!((seconds - rules.down_seconds).abs() < 0.2, "{seconds}");
+        assert!(person.is_down(), "getting up takes a moment");
+        for _ in 0..30 {
+            person.pass(0.1, &rules);
+        }
+        assert_eq!(person, Composure::Returning);
+    }
+
+    #[test]
+    fn someone_frightened_runs_for_a_while_and_calms_down() {
+        let rules = ConflictRules::default();
+        let mut person = Composure::Calm;
+        assert!(person.frighten(&rules));
+        assert!(person.is_fleeing());
+        person.pass(5.0, &rules);
+        assert!(!person.frighten(&rules), "they are running already");
+        person.pass(rules.flee_seconds - 0.5, &rules);
+        assert!(person.is_fleeing(), "a second fright starts the time again");
+        person.pass(1.0, &rules);
+        assert_eq!(person, Composure::Calm);
+    }
+
+    #[test]
+    fn with_conflict_off_nobody_falls_or_runs() {
+        let rules = ConflictRules {
+            enabled: 0.0,
+            ..ConflictRules::default()
+        };
+        let mut person = Composure::Calm;
+        assert!(!person.knock(30.0, &rules));
+        assert!(!person.frighten(&rules));
+        assert_eq!(person, Composure::Calm);
+    }
+
+    #[test]
+    fn someone_thrown_flies_lands_and_slides_to_a_stop() {
+        let rules = ConflictRules::default();
+        let mut thrown = Thrown::new((0.0, 0.0, 0.0), (0.0, 20.0, 0.0), &rules);
+        assert!((thrown.velocity.1 - 14.0).abs() < 1e-9);
+        let (mut highest, mut seconds) = (0.0_f64, 0.0);
+        while !thrown.step(0.01, 0.0, &rules) {
+            highest = highest.max(thrown.at.2);
+            seconds += 0.01;
+            assert!(seconds < 30.0);
+        }
+        assert!(highest > 0.2 && highest < 0.5, "{highest}");
+        // About half a second in the air and a slide of v squared over 2a.
+        assert!(thrown.at.1 > 15.0 && thrown.at.1 < 30.0, "{thrown:?}");
+        assert_eq!(thrown.at.2, 0.0);
+        assert_eq!(thrown.velocity, (0.0, 0.0, 0.0));
+        assert!(thrown.at.0.abs() < 1e-9);
+    }
+}

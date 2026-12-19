@@ -38,6 +38,7 @@ use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use script::HOST_FUNCTIONS;
+pub use town::ConflictWatch;
 use town::{Panel, Town};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
@@ -62,6 +63,8 @@ const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 const KICK_REACH_M: f64 = 2.2;
 /// The speed a kick gives an object, in metres per second.
 const KICK_SPEED_M_S: f32 = 5.0;
+/// How far off the ground a player lying down is drawn, in metres.
+const LYING_LIFT_M: f64 = 0.2;
 /// How far to the left of a car the player who saved at its wheel wakes,
 /// in metres.
 const WAKE_BESIDE_CAR_M: f64 = 2.5;
@@ -205,6 +208,8 @@ struct Player {
     /// Something the script said, and the second of play it is shown until.
     said: Option<(String, f64)>,
     sprinting: bool,
+    /// Whether the player is on their feet or knocked down.
+    composure: ow_agents::Composure,
 }
 
 struct CarUnit {
@@ -439,6 +444,7 @@ impl PlayServer {
         let mut weather_rules = WeatherRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
+        let mut conflict_rules = ow_agents::ConflictRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -452,6 +458,7 @@ impl PlayServer {
             .and_then(|()| weather_rules.apply(&rules))
             .and_then(|()| destruction_rules.apply(&rules))
             .and_then(|()| fire_rules.apply(&rules))
+            .and_then(|()| conflict_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -467,7 +474,7 @@ impl PlayServer {
             crafts: Vec::new(),
             craft_spawned: [false; 3],
             gear,
-            town: Town::new(economy),
+            town: Town::new(economy, conflict_rules),
             traffic: traffic::Traffic::new(traffic_rules),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -502,6 +509,7 @@ impl PlayServer {
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
             self.damage.fire_rules.rule_set(),
+            self.town.conflict.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -569,6 +577,8 @@ impl PlayServer {
             PlayerActivity::Driving
         } else if !player.world_known {
             PlayerActivity::Waiting
+        } else if player.composure.is_down() {
+            PlayerActivity::Down
         } else {
             match player.character.mode {
                 Mode::OnFoot => PlayerActivity::OnFoot,
@@ -680,6 +690,7 @@ impl PlayServer {
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
+                composure: ow_agents::Composure::Calm,
                 sprinting: false,
             },
         );
@@ -1250,6 +1261,7 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        let conflict = self.town.conflict;
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
             let Some(player) = self.players.get_mut(&peer) else {
@@ -1263,6 +1275,7 @@ impl PlayServer {
             let was_known = player.world_known;
             let was_falling = player.character.mode == Mode::Falling;
             let mut jumped = false;
+            let mut knocked_by_fall: Option<f64> = None;
             let mut speed = 0.0;
             if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
                 player.place = unit.place;
@@ -1307,15 +1320,36 @@ impl PlayServer {
                 }
                 player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
                 if ready {
+                    // Someone knocked down lies where they are until
+                    // they are up again.
+                    player.composure.pass(dt, &conflict);
+                    if !player.composure.is_down() {
+                        player.composure = ow_agents::Composure::Calm;
+                    }
+                    let down = player.composure.is_down();
                     let intent = Intent {
-                        forward: input.forward,
-                        right: input.right,
-                        heading_rad: input.heading_rad,
-                        sprint: input.sprint,
-                        jump: input.jump,
-                        dive: input.crouch,
+                        forward: if down { 0.0 } else { input.forward },
+                        right: if down { 0.0 } else { input.right },
+                        heading_rad: if down {
+                            player.character.facing_rad as f32
+                        } else {
+                            input.heading_rad
+                        },
+                        sprint: input.sprint && !down,
+                        jump: input.jump && !down,
+                        dive: input.crouch && !down,
                     };
                     let report = player.character.step(dt, &intent, &rules, &around);
+                    // A hard landing on the ground that is survived
+                    // knocks the player down.
+                    if let Some(landed_m_s) = report.landed_m_s
+                        && landed_m_s >= conflict.fall_knock_m_s
+                        && player.character.mode == Mode::OnFoot
+                        && player.character.health > 0.0
+                        && player.composure.knock(landed_m_s, &conflict)
+                    {
+                        knocked_by_fall = Some(landed_m_s);
+                    }
                     player.world_known = report.world_known;
                     player.footsteps += u32::from(report.footstep);
                     player.splashes += u32::from(report.splashed);
@@ -1349,6 +1383,13 @@ impl PlayServer {
             }
 
             player.speed_m_s = speed as f32;
+            if let Some(landed_m_s) = knocked_by_fall {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!("a player who landed at {landed_m_s:.0} m/s was knocked down"),
+                );
+            }
             // The body others collide with, and the figure clients see.
             let standing = player.driving.is_none() && player.world_known && player.air.is_none();
             if standing && player.body.is_none() {
@@ -1365,7 +1406,15 @@ impl PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
-            let transform = Self::person_transform(player.place, player.character.facing_rad);
+            let mut transform = Self::person_transform(player.place, player.character.facing_rad);
+            if player.composure.is_flat() {
+                // Flat on their back, half a body's depth off the ground.
+                let mut lying = player.place;
+                lying.height_m += LYING_LIFT_M;
+                let upright = Self::person_transform(lying, player.character.facing_rad);
+                let back = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2).as_quat();
+                transform = upright.with_rotation(upright.rotation * back);
+            }
             if let Some(body) = player.body {
                 let upright = Transform::from_translation(transform.translation)
                     .with_rotation(LocalFrame::at(player.place).orientation().as_quat());

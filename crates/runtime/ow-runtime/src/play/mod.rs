@@ -19,5 +19,7 @@ pub use client::PlayControls;
 pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
-pub use server::{DamageWatch, HOST_FUNCTIONS, Ignite, PlayConfig, PlayServer, TimeRules};
+pub use server::{
+    ConflictWatch, DamageWatch, HOST_FUNCTIONS, Ignite, PlayConfig, PlayServer, TimeRules,
+};
 pub use sounds::{PlaySounds, SoundKind, synthesize};

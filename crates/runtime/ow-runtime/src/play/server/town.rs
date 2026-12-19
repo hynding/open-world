@@ -7,10 +7,16 @@
 //! tiles. Both are put out when a tile arrives and taken away when it
 //! goes, while a shop's stock is remembered for the whole session.
 
+mod knock;
+
+pub use knock::ConflictWatch;
+
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{Identity, Topic, Walker, identity, say, share_outdoors};
+use ow_agents::{
+    Composure, ConflictRules, Identity, Thrown, Topic, Walker, identity, say, share_outdoors,
+};
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
 use ow_economy::{EconomyRules, Shop, ShopKind, TradeError};
@@ -155,6 +161,12 @@ struct Person {
     line: Vec<(f64, f64)>,
     walker: Walker,
     place: Geodetic,
+    /// The compass direction they face, in radians.
+    heading_rad: f64,
+    /// Whether they are going about their day, running, or down.
+    composure: Composure,
+    /// How they are moving while a blow carries them.
+    thrown: Option<Thrown>,
     entity: Entity,
 }
 
@@ -164,6 +176,14 @@ pub(super) struct Town {
     pub(super) economy: EconomyRules,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
+    /// How people come to harm and what follows.
+    pub(super) conflict: ConflictRules,
+    /// How many times someone has been knocked down in this session.
+    knocked: u32,
+    /// What drivers have been fined in this session, in cents.
+    fines_cents: i64,
+    /// Ticks counted for the watch kept for checks.
+    watch_ticks: u64,
     /// The roads people walk, by tile.
     stretches: BTreeMap<TileId, Vec<Stretch>>,
     /// Ticks since the streets were last looked over.
@@ -216,12 +236,16 @@ fn given(person: &Identity) -> &str {
 }
 
 impl Town {
-    pub(super) fn new(economy: EconomyRules) -> Self {
+    pub(super) fn new(economy: EconomyRules, conflict: ConflictRules) -> Self {
         Self {
             catalogue: Catalogue::built_in(),
             economy,
             shops: Vec::new(),
             people: Vec::new(),
+            conflict,
+            knocked: 0,
+            fines_cents: 0,
+            watch_ticks: 0,
             stretches: BTreeMap::new(),
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
@@ -469,6 +493,9 @@ impl Town {
                         line: stretch.line.clone(),
                         walker,
                         place: at,
+                        heading_rad: heading,
+                        composure: Composure::Calm,
+                        thrown: None,
                         entity,
                     });
                 }
@@ -555,18 +582,29 @@ impl Town {
         talking: &[u64],
     ) {
         for person in &mut self.people {
-            if talking.contains(&person.id) {
+            if talking.contains(&person.id)
+                || person.composure.is_down()
+                || person.composure == Composure::Returning
+            {
                 continue;
             }
+            // Someone running does not wait for anyone.
+            let fleeing = person.composure.is_fleeing();
             let others: Vec<(f64, f64)> = in_the_way
                 .iter()
+                .filter(|_| !fleeing)
                 .filter(|other| apart(person.place, **other).0 < NOTICE_M)
                 .map(|other| {
                     let local = person.frame.to_local(other.to_ecef());
                     (local.x, -local.z)
                 })
                 .collect();
-            let Some(step) = person.walker.step(dt, &person.line, &others) else {
+            let pace = if fleeing {
+                self.conflict.flee_speed_times.max(1.0)
+            } else {
+                1.0
+            };
+            let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
                 continue;
             };
             if step.at_end {
@@ -582,6 +620,7 @@ impl Town {
                 place.height_m = height;
             }
             person.place = place;
+            person.heading_rad = step.heading_rad;
             if let Some(transform) = world.get_mut::<Transform>(person.entity) {
                 *transform = PlayServer::person_transform(place, step.heading_rad);
             }
@@ -747,6 +786,8 @@ impl PlayServer {
                 ),
             );
         }
+
+        self.step_knocks(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.cars.iter().map(|unit| unit.place));
