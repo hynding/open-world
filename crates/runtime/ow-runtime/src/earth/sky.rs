@@ -24,9 +24,15 @@ const HALF_OF_VISIBILITY: f64 = 0.18;
 /// in metres.
 const WEATHER_CEILING_M: f64 = 3_000.0;
 
+/// How much of the sky's light lost to cloud the exposure makes up for,
+/// 0 to 1: an eye opens under cloud, but an overcast day still looks
+/// duller than a clear one.
+const EYE_ADAPTS: f64 = 0.5;
+
 /// The light under a weather: cloud takes most of the direct sun and some
 /// of the sky's light, greys the sky and the haze, and fog or rain brings
-/// the haze close. The exposure follows the light down, as an eye does.
+/// the haze close. The exposure follows the light part of the way down,
+/// as an eye does.
 pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     let cloud = weather.cloud_cover.clamp(0.0, 1.0);
     let grey = |color: [f32; 3]| {
@@ -49,7 +55,8 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
                 .haze_half_distance_m
                 .map_or(weather_half_m, |clear| clear.min(weather_half_m)),
         ),
-        exposure_ev100: light.exposure_ev100 + weather.sunlight().max(0.05).log2() as f32,
+        exposure_ev100: light.exposure_ev100
+            + (EYE_ADAPTS * (1.0 - CLOUD_STOPS_SKY * cloud).log2()) as f32,
         ..light
     }
 }
@@ -192,6 +199,11 @@ mod tests {
         assert!(dull.sun_lux < 0.1 * clear.sun_lux);
         assert!(dull.ambient_lux < clear.ambient_lux);
         assert!(dull.exposure_ev100 < clear.exposure_ev100);
+        // What reaches the picture is the light times the exposure: under
+        // cloud the shade is duller than under a clear sky, not brighter.
+        let drawn = |light: &SkyLight| light.ambient_lux * 2.0_f32.powf(-light.exposure_ev100);
+        assert!(drawn(&dull) < 0.8 * drawn(&clear));
+        assert!(drawn(&dull) > 0.4 * drawn(&clear));
         assert!(dull.haze_half_distance_m.is_some_and(|half| half < 60.0));
         // A grey sky: the blue no longer stands far above the red.
         let blueness = |c: [f32; 3]| c[2] - c[0];
