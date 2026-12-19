@@ -395,9 +395,10 @@ impl Town {
 
     /// Puts people out on the roads near `players` and takes away those
     /// far from all of them. More are out at the hours when more people
-    /// are.
-    fn populate(&mut self, players: &[DVec3], world: &mut World, hour: f64, size: Vec3) {
-        let share = share_outdoors(hour);
+    /// are, and `fair` is the share of those that the weather leaves out,
+    /// 0 to 1.
+    fn populate(&mut self, players: &[DVec3], world: &mut World, hour: f64, fair: f64, size: Vec3) {
+        let share = share_outdoors(hour) * fair.clamp(0.0, 1.0);
         let nearest = |at: DVec3| {
             players
                 .iter()
@@ -661,11 +662,6 @@ fn refusal(error: &TradeError) -> String {
 }
 
 impl PlayServer {
-    /// The hour of the local day, 0 to 24.
-    pub(super) fn hour(&self, simulated_seconds: f64) -> f64 {
-        (self.config.local_hour + simulated_seconds / 3_600.0).rem_euclid(24.0)
-    }
-
     /// What a player starts with.
     pub(super) fn starting_inventory(&self) -> Inventory {
         let economy = &self.town.economy;
@@ -721,7 +717,9 @@ impl PlayServer {
                 .filter(|player| player.world_known)
                 .map(|player| player.place.to_ecef())
                 .collect();
-            self.town.populate(&players, context.world, hour, size);
+            let fair = self.weather.outdoor_share();
+            self.town
+                .populate(&players, context.world, hour, fair, size);
         }
         if settled {
             context.ports.telemetry.log(

@@ -20,9 +20,13 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod day;
+mod replay;
 mod town;
 mod traversal;
 
+pub use day::{DayReport, HourSeen, check_day};
+pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 
@@ -316,6 +320,10 @@ struct Shared {
     figure: Option<StandIn>,
     /// Where everyone else drawn as a person is.
     people: Vec<Geodetic>,
+    /// Where every car in traffic is: every car but the player's own.
+    traffic: Vec<Geodetic>,
+    /// How many birds and how many dolphins are drawn.
+    animals: (usize, usize),
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -368,6 +376,34 @@ impl ClientModule for Scripted {
                             kind: StandIn::Person,
                             ..
                         }
+                    )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        let drawn_as = |wanted: StandIn| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .filter(|entity| {
+                    matches!(entity.appearance, Appearance::Figure { kind, .. } if kind == wanted)
+                })
+                .count()
+        };
+        shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
+        shared.traffic = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                Some(entity.id) != me
+                    && matches!(
+                        entity.appearance,
+                        Appearance::Figure {
+                            kind: StandIn::Car,
+                            color,
+                            ..
+                        } if color != super::server::CAR_COLOR
                     )
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
@@ -434,6 +470,16 @@ impl Session {
     ) -> Result<Self, String> {
         let mut server_ports = ServerPorts::null();
         server_ports.physics = physics;
+        Self::start_on(server_ports, coast, adjust)
+    }
+
+    /// Begins free play at the coast's start on a set of server adapters;
+    /// the tiles come from the coast whatever the set holds.
+    fn start_on(
+        mut server_ports: ServerPorts,
+        coast: Coast,
+        adjust: impl FnOnce(&mut PlayConfig),
+    ) -> Result<Self, String> {
         server_ports.geodata = Box::new(coast.geodata());
         let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
         let mut config = PlayConfig::free_play(coast.start, 0.0);
@@ -475,6 +521,24 @@ impl Session {
     fn people(&self) -> Vec<(f64, f64)> {
         lock(&self.shared)
             .people
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// How many birds and how many dolphins the client is shown.
+    fn animals(&self) -> (usize, usize) {
+        lock(&self.shared).animals
+    }
+
+    /// Where every car in traffic is, in metres east and north of the
+    /// start.
+    fn traffic(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .traffic
             .iter()
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());

@@ -5,10 +5,54 @@ use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
 use ow_port_telemetry::Severity;
 use ow_sky::{SkyLight, WorldTime, sky_light};
+use ow_weather::Weather;
 
 /// How far along the sun's rays the light's target is placed, in metres.
 /// Only the direction matters for a sun; this just keeps the sum exact.
 const AIM_DISTANCE_M: f64 = 1_000.0;
+
+/// The share of direct sunlight a full cover of cloud stops.
+const CLOUD_STOPS_SUN: f64 = 0.95;
+/// The share of the sky's own light a full cover of cloud stops.
+const CLOUD_STOPS_SKY: f64 = 0.55;
+/// How bright a cloud deck looks next to the clear sky it hides.
+const CLOUD_BRIGHTNESS: f32 = 0.8;
+/// The distance at which haze hides half of a thing, as a share of the
+/// distance at which it hides the thing altogether.
+const HALF_OF_VISIBILITY: f64 = 0.18;
+/// The height above which the weather below no longer colours the view,
+/// in metres.
+const WEATHER_CEILING_M: f64 = 3_000.0;
+
+/// The light under a weather: cloud takes most of the direct sun and some
+/// of the sky's light, greys the sky and the haze, and fog or rain brings
+/// the haze close. The exposure follows the light down, as an eye does.
+pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
+    let cloud = weather.cloud_cover.clamp(0.0, 1.0);
+    let grey = |color: [f32; 3]| {
+        let level = color[0].max(color[1]).max(color[2]) * CLOUD_BRIGHTNESS;
+        let t = cloud as f32;
+        [
+            color[0] + (level - color[0]) * t,
+            color[1] + (level - color[1]) * t,
+            color[2] + (level * 1.03 - color[2]) * t,
+        ]
+    };
+    let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
+    SkyLight {
+        sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+        ambient_lux: light.ambient_lux * (1.0 - CLOUD_STOPS_SKY * cloud) as f32,
+        sky_color: grey(light.sky_color),
+        haze_color: grey(light.haze_color),
+        haze_half_distance_m: Some(
+            light
+                .haze_half_distance_m
+                .map_or(weather_half_m, |clear| clear.min(weather_half_m)),
+        ),
+        exposure_ev100: light.exposure_ev100 + weather.sunlight().max(0.05).log2() as f32,
+        ..light
+    }
+}
 
 /// Keeps the renderer's sun, ambient light, background and haze in step
 /// with a moment in time and the camera's position.
@@ -16,6 +60,7 @@ const AIM_DISTANCE_M: f64 = 1_000.0;
 pub struct SkyLayer {
     time: WorldTime,
     seconds_per_second: f64,
+    weather: Option<Weather>,
     sun: Option<LightHandle>,
     reported_failure: bool,
 }
@@ -32,9 +77,16 @@ impl SkyLayer {
             } else {
                 0.0
             },
+            weather: None,
             sun: None,
             reported_failure: false,
         }
+    }
+
+    /// Sets the weather the sky is seen through near the ground, or none
+    /// for a clear sky.
+    pub fn set_weather(&mut self, weather: Option<Weather>) {
+        self.weather = weather;
     }
 
     /// The current moment.
@@ -61,7 +113,12 @@ impl SkyLayer {
                 .time
                 .plus_seconds(elapsed_seconds * self.seconds_per_second);
         }
-        let light = sky_light(self.time, eye);
+        let mut light = sky_light(self.time, eye);
+        if let Some(weather) = &self.weather
+            && ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M
+        {
+            light = under_weather(light, weather);
+        }
         // A light shines along its local -Z, so it looks away from the sun.
         let rays = light.sun_direction * -1.0;
         let up = rays.any_orthonormal().as_vec3();
@@ -119,5 +176,36 @@ mod tests {
         assert!(night.sun_lux < 1.0, "{}", night.sun_lux);
         assert!(night.exposure_ev100 < noon.exposure_ev100);
         assert_eq!(ports.render.stats().lights, 1);
+    }
+
+    #[test]
+    fn cloud_dims_the_sun_and_fog_brings_the_haze_close() {
+        let eye = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let clear = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        let fog = Weather {
+            kind: ow_weather::WeatherKind::Fog,
+            cloud_cover: 1.0,
+            visibility_m: 300.0,
+            ..Weather::fair()
+        };
+        let dull = under_weather(clear, &fog);
+        assert!(dull.sun_lux < 0.1 * clear.sun_lux);
+        assert!(dull.ambient_lux < clear.ambient_lux);
+        assert!(dull.exposure_ev100 < clear.exposure_ev100);
+        assert!(dull.haze_half_distance_m.is_some_and(|half| half < 60.0));
+        // A grey sky: the blue no longer stands far above the red.
+        let blueness = |c: [f32; 3]| c[2] - c[0];
+        assert!(blueness(dull.sky_color) < 0.2 * blueness(clear.sky_color));
+        assert_eq!(
+            under_weather(
+                clear,
+                &Weather {
+                    visibility_m: 1e9,
+                    ..Weather::fair()
+                }
+            )
+            .sun_lux,
+            clear.sun_lux
+        );
     }
 }

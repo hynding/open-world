@@ -6,6 +6,7 @@
 //! from the core crates and asks the world only where the ground and the
 //! water are, so it behaves the same on every adapter.
 
+use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
@@ -27,6 +28,9 @@ use ow_vehicles::{Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules};
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
 const CRAFT_REACH_M: f64 = 5.0;
+/// The height above the ground the wind is read at for an aeroplane over
+/// ground that has not loaded, in metres.
+const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;
 /// How near a player must be to the aeroplane to get in, in metres.
 const PLANE_REACH_M: f64 = 7.0;
 /// The fastest a boat or motorcycle may be going for the rider to get off,
@@ -127,6 +131,23 @@ impl GearRules {
         self.plane.apply(rules)?;
         self.boat.apply(rules)?;
         self.bike.apply(rules)
+    }
+
+    /// Every value as a rule set.
+    pub(super) fn rule_set(&self) -> RuleSet {
+        let mut rules = self.freefall.rule_set();
+        for part in [
+            self.wingsuit.rule_set(),
+            self.canopy.rule_set(),
+            self.jetpack.rule_set(),
+            self.grapple.rule_set(),
+            self.plane.rule_set(),
+            self.boat.rule_set(),
+            self.bike.rule_set(),
+        ] {
+            rules.overlay(&part);
+        }
+        rules
     }
 }
 
@@ -794,6 +815,7 @@ impl PlayServer {
         let physics = &*context.ports.physics;
         let gear = self.gear;
         let wing = gear.plane.wing();
+        let weather = self.weather;
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
             let frame = frame_under(unit.place);
@@ -828,6 +850,12 @@ impl PlayServer {
                         .map_or(1.0, |ground| ground.normal.y);
                     let rest = under
                         .map(|(ground, water)| water.unwrap_or(ground) + gear.plane.gear_height_m);
+                    let wind_aloft = wind_of(
+                        &weather,
+                        under.map_or(UNKNOWN_GROUND_WIND_HEIGHT_M, |(ground, water)| {
+                            height - water.unwrap_or(ground)
+                        }),
+                    );
                     let mut controls = FlightControls::default();
                     match input {
                         Some(input) if !*wrecked => {
@@ -858,7 +886,9 @@ impl PlayServer {
                         dt,
                         &wing,
                         &controls,
-                        DVec3::ZERO,
+                        // A parked aeroplane is held by its brakes; the
+                        // wind is felt once it flies.
+                        if *on_ground { DVec3::ZERO } else { wind_aloft },
                         air_density_kg_m3(height),
                         rest,
                     );
@@ -985,6 +1015,7 @@ impl PlayServer {
         dt: f64,
         context: &mut ServerContext<'_>,
     ) {
+        let weather = self.weather;
         let seconds = context.clock.simulated_seconds();
         let gear = self.gear;
         let wing = gear.wingsuit.wing();
@@ -1029,6 +1060,7 @@ impl PlayServer {
                     looked_rad: f64::from(input.looked_rad),
                     latitude_deg: player.place.latitude_rad.to_degrees(),
                     longitude_deg: player.place.longitude_rad.to_degrees(),
+                    script_done: player.script_done,
                 });
                 continue;
             }
@@ -1036,6 +1068,7 @@ impl PlayServer {
             let Some(mut air) = player.air.take() else {
                 continue;
             };
+            let wind = wind_of(&weather, f64::from(player.above_m));
             let frame = frame_under(player.place);
             let around = Around {
                 frame,
@@ -1063,7 +1096,7 @@ impl PlayServer {
                             heading_rad: heading,
                             dive: input.crouch,
                         },
-                        DVec3::ZERO,
+                        wind,
                         density,
                     );
                     let pitch = if input.crouch { -1.1 } else { 0.0 };
@@ -1081,7 +1114,7 @@ impl PlayServer {
                             throttle: 0.0,
                             brake: 0.0,
                         },
-                        DVec3::ZERO,
+                        wind,
                         density,
                         None,
                     );
@@ -1104,7 +1137,7 @@ impl PlayServer {
                                 0.0
                             },
                         },
-                        DVec3::ZERO,
+                        wind,
                         density,
                     );
                     (
@@ -1124,7 +1157,7 @@ impl PlayServer {
                             heading_rad: heading,
                             climb: up_down,
                         },
-                        DVec3::ZERO,
+                        wind,
                         density,
                     );
                     (pack.position, StandIn::Jetpacker, (heading, 0.0, 0.0))
@@ -1259,6 +1292,7 @@ impl PlayServer {
                 looked_rad: f64::from(input.looked_rad),
                 latitude_deg: player.place.latitude_rad.to_degrees(),
                 longitude_deg: player.place.longitude_rad.to_degrees(),
+                script_done: player.script_done,
             });
         }
     }

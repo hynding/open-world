@@ -1,0 +1,134 @@
+//! How many cars are out and how fast a road is driven.
+
+use ow_rules::rule_struct;
+
+rule_struct! {
+    /// How traffic behaves.
+    pub struct TrafficRules under "traffic" {
+        /// The number of cars is multiplied by this; 0 empties the roads.
+        density: 1.0,
+        /// The spacing of the places along a lane where a car may appear,
+        /// in metres.
+        car_every_m: 60.0,
+        /// The speed drivers hold on an open road, as a multiple of the
+        /// road's usual speed.
+        speed_scale: 1.0,
+        /// The time a driver keeps between their car and the one ahead,
+        /// in seconds.
+        headway_s: 1.5,
+        /// The gap a driver leaves to a stopped car ahead, in metres.
+        standstill_gap_m: 2.5,
+        /// The hardest a driver speeds up, in metres per second squared.
+        acceleration_m_s2: 1.6,
+        /// The braking a driver finds comfortable, in metres per second
+        /// squared.
+        braking_m_s2: 2.5,
+        /// The hardest a driver brakes, in metres per second squared.
+        hardest_braking_m_s2: 8.0,
+    }
+}
+
+/// The kinds of road that carry traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RoadClass {
+    /// A main road through a town.
+    Major,
+    /// A road that collects traffic from side streets.
+    Minor,
+    /// A street with houses on it.
+    Street,
+}
+
+impl RoadClass {
+    /// The speed traffic holds on an open, dry road of this kind, in
+    /// metres per second: about 55, 45 and 30 kilometres per hour.
+    pub fn speed_m_s(self) -> f64 {
+        match self {
+            RoadClass::Major => 15.5,
+            RoadClass::Minor => 12.5,
+            RoadClass::Street => 8.5,
+        }
+    }
+
+    /// How busy this kind of road is next to the busiest kind, 0 to 1.
+    pub fn busyness(self) -> f64 {
+        match self {
+            RoadClass::Major => 1.0,
+            RoadClass::Minor => 0.6,
+            RoadClass::Street => 0.25,
+        }
+    }
+}
+
+/// The share of the cars a road can hold that are on it at an hour of
+/// the local day, 0 to 1: a few at night, peaks at the morning and
+/// evening rush, and steady traffic between them.
+pub fn share_on_road(hour: f64) -> f64 {
+    let hour = hour.rem_euclid(24.0);
+    let bump = |centre: f64, width: f64, height: f64| {
+        // The day wraps, so an evening peak still tails off after midnight.
+        let away = (hour - centre).abs();
+        let x = away.min(24.0 - away) / width;
+        height * (-x * x).exp()
+    };
+    (0.05 + bump(8.0, 1.3, 0.75) + bump(13.0, 3.2, 0.5) + bump(17.5, 1.8, 0.85)).clamp(0.0, 1.0)
+}
+
+/// The share of grip, 0 to 1, below which drivers are at their slowest
+/// for a wet road.
+const SLOWEST_WET_SHARE: f64 = 0.8;
+/// The share of a braking distance a driver wants to see ahead.
+const SIGHT_MARGIN: f64 = 2.0;
+
+/// How much of a road's usual speed drivers hold in the weather, 0 to 1.
+/// `wetness` is how wet the road is, 0 to 1; `visibility_m` how far a
+/// driver can see, in metres; `usual_m_s` the road's usual speed and
+/// `braking_m_s2` the braking a driver finds comfortable. A driver slows
+/// on a wet road, and in fog drives no faster than lets them stop within
+/// half of what they can see.
+pub fn weather_speed_factor(
+    wetness: f64,
+    visibility_m: f64,
+    usual_m_s: f64,
+    braking_m_s2: f64,
+) -> f64 {
+    let wet = 1.0 - (1.0 - SLOWEST_WET_SHARE) * wetness.clamp(0.0, 1.0);
+    let sight_m_s = (2.0 * braking_m_s2.max(0.1) * visibility_m.max(0.0) / SIGHT_MARGIN).sqrt();
+    let sight = if usual_m_s > 0.0 {
+        (sight_m_s / usual_m_s).min(1.0)
+    } else {
+        1.0
+    };
+    (wet * sight).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rush_hours_are_busier_than_midday_and_the_night_is_quiet() {
+        assert!(share_on_road(8.0) > share_on_road(11.0));
+        assert!(share_on_road(17.5) > share_on_road(13.0));
+        assert!(share_on_road(3.0) < 0.1);
+        assert!(share_on_road(13.0) > 0.4);
+        // The day wraps without a jump.
+        assert!((share_on_road(23.999) - share_on_road(0.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn drivers_slow_in_rain_and_crawl_in_fog() {
+        let dry = weather_speed_factor(0.0, 30_000.0, 15.5, 2.5);
+        let wet = weather_speed_factor(1.0, 4_000.0, 15.5, 2.5);
+        let fog = weather_speed_factor(0.0, 60.0, 15.5, 2.5);
+        assert_eq!(dry, 1.0);
+        assert!((wet - 0.8).abs() < 1e-9);
+        assert!(fog < 0.85 && fog > 0.5, "{fog}");
+    }
+
+    #[test]
+    fn main_roads_are_faster_and_busier() {
+        assert!(RoadClass::Major.speed_m_s() > RoadClass::Street.speed_m_s());
+        assert!(RoadClass::Major.busyness() > RoadClass::Street.busyness());
+    }
+}

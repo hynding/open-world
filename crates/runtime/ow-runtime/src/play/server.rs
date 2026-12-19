@@ -17,12 +17,22 @@ use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod craft;
+mod replay;
+mod script;
 mod town;
+mod traffic;
+mod weather;
+mod wildlife;
 
 use craft::{Air, CraftUnit, GearRules};
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
+use ow_sky::WorldTime;
+use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
+pub use script::HOST_FUNCTIONS;
 use town::{Panel, Town};
+use weather::DEFAULT_START;
+pub use weather::TimeRules;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -54,12 +64,10 @@ const SLOPE_SPAN_M: f64 = 1.0;
 const MIN_WHEEL_DOWN: f64 = 0.2;
 /// How fast a player who starts aloft is already falling, in metres per second.
 const FREEFALL_START_M_S: f64 = 12.0;
-/// The hour of the local day a session starts at unless told otherwise.
-const DEFAULT_HOUR: f64 = 12.0;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
-const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
+pub(crate) const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
 
 /// How a play session starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,9 +90,20 @@ pub struct PlayConfig {
     /// Start players this far above the ground, in metres, already
     /// falling, rather than standing on it.
     pub aloft_m: Option<f64>,
-    /// The hour of the local day the session starts at, 0 to 24. Shops
-    /// keep their hours by it and more people are out by day.
-    pub local_hour: f64,
+    /// The moment the session starts at. The sun, the shops' hours, how
+    /// many people are out and the weather all follow the clock from here.
+    pub start_time: WorldTime,
+    /// The climate the weather is drawn from.
+    pub climate: Climate,
+    /// The seed of the weather. Equal seeds give equal weather.
+    pub weather_seed: u64,
+    /// Wait each tick for the map tiles asked for so far, so that the
+    /// ground arrives on the same tick every time the session is run. A
+    /// session that is recorded or played back needs it.
+    pub lockstep: bool,
+    /// Keep a recording of the session as a resource of the server's
+    /// world. Recording turns `lockstep` on.
+    pub record: bool,
 }
 
 impl PlayConfig {
@@ -100,6 +119,7 @@ impl PlayConfig {
                 start: None,
                 rules: RuleSet::new(),
                 steps: Vec::new(),
+                script: String::new(),
             },
             rules: RuleSet::new(),
             arcade: false,
@@ -107,8 +127,23 @@ impl PlayConfig {
             // the drawn surface moves with it.
             ocean: Ocean::calm(0.0),
             aloft_m: None,
-            local_hour: DEFAULT_HOUR,
+            start_time: DEFAULT_START,
+            climate: Climate::santa_monica(),
+            weather_seed: 0,
+            lockstep: false,
+            record: false,
         }
+    }
+
+    /// Moves the start to an hour of the local solar day, 0 to 24, on the
+    /// start's own date.
+    pub fn set_local_hour(&mut self, hour: f64) {
+        let offset_h = self.climate.longitude_deg / 15.0;
+        let local = self.start_time.unix_seconds + offset_h * 3_600.0;
+        let midnight = (local / 86_400.0).floor() * 86_400.0;
+        self.start_time = WorldTime::from_unix_seconds(
+            midnight + hour.rem_euclid(24.0) * 3_600.0 - offset_h * 3_600.0,
+        );
     }
 }
 
@@ -147,6 +182,12 @@ struct Player {
     landings: u32,
     splashes: u32,
     world_known: bool,
+    /// Whether the scenario's script says the step in progress is done.
+    script_done: bool,
+    /// The step the script was last told about; it starts at the first.
+    script_step: Option<usize>,
+    /// Something the script said, and the second of play it is shown until.
+    said: Option<(String, f64)>,
     sprinting: bool,
 }
 
@@ -307,6 +348,18 @@ pub struct PlayServer {
     craft_spawned: [bool; 3],
     gear: GearRules,
     town: Town,
+    traffic: traffic::Traffic,
+    wildlife: wildlife::Wildlife,
+    script: script::ScenarioScript,
+    playback: Option<replay::Playback>,
+    /// The configuration as it was given, for a recording's first lines.
+    config_at_start: PlayConfig,
+    time_rules: TimeRules,
+    weather_model: WeatherModel,
+    /// The weather of this tick where the first player is.
+    weather: Weather,
+    /// The kind of weather last written to the log.
+    weather_told: Option<WeatherKind>,
     props: Vec<Prop>,
     world_spawned: bool,
     origin: Option<DVec3>,
@@ -323,6 +376,10 @@ impl PlayServer {
         };
         let mut gear = GearRules::preset(config.arcade);
         let mut economy = EconomyRules::default();
+        let mut time_rules = TimeRules::default();
+        let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
+        let mut weather_rules = WeatherRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -330,8 +387,15 @@ impl PlayServer {
             .and_then(|()| car_rules.apply(&rules))
             .and_then(|()| gear.apply(&rules))
             .and_then(|()| economy.apply(&rules))
+            .and_then(|()| time_rules.apply(&rules))
+            .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| wildlife_rules.apply(&rules))
+            .and_then(|()| weather_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
+        let weather_model =
+            WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
+        let config_at_start = config.clone();
         Self {
             ground: GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state),
             config,
@@ -343,11 +407,40 @@ impl PlayServer {
             craft_spawned: [false; 3],
             gear,
             town: Town::new(economy),
+            traffic: traffic::Traffic::new(traffic_rules),
+            wildlife: wildlife::Wildlife::new(wildlife_rules),
+            script: script::ScenarioScript::default(),
+            playback: None,
+            config_at_start,
+            time_rules,
+            weather_model,
+            weather: Weather::fair(),
+            weather_told: None,
             props: Vec::new(),
             world_spawned: false,
             origin: None,
             rule_problem,
         }
+    }
+
+    /// Every rule this session reads, with the value in force: the
+    /// presets with the scenario's and the session's rules laid over
+    /// them. Written out with `RuleSet::to_text`, it is a rule file that
+    /// names everything that can be changed.
+    pub fn rules_in_force(&self) -> RuleSet {
+        let mut rules = self.character_rules.rule_set();
+        for part in [
+            self.car_rules.rule_set(),
+            self.gear.rule_set(),
+            self.town.economy.rule_set(),
+            self.time_rules.rule_set(),
+            self.weather_model.rules().rule_set(),
+            self.traffic.rules.rule_set(),
+            self.wildlife.rules.rule_set(),
+        ] {
+            rules.overlay(&part);
+        }
+        rules
     }
 
     /// How many players are in the session.
@@ -508,6 +601,9 @@ impl PlayServer {
                 landings: 0,
                 splashes: 0,
                 world_known: false,
+                script_done: false,
+                script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
+                said: None,
                 sprinting: false,
             },
         );
@@ -967,6 +1063,7 @@ impl PlayServer {
                 continue;
             }
             let before = player.place;
+            let was_known = player.world_known;
             let was_falling = player.character.mode == Mode::Falling;
             let mut jumped = false;
             let mut speed = 0.0;
@@ -1096,14 +1193,20 @@ impl PlayServer {
             player.runner.observe(&Observation {
                 dt_seconds: dt,
                 activity,
-                // A jump in place is not travel; a teleport is not either.
-                moved_m: if moved_m < 50.0 { moved_m } else { 0.0 },
+                // A jump in place is not travel; a teleport is not either,
+                // nor is being put on the ground when it arrives.
+                moved_m: if was_known && moved_m < 50.0 {
+                    moved_m
+                } else {
+                    0.0
+                },
                 speed_m_s: speed,
                 sprinting: player.sprinting,
                 jumped,
                 looked_rad: f64::from(input.looked_rad),
                 latitude_deg: player.place.latitude_rad.to_degrees(),
                 longitude_deg: player.place.longitude_rad.to_degrees(),
+                script_done: player.script_done,
             });
         }
     }
@@ -1136,7 +1239,17 @@ impl PlayServer {
                 footsteps: player.footsteps,
                 landings: player.landings,
                 splashes: player.splashes,
-                prompt: self.prompt(player, hour),
+                prompt: {
+                    let prompt = self.prompt(player, hour);
+                    match &player.said {
+                        Some((said, until))
+                            if prompt.is_empty() && context.clock.simulated_seconds() < *until =>
+                        {
+                            said.clone()
+                        }
+                        _ => prompt,
+                    }
+                },
                 scenario_title: player.runner.scenario().title.clone(),
                 scenario_text: player.runner.text().unwrap_or_default().to_owned(),
                 scenario_progress: player.runner.progress() as f32,
@@ -1149,6 +1262,10 @@ impl PlayServer {
                 ),
                 money_cents: player.inventory.money_cents,
                 panel: self.panel_lines(player),
+                world_seconds: self
+                    .world_time(context.clock.simulated_seconds())
+                    .unix_seconds,
+                weather: self.weather,
             };
             // A status that is lost is replaced by the next tick's.
             let _ = context
@@ -1176,19 +1293,17 @@ impl ServerModule for PlayServer {
 
     fn tick(&mut self, context: &mut ServerContext<'_>) {
         let dt = context.clock.scaled_step_seconds();
-        let inputs = context
-            .world
-            .resource::<PlayerInputs>()
-            .cloned()
-            .unwrap_or_default();
-        for peer in inputs.gone().to_vec() {
+        let (inputs, peers, gone) = self.take_inputs(context);
+        for peer in gone {
             self.leave(peer, context);
         }
-        for peer in context.ports.net.peers() {
-            if !self.players.contains_key(&peer) {
-                self.join(peer, context);
+        for peer in &peers {
+            if !self.players.contains_key(peer) {
+                self.join(*peer, context);
             }
         }
+        self.step_weather(context);
+        self.step_script(context);
 
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
@@ -1199,6 +1314,9 @@ impl ServerModule for PlayServer {
         }
         {
             let ports = &mut *context.ports;
+            if self.config.lockstep || self.config.record {
+                ports.geodata.settle();
+            }
             self.ground.update(
                 &places,
                 ports.geodata.as_mut(),
@@ -1280,6 +1398,8 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.walk(&inputs, dt, context);
         self.step_town(dt, context);
+        self.step_traffic(dt, context);
+        self.step_wildlife(dt, context);
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);
@@ -1296,6 +1416,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.tell(context.clock.tick().0, context);
+        self.after_tick(&inputs, &peers, context);
     }
 }
 
@@ -1318,6 +1439,30 @@ mod tests {
         let mut config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
         config.rules = RuleSet::parse("car.mas_kg 900").unwrap();
         assert!(PlayServer::new(config).rule_problem.is_some());
+    }
+
+    #[test]
+    fn the_rules_in_force_name_every_model_and_read_back() {
+        let mut config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
+        config.rules = RuleSet::parse("weather.wind_scale 2\ntraffic.density 0.5\n").unwrap();
+        let server = PlayServer::new(config.clone());
+        let rules = server.rules_in_force();
+        assert_eq!(rules.get("weather.wind_scale"), Some(2.0));
+        assert_eq!(rules.get("traffic.density"), Some(0.5));
+        for name in [
+            "character.jump_height_m",
+            "economy.starting_money",
+            "time.speed",
+            "wildlife.density",
+        ] {
+            assert!(rules.get(name).is_some(), "{name} is missing");
+        }
+        assert!(rules.len() > 60, "only {} rules", rules.len());
+        // Written out and read back, it starts the same session.
+        config.rules = RuleSet::parse(&rules.to_text()).unwrap();
+        let again = PlayServer::new(config);
+        assert!(again.rule_problem.is_none(), "{:?}", again.rule_problem);
+        assert_eq!(again.rules_in_force(), rules);
     }
 
     #[test]

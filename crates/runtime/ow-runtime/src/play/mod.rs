@@ -11,11 +11,13 @@ pub mod check;
 mod client;
 mod ground;
 mod hud;
+mod replay;
 mod server;
 mod sounds;
 
 pub use client::PlayControls;
 pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
-pub use server::{PlayConfig, PlayServer};
+pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
+pub use server::{HOST_FUNCTIONS, PlayConfig, PlayServer, TimeRules};
 pub use sounds::{PlaySounds, SoundKind, synthesize};

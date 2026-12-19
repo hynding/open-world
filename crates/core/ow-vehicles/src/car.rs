@@ -183,6 +183,9 @@ pub struct Car {
     pub wheel_angle_rad: [f32; WHEELS],
     /// How fast the car is moving forward, in metres per second.
     pub speed_m_s: f32,
+    /// The share of a dry road's grip the surface under the car gives, 0
+    /// to 1: 1 on a dry road, less on a wet one.
+    pub surface_grip: f32,
 }
 
 impl Car {
@@ -197,6 +200,7 @@ impl Car {
             grounded: [false; WHEELS],
             wheel_angle_rad: [0.0; WHEELS],
             speed_m_s: 0.0,
+            surface_grip: 1.0,
         }
     }
 
@@ -359,7 +363,7 @@ impl Car {
                 (self.wheel_angle_rad[i] + v_along / radius * dt_seconds) % std::f32::consts::TAU;
 
             let locked = controls.handbrake && !front;
-            let grip = rules.tyre_grip as f32 * load;
+            let grip = rules.tyre_grip as f32 * self.surface_grip.clamp(0.0, 1.0) * load;
             // The force that would stop this corner of the car dead in one step.
             let stop_per_m_s = corner_mass / dt_seconds;
 

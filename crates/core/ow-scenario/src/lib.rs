@@ -12,6 +12,12 @@
 //! step jump 2 | Press Space to jump.
 //! ```
 //!
+//! A scenario may also carry a script, between a `script` line and an
+//! `end script` line, in whatever language the world's scripting adapter
+//! runs. A `step script NAME | TEXT` step is done when the script's
+//! function `NAME` says so. What the script may call is up to the world
+//! that runs it; this crate only carries the text.
+//!
 //! The [`Runner`] is fed what the player did each tick as an
 //! [`Observation`] and reports steps as they complete. It knows nothing
 //! about how the world is simulated.
@@ -58,6 +64,9 @@ pub enum Goal {
     },
     /// Let a time pass, in seconds.
     Wait(f64),
+    /// Whatever the scenario's script decides: the step is done when the
+    /// function the step names returns true.
+    Script,
 }
 
 /// One step of a scenario.
@@ -67,6 +76,9 @@ pub struct Step {
     pub text: String,
     /// When the step is done.
     pub goal: Goal,
+    /// The script function that decides a [`Goal::Script`] step; empty
+    /// for every other goal.
+    pub function: String,
 }
 
 /// Where a scenario begins.
@@ -93,4 +105,6 @@ pub struct Scenario {
     pub rules: RuleSet,
     /// The steps, in order. None means free play.
     pub steps: Vec<Step>,
+    /// The source of the scenario's script; empty when it has none.
+    pub script: String,
 }

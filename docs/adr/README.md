@@ -19,3 +19,4 @@ core crate, and any exception to the engineering standards.
 | [0011](0011-physics-and-play.md) | Physics and play |
 | [0012](0012-air-water-and-traversal-gear.md) | Air, water and traversal gear |
 | [0013](0013-people-shops-and-belongings.md) | People, shops and belongings |
+| [0014](0014-weather-traffic-wildlife-scripts-and-replays.md) | Weather, traffic, wildlife, scripts and replays |

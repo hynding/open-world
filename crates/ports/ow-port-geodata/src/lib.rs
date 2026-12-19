@@ -112,4 +112,11 @@ pub trait GeodataPort: Send {
     fn poll(&mut self) -> Vec<TileResponse>;
     /// The number of requests, for tiles and indexes, not yet answered.
     fn pending(&self) -> usize;
+    /// Waits until every request made so far has its answer ready for
+    /// [`GeodataPort::poll`] or [`GeodataPort::poll_indexes`], in an order
+    /// that the same requests always give. A source that
+    /// answers at once has nothing to wait for, which is what this does
+    /// unless an adapter says otherwise. With it a session can be run
+    /// again and see every tile arrive on the same tick.
+    fn settle(&mut self) {}
 }

@@ -485,6 +485,70 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 );
             }
         }
+        StandIn::Bird => {
+            // Wings spread and level: `w` is the span, `h` the body's
+            // height, `l` beak to tail.
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, 0.0),
+                Vec3::new(w * 0.13, h, l * 0.62),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.6, -l * 0.4),
+                Vec3::new(w * 0.07, h * 0.6, l * 0.2),
+                shade(color, 0.85),
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.45, l * 0.4),
+                Vec3::new(w * 0.16, h * 0.3, l * 0.2),
+                shade(color, 0.7),
+            );
+            for side in [-1.0, 1.0] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.28, floor + h * 0.75, -l * 0.02),
+                    Vec3::new(w * 0.44, h * 0.28, l * 0.36),
+                    shade(color, 0.8),
+                );
+            }
+        }
+        StandIn::Dolphin => {
+            // `h` is the height with the fin: the body is four fifths.
+            let body = h * 0.8;
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + body * 0.5, -l * 0.05),
+                Vec3::new(w, body, l * 0.5),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + body * 0.45, -l * 0.4),
+                Vec3::new(w * 0.55, body * 0.55, l * 0.2),
+                shade(color, 0.9),
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + body * 0.5, l * 0.33),
+                Vec3::new(w * 0.4, body * 0.45, l * 0.26),
+                shade(color, 0.85),
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + body * 0.5, l * 0.47),
+                Vec3::new(w * 1.2, body * 0.12, l * 0.06),
+                shade(color, 0.7),
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + body + (h - body) * 0.5, l * 0.02),
+                Vec3::new(w * 0.08, h - body, l * 0.12),
+                shade(color, 0.7),
+            );
+        }
         StandIn::Parachutist => {
             push_person(&mut mesh, w, h, l, floor, color);
             // The canopy, three and a bit body heights up, and two risers.
@@ -542,6 +606,8 @@ mod figure_tests {
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),
+            (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());

@@ -407,6 +407,17 @@ impl EarthViewer {
                 None => play.notice.0.clone(),
             };
             widgets.extend(play.hud.widgets(status, play.controls.typing(), &guidance));
+            if status.world_seconds > 0.0 && status.activity != PlayerActivity::Waiting {
+                let longitude_deg = play.followed.map_or_else(
+                    || {
+                        Geodetic::from_ecef(self.camera.eye())
+                            .longitude_rad
+                            .to_degrees()
+                    },
+                    |place| place.longitude_rad.to_degrees(),
+                );
+                widgets.push(Hud::sky_line(status, longitude_deg));
+            }
         }
         UiFrame { widgets }
     }
@@ -428,6 +439,12 @@ impl EarthViewer {
         let Some(status) = context.status else {
             return false;
         };
+        if status.world_seconds > 0.0 {
+            // The server keeps the clock and the weather; the sky shows them.
+            self.sky
+                .set_time(WorldTime::from_unix_seconds(status.world_seconds));
+            self.sky.set_weather(Some(status.weather));
+        }
         let followed = status.follow.and_then(|id| {
             context
                 .snapshot

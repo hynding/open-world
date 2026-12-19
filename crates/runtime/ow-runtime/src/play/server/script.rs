@@ -1,0 +1,382 @@
+//! The scenario's script.
+//!
+//! A scenario may carry a script. The server loads it into the scripting
+//! adapter and calls the functions it defines: `start()` once the first
+//! player stands in the world, `tick(seconds)` once a second,
+//! `step_done(number)` as each step completes and `finished()` after the
+//! last. A `script` step is done when the function it names returns
+//! true. The script reaches the world only through the functions listed
+//! in [`HOST_FUNCTIONS`]; whatever it does is decided by the clock and
+//! the players' controls alone, so a replay runs it the same way again.
+
+use super::{PlayServer, Player};
+use crate::ServerContext;
+use ow_geo::Geodetic;
+use ow_port_net::PeerId;
+use ow_port_script::{ScriptHandle, ScriptHost, ScriptValue};
+use ow_port_telemetry::{Severity, TelemetryPort};
+use ow_sky::WorldTime;
+use ow_weather::WeatherKind;
+
+/// The most operations one call into the script may use.
+const OPERATION_BUDGET: u64 = 200_000;
+/// How often a `script` step's function is asked, in ticks.
+const ASK_EVERY_TICKS: u64 = 6;
+/// How long something the script said stays in front of the player, in
+/// seconds.
+const SAID_FOR_S: f64 = 8.0;
+/// The longest line a script may say or log, in characters.
+const LONGEST_LINE: usize = 200;
+
+/// The functions a scenario's script may call, with what each takes and
+/// gives.
+pub const HOST_FUNCTIONS: [(&str, &str); 24] = [
+    ("log(text)", "writes a line to the server's log"),
+    ("say(text)", "shows the player a line for a few seconds"),
+    ("seconds()", "seconds of play since the session started"),
+    ("hour()", "the hour of the local day, 0 to 24"),
+    (
+        "set_hour(hour)",
+        "moves the clock forward to that hour of the local day",
+    ),
+    (
+        "weather()",
+        "the kind of weather in words, such as \"rain\"",
+    ),
+    (
+        "set_weather(words)",
+        "holds a kind of weather; \"\" lets it change again",
+    ),
+    ("rain()", "the rain rate, in millimetres per hour"),
+    ("wind()", "the wind speed, in metres per second"),
+    ("temperature()", "the air temperature, in degrees Celsius"),
+    (
+        "activity()",
+        "what the player is doing in words, such as \"on foot\"",
+    ),
+    ("speed()", "the player's speed, in metres per second"),
+    (
+        "height()",
+        "the player's height above the ground, in metres",
+    ),
+    ("health()", "the player's health, 0 to 1"),
+    ("latitude()", "the player's latitude, in degrees"),
+    ("longitude()", "the player's longitude, in degrees"),
+    (
+        "distance_to(latitude, longitude)",
+        "metres over the ground to a place given in degrees",
+    ),
+    ("money()", "the player's money, in cents"),
+    (
+        "give_money(cents)",
+        "gives the player money; a negative amount takes it",
+    ),
+    ("count(item)", "how many of an item the player carries"),
+    ("has(item)", "whether the player carries an item"),
+    (
+        "give(item)",
+        "gives the player one of an item; false if it cannot be carried",
+    ),
+    (
+        "people()",
+        "how many people are out on the streets around the players",
+    ),
+    ("cars()", "how many cars are in traffic around the players"),
+];
+
+/// The scenario's script, once loaded.
+#[derive(Debug, Default)]
+pub(super) struct ScenarioScript {
+    handle: Option<ScriptHandle>,
+    /// Whether loading has been tried.
+    tried: bool,
+    /// Whether `start()` has been called.
+    started: bool,
+    /// The last whole second `tick` was called for.
+    second: u64,
+    /// Whether a failure has been written to the log; only the first is.
+    failed: bool,
+    ticks: u64,
+}
+
+/// What a script call may reach.
+struct Host<'a> {
+    server: &'a mut PlayServer,
+    peer: Option<PeerId>,
+    seconds: f64,
+    telemetry: &'a mut dyn TelemetryPort,
+}
+
+fn number(arguments: &[ScriptValue], index: usize) -> Result<f64, String> {
+    match arguments.get(index) {
+        Some(ScriptValue::Float(value)) if value.is_finite() => Ok(*value),
+        Some(ScriptValue::Int(value)) => Ok(*value as f64),
+        other => Err(format!(
+            "argument {} should be a number, not {other:?}",
+            index + 1
+        )),
+    }
+}
+
+fn text(arguments: &[ScriptValue], index: usize) -> Result<String, String> {
+    match arguments.get(index) {
+        Some(ScriptValue::Text(value)) => Ok(value.chars().take(LONGEST_LINE).collect()),
+        other => Err(format!(
+            "argument {} should be text, not {other:?}",
+            index + 1
+        )),
+    }
+}
+
+impl Host<'_> {
+    fn player(&self) -> Result<&Player, String> {
+        self.peer
+            .and_then(|peer| self.server.players.get(&peer))
+            .ok_or_else(|| "there is no player yet".to_owned())
+    }
+
+    fn player_mut(&mut self) -> Result<&mut Player, String> {
+        self.peer
+            .and_then(|peer| self.server.players.get_mut(&peer))
+            .ok_or_else(|| "there is no player yet".to_owned())
+    }
+}
+
+impl ScriptHost for Host<'_> {
+    fn call_host(
+        &mut self,
+        function: &str,
+        arguments: &[ScriptValue],
+    ) -> Result<ScriptValue, String> {
+        use ScriptValue::{Bool, Float, Int, Text, Unit};
+        let weather = self.server.weather;
+        Ok(match function {
+            "log" => {
+                let line = text(arguments, 0)?;
+                self.telemetry
+                    .log(Severity::Info, "play", &format!("script: {line}"));
+                Unit
+            }
+            "say" => {
+                let line = text(arguments, 0)?;
+                let until = self.seconds + SAID_FOR_S;
+                self.player_mut()?.said = Some((line, until));
+                Unit
+            }
+            "seconds" => Float(self.seconds),
+            "hour" => Float(self.server.hour(self.seconds)),
+            "set_hour" => {
+                let hour = number(arguments, 0)?;
+                let ahead = (hour - self.server.hour(self.seconds)).rem_euclid(24.0);
+                self.server.config.start_time = WorldTime::from_unix_seconds(
+                    self.server.config.start_time.unix_seconds + ahead * 3_600.0,
+                );
+                Unit
+            }
+            "weather" => Text(weather.kind.words().to_owned()),
+            "set_weather" => {
+                let words = text(arguments, 0)?;
+                let kind = if words.is_empty() {
+                    None
+                } else {
+                    Some(
+                        WeatherKind::from_words(&words)
+                            .ok_or_else(|| format!("there is no weather called {words:?}"))?,
+                    )
+                };
+                self.server.weather_model.hold(kind);
+                Unit
+            }
+            "rain" => Float(weather.rain_mm_h),
+            "wind" => Float(weather.wind_speed_m_s()),
+            "temperature" => Float(weather.temperature_c),
+            "activity" => {
+                let player = self.player()?;
+                Text(self.server.activity(player).words().to_owned())
+            }
+            "speed" => Float(f64::from(self.player()?.speed_m_s)),
+            "height" => Float(f64::from(self.player()?.above_m)),
+            "health" => {
+                let full = self.server.character_rules.health.max(1.0);
+                Float(self.player()?.character.health / full)
+            }
+            "latitude" => Float(self.player()?.place.latitude_rad.to_degrees()),
+            "longitude" => Float(self.player()?.place.longitude_rad.to_degrees()),
+            "distance_to" => {
+                let (latitude, longitude) = (number(arguments, 0)?, number(arguments, 1)?);
+                let here = self.player()?.place;
+                let there = Geodetic::from_degrees(latitude, longitude, here.height_m);
+                Float(here.to_ecef().distance(there.to_ecef()))
+            }
+            "money" => Int(self.player()?.inventory.money_cents),
+            "give_money" => {
+                let cents = number(arguments, 0)?.round() as i64;
+                let inventory = &mut self.player_mut()?.inventory;
+                inventory.money_cents = inventory.money_cents.saturating_add(cents).max(0);
+                Unit
+            }
+            "count" => {
+                let item = text(arguments, 0)?;
+                Int(i64::from(self.player()?.inventory.count(&item)))
+            }
+            "has" => {
+                let item = text(arguments, 0)?;
+                Bool(self.player()?.inventory.count(&item) > 0)
+            }
+            "give" => {
+                let item = text(arguments, 0)?;
+                let peer = self.peer;
+                let server = &mut *self.server;
+                let player = peer
+                    .and_then(|peer| server.players.get_mut(&peer))
+                    .ok_or_else(|| "there is no player yet".to_owned())?;
+                Bool(
+                    player
+                        .inventory
+                        .add(&item, 1, &server.town.catalogue)
+                        .is_ok(),
+                )
+            }
+            "people" => Int(self.server.people_places().len() as i64),
+            "cars" => Int(self.server.traffic_count() as i64),
+            other => return Err(format!("there is no host function called {other:?}")),
+        })
+    }
+}
+
+impl PlayServer {
+    /// Calls a function of the scenario's script for a player, if the
+    /// script has it. A failure is written to the log once and the call
+    /// counts as returning nothing.
+    fn call_script(
+        &mut self,
+        function: &str,
+        arguments: &[ScriptValue],
+        peer: Option<PeerId>,
+        context: &mut ServerContext<'_>,
+    ) -> Option<ScriptValue> {
+        let handle = self.script.handle?;
+        let ports = &mut *context.ports;
+        if !ports.script.has_function(handle, function) {
+            return None;
+        }
+        let seconds = context.clock.simulated_seconds();
+        let mut host = Host {
+            server: self,
+            peer,
+            seconds,
+            telemetry: &mut *ports.telemetry,
+        };
+        match ports
+            .script
+            .call(handle, function, arguments, &mut host, OPERATION_BUDGET)
+        {
+            Ok(value) => Some(value),
+            Err(error) => {
+                if !self.script.failed {
+                    self.script.failed = true;
+                    ports.telemetry.log(
+                        Severity::Warning,
+                        "play",
+                        &format!("the scenario's script failed in {function}: {error}"),
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    /// Loads the scenario's script on the first tick, and from then on
+    /// calls its functions as the session goes.
+    pub(super) fn step_script(&mut self, context: &mut ServerContext<'_>) {
+        if !self.script.tried {
+            self.script.tried = true;
+            let source = self.config.scenario.script.clone();
+            if source.is_empty() {
+                return;
+            }
+            if !context.ports.script.capabilities().executes {
+                context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    "the scenario has a script and this server cannot run scripts",
+                );
+                return;
+            }
+            match context.ports.script.load(&self.config.scenario.id, &source) {
+                Ok(handle) => self.script.handle = Some(handle),
+                Err(error) => context.ports.telemetry.log(
+                    Severity::Warning,
+                    "play",
+                    &format!("the scenario's script was not loaded: {error}"),
+                ),
+            }
+        }
+        if self.script.handle.is_none() {
+            return;
+        }
+        self.script.ticks += 1;
+        let first = self
+            .players
+            .iter()
+            .find(|(_, player)| player.world_known)
+            .map(|(peer, _)| *peer);
+        let Some(first) = first else {
+            return;
+        };
+        if !self.script.started {
+            self.script.started = true;
+            self.call_script("start", &[], Some(first), context);
+        }
+        let second = context.clock.simulated_seconds().floor() as u64;
+        if second > self.script.second {
+            self.script.second = second;
+            self.call_script(
+                "tick",
+                &[ScriptValue::Int(second as i64)],
+                Some(first),
+                context,
+            );
+        }
+
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        for peer in peers {
+            let Some(player) = self.players.get(&peer) else {
+                continue;
+            };
+            let now = player.runner.current_step();
+            let total = player.runner.scenario().steps.len();
+            let before = player.script_step;
+            let function = player.runner.script_function().map(str::to_owned);
+            if before != now {
+                // Every step from the last one seen up to this one is done.
+                let from = before.unwrap_or(total);
+                let to = now.unwrap_or(total);
+                for done in from..to {
+                    self.call_script(
+                        "step_done",
+                        &[ScriptValue::Int(done as i64 + 1)],
+                        Some(peer),
+                        context,
+                    );
+                }
+                if now.is_none() && total > 0 {
+                    self.call_script("finished", &[], Some(peer), context);
+                }
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.script_step = now;
+                }
+            }
+            let done = match function {
+                Some(function) if self.script.ticks.is_multiple_of(ASK_EVERY_TICKS) => matches!(
+                    self.call_script(&function, &[], Some(peer), context),
+                    Some(ScriptValue::Bool(true))
+                ),
+                _ => false,
+            };
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.script_done = done;
+            }
+        }
+    }
+}

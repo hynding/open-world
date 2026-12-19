@@ -222,6 +222,27 @@ impl GeodataPort for TileStore {
         std::mem::take(&mut self.tiles)
     }
 
+    fn settle(&mut self) {
+        // Each round starts the reads there is room for and waits for
+        // them; it ends when nothing is waiting or being read.
+        loop {
+            self.pump();
+            if self.waiting.is_empty() && self.reading.is_empty() {
+                break;
+            }
+            let before = (self.waiting.len(), self.reading.len());
+            self.storage.settle();
+            self.pump();
+            if (self.waiting.len(), self.reading.len()) == before {
+                // The store cannot wait: leave the rest to later polls.
+                break;
+            }
+        }
+        // Reads finish in any order; the answers go out in the order asked.
+        self.tiles.sort_by_key(|response| response.id);
+        self.indexes.sort_by_key(|response| response.id);
+    }
+
     fn pending(&self) -> usize {
         self.waiting.len() + self.reading.len() + self.tiles.len() + self.indexes.len()
     }

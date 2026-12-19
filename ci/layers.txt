@@ -17,6 +17,9 @@ ow-inventory
 ow-economy
 ow-routes
 ow-agents
+ow-weather
+ow-traffic
+ow-wildlife
 ow-scenario
 ow-entity
 ow-time

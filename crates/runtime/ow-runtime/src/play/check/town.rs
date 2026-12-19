@@ -244,7 +244,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
 
     // At three in the morning the shop is shut and the street is empty.
     let mut night = Session::start(physics(), Coast::with_town()?, |config| {
-        config.local_hour = 3.0;
+        config.set_local_hour(3.0);
         config.start = Coast::with_town()
             .map(|coast| coast.place(SHOP_EAST_M, door_north_m + 1.0))
             .unwrap_or(config.start);

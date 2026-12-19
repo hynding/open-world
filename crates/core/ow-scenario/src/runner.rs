@@ -38,6 +38,9 @@ pub struct Observation {
     pub latitude_deg: f64,
     /// Where the player is: longitude in degrees.
     pub longitude_deg: f64,
+    /// True when the scenario's script says the step in progress is
+    /// done. Only a `script` step reads it.
+    pub script_done: bool,
 }
 
 /// Something the runner has to tell.
@@ -96,6 +99,16 @@ impl Runner {
             .map(|step| step.text.as_str())
     }
 
+    /// The script function that decides the step in progress, when it
+    /// is a `script` step.
+    pub fn script_function(&self) -> Option<&str> {
+        self.scenario
+            .steps
+            .get(self.step)
+            .filter(|step| step.goal == Goal::Script)
+            .map(|step| step.function.as_str())
+    }
+
     /// True when the scenario had steps and all are done.
     pub fn is_finished(&self) -> bool {
         !self.scenario.steps.is_empty() && self.step >= self.scenario.steps.len()
@@ -112,7 +125,7 @@ impl Runner {
             Goal::Jump(n) => n,
             Goal::Look(rad) => rad,
             Goal::Speed(m_s) => m_s,
-            Goal::Enter | Goal::Exit | Goal::Reach { .. } => 1.0,
+            Goal::Enter | Goal::Exit | Goal::Reach { .. } | Goal::Script => 1.0,
         };
         (self.progress / needed.max(f64::EPSILON)).clamp(0.0, 1.0)
     }
@@ -172,6 +185,7 @@ impl Runner {
                 }
                 self.progress >= m_s
             }
+            Goal::Script => seen.script_done,
             Goal::Enter => seen.activity == Activity::Driving,
             Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
             Goal::Reach {

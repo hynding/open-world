@@ -118,6 +118,23 @@ pub fn check_storage(port: &mut dyn StoragePort) -> Report {
         },
     );
 
+    if !capabilities.remote {
+        report.check("after settling, every answer is ready at once", || {
+            let ids = [
+                port.read("conformance/a"),
+                port.read("conformance/b"),
+                port.read("conformance/c"),
+            ];
+            port.settle();
+            let answers = port.poll();
+            ensure(
+                ids.iter()
+                    .all(|id| answers.iter().any(|response| response.id == *id)),
+                || format!("{} of 3 answers were ready", answers.len()),
+            )
+        });
+    }
+
     report
 }
 
@@ -195,6 +212,24 @@ pub fn check_geodata(port: &mut dyn GeodataPort) -> Report {
             ensure_eq(port.pending(), 0, "pending after the index answer")
         },
     );
+
+    report.check("after settling, every answer is ready at once", || {
+        let mut second = missing.clone();
+        second.x += 1;
+        let ids = [
+            port.request(missing.clone(), 1.0),
+            port.request(second, 5.0),
+        ];
+        port.settle();
+        let mut answered: Vec<_> = port
+            .poll()
+            .into_iter()
+            .map(|response| response.id)
+            .collect();
+        answered.sort();
+        ensure_eq(answered, ids.to_vec(), "answers after settling")?;
+        ensure_eq(port.pending(), 0, "pending after settling")
+    });
 
     report
 }

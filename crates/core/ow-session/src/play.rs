@@ -1,13 +1,14 @@
 //! What a player sends to the server and what the server tells that player.
 
 use crate::NetId;
+use ow_weather::{Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 3;
+pub const PLAY_FORMAT_VERSION: u32 = 4;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -295,6 +296,28 @@ pub struct PlayerStatus {
     /// shelves or what someone is saying: a heading, then the lines. Empty
     /// when nothing is open.
     pub panel: Vec<String>,
+    /// The moment in the world, as seconds since 1 January 1970 at 00:00
+    /// UTC. The sun, the shops' hours and the weather all follow it.
+    pub world_seconds: f64,
+    /// The weather where the player is. It travels as 32-bit numbers.
+    pub weather: Weather,
+}
+
+/// A weather's numbers in the order they travel in.
+fn weather_numbers(weather: &Weather) -> [f64; 11] {
+    [
+        weather.cloud_cover,
+        weather.rain_mm_h,
+        weather.visibility_m,
+        weather.wind_east_m_s,
+        weather.wind_north_m_s,
+        weather.gust_m_s,
+        weather.temperature_c,
+        weather.humidity,
+        weather.wetness,
+        weather.lightning_per_min,
+        weather.sea_c,
+    ]
 }
 
 fn read_header(r: &mut ByteReader<'_>, magic: [u8; 4]) -> Result<(), WireError> {
@@ -358,6 +381,11 @@ impl PlayerStatus {
         for line in &self.panel[..lines] {
             w.string(line);
         }
+        w.f64(self.world_seconds);
+        w.u8(self.weather.kind.number());
+        for value in weather_numbers(&self.weather) {
+            w.f32(value as f32);
+        }
         w.into_bytes()
     }
 
@@ -401,6 +429,8 @@ impl PlayerStatus {
             ),
             money_cents: 0,
             panel: Vec::new(),
+            world_seconds: 0.0,
+            weather: Weather::fair(),
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -410,6 +440,40 @@ impl PlayerStatus {
         for _ in 0..lines {
             status.panel.push(text(&mut r)?);
         }
+        status.world_seconds = r.f64()?;
+        let code = r.u8()?;
+        let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
+        let mut numbers = [0.0; 11];
+        for number in &mut numbers {
+            *number = f64::from(r.f32()?);
+        }
+        let [
+            cloud_cover,
+            rain_mm_h,
+            visibility_m,
+            wind_east_m_s,
+            wind_north_m_s,
+            gust_m_s,
+            temperature_c,
+            humidity,
+            wetness,
+            lightning_per_min,
+            sea_c,
+        ] = numbers;
+        status.weather = Weather {
+            kind,
+            cloud_cover,
+            rain_mm_h,
+            visibility_m,
+            wind_east_m_s,
+            wind_north_m_s,
+            gust_m_s,
+            temperature_c,
+            humidity,
+            wetness,
+            lightning_per_min,
+            sea_c,
+        };
         Ok(status)
     }
 }
@@ -501,6 +565,21 @@ mod tests {
                 "Blue Wave Cafe".to_owned(),
                 "1 Cup of coffee $4.50".to_owned(),
             ],
+            world_seconds: 1_734_552_000.25,
+            weather: Weather {
+                kind: WeatherKind::Rain,
+                cloud_cover: 1.0,
+                rain_mm_h: 4.5,
+                visibility_m: 4_000.0,
+                wind_east_m_s: -1.25,
+                wind_north_m_s: 6.5,
+                gust_m_s: 9.0,
+                temperature_c: 13.5,
+                humidity: 0.75,
+                wetness: 1.0,
+                lightning_per_min: 0.0,
+                sea_c: 15.5,
+            },
         };
         let bytes = status.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::Status));

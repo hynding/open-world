@@ -304,6 +304,29 @@ pub struct Hud {
 }
 
 impl Hud {
+    /// The clock and the weather, for the top right under the money: the
+    /// local solar time at a longitude in degrees east, the kind of
+    /// weather and the temperature, such as "14:05  rain, 14 °C".
+    pub fn sky_line(status: &PlayerStatus, longitude_deg: f64) -> PlacedWidget {
+        let hour = (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0);
+        let minutes = (hour * 60.0).floor() as u32;
+        PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-MARGIN_PX, MARGIN_PX + TEXT_PX + 10.0],
+            widget: Widget::Text {
+                text: format!(
+                    "{:02}:{:02}  {}, {:.0} °C",
+                    minutes / 60 % 24,
+                    minutes % 60,
+                    status.weather.kind.words(),
+                    status.weather.temperature_c
+                ),
+                size_px: TEXT_PX - 2.0,
+                color: SOFT,
+            },
+        }
+    }
+
     /// An interface that has drawn nothing yet.
     pub fn new() -> Self {
         Self::default()
@@ -685,6 +708,15 @@ mod tests {
                 })
                 .collect()
         };
+        let sky = Hud::sky_line(
+            &PlayerStatus {
+                // 22:00 UTC is 14:06 by the sun at 118.5 degrees west.
+                world_seconds: 22.0 * 3_600.0,
+                ..PlayerStatus::default()
+            },
+            -118.5,
+        );
+        assert_eq!(texts(&[sky]), vec!["14:06  clear, 20 °C".to_owned()]);
         let shown = texts(&hud.widgets(&shopping, Some("pie"), "Pier: 400 m"));
         assert!(shown.contains(&"1 Bottle of water: $1.83".to_owned()));
         assert!(shown.contains(&"$248.17".to_owned()));

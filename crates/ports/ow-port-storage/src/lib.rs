@@ -91,6 +91,13 @@ pub trait StoragePort: Send {
     fn cancel(&mut self, id: StorageRequestId);
     /// Collects every request that has finished since the last call.
     fn poll(&mut self) -> Vec<StorageResponse>;
+    /// Waits until every request made so far has its answer ready for
+    /// [`StoragePort::poll`]. A store that answers at once has nothing to
+    /// wait for, which is what this does unless an adapter says otherwise.
+    /// A store that works on other threads waits for them here, so that a
+    /// session can be run again and see each answer on the same tick. A
+    /// store that cannot wait, such as one in a browser, does nothing.
+    fn settle(&mut self) {}
 }
 
 #[cfg(test)]

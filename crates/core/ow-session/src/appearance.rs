@@ -45,11 +45,18 @@ pub enum StandIn {
     /// A standing person with a jetpack on their back. The size is as for
     /// a person.
     Jetpacker,
+    /// A bird in flight, wings spread. The size is wing span, the body's
+    /// height and length beak to tail; the origin is under the belly and
+    /// -Z is beak first.
+    Bird,
+    /// A dolphin. The size is width, height with the fin and length; the
+    /// origin is under the belly amidships and -Z is nose first.
+    Dolphin,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -58,6 +65,8 @@ impl StandIn {
         Self::Flier,
         Self::Parachutist,
         Self::Jetpacker,
+        Self::Bird,
+        Self::Dolphin,
     ];
 }
 
