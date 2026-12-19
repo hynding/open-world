@@ -12,7 +12,8 @@ mod snapshot;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
 pub use play::{
-    MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, message_kind,
+    MAX_PANEL_LINES, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
+    message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};

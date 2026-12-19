@@ -8,7 +8,8 @@
 
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
-use ow_built::{Building, BuiltTile, GeoPoint, Roof};
+use ow_built::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof};
+use ow_economy::ShopKind;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_null::NullGeodata;
 use ow_ocean::Ocean;
@@ -19,8 +20,10 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod town;
 mod traversal;
 
+pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 
 /// The simulation and frame rate of the check, in hertz.
@@ -51,6 +54,16 @@ const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 const HOUSE_HALF_DEPTH_M: f64 = 5.0;
 /// The height of the house's walls, in metres.
 const HOUSE_HEIGHT_M: f32 = 6.0;
+/// The middle of the made-up shop, in metres east of the start.
+const SHOP_EAST_M: f64 = 40.0;
+/// The middle of the made-up shop, in metres north of the start.
+const SHOP_NORTH_M: f64 = 30.0;
+/// The made-up street runs east and west this many metres north of the start.
+const STREET_NORTH_M: f64 = 14.0;
+/// How far the made-up street reaches east and west of the start, in metres.
+const STREET_REACH_M: f64 = 120.0;
+/// The width of the made-up street, in metres.
+const STREET_WIDTH_M: f32 = 7.0;
 /// How far inside the south wall a walker may be found, in metres, before
 /// the check says they walked through it.
 const WALL_SLACK_M: f64 = 0.1;
@@ -99,6 +112,8 @@ fn coast_height_m(north_m: f64) -> f64 {
 struct Coast {
     start: Geodetic,
     tiles: Vec<TerrainTile>,
+    /// Whether the coast has a shop and a street with people on it.
+    town: bool,
 }
 
 impl Coast {
@@ -139,7 +154,11 @@ impl Coast {
                 );
             }
         }
-        Ok(Self { start, tiles })
+        Ok(Self {
+            start,
+            tiles,
+            town: false,
+        })
     }
 
     /// The place a distance east and north of the start, in metres.
@@ -148,10 +167,60 @@ impl Coast {
         Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
     }
 
+    /// The coast with a shop on it and a street with people.
+    fn with_town() -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.town = true;
+        Ok(coast)
+    }
+
     /// The made-up house: four walls and a flat roof on the high ground.
     fn house(&self) -> Building {
+        self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
+    }
+
+    /// The made-up shop: a building like the house, with a door in the
+    /// middle of its south wall.
+    fn shop(&self, building: u32) -> (Building, Place) {
+        let block = self.block(SHOP_EAST_M, SHOP_NORTH_M);
+        let place = Place {
+            building,
+            edge: 0,
+            along: 0.5,
+            floor_m: block.base_m,
+            kind: ShopKind::Grocery.index(),
+            seed: 41,
+        };
+        (block, place)
+    }
+
+    /// The made-up street: straight, east to west, north of the start.
+    fn street(&self) -> Road {
+        let points = [-STREET_REACH_M, 0.0, STREET_REACH_M]
+            .into_iter()
+            .map(|east_m| {
+                let at = self.place(east_m, STREET_NORTH_M);
+                RoadPoint {
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    height_m: coast_height_m(STREET_NORTH_M) as f32,
+                }
+            })
+            .collect();
+        Road {
+            points,
+            width_m: STREET_WIDTH_M,
+            kind: RoadKind::Residential,
+        }
+    }
+
+    /// Four walls and a flat roof on the high ground, the size of the
+    /// house, with its middle a distance east and north of the start.
+    fn block(&self, middle_east_m: f64, middle_north_m: f64) -> Building {
         let corner = |east_m: f64, north_m: f64| {
-            let at = self.place(HOUSE_EAST_M + east_m, HOUSE_NORTH_M + north_m);
+            let at = self.place(middle_east_m + east_m, middle_north_m + north_m);
             GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
         };
         Building {
@@ -161,7 +230,7 @@ impl Coast {
                 corner(HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
                 corner(-HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
             ],
-            base_m: coast_height_m(HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M) as f32,
+            base_m: coast_height_m(middle_north_m - HOUSE_HALF_DEPTH_M) as f32,
             height_m: HOUSE_HEIGHT_M,
             roof: Roof::Flat,
             roof_height_m: 0.0,
@@ -183,6 +252,19 @@ impl Coast {
             let mut things = BuiltTile::empty(id);
             if id == house_tile {
                 things.buildings.push(self.house());
+            }
+            if self.town {
+                let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
+                if id == TileId::containing(LEVEL, shop_at.latitude_rad, shop_at.longitude_rad) {
+                    let (block, place) = self.shop(things.buildings.len() as u32);
+                    things.buildings.push(block);
+                    things.places.push(place);
+                }
+                if id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+                {
+                    things.roads.push(self.street());
+                }
             }
             geodata.insert_tile(
                 TileAddress {
@@ -232,6 +314,8 @@ struct Shared {
     followed: Option<Geodetic>,
     /// The shape the followed entity is drawn as, when it is a figure.
     figure: Option<StandIn>,
+    /// Where everyone else drawn as a person is.
+    people: Vec<Geodetic>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -271,6 +355,23 @@ impl ClientModule for Scripted {
             Appearance::Figure { kind, .. } => Some(kind),
             _ => None,
         });
+        let me = followed.map(|entity| entity.id);
+        shared.people = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                Some(entity.id) != me
+                    && matches!(
+                        entity.appearance,
+                        Appearance::Figure {
+                            kind: StandIn::Person,
+                            ..
+                        }
+                    )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
     }
 }
 
@@ -362,6 +463,24 @@ impl Session {
 
     fn set(&self, change: impl FnOnce(&mut PlayerInput)) {
         change(&mut lock(&self.shared).input);
+    }
+
+    /// What the server last told the player.
+    fn status(&self) -> PlayerStatus {
+        lock(&self.shared).status.clone().unwrap_or_default()
+    }
+
+    /// Where everyone else drawn as a person is, in metres east and north
+    /// of the start.
+    fn people(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .people
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
     }
 
     /// Runs one frame and returns what the client then knows, once it

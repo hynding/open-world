@@ -1,9 +1,14 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
 use crate::ClientPorts;
+use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
-use ow_built::{BuiltMesh, BuiltTile, Label, Road, buildings_mesh, roads_mesh, trees_mesh};
-use ow_geo::TileId;
+use ow_built::{
+    BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Road, buildings_mesh, door_of, roads_mesh,
+    trees_mesh,
+};
+use ow_economy::{ShopKind, shop_name};
+use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
@@ -28,6 +33,8 @@ const BYTES_PER_VERTEX: u64 = 40;
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
 const MEMORY_SHARE: f64 = 0.5;
+/// How far above the top of its doorway a shop's name is shown, in metres.
+const SIGN_ABOVE_DOOR_M: f64 = 0.6;
 
 /// The three kinds of surface in a built tile, each with its own material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +51,8 @@ pub(crate) struct DrawnBuilt {
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Vec<Road>,
+    /// The names of the tile's shops, over their doors.
+    signs: Vec<ShopSign>,
 }
 
 /// How built tiles are built. The three materials are shared by every tile
@@ -149,6 +158,7 @@ impl TileContent for BuiltContent {
             parts: Vec::new(),
             labels: Vec::new(),
             roads: Vec::new(),
+            signs: Vec::new(),
         };
         let mut size = bytes.len() as u64;
         let parts = [
@@ -166,6 +176,24 @@ impl TileContent for BuiltContent {
             }
         }
         let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
+        // A shop is called what the server calls it: the name comes from
+        // the same kind and the same number.
+        drawn.signs = tile
+            .places
+            .iter()
+            .filter_map(|place| {
+                let kind = ShopKind::from_index(place.kind)?;
+                let door = door_of(&tile, place)?;
+                Some(ShopSign {
+                    name: shop_name(kind, u64::from(place.seed)),
+                    at: Geodetic::from_degrees(
+                        door.point.latitude_deg,
+                        door.point.longitude_deg,
+                        f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
+                    ),
+                })
+            })
+            .collect();
         drawn.labels = tile.labels;
         drawn.roads = tile.roads;
         Ok(Built {
@@ -261,6 +289,14 @@ impl BuiltLayer {
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| drawn.labels.iter())
+    }
+
+    /// The names of the shops in the tiles being drawn, over their doors.
+    pub fn signs(&self) -> impl Iterator<Item = &ShopSign> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.signs.iter())
     }
 
     /// The roads of the tiles being drawn, for a map.

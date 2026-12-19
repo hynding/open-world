@@ -18,3 +18,4 @@ core crate, and any exception to the engineering standards.
 | [0010](0010-built-layer-and-regional-tilesets.md) | The built layer, regional tilesets and world states |
 | [0011](0011-physics-and-play.md) | Physics and play |
 | [0012](0012-air-water-and-traversal-gear.md) | Air, water and traversal gear |
+| [0013](0013-people-shops-and-belongings.md) | People, shops and belongings |

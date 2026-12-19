@@ -1,0 +1,9 @@
+//! Shops: what kind each is, what it is called, what it stocks at what
+//! price, when it is open, and buying and selling against an inventory.
+//!
+//! Shop names are invented from the kind and a seed. No real business is
+//! named.
+
+mod shop;
+
+pub use shop::{EconomyRules, Receipt, Shop, ShopKind, Stock, TradeError, shop_name};

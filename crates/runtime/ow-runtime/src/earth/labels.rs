@@ -1,5 +1,6 @@
 //! Choosing which place names to show and where on the screen.
 
+use crate::earth::guide::ShopSign;
 use ow_built::{Label, LabelKind};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
@@ -26,6 +27,14 @@ const LETTER_WIDTH: f32 = 0.55;
 const PADDING_PX: f32 = 6.0;
 /// How far above its place a name floats, in metres, so it clears roofs.
 const LIFT_M: f64 = 30.0;
+/// How far away a shop's name is shown from, in metres.
+const SIGN_REACH_M: f64 = 45.0;
+/// The most shop names shown at once.
+const MAX_SIGNS: usize = 12;
+/// The height of a shop's name, in logical pixels.
+const SIGN_TEXT_PX: f32 = 13.0;
+/// The colour of a shop's name: warm white.
+const SIGN_COLOR: [f32; 4] = [1.0, 0.95, 0.8, 1.0];
 
 /// The distance from which a name of a rank is shown, in metres.
 pub fn visible_distance_m(rank: u8) -> f64 {
@@ -71,6 +80,55 @@ pub fn project(view: &View, viewport: Viewport, point: DVec3) -> Option<([f32; 2
         ],
         to_point.length(),
     ))
+}
+
+/// Shows the names of shops over their doors, the nearest first: those
+/// within 45 m, at most twelve of them, and none over a nearer one.
+pub fn place_signs<'a>(
+    signs: impl Iterator<Item = &'a ShopSign>,
+    view: &View,
+    viewport: Viewport,
+) -> Vec<PlacedWidget> {
+    let mut near: Vec<(&ShopSign, [f32; 2], f64)> = signs
+        .filter_map(|sign| {
+            let (screen, distance) = project(view, viewport, sign.at.to_ecef())?;
+            (distance <= SIGN_REACH_M).then_some((sign, screen, distance))
+        })
+        .collect();
+    near.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.name.cmp(&b.0.name)));
+    let mut taken: Vec<[f32; 4]> = Vec::new();
+    let mut widgets = Vec::new();
+    for (sign, screen, _) in near {
+        if widgets.len() >= MAX_SIGNS {
+            break;
+        }
+        let width = sign.name.chars().count() as f32 * SIGN_TEXT_PX * LETTER_WIDTH;
+        let (left, top) = (screen[0] - width / 2.0, screen[1] - SIGN_TEXT_PX / 2.0);
+        let rect = [
+            left - PADDING_PX,
+            top - PADDING_PX,
+            left + width + PADDING_PX,
+            top + SIGN_TEXT_PX + PADDING_PX,
+        ];
+        // A nearer shop's name is not written over.
+        if taken
+            .iter()
+            .any(|t| rect[0] < t[2] && t[0] < rect[2] && rect[1] < t[3] && t[1] < rect[3])
+        {
+            continue;
+        }
+        taken.push(rect);
+        widgets.push(PlacedWidget {
+            anchor: Anchor::TopLeft,
+            offset_px: [left, top],
+            widget: Widget::Text {
+                text: sign.name.clone(),
+                size_px: SIGN_TEXT_PX,
+                color: SIGN_COLOR,
+            },
+        });
+    }
+    widgets
 }
 
 /// Picks the names to show for a view and places them as text widgets.

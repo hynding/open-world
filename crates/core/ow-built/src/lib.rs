@@ -14,9 +14,12 @@ mod mesh;
 mod polygon;
 mod tile;
 
-pub use mesh::{BuiltMesh, ROAD_LIFT_M, buildings_mesh, roads_mesh, trees_mesh};
+pub use mesh::{
+    BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, buildings_mesh,
+    door_of, roads_mesh, trees_mesh,
+};
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Building, BuiltTile, BuiltTileError, GeoPoint, Label, LabelKind,
-    Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+    Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
 };

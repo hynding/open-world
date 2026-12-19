@@ -245,6 +245,7 @@ fn city_block(id: TileId) -> BuiltTile {
             kind: LabelKind::Landmark,
             rank: 1,
         }],
+        places: Vec::new(),
     }
 }
 

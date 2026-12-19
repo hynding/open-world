@@ -382,6 +382,15 @@ impl GroundTiles {
             && !matches!(self.built.at(latitude_rad, longitude_rad), Err(true))
     }
 
+    /// The tiles of buildings and roads that have arrived, in the order
+    /// of their addresses.
+    pub fn built_tiles(&self) -> impl Iterator<Item = &BuiltTile> {
+        self.built.tiles.values().filter_map(|held| match &held.0 {
+            Slot::Ready { tile, .. } => Some(tile),
+            _ => None,
+        })
+    }
+
     /// True when the world has no terrain to stand on at all.
     pub fn has_no_terrain(&self) -> bool {
         self.terrain.absent

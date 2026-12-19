@@ -9,6 +9,7 @@
 
 mod built;
 mod camera;
+mod guide;
 mod labels;
 mod sky;
 mod terrain;
@@ -23,7 +24,8 @@ pub const BASE_STATE: &str = "base";
 
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub use camera::{CameraPose, FlyCamera};
-pub use labels::{MAX_LABELS, place_labels, project, visible_distance_m};
+pub use guide::{Guide, ShopSign, find, flat_distance_m, plan};
+pub use labels::{MAX_LABELS, place_labels, place_signs, project, visible_distance_m};
 pub use sky::SkyLayer;
 pub use terrain::{TerrainLayer, TerrainStats};
 pub use tiles::{LayerStats, TileInbox};

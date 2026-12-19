@@ -27,6 +27,62 @@ const AIRBORNE_DISTANCE: f64 = 1.8;
 /// How far behind a person under a parachute the camera sits compared
 /// with one on the ground, so the canopy overhead is in the picture.
 const PARACHUTE_DISTANCE: f64 = 3.5;
+/// The longest name that can be typed into the search, in characters.
+const MAX_SEARCH_CHARS: usize = 40;
+
+/// The character a key types into the search, if it types one.
+fn typed(key: Key) -> Option<char> {
+    const LETTERS: [(Key, char); 37] = [
+        (Key::A, 'a'),
+        (Key::B, 'b'),
+        (Key::C, 'c'),
+        (Key::D, 'd'),
+        (Key::E, 'e'),
+        (Key::F, 'f'),
+        (Key::G, 'g'),
+        (Key::H, 'h'),
+        (Key::I, 'i'),
+        (Key::J, 'j'),
+        (Key::K, 'k'),
+        (Key::L, 'l'),
+        (Key::M, 'm'),
+        (Key::N, 'n'),
+        (Key::O, 'o'),
+        (Key::P, 'p'),
+        (Key::Q, 'q'),
+        (Key::R, 'r'),
+        (Key::S, 's'),
+        (Key::T, 't'),
+        (Key::U, 'u'),
+        (Key::V, 'v'),
+        (Key::W, 'w'),
+        (Key::X, 'x'),
+        (Key::Y, 'y'),
+        (Key::Z, 'z'),
+        (Key::Digit0, '0'),
+        (Key::Digit1, '1'),
+        (Key::Digit2, '2'),
+        (Key::Digit3, '3'),
+        (Key::Digit4, '4'),
+        (Key::Digit5, '5'),
+        (Key::Digit6, '6'),
+        (Key::Digit7, '7'),
+        (Key::Digit8, '8'),
+        (Key::Digit9, '9'),
+        (Key::Space, ' '),
+    ];
+    LETTERS
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, letter)| *letter)
+}
+
+/// The number a digit key stands for.
+fn digit(key: Key) -> Option<u8> {
+    typed(key)
+        .and_then(|letter| letter.to_digit(10))
+        .map(|number| number as u8)
+}
 
 /// Which controls are held down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,8 +110,15 @@ struct Held {
 /// grappling hook where the camera looks and lets it go, and V switches
 /// between the camera behind and the view from the eyes. In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
-/// it down, while W and S open and close the throttle. Holding a pointer button and moving it looks around, as
-/// do the arrow keys; the wheel moves the camera nearer or farther.
+/// it down, while W and S open and close the throttle. Holding a pointer
+/// button and moving it looks around, as do the arrow keys; the wheel
+/// moves the camera nearer or farther.
+///
+/// I opens and closes the list of what is carried. The digits choose a
+/// line from whatever list is open, a shop's shelves included, and 0 or
+/// Escape closes it. T starts a search for a place by name: letters are
+/// typed, Enter looks the name up and Escape gives up; while a name is
+/// being typed no other key does anything.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayControls {
     rig: CameraRig,
@@ -63,6 +126,13 @@ pub struct PlayControls {
     use_presses: u32,
     gear_presses: u32,
     grapple_presses: u32,
+    choice: u8,
+    choice_presses: u32,
+    bag_presses: u32,
+    /// The name being typed into the search, while one is.
+    typing: Option<String>,
+    /// A name that has been typed and not yet taken.
+    asked: Option<String>,
     sequence: u32,
 }
 
@@ -75,7 +145,49 @@ impl PlayControls {
             use_presses: 0,
             gear_presses: 0,
             grapple_presses: 0,
+            choice: 0,
+            choice_presses: 0,
+            bag_presses: 0,
+            typing: None,
+            asked: None,
             sequence: 0,
+        }
+    }
+
+    /// The name being typed into the search, while one is.
+    pub fn typing(&self) -> Option<&str> {
+        self.typing.as_deref()
+    }
+
+    /// The name the player has finished typing, once. An empty name means
+    /// the player wants no more guidance.
+    pub fn take_search(&mut self) -> Option<String> {
+        self.asked.take()
+    }
+
+    fn choose(&mut self, choice: u8) {
+        self.choice = choice;
+        self.choice_presses = self.choice_presses.wrapping_add(1);
+    }
+
+    /// Takes a key while a name is being typed.
+    fn type_key(&mut self, key: Key) {
+        let Some(text) = &mut self.typing else {
+            return;
+        };
+        match key {
+            Key::Enter => self.asked = self.typing.take(),
+            Key::Escape => self.typing = None,
+            Key::Backspace => {
+                text.pop();
+            }
+            other => {
+                if let Some(letter) = typed(other)
+                    && text.chars().count() < MAX_SEARCH_CHARS
+                {
+                    text.push(letter);
+                }
+            }
         }
     }
 
@@ -94,6 +206,11 @@ impl PlayControls {
         let before = self.rig.heading_rad;
         for event in input {
             match *event {
+                InputEvent::Key { key, pressed } if self.typing.is_some() => {
+                    if pressed {
+                        self.type_key(key);
+                    }
+                }
                 InputEvent::Key { key, pressed } => {
                     match key {
                         Key::W => self.held.forward = pressed,
@@ -115,6 +232,21 @@ impl PlayControls {
                         Key::ArrowDown => self.held.look_down = pressed,
                         Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
                         Key::V if pressed => self.rig.toggle(),
+                        Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::Escape if pressed => self.choose(0),
+                        Key::T if pressed => {
+                            // Nothing stays held while a name is typed.
+                            self.held = Held {
+                                pointer: self.held.pointer,
+                                ..Held::default()
+                            };
+                            self.typing = Some(String::new());
+                        }
+                        other if pressed => {
+                            if let Some(number) = digit(other) {
+                                self.choose(number);
+                            }
+                        }
                         _ => {}
                     };
                 }
@@ -154,6 +286,9 @@ impl PlayControls {
             use_presses: self.use_presses,
             gear_presses: self.gear_presses,
             grapple_presses: self.grapple_presses,
+            choice: self.choice,
+            choice_presses: self.choice_presses,
+            bag_presses: self.bag_presses,
         }
     }
 
@@ -255,6 +390,49 @@ mod tests {
         assert_eq!((second.forward, second.right), (0.0, 0.0));
         assert_eq!(second.use_presses, 1, "holding E is one press");
         assert_eq!(second.sequence, first.sequence + 1);
+    }
+
+    #[test]
+    fn digits_choose_and_a_typed_name_is_handed_over_once() {
+        let mut controls = PlayControls::new(0.0);
+        let sent = controls.handle(&[key(Key::I, true), key(Key::Digit3, true)], 0.016);
+        assert_eq!(
+            (sent.bag_presses, sent.choice, sent.choice_presses),
+            (1, 3, 1)
+        );
+        let sent = controls.handle(&[key(Key::Escape, true)], 0.016);
+        assert_eq!((sent.choice, sent.choice_presses), (0, 2));
+
+        // While a name is typed the keys spell it and do nothing else.
+        let typed = [
+            Key::T,
+            Key::P,
+            Key::I,
+            Key::E,
+            Key::W,
+            Key::Backspace,
+            Key::R,
+        ]
+        .map(|letter| key(letter, true));
+        let sent = controls.handle(&typed, 0.016);
+        assert_eq!(controls.typing(), Some("pier"));
+        assert_eq!(
+            (sent.forward, sent.use_presses, sent.bag_presses),
+            (0.0, 0, 1)
+        );
+        assert_eq!(controls.take_search(), None);
+        controls.handle(&[key(Key::Enter, true)], 0.016);
+        assert_eq!(controls.typing(), None);
+        assert_eq!(controls.take_search().as_deref(), Some("pier"));
+        assert_eq!(controls.take_search(), None);
+
+        // Escape gives up without asking for anything.
+        controls.handle(
+            &[key(Key::T, true), key(Key::A, true), key(Key::Escape, true)],
+            0.016,
+        );
+        assert_eq!(controls.typing(), None);
+        assert_eq!(controls.take_search(), None);
     }
 
     #[test]

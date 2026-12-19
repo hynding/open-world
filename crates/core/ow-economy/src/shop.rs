@@ -1,0 +1,492 @@
+//! One shop.
+
+use ow_inventory::{Catalogue, Inventory, InventoryError};
+use ow_math::SeededRng;
+use ow_rules::rule_struct;
+use std::fmt;
+
+/// What a shop sells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShopKind {
+    /// Restaurants and takeaways.
+    Food,
+    /// Cafes and bakeries.
+    Cafe,
+    /// Groceries and convenience stores.
+    Grocery,
+    /// Clothes and accessories.
+    Clothing,
+    /// Sports, surf and outdoor gear.
+    Sport,
+    /// Tools and hardware.
+    Hardware,
+    /// Fuel stations.
+    Fuel,
+    /// Anything else that sells things.
+    General,
+}
+
+impl ShopKind {
+    /// Every kind of shop.
+    pub const ALL: [Self; 8] = [
+        Self::Food,
+        Self::Cafe,
+        Self::Grocery,
+        Self::Clothing,
+        Self::Sport,
+        Self::Hardware,
+        Self::Fuel,
+        Self::General,
+    ];
+
+    /// The word for this kind in an item's `sold-by` line.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Food => "food",
+            Self::Cafe => "cafe",
+            Self::Grocery => "grocery",
+            Self::Clothing => "clothing",
+            Self::Sport => "sport",
+            Self::Hardware => "hardware",
+            Self::Fuel => "fuel",
+            Self::General => "general",
+        }
+    }
+
+    /// What the player is told the shop is.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Food => "restaurant",
+            Self::Cafe => "cafe",
+            Self::Grocery => "grocery",
+            Self::Clothing => "clothes shop",
+            Self::Sport => "sports and outdoor shop",
+            Self::Hardware => "hardware shop",
+            Self::Fuel => "fuel station",
+            Self::General => "general store",
+        }
+    }
+
+    /// The kind with this number, as tiles store it.
+    pub fn from_index(index: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(index)).copied()
+    }
+
+    /// The number tiles store for this kind.
+    pub fn index(self) -> u8 {
+        Self::ALL.iter().position(|kind| *kind == self).unwrap_or(0) as u8
+    }
+
+    /// The kind of shop for a place category from map data, such as
+    /// `coffee_shop` or `surf_shop`. `None` when the place sells nothing a
+    /// player can buy, such as an office or a school.
+    pub fn from_category(category: &str) -> Option<Self> {
+        let category = category.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| category.contains(word));
+        if has(&["gas_station", "fuel", "petrol"]) {
+            Some(Self::Fuel)
+        } else if has(&[
+            "coffee",
+            "cafe",
+            "bakery",
+            "tea_room",
+            "juice",
+            "donut",
+            "ice_cream",
+        ]) {
+            Some(Self::Cafe)
+        } else if has(&[
+            "restaurant",
+            "pizza",
+            "burger",
+            "sandwich",
+            "fast_food",
+            "diner",
+            "taco",
+            "sushi",
+            "food_truck",
+            "deli",
+            "bar_and_grill",
+        ]) {
+            Some(Self::Food)
+        } else if has(&[
+            "grocery",
+            "supermarket",
+            "convenience",
+            "liquor",
+            "market",
+            "pharmacy",
+        ]) {
+            Some(Self::Grocery)
+        } else if has(&[
+            "clothing", "fashion", "shoe", "boutique", "apparel", "jewelry",
+        ]) {
+            Some(Self::Clothing)
+        } else if has(&[
+            "surf",
+            "sport",
+            "outdoor",
+            "bicycle",
+            "bike",
+            "dive",
+            "skate",
+            "fitness_equipment",
+        ]) {
+            Some(Self::Sport)
+        } else if has(&[
+            "hardware",
+            "tool",
+            "home_improvement",
+            "building_supply",
+            "auto_parts",
+        ]) {
+            Some(Self::Hardware)
+        } else if has(&["store", "shop", "retail", "gift", "souvenir", "department"]) {
+            Some(Self::General)
+        } else {
+            None
+        }
+    }
+
+    /// The hours of the day the shop is open, from and until, 0 to 24.
+    pub fn opening_hours(self) -> (f64, f64) {
+        match self {
+            Self::Cafe => (6.0, 18.0),
+            Self::Food => (11.0, 23.0),
+            Self::Grocery => (7.0, 22.0),
+            Self::Fuel => (0.0, 24.0),
+            Self::Clothing | Self::Sport | Self::General => (10.0, 20.0),
+            Self::Hardware => (8.0, 18.0),
+        }
+    }
+
+    /// True when the shop is open at this hour of the local day, 0 to 24.
+    pub fn is_open(self, hour: f64) -> bool {
+        let (from, until) = self.opening_hours();
+        hour >= from && hour < until
+    }
+}
+
+const FIRST_WORDS: [&str; 16] = [
+    "Blue", "Golden", "Little", "Pacific", "Sunny", "Old", "Bright", "Salt", "Palm", "Seven",
+    "Canyon", "Harbor", "Coral", "Lucky", "Quiet", "Copper",
+];
+const SECOND_WORDS: [&str; 16] = [
+    "Wave", "Gull", "Lantern", "Anchor", "Poppy", "Pelican", "Dune", "Sparrow", "Tide", "Orchard",
+    "Compass", "Heron", "Pebble", "Marigold", "Kite", "Juniper",
+];
+
+/// An invented name for a shop of this kind. The same seed always gives
+/// the same name.
+pub fn shop_name(kind: ShopKind, seed: u64) -> String {
+    let mut rng = SeededRng::new(seed);
+    let first = FIRST_WORDS[rng.index(FIRST_WORDS.len())];
+    let second = SECOND_WORDS[rng.index(SECOND_WORDS.len())];
+    let endings: &[&str] = match kind {
+        ShopKind::Food => &["Kitchen", "Grill", "Table"],
+        ShopKind::Cafe => &["Coffee", "Bakery", "Cafe"],
+        ShopKind::Grocery => &["Market", "Grocery", "Pantry"],
+        ShopKind::Clothing => &["Outfitters", "Threads", "Clothing"],
+        ShopKind::Sport => &["Surf and Sport", "Outdoors", "Board Shop"],
+        ShopKind::Hardware => &["Hardware", "Tool and Supply", "Mercantile"],
+        ShopKind::Fuel => &["Fuel", "Gas and Go", "Service Station"],
+        ShopKind::General => &["General Store", "Trading Post", "Goods"],
+    };
+    let ending = endings[rng.index(endings.len())];
+    format!("{first} {second} {ending}")
+}
+
+rule_struct! {
+    /// How money and shops behave.
+    pub struct EconomyRules under "economy" {
+        /// The money a player starts with, in dollars.
+        starting_money: 250.0,
+        /// The most a person can carry, in kilograms.
+        carry_kg: 60.0,
+        /// A shop's price as a multiple of an item's usual price.
+        markup: 1.0,
+        /// How far a shop's prices stray from the usual, as a share: 0.1
+        /// is ten percent either way.
+        price_spread: 0.1,
+        /// What a shop pays for an item, as a share of its own price.
+        buy_back: 0.4,
+        /// How many of each item a shop holds when stocked.
+        stock_count: 12.0,
+        /// 1 when shops close outside their hours, 0 when always open.
+        keep_hours: 1.0,
+        /// 1 when a player starts with a parachute, a wingsuit, a jetpack
+        /// and a grappling line, 0 when each has to be bought.
+        starter_gear: 1.0,
+    }
+}
+
+/// One line of a shop's stock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stock {
+    /// The item's identifier.
+    pub item: String,
+    /// The shop's price for one, in cents.
+    pub price_cents: i64,
+    /// How many are left.
+    pub count: u32,
+}
+
+/// Why a trade did not happen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TradeError {
+    /// The shop has no such line of stock.
+    NoSuchLine(usize),
+    /// The shop has none left.
+    SoldOut(String),
+    /// The shop does not deal in this item.
+    NotWanted(String),
+    /// The buyer's inventory refused: no money, or too heavy.
+    Inventory(InventoryError),
+}
+
+impl fmt::Display for TradeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchLine(line) => write!(f, "the shop has no line {line}"),
+            Self::SoldOut(item) => write!(f, "{item} is sold out"),
+            Self::NotWanted(item) => write!(f, "the shop does not buy {item}"),
+            Self::Inventory(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for TradeError {}
+
+impl From<InventoryError> for TradeError {
+    fn from(error: InventoryError) -> Self {
+        Self::Inventory(error)
+    }
+}
+
+/// What changed hands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    /// The item's identifier.
+    pub item: String,
+    /// The money paid by the customer, in cents; negative when the shop
+    /// paid the customer.
+    pub paid_cents: i64,
+}
+
+/// A shop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shop {
+    /// What it sells.
+    pub kind: ShopKind,
+    /// Its invented name.
+    pub name: String,
+    /// What it has, in order of item identifier.
+    pub stock: Vec<Stock>,
+}
+
+impl Shop {
+    /// A shop of this kind, named and stocked from the catalogue. The same
+    /// seed always gives the same shop.
+    pub fn stocked(kind: ShopKind, seed: u64, catalogue: &Catalogue, rules: &EconomyRules) -> Self {
+        let mut rng = SeededRng::new(seed).fork(1);
+        let spread = rules.price_spread.clamp(0.0, 0.9);
+        let stock = catalogue
+            .sold_by(kind.word())
+            .map(|item| {
+                let factor = rules.markup.max(0.0) * (1.0 + rng.range(-spread, spread));
+                Stock {
+                    item: item.id.clone(),
+                    // Whole cents, and never free.
+                    price_cents: ((item.price_cents as f64 * factor).round() as i64).max(1),
+                    count: rules.stock_count.max(0.0) as u32,
+                }
+            })
+            .collect();
+        Self {
+            kind,
+            name: shop_name(kind, seed),
+            stock,
+        }
+    }
+
+    /// True when the shop is open at this hour of the local day.
+    pub fn is_open(&self, hour: f64, rules: &EconomyRules) -> bool {
+        rules.keep_hours < 0.5 || self.kind.is_open(hour)
+    }
+
+    /// Sells one of the stock line `line`, counted from 0, to `customer`.
+    /// Nothing changes unless the whole trade can happen.
+    pub fn sell_to(
+        &mut self,
+        line: usize,
+        customer: &mut Inventory,
+        catalogue: &Catalogue,
+    ) -> Result<Receipt, TradeError> {
+        let stock = self.stock.get(line).ok_or(TradeError::NoSuchLine(line))?;
+        if stock.count == 0 {
+            return Err(TradeError::SoldOut(stock.item.clone()));
+        }
+        if stock.price_cents > customer.money_cents {
+            return Err(InventoryError::CannotAfford {
+                price_cents: stock.price_cents,
+                money_cents: customer.money_cents,
+            }
+            .into());
+        }
+        let (item, price_cents) = (stock.item.clone(), stock.price_cents);
+        customer.add(&item, 1, catalogue)?;
+        customer.pay(price_cents)?;
+        self.stock[line].count -= 1;
+        Ok(Receipt {
+            item,
+            paid_cents: price_cents,
+        })
+    }
+
+    /// Buys one of an item from `customer`, if the shop deals in it, for
+    /// the buy-back share of the shop's own price.
+    pub fn buy_from(
+        &mut self,
+        item: &str,
+        customer: &mut Inventory,
+        rules: &EconomyRules,
+    ) -> Result<Receipt, TradeError> {
+        let line = self
+            .stock
+            .iter()
+            .position(|stock| stock.item == item)
+            .ok_or_else(|| TradeError::NotWanted(item.to_owned()))?;
+        customer.remove(item, 1)?;
+        let paid =
+            (self.stock[line].price_cents as f64 * rules.buy_back.clamp(0.0, 1.0)).floor() as i64;
+        customer.money_cents += paid;
+        self.stock[line].count = self.stock[line].count.saturating_add(1);
+        Ok(Receipt {
+            item: item.to_owned(),
+            paid_cents: -paid,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_categories_become_shop_kinds() {
+        for (category, kind) in [
+            ("coffee_shop", Some(ShopKind::Cafe)),
+            ("surf_shop", Some(ShopKind::Sport)),
+            ("mexican_restaurant", Some(ShopKind::Food)),
+            ("gas_station", Some(ShopKind::Fuel)),
+            ("convenience_store", Some(ShopKind::Grocery)),
+            ("clothing_store", Some(ShopKind::Clothing)),
+            ("hardware_store", Some(ShopKind::Hardware)),
+            ("gift_shop", Some(ShopKind::General)),
+            ("elementary_school", None),
+            ("law_firm", None),
+        ] {
+            assert_eq!(ShopKind::from_category(category), kind, "{category}");
+        }
+        for kind in ShopKind::ALL {
+            assert_eq!(ShopKind::from_index(kind.index()), Some(kind));
+        }
+        assert_eq!(ShopKind::from_index(200), None);
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_shop_and_seeds_differ() {
+        let catalogue = Catalogue::built_in();
+        let rules = EconomyRules::default();
+        let a = Shop::stocked(ShopKind::Sport, 7, &catalogue, &rules);
+        assert_eq!(a, Shop::stocked(ShopKind::Sport, 7, &catalogue, &rules));
+        let names: std::collections::BTreeSet<String> = (0..40)
+            .map(|seed| shop_name(ShopKind::Cafe, seed))
+            .collect();
+        assert!(names.len() > 25, "only {} names in 40", names.len());
+        assert!(a.stock.iter().any(|stock| stock.item == "wingsuit"));
+        assert!(a.stock.iter().all(|stock| stock.item != "coffee"));
+        // Prices stay within the spread of the usual price.
+        for stock in &a.stock {
+            let usual = catalogue.get(&stock.item).unwrap().price_cents as f64;
+            let ratio = stock.price_cents as f64 / usual;
+            assert!((0.89..1.11).contains(&ratio), "{stock:?}");
+        }
+    }
+
+    #[test]
+    fn buying_moves_money_and_goods_and_fails_whole() {
+        let catalogue = Catalogue::built_in();
+        let rules = EconomyRules {
+            price_spread: 0.0,
+            stock_count: 1.0,
+            ..EconomyRules::default()
+        };
+        let mut shop = Shop::stocked(ShopKind::Cafe, 3, &catalogue, &rules);
+        let coffee = shop.stock.iter().position(|s| s.item == "coffee").unwrap();
+        let mut bag = Inventory::new(1_000, 60.0);
+        let receipt = shop.sell_to(coffee, &mut bag, &catalogue).unwrap();
+        assert_eq!(receipt.paid_cents, 450);
+        assert_eq!((bag.money_cents, bag.count("coffee")), (550, 1));
+        assert_eq!(
+            shop.sell_to(coffee, &mut bag, &catalogue),
+            Err(TradeError::SoldOut("coffee".to_owned()))
+        );
+        assert_eq!(
+            shop.sell_to(99, &mut bag, &catalogue),
+            Err(TradeError::NoSuchLine(99))
+        );
+        // Too poor: nothing changes.
+        let mut poor = Inventory::new(100, 60.0);
+        let water = shop.stock.iter().position(|s| s.item == "water").unwrap();
+        let before = (shop.clone(), poor.clone());
+        assert!(matches!(
+            shop.sell_to(water, &mut poor, &catalogue),
+            Err(TradeError::Inventory(InventoryError::CannotAfford { .. }))
+        ));
+        assert_eq!((shop.clone(), poor.clone()), before);
+        // Too heavy: nothing changes either.
+        let mut full = Inventory::new(10_000, 0.1);
+        assert!(matches!(
+            shop.sell_to(water, &mut full, &catalogue),
+            Err(TradeError::Inventory(InventoryError::TooHeavy { .. }))
+        ));
+        assert_eq!(full.money_cents, 10_000);
+    }
+
+    #[test]
+    fn a_shop_buys_back_what_it_deals_in_for_less() {
+        let catalogue = Catalogue::built_in();
+        let rules = EconomyRules {
+            price_spread: 0.0,
+            ..EconomyRules::default()
+        };
+        let mut shop = Shop::stocked(ShopKind::Cafe, 3, &catalogue, &rules);
+        let mut bag = Inventory::new(0, 60.0);
+        bag.add("coffee", 1, &catalogue).unwrap();
+        bag.add("rope", 1, &catalogue).unwrap();
+        let receipt = shop.buy_from("coffee", &mut bag, &rules).unwrap();
+        assert_eq!(receipt.paid_cents, -180);
+        assert_eq!((bag.money_cents, bag.count("coffee")), (180, 0));
+        assert_eq!(
+            shop.buy_from("rope", &mut bag, &rules),
+            Err(TradeError::NotWanted("rope".to_owned()))
+        );
+        assert!(shop.buy_from("coffee", &mut bag, &rules).is_err());
+    }
+
+    #[test]
+    fn shops_keep_hours_unless_the_rules_say_not() {
+        let catalogue = Catalogue::built_in();
+        let rules = EconomyRules::default();
+        let cafe = Shop::stocked(ShopKind::Cafe, 1, &catalogue, &rules);
+        assert!(cafe.is_open(9.0, &rules));
+        assert!(!cafe.is_open(21.0, &rules));
+        let always = EconomyRules {
+            keep_hours: 0.0,
+            ..rules
+        };
+        assert!(cafe.is_open(21.0, &always));
+        assert!(ShopKind::Fuel.is_open(3.0));
+    }
+}

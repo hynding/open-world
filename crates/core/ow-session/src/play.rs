@@ -7,9 +7,11 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 2;
+pub const PLAY_FORMAT_VERSION: u32 = 3;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
+/// The most lines a status's panel carries; more are refused.
+pub const MAX_PANEL_LINES: usize = 12;
 
 /// The kinds of message that cross between a client and the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,6 +67,15 @@ pub struct PlayerInput {
     pub gear_presses: u32,
     /// How many times the grappling hook has been fired or let go.
     pub grapple_presses: u32,
+    /// The line last chosen from the panel the status shows, 1 to 9, or 0
+    /// to close it.
+    pub choice: u8,
+    /// How many times a line has been chosen. The server acts on `choice`
+    /// when the count goes up.
+    pub choice_presses: u32,
+    /// How many times the belongings control has been pressed: it opens
+    /// and closes the list of what the player carries.
+    pub bag_presses: u32,
 }
 
 impl PlayerInput {
@@ -85,6 +96,9 @@ impl PlayerInput {
         w.varint(u64::from(self.use_presses));
         w.varint(u64::from(self.gear_presses));
         w.varint(u64::from(self.grapple_presses));
+        w.u8(self.choice);
+        w.varint(u64::from(self.choice_presses));
+        w.varint(u64::from(self.bag_presses));
         w.into_bytes()
     }
 
@@ -114,6 +128,11 @@ impl PlayerInput {
         let use_presses = presses()?;
         let gear_presses = presses()?;
         let grapple_presses = presses()?;
+        let choice = r.u8()?.min(9);
+        let mut presses =
+            || -> Result<u32, WireError> { Ok(r.varint()?.min(u64::from(u32::MAX)) as u32) };
+        let choice_presses = presses()?;
+        let bag_presses = presses()?;
         Ok(Self {
             sequence,
             forward,
@@ -127,6 +146,9 @@ impl PlayerInput {
             use_presses,
             gear_presses,
             grapple_presses,
+            choice,
+            choice_presses,
+            bag_presses,
         })
     }
 }
@@ -267,6 +289,12 @@ pub struct PlayerStatus {
     /// The step in progress counted from 1, and the number of steps; both 0
     /// in free play.
     pub scenario_step: (u16, u16),
+    /// The money the player has, in cents.
+    pub money_cents: i64,
+    /// A list the player can choose from by number, such as a shop's
+    /// shelves or what someone is saying: a heading, then the lines. Empty
+    /// when nothing is open.
+    pub panel: Vec<String>,
 }
 
 fn read_header(r: &mut ByteReader<'_>, magic: [u8; 4]) -> Result<(), WireError> {
@@ -324,6 +352,12 @@ impl PlayerStatus {
         w.f32(self.scenario_progress);
         w.varint(u64::from(self.scenario_step.0));
         w.varint(u64::from(self.scenario_step.1));
+        w.signed_varint(self.money_cents);
+        let lines = self.panel.len().min(MAX_PANEL_LINES);
+        w.varint(lines as u64);
+        for line in &self.panel[..lines] {
+            w.string(line);
+        }
         w.into_bytes()
     }
 
@@ -341,7 +375,7 @@ impl PlayerStatus {
             .get(usize::from(code))
             .ok_or(WireError::UnknownTag(code))?;
         let small = |v: u64| v.min(u64::from(u32::MAX)) as u32;
-        Ok(Self {
+        let mut status = Self {
             tick,
             follow,
             activity,
@@ -365,7 +399,18 @@ impl PlayerStatus {
                 r.varint()?.min(u64::from(u16::MAX)) as u16,
                 r.varint()?.min(u64::from(u16::MAX)) as u16,
             ),
-        })
+            money_cents: 0,
+            panel: Vec::new(),
+        };
+        status.money_cents = r.signed_varint()?;
+        let lines = r.varint()?;
+        if lines > MAX_PANEL_LINES as u64 {
+            return Err(WireError::BlockTooLarge(lines));
+        }
+        for _ in 0..lines {
+            status.panel.push(text(&mut r)?);
+        }
+        Ok(status)
     }
 }
 
@@ -389,6 +434,9 @@ mod tests {
             use_presses: 3,
             gear_presses: 2,
             grapple_presses: 1,
+            choice: 4,
+            choice_presses: 6,
+            bag_presses: 1,
         };
         let bytes = input.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::Input));
@@ -448,6 +496,11 @@ mod tests {
             scenario_text: "Reach 50 km/h.".to_owned(),
             scenario_progress: 0.4,
             scenario_step: (3, 5),
+            money_cents: 24_680,
+            panel: vec![
+                "Blue Wave Cafe".to_owned(),
+                "1 Cup of coffee $4.50".to_owned(),
+            ],
         };
         let bytes = status.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::Status));

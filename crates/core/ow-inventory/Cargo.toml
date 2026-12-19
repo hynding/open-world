@@ -1,0 +1,13 @@
+[package]
+name = "ow-inventory"
+description = "Items as definitions in text, what using one does, and what a person carries: belongings, their weight and money."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

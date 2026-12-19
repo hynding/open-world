@@ -5,7 +5,10 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 1;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 2;
+/// The oldest version of the format this crate still reads. Version 1 has
+/// no places.
+const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
 /// Positions are stored in steps of this many degrees: about a centimetre.
@@ -175,6 +178,28 @@ pub struct Label {
     pub rank: u8,
 }
 
+/// A place that people go into: a shop, a cafe, a station. It is in one of
+/// the tile's buildings and has a door in one of that building's walls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    /// Which of the tile's buildings it is in, counted from 0.
+    pub building: u32,
+    /// Which wall the door is in: the wall from this corner of the
+    /// footprint, counted from 0, to the next.
+    pub edge: u16,
+    /// How far along that wall the middle of the door is, from 0 at the
+    /// first corner to 1 at the next.
+    pub along: f32,
+    /// The height of the floor at the door, in metres above the ellipsoid.
+    pub floor_m: f32,
+    /// What kind of place it is. The meaning of the number belongs to
+    /// whoever writes and reads the tiles; this crate only carries it.
+    pub kind: u8,
+    /// A number that is this place's alone, from which its name and
+    /// contents are made.
+    pub seed: u32,
+}
+
 /// Why a built tile could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuiltTileError {
@@ -186,6 +211,8 @@ pub enum BuiltTileError {
     UnknownKind(u8),
     /// A footprint, road or label is longer than the format allows.
     TooLong,
+    /// A place names a building or a wall the tile does not have.
+    BadPlace,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -195,6 +222,7 @@ impl fmt::Display for BuiltTileError {
             Self::BadAddress => write!(f, "built tile has an invalid address"),
             Self::UnknownKind(code) => write!(f, "built tile uses unknown kind code {code}"),
             Self::TooLong => write!(f, "built tile holds an over-long item"),
+            Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
 }
@@ -220,6 +248,8 @@ pub struct BuiltTile {
     pub trees: Vec<Tree>,
     /// The place names.
     pub labels: Vec<Label>,
+    /// The places people go into.
+    pub places: Vec<Place>,
 }
 
 macro_rules! coded {
@@ -319,6 +349,7 @@ impl BuiltTile {
             roads: Vec::new(),
             trees: Vec::new(),
             labels: Vec::new(),
+            places: Vec::new(),
         }
     }
 
@@ -328,6 +359,7 @@ impl BuiltTile {
             && self.roads.is_empty()
             && self.trees.is_empty()
             && self.labels.is_empty()
+            && self.places.is_empty()
     }
 
     /// The lowest and highest heights of anything in the tile, in metres
@@ -426,6 +458,21 @@ impl BuiltTile {
             w.u8(label.kind.code());
             w.u8(label.rank);
         }
+
+        w.varint(self.places.len() as u64);
+        for place in &self.places {
+            w.varint(u64::from(place.building));
+            w.varint(u64::from(place.edge));
+            let along = if place.along.is_finite() {
+                place.along.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            w.u16((along * f32::from(u16::MAX)).round() as u16);
+            write_height(&mut w, place.floor_m);
+            w.u8(place.kind);
+            w.varint(u64::from(place.seed));
+        }
         w.into_bytes()
     }
 
@@ -438,7 +485,9 @@ impl BuiltTile {
             }
         }
         let version = r.varint()?;
-        if version != u64::from(BUILT_TILE_FORMAT_VERSION) {
+        if !(u64::from(OLDEST_READABLE_VERSION)..=u64::from(BUILT_TILE_FORMAT_VERSION))
+            .contains(&version)
+        {
             return Err(
                 WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
             );
@@ -528,12 +577,41 @@ impl BuiltTile {
                 rank: r.u8()?,
             });
         }
+        // A place takes at least 7 bytes. Version 1 has none.
+        let mut places = Vec::new();
+        if version >= 2 {
+            for _ in 0..r.count(7)? {
+                let building = u32::try_from(r.varint()?).map_err(|_| BuiltTileError::BadPlace)?;
+                let edge = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadPlace)?;
+                let along = f32::from(r.u16()?) / f32::from(u16::MAX);
+                let floor_m = read_height(&mut r)?;
+                let kind = r.u8()?;
+                let seed = u32::try_from(r.varint()?).map_err(|_| BuiltTileError::BadPlace)?;
+                // A door must be in a wall that exists.
+                let corners = buildings
+                    .get(building as usize)
+                    .map(|b: &Building| b.footprint.len())
+                    .ok_or(BuiltTileError::BadPlace)?;
+                if usize::from(edge) >= corners {
+                    return Err(BuiltTileError::BadPlace);
+                }
+                places.push(Place {
+                    building,
+                    edge,
+                    along,
+                    floor_m,
+                    kind,
+                    seed,
+                });
+            }
+        }
         Ok(Self {
             id,
             buildings,
             roads,
             trees,
             labels,
+            places,
         })
     }
 }
@@ -594,6 +672,15 @@ pub(crate) mod tests {
                 kind: LabelKind::Landmark,
                 rank: 1,
             }],
+            // A door in the middle of the south wall.
+            places: vec![Place {
+                building: 0,
+                edge: 0,
+                along: 0.5,
+                floor_m: 12.5,
+                kind: 4,
+                seed: 77,
+            }],
         }
     }
 
@@ -626,8 +713,49 @@ pub(crate) mod tests {
         assert!((back.roads[0].points[2].height_m - 13.1).abs() < 0.006);
         assert_eq!(back.roads[0].kind, RoadKind::Residential);
         assert!((back.trees[0].height_m - 14.0).abs() < 0.006);
+        assert_eq!(back.places.len(), 1);
+        assert_eq!((back.places[0].building, back.places[0].edge), (0, 0));
+        assert_eq!((back.places[0].kind, back.places[0].seed), (4, 77));
+        assert!((back.places[0].along - 0.5).abs() < 1e-4);
+        assert!((back.places[0].floor_m - 12.5).abs() < 0.006);
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
+    }
+
+    #[test]
+    fn a_version_one_tile_still_reads_and_has_no_places() {
+        let mut tile = sample();
+        tile.places.clear();
+        let mut bytes = tile.encode();
+        // Version 1 is the same bytes without the count of places, and
+        // says 1 where version 2 says 2.
+        assert_eq!(bytes[4], 2);
+        bytes[4] = 1;
+        assert_eq!(bytes.pop(), Some(0));
+        let back = BuiltTile::decode(&bytes).unwrap();
+        assert!(back.places.is_empty());
+        assert_eq!(back.buildings.len(), 1);
+        bytes[4] = 3;
+        assert!(matches!(
+            BuiltTile::decode(&bytes),
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(3)))
+        ));
+    }
+
+    #[test]
+    fn a_place_without_a_wall_is_refused() {
+        let mut tile = sample();
+        tile.places[0].building = 5;
+        assert_eq!(
+            BuiltTile::decode(&tile.encode()),
+            Err(BuiltTileError::BadPlace)
+        );
+        let mut tile = sample();
+        tile.places[0].edge = 4;
+        assert_eq!(
+            BuiltTile::decode(&tile.encode()),
+            Err(BuiltTileError::BadPlace)
+        );
     }
 
     #[test]

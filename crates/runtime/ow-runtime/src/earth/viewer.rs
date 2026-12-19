@@ -1,13 +1,17 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::{
-    BuiltLayer, CameraPose, FlyCamera, LayerStats, SkyLayer, TerrainLayer, TerrainStats, TileInbox,
-    Tour, place_labels,
+    BuiltLayer, CameraPose, FlyCamera, Guide, LayerStats, SkyLayer, TerrainLayer, TerrainStats,
+    TileInbox, Tour, find, flat_distance_m, place_labels, place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds};
 use crate::{ClientContext, ClientModule};
 use ow_geo::Geodetic;
+use ow_math::Transform;
 use ow_port_platform::{InputEvent, Key};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
+};
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
@@ -42,6 +46,19 @@ const GROUND_LABEL_REACH: f64 = 0.12;
 const MAP_WATER_BELOW_M: f64 = -0.02;
 /// Standing on ground this high or higher, in metres, the surf is not heard.
 const SURF_HEARD_BELOW_M: f64 = 12.0;
+/// How often the way to a place is worked out again as the player moves,
+/// in frames.
+const GUIDE_REFRESH_FRAMES: u32 = 90;
+/// How near the place a player must come to have arrived, in metres.
+const ARRIVED_WITHIN_M: f64 = 12.0;
+/// How long a line about the search stays up once there is no way to
+/// show, in frames.
+const NOTICE_FRAMES: u32 = 300;
+/// The colour of the line drawn along the way to a place.
+const GUIDE_COLOR: [f32; 4] = [0.1, 0.75, 1.0, 1.0];
+/// How far the line along the way is pulled toward the camera, as a
+/// fraction of its depth, so the road under it does not show through.
+const GUIDE_DEPTH_BIAS_FRACTION: f32 = 0.006;
 /// The height of the credit line, in logical pixels.
 const CREDIT_TEXT_PX: f32 = 11.0;
 /// The gap between the credit line and the screen's corner, in logical
@@ -156,6 +173,72 @@ struct Play {
     /// Whether the last line logged for `activity` could say how high the
     /// player was.
     height_logged: bool,
+    /// The way to a place the player asked for.
+    guide: Option<Guide>,
+    /// Frames since the way was last worked out.
+    guide_age: u32,
+    /// The line drawn along the way.
+    guide_drawn: Option<(MeshHandle, InstanceHandle)>,
+    guide_material: Option<MaterialHandle>,
+    /// Something to say about the search when there is no way to show,
+    /// and for how many more frames.
+    notice: (String, u32),
+    /// The money the player was last seen to have, so a change can be logged.
+    money_cents: Option<i64>,
+}
+
+impl Play {
+    /// Takes the drawn line away.
+    fn erase_guide(&mut self, render: &mut dyn RenderPort) {
+        if let Some((mesh, instance)) = self.guide_drawn.take() {
+            let _ = render.despawn_instance(instance);
+            let _ = render.destroy_mesh(mesh);
+        }
+    }
+
+    /// Draws the line along the way afresh.
+    fn draw_guide(
+        &mut self,
+        render: &mut dyn RenderPort,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) {
+        self.erase_guide(render);
+        let Some((origin, mesh)) = self.guide.as_ref().and_then(|guide| guide.ribbon(ground_m))
+        else {
+            return;
+        };
+        let material = match self.guide_material {
+            Some(material) => material,
+            None => {
+                let Ok(material) = render.create_material(MaterialDesc {
+                    base_color: GUIDE_COLOR,
+                    unlit: true,
+                    double_sided: true,
+                    depth_bias_fraction: GUIDE_DEPTH_BIAS_FRACTION,
+                    ..MaterialDesc::default()
+                }) else {
+                    return;
+                };
+                self.guide_material = Some(material);
+                material
+            }
+        };
+        let Ok(mesh) = render.create_mesh(mesh) else {
+            return;
+        };
+        match render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform::from_translation(origin),
+            casts_shadows: false,
+            visible: true,
+        }) {
+            Ok(instance) => self.guide_drawn = Some((mesh, instance)),
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
+            }
+        }
+    }
 }
 
 impl EarthViewer {
@@ -170,6 +253,12 @@ impl EarthViewer {
                 followed: None,
                 activity: None,
                 height_logged: false,
+                guide: None,
+                guide_age: 0,
+                guide_drawn: None,
+                guide_material: None,
+                notice: (String::new(), 0),
+                money_cents: None,
             }),
             camera: FlyCamera::new(config.start),
             terrain: None,
@@ -273,7 +362,11 @@ impl EarthViewer {
         status: Option<&PlayerStatus>,
     ) -> UiFrame {
         let mut widgets = Vec::new();
+        // An open list is read without names written across it.
+        let list_open =
+            self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
         if self.labels_on
+            && !list_open
             && let Some(built) = &self.built
         {
             // Names are not hidden by what stands in front of them, so
@@ -285,6 +378,9 @@ impl EarthViewer {
                 (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
             };
             widgets = place_labels(built.labels(), view, viewport, reach);
+            if self.play.is_some() && !self.map_on {
+                widgets.extend(place_signs(built.signs(), view, viewport));
+            }
         }
         let credits: Vec<&str> = [
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
@@ -306,7 +402,11 @@ impl EarthViewer {
             });
         }
         if let (Some(play), Some(status)) = (&self.play, status) {
-            widgets.extend(play.hud.widgets(status));
+            let guidance = match &play.guide {
+                Some(guide) => guide.words(),
+                None => play.notice.0.clone(),
+            };
+            widgets.extend(play.hud.widgets(status, play.controls.typing(), &guidance));
         }
         UiFrame { widgets }
     }
@@ -374,6 +474,89 @@ impl EarthViewer {
                 ),
             );
         }
+        // Money changing hands is logged, as is what the player has open.
+        if play
+            .money_cents
+            .is_some_and(|before| before != status.money_cents)
+        {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: money is now {}",
+                    ow_inventory::money_text(status.money_cents)
+                ),
+            );
+        }
+        play.money_cents = Some(status.money_cents);
+
+        // The search: a name typed and entered, then the way to it, kept
+        // up to date as the player moves.
+        let driving = status.activity.in_vehicle();
+        let mut replan = false;
+        if let Some(query) = play.controls.take_search() {
+            let found = self
+                .built
+                .as_ref()
+                .and_then(|built| find(&query, built.labels(), built.signs(), place));
+            play.notice = (String::new(), 0);
+            match found {
+                Some((name, target)) => {
+                    play.guide = Some(Guide {
+                        name,
+                        target,
+                        line: Vec::new(),
+                        length_m: 0.0,
+                        seconds: 0.0,
+                        driving,
+                    });
+                    replan = true;
+                }
+                None => {
+                    play.guide = None;
+                    play.erase_guide(context.ports.render.as_mut());
+                    if !query.trim().is_empty() {
+                        play.notice = (
+                            format!("Nothing called \"{}\" is near here", query.trim()),
+                            NOTICE_FRAMES,
+                        );
+                    }
+                }
+            }
+        }
+        play.guide_age += 1;
+        if let Some(guide) = &play.guide {
+            if flat_distance_m(place, guide.target) <= ARRIVED_WITHIN_M {
+                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_FRAMES);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "earth_viewer",
+                    &format!("play: arrived at {}", guide.name),
+                );
+                play.guide = None;
+                play.erase_guide(context.ports.render.as_mut());
+            } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
+                let roads = self.built.iter().flat_map(BuiltLayer::roads);
+                let fresh = plan(&guide.name, roads, place, guide.target, driving);
+                if replan {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!("play: the way to {}", fresh.words()),
+                    );
+                }
+                play.guide = Some(fresh);
+                play.guide_age = 0;
+                play.draw_guide(context.ports.render.as_mut(), &ground_m);
+            }
+        }
+        if play.notice.1 > 0 {
+            play.notice.1 -= 1;
+            if play.notice.1 == 0 {
+                play.notice.0.clear();
+            }
+        }
+
         // High in the air the near plane would otherwise cut the player away.
         self.camera
             .set_near_cap((!self.map_on).then_some(FOLLOW_NEAR_M));
@@ -407,11 +590,17 @@ impl EarthViewer {
                 .map(|entity| Geodetic::from_ecef(entity.transform.translation))
                 .collect();
             let roads = self.built.iter().flat_map(BuiltLayer::roads);
-            play.hud
-                .map_mut()
-                .draw(place, heading_rad, roads, &cars, |latitude, longitude| {
+            let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
+            play.hud.map_mut().draw(
+                place,
+                heading_rad,
+                roads,
+                &cars,
+                way,
+                |latitude, longitude| {
                     ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)
-                });
+                },
+            );
         }
         let near_sea = if status.activity == PlayerActivity::Swimming {
             1.0
@@ -483,16 +672,26 @@ impl ClientModule for EarthViewer {
 
     fn frame(&mut self, context: &mut ClientContext<'_>) {
         self.frames += 1;
-        if Self::pressed(context.input, Key::Escape) {
+        // While a name is being typed the keys spell it, and Escape closes
+        // an open list before it closes the game.
+        let typing = self
+            .play
+            .as_ref()
+            .is_some_and(|play| play.controls.typing().is_some());
+        let list_open = self.play.is_some()
+            && context
+                .status
+                .is_some_and(|status| !status.panel.is_empty());
+        if Self::pressed(context.input, Key::Escape) && !typing && !list_open {
             context.request_exit();
         }
         if Self::pressed(context.input, Key::Tab) && self.config.tour.is_some() {
             self.touring = !self.touring;
         }
-        if Self::pressed(context.input, Key::M) {
+        if Self::pressed(context.input, Key::M) && !typing {
             self.set_map(!self.map_on);
         }
-        if Self::pressed(context.input, Key::L) {
+        if Self::pressed(context.input, Key::L) && !typing {
             self.labels_on = !self.labels_on;
         }
         let place = self.camera.pose().position;

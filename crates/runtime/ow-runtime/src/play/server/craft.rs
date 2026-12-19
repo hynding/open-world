@@ -16,6 +16,7 @@ use ow_flight::{
     air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
+use ow_inventory::GearKind;
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
@@ -48,6 +49,8 @@ const BOAT_SEARCH_STEP_M: f64 = 20.0;
 const BOAT_MOORING_DEPTH_M: f64 = 1.5;
 /// A fall becomes freefall this far above the surface, in metres.
 const FREEFALL_FROM_M: f64 = 15.0;
+/// The least fuel a jetpack will start on, in kilograms.
+const EMPTY_TANK_KG: f64 = 0.01;
 /// A fall becomes freefall at this downward speed, in metres per second.
 const FREEFALL_SPEED_M_S: f64 = 10.0;
 /// Above this height a fall opens the wingsuit first, in metres; below it,
@@ -324,9 +327,15 @@ impl PlayServer {
                 _ => String::new(),
             });
         }
+        let carries = |gear| player.inventory.has_gear(gear, &self.town.catalogue);
         match &player.air {
-            Some(Air::Freefall(_)) => return Some("Press F for the wingsuit".to_owned()),
-            Some(Air::Wingsuit(_)) => return Some("Press F for the parachute".to_owned()),
+            Some(Air::Freefall(_)) if carries(GearKind::Wingsuit) => {
+                return Some("Press F for the wingsuit".to_owned());
+            }
+            Some(Air::Freefall(_) | Air::Wingsuit(_)) if carries(GearKind::Parachute) => {
+                return Some("Press F for the parachute".to_owned());
+            }
+            Some(Air::Freefall(_) | Air::Wingsuit(_)) => return Some(String::new()),
             Some(Air::Jetpack(_)) => return Some("Press F to shut the jetpack off".to_owned()),
             Some(Air::Swinging { .. }) => return Some("Press G to let go".to_owned()),
             Some(Air::Parachute(_)) => return Some(String::new()),
@@ -641,6 +650,9 @@ impl PlayServer {
     /// Acts on the gear control: the jetpack on the ground, the wingsuit
     /// and then the parachute in the air.
     pub(super) fn gear_pressed(&mut self, peer: PeerId, input: &PlayerInput) {
+        let has_wingsuit = self.carries_gear(peer, GearKind::Wingsuit);
+        let has_parachute = self.carries_gear(peer, GearKind::Parachute);
+        let has_jetpack = self.carries_gear(peer, GearKind::Jetpack);
         let gear = self.gear;
         let ground = &self.ground;
         let sea = self.config.ocean.level_m(0.0);
@@ -656,10 +668,13 @@ impl PlayServer {
             .map_or(0.0, |height| player.place.height_m - height.max(sea));
         let facing = f64::from(input.heading_rad);
         player.air = match player.air.take() {
-            Some(Air::Freefall(fall)) => {
+            Some(Air::Freefall(fall)) if has_wingsuit => {
                 Some(Air::Wingsuit(Flyer::new(here, fall.velocity, facing)))
             }
-            Some(Air::Wingsuit(suit)) => Some(Air::Parachute(Canopy::open(
+            Some(Air::Freefall(fall)) if has_parachute => {
+                Some(Air::Parachute(Canopy::open(here, fall.velocity, facing)))
+            }
+            Some(Air::Wingsuit(suit)) if has_parachute => Some(Air::Parachute(Canopy::open(
                 here,
                 suit.velocity,
                 suit.heading_rad,
@@ -677,22 +692,20 @@ impl PlayServer {
             }
             Some(other) => Some(other),
             None => match player.character.mode {
-                Mode::OnFoot => Some(Air::Jetpack(Jetpack::new(
-                    here,
-                    player.character.velocity,
-                    &gear.jetpack,
-                ))),
-                Mode::Falling if above > WINGSUIT_FROM_M => Some(Air::Wingsuit(Flyer::new(
+                Mode::OnFoot if has_jetpack && player.tank_kg > EMPTY_TANK_KG => {
+                    let mut pack = Jetpack::new(here, player.character.velocity, &gear.jetpack);
+                    pack.fuel_kg = player.tank_kg.min(pack.fuel_kg);
+                    Some(Air::Jetpack(pack))
+                }
+                Mode::Falling if above > WINGSUIT_FROM_M && has_wingsuit => Some(Air::Wingsuit(
+                    Flyer::new(here, player.character.velocity, facing),
+                )),
+                Mode::Falling if has_parachute => Some(Air::Parachute(Canopy::open(
                     here,
                     player.character.velocity,
                     facing,
                 ))),
-                Mode::Falling => Some(Air::Parachute(Canopy::open(
-                    here,
-                    player.character.velocity,
-                    facing,
-                ))),
-                Mode::Swimming => None,
+                Mode::OnFoot | Mode::Falling | Mode::Swimming => None,
             },
         };
     }
@@ -708,6 +721,7 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let physics = &*context.ports.physics;
         let rules = self.gear.grapple;
+        let has_line = self.carries_gear(peer, GearKind::Grapple);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -718,7 +732,8 @@ impl PlayServer {
             player.air = None;
             return;
         }
-        if player.air.is_some()
+        if !has_line
+            || player.air.is_some()
             || player.riding.is_some()
             || player.driving.is_some()
             || !player.character.is_alive()

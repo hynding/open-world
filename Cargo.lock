@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "ow-agents"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+]
+
+[[package]]
 name = "ow-built"
 version = "0.1.0"
 dependencies = [
@@ -49,6 +56,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-economy"
+version = "0.1.0"
+dependencies = [
+ "ow-inventory",
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-entity"
 version = "0.1.0"
 
@@ -66,6 +82,10 @@ version = "0.1.0"
 dependencies = [
  "ow-math",
 ]
+
+[[package]]
+name = "ow-inventory"
+version = "0.1.0"
 
 [[package]]
 name = "ow-math"
@@ -188,6 +208,10 @@ name = "ow-port-ui"
 version = "0.1.0"
 
 [[package]]
+name = "ow-routes"
+version = "0.1.0"
+
+[[package]]
 name = "ow-rules"
 version = "0.1.0"
 
@@ -195,11 +219,14 @@ version = "0.1.0"
 name = "ow-runtime"
 version = "0.1.0"
 dependencies = [
+ "ow-agents",
  "ow-built",
  "ow-character",
+ "ow-economy",
  "ow-entity",
  "ow-flight",
  "ow-geo",
+ "ow-inventory",
  "ow-math",
  "ow-null",
  "ow-ocean",
@@ -219,6 +246,7 @@ dependencies = [
  "ow-port-task",
  "ow-port-telemetry",
  "ow-port-ui",
+ "ow-routes",
  "ow-rules",
  "ow-scenario",
  "ow-session",

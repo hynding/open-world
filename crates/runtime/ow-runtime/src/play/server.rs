@@ -17,8 +17,12 @@ use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod craft;
+mod town;
 
 use craft::{Air, CraftUnit, GearRules};
+use ow_economy::EconomyRules;
+use ow_inventory::Inventory;
+use town::{Panel, Town};
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -50,6 +54,8 @@ const SLOPE_SPAN_M: f64 = 1.0;
 const MIN_WHEEL_DOWN: f64 = 0.2;
 /// How fast a player who starts aloft is already falling, in metres per second.
 const FREEFALL_START_M_S: f64 = 12.0;
+/// The hour of the local day a session starts at unless told otherwise.
+const DEFAULT_HOUR: f64 = 12.0;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -76,6 +82,9 @@ pub struct PlayConfig {
     /// Start players this far above the ground, in metres, already
     /// falling, rather than standing on it.
     pub aloft_m: Option<f64>,
+    /// The hour of the local day the session starts at, 0 to 24. Shops
+    /// keep their hours by it and more people are out by day.
+    pub local_hour: f64,
 }
 
 impl PlayConfig {
@@ -98,6 +107,7 @@ impl PlayConfig {
             // the drawn surface moves with it.
             ocean: Ocean::calm(0.0),
             aloft_m: None,
+            local_hour: DEFAULT_HOUR,
         }
     }
 }
@@ -117,6 +127,14 @@ struct Player {
     air: Option<Air>,
     gear_presses: u32,
     grapple_presses: u32,
+    choice_presses: u32,
+    bag_presses: u32,
+    /// What the player carries, and their money.
+    inventory: Inventory,
+    /// What the player has open in front of them.
+    panel: Panel,
+    /// Fuel in the jetpack's tank, in kilograms.
+    tank_kg: f64,
     /// Height above the ground or the sea, in metres.
     above_m: f32,
     /// Speed upward, in metres per second.
@@ -288,6 +306,7 @@ pub struct PlayServer {
     /// with: put out, or found to have nowhere to go.
     craft_spawned: [bool; 3],
     gear: GearRules,
+    town: Town,
     props: Vec<Prop>,
     world_spawned: bool,
     origin: Option<DVec3>,
@@ -303,12 +322,14 @@ impl PlayServer {
             (CharacterRules::realistic(), CarRules::realistic())
         };
         let mut gear = GearRules::preset(config.arcade);
+        let mut economy = EconomyRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
             .apply(&rules)
             .and_then(|()| car_rules.apply(&rules))
             .and_then(|()| gear.apply(&rules))
+            .and_then(|()| economy.apply(&rules))
             .err()
             .map(|error| error.to_string());
         Self {
@@ -321,6 +342,7 @@ impl PlayServer {
             crafts: Vec::new(),
             craft_spawned: [false; 3],
             gear,
+            town: Town::new(economy),
             props: Vec::new(),
             world_spawned: false,
             origin: None,
@@ -453,6 +475,7 @@ impl PlayServer {
         let mut place = Geodetic::from_ecef(frame.to_world(DVec3::new(side, 0.0, 0.0)));
         place.height_m = 0.0;
         let character = Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
+        let inventory = self.starting_inventory();
         let (entity, net_id) = spawn_replicated(
             context.world,
             Self::person_transform(place, self.config.heading_rad),
@@ -471,6 +494,11 @@ impl PlayServer {
                 air: None,
                 gear_presses: 0,
                 grapple_presses: 0,
+                choice_presses: 0,
+                bag_presses: 0,
+                inventory,
+                panel: Panel::Closed,
+                tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
                 above_m: 0.0,
                 climb_m_s: 0.0,
                 speed_m_s: 0.0,
@@ -815,7 +843,7 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.driving.is_some());
-        if !in_a_car && self.use_craft(peer, context) {
+        if !in_a_car && (self.use_craft(peer, context) || self.use_town(peer, context)) {
             return;
         }
         let Some(player) = self.players.get_mut(&peer) else {
@@ -901,7 +929,7 @@ impl PlayServer {
         }
     }
 
-    fn prompt(&self, player: &Player) -> String {
+    fn prompt(&self, player: &Player, hour: f64) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
@@ -921,7 +949,7 @@ impl PlayServer {
         {
             "Press E to drive".to_owned()
         } else {
-            String::new()
+            self.town_prompt(player, hour).unwrap_or_default()
         }
     }
 
@@ -952,6 +980,9 @@ impl PlayServer {
                     player.place.longitude_rad,
                     0.0,
                 ));
+                // Breathing gear that is carried makes a breath last longer.
+                let mut rules = self.character_rules;
+                rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
                 let around = Around {
                     frame,
                     ground: &self.ground,
@@ -959,7 +990,7 @@ impl PlayServer {
                     ocean: &self.config.ocean,
                     seconds,
                     ignore: player.body,
-                    rules: &self.character_rules,
+                    rules: &rules,
                 };
                 // Nobody moves until everything solid around them is there.
                 let ready = self
@@ -990,9 +1021,7 @@ impl PlayServer {
                         jump: input.jump,
                         dive: input.crouch,
                     };
-                    let report = player
-                        .character
-                        .step(dt, &intent, &self.character_rules, &around);
+                    let report = player.character.step(dt, &intent, &rules, &around);
                     player.world_known = report.world_known;
                     player.footsteps += u32::from(report.footstep);
                     player.splashes += u32::from(report.splashed);
@@ -1080,7 +1109,10 @@ impl PlayServer {
     }
 
     fn tell(&self, tick: u64, context: &mut ServerContext<'_>) {
+        let hour = self.hour(context.clock.simulated_seconds());
         for (peer, player) in &self.players {
+            let breath_s =
+                self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
             let unit = player.driving.and_then(|index| self.cars.get(index));
             let steps = player.runner.scenario().steps.len() as u16;
             let craft = self.ridden(player);
@@ -1100,11 +1132,11 @@ impl PlayServer {
                 above_m: player.above_m,
                 climb_m_s: player.climb_m_s,
                 fuel: self.fuel(player),
-                air: (player.character.air_s / self.character_rules.breath_s.max(1.0)) as f32,
+                air: (player.character.air_s / breath_s.max(1.0)) as f32,
                 footsteps: player.footsteps,
                 landings: player.landings,
                 splashes: player.splashes,
-                prompt: self.prompt(player),
+                prompt: self.prompt(player, hour),
                 scenario_title: player.runner.scenario().title.clone(),
                 scenario_text: player.runner.text().unwrap_or_default().to_owned(),
                 scenario_progress: player.runner.progress() as f32,
@@ -1115,6 +1147,8 @@ impl PlayServer {
                         .map_or(0, |step| step as u16 + 1),
                     steps,
                 ),
+                money_cents: player.inventory.money_cents,
+                panel: self.panel_lines(player),
             };
             // A status that is lost is replaced by the next tick's.
             let _ = context
@@ -1225,12 +1259,32 @@ impl ServerModule for PlayServer {
                 player.grapple_presses = input.grapple_presses;
                 self.grapple_pressed(peer, &input, context);
             }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.bag_presses != player.bag_presses {
+                player.bag_presses = input.bag_presses;
+                self.bag_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.choice_presses != player.choice_presses {
+                player.choice_presses = input.choice_presses;
+                self.choose(peer, input.choice, context);
+            }
         }
 
         self.drive(&inputs, dt as f32, context);
         self.step_crafts(&inputs, dt, context);
         self.step_special(&inputs, dt, context);
         self.walk(&inputs, dt, context);
+        self.step_town(dt, context);
+        for player in self.players.values_mut() {
+            if let Some(Air::Jetpack(pack)) = &player.air {
+                player.tank_kg = pack.fuel_kg.max(0.0);
+            }
+        }
 
         for prop in &self.props {
             if let (Ok(state), Some(transform)) = (

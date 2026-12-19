@@ -1,7 +1,7 @@
 //! Turning a built tile into triangles.
 
 use crate::polygon::{signed_area_m2, triangulate};
-use crate::{Building, BuiltTile, GeoPoint, Road, RoadKind, Roof, Tree, TreeKind};
+use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 
@@ -11,6 +11,26 @@ pub const ROAD_LIFT_M: f64 = 0.25;
 /// The sharpest a road corner is widened to keep its width, as a multiple
 /// of the half width. Sharper corners are cut off instead of spiking.
 const MAX_MITER: f64 = 2.5;
+/// The width of a door, in metres.
+pub const DOOR_WIDTH_M: f64 = 1.6;
+/// The height of a door, in metres.
+pub const DOOR_HEIGHT_M: f64 = 2.3;
+/// The height of the room behind a door, floor to ceiling, in metres.
+pub const ROOM_HEIGHT_M: f64 = 3.0;
+/// The least wall left on each side of a door, in metres.
+const DOOR_MARGIN_M: f64 = 0.3;
+/// The narrowest a door is made to fit a short wall, in metres.
+const NARROWEST_DOOR_M: f64 = 0.8;
+/// How far the inside face of a wall stands in from the outside face, in metres.
+const WALL_THICKNESS_M: f64 = 0.12;
+/// How far the floor of a room is drawn above the height at its door, in metres.
+const FLOOR_LIFT_M: f64 = 0.06;
+/// The colour of the inside of a wall, as sRGB.
+const INSIDE_WALL: [u8; 3] = [226, 221, 210];
+/// The colour of a floor, as sRGB.
+const FLOOR: [u8; 3] = [150, 122, 92];
+/// The colour of a ceiling, as sRGB.
+const CEILING: [u8; 3] = [236, 236, 232];
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
@@ -176,7 +196,144 @@ impl Site {
     }
 }
 
-fn add_building(mesh: &mut BuiltMesh, building: &Building) {
+/// A door, worked out from a place and the wall it is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Door {
+    /// The middle of the doorway on the ground.
+    pub point: GeoPoint,
+    /// The height of the floor at the door, in metres above the ellipsoid.
+    pub floor_m: f32,
+    /// The compass direction that leads through the door into the
+    /// building, in radians clockwise from north.
+    pub inward_rad: f64,
+    /// The width of the doorway, in metres.
+    pub width_m: f64,
+}
+
+/// A door's place in its wall: the wall's first corner, the unit direction
+/// along the wall, the wall's length, the distance of the door's middle
+/// along it, and the door's width, all in metres east and north of the
+/// building's first corner.
+struct DoorInWall {
+    from: (f64, f64),
+    along: (f64, f64),
+    length: f64,
+    middle: f64,
+    width: f64,
+}
+
+/// The building's corners in metres east and north of its first corner,
+/// in the order stored.
+fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
+    let base = f64::from(building.base_m);
+    building
+        .footprint
+        .iter()
+        .map(|point| {
+            let (east, north, _) = site.local(*point, base);
+            (east, north)
+        })
+        .collect()
+}
+
+fn door_in_wall(corners: &[(f64, f64)], place: &Place) -> Option<DoorInWall> {
+    let count = corners.len();
+    let from = *corners.get(usize::from(place.edge))?;
+    let to = *corners.get((usize::from(place.edge) + 1) % count)?;
+    let length = (to.0 - from.0).hypot(to.1 - from.1);
+    let width = DOOR_WIDTH_M.min(length - 2.0 * DOOR_MARGIN_M);
+    if width.is_nan() || width < NARROWEST_DOOR_M {
+        return None;
+    }
+    let reach = width / 2.0 + DOOR_MARGIN_M;
+    let fraction = if place.along.is_finite() {
+        f64::from(place.along)
+    } else {
+        0.5
+    };
+    Some(DoorInWall {
+        from,
+        along: ((to.0 - from.0) / length, (to.1 - from.1) / length),
+        length,
+        middle: (fraction * length).clamp(reach, length - reach),
+        width,
+    })
+}
+
+/// The door of a place, or `None` when the place names a building or wall
+/// the tile does not have, or a wall too short for a door.
+pub fn door_of(tile: &BuiltTile, place: &Place) -> Option<Door> {
+    let building = tile.buildings.get(place.building as usize)?;
+    let first = building.footprint.first().copied()?;
+    if building.footprint.len() < 3 {
+        return None;
+    }
+    let site = Site::at(first, f64::from(building.base_m));
+    let corners = local_corners(building, &site);
+    let door = door_in_wall(&corners, place)?;
+    let (east, north) = (
+        door.from.0 + door.along.0 * door.middle,
+        door.from.1 + door.along.1 * door.middle,
+    );
+    // The inside is to the left of a wall when the corners run
+    // counter-clockwise seen from above, and to the right otherwise.
+    let side = if signed_area_m2(&corners) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let inward = (-door.along.1 * side, door.along.0 * side);
+    let at = Geodetic::from_ecef(site.world(east, north, 0.0));
+    Some(Door {
+        point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+        floor_m: place.floor_m,
+        inward_rad: inward.0.atan2(inward.1),
+        width_m: door.width,
+    })
+}
+
+/// The rectangles of wall left around the doorways in one wall, each as
+/// its start and end along the wall and its bottom and top, in metres.
+/// `doors` are the doorways as start, end, bottom and top.
+fn wall_pieces(
+    length: f64,
+    bottom: f64,
+    top: f64,
+    doors: &[(f64, f64, f64, f64)],
+) -> Vec<(f64, f64, f64, f64)> {
+    let mut doors: Vec<_> = doors
+        .iter()
+        .copied()
+        .filter(|door| door.1 > door.0 && door.3 > door.2)
+        .collect();
+    doors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut pieces = Vec::new();
+    let mut at = 0.0;
+    for (start, end, low, high) in doors {
+        let (start, end) = (start.max(at), end.min(length));
+        if end <= start {
+            continue;
+        }
+        if start > at {
+            pieces.push((at, start, bottom, top));
+        }
+        // Under the doorway, where the floor is above the wall's foot,
+        // and over it.
+        if low > bottom {
+            pieces.push((start, end, bottom, low.min(top)));
+        }
+        if high < top {
+            pieces.push((start, end, high.max(bottom), top));
+        }
+        at = end;
+    }
+    if length > at {
+        pieces.push((at, length, bottom, top));
+    }
+    pieces
+}
+
+fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -185,18 +342,42 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building) {
     }
     let base = f64::from(building.base_m);
     let site = Site::at(first, base);
-    let mut corners: Vec<(f64, f64)> = building
-        .footprint
-        .iter()
-        .map(|point| {
-            let (east, north, _) = site.local(*point, base);
-            (east, north)
-        })
-        .collect();
-    if signed_area_m2(&corners) < 0.0 {
+    let mut corners = local_corners(building, &site);
+    // Doorways, each with the wall it is in: the wall's number once the
+    // corners run counter-clockwise, the doorway's start and end along
+    // that wall, and its bottom and top above the building's base.
+    let stored = corners.clone();
+    let reversed = signed_area_m2(&corners) < 0.0;
+    if reversed {
         corners.reverse();
     }
     let wall_height = f64::from(building.height_m);
+    let doorways: Vec<(usize, (f64, f64, f64, f64))> = places
+        .iter()
+        .filter_map(|place| {
+            let door = door_in_wall(&stored, place)?;
+            let floor = (f64::from(place.floor_m) - base).clamp(0.0, wall_height);
+            let top = (floor + DOOR_HEIGHT_M).min(wall_height);
+            let (wall, middle) = if reversed {
+                let count = stored.len();
+                (
+                    (2 * count - 2 - usize::from(place.edge)) % count,
+                    door.length - door.middle,
+                )
+            } else {
+                (usize::from(place.edge), door.middle)
+            };
+            Some((
+                wall,
+                (
+                    middle - door.width / 2.0,
+                    middle + door.width / 2.0,
+                    floor,
+                    top,
+                ),
+            ))
+        })
+        .collect();
     let tone = 0.92 + 0.16 * variation(first);
     let wall = linear(building.wall_color, tone);
     let roof = linear(building.roof_color, tone);
@@ -205,11 +386,90 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building) {
     let bottom = |index: usize| site.world(corner(index).0, corner(index).1, 0.0);
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
-    for index in 0..count {
-        mesh.quad(
-            [bottom(index), bottom(index + 1), top(index + 1), top(index)],
-            wall,
-        );
+    if doorways.is_empty() {
+        for index in 0..count {
+            mesh.quad(
+                [bottom(index), bottom(index + 1), top(index + 1), top(index)],
+                wall,
+            );
+        }
+    } else {
+        // A building with a door has walls with doorways in them, and a
+        // room inside: the walls' inside faces, a floor and a ceiling.
+        let floor = doorways
+            .iter()
+            .map(|(_, door)| door.2)
+            .fold(f64::MAX, f64::min)
+            + FLOOR_LIFT_M;
+        let ceiling = (floor + ROOM_HEIGHT_M).min(wall_height - 0.05).max(floor);
+        let inside = linear(INSIDE_WALL, 1.0);
+        for index in 0..count {
+            let (from, to) = (corner(index), corner(index + 1));
+            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            if length < 1e-6 {
+                continue;
+            }
+            let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
+            // The corners run counter-clockwise, so inside is to the left.
+            let inward = (-along.1, along.0);
+            let here: Vec<_> = doorways
+                .iter()
+                .filter(|(wall, _)| *wall == index)
+                .map(|(_, door)| *door)
+                .collect();
+            let at = |distance: f64, up: f64, inset: f64| {
+                site.world(
+                    from.0 + along.0 * distance + inward.0 * inset,
+                    from.1 + along.1 * distance + inward.1 * inset,
+                    up,
+                )
+            };
+            for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
+                mesh.quad(
+                    [
+                        at(start, low, 0.0),
+                        at(end, low, 0.0),
+                        at(end, high, 0.0),
+                        at(start, high, 0.0),
+                    ],
+                    wall,
+                );
+            }
+            for (start, end, low, high) in wall_pieces(length, floor, ceiling, &here) {
+                mesh.quad(
+                    [
+                        at(end, low, WALL_THICKNESS_M),
+                        at(start, low, WALL_THICKNESS_M),
+                        at(start, high, WALL_THICKNESS_M),
+                        at(end, high, WALL_THICKNESS_M),
+                    ],
+                    inside,
+                );
+            }
+        }
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        for (height, normal, color, flip) in [
+            (floor, up, linear(FLOOR, 1.0), false),
+            (ceiling, -up, linear(CEILING, 1.0), true),
+        ] {
+            let ring: Vec<Option<u32>> = (0..count)
+                .map(|index| {
+                    mesh.vertex(
+                        site.world(corner(index).0, corner(index).1, height),
+                        normal,
+                        color,
+                    )
+                })
+                .collect();
+            let pick = |index: usize| ring.get(index).copied().flatten();
+            for [a, b, c] in triangulate(&corners) {
+                if flip {
+                    mesh.join([pick(a), pick(c), pick(b)]);
+                } else {
+                    mesh.join([pick(a), pick(b), pick(c)]);
+                }
+            }
+        }
     }
 
     let rise = f64::from(building.roof_height_m);
@@ -276,8 +536,13 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building) {
 /// The mesh of every building in a tile.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    for building in &tile.buildings {
-        add_building(&mut mesh, building);
+    for (index, building) in tile.buildings.iter().enumerate() {
+        let places: Vec<&Place> = tile
+            .places
+            .iter()
+            .filter(|place| place.building as usize == index)
+            .collect();
+        add_building(&mut mesh, building, &places);
     }
     mesh
 }
@@ -481,7 +746,8 @@ mod tests {
 
     #[test]
     fn a_gabled_house_has_walls_from_the_ground_to_the_ridge() {
-        let tile = sample();
+        let mut tile = sample();
+        tile.places.clear();
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
         // Four walls and two slopes of two triangles each, and two gable ends.
@@ -508,6 +774,7 @@ mod tests {
     #[test]
     fn every_roof_shape_and_either_winding_gives_outward_faces() {
         let mut tile = sample();
+        tile.places.clear();
         let template = tile.buildings[0].clone();
         tile.buildings.clear();
         for roof in [Roof::Flat, Roof::Gabled, Roof::Hipped, Roof::Pyramid] {
@@ -605,5 +872,87 @@ mod tests {
         let tile = sample();
         assert_eq!(trees_mesh(&tile), trees_mesh(&tile));
         assert_eq!(buildings_mesh(&tile), buildings_mesh(&tile));
+    }
+
+    #[test]
+    fn a_door_leaves_a_way_through_the_wall_into_a_room() {
+        let tile = sample();
+        let door = door_of(&tile, &tile.places[0]).unwrap();
+        // The middle of the south wall, leading north.
+        assert!((door.point.longitude_deg - (-118.4986 + 10.0 / 92_300.0)).abs() < 2e-6);
+        assert!((door.point.latitude_deg - 34.0086).abs() < 2e-6);
+        assert!(door.inward_rad.abs() < 0.01, "{}", door.inward_rad);
+        assert!((door.width_m - DOOR_WIDTH_M).abs() < 1e-9);
+
+        let mesh = buildings_mesh(&tile);
+        check_sound(&mesh);
+        // No triangle crosses the doorway: a ray through its middle, a
+        // metre over the floor, meets nothing between outside and inside.
+        let site = Site::at(tile.buildings[0].footprint[0], 12.5);
+        let from = site.world(10.0, -1.0, 1.0) - mesh.center;
+        let to = site.world(10.0, 1.0, 1.0) - mesh.center;
+        let crossed = |a: DVec3, b: DVec3| {
+            mesh.indices.chunks(3).any(|t| {
+                let p = |i: usize| Vec3::from_array(mesh.positions[t[i] as usize]).as_dvec3();
+                let (v0, v1, v2) = (p(0), p(1), p(2));
+                let n = (v1 - v0).cross(v2 - v0);
+                let (da, db) = ((a - v0).dot(n), (b - v0).dot(n));
+                if da * db >= 0.0 {
+                    return false;
+                }
+                let hit = a + (b - a) * (da / (da - db));
+                let inside = |p: DVec3, q: DVec3| (q - p).cross(hit - p).dot(n) >= 0.0;
+                inside(v0, v1) && inside(v1, v2) && inside(v2, v0)
+            })
+        };
+        assert!(!crossed(from, to), "the doorway is blocked");
+        // Beside the door the wall is still there, outside face and inside.
+        let beside_from = site.world(4.0, -1.0, 1.0) - mesh.center;
+        let beside_to = site.world(4.0, 1.0, 1.0) - mesh.center;
+        assert!(crossed(beside_from, beside_to));
+        // Over the door too.
+        let over_from = site.world(10.0, -1.0, 2.8) - mesh.center;
+        let over_to = site.world(10.0, 1.0, 2.8) - mesh.center;
+        assert!(crossed(over_from, over_to));
+        // There is a floor to stand on and a ceiling overhead.
+        let down_from = site.world(10.0, 5.0, 1.0) - mesh.center;
+        assert!(crossed(
+            down_from,
+            site.world(10.0, 5.0, -0.5) - mesh.center
+        ));
+        assert!(crossed(down_from, site.world(10.0, 5.0, 3.5) - mesh.center));
+    }
+
+    #[test]
+    fn a_door_is_in_the_same_place_whichever_way_the_corners_run() {
+        let tile = sample();
+        let mut turned = sample();
+        turned.buildings[0].footprint.reverse();
+        // Reversed, the south wall runs from corner 2 to corner 3, and the
+        // inside is on the other hand.
+        turned.places[0].edge = 2;
+        let a = door_of(&tile, &tile.places[0]).unwrap();
+        let b = door_of(&turned, &turned.places[0]).unwrap();
+        assert!((a.point.longitude_deg - b.point.longitude_deg).abs() < 1e-7);
+        assert!((a.point.latitude_deg - b.point.latitude_deg).abs() < 1e-7);
+        assert!(ow_math::wrap_angle(a.inward_rad - b.inward_rad).abs() < 1e-6);
+        assert_eq!(
+            buildings_mesh(&tile).triangle_count(),
+            buildings_mesh(&turned).triangle_count()
+        );
+    }
+
+    #[test]
+    fn a_wall_too_short_for_a_door_has_none() {
+        let mut tile = sample();
+        let at = |east_m: f64, north_m: f64| {
+            GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)
+        };
+        tile.buildings[0].footprint =
+            vec![at(0.0, 0.0), at(1.0, 0.0), at(1.0, 10.0), at(0.0, 10.0)];
+        assert_eq!(door_of(&tile, &tile.places[0]), None);
+        tile.places[0].building = 9;
+        assert_eq!(door_of(&tile, &tile.places[0]), None);
+        check_sound(&buildings_mesh(&tile));
     }
 }

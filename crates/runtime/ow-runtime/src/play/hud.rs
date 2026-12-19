@@ -27,6 +27,12 @@ const MAIN_ROAD: [u8; 4] = [222, 206, 150, 255];
 const PATH: [u8; 4] = [110, 120, 104, 255];
 const RIM: [u8; 4] = [235, 235, 235, 255];
 const PLAYER: [u8; 4] = [255, 255, 255, 255];
+/// The colour of the way to a place the player asked for.
+const WAY: [u8; 4] = [40, 210, 255, 255];
+/// The height of a line of an open list, in logical pixels.
+const PANEL_LINE_PX: f32 = 26.0;
+/// How far down the screen an open list starts, in logical pixels.
+const PANEL_TOP_PX: f32 = 150.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 
@@ -107,13 +113,15 @@ impl Minimap {
     /// Redraws the map around `center` with `heading_rad` at the top.
     ///
     /// `is_water` says whether a latitude and longitude, in radians, is
-    /// open water; `marks` are other things to show, as places.
+    /// open water; `marks` are other things to show, as places; `way` is
+    /// a line to follow, drawn over the roads, with its end marked.
     pub fn draw<'a>(
         &mut self,
         center: Geodetic,
         heading_rad: f64,
         roads: impl Iterator<Item = &'a Road>,
         marks: &[Geodetic],
+        way: &[Geodetic],
         is_water: impl Fn(f64, f64) -> bool,
     ) {
         let side = self.side as i32;
@@ -197,6 +205,24 @@ impl Minimap {
                     pair[1].point.longitude_deg.to_radians(),
                 );
                 self.line(a, b, width, color);
+            }
+        }
+
+        // The way to follow, and a ring where it ends.
+        for pair in way.windows(2) {
+            let a = pixel(pair[0].latitude_rad, pair[0].longitude_rad);
+            let b = pixel(pair[1].latitude_rad, pair[1].longitude_rad);
+            self.line(a, b, 2.6, WAY);
+        }
+        if let Some(end) = way.last() {
+            let (x, y) = pixel(end.latitude_rad, end.longitude_rad);
+            for step in 0..24 {
+                let angle = step as f32 / 24.0 * std::f32::consts::TAU;
+                self.put(
+                    (x + angle.cos() * 5.0) as i32,
+                    (y + angle.sin() * 5.0) as i32,
+                    WAY,
+                );
             }
         }
 
@@ -296,8 +322,15 @@ impl Hud {
         &mut self.map
     }
 
-    /// The widgets for a player's status.
-    pub fn widgets(&self, status: &PlayerStatus) -> Vec<PlacedWidget> {
+    /// The widgets for a player's status. `typing` is the name being
+    /// typed into the search, while one is, and `guidance` a line about
+    /// the way to a place, or empty.
+    pub fn widgets(
+        &self,
+        status: &PlayerStatus,
+        typing: Option<&str>,
+        guidance: &str,
+    ) -> Vec<PlacedWidget> {
         let text = |anchor, offset_px, text: String, size_px, color| PlacedWidget {
             anchor,
             offset_px,
@@ -348,6 +381,47 @@ impl Hud {
                     },
                 });
             }
+        }
+
+        // An open list: a heading, what was said, and the choices.
+        for (number, line) in status.panel.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            widgets.push(text(
+                Anchor::TopLeft,
+                [MARGIN_PX, PANEL_TOP_PX + PANEL_LINE_PX * number as f32],
+                line.clone(),
+                if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
+                if number == 1 { SOFT } else { WHITE },
+            ));
+        }
+
+        // The search, or the way to what was found, top middle, a line
+        // down so that it clears the money however long it is.
+        let finding = match typing {
+            Some(name) => format!("Find: {name}_"),
+            None => guidance.to_owned(),
+        };
+        if !finding.is_empty() {
+            widgets.push(text(
+                Anchor::TopCenter,
+                [0.0, MARGIN_PX + TEXT_PX + 12.0],
+                finding,
+                TEXT_PX,
+                WHITE,
+            ));
+        }
+
+        // Money, top right.
+        if status.activity != PlayerActivity::Waiting {
+            widgets.push(text(
+                Anchor::TopRight,
+                [-MARGIN_PX, MARGIN_PX],
+                ow_inventory::money_text(status.money_cents),
+                TEXT_PX,
+                WHITE,
+            ));
         }
 
         if status.activity == PlayerActivity::Waiting {
@@ -486,6 +560,7 @@ mod tests {
             0.0,
             [&north_road].into_iter(),
             &[mark],
+            &[],
             south_is_sea,
         );
         // Facing north: the road runs up from the middle, the sea is below.
@@ -497,12 +572,30 @@ mod tests {
         assert_eq!(map.pixel(2, 2), [0; 4]);
         let first = map.widget();
 
+        // A way to follow is drawn over everything but the marks.
+        let east = Geodetic::new(
+            center.latitude_rad,
+            center.longitude_rad + 100.0 / (EARTH_RADIUS_M * center.latitude_rad.cos()),
+            0.0,
+        );
+        map.draw(
+            center,
+            0.0,
+            [&north_road].into_iter(),
+            &[],
+            &[center, east],
+            south_is_sea,
+        );
+        assert_eq!(map.pixel(100, 80), WAY);
+        assert_eq!(map.pixel(125, 80), WAY, "the ring at the end");
+
         // Facing east: the road now runs off to the left, the sea is right.
         map.draw(
             center,
             std::f64::consts::FRAC_PI_2,
             [&north_road].into_iter(),
             &[mark],
+            &[],
             south_is_sea,
         );
         assert_eq!(map.pixel(30, 80), MAIN_ROAD);
@@ -517,7 +610,7 @@ mod tests {
         else {
             panic!("the map is an image");
         };
-        assert_eq!(revision, 2);
+        assert_eq!(revision, 3);
         assert_eq!(rgba.len(), 160 * 160 * 4);
         assert_eq!(width_px, 160);
         assert_ne!(first, map.widget());
@@ -542,7 +635,7 @@ mod tests {
             scenario_step: (3, 5),
             ..PlayerStatus::default()
         };
-        let widgets = hud.widgets(&status);
+        let widgets = hud.widgets(&status, None, "");
         let texts: Vec<&str> = widgets
             .iter()
             .filter_map(|placed| match &placed.widget {
@@ -571,13 +664,42 @@ mod tests {
                 .any(|placed| matches!(placed.widget, Widget::Image { .. }))
         );
 
+        // An open list, money, and the search or the way.
+        let shopping = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            money_cents: 24_817,
+            panel: vec![
+                "Quiet Wave Pantry, a grocer. You have $248.17.".to_owned(),
+                "Sam: Anything else?".to_owned(),
+                "1 Bottle of water: $1.83".to_owned(),
+                "0 Leave".to_owned(),
+            ],
+            ..PlayerStatus::default()
+        };
+        let texts = |widgets: &[PlacedWidget]| -> Vec<String> {
+            widgets
+                .iter()
+                .filter_map(|placed| match &placed.widget {
+                    Widget::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let shown = texts(&hud.widgets(&shopping, Some("pie"), "Pier: 400 m"));
+        assert!(shown.contains(&"1 Bottle of water: $1.83".to_owned()));
+        assert!(shown.contains(&"$248.17".to_owned()));
+        assert!(shown.contains(&"Find: pie_".to_owned()));
+        assert!(!shown.contains(&"Pier: 400 m".to_owned()));
+        let shown = texts(&hud.widgets(&shopping, None, "Pier: 400 m"));
+        assert!(shown.contains(&"Pier: 400 m".to_owned()));
+
         // Free play shows no task; waiting says so.
         let waiting = PlayerStatus {
             activity: PlayerActivity::Waiting,
             scenario_title: "Free play".to_owned(),
             ..PlayerStatus::default()
         };
-        let widgets = hud.widgets(&waiting);
+        let widgets = hud.widgets(&waiting, None, "");
         assert!(widgets.iter().any(|placed| matches!(&placed.widget,
             Widget::Text { text, .. } if text.starts_with("Loading"))));
         assert!(!widgets.iter().any(|placed| matches!(&placed.widget,

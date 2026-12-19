@@ -1,0 +1,14 @@
+[package]
+name = "ow-agents"
+description = "People: who each one is, what the hour has them doing, what they need, how they walk a path and what they say."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+
+[lints]
+workspace = true
