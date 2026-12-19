@@ -1488,10 +1488,10 @@ impl PlayServer {
                 splashes: player.splashes,
                 prompt: {
                     let prompt = self.prompt(player, hour);
+                    // Something just said is shown before what the use
+                    // control would do; it gives way after a few seconds.
                     match &player.said {
-                        Some((said, until))
-                            if prompt.is_empty() && context.clock.simulated_seconds() < *until =>
-                        {
+                        Some((said, until)) if context.clock.simulated_seconds() < *until => {
                             said.clone()
                         }
                         _ => prompt,

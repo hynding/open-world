@@ -18,7 +18,7 @@ people on the street as if they were not there.
   time, the same on every machine and with every physics adapter.
 - **A car that reaches someone on their feet knocks them down** when it
   is moving at `conflict.knock_least_m_s` or more. They are thrown the
-  way the car was going with `conflict.throw_share` of its speed
+  way the car was going at `conflict.throw_share` times its speed
   (`Thrown`: through the air under gravity, then sliding to a stop), lie
   for `conflict.down_seconds`, take `conflict.rise_seconds` to get up,
   and walk back to their place beside the road. The throw is worked out

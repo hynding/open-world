@@ -19,13 +19,15 @@ rule_struct! {
         down_seconds: 5.0,
         /// How long getting up takes, in seconds.
         rise_seconds: 1.5,
-        /// The share of its speed that what struck someone gives them, 0 to 1.
-        throw_share: 0.7,
+        /// How fast someone struck is thrown, as a multiple of the speed
+        /// of what struck them, 0 to 2. A little over 1 throws them
+        /// clear of a car that brakes.
+        throw_share: 1.1,
         /// How fast someone struck is thrown upward, in metres per second.
         lift_m_s: 2.5,
         /// How quickly someone sliding on the ground loses speed, in
         /// metres per second squared.
-        slide_m_s2: 6.0,
+        slide_m_s2: 9.0,
         /// People this near someone being knocked down run, in metres.
         flee_within_m: 25.0,
         /// How long they run for, in seconds.
@@ -160,7 +162,7 @@ impl Thrown {
     /// Someone at `at` struck by something moving at `struck_by`, both
     /// east, north and up.
     pub fn new(at: (f64, f64, f64), struck_by: (f64, f64, f64), rules: &ConflictRules) -> Self {
-        let share = rules.throw_share.clamp(0.0, 1.0);
+        let share = rules.throw_share.clamp(0.0, 2.0);
         Self {
             at,
             velocity: (
@@ -255,7 +257,7 @@ mod tests {
     fn someone_thrown_flies_lands_and_slides_to_a_stop() {
         let rules = ConflictRules::default();
         let mut thrown = Thrown::new((0.0, 0.0, 0.0), (0.0, 20.0, 0.0), &rules);
-        assert!((thrown.velocity.1 - 14.0).abs() < 1e-9);
+        assert!((thrown.velocity.1 - 22.0).abs() < 1e-9);
         let (mut highest, mut seconds) = (0.0_f64, 0.0);
         while !thrown.step(0.01, 0.0, &rules) {
             highest = highest.max(thrown.at.2);
@@ -264,7 +266,7 @@ mod tests {
         }
         assert!(highest > 0.2 && highest < 0.5, "{highest}");
         // About half a second in the air and a slide of v squared over 2a.
-        assert!(thrown.at.1 > 15.0 && thrown.at.1 < 30.0, "{thrown:?}");
+        assert!(thrown.at.1 > 30.0 && thrown.at.1 < 45.0, "{thrown:?}");
         assert_eq!(thrown.at.2, 0.0);
         assert_eq!(thrown.velocity, (0.0, 0.0, 0.0));
         assert!(thrown.at.0.abs() < 1e-9);
