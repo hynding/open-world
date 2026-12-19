@@ -244,3 +244,219 @@ pub fn check_script(port: &mut dyn ScriptPort) -> Report {
 
     report
 }
+
+/// Script sources, in an adapter's own language, that
+/// [`check_script_runs`] loads and calls.
+#[derive(Debug, Clone, Copy)]
+pub struct ScriptSamples<'a> {
+    /// A script that defines these functions and no function named
+    /// `missing`:
+    ///
+    /// - `add_one(n)` gives the whole number `n` plus one;
+    /// - `pass(value)` gives what the host function `echo(value)` gives;
+    /// - `twice()` calls the host function `count()` two times and gives
+    ///   nothing;
+    /// - `spin()` loops for ever;
+    /// - `fail()` raises an error of its own.
+    pub source: &'a str,
+    /// A script that does not compile.
+    pub broken: &'a str,
+}
+
+/// A host with the two functions the samples call.
+#[derive(Default)]
+struct SampleHost {
+    /// How many times `count()` was called.
+    counted: u32,
+}
+
+impl ScriptHost for SampleHost {
+    fn call_host(
+        &mut self,
+        function: &str,
+        arguments: &[ScriptValue],
+    ) -> Result<ScriptValue, String> {
+        match (function, arguments) {
+            ("echo", [value]) => Ok(value.clone()),
+            ("count", []) => {
+                self.counted += 1;
+                Ok(ScriptValue::Unit)
+            }
+            _ => Err(format!("no host function named {function}")),
+        }
+    }
+}
+
+/// The operations allowed to a sample call that ends by itself.
+const SAMPLE_BUDGET: u64 = 10_000;
+
+/// Runs the checks for an adapter that really runs scripts, with samples
+/// written in its language: values pass both ways unchanged, the host is
+/// reached, and a wrong, failing or endless script is an error that leaves
+/// the adapter working.
+pub fn check_script_runs(port: &mut dyn ScriptPort, samples: &ScriptSamples<'_>) -> Report {
+    let mut report = Report::new("script runs");
+
+    report.check("the adapter says it runs scripts", || {
+        ensure(port.capabilities().executes, || {
+            "capabilities().executes is false".to_owned()
+        })
+    });
+
+    report.check("a script that does not compile is refused", || {
+        match port.load("broken", samples.broken) {
+            Err(ScriptError::Compile(why)) => ensure(!why.is_empty(), || {
+                "the compile error says nothing".to_owned()
+            }),
+            other => Err(format!("loading the broken sample gave {other:?}")),
+        }
+    });
+
+    let script = match port.load("samples", samples.source) {
+        Ok(script) => script,
+        Err(error) => {
+            report.check("the samples load", || Err(format!("load: {error}")));
+            return report;
+        }
+    };
+
+    report.check("functions are found by name", || {
+        for name in ["add_one", "pass", "twice", "spin", "fail"] {
+            ensure(port.has_function(script, name), || {
+                format!("has_function({name}) is false")
+            })?;
+        }
+        ensure(!port.has_function(script, "missing"), || {
+            "has_function(missing) is true".to_owned()
+        })?;
+        ensure_eq(
+            port.call(script, "missing", &[], &mut NoHost, SAMPLE_BUDGET),
+            Err(ScriptError::UnknownFunction("missing".to_owned())),
+            "calling a function the script lacks",
+        )
+    });
+
+    report.check("a function takes a value and gives one back", || {
+        ensure_eq(
+            port.call(
+                script,
+                "add_one",
+                &[ScriptValue::Int(41)],
+                &mut NoHost,
+                SAMPLE_BUDGET,
+            ),
+            Ok(ScriptValue::Int(42)),
+            "add_one(41)",
+        )
+    });
+
+    report.check(
+        "every kind of value passes to the host and back unchanged",
+        || {
+            let values = [
+                ScriptValue::Unit,
+                ScriptValue::Bool(true),
+                ScriptValue::Int(-7),
+                ScriptValue::Float(2.5),
+                ScriptValue::Text("a storm".to_owned()),
+                ScriptValue::List(vec![
+                    ScriptValue::Int(1),
+                    ScriptValue::Text("two".to_owned()),
+                    ScriptValue::List(vec![ScriptValue::Float(3.0)]),
+                ]),
+            ];
+            for value in values {
+                let mut host = SampleHost::default();
+                ensure_eq(
+                    port.call(
+                        script,
+                        "pass",
+                        std::slice::from_ref(&value),
+                        &mut host,
+                        SAMPLE_BUDGET,
+                    ),
+                    Ok(value.clone()),
+                    "pass(value)",
+                )?;
+            }
+            Ok(())
+        },
+    );
+
+    report.check(
+        "the host is called once for each call the script makes",
+        || {
+            let mut host = SampleHost::default();
+            ensure_eq(
+                port.call(script, "twice", &[], &mut host, SAMPLE_BUDGET),
+                Ok(ScriptValue::Unit),
+                "twice()",
+            )?;
+            ensure_eq(host.counted, 2, "calls of count()")
+        },
+    );
+
+    report.check(
+        "an error from the host or the script stops the call",
+        || {
+            match port.call(
+                script,
+                "pass",
+                &[ScriptValue::Int(1)],
+                &mut NoHost,
+                SAMPLE_BUDGET,
+            ) {
+                Err(ScriptError::Runtime(why)) => ensure(why.contains("echo"), || {
+                    format!("the error does not carry the host's words: {why}")
+                })?,
+                other => return Err(format!("a refused host call gave {other:?}")),
+            }
+            match port.call(script, "fail", &[], &mut NoHost, SAMPLE_BUDGET) {
+                Err(ScriptError::Runtime(_)) => Ok(()),
+                other => Err(format!("fail() gave {other:?}")),
+            }
+        },
+    );
+
+    report.check(
+        "an endless script runs out of budget and the adapter carries on",
+        || {
+            ensure_eq(
+                port.call(script, "spin", &[], &mut NoHost, SAMPLE_BUDGET),
+                Err(ScriptError::BudgetExceeded),
+                "spin()",
+            )?;
+            ensure_eq(
+                port.call(
+                    script,
+                    "add_one",
+                    &[ScriptValue::Int(1)],
+                    &mut NoHost,
+                    SAMPLE_BUDGET,
+                ),
+                Ok(ScriptValue::Int(2)),
+                "add_one(1) after spin()",
+            )
+        },
+    );
+
+    report.check("an unloaded script is gone", || {
+        must(port.unload(script), "unload")?;
+        ensure(!port.has_function(script, "add_one"), || {
+            "an unloaded script still reports a function".to_owned()
+        })?;
+        ensure_eq(
+            port.call(
+                script,
+                "add_one",
+                &[ScriptValue::Int(1)],
+                &mut NoHost,
+                SAMPLE_BUDGET,
+            ),
+            Err(ScriptError::UnknownScript(script)),
+            "call after unload",
+        )
+    });
+
+    report
+}

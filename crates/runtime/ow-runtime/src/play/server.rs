@@ -20,6 +20,7 @@ mod craft;
 mod replay;
 mod script;
 mod town;
+pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod weather;
 mod wildlife;

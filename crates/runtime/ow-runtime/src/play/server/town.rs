@@ -47,7 +47,7 @@ const COUNTER_SIZE_M: Vec3 = Vec3::new(1.6, 1.0, 0.5);
 /// The counter's colour: wood.
 const COUNTER_COLOR: [f32; 4] = [0.42, 0.27, 0.14, 1.0];
 /// A shopkeeper's colour: a green apron.
-const KEEPER_COLOR: [f32; 4] = [0.1, 0.42, 0.22, 1.0];
+pub(crate) const KEEPER_COLOR: [f32; 4] = [0.1, 0.42, 0.22, 1.0];
 /// The colours people on the street wear.
 const STREET_COLORS: [[f32; 4]; 6] = [
     [0.7, 0.2, 0.2, 1.0],
@@ -641,6 +641,15 @@ impl Town {
             .collect()
     }
 
+    /// How many of the shops set up around the players are open at this
+    /// hour of the local day.
+    fn open_shops(&self, hour: f64) -> usize {
+        self.shops
+            .iter()
+            .filter(|unit| !unit.entities.is_empty() && unit.shop.is_open(hour, &self.economy))
+            .count()
+    }
+
     /// Where everyone on the streets is.
     pub(super) fn people_places(&self) -> Vec<Geodetic> {
         self.people.iter().map(|person| person.place).collect()
@@ -727,11 +736,12 @@ impl PlayServer {
                 "play",
                 &format!(
                     "around the players {} shops have their doors open and {} people are \
-                     out on the nearest streets at {:02.0}:{:02.0}",
-                    self.town.counters().len(),
+                     out on the nearest streets at {:02.0}:{:02.0}; {} shops are in reach",
+                    self.town.open_shops(hour),
                     self.town.people.len(),
                     hour.floor(),
-                    (hour.fract() * 60.0).floor()
+                    (hour.fract() * 60.0).floor(),
+                    self.town.counters().len()
                 ),
             );
         }

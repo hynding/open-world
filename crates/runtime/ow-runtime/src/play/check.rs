@@ -25,7 +25,7 @@ mod replay;
 mod town;
 mod traversal;
 
-pub use day::{DayReport, HourSeen, check_day};
+pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
@@ -324,6 +324,8 @@ struct Shared {
     traffic: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
     animals: (usize, usize),
+    /// How many of the people are shopkeepers at their counters.
+    keepers: usize,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -380,6 +382,21 @@ impl ClientModule for Scripted {
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
             .collect();
+        shared.keepers = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Person,
+                        color,
+                        ..
+                    } if color == super::server::KEEPER_COLOR
+                )
+            })
+            .count();
         let drawn_as = |wanted: StandIn| {
             context
                 .snapshot
@@ -527,6 +544,13 @@ impl Session {
                 (local.x, -local.z)
             })
             .collect()
+    }
+
+    /// How many people are out on the streets: everyone drawn as a person
+    /// but the player and the shopkeepers at their counters.
+    fn people_out(&self) -> usize {
+        let shared = lock(&self.shared);
+        shared.people.len().saturating_sub(shared.keepers)
     }
 
     /// How many birds and how many dolphins the client is shown.

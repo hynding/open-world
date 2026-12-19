@@ -1,12 +1,16 @@
 //! The headless check for a whole day: the clock, the weather, the people
 //! and the traffic from one midnight to the next.
 
-use super::{Coast, RATE_HZ, Session, expect};
+use super::{Coast, RATE_HZ, Scripted, Session, Shared, expect, lock};
+use crate::play::{PlayConfig, PlayServer};
+use crate::{ClientPorts, ServerPorts, Simulation};
+use ow_geo::LocalFrame;
 use ow_port_physics::PhysicsPort;
 use ow_rules::RuleSet;
 use ow_session::PlayerActivity;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Site, WeatherKind, WeatherModel, WeatherRules};
+use std::sync::{Arc, Mutex};
 
 /// World seconds that pass in each second of the check: a day in six
 /// minutes.
@@ -28,7 +32,8 @@ pub struct HourSeen {
     pub weather: WeatherKind,
     /// The rain rate the player was told, in millimetres per hour.
     pub rain_mm_h: f64,
-    /// How many people were out on the street.
+    /// How many people were out on the street: shopkeepers at their
+    /// counters are not counted.
     pub people: usize,
     /// How many cars were on the road.
     pub cars: usize,
@@ -117,7 +122,7 @@ fn people_out_in(physics: Box<dyn PhysicsPort>, kind: WeatherKind) -> Result<usi
     expect(told == kind, || {
         format!("the rules hold {kind:?} but the player was told {told:?}")
     })?;
-    Ok(session.people().len())
+    Ok(session.people_out())
 }
 
 /// Lets a whole day pass on `physics` in the made-up town with the player
@@ -218,7 +223,7 @@ pub fn check_day(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DayReport
                 hour,
                 weather: status.weather.kind,
                 rain_mm_h: status.weather.rain_mm_h,
-                people: session.people().len(),
+                people: session.people_out(),
                 cars: before.len(),
                 birds: session.animals().0,
                 dolphins: session.animals().1,
@@ -303,6 +308,134 @@ pub fn check_day(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DayReport
     })
 }
 
+/// What a day somewhere was seen to hold, with nothing expected of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DaySeen {
+    /// The moment the day started at.
+    pub started: WorldTime,
+    /// What was seen at the top of each hour, from the start.
+    pub hours: Vec<HourSeen>,
+    /// The kinds of weather the day had, in the order they came.
+    pub weather: Vec<WeatherKind>,
+    /// The most cars in traffic seen at once.
+    pub most_cars: usize,
+    /// How far the cars in traffic drove in all, in metres.
+    pub traffic_drove_m: f64,
+    /// The nearest two cars' middles came to each other, in metres;
+    /// infinite when two cars were never out together.
+    pub nearest_cars_m: f64,
+    /// The activity the player ended the day in.
+    pub ended: PlayerActivity,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Lets 24 hours pass from the session's start on a set of server
+/// adapters, with one player standing where the session starts, and says
+/// what was there to see. `speed` is the world seconds that pass in each
+/// second of the session; it and waiting for map tiles are laid over the
+/// session's own rules. An adapter set with real map tiles and real
+/// physics shows a day on real streets.
+pub fn observe_day(
+    server_ports: ServerPorts,
+    mut config: PlayConfig,
+    speed: f64,
+) -> Result<DaySeen, String> {
+    if !(speed.is_finite() && speed >= 1.0) {
+        return Err(format!("a day cannot pass at speed {speed}"));
+    }
+    config
+        .rules
+        .set("time.speed", speed)
+        .map_err(|error| format!("the speed is not a rule: {error}"))?;
+    config.lockstep = true;
+    let started = config.start_time;
+    let frame = LocalFrame::at(config.start);
+    let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    simulation
+        .server_mut()
+        .ok_or("no server half")?
+        .add_module(Box::new(PlayServer::new(config)));
+    simulation
+        .client_mut()
+        .ok_or("no client half")?
+        .add_module(Box::new(Scripted(shared.clone())));
+
+    let frames_most = (25.0 * SECONDS_PER_HOUR / speed * RATE_HZ) as u32;
+    let mut seen = DaySeen {
+        started,
+        hours: Vec::new(),
+        weather: Vec::new(),
+        most_cars: 0,
+        traffic_drove_m: 0.0,
+        nearest_cars_m: f64::INFINITY,
+        ended: PlayerActivity::default(),
+        frames: 0,
+    };
+    let mut before: Vec<(f64, f64)> = Vec::new();
+    while seen.frames < frames_most {
+        simulation.advance(1.0 / RATE_HZ);
+        seen.frames += 1;
+        let shared = lock(&shared);
+        let Some(status) = &shared.status else {
+            continue;
+        };
+        seen.ended = status.activity;
+        let since = status.world_seconds - started.unix_seconds;
+        if since >= 24.0 * SECONDS_PER_HOUR {
+            break;
+        }
+        if seen.weather.last() != Some(&status.weather.kind) {
+            seen.weather.push(status.weather.kind);
+        }
+        let cars: Vec<(f64, f64)> = shared
+            .traffic
+            .iter()
+            .map(|place| {
+                let local = frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect();
+        seen.most_cars = seen.most_cars.max(cars.len());
+        for (index, car) in cars.iter().enumerate() {
+            for other in cars.iter().skip(index + 1) {
+                seen.nearest_cars_m = seen
+                    .nearest_cars_m
+                    .min((car.0 - other.0).hypot(car.1 - other.1));
+            }
+            let moved = before
+                .iter()
+                .map(|was| (car.0 - was.0).hypot(car.1 - was.1))
+                .fold(f64::MAX, f64::min);
+            if moved < 1.0 {
+                seen.traffic_drove_m += moved;
+            }
+        }
+        let hour = (since / SECONDS_PER_HOUR).floor() as u32;
+        if since >= 0.0 && hour as usize == seen.hours.len() && hour < 24 {
+            seen.hours.push(HourSeen {
+                hour,
+                weather: status.weather.kind,
+                rain_mm_h: status.weather.rain_mm_h,
+                people: shared.people.len().saturating_sub(shared.keepers),
+                cars: cars.len(),
+                birds: shared.animals.0,
+                dolphins: shared.animals.1,
+            });
+        }
+        before = cars;
+    }
+    expect(seen.hours.len() == 24, || {
+        format!(
+            "only {} hours of the day were seen in {} frames",
+            seen.hours.len(),
+            seen.frames
+        )
+    })?;
+    Ok(seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +446,25 @@ mod tests {
         let report = check_day(|| Box::new(NullPhysics::new())).expect("the day passes");
         assert_eq!(report.hours.len(), 24);
         assert!(report.weather.len() >= 3, "{:?}", report.weather);
+    }
+
+    #[test]
+    fn a_day_is_observed_on_any_set_of_adapters() {
+        let mut ports = ServerPorts::null();
+        ports.geodata = Box::new(Coast::with_town().unwrap().geodata());
+        let mut config = PlayConfig::free_play(Coast::with_town().unwrap().start, 0.0);
+        config.set_local_hour(0.0);
+        let seen = observe_day(ports, config, 480.0).unwrap();
+        assert_eq!(seen.hours.len(), 24);
+        assert!(seen.most_cars >= 1, "{seen:?}");
+        assert_eq!(seen.ended, PlayerActivity::OnFoot);
+        assert!(
+            observe_day(
+                ServerPorts::null(),
+                PlayConfig::free_play(Coast::with_town().unwrap().start, 0.0),
+                0.0
+            )
+            .is_err()
+        );
     }
 }

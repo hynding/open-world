@@ -97,9 +97,30 @@ identically on the headless server".
 - Cars in traffic do not overtake, signal, park or obey lights; at the
   end of a lane each takes a road that leads on, chosen by its own
   number. They stop for people and vehicles in their lane.
+- Cars do not give way where roads cross: two on crossing roads can pass
+  through each other. On the real streets of Santa Monica a day's
+  traffic came within half a metre, middle to middle.
+- Shopkeepers stand at their counters through the night, though a closed
+  shop sells nothing.
 - Animals have no bodies and nothing collides with them.
 - The generated dialogue port answers when it likes, so a session that
   uses it is not replayed exactly; it is off unless an adapter is given.
+
+## Added with the first adapter that runs scripts
+
+- `ow_conformance::check_script_runs` takes `ScriptSamples`: five small
+  functions and a broken script written in the adapter's own language.
+  It checks that every kind of value passes to the host and back
+  unchanged, that the host is called once for each call made, that an
+  error from the host or the script stops the call, that an endless
+  script runs out of budget and leaves the adapter working, and that an
+  unloaded script is gone. The port itself did not change: an adapter
+  learns the host's function names from the calls, not from a list.
+- `play::check::observe_day` lets a day pass on any set of server
+  adapters and returns what each hour held, expecting nothing. An
+  application with real map tiles uses it to show a day on real streets;
+  `check_day` stays the check with expectations, in the made-up town.
+- The count of people out on the street in both leaves out shopkeepers.
 
 ## Sources
 

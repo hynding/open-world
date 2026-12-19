@@ -22,5 +22,6 @@ pub use physics::check_physics;
 pub use render::check_render;
 pub use report::{CheckResult, Report};
 pub use system::{
-    check_dialogue, check_nav, check_platform, check_script, check_task, check_telemetry,
+    ScriptSamples, check_dialogue, check_nav, check_platform, check_script, check_script_runs,
+    check_task, check_telemetry,
 };
