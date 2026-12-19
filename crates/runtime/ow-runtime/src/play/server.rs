@@ -46,6 +46,7 @@ pub use quake::{QuakeWatch, Shake};
 pub use script::HOST_FUNCTIONS;
 pub use town::{ConflictWatch, LawWatch};
 use town::{Panel, Town};
+pub use traffic::TrafficWatch;
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
 

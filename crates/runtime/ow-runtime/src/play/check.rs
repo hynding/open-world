@@ -24,6 +24,7 @@ use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod breach;
+mod collide;
 mod cycle;
 mod damage;
 mod day;
@@ -39,6 +40,7 @@ mod town;
 mod traversal;
 
 pub use breach::{BreachReport, check_breach};
+pub use collide::{CollideReport, check_collide};
 pub use cycle::{CycleReport, check_cycle};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};

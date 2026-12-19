@@ -17,6 +17,7 @@ use ow_built::{BuiltTile, RoadKind};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
@@ -56,6 +57,36 @@ const TURN_FROM_RAD: f64 = 0.5;
 /// How far to the side of a car's line something may be and still be in
 /// its way, in metres.
 const IN_THE_WAY_M: f64 = 1.7;
+/// How near two cars' sides must be to count as touching, in metres:
+/// a little before the bodies meet.
+const TOUCH_MARGIN_M: f64 = 0.25;
+/// How far above or below a player's car a car in traffic may be and
+/// still be run into, in metres.
+const TOUCH_UP_DOWN_M: f32 = 2.5;
+/// How dark a wreck is painted, as a share of its colour.
+const WRECK_SHADE: f32 = 0.35;
+/// How long a driver is told they ran into a car, in seconds.
+const TOLD_FOR_S: f64 = 5.0;
+
+/// How the cars in traffic have fared, kept as a resource of the
+/// server's world for checks and tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrafficWatch {
+    /// How many cars are out.
+    pub cars: usize,
+    /// How many times a player's car has run into one of them.
+    pub struck: u32,
+    /// How many are stopped after being run into, wrecks not counted.
+    pub halted: usize,
+    /// How many are wrecks standing in the road.
+    pub wrecks: usize,
+    /// How many wrecks have been towed away.
+    pub towed: u32,
+    /// The closing speed of the last crash, in metres per second.
+    pub last_closing_m_s: f64,
+    /// Where the car last run into is, if it is still out.
+    pub last_struck: Option<Geodetic>,
+}
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
 /// The room a driver leaves around a person or a thing that is not a
@@ -147,6 +178,12 @@ struct TrafficCar {
     lanes_driven: u64,
     entity: Entity,
     body: Option<BodyId>,
+    /// The share of its strength the car has left, 0 to 1.
+    health: f64,
+    /// How much longer its driver stays stopped after a crash, in seconds.
+    halted_s: f64,
+    /// How long it has stood as a wreck, in seconds, if it is one.
+    wreck_s: Option<f64>,
 }
 
 /// The traffic.
@@ -156,6 +193,12 @@ pub(super) struct Traffic {
     cars: Vec<TrafficCar>,
     settled: BTreeSet<TileId>,
     since_filled: u64,
+    /// The player's cars and the cars in traffic that are touching: the
+    /// number of the one and the id of the other.
+    touching: BTreeSet<(usize, u64)>,
+    watch: TrafficWatch,
+    /// The id of the car last run into.
+    last_struck: Option<u64>,
 }
 
 /// What a car in traffic looks like and how big it is.
@@ -183,6 +226,9 @@ impl Traffic {
             cars: Vec::new(),
             settled: BTreeSet::new(),
             since_filled: FILL_EVERY_TICKS,
+            touching: BTreeSet::new(),
+            watch: TrafficWatch::default(),
+            last_struck: None,
         }
     }
 
@@ -447,6 +493,9 @@ impl Traffic {
                         lanes_driven: 0,
                         entity,
                         body,
+                        health: 1.0,
+                        halted_s: 0.0,
+                        wreck_s: None,
                     });
                 }
             }
@@ -513,7 +562,25 @@ impl Traffic {
             .map(|car| (car.place.to_ecef(), car.heading_rad, car.driver.speed_m_s))
             .collect();
         let mut finished: Vec<usize> = Vec::new();
+        let mut towed: Vec<usize> = Vec::new();
+        let cleared_s = self.rules.wreck_cleared_s.max(0.0);
         for index in 0..self.cars.len() {
+            // A wreck stands until it is towed; a driver who has been
+            // run into sits a while before driving on.
+            if let Some(car) = self.cars.get_mut(index) {
+                if let Some(stood) = car.wreck_s.as_mut() {
+                    *stood += dt;
+                    if *stood >= cleared_s {
+                        towed.push(index);
+                    }
+                    continue;
+                }
+                if car.halted_s > 0.0 {
+                    car.halted_s -= dt;
+                    car.driver.speed_m_s = 0.0;
+                    continue;
+                }
+            }
             let Some(car) = self.cars.get(index) else {
                 continue;
             };
@@ -581,7 +648,8 @@ impl Traffic {
         }
 
         // Cars at the end of their lanes carry on along another, or go.
-        let mut leaving: Vec<usize> = Vec::new();
+        self.watch.towed += towed.len() as u32;
+        let mut leaving: Vec<usize> = towed;
         for index in finished {
             let next = self.cars.get(index).and_then(|car| self.next_lane(car));
             let Some(car) = self.cars.get_mut(index) else {
@@ -703,6 +771,7 @@ impl PlayServer {
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.step_collisions(dt, context);
         let hour = self.hour(context.clock.simulated_seconds());
         let shape = self.traffic_shape();
         let physics = &mut *context.ports.physics;
@@ -745,5 +814,148 @@ impl PlayServer {
             &weather,
             shape,
         );
+    }
+}
+
+impl Traffic {
+    fn watch(&self) -> TrafficWatch {
+        TrafficWatch {
+            cars: self.cars.len(),
+            halted: self
+                .cars
+                .iter()
+                .filter(|car| car.wreck_s.is_none() && car.halted_s > 0.0)
+                .count(),
+            wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
+            last_struck: self.last_struck.and_then(|id| {
+                self.cars
+                    .iter()
+                    .find(|car| car.id == id)
+                    .map(|car| car.place)
+            }),
+            ..self.watch
+        }
+    }
+}
+
+/// A player's car that ran into a car in traffic.
+struct Collision {
+    driver: Option<PeerId>,
+    closing_m_s: f64,
+    health: f64,
+    wreck: bool,
+}
+
+impl PlayServer {
+    /// Has the players' cars run into the cars in traffic. A car in
+    /// traffic is on rails and is not shoved; the two are taken to be
+    /// of one mass and to stick, so each loses half the closing speed.
+    /// The player's car is slowed by that here and its damage follows
+    /// from the loss of speed; the car in traffic loses strength by the
+    /// same rule, stops, and is a wreck if little of it is left.
+    fn step_collisions(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let rules = self.traffic.rules;
+        let half_wide = self.car_rules.width_m * 0.5;
+        let half_long = self.car_rules.length_m * 0.5;
+        // The other car as two discs, one at each end.
+        let disc_m = half_wide;
+        let ends_m = (half_long - half_wide).max(0.0);
+        let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
+        let mut collisions: Vec<Collision> = Vec::new();
+        for (index, unit) in self.cars.iter().enumerate() {
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            let to_car = state.transform.rotation.inverse();
+            let velocity = state.linear_velocity.as_dvec3();
+            for car in &mut self.traffic.cars {
+                let frame = LocalFrame::at(car.place);
+                let along = frame.orientation()
+                    * DVec3::new(car.heading_rad.sin(), 0.0, -car.heading_rad.cos());
+                let middle = car.place.to_ecef();
+                let touches = [-ends_m, ends_m].into_iter().any(|end| {
+                    let offset =
+                        to_car * (middle + along * end - state.transform.translation).as_vec3();
+                    f64::from(offset.x.abs()) < half_wide + disc_m + TOUCH_MARGIN_M
+                        && f64::from(offset.z.abs()) < half_long + disc_m + TOUCH_MARGIN_M
+                        && offset.y.abs() < TOUCH_UP_DOWN_M
+                });
+                if !touches {
+                    continue;
+                }
+                touching.insert((index, car.id));
+                if self.traffic.touching.contains(&(index, car.id)) {
+                    continue;
+                }
+                let toward = (middle - state.transform.translation).normalize_or(DVec3::ZERO);
+                let closing = (velocity - along * car.driver.speed_m_s).dot(toward);
+                if closing < rules.crash_from_m_s.max(0.0) {
+                    continue;
+                }
+                let lost = closing * 0.5;
+                let _ = context.ports.physics.set_body_velocity(
+                    unit.body,
+                    (velocity - toward * lost).as_vec3(),
+                    state.angular_velocity,
+                );
+                let (share, _) = ow_destruction::crash(lost, dt, &self.damage.rules);
+                car.health = (car.health - share).max(0.0);
+                car.driver.speed_m_s = 0.0;
+                car.halted_s = rules.stopped_after_crash_s.max(0.0);
+                let wreck = car.health < rules.wreck_below;
+                if wreck && car.wreck_s.is_none() {
+                    car.wreck_s = Some(0.0);
+                }
+                if let Some(Appearance::Figure { color, .. }) =
+                    context.world.get_mut::<Appearance>(car.entity)
+                {
+                    let shade = if wreck {
+                        WRECK_SHADE
+                    } else {
+                        WRECK_SHADE + (1.0 - WRECK_SHADE) * car.health as f32
+                    };
+                    let paint = COLORS[(car.id % COLORS.len() as u64) as usize];
+                    *color = [paint[0] * shade, paint[1] * shade, paint[2] * shade, 1.0];
+                }
+                self.traffic.watch.struck += 1;
+                self.traffic.watch.last_closing_m_s = closing;
+                self.traffic.last_struck = Some(car.id);
+                collisions.push(Collision {
+                    driver: unit.driver,
+                    closing_m_s: closing,
+                    health: car.health,
+                    wreck,
+                });
+            }
+        }
+        self.traffic.touching = touching;
+        let heat = self.town.law.collision_heat;
+        let until = context.clock.simulated_seconds() + TOLD_FOR_S;
+        for collision in collisions {
+            let state = if collision.wreck {
+                "is a wreck".to_owned()
+            } else {
+                format!(
+                    "has {:.0}% of its strength left and has stopped",
+                    collision.health * 100.0
+                )
+            };
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "a car ran into a car in traffic at {:.0} m/s, which {state}",
+                    collision.closing_m_s
+                ),
+            );
+            let Some(peer) = collision.driver else {
+                continue;
+            };
+            let law = self.offend(peer, heat, context);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((format!("You ran into a car.{law}"), until));
+            }
+        }
+        context.world.insert_resource(self.traffic.watch());
     }
 }

@@ -25,6 +25,18 @@ rule_struct! {
         braking_m_s2: 2.5,
         /// The hardest a driver brakes, in metres per second squared.
         hardest_braking_m_s2: 8.0,
+        /// The slowest closing speed at which a player's car running
+        /// into one in traffic counts as a crash, in metres per second.
+        crash_from_m_s: 1.5,
+        /// How long a driver whose car has been run into stays stopped
+        /// before driving on, in seconds.
+        stopped_after_crash_s: 20.0,
+        /// A car in traffic with less than this share of its strength
+        /// left is a wreck and is not driven on.
+        wreck_below: 0.4,
+        /// How long a wreck stands in the road before it is towed
+        /// away, in seconds.
+        wreck_cleared_s: 180.0,
     }
 }
 
