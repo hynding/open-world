@@ -186,18 +186,26 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
         input.forward = 0.0;
         input.jump = true;
     });
+    // Backing away may have run into another car: every one that was
+    // struck is waited for.
+    let waits = ((STOPPED_S + CLEARED_S) * 3.0 * super::RATE_HZ) as u32;
+    for _ in 0..waits {
+        session.step()?;
+        let now = traffic(&session);
+        if now.halted == 0 && now.wrecks == 0 {
+            break;
+        }
+    }
+    let settled = traffic(&session);
+    expect(settled.halted == 0 && settled.wrecks == 0, || {
+        format!("the cars that were run into never drove on or were towed: {settled:?}")
+    })?;
     if wreck {
-        session.run("the wreck standing", CLEARED_S)?;
-        let cleared = traffic(&session);
-        expect(cleared.towed == 1 && cleared.wrecks == 0, || {
-            format!("the wreck was not towed away: {cleared:?}")
+        expect(settled.towed >= 1, || {
+            format!("the wreck was not towed away: {settled:?}")
         })?;
-    } else {
-        session.run("the driver sitting", STOPPED_S + 6.0)?;
-        let going = traffic(&session);
-        expect(going.halted == 0 && going.wrecks == 0, || {
-            format!("the driver never drove on: {going:?}")
-        })?;
+    } else if settled.struck == 1 {
+        session.run("the driver driving on", 3.0)?;
         if let Some(now_at) = struck_at(&session) {
             let moved = (now_at.0 - stood_at.0).hypot(now_at.1 - stood_at.1);
             expect(moved > 1.0, || {

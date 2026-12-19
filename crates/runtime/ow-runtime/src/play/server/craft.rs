@@ -701,6 +701,12 @@ impl PlayServer {
             return false;
         };
         self.crafts[index].rider = Some(peer);
+        if matches!(self.crafts[index].craft, Craft::Cycle(_)) {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "play", "a player got on a bicycle");
+        }
         if let Some(player) = self.players.get_mut(&peer) {
             player.riding = Some(index);
             if let Some(body) = player.body.take() {
