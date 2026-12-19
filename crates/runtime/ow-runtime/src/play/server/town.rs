@@ -8,14 +8,17 @@
 //! goes, while a shop's stock is remembered for the whole session.
 
 mod knock;
+mod law;
 
 pub use knock::ConflictWatch;
+pub use law::LawWatch;
 
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{
-    Composure, ConflictRules, Identity, Thrown, Topic, Walker, identity, say, share_outdoors,
+    Composure, ConflictRules, Identity, LawRules, Thrown, Topic, Walker, identity, say,
+    share_outdoors,
 };
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
@@ -178,6 +181,12 @@ pub(super) struct Town {
     people: Vec<Person>,
     /// How people come to harm and what follows.
     pub(super) conflict: ConflictRules,
+    /// How the law answers harm done to people.
+    pub(super) law: LawRules,
+    /// The officers out looking for players.
+    officers: Vec<law::Officer>,
+    /// What the law has done in this session.
+    law_watch: LawWatch,
     /// How many times someone has been knocked down in this session.
     knocked: u32,
     /// What drivers have been fined in this session, in cents.
@@ -238,13 +247,16 @@ fn given(person: &Identity) -> &str {
 }
 
 impl Town {
-    pub(super) fn new(economy: EconomyRules, conflict: ConflictRules) -> Self {
+    pub(super) fn new(economy: EconomyRules, conflict: ConflictRules, law: LawRules) -> Self {
         Self {
             catalogue: Catalogue::built_in(),
             economy,
             shops: Vec::new(),
             people: Vec::new(),
             conflict,
+            law,
+            officers: Vec::new(),
+            law_watch: LawWatch::default(),
             knocked: 0,
             fines_cents: 0,
             last_thrown_m: 0.0,
@@ -791,6 +803,7 @@ impl PlayServer {
         }
 
         self.step_knocks(dt, context);
+        self.step_law(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.cars.iter().map(|unit| unit.place));

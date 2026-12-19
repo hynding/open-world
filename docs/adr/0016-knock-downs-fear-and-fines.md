@@ -49,14 +49,14 @@ people on the street as if they were not there.
   strikes, and a player on foot walks through them.
 - A knock-down is not kept in a save and is not in the damage book; it
   is over in seconds.
-- The fine is the only consequence. There is no law response, no
-  witness, and nobody remembers.
+- The fine was the only consequence until decision 0017 added the
+  law's attention.
 
 ## Not yet done
 
-- Pushes, grapples, strikes, blocks, ranged equipment, explosives,
-  injury by body region, first aid and the law response in the plan's
-  table. None of it exists.
+- Pushes and a first law response came with decision 0017. Grapples,
+  strikes, blocks, ranged equipment, explosives, injury by body region
+  and first aid in the plan's table do not exist.
 - Only the player's car knocks people down. Traffic does not, and nor
   do the motorcycle, the boat or the aeroplane.
 - A player is knocked down only by a fall, not by a vehicle or a blow.

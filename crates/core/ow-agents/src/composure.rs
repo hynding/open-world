@@ -39,11 +39,24 @@ rule_struct! {
         /// A player who lands faster than this is knocked down, in
         /// metres per second.
         fall_knock_m_s: 9.0,
+        /// How far in front of them a player on foot can push someone,
+        /// in metres.
+        push_reach_m: 1.6,
+        /// How fast someone pushed is sent backwards, in metres per second.
+        push_m_s: 3.0,
+        /// How long someone pushed over sits before getting up, in seconds.
+        push_down_seconds: 2.0,
+        /// People this near a push hurry away, in metres.
+        push_seen_within_m: 8.0,
     }
 }
 
 /// The pull of gravity, in metres per second squared.
 const G_M_S2: f64 = 9.806_65;
+
+/// How fast someone pushed leaves the ground, as a share of the speed
+/// they are pushed at.
+const PUSH_HOP_SHARE: f64 = 0.3;
 
 /// How someone is holding up.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -103,6 +116,18 @@ impl Composure {
         }
         *self = Self::Down {
             left_s: rules.down_seconds.max(0.0),
+        };
+        true
+    }
+
+    /// Pushes them over, if the rules allow it: a shorter time down
+    /// than a blow from a car. Returns true when they went down.
+    pub fn push(&mut self, rules: &ConflictRules) -> bool {
+        if rules.enabled < 0.5 || !self.can_be_knocked() || rules.push_m_s <= 0.0 {
+            return false;
+        }
+        *self = Self::Down {
+            left_s: rules.push_down_seconds.max(0.0),
         };
         true
     }
@@ -176,6 +201,21 @@ impl Thrown {
         }
     }
 
+    /// Someone at `at` pushed by hand towards the compass direction
+    /// `heading_rad`: sent backwards at the push's speed with a small hop.
+    pub fn pushed(at: (f64, f64, f64), heading_rad: f64, rules: &ConflictRules) -> Self {
+        let speed = rules.push_m_s.max(0.0);
+        Self {
+            from: (at.0, at.1),
+            at,
+            velocity: (
+                heading_rad.sin() * speed,
+                heading_rad.cos() * speed,
+                (speed * PUSH_HOP_SHARE).min(rules.lift_m_s.max(0.0)),
+            ),
+        }
+    }
+
     /// Moves them for `dt` seconds over ground at `ground_up_m`: through
     /// the air under gravity, then sliding to a stop. Returns true once
     /// they lie still.
@@ -242,6 +282,29 @@ mod tests {
         assert!(person.is_fleeing(), "a second fright starts the time again");
         person.pass(1.0, &rules);
         assert_eq!(person, Composure::Calm);
+    }
+
+    #[test]
+    fn someone_pushed_sits_down_a_step_back_and_is_up_sooner() {
+        let rules = ConflictRules::default();
+        let mut person = Composure::Calm;
+        assert!(person.push(&rules));
+        assert!(!person.push(&rules), "nobody is pushed over twice");
+        let mut thrown = Thrown::pushed((0.0, 0.0, 0.0), std::f64::consts::FRAC_PI_2, &rules);
+        let mut seconds = 0.0;
+        while !thrown.step(0.01, 0.0, &rules) {
+            seconds += 0.01;
+            assert!(seconds < 5.0);
+        }
+        assert!(thrown.at.0 > 0.4 && thrown.at.0 < 3.0, "{thrown:?}");
+        assert!(thrown.at.1.abs() < 1e-6);
+        person.pass(rules.push_down_seconds + 0.1, &rules);
+        assert!(!person.is_flat());
+        let off = ConflictRules {
+            enabled: 0.0,
+            ..rules
+        };
+        assert!(!Composure::Calm.clone().push(&off));
     }
 
     #[test]

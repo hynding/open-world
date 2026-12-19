@@ -107,8 +107,9 @@ struct Held {
 /// W, A, S and D move, Shift sprints, Space jumps (or pulls the handbrake),
 /// C crouches, E uses what is near, F works the gear (the jetpack on the
 /// ground, the wingsuit and then the parachute in the air), G fires the
-/// grappling hook where the camera looks and lets it go, and V switches
-/// between the camera behind and the view from the eyes. In water Space
+/// grappling hook where the camera looks and lets it go, Q pushes whoever
+/// stands just in front, and V switches between the camera behind and the
+/// view from the eyes. In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer
 /// button and moving it looks around, as do the arrow keys; the wheel
@@ -129,6 +130,7 @@ pub struct PlayControls {
     choice: u8,
     choice_presses: u32,
     bag_presses: u32,
+    push_presses: u32,
     /// The name being typed into the search, while one is.
     typing: Option<String>,
     /// A name that has been typed and not yet taken.
@@ -148,6 +150,7 @@ impl PlayControls {
             choice: 0,
             choice_presses: 0,
             bag_presses: 0,
+            push_presses: 0,
             typing: None,
             asked: None,
             sequence: 0,
@@ -233,6 +236,9 @@ impl PlayControls {
                         Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
                         Key::V if pressed => self.rig.toggle(),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::Q if pressed => {
+                            self.push_presses = self.push_presses.wrapping_add(1);
+                        }
                         Key::Escape if pressed => self.choose(0),
                         Key::T if pressed => {
                             // Nothing stays held while a name is typed.
@@ -289,6 +295,7 @@ impl PlayControls {
             choice: self.choice,
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
+            push_presses: self.push_presses,
         }
     }
 

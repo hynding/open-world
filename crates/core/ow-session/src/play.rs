@@ -8,7 +8,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 6;
+pub const PLAY_FORMAT_VERSION: u32 = 7;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -80,6 +80,9 @@ pub struct PlayerInput {
     /// How many times the belongings control has been pressed: it opens
     /// and closes the list of what the player carries.
     pub bag_presses: u32,
+    /// How many times the push control has been pressed: on foot, it
+    /// pushes whoever stands just in front.
+    pub push_presses: u32,
 }
 
 impl PlayerInput {
@@ -103,6 +106,7 @@ impl PlayerInput {
         w.u8(self.choice);
         w.varint(u64::from(self.choice_presses));
         w.varint(u64::from(self.bag_presses));
+        w.varint(u64::from(self.push_presses));
         w.into_bytes()
     }
 
@@ -137,6 +141,7 @@ impl PlayerInput {
             || -> Result<u32, WireError> { Ok(r.varint()?.min(u64::from(u32::MAX)) as u32) };
         let choice_presses = presses()?;
         let bag_presses = presses()?;
+        let push_presses = presses()?;
         Ok(Self {
             sequence,
             forward,
@@ -153,6 +158,7 @@ impl PlayerInput {
             choice,
             choice_presses,
             bag_presses,
+            push_presses,
         })
     }
 }
@@ -513,6 +519,7 @@ mod tests {
             choice: 4,
             choice_presses: 6,
             bag_presses: 1,
+            push_presses: 5,
         };
         let bytes = input.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::Input));

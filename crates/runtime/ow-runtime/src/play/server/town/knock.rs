@@ -33,7 +33,7 @@ const BACK_WITHIN_M: f64 = 0.3;
 const TOLD_FOR_S: f64 = 8.0;
 /// How often the watch kept for checks and tools is brought up to
 /// date, in ticks.
-const WATCH_EVERY_TICKS: u64 = 30;
+pub(super) const WATCH_EVERY_TICKS: u64 = 30;
 
 /// What has happened to the people of a session, kept as a resource of
 /// the server's world for checks and tools to read.
@@ -79,7 +79,7 @@ struct Knocked {
 
 impl Person {
     /// Where they are in their road's frame: metres east and north.
-    fn local(&self) -> (f64, f64) {
+    pub(super) fn local(&self) -> (f64, f64) {
         let local = self.frame.to_local(self.place.to_ecef());
         (local.x, -local.z)
     }
@@ -146,15 +146,16 @@ impl Town {
         knocked
     }
 
-    /// Sets the people near `at` running away from it along their roads.
-    /// Returns how many started to run.
-    fn frighten(&mut self, at: Geodetic, rules: &ConflictRules) -> usize {
+    /// Sets the people within `within_m` metres of `at` running away
+    /// from it along their roads. Returns how many started to run.
+    pub(super) fn frighten(&mut self, at: Geodetic, within_m: f64) -> usize {
+        let rules = self.conflict;
         let mut ran = 0;
         for person in &mut self.people {
-            if apart(at, person.place).0 > rules.flee_within_m {
+            if apart(at, person.place).0 > within_m {
                 continue;
             }
-            let started = person.composure.frighten(rules);
+            let started = person.composure.frighten(&rules);
             if !person.composure.is_fleeing() {
                 continue;
             }
@@ -290,19 +291,20 @@ impl PlayServer {
         let now = context.clock.simulated_seconds();
         for blow in knocked {
             self.town.knocked += 1;
-            let ran = self.town.frighten(blow.at, &rules);
+            let ran = self.town.frighten(blow.at, rules.flee_within_m);
             let fine_cents = (rules.fine_dollars.max(0.0) * 100.0).round() as i64;
-            let driver = self
-                .cars
-                .get(blow.car)
-                .and_then(|unit| unit.driver)
-                .and_then(|peer| self.players.get_mut(&peer));
+            let peer = self.cars.get(blow.car).and_then(|unit| unit.driver);
+            let follows = match peer {
+                Some(peer) => self.offend(peer, self.town.law.knock_heat, context),
+                None => "",
+            };
+            let driver = peer.and_then(|peer| self.players.get_mut(&peer));
             let fined = if let (Some(player), true) = (driver, fine_cents > 0) {
                 // A fine is owed whether or not it can be paid.
                 player.inventory.money_cents -= fine_cents;
                 player.said = Some((
                     format!(
-                        "You knocked someone down. Fine: {}.",
+                        "You knocked someone down. Fine: {}.{follows}",
                         money_text(fine_cents)
                     ),
                     now + TOLD_FOR_S,

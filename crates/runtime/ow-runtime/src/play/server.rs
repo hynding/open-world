@@ -38,7 +38,7 @@ use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use script::HOST_FUNCTIONS;
-pub use town::ConflictWatch;
+pub use town::{ConflictWatch, LawWatch};
 use town::{Panel, Town};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
@@ -183,6 +183,9 @@ struct Player {
     grapple_presses: u32,
     choice_presses: u32,
     bag_presses: u32,
+    push_presses: u32,
+    /// The attention of the law the player has drawn.
+    attention: ow_agents::Attention,
     /// What the player carries, and their money.
     inventory: Inventory,
     /// What the player has open in front of them.
@@ -445,6 +448,7 @@ impl PlayServer {
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
+        let mut law_rules = ow_agents::LawRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -459,6 +463,7 @@ impl PlayServer {
             .and_then(|()| destruction_rules.apply(&rules))
             .and_then(|()| fire_rules.apply(&rules))
             .and_then(|()| conflict_rules.apply(&rules))
+            .and_then(|()| law_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -474,7 +479,7 @@ impl PlayServer {
             crafts: Vec::new(),
             craft_spawned: [false; 3],
             gear,
-            town: Town::new(economy, conflict_rules),
+            town: Town::new(economy, conflict_rules, law_rules),
             traffic: traffic::Traffic::new(traffic_rules),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -510,6 +515,7 @@ impl PlayServer {
             self.damage.rules.rule_set(),
             self.damage.fire_rules.rule_set(),
             self.town.conflict.rule_set(),
+            self.town.law.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -675,6 +681,8 @@ impl PlayServer {
                 grapple_presses: 0,
                 choice_presses: 0,
                 bag_presses: 0,
+                push_presses: 0,
+                attention: ow_agents::Attention::default(),
                 inventory,
                 panel: Panel::Closed,
                 tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
@@ -1646,6 +1654,13 @@ impl ServerModule for PlayServer {
             if input.bag_presses != player.bag_presses {
                 player.bag_presses = input.bag_presses;
                 self.bag_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.push_presses != player.push_presses {
+                player.push_presses = input.push_presses;
+                self.push_pressed(peer, context);
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
