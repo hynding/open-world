@@ -131,6 +131,13 @@ pub(super) struct Table {
     pub(super) seats: Vec<Seat>,
     pub(super) frame: LocalFrame,
     pub(super) frames: u32,
+    /// The host's clock, in seconds, when the server's ticks are to be
+    /// timed. A check reads no clock of its own.
+    pub(super) clock: Option<Box<dyn FnMut() -> f64>>,
+    /// The time the server's ticks have taken since this was last
+    /// cleared, by the host's clock: the sum and the longest, in
+    /// seconds, and how many ticks.
+    pub(super) ticked: (f64, f64, u32),
 }
 
 impl Table {
@@ -181,7 +188,21 @@ impl Table {
     pub(super) fn step(&mut self) {
         let dt = 1.0 / RATE_HZ;
         self.hub.advance(dt);
-        self.server.tick();
+        match &mut self.clock {
+            Some(clock) => {
+                let before = clock();
+                self.server.tick();
+                let took = (clock() - before).max(0.0);
+                self.ticked = (
+                    self.ticked.0 + took,
+                    self.ticked.1.max(took),
+                    self.ticked.2 + 1,
+                );
+            }
+            None => {
+                self.server.tick();
+            }
+        }
         for seat in &mut self.seats {
             seat.client.frame(dt);
         }
@@ -290,6 +311,8 @@ pub(super) fn table(
         seats: Vec::new(),
         frame: LocalFrame::at(coast.start),
         frames: 0,
+        clock: None,
+        ticked: (0.0, 0.0, 0),
     })
 }
 

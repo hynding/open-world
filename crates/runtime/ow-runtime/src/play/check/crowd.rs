@@ -52,6 +52,10 @@ pub struct CrowdReport {
     pub walked_m: f64,
     /// How many times the server advanced the world.
     pub ticks: u32,
+    /// How long one tick of the server took while the crowd walked, by
+    /// the host's clock: the mean and the longest, in seconds. `None`
+    /// when the check was given no clock.
+    pub server_tick_s: Option<(f64, f64)>,
 }
 
 /// How far each of the people nearest the player in one seat is shown
@@ -84,9 +88,27 @@ fn nearest_apart_m(table: &Table, seat: usize) -> Option<f64> {
 
 /// Runs the crowd check on the given physics adapter.
 pub fn check_crowd(physics: impl FnOnce() -> Box<dyn PhysicsPort>) -> Result<CrowdReport, String> {
-    let mut table = table(physics(), |config| {
+    crowd(physics(), None)
+}
+
+/// Runs the crowd check and times the server's ticks while the crowd
+/// walks, by a clock the host gives: a function that returns seconds
+/// that only go up. The check has no clock of its own.
+pub fn check_crowd_timed(
+    physics: impl FnOnce() -> Box<dyn PhysicsPort>,
+    clock: Box<dyn FnMut() -> f64>,
+) -> Result<CrowdReport, String> {
+    crowd(physics(), Some(clock))
+}
+
+fn crowd(
+    physics: Box<dyn PhysicsPort>,
+    clock: Option<Box<dyn FnMut() -> f64>>,
+) -> Result<CrowdReport, String> {
+    let mut table = table(physics, |config| {
         let _ = config.rules.set("session.max_players", CROWD as f64);
     })?;
+    table.clock = clock;
     for _ in 0..CROWD {
         table.sit();
     }
@@ -115,7 +137,10 @@ pub fn check_crowd(physics: impl FnOnce() -> Box<dyn PhysicsPort>) -> Result<Cro
         shared.input.heading_rad = (index as f32 / (CROWD - 1) as f32 - 0.5) * 2.4;
         shared.input.forward = 1.0;
     }
+    table.ticked = (0.0, 0.0, 0);
     table.run(WALK_SECONDS);
+    let server_tick_s = (table.clock.is_some() && table.ticked.2 > 0)
+        .then(|| (table.ticked.0 / f64::from(table.ticked.2), table.ticked.1));
     let sent: Vec<f64> = table
         .seats
         .iter()
@@ -177,6 +202,7 @@ pub fn check_crowd(physics: impl FnOnce() -> Box<dyn PhysicsPort>) -> Result<Cro
         nearest_apart_m: nearest_apart,
         walked_m,
         ticks: table.frames,
+        server_tick_s,
     })
 }
 
