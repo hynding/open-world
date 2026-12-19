@@ -8,7 +8,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 7;
+pub const PLAY_FORMAT_VERSION: u32 = 8;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -199,11 +199,13 @@ pub enum PlayerActivity {
     Down,
     /// At the controls of a submersible.
     Submerged,
+    /// Riding a breaking wave on a board.
+    Surfing,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -220,6 +222,7 @@ impl PlayerActivity {
         Self::Riding,
         Self::Down,
         Self::Submerged,
+        Self::Surfing,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -241,6 +244,7 @@ impl PlayerActivity {
             Self::Riding => "riding",
             Self::Down => "knocked down",
             Self::Submerged => "in a submersible",
+            Self::Surfing => "surfing",
         }
     }
 

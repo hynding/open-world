@@ -593,6 +593,24 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 shade(color, 0.8),
             );
         }
+        StandIn::Surfer => {
+            // A board, pale, and someone standing on it.
+            const BOARD: [f32; 4] = [0.93, 0.9, 0.8, 1.0];
+            let board = (h * 0.04).max(0.05);
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + board * 0.5, 0.0),
+                Vec3::new(w, board, l),
+                BOARD,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + board * 0.5, -l * 0.47),
+                Vec3::new(w * 0.6, board, l * 0.08),
+                BOARD,
+            );
+            push_person(&mut mesh, w * 0.9, h - board, w * 0.5, floor + board, color);
+        }
         StandIn::Submersible => {
             // Two skids, the pressure hull, a glass nose, a hatch tower
             // on top and a thruster each side of the stern.
@@ -692,6 +710,7 @@ mod figure_tests {
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
+            (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());

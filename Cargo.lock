@@ -130,6 +130,7 @@ name = "ow-ocean"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-rules",
 ]
 
 [[package]]

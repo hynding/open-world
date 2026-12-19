@@ -16,16 +16,19 @@ pub enum GearKind {
     Grapple,
     /// A fishing rod.
     Rod,
+    /// A surfboard.
+    Board,
 }
 
 impl GearKind {
     /// Every kind of gear.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Parachute,
         Self::Wingsuit,
         Self::Jetpack,
         Self::Grapple,
         Self::Rod,
+        Self::Board,
     ];
 
     /// The word for this gear in an item definition.
@@ -36,6 +39,7 @@ impl GearKind {
             Self::Jetpack => "jetpack",
             Self::Grapple => "grapple",
             Self::Rod => "rod",
+            Self::Board => "board",
         }
     }
 
@@ -231,6 +235,13 @@ mass 0.9
 price 45.00
 effect gear rod
 sold-by sport general hardware
+
+item surfboard
+name Surfboard
+mass 3.2
+price 320.00
+effect gear board
+sold-by sport
 ";
 
 /// A set of item definitions, by identifier.
@@ -435,7 +446,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 17);
+        assert_eq!(catalogue.len(), 18);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -499,7 +510,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 18);
+        assert_eq!(catalogue.len(), 19);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

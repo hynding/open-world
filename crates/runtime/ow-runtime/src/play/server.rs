@@ -27,6 +27,7 @@ mod pet;
 mod quake;
 mod replay;
 mod script;
+mod surf;
 mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
@@ -44,6 +45,7 @@ use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use pet::PetWatch;
 pub use quake::{QuakeWatch, Shake};
 pub use script::HOST_FUNCTIONS;
+pub use surf::SurfWatch;
 pub use town::{ConflictWatch, LawWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -217,6 +219,11 @@ struct Player {
     script_step: Option<usize>,
     /// Something the script said, and the second of play it is shown until.
     said: Option<(String, f64)>,
+    /// The wave the player is riding, if they are on one.
+    surf: Option<ow_ocean::Ride>,
+    /// The number of the last wave they caught: nobody catches the same
+    /// wave twice.
+    surfed: Option<i64>,
     sprinting: bool,
     /// Whether the player is on their feet or knocked down.
     composure: ow_agents::Composure,
@@ -425,6 +432,7 @@ pub struct PlayServer {
     quakes: quake::Quakes,
     pets: pet::Pets,
     fishing: fishing::Fishing,
+    surf: surf::Surfing,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -496,6 +504,7 @@ impl PlayServer {
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
+        let mut surf_rules = ow_ocean::SurfRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -514,6 +523,7 @@ impl PlayServer {
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
+            .and_then(|()| surf_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -536,6 +546,7 @@ impl PlayServer {
             quakes: quake::Quakes::new(quake_rules),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
+            surf: surf::Surfing::new(surf_rules),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -572,6 +583,7 @@ impl PlayServer {
             self.quakes.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
+            self.surf.rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -641,6 +653,8 @@ impl PlayServer {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
             PlayerActivity::Down
+        } else if player.surf.is_some() {
+            PlayerActivity::Surfing
         } else {
             match player.character.mode {
                 Mode::OnFoot => PlayerActivity::OnFoot,
@@ -754,6 +768,8 @@ impl PlayServer {
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
+                surf: None,
+                surfed: None,
                 composure: ow_agents::Composure::Calm,
                 sprinting: false,
             },
@@ -1322,6 +1338,9 @@ impl PlayServer {
         if let Some(prompt) = self.craft_prompt(player) {
             return prompt;
         }
+        if let Some(prompt) = self.surf_prompt(peer, seconds) {
+            return prompt;
+        }
         let here = player.place.to_ecef();
         if self
             .cars
@@ -1343,6 +1362,10 @@ impl PlayServer {
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let conflict = self.town.conflict;
         let people_in_the_way = self.town.people_standing();
+        let surf_rules = self.surf.rules;
+        let surf_map = self.surf_map();
+        let sea_level = self.config.ocean.level_m(seconds);
+        let mut rides_ended: Vec<(PeerId, f64, bool)> = Vec::new();
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
             let Some(player) = self.players.get_mut(&peer) else {
@@ -1371,6 +1394,15 @@ impl PlayServer {
                 // Breathing gear that is carried makes a breath last longer.
                 let mut rules = self.character_rules;
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
+                // Someone with a board paddles faster than they swim.
+                if player
+                    .inventory
+                    .has_gear(ow_inventory::GearKind::Board, &self.town.catalogue)
+                {
+                    let times = surf_rules.paddle_times.max(1.0);
+                    rules.swim_speed_m_s *= times;
+                    rules.swim_sprint_speed_m_s *= times;
+                }
                 let around = Around {
                     frame,
                     ground: &self.ground,
@@ -1421,24 +1453,58 @@ impl PlayServer {
                         jump: input.jump && !down,
                         dive: input.crouch && !down,
                     };
-                    let report = player.character.step(dt, &intent, &rules, &around);
-                    // A hard landing on the ground that is survived
-                    // knocks the player down.
-                    if let Some(landed_m_s) = report.landed_m_s
-                        && landed_m_s >= conflict.fall_knock_m_s
-                        && player.character.mode == Mode::OnFoot
-                        && player.character.health > 0.0
-                        && player.composure.knock(landed_m_s, &conflict)
-                    {
-                        knocked_by_fall = Some(landed_m_s);
+                    if let Some(mut ride) = player.surf.take() {
+                        // On a wave: carried with its crest, trimming
+                        // along its face.
+                        let ((east, north), heading) =
+                            ride.step(dt, f64::from(intent.right), seconds, &surf_rules);
+                        let to = surf_map.place(east, north);
+                        let depth = self
+                            .ground
+                            .height_m(to.latitude_rad, to.longitude_rad)
+                            .map(|floor| sea_level - floor);
+                        let came_off = intent.dive || intent.forward < -0.5 || down;
+                        match depth {
+                            Some(depth)
+                                if depth > surf_rules.end_depth_m
+                                    && !came_off
+                                    && player.character.is_alive() =>
+                            {
+                                let local = frame.to_local(to.to_ecef());
+                                let was = player.character.position;
+                                let height = sea_level + surf_rules.face_m(depth) * 0.5;
+                                player.character.position = DVec3::new(local.x, height, local.z);
+                                player.character.velocity =
+                                    (player.character.position - was) / dt.max(1e-6);
+                                player.character.velocity.y = 0.0;
+                                player.character.facing_rad = heading;
+                                player.character.mode = Mode::Swimming;
+                                player.surf = Some(ride);
+                            }
+                            _ => rides_ended.push((peer, ride.ridden_m, came_off)),
+                        }
+                        player.world_known = true;
+                        player.sprinting = false;
+                    } else {
+                        let report = player.character.step(dt, &intent, &rules, &around);
+                        // A hard landing on the ground that is survived
+                        // knocks the player down.
+                        if let Some(landed_m_s) = report.landed_m_s
+                            && landed_m_s >= conflict.fall_knock_m_s
+                            && player.character.mode == Mode::OnFoot
+                            && player.character.health > 0.0
+                            && player.composure.knock(landed_m_s, &conflict)
+                        {
+                            knocked_by_fall = Some(landed_m_s);
+                        }
+                        player.world_known = report.world_known;
+                        player.footsteps += u32::from(report.footstep);
+                        player.splashes += u32::from(report.splashed);
+                        player.landings +=
+                            u32::from(report.landed_m_s.is_some_and(|speed| speed > 1.0));
+                        player.sprinting = report.gait == Gait::Sprint;
+                        jumped = !was_falling && report.gait == Gait::Jump;
                     }
-                    player.world_known = report.world_known;
-                    player.footsteps += u32::from(report.footstep);
-                    player.splashes += u32::from(report.splashed);
-                    player.landings +=
-                        u32::from(report.landed_m_s.is_some_and(|speed| speed > 1.0));
-                    player.sprinting = report.gait == Gait::Sprint;
-                    jumped = !was_falling && report.gait == Gait::Jump;
                     let moved = Geodetic::from_ecef(frame.to_world(player.character.position));
                     player.place = Geodetic::new(
                         moved.latitude_rad,
@@ -1484,7 +1550,15 @@ impl PlayServer {
                     player.body = body;
                 }
             }
-            let look = self.person_appearance();
+            let surfing = self
+                .players
+                .get(&peer)
+                .is_some_and(|player| player.surf.is_some());
+            let look = if surfing {
+                Self::surfer_appearance()
+            } else {
+                self.person_appearance()
+            };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -1536,6 +1610,9 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
+        }
+        for (peer, ridden_m, came_off) in rides_ended {
+            self.end_ride(peer, ridden_m, came_off, context);
         }
     }
 
@@ -1750,6 +1827,7 @@ impl ServerModule for PlayServer {
         self.drive(&inputs, dt as f32, context);
         self.step_crafts(&inputs, dt, context);
         self.step_special(&inputs, dt, context);
+        self.step_surf(&inputs, context);
         self.walk(&inputs, dt, context);
         self.step_quake(context);
         self.step_town(dt, context);

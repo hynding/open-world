@@ -37,6 +37,7 @@ mod quake;
 mod replay;
 mod solid;
 mod sub;
+mod surf;
 mod town;
 mod traversal;
 
@@ -54,6 +55,7 @@ pub use quake::{QuakeReport, check_quake};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
 pub use solid::{SolidReport, check_solid};
 pub use sub::{SubReport, check_sub};
+pub use surf::{SurfReport, check_surf};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 

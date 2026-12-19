@@ -1268,6 +1268,7 @@ fn gear_hint(gear: GearKind) -> &'static str {
         GearKind::Jetpack => "press F on the ground to start it",
         GearKind::Grapple => "press G to fire it where you look",
         GearKind::Rod => "press E facing the water to cast",
+        GearKind::Board => "paddle for the beach as a wave reaches you",
     }
 }
 

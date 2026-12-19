@@ -59,11 +59,15 @@ pub enum StandIn {
     /// the head and length nose to tail; the origin is on the ground
     /// under its middle and -Z is nose first.
     Dog,
+    /// A person standing on a surfboard. The size is the board's width,
+    /// the height of board and person, and the board's length; the
+    /// origin is under the middle of the board and -Z is nose first.
+    Surfer,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -76,6 +80,7 @@ impl StandIn {
         Self::Dolphin,
         Self::Submersible,
         Self::Dog,
+        Self::Surfer,
     ];
 }
 
