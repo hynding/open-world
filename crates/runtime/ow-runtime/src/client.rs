@@ -1,15 +1,18 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::OwnLead;
+use crate::play::lead::{OwnLead, Seen};
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::DamageBook;
+use ow_geo::LocalFrame;
+use ow_math::Vec3;
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_session::{
-    Chat, ClientView, Hello, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
-    PlayerStatus, Refusal, Roster, Snapshot, Update, Welcome, message_kind,
+    Appearance, Chat, ClientView, Hello, MessageKind, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
+    PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn, Update, Welcome,
+    message_kind,
 };
 
 /// How many lines of talk a client keeps.
@@ -65,7 +68,12 @@ impl ClientContext<'_> {
             .is_some_and(|status| status.activity == PlayerActivity::OnFoot)
         {
             let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
-            self.lead.sent(input, self.elapsed_seconds, stamina);
+            let seen = self
+                .status
+                .and_then(|status| status.follow)
+                .map(|own| seen_around(self.snapshot, own))
+                .unwrap_or_default();
+            self.lead.sent(input, self.elapsed_seconds, stamina, &seen);
         }
         let _ = self
             .ports
@@ -407,4 +415,73 @@ impl Client {
             .gauge("client.frame_ms", elapsed_seconds * 1000.0);
         context.ports.telemetry.frame_mark();
     }
+}
+
+/// How far from a player's own figure the lead looks for things in the
+/// way, in metres: further than anyone on foot goes before the server
+/// answers.
+const SEEN_WITHIN_M: f64 = 12.0;
+/// The radius a person shown to the client is taken to have, in metres:
+/// the server's own for someone on foot.
+const SEEN_PERSON_RADIUS_M: f64 = 0.3;
+
+/// The boxes and people the client is shown near its own player, as the
+/// player's lead sees them.
+fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
+    let Some(me) = snapshot.entities.iter().find(|entity| entity.id == own) else {
+        return Vec::new();
+    };
+    let frame = LocalFrame::at_ecef(me.transform.translation);
+    snapshot
+        .entities
+        .iter()
+        .filter(|entity| entity.id != own)
+        .filter_map(|entity| {
+            let at = frame.to_local(entity.transform.translation);
+            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+                return None;
+            }
+            let scale = entity.transform.scale;
+            match &entity.appearance {
+                Appearance::Primitive {
+                    shape: PrimitiveShape::Cuboid,
+                    size,
+                    ..
+                } => {
+                    let side =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
+                    let flat = side.x.hypot(side.z);
+                    let axis = if flat > 0.5 {
+                        (side.x / flat, side.z / flat)
+                    } else {
+                        (1.0, 0.0)
+                    };
+                    let half = (
+                        f64::from(size.x * scale.x) * 0.5,
+                        f64::from(size.y * scale.y) * 0.5,
+                        f64::from(size.z * scale.z) * 0.5,
+                    );
+                    Some(Seen::Box {
+                        centre_m: (at.x, at.z),
+                        axis,
+                        half_m: (half.0, half.2),
+                        reach_m: (at.y - half.1, at.y + half.1),
+                    })
+                }
+                Appearance::Figure {
+                    kind: StandIn::Person,
+                    size,
+                    ..
+                } => {
+                    let tall = f64::from(size.y * scale.y);
+                    Some(Seen::Disc {
+                        centre_m: (at.x, at.z),
+                        radius_m: SEEN_PERSON_RADIUS_M,
+                        reach_m: (at.y - tall, at.y + tall),
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }

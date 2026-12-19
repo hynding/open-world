@@ -95,6 +95,16 @@ const SLOPE_SPAN_M: f64 = 1.0;
 const MIN_WHEEL_DOWN: f64 = 0.2;
 /// How fast a player who starts aloft is already falling, in metres per second.
 const FREEFALL_START_M_S: f64 = 12.0;
+/// How far above the terrain a first footing looks for something to stand
+/// on, and for a roof overhead, in metres.
+const FOOTING_REACH_M: f64 = 400.0;
+/// How high a floor may stand above the terrain and still be where
+/// someone starting under a roof is put, in metres. The roof is looked for
+/// from this far above that floor.
+const FOOTING_STEP_M: f64 = 1.0;
+/// A roof nearer than this above the place it is looked for from is the
+/// inside of something solid, not a room, in metres.
+const FOOTING_INSIDE_M: f64 = 0.01;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -290,6 +300,20 @@ struct Around<'a> {
 }
 
 impl Around<'_> {
+    /// How far above a height over the frame's middle the underside of a
+    /// roof or a ceiling is, in metres, if there is one within reach.
+    /// Nothing is reported from inside something solid.
+    fn roof_above_m(&self, height_m: f64, reach_m: f64) -> Option<f64> {
+        if !self.physics.capabilities().collisions {
+            return None;
+        }
+        let from = self.frame.to_world(DVec3::new(0.0, height_m, 0.0));
+        let hit = self
+            .physics
+            .raycast(from, self.frame.up.as_vec3(), reach_m, self.ignore)?;
+        (hit.distance_m > FOOTING_INSIDE_M).then_some(hit.distance_m)
+    }
+
     /// What the physics adapter has in the way of a move.
     fn sweep_solid(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
         if !self.physics.capabilities().shape_casts {
@@ -1543,12 +1567,26 @@ impl PlayServer {
                     .ground
                     .is_ready_at(player.place.latitude_rad, player.place.longitude_rad);
                 if ready && !player.world_known {
-                    // First footing: stand on whatever is highest here.
+                    // First footing: on whatever is highest here, unless
+                    // that is a roof with room under it. Then the start is
+                    // indoors, on the floor. An adapter may or may not
+                    // show a building's walls before its first step, and
+                    // this must come out the same either way.
                     if let Some(ground) = around.ground(0.0, 0.0, f64::MAX / 4.0) {
                         let terrain = ground.height_m;
-                        let top = around
-                            .ground(0.0, 0.0, terrain + 400.0)
+                        let floor = around
+                            .ground(0.0, 0.0, terrain + FOOTING_STEP_M)
                             .map_or(terrain, |g| g.height_m);
+                        let top = if around
+                            .roof_above_m(floor + FOOTING_STEP_M, FOOTING_REACH_M)
+                            .is_some()
+                        {
+                            floor
+                        } else {
+                            around
+                                .ground(0.0, 0.0, terrain + FOOTING_REACH_M)
+                                .map_or(terrain, |g| g.height_m)
+                        };
                         player.place.height_m = top;
                         if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
                             player.place.height_m = top + aloft;

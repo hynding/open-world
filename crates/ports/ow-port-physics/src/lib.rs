@@ -163,6 +163,11 @@ pub trait PhysicsPort: Send {
 
     /// Finds the first thing a ray hits within `max_distance_m`. The direction
     /// need not be unit length. `ignore` skips one body, usually the caster.
+    ///
+    /// Rays and sweeps see everything as it was after the last step. A
+    /// collider added, or a body moved, since then may or may not be seen
+    /// before the next step: adapters differ, and callers must come out
+    /// the same either way (decision 0030).
     fn raycast(
         &self,
         origin: DVec3,
