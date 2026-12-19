@@ -1,13 +1,14 @@
 //! The headless play check.
 //!
 //! One scripted session on a made-up stretch of coast: stand, walk to the
-//! car, get in, drive, stop, get out, run down the beach, swim and come
-//! back. It runs the whole path (controls over the network port, the play
+//! car, get in, drive, stop, get out, run down the beach, swim, come back
+//! and walk into the wall of a house. It runs the whole path (controls over the network port, the play
 //! session on the server, status and snapshots back) and is the same for
 //! every physics adapter, so an adapter's own tests can call it.
 
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
+use ow_built::{Building, BuiltTile, GeoPoint, Roof};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_null::NullGeodata;
 use ow_ocean::Ocean;
@@ -36,6 +37,19 @@ const BEACH_STARTS_M: f64 = 20.0;
 const BEACH_ENDS_M: f64 = 100.0;
 /// The height of the sea floor, in metres: 6 m under a sea at zero.
 const SEA_FLOOR_M: f64 = -6.0;
+/// The middle of the made-up house, in metres east of the start.
+const HOUSE_EAST_M: f64 = -30.0;
+/// The middle of the made-up house, in metres north of the start.
+const HOUSE_NORTH_M: f64 = 25.0;
+/// Half the width of the house from west to east, in metres.
+const HOUSE_HALF_WIDTH_M: f64 = 6.0;
+/// Half the depth of the house from south to north, in metres.
+const HOUSE_HALF_DEPTH_M: f64 = 5.0;
+/// The height of the house's walls, in metres.
+const HOUSE_HEIGHT_M: f32 = 6.0;
+/// How far inside the south wall a walker may be found, in metres, before
+/// the check says they walked through it.
+const WALL_SLACK_M: f64 = 0.1;
 /// How far a person's feet may be under the ground, in metres, before the
 /// check says they fell through.
 const FEET_SLACK_M: f64 = 0.35;
@@ -56,6 +70,10 @@ pub struct PlayReport {
     /// The lowest the followed person or car was against the ground under
     /// them at any moment, in metres. Negative is below the ground.
     pub lowest_clearance_m: f64,
+    /// How far short of the house's south wall the walker's middle was
+    /// stopped, in metres. `None` on an adapter without shape casts, where
+    /// nothing but the ground is solid.
+    pub wall_gap_m: Option<f64>,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -115,12 +133,58 @@ impl Coast {
         Ok(Self { start, tiles })
     }
 
+    /// The place a distance east and north of the start, in metres.
+    fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
+        let frame = LocalFrame::at(self.start);
+        Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
+    }
+
+    /// The made-up house: four walls and a flat roof on the high ground.
+    fn house(&self) -> Building {
+        let corner = |east_m: f64, north_m: f64| {
+            let at = self.place(HOUSE_EAST_M + east_m, HOUSE_NORTH_M + north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-HOUSE_HALF_WIDTH_M, -HOUSE_HALF_DEPTH_M),
+                corner(HOUSE_HALF_WIDTH_M, -HOUSE_HALF_DEPTH_M),
+                corner(HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
+                corner(-HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
+            ],
+            base_m: coast_height_m(HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M) as f32,
+            height_m: HOUSE_HEIGHT_M,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200, 190, 170],
+            roof_color: [120, 70, 60],
+        }
+    }
+
     fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
+        let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
         let mut geodata = NullGeodata::new();
+        let house_at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
+        let house_tile = TileId::containing(LEVEL, house_at.latitude_rad, house_at.longitude_rad);
         for tile in &self.tiles {
             let id = tile.id();
             index.add_range(LEVEL, id.x, id.y, id.x, id.y);
+            built.add_range(LEVEL, id.x, id.y, id.x, id.y);
+            let mut things = BuiltTile::empty(id);
+            if id == house_tile {
+                things.buildings.push(self.house());
+            }
+            geodata.insert_tile(
+                TileAddress {
+                    layer: "built".to_owned(),
+                    state: "base".to_owned(),
+                    level: LEVEL,
+                    x: id.x,
+                    y: id.y,
+                },
+                things.encode(),
+            );
             geodata.insert_tile(
                 TileAddress {
                     layer: "terrain".to_owned(),
@@ -133,6 +197,7 @@ impl Coast {
             );
         }
         geodata.insert_index("terrain", "base", index.to_text().into_bytes());
+        geodata.insert_index("built", "base", built.to_text().into_bytes());
         geodata
     }
 
@@ -315,6 +380,7 @@ fn expect(condition: bool, message: impl FnOnce() -> String) -> Result<(), Strin
 pub fn check_play(physics: Box<dyn PhysicsPort>) -> Result<PlayReport, String> {
     use PlayerActivity::{Driving, OnFoot, Swimming};
     let coast = Coast::new()?;
+    let solid_walls = physics.capabilities().shape_casts;
     let mut server_ports = ServerPorts::null();
     server_ports.physics = physics;
     server_ports.geodata = Box::new(coast.geodata());
@@ -445,11 +511,45 @@ pub fn check_play(physics: Box<dyn PhysicsPort>) -> Result<PlayReport, String> {
         format!("the person is not on the beach: {ashore:?}")
     })?;
 
+    // Walk at the middle of the house's south wall. With an engine that
+    // sweeps shapes the wall stops the walker; without one only the ground
+    // is solid, and the walker ends up indoors.
+    let wall_north_m = HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let to_house = (HOUSE_EAST_M - ashore.east_m).atan2(wall_north_m - ashore.north_m) as f32;
+    session.set(|input| {
+        input.sprint = true;
+        input.heading_rad = to_house;
+    });
+    session.until("walking up to the house", 120.0, |m| {
+        m.north_m > wall_north_m - 3.0
+    })?;
+    session.set(|input| {
+        input.sprint = false;
+        input.heading_rad = 0.0;
+    });
+    let at_wall = session.run("pushing at the wall", 8.0)?;
+    let wall_gap_m = if solid_walls {
+        let gap_m = wall_north_m - at_wall.north_m;
+        expect(gap_m > -WALL_SLACK_M, || {
+            format!("the walker went through the wall of the house: {at_wall:?}")
+        })?;
+        expect(gap_m < 1.5, || {
+            format!("the walker never reached the wall of the house: {at_wall:?}")
+        })?;
+        Some(gap_m)
+    } else {
+        None
+    };
+    expect(at_wall.clearance_m.abs() < 0.3, || {
+        format!("the walker left the ground at the house: {at_wall:?}")
+    })?;
+
     Ok(PlayReport {
         walked_m,
         drove_m,
         top_speed_m_s,
         swam_m,
+        wall_gap_m,
         lowest_clearance_m: session.lowest_clearance_m,
         frames: session.frames,
     })
@@ -476,5 +576,6 @@ mod tests {
         let report = check_play(Box::new(NullPhysics::new())).unwrap();
         assert!(report.lowest_clearance_m > -FEET_SLACK_M, "{report:?}");
         assert!(report.swam_m > 3.0, "{report:?}");
+        assert_eq!(report.wall_gap_m, None, "the null adapter has no walls");
     }
 }
