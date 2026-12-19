@@ -32,3 +32,4 @@ core crate, and any exception to the engineering standards.
 | [0024](0024-people-stand-in-the-way.md) | People stand in a walker's way |
 | [0025](0025-surfing.md) | Surfing |
 | [0026](0026-storm-surge.md) | A storm surge |
+| [0027](0027-what-each-client-is-sent.md) | What each client is sent |

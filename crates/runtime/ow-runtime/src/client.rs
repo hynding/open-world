@@ -6,7 +6,9 @@ use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
-use ow_session::{MessageKind, PlayerInput, PlayerStatus, Snapshot, message_kind};
+use ow_session::{
+    ClientView, MessageKind, PlayerInput, PlayerStatus, Snapshot, Update, message_kind,
+};
 
 /// What a client module can reach during a frame.
 pub struct ClientContext<'a> {
@@ -72,6 +74,7 @@ pub struct Client {
     presenter: Presenter,
     origin: OriginTracker,
     snapshot: Snapshot,
+    view: ClientView,
     status: Option<PlayerStatus>,
     damage: DamageBook,
     damage_news: u64,
@@ -89,6 +92,7 @@ impl Client {
             presenter: Presenter::new(),
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
+            view: ClientView::new(),
             status: None,
             damage: DamageBook::new(),
             damage_news: 0,
@@ -143,6 +147,12 @@ impl Client {
                         }
                     })
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Update) => Update::decode(&bytes)
+                    .map(|update| {
+                        self.view.apply(&update);
+                        self.snapshots_received += 1;
+                    })
+                    .map_err(|error| error.to_string()),
                 Some(MessageKind::Status) => PlayerStatus::decode(&bytes)
                     .map(|status| {
                         if self
@@ -188,6 +198,11 @@ impl Client {
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
         self.receive();
+        if self.view.updates() > 0 {
+            self.view.advance(elapsed_seconds);
+            let own = self.status.as_ref().and_then(|status| status.follow);
+            self.snapshot = self.view.snapshot(own);
+        }
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())

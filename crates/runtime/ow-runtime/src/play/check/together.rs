@@ -5,7 +5,9 @@
 //! unreliable message in fifty is lost. Everyone joins and sees the
 //! other seven. Each walks their own way and is seen by the others
 //! where the server has them. One leaves, one is cut off, and a new
-//! player joins; each is seen to go or to come.
+//! player joins; each is seen to go or to come. Then two players with
+//! a short reach of interest: one walks out of the other's and is no
+//! longer sent, and comes back.
 
 use super::{Coast, RATE_HZ, Scripted, Shared, expect, lock};
 use crate::play::{PlayConfig, PlayServer};
@@ -24,6 +26,13 @@ pub const PLAYERS: usize = 8;
 pub const DELAY_SECONDS: f64 = 0.15;
 /// The share of unreliable messages lost.
 const LOSS: f64 = 0.02;
+/// The most a client may be sent while eight walk, in bytes a second.
+const BYTES_PER_SECOND_MOST: f64 = 24_000.0;
+/// The farthest a walking player may move on a screen between two
+/// frames, in metres: a walk covers 0.07 m in one.
+const STEP_MOST_M: f64 = 0.25;
+/// The reach of interest in the last part of the check, in metres.
+const REACH_M: f64 = 10.0;
 /// How long everyone walks, in seconds.
 const WALK_SECONDS: f64 = 5.0;
 
@@ -45,6 +54,12 @@ pub struct TogetherReport {
     /// What reached each client while everyone walked, in bytes per
     /// second, on average.
     pub bytes_per_second: f64,
+    /// The farthest another player moved on anyone's screen from one
+    /// frame to the next while walking, in metres.
+    pub largest_step_m: f64,
+    /// How far apart two players were when one was no longer sent to
+    /// the other, with a reach of interest of 10 m, in metres.
+    pub lost_sight_at_m: f64,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -170,32 +185,73 @@ impl Table {
     }
 }
 
-/// Runs a shared session on the adapter `physics` makes and reports how
-/// it went, or says what went wrong.
-pub fn check_together(
-    physics: impl Fn() -> Box<dyn PhysicsPort>,
-) -> Result<TogetherReport, String> {
+fn table(
+    physics: Box<dyn PhysicsPort>,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<Table, String> {
     let coast = Coast::new()?;
     let hub = NetHub::new(6);
     let mut server_ports = ServerPorts::null();
-    server_ports.physics = physics();
+    server_ports.physics = physics;
     server_ports.geodata = Box::new(coast.geodata());
     server_ports.net = Box::new(hub.server());
     let mut server = Server::new(server_ports, RATE_HZ);
     let mut config = PlayConfig::free_play(coast.start, 0.0);
     config.ocean = Ocean::calm(0.0);
+    adjust(&mut config);
     server.add_module(Box::new(PlayServer::new(config)));
-    let mut table = Table {
+    hub.set_quality(LinkQuality {
+        delay_seconds: DELAY_SECONDS,
+        loss: LOSS,
+    });
+    Ok(Table {
         hub,
         server,
         seats: Vec::new(),
         frame: LocalFrame::at(coast.start),
         frames: 0,
+    })
+}
+
+/// Two players with a reach of interest of 10 m: one walks away until
+/// the other is sent them no more, and comes back. Returns how far
+/// apart they were when sight was lost.
+fn out_of_reach(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let mut table = table(physics, |config| {
+        let _ = config.rules.set("net.interest_m", REACH_M);
+    })?;
+    table.sit();
+    table.sit();
+    table.until("two players seeing each other", 30.0, |table| {
+        table.everyone_sees(1)
+    })?;
+    lock(&table.seats[1].shared).input.forward = 1.0;
+    table.until("one walking out of the other's reach", 20.0, |table| {
+        table.everyone_sees(0)
+    })?;
+    let apart = match (
+        table.seats[0].own(&table.frame),
+        table.seats[1].own(&table.frame),
+    ) {
+        (Some(a), Some(b)) => (a.0 - b.0).hypot(a.1 - b.1),
+        _ => return Err("someone lost sight of themselves".to_owned()),
     };
-    table.hub.set_quality(LinkQuality {
-        delay_seconds: DELAY_SECONDS,
-        loss: LOSS,
-    });
+    {
+        let mut shared = lock(&table.seats[1].shared);
+        shared.input.heading_rad = std::f32::consts::PI;
+    }
+    table.until("their coming back into reach", 20.0, |table| {
+        table.everyone_sees(1)
+    })?;
+    Ok((apart, table.frames))
+}
+
+/// Runs a shared session on the adapter `physics` makes and reports how
+/// it went, or says what went wrong.
+pub fn check_together(
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+) -> Result<TogetherReport, String> {
+    let mut table = table(physics(), |_| {})?;
 
     // Everyone joins and sees the other seven.
     for _ in 0..PLAYERS {
@@ -246,8 +302,15 @@ pub fn check_together(
         })
     })?;
     let mut apart_walking_m: f64 = 0.0;
+    let mut largest_step_m: f64 = 0.0;
+    let mut before = table.seats[0].others(&table.frame);
     for _ in 0..(WALK_SECONDS * RATE_HZ) as u32 {
         table.step();
+        let now = table.seats[0].others(&table.frame);
+        for (at, was) in now.iter().zip(&before) {
+            largest_step_m = largest_step_m.max((at.0 - was.0).hypot(at.1 - was.1));
+        }
+        before = now;
         apart_walking_m =
             apart_walking_m.max(table.apart_m().ok_or("someone lost sight of themselves")?);
     }
@@ -287,6 +350,15 @@ pub fn check_together(
         format!("a player's own step took {answered_after_s:.2} s to show")
     })?;
 
+    // What reaches a client is a fraction of the whole world every tick,
+    // and nobody is seen to jump although updates are lost.
+    expect(bytes_per_second < BYTES_PER_SECOND_MOST, || {
+        format!("each client was sent {bytes_per_second:.0} bytes a second")
+    })?;
+    expect(largest_step_m < STEP_MOST_M, || {
+        format!("a walking player jumped {largest_step_m:.2} m between two frames")
+    })?;
+
     // One leaves and one is cut off: the other six see five others.
     if let Some(mut seat) = table.seats.pop() {
         seat.client.ports_mut().net.disconnect(NetHub::SERVER);
@@ -304,6 +376,12 @@ pub fn check_together(
         table.everyone_sees(PLAYERS - 2)
     })?;
 
+    let (lost_sight_at_m, frames) = out_of_reach(physics())?;
+    expect(
+        lost_sight_at_m > REACH_M - 1.0 && lost_sight_at_m < REACH_M + 4.0,
+        || format!("sight was lost {lost_sight_at_m:.1} m apart with a reach of {REACH_M} m"),
+    )?;
+
     Ok(TogetherReport {
         players: PLAYERS,
         answered_after_s,
@@ -311,7 +389,9 @@ pub fn check_together(
         apart_standing_m,
         walked_m,
         bytes_per_second,
-        frames: table.frames,
+        largest_step_m,
+        lost_sight_at_m,
+        frames: table.frames + frames,
     })
 }
 

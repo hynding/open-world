@@ -10,6 +10,7 @@ mod play;
 mod replication;
 mod save;
 mod snapshot;
+mod view;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
 pub use play::{
@@ -19,3 +20,6 @@ pub use play::{
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use view::{
+    ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
+};

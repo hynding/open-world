@@ -1,0 +1,947 @@
+//! What one client is told: only what is near it and has changed.
+//!
+//! A [`Snapshot`] holds every replicated entity. Sending all of it to
+//! every client on every tick does not survive a real network or a
+//! real town, so the server keeps a [`PeerView`] for each client and
+//! sends [`Update`]s: the entities within the client's interest whose
+//! state differs from what that client was last sent. Nothing is
+//! acknowledged. Instead every entity a client holds is sent again in
+//! full at least once in each refresh period, and a client forgets
+//! whatever it has not heard of for the keep period, so a lost message
+//! is made good within a second and a lost farewell within a few.
+//!
+//! The client keeps a [`ClientView`]: the last few places of each
+//! entity, from which it draws the world a little in the past, moving
+//! smoothly between what it was told.
+
+use crate::{Appearance, NetId, ReplicatedEntity, Snapshot};
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_rules::rule_struct;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+use std::collections::{BTreeMap, VecDeque};
+
+/// The version of the update wire format.
+pub const UPDATE_FORMAT_VERSION: u32 = 1;
+/// The four bytes an update begins with.
+pub const UPDATE_MAGIC: [u8; 4] = *b"OWUP";
+
+/// The fewest bytes an entry takes on the wire.
+const MIN_ENTRY_BYTES: usize = 1 + 1 + 12 + 8;
+/// The bytes an update takes before its first entry, at most.
+const HEADER_BYTES: usize = 4 + 5 + 10 + 4 + 10 + 24 + 5 + 5;
+/// How many places of an entity a client keeps to move between.
+const SAMPLES_KEPT: usize = 4;
+/// Nothing is led ahead of what was told when that would have it going
+/// faster than this, in metres per second: it has been put somewhere
+/// else, not moved there.
+const LEAD_CAP_M_S: f64 = 150.0;
+
+rule_struct! {
+    /// What a client is sent and how often.
+    pub struct ViewRules under "net" {
+        /// Entities nearer a client's player than this are sent to it,
+        /// in metres.
+        interest_m: 1000.0,
+        /// An entity at least this large is sent however far away it
+        /// is, in metres.
+        large_m: 30.0,
+        /// How many updates a client is sent each second.
+        send_hz: 20.0,
+        /// Entities farther than this are sent less often, in metres.
+        near_m: 150.0,
+        /// A far entity that has changed is sent in one update out of
+        /// this many.
+        far_every: 4.0,
+        /// Every entity a client holds is sent again in full at least
+        /// this often, in seconds.
+        refresh_seconds: 1.0,
+        /// A client forgets an entity it has not heard of for this
+        /// long, in seconds.
+        keep_seconds: 5.0,
+        /// The most a client is sent, in bytes per second.
+        budget_bytes_s: 64000.0,
+    }
+}
+
+impl ViewRules {
+    /// The rules for a client in the same process: everything, every
+    /// tick, with no budget.
+    pub fn local(tick_hz: f64) -> Self {
+        Self {
+            interest_m: f64::INFINITY,
+            send_hz: tick_hz,
+            near_m: f64::INFINITY,
+            far_every: 1.0,
+            budget_bytes_s: f64::INFINITY,
+            ..Self::default()
+        }
+    }
+
+    /// How many ticks pass between one update and the next.
+    pub fn send_every_ticks(&self, tick_hz: f64) -> u64 {
+        if self.send_hz > 0.0 {
+            (tick_hz / self.send_hz).round().max(1.0) as u64
+        } else {
+            1
+        }
+    }
+}
+
+/// One entity in an update.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// The entity.
+    pub id: NetId,
+    /// Where it is, in metres from the update's origin.
+    pub offset_m: Vec3,
+    /// Which way it is turned.
+    pub rotation: Quat,
+    /// Its scale and what it looks like, when this entry carries them:
+    /// the first time, on a change and on a refresh.
+    pub look: Option<(Vec3, Appearance)>,
+}
+
+/// What one client is told at one tick.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Update {
+    /// The server tick this describes.
+    pub tick: u64,
+    /// How many ticks the server runs each second.
+    pub tick_hz: f32,
+    /// How many ticks a client keeps an entity it hears no more of.
+    pub keep_ticks: u64,
+    /// The place the entries' offsets are measured from, in metres in
+    /// the Earth's frame.
+    pub origin_m: DVec3,
+    /// The entities sent.
+    pub entries: Vec<Entry>,
+    /// Entities this client should forget now.
+    pub gone: Vec<NetId>,
+}
+
+fn pack(v: f32) -> u16 {
+    (v.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16
+}
+
+fn unpack(v: u16) -> f32 {
+    f32::from(v as i16) / 32767.0
+}
+
+impl Entry {
+    fn write(&self, w: &mut ByteWriter) {
+        w.varint(self.id.0);
+        w.u8(u8::from(self.look.is_some()));
+        for v in self.offset_m.to_array() {
+            w.f32(v);
+        }
+        for v in self.rotation.to_array() {
+            w.u16(pack(v));
+        }
+        if let Some((scale, appearance)) = &self.look {
+            for v in scale.to_array() {
+                w.f32(v);
+            }
+            appearance.write(w);
+        }
+    }
+
+    fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        let id = NetId(r.varint()?);
+        let flags = r.u8()?;
+        if flags > 1 {
+            return Err(WireError::UnknownTag(flags));
+        }
+        let offset_m = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+        let rotation = Quat::from_xyzw(
+            unpack(r.u16()?),
+            unpack(r.u16()?),
+            unpack(r.u16()?),
+            unpack(r.u16()?),
+        )
+        .normalize();
+        let look = if flags == 1 {
+            let scale = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+            Some((scale, Appearance::read(r)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            id,
+            offset_m,
+            rotation,
+            look,
+        })
+    }
+
+    fn wire_bytes(&self) -> usize {
+        let mut w = ByteWriter::new();
+        self.write(&mut w);
+        w.len()
+    }
+}
+
+impl Update {
+    /// Encodes the update to bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ByteWriter::new();
+        for byte in UPDATE_MAGIC {
+            w.u8(byte);
+        }
+        w.varint(u64::from(UPDATE_FORMAT_VERSION));
+        w.varint(self.tick);
+        w.f32(self.tick_hz);
+        w.varint(self.keep_ticks);
+        for v in self.origin_m.to_array() {
+            w.f64(v);
+        }
+        w.varint(self.entries.len() as u64);
+        for entry in &self.entries {
+            entry.write(&mut w);
+        }
+        w.varint(self.gone.len() as u64);
+        for id in &self.gone {
+            w.varint(id.0);
+        }
+        w.into_bytes()
+    }
+
+    /// Decodes an update, rejecting anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
+        let mut r = ByteReader::new(bytes);
+        for expected in UPDATE_MAGIC {
+            if r.u8()? != expected {
+                return Err(WireError::WrongMagic);
+            }
+        }
+        let version = r.varint()?;
+        if version != u64::from(UPDATE_FORMAT_VERSION) {
+            return Err(WireError::UnsupportedVersion(
+                version.min(u64::from(u32::MAX)) as u32,
+            ));
+        }
+        let tick = r.varint()?;
+        let tick_hz = r.f32()?;
+        let keep_ticks = r.varint()?;
+        let origin_m = DVec3::new(r.f64()?, r.f64()?, r.f64()?);
+        let count = r.count(MIN_ENTRY_BYTES)?;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            entries.push(Entry::read(&mut r)?);
+        }
+        let count = r.count(1)?;
+        let mut gone = Vec::with_capacity(count);
+        for _ in 0..count {
+            gone.push(NetId(r.varint()?));
+        }
+        Ok(Self {
+            tick,
+            tick_hz,
+            keep_ticks,
+            origin_m,
+            entries,
+            gone,
+        })
+    }
+}
+
+/// How large an entity is drawn, in metres across.
+fn extent_m(entity: &ReplicatedEntity) -> f64 {
+    let size = match &entity.appearance {
+        Appearance::Primitive { size, .. } | Appearance::Figure { size, .. } => *size,
+        Appearance::Hidden | Appearance::Model { .. } => Vec3::ONE,
+    };
+    let scale = entity.transform.scale;
+    f64::from(
+        (size.x * scale.x)
+            .max(size.y * scale.y)
+            .max(size.z * scale.z),
+    )
+}
+
+struct Sent {
+    transform: Transform,
+    appearance: Appearance,
+    /// The tick it was last sent in full.
+    refreshed: u64,
+    /// Whether it had moved when it was last sent. Where it comes to
+    /// rest is sent twice, in case the first is lost.
+    moving: bool,
+}
+
+/// What the server remembers having sent one client.
+#[derive(Default)]
+pub struct PeerView {
+    sent: BTreeMap<NetId, Sent>,
+    /// Bytes this client may still be sent, carried from earlier sends.
+    allowance: f64,
+    sends: u64,
+}
+
+struct Due<'a> {
+    entity: &'a ReplicatedEntity,
+    full: bool,
+    /// Lower goes first.
+    rank: (u8, u64),
+}
+
+impl PeerView {
+    /// A view of a client that has been sent nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many entities this client holds, as far as the server knows.
+    pub fn held(&self) -> usize {
+        self.sent.len()
+    }
+
+    /// What to send this client now: the entities of `snapshot` within
+    /// its interest that it has not been told about as they are. `eye`
+    /// is where its player is; with none, everything is of interest.
+    /// No update is larger than `max_bytes`. Entities the budget has no
+    /// room for wait for a later send.
+    pub fn updates(
+        &mut self,
+        snapshot: &Snapshot,
+        eye: Option<DVec3>,
+        rules: &ViewRules,
+        tick_hz: f64,
+        max_bytes: usize,
+    ) -> Vec<Update> {
+        let tick = snapshot.tick;
+        let every = rules.send_every_ticks(tick_hz);
+        let refresh_ticks = (rules.refresh_seconds * tick_hz).max(1.0) as u64;
+        let far_every = rules.far_every.max(1.0) as u64;
+        self.sends += 1;
+        self.allowance = (self.allowance + rules.budget_bytes_s * every as f64 / tick_hz)
+            .min(rules.budget_bytes_s.max(0.0));
+
+        let mut wanted: BTreeMap<NetId, ()> = BTreeMap::new();
+        let mut due: Vec<Due<'_>> = Vec::new();
+        for entity in &snapshot.entities {
+            let distance = eye.map_or(0.0, |eye| (entity.transform.translation - eye).length());
+            if distance > rules.interest_m && extent_m(entity) < rules.large_m {
+                continue;
+            }
+            wanted.insert(entity.id, ());
+            let millimetres = (distance * 1000.0).min(1e15) as u64;
+            match self.sent.get(&entity.id) {
+                None => due.push(Due {
+                    entity,
+                    full: true,
+                    rank: (0, millimetres),
+                }),
+                Some(sent) => {
+                    let looks = sent.appearance != entity.appearance
+                        || sent.transform.scale != entity.transform.scale;
+                    let stale = tick.saturating_sub(sent.refreshed) >= refresh_ticks;
+                    let moved = sent.transform != entity.transform;
+                    let turn = distance <= rules.near_m
+                        || (self.sends + entity.id.0).is_multiple_of(far_every);
+                    if looks {
+                        due.push(Due {
+                            entity,
+                            full: true,
+                            rank: (0, millimetres),
+                        });
+                    } else if (moved && turn) || (!moved && sent.moving) {
+                        due.push(Due {
+                            entity,
+                            full: stale,
+                            rank: (1, millimetres),
+                        });
+                    } else if stale {
+                        due.push(Due {
+                            entity,
+                            full: true,
+                            rank: (2, millimetres),
+                        });
+                    }
+                }
+            }
+        }
+        due.sort_by_key(|due| (due.rank, due.entity.id));
+
+        let gone: Vec<NetId> = self
+            .sent
+            .keys()
+            .filter(|id| !wanted.contains_key(id))
+            .copied()
+            .collect();
+        for id in &gone {
+            self.sent.remove(id);
+        }
+
+        let origin_m = eye
+            .or_else(|| snapshot.entities.first().map(|e| e.transform.translation))
+            .unwrap_or(DVec3::ZERO);
+        let blank = |gone: Vec<NetId>| Update {
+            tick,
+            tick_hz: tick_hz as f32,
+            keep_ticks: (rules.keep_seconds * tick_hz).max(1.0) as u64,
+            origin_m,
+            entries: Vec::new(),
+            gone,
+        };
+        let room = max_bytes.saturating_sub(HEADER_BYTES + gone.len() * 10);
+        let mut updates = vec![blank(gone)];
+        let mut used = 0;
+        for due in due {
+            let entry = Entry {
+                id: due.entity.id,
+                offset_m: (due.entity.transform.translation - origin_m).as_vec3(),
+                rotation: due.entity.transform.rotation,
+                look: due
+                    .full
+                    .then(|| (due.entity.transform.scale, due.entity.appearance.clone())),
+            };
+            let bytes = entry.wire_bytes();
+            if bytes as f64 > self.allowance {
+                // The rest wait their turn; nearer things went first.
+                break;
+            }
+            self.allowance -= bytes as f64;
+            if used + bytes > room && used > 0 {
+                updates.push(blank(Vec::new()));
+                used = 0;
+            }
+            used += bytes;
+            let before = self.sent.get(&entry.id);
+            let moving = before.is_some_and(|sent| sent.transform != due.entity.transform);
+            let refreshed = if due.full {
+                tick
+            } else {
+                before.map_or(tick, |sent| sent.refreshed)
+            };
+            self.sent.insert(
+                entry.id,
+                Sent {
+                    transform: due.entity.transform,
+                    appearance: due.entity.appearance.clone(),
+                    refreshed,
+                    moving,
+                },
+            );
+            if let Some(update) = updates.last_mut() {
+                update.entries.push(entry);
+            }
+        }
+        updates
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    tick: u64,
+    place_m: DVec3,
+    rotation: Quat,
+}
+
+struct Held {
+    scale: Vec3,
+    appearance: Appearance,
+    samples: VecDeque<Sample>,
+    /// The tick of the last update that spoke of it.
+    heard: u64,
+}
+
+impl Held {
+    /// Where the entity is at a tick, moving between what was told.
+    /// Past the last place told it stays there, unless `lead_ticks`
+    /// lets it carry on as it was going for that many ticks.
+    fn at(&self, tick: f64, tick_hz: f64, lead_ticks: f64) -> Option<(DVec3, Quat)> {
+        let last = self.samples.back()?;
+        if tick >= last.tick as f64 {
+            let before = self.samples.iter().rev().nth(1);
+            let ahead = (tick - last.tick as f64).min(lead_ticks);
+            if let Some(before) = before.filter(|_| ahead > 0.0) {
+                let ticks = (last.tick - before.tick) as f64;
+                let step = last.place_m - before.place_m;
+                if ticks > 0.0 && step.length() * tick_hz / ticks <= LEAD_CAP_M_S {
+                    return Some((last.place_m + step * (ahead / ticks), last.rotation));
+                }
+            }
+            return Some((last.place_m, last.rotation));
+        }
+        let mut after = last;
+        for sample in self.samples.iter().rev().skip(1) {
+            if tick >= sample.tick as f64 {
+                let span = (after.tick - sample.tick) as f64;
+                let share = if span > 0.0 {
+                    (tick - sample.tick as f64) / span
+                } else {
+                    1.0
+                };
+                return Some((
+                    sample.place_m + (after.place_m - sample.place_m) * share,
+                    sample.rotation.slerp(after.rotation, share as f32),
+                ));
+            }
+            after = sample;
+        }
+        Some((after.place_m, after.rotation))
+    }
+}
+
+/// What a client has been told, and the world it draws from that.
+pub struct ClientView {
+    held: BTreeMap<NetId, Held>,
+    newest_tick: u64,
+    tick_hz: f64,
+    keep_ticks: u64,
+    /// Seconds since the newest update arrived.
+    since_s: f64,
+    /// The usual number of ticks between one update and the next.
+    gap_ticks: f64,
+    updates: u64,
+}
+
+impl Default for ClientView {
+    fn default() -> Self {
+        Self {
+            held: BTreeMap::new(),
+            newest_tick: 0,
+            tick_hz: 60.0,
+            keep_ticks: u64::MAX,
+            since_s: 0.0,
+            gap_ticks: 1.0,
+            updates: 0,
+        }
+    }
+}
+
+impl ClientView {
+    /// A view that has been told nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many updates have been taken in.
+    pub fn updates(&self) -> u64 {
+        self.updates
+    }
+
+    /// The newest server tick heard of.
+    pub fn newest_tick(&self) -> u64 {
+        self.newest_tick
+    }
+
+    /// How many entities are held.
+    pub fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Whether nothing is held.
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// How far in the past the world is drawn, in seconds: nothing
+    /// when updates come every tick, otherwise two of their gaps.
+    pub fn delay_seconds(&self) -> f64 {
+        if self.gap_ticks <= 1.5 {
+            0.0
+        } else {
+            2.0 * self.gap_ticks / self.tick_hz
+        }
+    }
+
+    /// Takes in one update. Updates may arrive in any order.
+    pub fn apply(&mut self, update: &Update) {
+        self.updates += 1;
+        if update.tick_hz > 0.0 {
+            self.tick_hz = f64::from(update.tick_hz);
+        }
+        self.keep_ticks = update.keep_ticks.max(1);
+        if update.tick > self.newest_tick {
+            if self.newest_tick > 0 {
+                let gap = (update.tick - self.newest_tick) as f64;
+                // A lost update doubles one gap; the usual gap moves slowly.
+                self.gap_ticks += (gap.min(self.gap_ticks * 2.0 + 1.0) - self.gap_ticks) * 0.1;
+            }
+            self.newest_tick = update.tick;
+            self.since_s = 0.0;
+        }
+        for entry in &update.entries {
+            let sample = Sample {
+                tick: update.tick,
+                place_m: update.origin_m + entry.offset_m.as_dvec3(),
+                rotation: entry.rotation,
+            };
+            let held = match (self.held.get_mut(&entry.id), &entry.look) {
+                (Some(held), _) => held,
+                (None, Some((scale, appearance))) => {
+                    self.held.entry(entry.id).or_insert_with(|| Held {
+                        scale: *scale,
+                        appearance: appearance.clone(),
+                        samples: VecDeque::new(),
+                        heard: update.tick,
+                    })
+                }
+                // Not known and not described: its refresh will come.
+                (None, None) => continue,
+            };
+            if update.tick < held.heard {
+                continue;
+            }
+            held.heard = update.tick;
+            if let Some((scale, appearance)) = &entry.look {
+                held.scale = *scale;
+                if held.appearance != *appearance {
+                    held.appearance = appearance.clone();
+                }
+            }
+            if held
+                .samples
+                .back()
+                .is_none_or(|last| last.tick < update.tick)
+            {
+                held.samples.push_back(sample);
+                if held.samples.len() > SAMPLES_KEPT {
+                    held.samples.pop_front();
+                }
+            }
+        }
+        for id in &update.gone {
+            if self
+                .held
+                .get(id)
+                .is_some_and(|held| held.heard <= update.tick)
+            {
+                self.held.remove(id);
+            }
+        }
+        let (newest, keep) = (self.newest_tick, self.keep_ticks);
+        self.held
+            .retain(|_, held| newest.saturating_sub(held.heard) <= keep);
+    }
+
+    /// Moves the view's own time on by `seconds`.
+    pub fn advance(&mut self, seconds: f64) {
+        self.since_s += seconds.max(0.0);
+    }
+
+    /// The world to draw now. Everything is drawn a little in the past
+    /// (see [`Self::delay_seconds`]) except `lead`, the client's own
+    /// player, which is drawn where it was last said to be and carried
+    /// on from there as it was going.
+    pub fn snapshot(&self, lead: Option<NetId>) -> Snapshot {
+        // If updates stop, the world stops rather than running on.
+        let since_ticks = (self.since_s * self.tick_hz).min(self.gap_ticks * 2.0);
+        let now = self.newest_tick as f64 + since_ticks;
+        let delay_ticks = self.delay_seconds() * self.tick_hz;
+        let drawn = now - delay_ticks;
+        let entities = self
+            .held
+            .iter()
+            .filter_map(|(id, held)| {
+                let (place_m, rotation) = if Some(*id) == lead && delay_ticks > 0.0 {
+                    held.at(now, self.tick_hz, self.gap_ticks * 1.5)
+                } else {
+                    held.at(drawn, self.tick_hz, 0.0)
+                }?;
+                Some(ReplicatedEntity {
+                    id: *id,
+                    transform: Transform {
+                        translation: place_m,
+                        rotation,
+                        scale: held.scale,
+                    },
+                    appearance: held.appearance.clone(),
+                })
+            })
+            .collect();
+        Snapshot {
+            tick: self.newest_tick,
+            entities,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PrimitiveShape;
+
+    const HZ: f64 = 60.0;
+
+    fn thing(id: u64, east_m: f64) -> ReplicatedEntity {
+        ReplicatedEntity {
+            id: NetId(id),
+            transform: Transform::from_translation(DVec3::new(east_m, 0.0, 0.0)),
+            appearance: Appearance::Primitive {
+                shape: PrimitiveShape::Cuboid,
+                size: Vec3::ONE,
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+        }
+    }
+
+    fn world(tick: u64, things: Vec<ReplicatedEntity>) -> Snapshot {
+        Snapshot {
+            tick,
+            entities: things,
+        }
+    }
+
+    fn remote() -> ViewRules {
+        ViewRules::default()
+    }
+
+    fn entries(updates: &[Update]) -> usize {
+        updates.iter().map(|update| update.entries.len()).sum()
+    }
+
+    #[test]
+    fn updates_round_trip_and_reject_damage() {
+        let update = Update {
+            tick: 77,
+            tick_hz: 60.0,
+            keep_ticks: 300,
+            origin_m: DVec3::new(-2.5e6, -4.6e6, 3.5e6),
+            entries: vec![
+                Entry {
+                    id: NetId(3),
+                    offset_m: Vec3::new(1.5, -2.25, 900.0),
+                    rotation: Quat::IDENTITY,
+                    look: None,
+                },
+                Entry {
+                    id: NetId(900),
+                    offset_m: Vec3::ZERO,
+                    rotation: Quat::IDENTITY,
+                    look: Some((Vec3::splat(2.0), thing(1, 0.0).appearance)),
+                },
+            ],
+            gone: vec![NetId(5), NetId(6)],
+        };
+        let bytes = update.encode();
+        assert_eq!(Update::decode(&bytes).unwrap(), update);
+        for len in 0..bytes.len() {
+            assert!(Update::decode(&bytes[..len]).is_err(), "length {len}");
+        }
+        let mut rng = ow_math::SeededRng::new(5);
+        for _ in 0..2_000 {
+            let mut copy = bytes.clone();
+            let at = rng.index(copy.len());
+            copy[at] = rng.next_u64() as u8;
+            let _ = Update::decode(&copy);
+        }
+    }
+
+    #[test]
+    fn a_turned_thing_keeps_its_heading_to_a_tenth_of_a_degree() {
+        let turned = Quat::from_yaw_pitch_roll(1.234, 0.3, -0.2);
+        let entry = Entry {
+            id: NetId(1),
+            offset_m: Vec3::ZERO,
+            rotation: turned,
+            look: None,
+        };
+        let mut w = ByteWriter::new();
+        entry.write(&mut w);
+        let bytes = w.into_bytes();
+        let back = Entry::read(&mut ByteReader::new(&bytes)).unwrap();
+        let dot = turned
+            .to_array()
+            .iter()
+            .zip(back.rotation.to_array())
+            .map(|(a, b)| f64::from(*a) * f64::from(b))
+            .sum::<f64>()
+            .abs();
+        // The cosine of half of a tenth of a degree.
+        assert!(dot > 1.0 - 3.8e-7, "{dot}");
+    }
+
+    #[test]
+    fn only_what_is_near_and_changed_is_sent() {
+        let mut view = PeerView::new();
+        let rules = remote();
+        let eye = Some(DVec3::ZERO);
+        let things = vec![thing(1, 10.0), thing(2, 20.0), thing(3, 5_000.0)];
+        let first = view.updates(&world(3, things.clone()), eye, &rules, HZ, 1 << 20);
+        // The far one is not of interest.
+        assert_eq!(entries(&first), 2);
+        assert!(first[0].entries.iter().all(|entry| entry.look.is_some()));
+        // Nothing moved: nothing is sent.
+        let quiet = view.updates(&world(6, things.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&quiet), 0);
+        // One moves: it alone is sent, without its look.
+        let mut moved = things.clone();
+        moved[0] = thing(1, 11.0);
+        let next = view.updates(&world(9, moved.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&next), 1);
+        assert!(next[0].entries[0].look.is_none());
+        // Where it came to rest is sent once more, and then no more.
+        let rest = view.updates(&world(12, moved.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&rest), 1);
+        let quiet = view.updates(&world(15, moved.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&quiet), 0);
+        // After the refresh period everything held is sent again in full.
+        let later = view.updates(&world(80, moved.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&later), 2);
+        assert!(later[0].entries.iter().all(|entry| entry.look.is_some()));
+        // One leaves the world and is said to be gone.
+        moved.remove(1);
+        let after = view.updates(&world(83, moved), eye, &rules, HZ, 1 << 20);
+        assert_eq!(after[0].gone, vec![NetId(2)]);
+        assert_eq!(view.held(), 1);
+    }
+
+    #[test]
+    fn something_large_is_sent_from_far_away_and_far_things_less_often() {
+        let rules = remote();
+        let eye = Some(DVec3::ZERO);
+        let mut sheet = thing(1, 5_000.0);
+        sheet.transform.scale = Vec3::splat(3_000.0);
+        let mut view = PeerView::new();
+        let first = view.updates(&world(3, vec![sheet]), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&first), 1);
+
+        // A far thing that moves on every send goes in one send of four;
+        // a near one in every send.
+        let mut view = PeerView::new();
+        let (mut near, mut far) = (0, 0);
+        for send in 0..40u64 {
+            let things = vec![thing(1, 10.0 + send as f64), thing(2, 500.0 + send as f64)];
+            let updates = view.updates(&world(3 * send + 3, things), eye, &rules, HZ, 1 << 20);
+            for entry in updates.iter().flat_map(|update| &update.entries) {
+                if entry.id == NetId(1) {
+                    near += 1;
+                } else {
+                    far += 1;
+                }
+            }
+        }
+        assert_eq!(near, 40);
+        assert!((10..=16).contains(&far), "{far}");
+    }
+
+    #[test]
+    fn a_budget_sends_the_nearest_first_and_the_rest_later() {
+        let rules = ViewRules {
+            budget_bytes_s: 6_000.0,
+            ..remote()
+        };
+        let eye = Some(DVec3::ZERO);
+        let things: Vec<_> = (1..=400).map(|i| thing(i, i as f64)).collect();
+        let mut view = PeerView::new();
+        let first = view.updates(&world(3, things.clone()), eye, &rules, HZ, 1 << 20);
+        let sent = entries(&first);
+        assert!(sent > 0 && sent < 400, "{sent}");
+        // The nearest went first.
+        assert_eq!(first[0].entries[0].id, NetId(1));
+        // In time everything arrives.
+        let mut tick = 3;
+        while view.held() < 400 && tick < 3_000 {
+            tick += 3;
+            view.updates(&world(tick, things.clone()), eye, &rules, HZ, 1 << 20);
+        }
+        assert_eq!(view.held(), 400);
+    }
+
+    #[test]
+    fn large_sends_are_split_to_fit_the_transport() {
+        let rules = ViewRules::local(HZ);
+        let things: Vec<_> = (1..=200).map(|i| thing(i, i as f64)).collect();
+        let mut view = PeerView::new();
+        let updates = view.updates(&world(1, things), None, &rules, HZ, 1_200);
+        assert!(updates.len() > 5);
+        assert_eq!(entries(&updates), 200);
+        assert!(updates.iter().all(|update| update.encode().len() <= 1_200));
+    }
+
+    #[test]
+    fn a_client_draws_the_past_smoothly_and_forgets_what_it_hears_no_more_of() {
+        let rules = remote();
+        let eye = Some(DVec3::ZERO);
+        let mut server = PeerView::new();
+        let mut client = ClientView::new();
+        // A thing moving east at 6 m/s, told every third tick.
+        for send in 0..30u64 {
+            let tick = 3 * send + 3;
+            let things = vec![thing(1, tick as f64 * 0.1), thing(2, 50.0)];
+            for update in server.updates(&world(tick, things), eye, &rules, HZ, 1 << 20) {
+                client.apply(&Update::decode(&update.encode()).unwrap());
+            }
+            client.advance(3.0 / HZ);
+        }
+        assert_eq!(client.len(), 2);
+        assert!((client.delay_seconds() - 0.1).abs() < 0.01);
+        // Drawn frame by frame, it moves evenly: a tenth of a metre a
+        // tick, never back and never in jumps.
+        let mut last = None;
+        let mut view = ClientView::new();
+        let mut server = PeerView::new();
+        for tick in 1..=240u64 {
+            if tick % 3 == 0 {
+                let things = vec![thing(1, tick as f64 * 0.1)];
+                for update in server.updates(&world(tick, things), eye, &rules, HZ, 1 << 20) {
+                    view.apply(&update);
+                }
+            }
+            view.advance(1.0 / HZ);
+            let Some(east) = view
+                .snapshot(None)
+                .entities
+                .first()
+                .map(|e| e.transform.translation.x)
+            else {
+                continue;
+            };
+            if let (Some(before), true) = (last, tick > 60) {
+                let step: f64 = east - before;
+                assert!((step - 0.1).abs() < 0.02, "tick {tick}: stepped {step}");
+            }
+            last = Some(east);
+        }
+        // Six ticks behind what was last told, give or take the tick
+        // in hand.
+        let behind = 24.0 - last.unwrap();
+        assert!((0.3..0.7).contains(&behind), "{behind}");
+        // The client's own player is not held back.
+        let led = view.snapshot(Some(NetId(1))).entities[0]
+            .transform
+            .translation
+            .x;
+        assert!(led > last.unwrap() + 0.4, "{led}");
+
+        // Heard of no more, a thing is forgotten after the keep period.
+        for send in 0..120u64 {
+            let tick = 300 + 3 * send;
+            client.apply(&Update {
+                tick,
+                tick_hz: 60.0,
+                keep_ticks: 300,
+                ..Update::default()
+            });
+        }
+        assert!(client.is_empty());
+    }
+
+    #[test]
+    fn someone_put_elsewhere_is_not_led_on_at_their_speed_of_arrival() {
+        let mut view = ClientView::new();
+        for (tick, east) in [(3u64, 0.0), (6, 0.1), (9, 0.2), (12, 900.0)] {
+            view.apply(&Update {
+                tick,
+                tick_hz: 60.0,
+                keep_ticks: 300,
+                origin_m: DVec3::ZERO,
+                entries: vec![Entry {
+                    id: NetId(1),
+                    offset_m: Vec3::new(east, 0.0, 0.0),
+                    rotation: Quat::IDENTITY,
+                    look: Some((Vec3::ONE, thing(1, 0.0).appearance)),
+                }],
+                gone: Vec::new(),
+            });
+        }
+        view.advance(0.05);
+        let east = view.snapshot(Some(NetId(1))).entities[0]
+            .transform
+            .translation
+            .x;
+        assert!((east - 900.0).abs() < 1e-6, "{east}");
+    }
+}

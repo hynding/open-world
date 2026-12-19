@@ -4,7 +4,9 @@ use crate::ServerPorts;
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, PeerId};
 use ow_port_telemetry::Severity;
-use ow_session::{MessageKind, NetIdAllocator, PlayerInput, build_snapshot, message_kind};
+use ow_session::{
+    MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules, build_snapshot, message_kind,
+};
 use ow_time::{SimClock, Tick};
 use std::collections::BTreeMap;
 
@@ -67,6 +69,31 @@ impl PlayerInputs {
     }
 }
 
+/// Where each connected player is, kept as a resource of the server's
+/// world by whichever module places the players. A client is sent what
+/// is near its player; one with no place here is sent everything.
+#[derive(Debug, Clone, Default)]
+pub struct Eyes {
+    places: BTreeMap<PeerId, ow_math::DVec3>,
+}
+
+impl Eyes {
+    /// Where one player is, in metres in the Earth's frame.
+    pub fn of(&self, peer: PeerId) -> Option<ow_math::DVec3> {
+        self.places.get(&peer).copied()
+    }
+
+    /// Says where one player is, in metres in the Earth's frame.
+    pub fn set(&mut self, peer: PeerId, place_m: ow_math::DVec3) {
+        self.places.insert(peer, place_m);
+    }
+
+    /// Forgets a player who has gone.
+    pub fn forget(&mut self, peer: PeerId) {
+        self.places.remove(&peer);
+    }
+}
+
 /// Spawns an entity that clients are told about, and returns it with the
 /// identifier clients know it by.
 pub fn spawn_replicated(
@@ -117,6 +144,8 @@ pub struct Server {
     clock: SimClock,
     ports: ServerPorts,
     modules: Vec<Box<dyn ServerModule>>,
+    /// What each client has been sent.
+    views: BTreeMap<PeerId, PeerView>,
     started: bool,
 }
 
@@ -131,6 +160,7 @@ impl Server {
             clock: SimClock::new(tick_rate_hz),
             ports,
             modules: Vec::new(),
+            views: BTreeMap::new(),
             started: false,
         }
     }
@@ -166,14 +196,15 @@ impl Server {
         &mut self.ports
     }
 
-    /// Runs one fixed tick: every module, then physics, then a snapshot to
-    /// every connected client. Returns the tick that was run.
+    /// Runs one fixed tick: every module, then physics, then what has
+    /// changed near each connected client, to that client. Returns the tick that was run.
     pub fn tick(&mut self) -> Tick {
         let Self {
             world,
             clock,
             ports,
             modules,
+            views,
             started,
         } = self;
         if !*started {
@@ -202,15 +233,44 @@ impl Server {
             ports.telemetry.end_span(span);
         }
         ports.physics.step(clock.scaled_step_seconds() as f32);
-        if !ports.net.peers().is_empty() {
-            let bytes = build_snapshot(world, tick.0).encode();
-            if let Err(error) = ports.net.broadcast(Delivery::Unreliable, bytes) {
-                ports.telemetry.log(
-                    Severity::Warning,
-                    "server",
-                    &format!("snapshot not sent: {error}"),
-                );
+        let peers = ports.net.peers();
+        views.retain(|peer, _| peers.contains(peer));
+        let capabilities = ports.net.capabilities();
+        let tick_hz = 1.0 / clock.step_seconds();
+        // A client in this process is told everything on every tick; one
+        // across a network, what is near it and has changed, less often.
+        let rules = if capabilities.remote {
+            world.resource::<ViewRules>().copied().unwrap_or_default()
+        } else {
+            ViewRules::local(tick_hz)
+        };
+        if !peers.is_empty() && tick.0.is_multiple_of(rules.send_every_ticks(tick_hz)) {
+            let snapshot = build_snapshot(world, tick.0);
+            let mut sent_bytes = 0;
+            for peer in peers {
+                let eye = world.resource::<Eyes>().and_then(|eyes| eyes.of(peer));
+                let view = views.entry(peer).or_default();
+                for update in view.updates(
+                    &snapshot,
+                    eye,
+                    &rules,
+                    tick_hz,
+                    capabilities.max_message_bytes,
+                ) {
+                    let bytes = update.encode();
+                    sent_bytes += bytes.len();
+                    if let Err(error) = ports.net.send(peer, Delivery::Unreliable, bytes) {
+                        ports.telemetry.log(
+                            Severity::Warning,
+                            "server",
+                            &format!("update not sent to peer {}: {error}", peer.0),
+                        );
+                    }
+                }
             }
+            ports
+                .telemetry
+                .gauge("server.update_bytes", sent_bytes as f64);
         }
         ports
             .telemetry

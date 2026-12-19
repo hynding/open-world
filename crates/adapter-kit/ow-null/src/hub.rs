@@ -197,7 +197,8 @@ impl NetPort for HubNet {
         NetCapabilities {
             adapter_name: "hub".to_owned(),
             max_message_bytes: MAX_MESSAGE_BYTES,
-            remote: false,
+            // It stands in for a real network, delays, losses and all.
+            remote: true,
         }
     }
 

@@ -23,5 +23,5 @@ pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
 pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
-pub use server::{PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
+pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use simulation::Simulation;

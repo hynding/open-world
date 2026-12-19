@@ -25,6 +25,8 @@ pub enum MessageKind {
     Status,
     /// An [`ow_destruction::DamageBook`]: everything that is not as built.
     Damage,
+    /// An [`crate::Update`]: what one client is told of the world.
+    Update,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -34,6 +36,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == INPUT_MAGIC => Some(MessageKind::Input),
         magic if magic == STATUS_MAGIC => Some(MessageKind::Status),
         magic if magic == ow_destruction::DAMAGE_MAGIC => Some(MessageKind::Damage),
+        magic if magic == crate::UPDATE_MAGIC => Some(MessageKind::Update),
         _ => None,
     }
 }

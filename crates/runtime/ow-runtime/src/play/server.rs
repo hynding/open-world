@@ -436,6 +436,8 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     surf: surf::Surfing,
     surges: surge::Surges,
+    /// What clients across a network are sent, and how often.
+    view_rules: ow_session::ViewRules,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -509,6 +511,7 @@ impl PlayServer {
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
+        let mut view_rules = ow_session::ViewRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -529,6 +532,7 @@ impl PlayServer {
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
+            .and_then(|()| view_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -553,6 +557,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
             surges: surge::Surges::new(surge_rules),
+            view_rules,
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -591,6 +596,7 @@ impl PlayServer {
             self.fishing.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.surges.rules.rule_set(),
+            self.view_rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -788,6 +794,9 @@ impl PlayServer {
             return;
         };
         context.world.despawn(player.entity);
+        if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
+            eyes.forget(peer);
+        }
         if let Some(body) = player.body {
             let _ = context.ports.physics.remove_body(body);
         }
@@ -1626,6 +1635,19 @@ impl PlayServer {
     fn tell(&self, tick: u64, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
+        if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
+            for (peer, player) in &self.players {
+                eyes.set(*peer, player.place.to_ecef());
+            }
+        }
+        // Across a network, a player is told how they are as often as
+        // they are told of the world.
+        let tick_hz = 1.0 / context.clock.step_seconds();
+        if context.ports.net.capabilities().remote
+            && !tick.is_multiple_of(self.view_rules.send_every_ticks(tick_hz))
+        {
+            return;
+        }
         for (peer, player) in &self.players {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
@@ -1697,6 +1719,8 @@ impl ServerModule for PlayServer {
     }
 
     fn start(&mut self, context: &mut ServerContext<'_>) {
+        context.world.insert_resource(self.view_rules);
+        context.world.insert_resource(crate::Eyes::default());
         if let Some(problem) = &self.rule_problem {
             context.ports.telemetry.log(
                 Severity::Warning,
