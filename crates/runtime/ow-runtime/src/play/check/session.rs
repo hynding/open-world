@@ -18,6 +18,12 @@ use ow_session::{Hello, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason};
 
 /// How many players the session of this check holds.
 const HOLDS: usize = 3;
+/// Where the car is parked, in metres east of the start.
+const CAR_EAST_M: f64 = 3.5;
+/// Where the car is parked, in metres north of the start.
+const CAR_NORTH_M: f64 = 7.0;
+/// How near the car's middle is near enough to get in, in metres.
+const CAR_NEAR_M: f64 = 2.8;
 /// How long the check allows for a message to go and its answer to
 /// come back, in seconds.
 const ANSWER_S: f64 = 4.0 * DELAY_SECONDS + 1.0;
@@ -34,6 +40,8 @@ pub struct SessionReport {
     /// How far the player who came back was from where they left, in
     /// metres.
     pub back_within_m: f64,
+    /// Whether a player cut off at the wheel of a car came back to it.
+    pub back_at_the_wheel: bool,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -277,11 +285,57 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         })
     })?;
 
+    // Ada walks to the car, takes the wheel, is cut off at it and comes
+    // back to it.
+    let car = (CAR_EAST_M, CAR_NORTH_M);
+    table.until("Ada reaching the car", 20.0, |table| {
+        let Some(at) = table.seats[0].own(&table.frame) else {
+            return false;
+        };
+        let (east, north) = (car.0 - at.0, car.1 - at.1);
+        let near = east.hypot(north) < CAR_NEAR_M;
+        let mut shared = lock(&table.seats[0].shared);
+        shared.input.heading_rad = east.atan2(north) as f32;
+        shared.input.forward = if near { 0.0 } else { 1.0 };
+        near
+    })?;
+    lock(&table.seats[0].shared).input.use_presses += 1;
+    table.until("Ada taking the wheel", ANSWER_S, |table| {
+        table.seats[0].activity() == Some(PlayerActivity::Driving)
+    })?;
+    let ada = table.seats[0].peer;
+    table.hub.cut(ada);
+    table.until("Ada being seen to go", ANSWER_S + 5.0, |table| {
+        table.seats.iter().skip(1).all(|seat| {
+            seat.client
+                .session()
+                .roster
+                .members
+                .iter()
+                .all(|(name, _)| name != "Ada")
+        })
+    })?;
+    table.seats.remove(0);
+    table.sit_as("Ada", 11);
+    let last = table.seats.len() - 1;
+    let back_at_the_wheel = table
+        .until("Ada being back at the wheel", 30.0, |table| {
+            table.seats[last].activity() == Some(PlayerActivity::Driving)
+        })
+        .is_ok();
+    expect(back_at_the_wheel, || {
+        format!(
+            "Ada left at the wheel and came back {:?}",
+            table.seats[last].activity()
+        )
+    })?;
+
     Ok(SessionReport {
         second_name,
         wrong_version_words,
         lines_passed_on,
         back_within_m,
+        back_at_the_wheel,
         frames: table.frames,
     })
 }

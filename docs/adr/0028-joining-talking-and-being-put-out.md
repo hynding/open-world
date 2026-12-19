@@ -45,10 +45,12 @@ name and a private token kept on the device.
 - Bans do not outlast the server process. Positioned voice, quick
   signals, mute and block, a server browser, invitations and roles are
   owed.
-- A player who comes back is on foot where they stood: not in the
-  vehicle they were driving, which stays where it stopped.
-- Names are not yet drawn over players' heads; the roster carries what
-  that needs.
+- A player who left at the wheel of a car comes back at its wheel if
+  nobody has taken it since (added after this record was first
+  written; `check_session` covers it). Aircraft, boats and the rest are
+  not kept: their rider comes back on foot where they left.
+- Names are written over the heads of other players within 80 m, from
+  the roster (added later; `place_names`).
 
 ## Check
 

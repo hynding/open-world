@@ -264,6 +264,8 @@ struct Parked {
     facing_rad: f64,
     health: f64,
     inventory: Inventory,
+    /// The car they were driving, to be put back at its wheel.
+    car: Option<usize>,
     /// The second of play after which it is kept no longer.
     until_s: f64,
 }
@@ -796,7 +798,9 @@ impl PlayServer {
             .and_then(|members| members.of(peer))
             .map_or(0, |member| member.token);
         let mut back = false;
+        let mut wheel = None;
         if let Some(parked) = self.parked.remove(&token) {
+            wheel = parked.car;
             place = parked.place;
             place.height_m = 0.0;
             character.facing_rad = parked.facing_rad;
@@ -862,6 +866,11 @@ impl PlayServer {
                 sprinting: false,
             },
         );
+        // Someone who left at the wheel is back at it, if nobody has
+        // taken the car since.
+        if let Some(index) = wheel {
+            self.enter_car(peer, index, context);
+        }
     }
 
     fn leave(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
@@ -892,6 +901,7 @@ impl PlayServer {
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     inventory: player.inventory.clone(),
+                    car: player.driving,
                     until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
                 },
             );

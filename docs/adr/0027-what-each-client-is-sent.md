@@ -55,8 +55,8 @@ library carries them is decided in open-world-earth.
   206 kB; a walking player moves at most 0.12 m between frames on
   another's screen with 2% of updates lost; a player 10 m beyond the
   reach of interest is no longer sent.
-- A player's own step still takes two delays to show (0.40 s at 150 ms
-  each way). Predicting it on the client is owed.
+- A player's own step took two delays to show (0.40 s at 150 ms each
+  way). Decision 0029 leads the player's own figure on foot.
 - The server does not rewind for fast interactions (lag compensation),
   and vehicles and loose things are smoothed like anything else.
 - Things made on the client from tiles (ground, buildings, trees) are
