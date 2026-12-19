@@ -1,0 +1,32 @@
+//! The runtime: the core wired to a set of adapters.
+//!
+//! An app builds a [`ServerPorts`] and a [`ClientPorts`] from whichever
+//! adapters it wants, hands them to a [`Simulation`], and gives that to a host
+//! to call once per frame. The simulation always runs as a [`Server`] half
+//! that owns the world and a [`Client`] half that draws it. The two talk only
+//! through the network port, so single player, a dedicated server and a remote
+//! client are the same code with different adapters.
+
+mod client;
+pub mod earth;
+mod lobby;
+mod origin;
+pub mod play;
+mod ports;
+mod presentation;
+mod primitives;
+mod server;
+mod simulation;
+pub mod test_scene;
+
+pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use lobby::{
+    AdminRequest, AdminRequests, Handovers, LobbyRules, Member, Members, OutgoingHandover,
+    ServerKey, ServerName,
+};
+pub use origin::OriginTracker;
+pub use ports::{ClientPorts, ServerPorts};
+pub use presentation::Presenter;
+pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
+pub use simulation::Simulation;

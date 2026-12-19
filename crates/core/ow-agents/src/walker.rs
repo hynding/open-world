@@ -1,0 +1,197 @@
+//! Walking along a path.
+
+/// The distance ahead within which something in the way stops a walker,
+/// in metres.
+const STOP_WITHIN_M: f64 = 1.4;
+/// How far to the side of the walker's line something still counts as in
+/// the way, in metres.
+const BODY_WIDTH_M: f64 = 0.7;
+
+/// Someone walking along a line, a fixed distance to one side of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Walker {
+    /// How far along the line they are, in metres from its start.
+    pub along_m: f64,
+    /// True when they walk from the start of the line toward its end.
+    pub forward: bool,
+    /// How far to the right of the line, in their direction of travel,
+    /// they walk, in metres. People keep to the right.
+    pub side_m: f64,
+    /// The speed they walk at when nothing is in the way, in metres per
+    /// second.
+    pub speed_m_s: f64,
+}
+
+/// Where a step left a walker.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WalkerStep {
+    /// Where they are, in metres east and north.
+    pub position: (f64, f64),
+    /// The compass direction they face, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// True when they reached the end of the line they were walking toward.
+    pub at_end: bool,
+    /// True when something in the way made them wait.
+    pub waiting: bool,
+}
+
+fn length_of(line: &[(f64, f64)]) -> f64 {
+    line.windows(2)
+        .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+        .sum()
+}
+
+/// The point `along_m` metres along a line and the unit direction of the
+/// line there, toward its end.
+fn point_on(line: &[(f64, f64)], along_m: f64) -> Option<((f64, f64), (f64, f64))> {
+    let mut left = along_m.max(0.0);
+    let mut last = None;
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let length = (b.0 - a.0).hypot(b.1 - a.1);
+        if length < 1e-9 {
+            continue;
+        }
+        let direction = ((b.0 - a.0) / length, (b.1 - a.1) / length);
+        if left <= length {
+            return Some((
+                (a.0 + direction.0 * left, a.1 + direction.1 * left),
+                direction,
+            ));
+        }
+        left -= length;
+        last = Some((b, direction));
+    }
+    last
+}
+
+impl Walker {
+    /// Where the walker is on a line now, without moving, as metres east
+    /// and north and the compass direction faced. `None` for a line with
+    /// no length.
+    pub fn place(&self, line: &[(f64, f64)]) -> Option<((f64, f64), f64)> {
+        let (on_line, toward_end) = point_on(line, self.along_m)?;
+        let facing = if self.forward {
+            toward_end
+        } else {
+            (-toward_end.0, -toward_end.1)
+        };
+        // Right of the direction of travel, seen from above.
+        let right = (facing.1, -facing.0);
+        Some((
+            (
+                on_line.0 + right.0 * self.side_m,
+                on_line.1 + right.1 * self.side_m,
+            ),
+            facing.0.atan2(facing.1),
+        ))
+    }
+
+    /// Walks for `dt` seconds along `line`, given in metres east and
+    /// north. Anything in `others`, also in metres east and north, that is
+    /// close ahead makes the walker wait. `None` for a line with no length.
+    pub fn step(
+        &mut self,
+        dt: f64,
+        line: &[(f64, f64)],
+        others: &[(f64, f64)],
+    ) -> Option<WalkerStep> {
+        let (position, heading_rad) = self.place(line)?;
+        let facing = (heading_rad.sin(), heading_rad.cos());
+        let waiting = others.iter().any(|other| {
+            let (dx, dy) = (other.0 - position.0, other.1 - position.1);
+            let ahead = dx * facing.0 + dy * facing.1;
+            let aside = (dx * facing.1 - dy * facing.0).abs();
+            ahead > 0.05 && ahead < STOP_WITHIN_M && aside < BODY_WIDTH_M
+        });
+        let total = length_of(line);
+        if !waiting {
+            let step = self.speed_m_s.max(0.0) * dt.max(0.0);
+            self.along_m = if self.forward {
+                (self.along_m + step).min(total)
+            } else {
+                (self.along_m - step).max(0.0)
+            };
+        }
+        let at_end = if self.forward {
+            self.along_m >= total - 1e-9
+        } else {
+            self.along_m <= 1e-9
+        };
+        let (position, heading_rad) = self.place(line)?;
+        Some(WalkerStep {
+            position,
+            heading_rad,
+            at_end,
+            waiting,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::FRAC_PI_2;
+
+    /// 100 m east, then 50 m north.
+    const LINE: [(f64, f64); 3] = [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0)];
+
+    #[test]
+    fn a_walker_keeps_right_follows_the_bend_and_stops_at_the_end() {
+        let mut walker = Walker {
+            along_m: 0.0,
+            forward: true,
+            side_m: 3.0,
+            speed_m_s: 1.4,
+        };
+        let first = walker.step(10.0, &LINE, &[]).unwrap();
+        // Heading east, the right-hand side is the south.
+        assert!((first.position.0 - 14.0).abs() < 1e-9);
+        assert!((first.position.1 + 3.0).abs() < 1e-9);
+        assert!((first.heading_rad - FRAC_PI_2).abs() < 1e-9);
+        assert!(!first.at_end && !first.waiting);
+        // Round the bend, heading north, the right-hand side is the east.
+        let later = walker.step(70.0, &LINE, &[]).unwrap();
+        assert!((later.position.0 - 103.0).abs() < 1e-9, "{later:?}");
+        assert!((later.position.1 - 12.0).abs() < 1e-9, "{later:?}");
+        assert!(later.heading_rad.abs() < 1e-9);
+        let end = walker.step(1_000.0, &LINE, &[]).unwrap();
+        assert!(end.at_end);
+        assert!((walker.along_m - 150.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn walking_back_uses_the_other_side() {
+        let mut walker = Walker {
+            along_m: 150.0,
+            forward: false,
+            side_m: 3.0,
+            speed_m_s: 1.0,
+        };
+        let step = walker.step(60.0, &LINE, &[]).unwrap();
+        // Back down the north leg and 10 m west: facing west, right is north.
+        assert!((step.position.0 - 90.0).abs() < 1e-9, "{step:?}");
+        assert!((step.position.1 - 3.0).abs() < 1e-9, "{step:?}");
+        let end = walker.step(1_000.0, &LINE, &[]).unwrap();
+        assert!(end.at_end);
+        assert_eq!(walker.along_m, 0.0);
+    }
+
+    #[test]
+    fn someone_close_ahead_makes_a_walker_wait_and_someone_behind_does_not() {
+        let mut walker = Walker {
+            along_m: 10.0,
+            forward: true,
+            side_m: 0.0,
+            speed_m_s: 1.4,
+        };
+        let blocked = walker.step(1.0, &LINE, &[(11.0, 0.2)]).unwrap();
+        assert!(blocked.waiting);
+        assert_eq!(walker.along_m, 10.0);
+        for other in [(9.0, 0.0), (11.0, 2.0), (14.0, 0.0)] {
+            let step = walker.step(0.1, &LINE, &[other]).unwrap();
+            assert!(!step.waiting, "{other:?}");
+        }
+        assert_eq!(walker.step(1.0, &[(5.0, 5.0)], &[]), None);
+    }
+}

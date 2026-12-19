@@ -1,0 +1,1344 @@
+//! Shops and the people who keep them, people on the streets, and what a
+//! player carries.
+//!
+//! Shops come from the places in the built tiles around the players. Each
+//! has a door in a wall of its building; its keeper stands at a counter a
+//! little way inside. People walk the sides of the roads in the same
+//! tiles. Both are put out when a tile arrives and taken away when it
+//! goes, while a shop's stock is remembered for the whole session.
+
+mod knock;
+mod law;
+
+pub use knock::ConflictWatch;
+pub use law::LawWatch;
+
+use super::{PlayServer, Player};
+use crate::play::GroundTiles;
+use crate::{ServerContext, spawn_replicated};
+use ow_agents::{
+    Composure, ConflictRules, Identity, LawRules, Thrown, Topic, Walker, identity, say,
+    share_outdoors,
+};
+use ow_built::{BuiltTile, Place, RoadKind, door_of};
+use ow_character::Mode;
+use ow_economy::{EconomyRules, Shop, ShopKind, TradeError};
+use ow_entity::{Entity, World};
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
+use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_port_dialogue::{DialogueRequest, DialogueRequestId};
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, PrimitiveShape, StandIn};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How near a player must be to a shopkeeper to be served, in metres.
+const KEEPER_REACH_M: f64 = 3.0;
+/// How near a player must be to someone on the street to talk, in metres.
+const TALK_REACH_M: f64 = 3.0;
+/// How far a player may walk from a counter or a person before the panel
+/// they opened there closes, in metres.
+const PANEL_REACH_M: f64 = 6.0;
+/// How far above or below a player someone may be and still be in reach,
+/// in metres: the next floor is out of reach.
+const REACH_HEIGHT_M: f64 = 2.5;
+/// How far inside the door the keeper stands, in metres, trying the
+/// deepest first so the counter fits in a shallow shop.
+const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
+/// How far inside the door the keeper of a shop too shallow for a counter
+/// stands, in metres.
+const DOORWAY_KEEPER_M: f64 = 0.8;
+/// How far in front of the keeper the counter is, in metres.
+const COUNTER_AHEAD_M: f64 = 0.8;
+/// The counter's width, height and depth, in metres.
+const COUNTER_SIZE_M: Vec3 = Vec3::new(1.6, 1.0, 0.5);
+/// The counter's colour: wood.
+const COUNTER_COLOR: [f32; 4] = [0.42, 0.27, 0.14, 1.0];
+/// A shopkeeper's colour: a green apron.
+pub(crate) const KEEPER_COLOR: [f32; 4] = [0.1, 0.42, 0.22, 1.0];
+/// The colours people on the street wear.
+const STREET_COLORS: [[f32; 4]; 6] = [
+    [0.7, 0.2, 0.2, 1.0],
+    [0.85, 0.75, 0.3, 1.0],
+    [0.35, 0.35, 0.4, 1.0],
+    [0.8, 0.45, 0.15, 1.0],
+    [0.5, 0.25, 0.55, 1.0],
+    [0.85, 0.85, 0.85, 1.0],
+];
+/// How far apart along a road the places are where someone may be out
+/// walking, in metres. With everyone out there is one person to each.
+const WALKER_EVERY_M: f64 = 30.0;
+/// How near a player someone's place on a road must be for them to be
+/// put out, in metres.
+const APPEAR_WITHIN_M: f64 = 150.0;
+/// How far from every player someone must be to be taken away, in metres.
+const VANISH_BEYOND_M: f64 = 200.0;
+/// How far from every player someone must be to go indoors when the hour
+/// calls fewer people out, in metres.
+const INDOORS_BEYOND_M: f64 = 60.0;
+/// How often the streets are looked over for people to put out and take
+/// away, in ticks.
+const POPULATE_EVERY_TICKS: u64 = 30;
+/// The shortest road people are put on, in metres.
+const SHORTEST_WALK_M: f64 = 30.0;
+/// How far past the edge of a road people walk, in metres.
+const BESIDE_ROAD_M: f64 = 0.8;
+/// How far around a walker others are looked for, in metres.
+const NOTICE_M: f64 = 30.0;
+/// The most lines of stock or belongings a panel lists: one for each
+/// digit from 1 to 9.
+const MAX_CHOICES: usize = 9;
+/// The longest generated line of speech that is asked for, in characters.
+const MAX_SPEECH: u32 = 160;
+/// Mixed into a place's seed to make its keeper somebody else than the
+/// passer-by with the same number.
+const KEEPER_SALT: u64 = 0x6b65_6570_6572;
+
+/// What a player has open in front of them.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Panel {
+    /// Nothing.
+    Closed,
+    /// The shelves of a shop, and what its keeper last said.
+    Shop { shop: usize, said: String },
+    /// What the player carries, and what happened to the last thing used.
+    Bag { said: String },
+    /// A talk with someone on the street, and what they last said.
+    Talk { person: u64, said: String },
+    /// A damaged car being looked over.
+    Car { car: usize },
+}
+
+struct ShopUnit {
+    shop: Shop,
+    tile: TileId,
+    seed: u32,
+    /// The middle of the doorway, on the floor.
+    door: Geodetic,
+    /// Where the keeper stands.
+    counter: Geodetic,
+    keeper: Identity,
+    /// The keeper and the counter, while the tile is here.
+    entities: Vec<Entity>,
+}
+
+/// A place on a road where someone may be out walking.
+struct Slot {
+    /// The number the person is made from.
+    id: u64,
+    /// How far along the road they start, in metres.
+    along_m: f64,
+    /// Where that is in the world, in metres.
+    home: DVec3,
+    /// They are out when the share of people outdoors is above this, 0 to 1.
+    stays_in_below: f64,
+    /// Whether they are out now.
+    out: bool,
+}
+
+/// A road people walk beside.
+struct Stretch {
+    /// The frame the line is measured in.
+    frame: LocalFrame,
+    /// The road's centre line, in metres east and north.
+    line: Vec<(f64, f64)>,
+    /// How far to the side of the line people walk, in metres.
+    side_m: f64,
+    /// The height of the road where it starts, in metres, for where the
+    /// ground is not known.
+    height_m: f64,
+    slots: Vec<Slot>,
+}
+
+struct Person {
+    id: u64,
+    identity: Identity,
+    tile: TileId,
+    /// Which of the tile's stretches they walk, and which place on it is theirs.
+    stretch: usize,
+    slot: usize,
+    /// The frame the line is measured in.
+    frame: LocalFrame,
+    /// The road's centre line, in metres east and north.
+    line: Vec<(f64, f64)>,
+    walker: Walker,
+    place: Geodetic,
+    /// The compass direction they face, in radians.
+    heading_rad: f64,
+    /// Whether they are going about their day, running, or down.
+    composure: Composure,
+    /// How they are moving while a blow carries them.
+    thrown: Option<Thrown>,
+    entity: Entity,
+}
+
+/// The shops and the people.
+pub(super) struct Town {
+    pub(super) catalogue: Catalogue,
+    pub(super) economy: EconomyRules,
+    shops: Vec<ShopUnit>,
+    people: Vec<Person>,
+    /// How people come to harm and what follows.
+    pub(super) conflict: ConflictRules,
+    /// How the law answers harm done to people.
+    pub(super) law: LawRules,
+    /// The officers out looking for players.
+    officers: Vec<law::Officer>,
+    /// What the law has done in this session.
+    law_watch: LawWatch,
+    /// How many times someone has been knocked down in this session.
+    knocked: u32,
+    /// What drivers have been fined in this session, in cents.
+    fines_cents: i64,
+    /// How far the last person to come to rest was thrown, in metres.
+    last_thrown_m: f64,
+    /// Ticks counted for the watch kept for checks.
+    watch_ticks: u64,
+    /// The roads people walk, by tile.
+    stretches: BTreeMap<TileId, Vec<Stretch>>,
+    /// Ticks since the streets were last looked over.
+    since_populated: u64,
+    /// The tiles whose shops and roads are out.
+    settled: BTreeSet<TileId>,
+    /// Who each line asked of the dialogue adapter is for.
+    asked: BTreeMap<DialogueRequestId, PeerId>,
+}
+
+/// True when a point is inside a footprint, both in metres east and north.
+fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
+    let mut within = false;
+    let mut before = match corners.last() {
+        Some(last) => *last,
+        None => return false,
+    };
+    for corner in corners {
+        let crosses = (corner.1 > point.1) != (before.1 > point.1);
+        if crosses
+            && point.0
+                < (before.0 - corner.0) * (point.1 - corner.1) / (before.1 - corner.1) + corner.0
+        {
+            within = !within;
+        }
+        before = *corner;
+    }
+    within
+}
+
+/// The place a distance east and north of a frame's origin, at a height.
+fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geodetic {
+    let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
+    Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
+}
+
+/// How far apart two places are over the ground, and how far the second
+/// is above the first, in metres.
+fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
+    let level = Geodetic::new(to.latitude_rad, to.longitude_rad, from.height_m);
+    (
+        from.to_ecef().distance(level.to_ecef()),
+        to.height_m - from.height_m,
+    )
+}
+
+/// A person's given name: the first word of their name.
+fn given(person: &Identity) -> &str {
+    person.name.split(' ').next().unwrap_or(&person.name)
+}
+
+impl Town {
+    pub(super) fn new(economy: EconomyRules, conflict: ConflictRules, law: LawRules) -> Self {
+        Self {
+            catalogue: Catalogue::built_in(),
+            economy,
+            shops: Vec::new(),
+            people: Vec::new(),
+            conflict,
+            law,
+            officers: Vec::new(),
+            law_watch: LawWatch::default(),
+            knocked: 0,
+            fines_cents: 0,
+            last_thrown_m: 0.0,
+            watch_ticks: 0,
+            stretches: BTreeMap::new(),
+            since_populated: POPULATE_EVERY_TICKS,
+            settled: BTreeSet::new(),
+            asked: BTreeMap::new(),
+        }
+    }
+
+    /// Where a shop's keeper stands and whether there is room for a
+    /// counter, from the door and the building it leads into.
+    fn keeper_place(tile: &BuiltTile, place: &Place) -> Option<(Geodetic, Geodetic, f64, bool)> {
+        let door = door_of(tile, place)?;
+        let building = tile.buildings.get(place.building as usize)?;
+        let floor = f64::from(door.floor_m);
+        let at = Geodetic::from_degrees(door.point.latitude_deg, door.point.longitude_deg, floor);
+        let frame = LocalFrame::at(at);
+        let corners: Vec<(f64, f64)> = building
+            .footprint
+            .iter()
+            .map(|corner| {
+                let local = frame.to_local(
+                    Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, floor)
+                        .to_ecef(),
+                );
+                (local.x, -local.z)
+            })
+            .collect();
+        let inward = (door.inward_rad.sin(), door.inward_rad.cos());
+        let reaches = |depth: f64| inside(&corners, (inward.0 * depth, inward.1 * depth));
+        let deep = KEEPER_DEPTHS_M
+            .iter()
+            .copied()
+            .find(|depth| reaches(*depth) && reaches(depth + 0.6));
+        let depth = deep.unwrap_or(DOORWAY_KEEPER_M);
+        Some((
+            at,
+            offset(&frame, inward.0 * depth, inward.1 * depth, floor),
+            door.inward_rad,
+            deep.is_some(),
+        ))
+    }
+
+    /// Puts out a shop's keeper and counter.
+    fn open_shop(
+        unit: &mut ShopUnit,
+        tile: &BuiltTile,
+        place: &Place,
+        world: &mut World,
+        size: Vec3,
+    ) {
+        let Some((door, counter, inward_rad, room)) = Self::keeper_place(tile, place) else {
+            return;
+        };
+        unit.door = door;
+        unit.counter = counter;
+        let facing_door = inward_rad + std::f64::consts::PI;
+        let (keeper, _) = spawn_replicated(
+            world,
+            PlayServer::person_transform(counter, facing_door),
+            Appearance::Figure {
+                kind: StandIn::Person,
+                size,
+                color: KEEPER_COLOR,
+                ground_drop: 0.0,
+            },
+        );
+        unit.entities.push(keeper);
+        if room {
+            let frame = LocalFrame::at(counter);
+            let toward_door = (facing_door.sin(), facing_door.cos());
+            let middle = offset(
+                &frame,
+                toward_door.0 * COUNTER_AHEAD_M,
+                toward_door.1 * COUNTER_AHEAD_M,
+                counter.height_m + f64::from(COUNTER_SIZE_M.y) * 0.5,
+            );
+            let (desk, _) = spawn_replicated(
+                world,
+                PlayServer::person_transform(middle, facing_door),
+                Appearance::Primitive {
+                    shape: PrimitiveShape::Cuboid,
+                    size: COUNTER_SIZE_M,
+                    color: COUNTER_COLOR,
+                },
+            );
+            unit.entities.push(desk);
+        }
+    }
+
+    /// Notes the roads of a tile that has just arrived, and the places
+    /// along them where someone may be out walking.
+    fn roads_arrive(&mut self, tile: &BuiltTile) {
+        let tile_seed =
+            (u64::from(tile.id.level) << 56) ^ (u64::from(tile.id.x) << 28) ^ u64::from(tile.id.y);
+        let mut stretches = Vec::new();
+        for (number, road) in tile.roads.iter().enumerate() {
+            let walked = matches!(
+                road.kind,
+                RoadKind::Major
+                    | RoadKind::Minor
+                    | RoadKind::Residential
+                    | RoadKind::Service
+                    | RoadKind::Path
+            );
+            let Some(first) = road.points.first().filter(|_| walked) else {
+                continue;
+            };
+            let frame = LocalFrame::at(Geodetic::from_degrees(
+                first.point.latitude_deg,
+                first.point.longitude_deg,
+                0.0,
+            ));
+            let line: Vec<(f64, f64)> = road
+                .points
+                .iter()
+                .map(|point| {
+                    let local = frame.to_local(
+                        Geodetic::from_degrees(
+                            point.point.latitude_deg,
+                            point.point.longitude_deg,
+                            0.0,
+                        )
+                        .to_ecef(),
+                    );
+                    (local.x, -local.z)
+                })
+                .collect();
+            let length: f64 = line
+                .windows(2)
+                .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+                .sum();
+            if length < SHORTEST_WALK_M {
+                continue;
+            }
+            let side_m = if road.kind == RoadKind::Path {
+                (f64::from(road.width_m) * 0.5 - 0.5).max(0.0)
+            } else {
+                f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M
+            };
+            let height_m = f64::from(first.height_m);
+            let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);
+            let places = (length / WALKER_EVERY_M).floor() as usize;
+            let slots = (0..places)
+                .filter_map(|place| {
+                    let id = rng.next_u64();
+                    let along_m = (place as f64 + rng.next_f64()) * WALKER_EVERY_M;
+                    let stays_in_below = rng.next_f64();
+                    let walker = Walker {
+                        along_m,
+                        forward: true,
+                        side_m,
+                        speed_m_s: 0.0,
+                    };
+                    let ((east, north), _) = walker.place(&line)?;
+                    Some(Slot {
+                        id,
+                        along_m,
+                        home: offset(&frame, east, north, height_m).to_ecef(),
+                        stays_in_below,
+                        out: false,
+                    })
+                })
+                .collect();
+            stretches.push(Stretch {
+                frame,
+                line,
+                side_m,
+                height_m,
+                slots,
+            });
+        }
+        self.stretches.insert(tile.id, stretches);
+    }
+
+    /// Puts people out on the roads near `players` and takes away those
+    /// far from all of them. More are out at the hours when more people
+    /// are, and `fair` is the share of those that the weather leaves out,
+    /// 0 to 1.
+    fn populate(&mut self, players: &[DVec3], world: &mut World, hour: f64, fair: f64, size: Vec3) {
+        let share = share_outdoors(hour) * fair.clamp(0.0, 1.0);
+        let nearest = |at: DVec3| {
+            players
+                .iter()
+                .map(|player| player.distance(at))
+                .fold(f64::MAX, f64::min)
+        };
+        let stretches = &mut self.stretches;
+        self.people.retain(|person| {
+            let away = nearest(person.place.to_ecef());
+            let slot = stretches
+                .get_mut(&person.tile)
+                .and_then(|list| list.get_mut(person.stretch))
+                .and_then(|stretch| stretch.slots.get_mut(person.slot));
+            let wanted_out = slot
+                .as_ref()
+                .is_some_and(|slot| slot.stays_in_below < share);
+            let stays = slot.is_some()
+                && away <= VANISH_BEYOND_M
+                && (wanted_out || away <= INDOORS_BEYOND_M);
+            if !stays {
+                world.despawn(person.entity);
+                if let Some(slot) = slot {
+                    slot.out = false;
+                }
+            }
+            stays
+        });
+        for (tile, list) in stretches.iter_mut() {
+            for (number, stretch) in list.iter_mut().enumerate() {
+                for (place, slot) in stretch.slots.iter_mut().enumerate() {
+                    if slot.out
+                        || slot.stays_in_below >= share
+                        || nearest(slot.home) > APPEAR_WITHIN_M
+                    {
+                        continue;
+                    }
+                    let who = identity(slot.id);
+                    let walker = Walker {
+                        along_m: slot.along_m,
+                        forward: slot.id.is_multiple_of(2),
+                        side_m: stretch.side_m,
+                        speed_m_s: who.walking_m_s,
+                    };
+                    let Some(((east, north), heading)) = walker.place(&stretch.line) else {
+                        continue;
+                    };
+                    let at = offset(&stretch.frame, east, north, stretch.height_m);
+                    let (entity, _) = spawn_replicated(
+                        world,
+                        PlayServer::person_transform(at, heading),
+                        Appearance::Figure {
+                            kind: StandIn::Person,
+                            size,
+                            color: STREET_COLORS[(slot.id % STREET_COLORS.len() as u64) as usize],
+                            ground_drop: 0.0,
+                        },
+                    );
+                    slot.out = true;
+                    self.people.push(Person {
+                        id: slot.id,
+                        identity: who,
+                        tile: *tile,
+                        stretch: number,
+                        slot: place,
+                        frame: stretch.frame,
+                        line: stretch.line.clone(),
+                        walker,
+                        place: at,
+                        heading_rad: heading,
+                        composure: Composure::Calm,
+                        thrown: None,
+                        entity,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Puts out the shops of tiles that have arrived and notes their
+    /// roads, and takes away the shops and people of tiles that have gone.
+    /// Returns whether anything changed.
+    fn settle(&mut self, ground: &GroundTiles, world: &mut World, size: Vec3) -> bool {
+        let here: BTreeSet<TileId> = ground.built_tiles().map(|tile| tile.id).collect();
+        if here == self.settled {
+            return false;
+        }
+        let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
+        for unit in &mut self.shops {
+            if gone.contains(&unit.tile) {
+                for entity in unit.entities.drain(..) {
+                    world.despawn(entity);
+                }
+            }
+        }
+        self.people.retain(|person| {
+            let leaves = gone.contains(&person.tile);
+            if leaves {
+                world.despawn(person.entity);
+            }
+            !leaves
+        });
+        for tile in ground.built_tiles() {
+            if self.settled.contains(&tile.id) {
+                continue;
+            }
+            for place in &tile.places {
+                let Some(kind) = ShopKind::from_index(place.kind) else {
+                    continue;
+                };
+                let known = self
+                    .shops
+                    .iter()
+                    .position(|unit| unit.tile == tile.id && unit.seed == place.seed);
+                let index = match known {
+                    Some(index) => index,
+                    None => {
+                        let nowhere = Geodetic::new(0.0, 0.0, 0.0);
+                        self.shops.push(ShopUnit {
+                            shop: Shop::stocked(
+                                kind,
+                                u64::from(place.seed),
+                                &self.catalogue,
+                                &self.economy,
+                            ),
+                            tile: tile.id,
+                            seed: place.seed,
+                            door: nowhere,
+                            counter: nowhere,
+                            keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
+                            entities: Vec::new(),
+                        });
+                        self.shops.len() - 1
+                    }
+                };
+                Self::open_shop(&mut self.shops[index], tile, place, world, size);
+            }
+            self.roads_arrive(tile);
+        }
+        for tile in &gone {
+            self.stretches.remove(tile);
+        }
+        self.since_populated = POPULATE_EVERY_TICKS;
+        self.settled = here;
+        true
+    }
+
+    /// Where the people who stand in a walker's way are, in
+    /// Earth-centred metres: everyone on their feet, if the rules have
+    /// people solid.
+    pub(super) fn people_standing(&self) -> Vec<DVec3> {
+        if self.conflict.solid < 0.5 {
+            return Vec::new();
+        }
+        self.people
+            .iter()
+            .filter(|person| !person.composure.is_down())
+            .map(|person| person.place.to_ecef())
+            .collect()
+    }
+
+    /// Walks everyone on the streets for `dt` seconds. People stop for
+    /// anything in `in_the_way` and stand still while they are `talking`.
+    fn walk(
+        &mut self,
+        dt: f64,
+        ground: &GroundTiles,
+        world: &mut World,
+        in_the_way: &[Geodetic],
+        talking: &[u64],
+    ) {
+        for person in &mut self.people {
+            if talking.contains(&person.id)
+                || person.composure.is_down()
+                || person.composure == Composure::Returning
+            {
+                continue;
+            }
+            // Someone running does not wait for anyone.
+            let fleeing = person.composure.is_fleeing();
+            let others: Vec<(f64, f64)> = in_the_way
+                .iter()
+                .filter(|_| !fleeing)
+                .filter(|other| apart(person.place, **other).0 < NOTICE_M)
+                .map(|other| {
+                    let local = person.frame.to_local(other.to_ecef());
+                    (local.x, -local.z)
+                })
+                .collect();
+            let pace = if fleeing {
+                self.conflict.flee_speed_times.max(1.0)
+            } else {
+                1.0
+            };
+            let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
+                continue;
+            };
+            if step.at_end {
+                person.walker.forward = !person.walker.forward;
+            }
+            let mut place = offset(
+                &person.frame,
+                step.position.0,
+                step.position.1,
+                person.place.height_m,
+            );
+            if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+                place.height_m = height;
+            }
+            person.place = place;
+            person.heading_rad = step.heading_rad;
+            if let Some(transform) = world.get_mut::<Transform>(person.entity) {
+                *transform = PlayServer::person_transform(place, step.heading_rad);
+            }
+        }
+    }
+
+    /// The open shop whose keeper is nearest a place and within reach.
+    fn keeper_near(&self, place: Geodetic, reach_m: f64) -> Option<usize> {
+        self.shops
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| !unit.entities.is_empty())
+            .map(|(index, unit)| (index, apart(place, unit.counter)))
+            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(index, _)| index)
+    }
+
+    /// The person on the street nearest a place and within reach.
+    fn person_near(&self, place: Geodetic, reach_m: f64) -> Option<&Person> {
+        self.people
+            .iter()
+            .map(|person| (person, apart(place, person.place)))
+            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(person, _)| person)
+    }
+
+    /// The nearest shop with a door to a place: its name, the compass
+    /// direction to its door in radians and the distance in metres.
+    fn nearest_shop(&self, place: Geodetic) -> Option<(&str, f64, f64)> {
+        let frame = LocalFrame::at(place);
+        self.shops
+            .iter()
+            .filter(|unit| !unit.entities.is_empty())
+            .map(|unit| {
+                let local = frame.to_local(unit.door.to_ecef());
+                (unit, local.x.atan2(-local.z), local.x.hypot(local.z))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(unit, bearing, distance)| (unit.shop.name.as_str(), bearing, distance))
+    }
+
+    /// The names of the shops that are out and where their doors are.
+    pub(super) fn shop_doors(&self) -> Vec<(String, Geodetic)> {
+        self.shops
+            .iter()
+            .filter(|unit| !unit.entities.is_empty())
+            .map(|unit| (unit.shop.name.clone(), unit.door))
+            .collect()
+    }
+
+    /// Where each shopkeeper stands.
+    pub(super) fn counters(&self) -> Vec<Geodetic> {
+        self.shops
+            .iter()
+            .filter(|unit| !unit.entities.is_empty())
+            .map(|unit| unit.counter)
+            .collect()
+    }
+
+    /// How many of the shops set up around the players are open at this
+    /// hour of the local day.
+    fn open_shops(&self, hour: f64) -> usize {
+        self.shops
+            .iter()
+            .filter(|unit| !unit.entities.is_empty() && unit.shop.is_open(hour, &self.economy))
+            .count()
+    }
+
+    /// Where everyone on the streets is.
+    pub(super) fn people_places(&self) -> Vec<Geodetic> {
+        self.people.iter().map(|person| person.place).collect()
+    }
+}
+
+/// Why a shopkeeper will not sell, as a phrase that follows "Sorry,".
+fn refusal(error: &TradeError) -> String {
+    match error {
+        TradeError::SoldOut(_) => "we have none of those left".to_owned(),
+        TradeError::Inventory(InventoryError::CannotAfford { price_cents, .. }) => {
+            format!("that is {} and you are short", money_text(*price_cents))
+        }
+        TradeError::Inventory(InventoryError::TooHeavy { .. }) => {
+            "that is more than you can carry".to_owned()
+        }
+        _ => "I cannot sell you that".to_owned(),
+    }
+}
+
+impl PlayServer {
+    /// What a player starts with.
+    pub(super) fn starting_inventory(&self) -> Inventory {
+        let economy = &self.town.economy;
+        let mut inventory = Inventory::new(
+            (economy.starting_money * 100.0).round() as i64,
+            economy.carry_kg,
+        );
+        if economy.starter_gear >= 0.5 {
+            let gear: Vec<String> = self
+                .town
+                .catalogue
+                .items()
+                .filter(|item| matches!(item.effect, Effect::Gear(_)))
+                .map(|item| item.id.clone())
+                .collect();
+            for id in gear {
+                // Gear too heavy for the rules in force is left behind.
+                let _ = inventory.add(&id, 1, &self.town.catalogue);
+            }
+        }
+        inventory
+    }
+
+    /// True when a player carries a kind of gear.
+    pub(super) fn carries_gear(&self, peer: PeerId, gear: GearKind) -> bool {
+        self.players
+            .get(&peer)
+            .is_some_and(|player| player.inventory.has_gear(gear, &self.town.catalogue))
+    }
+
+    /// The size people are drawn at, in metres.
+    fn person_size(&self) -> Vec3 {
+        Vec3::new(
+            (self.character_rules.radius_m * 1.7) as f32,
+            self.character_rules.height_m as f32,
+            (self.character_rules.radius_m * 0.9) as f32,
+        )
+    }
+
+    /// Keeps the shops and the people in step with the tiles, walks the
+    /// people, closes panels their players have walked away from, and
+    /// takes in lines the dialogue adapter has written.
+    pub(super) fn step_town(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let hour = self.hour(context.clock.simulated_seconds());
+        let size = self.person_size();
+        let settled = self.town.settle(&self.ground, context.world, size);
+        self.town.since_populated += 1;
+        if self.town.since_populated >= POPULATE_EVERY_TICKS {
+            self.town.since_populated = 0;
+            let players: Vec<DVec3> = self
+                .players
+                .values()
+                .filter(|player| player.world_known)
+                .map(|player| player.place.to_ecef())
+                .collect();
+            let fair = self.weather.outdoor_share();
+            self.town
+                .populate(&players, context.world, hour, fair, size);
+        }
+        if settled {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "around the players {} shops have their doors open and {} people are \
+                     out on the nearest streets at {:02.0}:{:02.0}; {} shops are in reach",
+                    self.town.open_shops(hour),
+                    self.town.people.len(),
+                    hour.floor(),
+                    (hour.fract() * 60.0).floor(),
+                    self.town.counters().len()
+                ),
+            );
+        }
+
+        self.step_knocks(dt, context);
+        self.step_law(dt, context);
+
+        let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
+        in_the_way.extend(self.cars.iter().map(|unit| unit.place));
+        let talking: Vec<u64> = self
+            .players
+            .values()
+            .filter_map(|player| match player.panel {
+                Panel::Talk { person, .. } => Some(person),
+                _ => None,
+            })
+            .collect();
+        self.town
+            .walk(dt, &self.ground, context.world, &in_the_way, &talking);
+
+        for player in self.players.values_mut() {
+            let near = match &player.panel {
+                Panel::Closed | Panel::Bag { .. } => true,
+                Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
+                    player.driving.is_none()
+                        && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
+                }),
+                Panel::Shop { shop, .. } => self
+                    .town
+                    .shops
+                    .get(*shop)
+                    .is_some_and(|unit| apart(player.place, unit.counter).0 <= PANEL_REACH_M),
+                Panel::Talk { person, .. } => self
+                    .town
+                    .people
+                    .iter()
+                    .find(|other| other.id == *person)
+                    .is_some_and(|other| apart(player.place, other.place).0 <= PANEL_REACH_M),
+            };
+            if !near {
+                player.panel = Panel::Closed;
+            }
+        }
+
+        for response in context.ports.dialogue.poll() {
+            let Some(peer) = self.town.asked.remove(&response.id) else {
+                continue;
+            };
+            let (Ok(line), Some(player)) = (response.result, self.players.get_mut(&peer)) else {
+                continue;
+            };
+            if let Panel::Shop { said, .. } | Panel::Talk { said, .. } = &mut player.panel {
+                *said = line;
+            }
+        }
+    }
+
+    /// The scripted line, which is shown at once. When a dialogue adapter
+    /// is there it is asked for a better one, which replaces this when it
+    /// comes.
+    fn speak(
+        &mut self,
+        peer: PeerId,
+        speaker: &Identity,
+        situation: &str,
+        topic: &Topic<'_>,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let scripted = say(speaker, topic);
+        if context.ports.dialogue.available() {
+            let id = context.ports.dialogue.request(DialogueRequest {
+                speaker: speaker.name.clone(),
+                situation: situation.to_owned(),
+                player_line: None,
+                scripted_fallback: scripted.clone(),
+                max_characters: MAX_SPEECH,
+            });
+            self.town.asked.insert(id, peer);
+        }
+        scripted
+    }
+
+    /// Acts on the use control where it concerns shops and people: closes
+    /// an open panel, or opens one with whoever is in reach. Returns
+    /// whether the press was used up.
+    pub(super) fn use_town(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let hour = self.hour(context.clock.simulated_seconds());
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        if player.panel != Panel::Closed {
+            player.panel = Panel::Closed;
+            return true;
+        }
+        if player.driving.is_some()
+            || player.riding.is_some()
+            || player.air.is_some()
+            || player.character.mode != Mode::OnFoot
+            || !player.character.is_alive()
+        {
+            return false;
+        }
+        let place = player.place;
+        if let Some(index) = self.town.keeper_near(place, KEEPER_REACH_M) {
+            let unit = &self.town.shops[index];
+            if !unit.shop.is_open(hour, &self.town.economy) {
+                // The prompt says it is closed; the press goes no further.
+                return true;
+            }
+            let (keeper, name) = (unit.keeper.clone(), unit.shop.name.clone());
+            let said = self.speak(
+                peer,
+                &keeper,
+                &format!("Keeping the counter at {name}, greeting a customer."),
+                &Topic::Welcome { shop: &name },
+                context,
+            );
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.panel = Panel::Shop { shop: index, said };
+            }
+            return true;
+        }
+        if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
+            let (id, who) = (person.id, person.identity.clone());
+            let said = self.speak(
+                peer,
+                &who,
+                "Walking down the street, stopped by a stranger.",
+                &Topic::Greeting,
+                context,
+            );
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.panel = Panel::Talk { person: id, said };
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Opens and closes the list of what a player carries.
+    pub(super) fn bag_pressed(&mut self, peer: PeerId) {
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = match player.panel {
+                Panel::Bag { .. } => Panel::Closed,
+                _ => Panel::Bag {
+                    said: String::new(),
+                },
+            };
+        }
+    }
+
+    /// Acts on a line chosen from the open panel: 0 closes it.
+    pub(super) fn choose(&mut self, peer: PeerId, choice: u8, context: &mut ServerContext<'_>) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        if choice == 0 {
+            player.panel = Panel::Closed;
+            return;
+        }
+        let line = usize::from(choice) - 1;
+        match player.panel.clone() {
+            Panel::Closed => {}
+            Panel::Shop { shop, .. } => self.buy(peer, shop, line, context),
+            Panel::Bag { .. } => self.use_carried(peer, line),
+            Panel::Talk { person, .. } => self.ask(peer, person, line, context),
+            Panel::Car { car } => self.choose_at_car(peer, car, line, context),
+        }
+    }
+
+    fn buy(&mut self, peer: PeerId, shop: usize, line: usize, context: &mut ServerContext<'_>) {
+        let (Some(unit), Some(player)) =
+            (self.town.shops.get_mut(shop), self.players.get_mut(&peer))
+        else {
+            return;
+        };
+        let keeper = unit.keeper.clone();
+        let name = unit.shop.name.clone();
+        let outcome = unit
+            .shop
+            .sell_to(line, &mut player.inventory, &self.town.catalogue);
+        let left = player.inventory.money_cents;
+        let said = match outcome {
+            Ok(receipt) => {
+                let item = self
+                    .town
+                    .catalogue
+                    .get(&receipt.item)
+                    .map_or(receipt.item.clone(), |item| item.name.clone());
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a player bought a {} for {} at {name} and has {} left",
+                        item.to_lowercase(),
+                        money_text(receipt.paid_cents),
+                        money_text(left)
+                    ),
+                );
+                self.speak(
+                    peer,
+                    &keeper,
+                    &format!("Keeping the counter at {name}, having just sold a {item}."),
+                    &Topic::Sold { item: &item },
+                    context,
+                )
+            }
+            Err(TradeError::NoSuchLine(_)) => return,
+            Err(error) => say(
+                &keeper,
+                &Topic::CannotSell {
+                    reason: &refusal(&error),
+                },
+            ),
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = Panel::Shop { shop, said };
+        }
+    }
+
+    fn use_carried(&mut self, peer: PeerId, line: usize) {
+        let full_tank = self.gear.jetpack.fuel_kg.max(0.0);
+        let rules = self.character_rules;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(id) = player
+            .inventory
+            .stacks()
+            .get(line)
+            .map(|stack| stack.item.clone())
+        else {
+            return;
+        };
+        let name = self
+            .town
+            .catalogue
+            .get(&id)
+            .map_or(id.clone(), |item| item.name.clone());
+        let said = match player.inventory.use_item(&id, &self.town.catalogue) {
+            Ok(Effect::Eat { health, stamina_s }) => {
+                player.character.health =
+                    (player.character.health + health * rules.health).min(rules.health);
+                player.character.stamina_s =
+                    (player.character.stamina_s + stamina_s).min(rules.stamina_s);
+                format!("{name}: gone, and you feel better for it.")
+            }
+            Ok(Effect::Fuel { share }) => {
+                player.tank_kg = (player.tank_kg + share * full_tank).min(full_tank);
+                if let Some(super::Air::Jetpack(pack)) = &mut player.air {
+                    pack.fuel_kg = player.tank_kg;
+                }
+                format!(
+                    "{name}: poured in. The jetpack's tank is {:.0}% full.",
+                    100.0 * player.tank_kg / full_tank.max(1e-6)
+                )
+            }
+            Ok(Effect::Air { seconds }) => format!(
+                "{name}: while you carry it you can stay under for {seconds:.0} seconds longer."
+            ),
+            Ok(Effect::Gear(gear)) => {
+                format!("{name}: {}.", gear_hint(gear))
+            }
+            Ok(Effect::None) => format!("{name}: nothing to do with it here."),
+            Err(_) => return,
+        };
+        player.panel = Panel::Bag { said };
+    }
+
+    fn ask(&mut self, peer: PeerId, person: u64, line: usize, context: &mut ServerContext<'_>) {
+        let Some(other) = self.town.people.iter().find(|other| other.id == person) else {
+            return;
+        };
+        let who = other.identity.clone();
+        let from = other.place;
+        let said = match line {
+            0 => self.speak(
+                peer,
+                &who,
+                "Stopped in the street by a stranger who asks how they are.",
+                &Topic::HowAreYou,
+                context,
+            ),
+            1 => {
+                let shop = self
+                    .town
+                    .nearest_shop(from)
+                    .map(|(name, bearing, distance)| (name.to_owned(), bearing, distance));
+                match shop {
+                    // Directions are facts, so they are never reworded.
+                    Some((name, bearing_rad, distance_m)) => say(
+                        &who,
+                        &Topic::Directions {
+                            name: &name,
+                            bearing_rad,
+                            distance_m,
+                        },
+                    ),
+                    None => say(&who, &Topic::NoDirections),
+                }
+            }
+            2 => say(&who, &Topic::Farewell),
+            _ => return,
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = if line == 2 {
+                Panel::Closed
+            } else {
+                Panel::Talk { person, said }
+            };
+        }
+    }
+
+    /// What the use control would do with shops and people, if anything.
+    pub(super) fn town_prompt(&self, player: &Player, hour: f64) -> Option<String> {
+        if player.panel != Panel::Closed {
+            return Some(String::new());
+        }
+        if player.character.mode != Mode::OnFoot || player.air.is_some() {
+            return None;
+        }
+        if let Some(index) = self.town.keeper_near(player.place, KEEPER_REACH_M) {
+            let unit = &self.town.shops[index];
+            return Some(if unit.shop.is_open(hour, &self.town.economy) {
+                format!("Press E to shop at {}", unit.shop.name)
+            } else {
+                let (from, until) = unit.shop.kind.opening_hours();
+                format!(
+                    "{} is closed. It is open from {from:.0} to {until:.0}.",
+                    unit.shop.name
+                )
+            });
+        }
+        self.town
+            .person_near(player.place, TALK_REACH_M)
+            .map(|person| format!("Press E to talk to {}", given(&person.identity)))
+    }
+
+    /// The lines of the panel a player has open: a heading, what was last
+    /// said, then the choices.
+    pub(super) fn panel_lines(&self, player: &Player) -> Vec<String> {
+        let money = money_text(player.inventory.money_cents);
+        let catalogue = &self.town.catalogue;
+        match &player.panel {
+            Panel::Closed => Vec::new(),
+            Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::Shop { shop, said } => {
+                let Some(unit) = self.town.shops.get(*shop) else {
+                    return Vec::new();
+                };
+                let mut lines = vec![
+                    format!(
+                        "{}, a {}. You have {money}.",
+                        unit.shop.name,
+                        unit.shop.kind.title()
+                    ),
+                    format!("{}: {said}", given(&unit.keeper)),
+                ];
+                for (number, stock) in unit.shop.stock.iter().take(MAX_CHOICES).enumerate() {
+                    let name = catalogue
+                        .get(&stock.item)
+                        .map_or(stock.item.as_str(), |item| item.name.as_str());
+                    lines.push(if stock.count == 0 {
+                        format!("{} {name}: sold out", number + 1)
+                    } else {
+                        format!("{} {name}: {}", number + 1, money_text(stock.price_cents))
+                    });
+                }
+                lines.push("0 Leave".to_owned());
+                lines
+            }
+            Panel::Bag { said } => {
+                let mut lines = vec![
+                    format!(
+                        "You carry {:.1} of {:.0} kg and have {money}.",
+                        player.inventory.mass_kg(catalogue),
+                        player.inventory.capacity_kg
+                    ),
+                    said.clone(),
+                ];
+                for (number, stack) in player
+                    .inventory
+                    .stacks()
+                    .iter()
+                    .take(MAX_CHOICES)
+                    .enumerate()
+                {
+                    let name = catalogue
+                        .get(&stack.item)
+                        .map_or(stack.item.as_str(), |item| item.name.as_str());
+                    lines.push(if stack.count > 1 {
+                        format!("{} {name}, {} of them", number + 1, stack.count)
+                    } else {
+                        format!("{} {name}", number + 1)
+                    });
+                }
+                lines.push("0 Close".to_owned());
+                lines
+            }
+            Panel::Talk { person, said } => {
+                let name = self
+                    .town
+                    .people
+                    .iter()
+                    .find(|other| other.id == *person)
+                    .map_or("Someone", |other| other.identity.name.as_str());
+                vec![
+                    name.to_owned(),
+                    said.clone(),
+                    "1 How are you?".to_owned(),
+                    "2 Where is the nearest shop?".to_owned(),
+                    "3 Goodbye".to_owned(),
+                    "0 Walk away".to_owned(),
+                ]
+            }
+        }
+    }
+
+    /// The names of the shops that are out and where their doors are.
+    pub fn shop_doors(&self) -> Vec<(String, Geodetic)> {
+        self.town.shop_doors()
+    }
+
+    /// Where each shopkeeper stands.
+    pub fn shop_counters(&self) -> Vec<Geodetic> {
+        self.town.counters()
+    }
+
+    /// Where everyone on the streets is.
+    pub fn people_places(&self) -> Vec<Geodetic> {
+        self.town.people_places()
+    }
+
+    /// The money a player has, in cents.
+    pub fn player_money_cents(&self, peer: PeerId) -> Option<i64> {
+        self.players
+            .get(&peer)
+            .map(|player| player.inventory.money_cents)
+    }
+
+    /// How many of an item a player carries.
+    pub fn player_carries(&self, peer: PeerId, item: &str) -> Option<u32> {
+        self.players
+            .get(&peer)
+            .map(|player| player.inventory.count(item))
+    }
+}
+
+/// What a kind of gear is for, as a few words.
+fn gear_hint(gear: GearKind) -> &'static str {
+    match gear {
+        GearKind::Parachute => "press F in the air to open it",
+        GearKind::Wingsuit => "press F in a long fall to spread it",
+        GearKind::Jetpack => "press F on the ground to start it",
+        GearKind::Grapple => "press G to fire it where you look",
+        GearKind::Rod => "press E facing the water to cast",
+        GearKind::Board => "paddle for the beach as a wave reaches you",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_is_inside_a_footprint_or_not() {
+        let square = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        assert!(inside(&square, (2.0, 2.0)));
+        assert!(!inside(&square, (5.0, 2.0)));
+        assert!(!inside(&square, (2.0, -0.1)));
+        assert!(!inside(&[], (0.0, 0.0)));
+    }
+
+    #[test]
+    fn places_are_measured_over_the_ground_and_in_height() {
+        let here = Geodetic::from_degrees(34.0, -118.5, 10.0);
+        let frame = LocalFrame::at(here);
+        let there = offset(&frame, 30.0, 40.0, 13.0);
+        let (flat, up) = apart(here, there);
+        assert!((flat - 50.0).abs() < 0.01, "{flat}");
+        assert!((up - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_keeper_stands_inside_the_door_and_faces_it() {
+        let id = TileId::containing(16, 34.0_f64.to_radians(), -118.5_f64.to_radians());
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 0.0));
+        let corner = |east: f64, north: f64| {
+            let at = offset(&frame, east, north, 0.0);
+            ow_built::GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let mut tile = BuiltTile::empty(id);
+        tile.buildings.push(ow_built::Building {
+            footprint: vec![
+                corner(0.0, 0.0),
+                corner(10.0, 0.0),
+                corner(10.0, 8.0),
+                corner(0.0, 8.0),
+            ],
+            base_m: 20.0,
+            height_m: 5.0,
+            roof: ow_built::Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200, 200, 200],
+            roof_color: [90, 90, 90],
+        });
+        // A door in the middle of the south wall.
+        let place = Place {
+            building: 0,
+            edge: 0,
+            along: 0.5,
+            floor_m: 20.0,
+            kind: ShopKind::Cafe.index(),
+            seed: 7,
+        };
+        let (door, counter, inward, room) = Town::keeper_place(&tile, &place).unwrap();
+        assert!(room);
+        assert!(inward.abs() < 0.01, "the door leads north: {inward}");
+        let local = frame.to_local(counter.to_ecef());
+        assert!((local.x - 5.0).abs() < 0.05 && (-local.z - 2.6).abs() < 0.05);
+        assert_eq!(apart(door, counter).1, 0.0);
+
+        // A shop too shallow for a counter keeps its keeper in the doorway.
+        tile.buildings[0].footprint[2] = corner(10.0, 1.8);
+        tile.buildings[0].footprint[3] = corner(0.0, 1.8);
+        let (_, counter, _, room) = Town::keeper_place(&tile, &place).unwrap();
+        assert!(!room);
+        assert!((-frame.to_local(counter.to_ecef()).z - DOORWAY_KEEPER_M).abs() < 0.05);
+    }
+}

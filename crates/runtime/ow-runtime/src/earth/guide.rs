@@ -1,0 +1,379 @@
+//! Finding a place by its name, and the way there along the roads.
+
+use ow_built::{Label, Road, RoadKind};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
+use ow_port_render::MeshData;
+use ow_routes::{RoadGraph, Travel, WayClass, search};
+
+/// How far beyond the straight line between the two ends roads are taken
+/// into the search for a way, in metres.
+const ROADS_BEYOND_M: f64 = 1_200.0;
+/// The speed a walker is taken to keep where there is no road, in metres
+/// per second.
+const WALKING_M_S: f64 = 1.4;
+/// The width of the line drawn along the way, in metres.
+const RIBBON_WIDTH_M: f64 = 1.1;
+/// How far above the ground the line is drawn, in metres: clear of the
+/// road surface.
+const RIBBON_LIFT_M: f64 = 0.7;
+/// The longest stretch of the line between two heights taken from the
+/// ground, in metres, so that it follows a slope.
+const RIBBON_STEP_M: f64 = 8.0;
+/// The speeds cars are taken to keep on each kind of road, in metres per
+/// second: motorway, major, minor, residential and service.
+const DRIVING_M_S: [f64; 5] = [29.0, 18.0, 13.0, 11.0, 6.0];
+
+/// A shop's name over its door.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShopSign {
+    /// The shop's name.
+    pub name: String,
+    /// The top of its doorway.
+    pub at: Geodetic,
+}
+
+/// The way to a place the player asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guide {
+    /// What the place is called.
+    pub name: String,
+    /// Where it is.
+    pub target: Geodetic,
+    /// The line to follow, from the player to the place.
+    pub line: Vec<Geodetic>,
+    /// The length of the line, in metres.
+    pub length_m: f64,
+    /// The time it takes, in seconds.
+    pub seconds: f64,
+    /// Whether it was worked out for driving.
+    pub driving: bool,
+}
+
+/// How far apart two places are over the ground, in metres.
+pub fn flat_distance_m(from: Geodetic, to: Geodetic) -> f64 {
+    let level = Geodetic::new(to.latitude_rad, to.longitude_rad, from.height_m);
+    from.to_ecef().distance(level.to_ecef())
+}
+
+/// The place whose name best matches what was typed: the nearest of the
+/// best matches among the place names and the shops.
+pub fn find<'a>(
+    query: &str,
+    labels: impl Iterator<Item = &'a Label>,
+    signs: impl Iterator<Item = &'a ShopSign>,
+    from: Geodetic,
+) -> Option<(String, Geodetic)> {
+    let mut places: Vec<(&str, Geodetic, f64)> = labels
+        .map(|label| {
+            (
+                label.text.as_str(),
+                Geodetic::from_degrees(
+                    label.point.latitude_deg,
+                    label.point.longitude_deg,
+                    f64::from(label.height_m),
+                ),
+            )
+        })
+        .chain(signs.map(|sign| (sign.name.as_str(), sign.at)))
+        .map(|(name, at)| (name, at, flat_distance_m(from, at)))
+        .collect();
+    places.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let best = search(places.iter().map(|place| place.0), query, 1);
+    best.first()
+        .and_then(|index| places.get(*index))
+        .map(|(name, at, _)| ((*name).to_owned(), *at))
+}
+
+fn class_of(kind: RoadKind) -> Option<WayClass> {
+    Some(match kind {
+        RoadKind::Motorway => WayClass::cars_only(DRIVING_M_S[0]),
+        RoadKind::Major => WayClass::street(DRIVING_M_S[1]),
+        RoadKind::Minor => WayClass::street(DRIVING_M_S[2]),
+        RoadKind::Residential => WayClass::street(DRIVING_M_S[3]),
+        RoadKind::Service => WayClass::street(DRIVING_M_S[4]),
+        RoadKind::Path => WayClass::path(),
+        RoadKind::Rail | RoadKind::Runway => return None,
+    })
+}
+
+/// Works out the way from one place to another along `roads`. Where no
+/// road joins the two, the way is the straight line between them.
+pub fn plan<'a>(
+    name: &str,
+    roads: impl Iterator<Item = &'a Road>,
+    from: Geodetic,
+    target: Geodetic,
+    driving: bool,
+) -> Guide {
+    let frame = LocalFrame::at(Geodetic::new(from.latitude_rad, from.longitude_rad, 0.0));
+    let local = |latitude_deg: f64, longitude_deg: f64| {
+        let at = frame.to_local(Geodetic::from_degrees(latitude_deg, longitude_deg, 0.0).to_ecef());
+        (at.x, -at.z)
+    };
+    let end = {
+        let at =
+            frame.to_local(Geodetic::new(target.latitude_rad, target.longitude_rad, 0.0).to_ecef());
+        (at.x, -at.z)
+    };
+    let middle = (end.0 * 0.5, end.1 * 0.5);
+    let reach = end.0.hypot(end.1) * 0.5 + ROADS_BEYOND_M;
+    let mut graph = RoadGraph::new();
+    for road in roads {
+        let Some(class) = class_of(road.kind) else {
+            continue;
+        };
+        let points: Vec<(f64, f64)> = road
+            .points
+            .iter()
+            .map(|point| local(point.point.latitude_deg, point.point.longitude_deg))
+            .collect();
+        if points
+            .iter()
+            .any(|point| (point.0 - middle.0).hypot(point.1 - middle.1) <= reach)
+        {
+            graph.add_way(&points, class);
+        }
+    }
+    let travel = if driving { Travel::Drive } else { Travel::Walk };
+    let back = |point: (f64, f64)| {
+        let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
+        Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0)
+    };
+    let straight = end.0.hypot(end.1);
+    let found = graph.route((0.0, 0.0), end, travel).filter(|route| {
+        // A way that starts further off than the place itself is no help.
+        route
+            .points
+            .first()
+            .is_some_and(|first| first.0.hypot(first.1) < straight.max(30.0))
+    });
+    match found {
+        Some(route) => {
+            let (first, last) = (
+                route.points.first().copied().unwrap_or((0.0, 0.0)),
+                route.points.last().copied().unwrap_or(end),
+            );
+            let off_road = first.0.hypot(first.1) + (end.0 - last.0).hypot(end.1 - last.1);
+            let mut line = vec![back((0.0, 0.0))];
+            line.extend(route.points.iter().copied().map(back));
+            line.push(back(end));
+            Guide {
+                name: name.to_owned(),
+                target,
+                line,
+                length_m: route.length_m + off_road,
+                seconds: route.seconds + off_road / WALKING_M_S,
+                driving,
+            }
+        }
+        None => Guide {
+            name: name.to_owned(),
+            target,
+            line: vec![back((0.0, 0.0)), back(end)],
+            length_m: straight,
+            seconds: straight / WALKING_M_S,
+            driving,
+        },
+    }
+}
+
+impl Guide {
+    /// What to tell the player: the name, how far and how long.
+    pub fn words(&self) -> String {
+        let far = if self.length_m < 950.0 {
+            format!("{:.0} m", (self.length_m / 10.0).round() * 10.0)
+        } else {
+            format!("{:.1} km", self.length_m / 1_000.0)
+        };
+        let minutes = (self.seconds / 60.0).ceil().max(1.0);
+        format!(
+            "{}: {far}, about {minutes:.0} min {}",
+            self.name,
+            if self.driving { "by car" } else { "on foot" }
+        )
+    }
+
+    /// The line as a flat strip to draw: where its first point is in the
+    /// world, and the strip around that point. `ground_m` gives the
+    /// height of the ground at a latitude and longitude in radians.
+    /// `None` when the line is too short to draw.
+    pub fn ribbon(&self, ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> Option<(DVec3, MeshData)> {
+        let first = *self.line.first()?;
+        let frame = LocalFrame::at(Geodetic::new(first.latitude_rad, first.longitude_rad, 0.0));
+        let flat: Vec<(f64, f64)> = self
+            .line
+            .iter()
+            .map(|point| {
+                let at = frame.to_local(point.to_ecef());
+                (at.x, -at.z)
+            })
+            .collect();
+        // Points close enough together to follow the ground.
+        let mut path: Vec<(f64, f64)> = Vec::new();
+        for pair in flat.windows(2) {
+            let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+            let pieces = (length / RIBBON_STEP_M).ceil().max(1.0) as usize;
+            for piece in 0..pieces {
+                let along = piece as f64 / pieces as f64;
+                path.push((
+                    pair[0].0 + (pair[1].0 - pair[0].0) * along,
+                    pair[0].1 + (pair[1].1 - pair[0].1) * along,
+                ));
+            }
+        }
+        path.push(*flat.last()?);
+        if path.len() < 2 {
+            return None;
+        }
+        let mut mesh = MeshData::default();
+        let mut height = None;
+        for (index, point) in path.iter().enumerate() {
+            let before = path[index.saturating_sub(1)];
+            let after = path[(index + 1).min(path.len() - 1)];
+            let (east, north) = (after.0 - before.0, after.1 - before.1);
+            let length = east.hypot(north);
+            if length <= f64::EPSILON {
+                continue;
+            }
+            // To the right of the way, seen from above.
+            let side = (north / length, -east / length);
+            let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
+            height = ground_m(at.latitude_rad, at.longitude_rad).or(height);
+            let up = height? + RIBBON_LIFT_M;
+            for sign in [-0.5, 0.5] {
+                let corner = Geodetic::from_ecef(frame.to_world(DVec3::new(
+                    point.0 + side.0 * sign * RIBBON_WIDTH_M,
+                    0.0,
+                    -(point.1 + side.1 * sign * RIBBON_WIDTH_M),
+                )));
+                let world = Geodetic::new(corner.latitude_rad, corner.longitude_rad, up).to_ecef();
+                let local = world - frame.origin;
+                mesh.positions
+                    .push([local.x as f32, local.y as f32, local.z as f32]);
+                let normal = frame.up.as_vec3();
+                mesh.normals.push([normal.x, normal.y, normal.z]);
+            }
+        }
+        let rows = mesh.positions.len() as u32 / 2;
+        if rows < 2 {
+            return None;
+        }
+        for row in 0..rows - 1 {
+            let (a, b, c, d) = (row * 2, row * 2 + 1, row * 2 + 2, row * 2 + 3);
+            // Left then right at each row; anticlockwise seen from above.
+            mesh.indices.extend([a, b, c, b, d, c]);
+        }
+        Some((frame.origin, mesh))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::{GeoPoint, LabelKind, RoadPoint};
+
+    fn here() -> Geodetic {
+        Geodetic::from_degrees(34.01, -118.49, 0.0)
+    }
+
+    fn at(east_m: f64, north_m: f64) -> Geodetic {
+        let frame = LocalFrame::at(here());
+        let place = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
+        Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0)
+    }
+
+    fn road(kind: RoadKind, points: &[(f64, f64)]) -> Road {
+        Road {
+            points: points
+                .iter()
+                .map(|(east, north)| {
+                    let place = at(*east, *north);
+                    RoadPoint {
+                        point: GeoPoint::new(
+                            place.longitude_rad.to_degrees(),
+                            place.latitude_rad.to_degrees(),
+                        ),
+                        height_m: 0.0,
+                    }
+                })
+                .collect(),
+            width_m: 7.0,
+            kind,
+        }
+    }
+
+    #[test]
+    fn the_nearest_of_the_best_matches_is_found() {
+        let label = |text: &str, east: f64| {
+            let place = at(east, 0.0);
+            Label {
+                point: GeoPoint::new(
+                    place.longitude_rad.to_degrees(),
+                    place.latitude_rad.to_degrees(),
+                ),
+                height_m: 0.0,
+                text: text.to_owned(),
+                kind: LabelKind::Landmark,
+                rank: 2,
+            }
+        };
+        let labels = [label("Ocean Park", 900.0), label("Ocean Avenue", 200.0)];
+        let signs = [ShopSign {
+            name: "Blue Wave Cafe".to_owned(),
+            at: at(50.0, 20.0),
+        }];
+        let (name, place) = find("ocean", labels.iter(), signs.iter(), here()).unwrap();
+        assert_eq!(name, "Ocean Avenue");
+        assert!((flat_distance_m(here(), place) - 200.0).abs() < 0.5);
+        let (name, _) = find("wave", labels.iter(), signs.iter(), here()).unwrap();
+        assert_eq!(name, "Blue Wave Cafe");
+        assert!(find("zebra", labels.iter(), signs.iter(), here()).is_none());
+    }
+
+    #[test]
+    fn the_way_follows_the_roads_and_falls_back_to_a_straight_line() {
+        // Two streets that meet at a corner: east 300 m, then north 400 m.
+        let roads = [
+            road(RoadKind::Residential, &[(0.0, 0.0), (300.0, 0.0)]),
+            road(RoadKind::Residential, &[(300.0, 0.0), (300.0, 400.0)]),
+        ];
+        let target = at(300.0, 400.0);
+        let guide = plan("Corner Shop", roads.iter(), here(), target, false);
+        assert!((guide.length_m - 700.0).abs() < 2.0, "{}", guide.length_m);
+        assert_eq!(guide.words(), "Corner Shop: 700 m, about 9 min on foot");
+        let driven = plan("Corner Shop", roads.iter(), here(), target, true);
+        assert!(driven.seconds < guide.seconds / 3.0);
+        assert!(driven.words().ends_with("by car"));
+
+        let none: [Road; 0] = [];
+        let straight = plan("Corner Shop", none.iter(), here(), target, false);
+        assert!((straight.length_m - 500.0).abs() < 1.0);
+        assert_eq!(straight.line.len(), 2);
+    }
+
+    #[test]
+    fn the_line_is_drawn_as_a_strip_over_the_ground() {
+        let roads = [road(RoadKind::Residential, &[(0.0, 0.0), (100.0, 0.0)])];
+        let guide = plan("There", roads.iter(), here(), at(100.0, 0.0), false);
+        let (origin, mesh) = guide.ribbon(&|_, _| Some(12.0)).unwrap();
+        assert!(origin.distance(here().to_ecef()) < 0.01);
+        assert!(mesh.positions.len() >= 4 && mesh.positions.len() % 2 == 0);
+        assert_eq!(mesh.indices.len(), (mesh.positions.len() - 2) * 3);
+        // Every corner is lifted clear of the ground.
+        let frame = LocalFrame::at(here());
+        for position in &mesh.positions {
+            let world = origin
+                + DVec3::new(
+                    f64::from(position[0]),
+                    f64::from(position[1]),
+                    f64::from(position[2]),
+                );
+            let height = Geodetic::from_ecef(world).height_m;
+            assert!((height - 12.7).abs() < 0.05, "{height}");
+            assert!(frame.to_local(world).x > -1.0);
+        }
+        // With no ground known there is nothing to draw on.
+        assert!(guide.ribbon(&|_, _| None).is_none());
+    }
+}

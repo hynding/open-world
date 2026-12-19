@@ -1,0 +1,121 @@
+//! The platform port.
+//!
+//! The operating system, the browser, the window and the input devices sit
+//! behind this port. It has two halves: [`PlatformPort`], which the core
+//! queries each frame, and [`HostPort`], which owns the frame loop and calls
+//! the application back once per frame.
+
+mod input;
+
+pub use input::{GamepadAxis, GamepadButton, InputEvent, Key, PointerButton};
+
+use std::fmt;
+
+/// Why a platform call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformError {
+    /// The window or graphics surface could not be created; the text says why.
+    StartupFailed(String),
+    /// The platform cannot do this; the text names what is missing.
+    Unsupported(String),
+}
+
+impl fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StartupFailed(why) => write!(f, "the platform could not start: {why}"),
+            Self::Unsupported(what) => write!(f, "the platform does not support {what}"),
+        }
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+/// What the device and its host environment offer. The quality tier is
+/// chosen from this together with the render capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformCapabilities {
+    /// A name for logs.
+    pub adapter_name: String,
+    /// The number of processor threads the application may use.
+    pub worker_threads: u32,
+    /// Main memory the application may use, in bytes, when the platform can tell.
+    pub memory_bytes: Option<u64>,
+    /// Files can be written to a local disk.
+    pub local_files: bool,
+    /// A touch screen is the main input.
+    pub touch: bool,
+    /// The application runs inside a browser tab.
+    pub browser: bool,
+}
+
+/// The size of the drawing area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    /// Width in physical pixels.
+    pub width_px: u32,
+    /// Height in physical pixels.
+    pub height_px: u32,
+    /// Physical pixels per logical pixel, for high-density displays.
+    pub scale_factor: f32,
+}
+
+impl Viewport {
+    /// Width divided by height, or 1 when the height is zero.
+    pub fn aspect_ratio(&self) -> f32 {
+        if self.height_px == 0 {
+            1.0
+        } else {
+            self.width_px as f32 / self.height_px as f32
+        }
+    }
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            width_px: 1280,
+            height_px: 720,
+            scale_factor: 1.0,
+        }
+    }
+}
+
+/// What the core needs from the device it runs on.
+pub trait PlatformPort: Send {
+    /// What the device offers.
+    fn capabilities(&self) -> PlatformCapabilities;
+    /// The current size of the drawing area.
+    fn viewport(&self) -> Viewport;
+    /// Collects input since the last call, in the order it happened.
+    fn poll_input(&mut self) -> Vec<InputEvent>;
+    /// Hides the pointer and reports its movement without limit, for looking
+    /// around, or releases it again.
+    fn set_pointer_captured(&mut self, captured: bool);
+    /// Asks the host to stop the frame loop and close.
+    fn request_exit(&mut self);
+}
+
+/// Whether the frame loop should keep going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameControl {
+    /// Run another frame.
+    Continue,
+    /// Stop the loop and close.
+    Exit,
+}
+
+/// The application, as the host sees it: something to call once per frame.
+pub trait FrameHandler: Send {
+    /// Runs one frame. `elapsed_seconds` is the real time since the previous
+    /// frame, measured by the host; the simulation reads time from nowhere else.
+    fn frame(&mut self, elapsed_seconds: f64) -> FrameControl;
+}
+
+/// The owner of the frame loop.
+pub trait HostPort {
+    /// Runs the loop, calling `handler` once per frame, until it asks to exit
+    /// or the window is closed. In a browser this returns straight away and
+    /// the loop continues on animation frames.
+    fn run(self: Box<Self>, handler: Box<dyn FrameHandler>) -> Result<(), PlatformError>;
+}

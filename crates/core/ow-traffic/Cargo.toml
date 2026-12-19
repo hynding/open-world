@@ -1,0 +1,14 @@
+[package]
+name = "ow-traffic"
+description = "Traffic: how many cars the hour puts on a road, how fast each kind of road is driven, and how a driver follows the car ahead."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-rules.workspace = true
+
+[lints]
+workspace = true

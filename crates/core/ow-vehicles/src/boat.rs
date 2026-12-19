@@ -1,0 +1,314 @@
+//! A small motor boat.
+
+use ow_math::DVec3;
+use ow_rules::rule_struct;
+
+/// How quickly a boat that has run aground stops, per second.
+const AGROUND_DRAG_PER_S: f64 = 6.0;
+/// The speed at which the rudder has its full effect, in metres per second.
+const RUDDER_SPEED_M_S: f64 = 4.0;
+/// How much of the turn rate the engine's own thrust gives at a standstill.
+const THRUST_STEER_SHARE: f64 = 0.35;
+/// How quickly the hull settles onto the water's surface, per second.
+const HEAVE_PER_S: f64 = 4.0;
+
+rule_struct! {
+    /// One boat. The defaults are an open runabout with an outboard engine.
+    pub struct BoatRules under "boat" {
+        /// Mass with a driver and fuel, in kilograms.
+        mass_kg: 900.0,
+        /// Overall length in metres.
+        length_m: 6.0,
+        /// Overall width in metres.
+        width_m: 2.2,
+        /// Height from keel to the top of the hull, in metres.
+        height_m: 1.3,
+        /// How deep the hull sits in the water, in metres.
+        draught_m: 0.45,
+        /// The engine's greatest push, in newtons.
+        thrust_n: 5_200.0,
+        /// The share of that push available astern.
+        astern_share: 0.35,
+        /// The water's resistance going ahead, in newtons per (metre per
+        /// second) squared.
+        hull_drag_n_s2_per_m2: 16.0,
+        /// How quickly sideways drift dies away, per second.
+        keel_grip_per_s: 2.5,
+        /// How fast full helm turns the boat at speed, in radians per second.
+        turn_rate_rad_s: 0.8,
+    }
+}
+
+impl BoatRules {
+    /// An open runabout, in real units.
+    pub fn realistic() -> Self {
+        Self::default()
+    }
+
+    /// Faster and quicker on the helm.
+    pub fn arcade() -> Self {
+        Self {
+            thrust_n: 12_000.0,
+            turn_rate_rad_s: 1.4,
+            ..Self::default()
+        }
+    }
+
+    /// The speed the boat settles at with the throttle wide open, in metres
+    /// per second.
+    pub fn top_speed_m_s(&self) -> f64 {
+        (self.thrust_n.max(0.0) / self.hull_drag_n_s2_per_m2.max(1e-6)).sqrt()
+    }
+}
+
+/// What the driver asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BoatControls {
+    /// Ahead (positive) or astern, -1 to 1.
+    pub throttle: f64,
+    /// Helm to starboard (positive, turning right) or port, -1 to 1.
+    pub helm: f64,
+}
+
+/// A boat on the water.
+///
+/// The frame is local, in metres: X east, Y up, Z south, so a heading of
+/// zero points north along -Z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boat {
+    /// Where the middle of the hull is at the waterline, in metres.
+    pub position: DVec3,
+    /// The compass direction the bow points, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// Speed ahead through the water, in metres per second; negative astern.
+    pub speed_m_s: f64,
+    /// Sideways drift to starboard, in metres per second.
+    pub drift_m_s: f64,
+    /// True when the hull is touching the bottom.
+    pub aground: bool,
+}
+
+impl Boat {
+    /// A boat lying still at a place.
+    pub fn new(position: DVec3, heading_rad: f64) -> Self {
+        Self {
+            position,
+            heading_rad,
+            speed_m_s: 0.0,
+            drift_m_s: 0.0,
+            aground: false,
+        }
+    }
+
+    /// How the boat is moving over the ground, in metres per second.
+    pub fn velocity(&self) -> DVec3 {
+        let (sin, cos) = self.heading_rad.sin_cos();
+        DVec3::new(sin, 0.0, -cos) * self.speed_m_s + DVec3::new(cos, 0.0, sin) * self.drift_m_s
+    }
+
+    /// Advances the boat by `dt_seconds`.
+    ///
+    /// `surface_m` is the height of the water under the boat and `depth_m`
+    /// how deep the water is there, both in metres. Where the water is
+    /// shallower than the boat's draught it runs aground and can only back
+    /// off.
+    pub fn step(
+        &mut self,
+        dt_seconds: f64,
+        rules: &BoatRules,
+        controls: &BoatControls,
+        surface_m: f64,
+        depth_m: f64,
+    ) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            return;
+        }
+        let clean = |v: f64| {
+            if v.is_finite() {
+                v.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let throttle = clean(controls.throttle);
+        let helm = clean(controls.helm);
+        let mass = rules.mass_kg.max(1.0);
+        let count = (dt_seconds * 60.0).ceil().clamp(1.0, 120.0);
+        let dt = dt_seconds / count;
+        for _ in 0..count as u32 {
+            self.aground = depth_m < rules.draught_m;
+            let push = if throttle >= 0.0 {
+                throttle * rules.thrust_n
+            } else {
+                throttle * rules.thrust_n * rules.astern_share
+            };
+            let drag = rules.hull_drag_n_s2_per_m2 * self.speed_m_s * self.speed_m_s.abs();
+            self.speed_m_s += (push - drag) / mass * dt;
+            if self.aground {
+                // The bottom holds the hull; only going astern gets it off.
+                self.speed_m_s -= self.speed_m_s.max(0.0) * (AGROUND_DRAG_PER_S * dt).min(1.0);
+                self.speed_m_s = self.speed_m_s.clamp(-1.0, 0.0);
+            }
+            self.drift_m_s -= self.drift_m_s * (rules.keel_grip_per_s * dt).min(1.0);
+
+            // The rudder needs water moving past it; an outboard also
+            // steers with its own thrust.
+            let rudder = (self.speed_m_s / RUDDER_SPEED_M_S).clamp(-1.0, 1.0);
+            let turn = helm
+                * rules.turn_rate_rad_s
+                * (rudder + THRUST_STEER_SHARE * throttle * (1.0 - rudder.abs()));
+            // Turning throws the hull outward a little.
+            self.drift_m_s -= turn * self.speed_m_s * 0.15 * dt;
+            self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * dt);
+
+            let velocity = self.velocity();
+            self.position.x += velocity.x * dt;
+            self.position.z += velocity.z * dt;
+            self.position.y += (surface_m - self.position.y) * (HEAVE_PER_S * dt).min(1.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn run(boat: &mut Boat, seconds: f64, controls: BoatControls, depth_m: f64) {
+        let rules = BoatRules::realistic();
+        for _ in 0..(seconds / DT) as u32 {
+            boat.step(DT, &rules, &controls, 0.0, depth_m);
+        }
+    }
+
+    #[test]
+    fn full_ahead_reaches_top_speed_going_north() {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        run(
+            &mut boat,
+            30.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 0.0,
+            },
+            20.0,
+        );
+        let top = BoatRules::realistic().top_speed_m_s();
+        assert!((17.0..19.0).contains(&top), "{top}");
+        assert!((boat.speed_m_s - top).abs() < 0.3, "{}", boat.speed_m_s);
+        assert!(boat.position.z < -300.0 && boat.position.x.abs() < 1e-6);
+    }
+
+    #[test]
+    fn closing_the_throttle_lets_the_water_stop_it() {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        run(
+            &mut boat,
+            20.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 0.0,
+            },
+            20.0,
+        );
+        run(&mut boat, 60.0, BoatControls::default(), 20.0);
+        assert!(boat.speed_m_s < 1.0, "{}", boat.speed_m_s);
+        assert!(boat.speed_m_s >= 0.0);
+    }
+
+    #[test]
+    fn helm_to_starboard_turns_right_and_astern_is_slow() {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        run(
+            &mut boat,
+            10.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 0.0,
+            },
+            20.0,
+        );
+        run(
+            &mut boat,
+            1.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 1.0,
+            },
+            20.0,
+        );
+        assert!(
+            (0.6..1.0).contains(&boat.heading_rad),
+            "{}",
+            boat.heading_rad
+        );
+        assert!(boat.velocity().x > 3.0);
+
+        let mut astern = Boat::new(DVec3::ZERO, 0.0);
+        run(
+            &mut astern,
+            30.0,
+            BoatControls {
+                throttle: -1.0,
+                helm: 0.0,
+            },
+            20.0,
+        );
+        assert!(
+            (-12.0..-8.0).contains(&astern.speed_m_s),
+            "{}",
+            astern.speed_m_s
+        );
+        assert!(astern.position.z > 100.0);
+    }
+
+    #[test]
+    fn shallow_water_grounds_the_boat_until_it_backs_off() {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        run(
+            &mut boat,
+            10.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 0.0,
+            },
+            20.0,
+        );
+        let before = boat.position;
+        run(
+            &mut boat,
+            3.0,
+            BoatControls {
+                throttle: 1.0,
+                helm: 0.0,
+            },
+            0.2,
+        );
+        assert!(boat.aground);
+        assert!(boat.speed_m_s.abs() < 1e-6, "{}", boat.speed_m_s);
+        assert!(before.distance(boat.position) < 6.0);
+        run(
+            &mut boat,
+            3.0,
+            BoatControls {
+                throttle: -1.0,
+                helm: 0.0,
+            },
+            0.2,
+        );
+        assert!(boat.speed_m_s < -0.5, "{}", boat.speed_m_s);
+    }
+
+    #[test]
+    fn the_hull_rides_the_surface() {
+        let rules = BoatRules::realistic();
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        for _ in 0..120 {
+            boat.step(DT, &rules, &BoatControls::default(), 0.8, 20.0);
+        }
+        assert!((boat.position.y - 0.8).abs() < 0.01, "{:?}", boat.position);
+        boat.step(f64::NAN, &rules, &BoatControls::default(), 5.0, 20.0);
+        assert!((boat.position.y - 0.8).abs() < 0.01);
+    }
+}

@@ -1,0 +1,40 @@
+# Architecture decision records
+
+One short file per decision: context, options, decision, consequences. A record
+is required for a new or changed port, a new dependency, a format change, a new
+core crate, and any exception to the engineering standards.
+
+| No. | Decision |
+| --- | --- |
+| [0001](0001-standard-library-only-core.md) | The core uses the standard library only |
+| [0002](0002-own-entity-store.md) | The core owns its entity store |
+| [0003](0003-server-and-client-halves.md) | Server and client halves from the first commit |
+| [0004](0004-core-crate-order.md) | Fixed core crate order, and the added `ow-wire` crate |
+| [0005](0005-port-shape.md) | The shape every port follows |
+| [0006](0006-working-null-adapters.md) | Three null adapters do real work |
+| [0007](0007-local-ci.md) | Checks run from a local script, with no hosted workflows |
+| [0008](0008-earth-and-streaming-core-crates.md) | Core crates for the Earth, terrain, streaming and sky |
+| [0009](0009-tileset-index-and-tile-store.md) | The tileset index, the tile store and the Earth viewer |
+| [0010](0010-built-layer-and-regional-tilesets.md) | The built layer, regional tilesets and world states |
+| [0011](0011-physics-and-play.md) | Physics and play |
+| [0012](0012-air-water-and-traversal-gear.md) | Air, water and traversal gear |
+| [0013](0013-people-shops-and-belongings.md) | People, shops and belongings |
+| [0014](0014-weather-traffic-wildlife-scripts-and-replays.md) | Weather, traffic, wildlife, scripts and replays |
+| [0015](0015-damage-debris-and-saved-games.md) | Damage, debris and saved games |
+| [0016](0016-knock-downs-fear-and-fines.md) | Knock-downs, fear and fines |
+| [0017](0017-pushes-and-the-law.md) | Pushes and the law |
+| [0018](0018-the-submersible.md) | The submersible |
+| [0019](0019-earthquakes.md) | Earthquakes |
+| [0020](0020-the-pet-dog.md) | The pet dog |
+| [0021](0021-fishing.md) | Fishing |
+| [0022](0022-the-bicycle.md) | The bicycle |
+| [0023](0023-crashes-with-traffic.md) | Crashes with cars in traffic |
+| [0024](0024-people-stand-in-the-way.md) | People stand in a walker's way |
+| [0025](0025-surfing.md) | Surfing |
+| [0026](0026-storm-surge.md) | A storm surge |
+| [0027](0027-what-each-client-is-sent.md) | What each client is sent |
+| [0028](0028-joining-talking-and-being-put-out.md) | Joining, talking and being put out |
+| [0029](0029-your-own-steps-at-once.md) | Your own steps are shown at once |
+| [0030](0030-what-a-second-physics-adapter-found.md) | What a second physics adapter found |
+| [0031](0031-a-crowd-takes-turns.md) | In a crowd, far things take turns |
+| [0032](0032-several-servers-for-one-map.md) | Several servers for one map, and a player handed between them |

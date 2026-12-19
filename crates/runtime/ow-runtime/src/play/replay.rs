@@ -1,0 +1,354 @@
+//! Recordings of play.
+//!
+//! A [`Recording`] is everything needed to run a session again: how it
+//! started, and what every player's controls were on every tick. Nothing
+//! else goes into the simulation, so a server given the same recording
+//! comes to the same world. To prove it, the recording also carries a
+//! [`digest`](Digest) of the world every so many ticks, and a server
+//! playing it back compares its own.
+
+use super::PlayConfig;
+use ow_geo::Geodetic;
+use ow_ocean::Ocean;
+use ow_port_net::PeerId;
+use ow_rules::RuleSet;
+use ow_scenario::Scenario;
+use ow_session::PlayerInput;
+use ow_sky::WorldTime;
+use ow_weather::Climate;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+
+/// The first four bytes of a recording.
+pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
+/// The version of the recording format this build writes and reads.
+pub const REPLAY_FORMAT_VERSION: u32 = 1;
+/// How often a digest of the world is taken, in ticks.
+pub const DIGEST_EVERY_TICKS: u64 = 60;
+/// The most players one tick of a recording may name.
+const MAX_PLAYERS: u64 = 4_096;
+
+/// A running digest of numbers: the 64-bit FNV-1a hash of their bytes.
+/// Equal sequences give equal digests on every machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Digest(u64);
+
+impl Default for Digest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Digest {
+    /// An empty digest.
+    pub const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    /// Takes in a whole number.
+    pub fn u64(&mut self, value: u64) {
+        for byte in value.to_le_bytes() {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    /// Takes in a number with a fraction, bit for bit.
+    pub fn f64(&mut self, value: f64) {
+        self.u64(value.to_bits());
+    }
+
+    /// Takes in a place: latitude, longitude and height.
+    pub fn place(&mut self, place: Geodetic) {
+        self.f64(place.latitude_rad);
+        self.f64(place.longitude_rad);
+        self.f64(place.height_m);
+    }
+
+    /// The digest of everything taken in so far.
+    pub fn value(&self) -> u64 {
+        self.0
+    }
+}
+
+/// The controls of the players present on one tick, by player.
+pub type TickInputs = Vec<(PeerId, Option<PlayerInput>)>;
+
+/// A session that can be run again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    /// How many ticks the session ran each second.
+    pub tick_rate_hz: f64,
+    /// Where players started: latitude and longitude, in degrees.
+    pub start_deg: (f64, f64),
+    /// The compass direction players faced at the start, in radians.
+    pub heading_rad: f64,
+    /// The world state stood on.
+    pub state: String,
+    /// The scenario, as text.
+    pub scenario: String,
+    /// The rules laid over the presets, as text.
+    pub rules: String,
+    /// Whether the session started from the arcade presets.
+    pub arcade: bool,
+    /// The height players started above the ground, in metres, if they
+    /// started aloft.
+    pub aloft_m: Option<f64>,
+    /// The moment the session started at, as seconds since 1 January
+    /// 1970 at 00:00 UTC.
+    pub start_unix_seconds: f64,
+    /// The seed of the weather.
+    pub weather_seed: u64,
+    /// The players present on each tick and their controls.
+    pub ticks: Vec<TickInputs>,
+    /// The digest of the world after some of the ticks: the number of
+    /// ticks run, then the digest.
+    pub digests: Vec<(u64, u64)>,
+}
+
+impl Recording {
+    /// An empty recording of a session that starts as `config` says.
+    pub fn of(config: &PlayConfig, tick_rate_hz: f64) -> Self {
+        Self {
+            tick_rate_hz,
+            start_deg: (
+                config.start.latitude_rad.to_degrees(),
+                config.start.longitude_rad.to_degrees(),
+            ),
+            heading_rad: config.heading_rad,
+            state: config.state.clone(),
+            scenario: config.scenario.to_text(),
+            rules: config.rules.to_text(),
+            arcade: config.arcade,
+            aloft_m: config.aloft_m,
+            start_unix_seconds: config.start_time.unix_seconds,
+            weather_seed: config.weather_seed,
+            ticks: Vec::new(),
+            digests: Vec::new(),
+        }
+    }
+
+    /// How the recorded session started. The sea is the calm one and the
+    /// climate the built-in one, as in every session so far.
+    pub fn config(&self) -> Result<PlayConfig, String> {
+        let scenario = Scenario::parse(&self.scenario)
+            .map_err(|error| format!("the recording's scenario does not read: {error}"))?;
+        let rules = RuleSet::parse(&self.rules)
+            .map_err(|error| format!("the recording's rules do not read: {error}"))?;
+        Ok(PlayConfig {
+            start: Geodetic::from_degrees(self.start_deg.0, self.start_deg.1, 0.0),
+            heading_rad: self.heading_rad,
+            state: self.state.clone(),
+            scenario,
+            rules,
+            arcade: self.arcade,
+            ocean: Ocean::calm(0.0),
+            aloft_m: self.aloft_m,
+            start_time: WorldTime::from_unix_seconds(self.start_unix_seconds),
+            climate: Climate::santa_monica(),
+            weather_seed: self.weather_seed,
+            lockstep: true,
+            record: false,
+            load: None,
+            area: None,
+            neighbours: Vec::new(),
+        })
+    }
+
+    /// The length of the recording, in seconds of play.
+    pub fn seconds(&self) -> f64 {
+        self.ticks.len() as f64 / self.tick_rate_hz.max(1.0)
+    }
+
+    /// The recording as bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ByteWriter::new();
+        for byte in REPLAY_MAGIC {
+            w.u8(byte);
+        }
+        w.varint(u64::from(REPLAY_FORMAT_VERSION));
+        w.f64(self.tick_rate_hz);
+        w.f64(self.start_deg.0);
+        w.f64(self.start_deg.1);
+        w.f64(self.heading_rad);
+        w.string(&self.state);
+        w.string(&self.scenario);
+        w.string(&self.rules);
+        w.bool(self.arcade);
+        w.bool(self.aloft_m.is_some());
+        w.f64(self.aloft_m.unwrap_or(0.0));
+        w.f64(self.start_unix_seconds);
+        w.u64(self.weather_seed);
+        w.varint(self.ticks.len() as u64);
+        for tick in &self.ticks {
+            w.varint(tick.len() as u64);
+            for (peer, input) in tick {
+                w.varint(peer.0);
+                match input {
+                    Some(input) => w.bytes(&input.encode()),
+                    None => w.bytes(&[]),
+                }
+            }
+        }
+        w.varint(self.digests.len() as u64);
+        for (tick, digest) in &self.digests {
+            w.varint(*tick);
+            w.u64(*digest);
+        }
+        w.into_bytes()
+    }
+
+    /// Reads a recording, rejecting anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
+        let mut r = ByteReader::new(bytes);
+        for expected in REPLAY_MAGIC {
+            if r.u8()? != expected {
+                return Err(WireError::WrongMagic);
+            }
+        }
+        let version = r.varint()?;
+        if version != u64::from(REPLAY_FORMAT_VERSION) {
+            return Err(WireError::UnsupportedVersion(
+                version.min(u64::from(u32::MAX)) as u32,
+            ));
+        }
+        let tick_rate_hz = r.f64()?;
+        let start_deg = (r.f64()?, r.f64()?);
+        let heading_rad = r.f64()?;
+        let state = r.string()?.to_owned();
+        let scenario = r.string()?.to_owned();
+        let rules = r.string()?.to_owned();
+        let arcade = r.bool()?;
+        let aloft = r.bool()?;
+        let height_m = r.f64()?;
+        let aloft_m = aloft.then_some(height_m);
+        let start_unix_seconds = r.f64()?;
+        let weather_seed = r.u64()?;
+        let tick_count = r.count(1)?;
+        let mut ticks = Vec::with_capacity(tick_count);
+        for _ in 0..tick_count {
+            let players = r.varint()?;
+            if players > MAX_PLAYERS {
+                return Err(WireError::BlockTooLarge(players));
+            }
+            let mut tick = Vec::with_capacity(players as usize);
+            for _ in 0..players {
+                let peer = PeerId(r.varint()?);
+                let bytes = r.bytes()?;
+                let input = if bytes.is_empty() {
+                    None
+                } else {
+                    Some(PlayerInput::decode(bytes)?)
+                };
+                tick.push((peer, input));
+            }
+            ticks.push(tick);
+        }
+        let digest_count = r.count(9)?;
+        let mut digests = Vec::with_capacity(digest_count);
+        for _ in 0..digest_count {
+            digests.push((r.varint()?, r.u64()?));
+        }
+        Ok(Self {
+            tick_rate_hz,
+            start_deg,
+            heading_rad,
+            state,
+            scenario,
+            rules,
+            arcade,
+            aloft_m,
+            start_unix_seconds,
+            weather_seed,
+            ticks,
+            digests,
+        })
+    }
+}
+
+/// What playing a recording back found. A server playing a recording
+/// keeps this as a resource of its world.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReplayOutcome {
+    /// How many ticks have been played back.
+    pub ticks: u64,
+    /// How many digests have been compared with the recording's.
+    pub compared: u64,
+    /// The number of ticks run when a digest first differed from the
+    /// recording's, with the recorded digest and this run's.
+    pub first_difference: Option<(u64, u64, u64)>,
+    /// True once every tick of the recording has been played.
+    pub finished: bool,
+}
+
+impl ReplayOutcome {
+    /// True when the whole recording was played and every digest matched.
+    pub fn matched(&self) -> bool {
+        self.finished && self.compared > 0 && self.first_difference.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recording() -> Recording {
+        let config = PlayConfig::free_play(Geodetic::from_degrees(34.01, -118.5, 0.0), 0.5);
+        let mut recording = Recording::of(&config, 60.0);
+        recording.rules = "time.speed 30\n".to_owned();
+        recording.aloft_m = Some(800.0);
+        let input = PlayerInput {
+            sequence: 7,
+            forward: 1.0,
+            heading_rad: 0.25,
+            use_presses: 2,
+            ..PlayerInput::default()
+        };
+        recording.ticks = vec![
+            vec![],
+            vec![(PeerId(3), None)],
+            vec![(PeerId(3), Some(input)), (PeerId(9), None)],
+        ];
+        recording.digests = vec![(60, 0xdead_beef), (120, u64::MAX)];
+        recording
+    }
+
+    #[test]
+    fn a_recording_survives_the_trip_through_bytes() {
+        let recording = recording();
+        let again = Recording::decode(&recording.encode()).unwrap();
+        assert_eq!(again, recording);
+        let config = again.config().unwrap();
+        assert_eq!(config.rules.get("time.speed"), Some(30.0));
+        assert_eq!(config.aloft_m, Some(800.0));
+        assert!(config.lockstep);
+    }
+
+    #[test]
+    fn rubbish_is_refused() {
+        assert_eq!(Recording::decode(b"JUNK"), Err(WireError::WrongMagic));
+        let mut bytes = recording().encode();
+        bytes.truncate(bytes.len() - 3);
+        assert!(Recording::decode(&bytes).is_err());
+        let mut newer = recording().encode();
+        newer[4] = 99;
+        assert_eq!(
+            Recording::decode(&newer),
+            Err(WireError::UnsupportedVersion(99))
+        );
+    }
+
+    #[test]
+    fn digests_tell_sequences_apart() {
+        let mut a = Digest::new();
+        let mut b = Digest::new();
+        a.f64(1.0);
+        a.u64(2);
+        b.u64(2);
+        b.f64(1.0);
+        assert_ne!(a.value(), b.value());
+        let mut c = Digest::new();
+        c.f64(1.0);
+        c.u64(2);
+        assert_eq!(a.value(), c.value());
+    }
+}

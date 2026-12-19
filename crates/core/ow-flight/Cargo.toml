@@ -1,0 +1,15 @@
+[package]
+name = "ow-flight"
+description = "How things move through the air: wings, freefall, canopies and jetpacks as plain maths, with each defined as data."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

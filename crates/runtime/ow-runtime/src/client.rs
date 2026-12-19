@@ -1,0 +1,516 @@
+//! The client half: it receives snapshots and presents them.
+
+use crate::play::lead::{OwnLead, Seen};
+use crate::{ClientPorts, OriginTracker, Presenter};
+use ow_destruction::DamageBook;
+use ow_geo::LocalFrame;
+use ow_math::Vec3;
+use ow_port_net::{Delivery, NetEvent};
+use ow_port_platform::{InputEvent, Viewport};
+use ow_port_render::CameraDesc;
+use ow_port_telemetry::Severity;
+use ow_session::{
+    Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn,
+    Update, Welcome, message_kind,
+};
+
+/// How many lines of talk a client keeps.
+const CHAT_KEPT: usize = 50;
+
+/// What a client knows of the session it is in, beyond the world.
+#[derive(Debug, Clone, Default)]
+pub struct SessionNews {
+    /// The server's welcome, once it has come.
+    pub welcome: Option<Welcome>,
+    /// The server's refusal, if it refused this client or put it out.
+    pub refusal: Option<Refusal>,
+    /// Why the connection ended, once it has.
+    pub ended: Option<String>,
+    /// Who is in the session.
+    pub roster: Roster,
+    /// The last things said, oldest first.
+    pub chat: Vec<Chat>,
+    /// How many things have been said in all: it goes up with each.
+    pub chat_count: u64,
+    /// Another server of the same map that has this player now. The
+    /// host connects to it and calls [`Client::move_to_server`].
+    pub move_to: Option<MoveTo>,
+}
+
+/// What a client module can reach during a frame.
+pub struct ClientContext<'a> {
+    /// The client's adapters.
+    pub ports: &'a mut ClientPorts,
+    /// The most recent snapshot received from the server.
+    pub snapshot: &'a Snapshot,
+    /// What the server last said about this player, once it has said anything.
+    pub status: Option<&'a PlayerStatus>,
+    /// Everything the server has said is not as built, and how many times
+    /// it has said so: the count goes up with each new record.
+    pub damage: (&'a DamageBook, u64),
+    /// The session beyond the world: the welcome, who is here and talk.
+    pub session: &'a SessionNews,
+    /// Input since the previous frame, in the order it happened.
+    pub input: &'a [InputEvent],
+    /// The size of the drawing area.
+    pub viewport: Viewport,
+    /// Real seconds since the previous frame.
+    pub elapsed_seconds: f64,
+    origin: &'a mut OriginTracker,
+    lead: &'a mut OwnLead,
+    exit_requested: &'a mut bool,
+}
+
+impl ClientContext<'_> {
+    /// Sends this player's controls to the server. A message that is lost
+    /// is replaced by the next frame's.
+    pub fn send_input(&mut self, input: &PlayerInput) {
+        if self
+            .status
+            .is_some_and(|status| status.activity == PlayerActivity::OnFoot)
+        {
+            let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
+            let seen = self
+                .status
+                .and_then(|status| status.follow)
+                .map(|own| seen_around(self.snapshot, own))
+                .unwrap_or_default();
+            self.lead.sent(input, self.elapsed_seconds, stamina, &seen);
+        }
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::Unreliable, input.encode());
+    }
+
+    /// Says something to everyone in the session.
+    pub fn say(&mut self, text: &str) {
+        let chat = Chat {
+            from: String::new(),
+            text: text.to_owned(),
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, chat.encode());
+    }
+
+    /// Sets the camera, moving the renderer's origin to stay near it.
+    pub fn set_camera(&mut self, camera: CameraDesc) {
+        if let Some(origin) = self.origin.update(camera.transform.translation) {
+            self.ports.render.set_origin(origin);
+        }
+        self.ports.render.set_camera(camera);
+    }
+
+    /// Asks the application to close after this frame.
+    pub fn request_exit(&mut self) {
+        *self.exit_requested = true;
+        self.ports.platform.request_exit();
+    }
+}
+
+/// One system of the client, such as the camera or the interface. Modules run
+/// in the order they were added.
+pub trait ClientModule: Send {
+    /// A short name for logs and profiling spans.
+    fn name(&self) -> &str;
+    /// Called once, before the first frame.
+    fn start(&mut self, _context: &mut ClientContext<'_>) {}
+    /// Called once per drawn frame.
+    fn frame(&mut self, context: &mut ClientContext<'_>);
+}
+
+/// The client half of the simulation.
+pub struct Client {
+    ports: ClientPorts,
+    modules: Vec<Box<dyn ClientModule>>,
+    presenter: Presenter,
+    origin: OriginTracker,
+    snapshot: Snapshot,
+    view: ClientView,
+    /// The lead of this client's own player over a slow link.
+    lead: OwnLead,
+    session: SessionNews,
+    /// The name and private number this client says hello with.
+    identity: Option<(String, u64)>,
+    /// Whether the server this client is connected to was moved to.
+    handed: bool,
+    status: Option<PlayerStatus>,
+    damage: DamageBook,
+    damage_news: u64,
+    snapshots_received: u64,
+    started: bool,
+    exit_requested: bool,
+}
+
+impl Client {
+    /// A client that has received nothing yet.
+    pub fn new(ports: ClientPorts) -> Self {
+        Self {
+            ports,
+            modules: Vec::new(),
+            presenter: Presenter::new(),
+            origin: OriginTracker::default(),
+            snapshot: Snapshot::default(),
+            view: ClientView::new(),
+            lead: OwnLead::new(),
+            session: SessionNews::default(),
+            identity: None,
+            handed: false,
+            status: None,
+            damage: DamageBook::new(),
+            damage_news: 0,
+            snapshots_received: 0,
+            started: false,
+            exit_requested: false,
+        }
+    }
+
+    /// Sets the name this client goes by and the private number that
+    /// lets a server know it again. It says hello with them when it
+    /// connects; a server across a network lets nobody in without.
+    pub fn set_identity(&mut self, name: &str, token: u64) {
+        self.identity = Some((name.to_owned(), token));
+    }
+
+    /// What this client knows of its session beyond the world.
+    pub fn session(&self) -> &SessionNews {
+        &self.session
+    }
+
+    /// Moves this client to another server of the same map, over a
+    /// connection the host has made to it. What the first server sent
+    /// is forgotten, and the hello says the client was sent.
+    pub fn move_to_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.ports.net = net;
+        self.snapshot = Snapshot::default();
+        self.view = ClientView::new();
+        self.lead = OwnLead::new();
+        self.status = None;
+        self.session.welcome = None;
+        self.session.refusal = None;
+        self.session.ended = None;
+        self.session.move_to = None;
+        self.session.roster = Roster::default();
+        self.handed = true;
+    }
+
+    fn say_hello(&mut self) {
+        let Some((name, token)) = &self.identity else {
+            return;
+        };
+        let hello = Hello {
+            play_version: PLAY_FORMAT_VERSION,
+            name: name.clone(),
+            token: *token,
+            handed: self.handed,
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, hello.encode());
+    }
+
+    /// Adds a module. It runs after those added before it.
+    pub fn add_module(&mut self, module: Box<dyn ClientModule>) {
+        self.modules.push(module);
+    }
+
+    /// The client's adapters.
+    pub fn ports(&self) -> &ClientPorts {
+        &self.ports
+    }
+
+    /// The client's adapters, for changing.
+    pub fn ports_mut(&mut self) -> &mut ClientPorts {
+        &mut self.ports
+    }
+
+    /// The most recent snapshot received.
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    /// The number of valid snapshots received so far.
+    pub fn snapshots_received(&self) -> u64 {
+        self.snapshots_received
+    }
+
+    /// True once a module has asked the application to close.
+    pub fn exit_requested(&self) -> bool {
+        self.exit_requested
+    }
+
+    fn receive(&mut self) {
+        for event in self.ports.net.poll() {
+            let bytes = match event {
+                NetEvent::Message { bytes, .. } => bytes,
+                NetEvent::Connected(_) => {
+                    self.session.ended = None;
+                    self.say_hello();
+                    continue;
+                }
+                NetEvent::Disconnected(_, why) => {
+                    self.session.ended = Some(why);
+                    continue;
+                }
+            };
+            let outcome: Result<(), String> = match message_kind(&bytes) {
+                Some(MessageKind::Snapshot) => Snapshot::decode(&bytes)
+                    .map(|snapshot| {
+                        // Unreliable delivery can reorder; an older snapshot is dropped.
+                        if snapshot.tick >= self.snapshot.tick {
+                            self.snapshot = snapshot;
+                            self.snapshots_received += 1;
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Update) => Update::decode(&bytes)
+                    .map(|update| {
+                        self.view.apply(&update);
+                        self.snapshots_received += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Status) => PlayerStatus::decode(&bytes)
+                    .map(|status| {
+                        if self
+                            .status
+                            .as_ref()
+                            .is_none_or(|held| status.tick >= held.tick)
+                        {
+                            self.status = Some(status);
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                // The record is sent whole and in order, so the newest
+                // replaces whatever was held.
+                Some(MessageKind::Damage) => DamageBook::decode(&bytes)
+                    .map(|book| {
+                        self.damage = book;
+                        self.damage_news += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Welcome) => Welcome::decode(&bytes)
+                    .map(|welcome| {
+                        self.session.refusal = None;
+                        self.session.welcome = Some(welcome);
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Refusal) => Refusal::decode(&bytes)
+                    .map(|refusal| self.session.refusal = Some(refusal))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Roster) => Roster::decode(&bytes)
+                    .map(|roster| self.session.roster = roster)
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Chat) => Chat::decode(&bytes)
+                    .map(|chat| {
+                        self.session.chat.push(chat);
+                        if self.session.chat.len() > CHAT_KEPT {
+                            self.session.chat.remove(0);
+                        }
+                        self.session.chat_count += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::MoveTo) => MoveTo::decode(&bytes)
+                    .map(|to| self.session.move_to = Some(to))
+                    .map_err(|error| error.to_string()),
+                // Not for a client, or not ours at all.
+                Some(MessageKind::Input | MessageKind::Hello | MessageKind::Handover) | None => {
+                    Ok(())
+                }
+            };
+            if let Err(error) = outcome {
+                self.ports.telemetry.log(
+                    Severity::Warning,
+                    "client",
+                    &format!("message dropped: {error}"),
+                );
+            }
+        }
+    }
+
+    /// What the server last said about this player.
+    pub fn status(&self) -> Option<&PlayerStatus> {
+        self.status.as_ref()
+    }
+
+    /// Everything the server has said is not as built.
+    pub fn damage(&self) -> &DamageBook {
+        &self.damage
+    }
+
+    /// Draws this client's own player, on foot over a slow link, ahead
+    /// of where the server last had them by the controls it has not yet
+    /// answered.
+    fn lead_own_player(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|status| status.activity == PlayerActivity::OnFoot)
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                Some((own, status.input_sequence, status.tick, place_m))
+            });
+        let Some((own, sequence, tick, place_m)) = led else {
+            self.lead.rest();
+            return;
+        };
+        // What was answered and where the player was then are said in
+        // two messages. They are taken in only as a pair from the same
+        // tick; when one of the two is late or lost, the lead carries on
+        // from the last pair.
+        if tick == self.view.newest_tick() {
+            self.lead.heard(sequence, place_m);
+        }
+        let Some(shown) = self.lead.place(elapsed_seconds) else {
+            return;
+        };
+        if let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        {
+            entity.transform.translation = shown;
+        }
+    }
+
+    /// Runs one frame: receive, present, then every module in order.
+    pub fn frame(&mut self, elapsed_seconds: f64) {
+        self.receive();
+        if self.view.updates() > 0 {
+            self.view.advance(elapsed_seconds);
+            let own = self.status.as_ref().and_then(|status| status.follow);
+            self.snapshot = self.view.snapshot(own);
+            self.lead_own_player(elapsed_seconds);
+        }
+        if let Err(error) = self
+            .presenter
+            .sync(&self.snapshot, self.ports.render.as_mut())
+        {
+            self.ports.telemetry.log(
+                Severity::Error,
+                "client",
+                &format!("scene not presented: {error}"),
+            );
+        }
+        let input = self.ports.platform.poll_input();
+        let viewport = self.ports.platform.viewport();
+        let Self {
+            ports,
+            modules,
+            origin,
+            lead,
+            snapshot,
+            status,
+            session,
+            damage,
+            damage_news,
+            started,
+            exit_requested,
+            ..
+        } = self;
+        let mut context = ClientContext {
+            ports,
+            snapshot,
+            status: status.as_ref(),
+            damage: (damage, *damage_news),
+            session,
+            input: &input,
+            viewport,
+            elapsed_seconds,
+            origin,
+            lead,
+            exit_requested,
+        };
+        if !*started {
+            *started = true;
+            for module in modules.iter_mut() {
+                module.start(&mut context);
+            }
+        }
+        for module in modules.iter_mut() {
+            let span = context.ports.telemetry.begin_span(module.name());
+            module.frame(&mut context);
+            context.ports.telemetry.end_span(span);
+        }
+        context
+            .ports
+            .telemetry
+            .gauge("client.frame_ms", elapsed_seconds * 1000.0);
+        context.ports.telemetry.frame_mark();
+    }
+}
+
+/// How far from a player's own figure the lead looks for things in the
+/// way, in metres: further than anyone on foot goes before the server
+/// answers.
+const SEEN_WITHIN_M: f64 = 12.0;
+/// The radius a person shown to the client is taken to have, in metres:
+/// the server's own for someone on foot.
+const SEEN_PERSON_RADIUS_M: f64 = 0.3;
+
+/// The boxes and people the client is shown near its own player, as the
+/// player's lead sees them.
+fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
+    let Some(me) = snapshot.entities.iter().find(|entity| entity.id == own) else {
+        return Vec::new();
+    };
+    let frame = LocalFrame::at_ecef(me.transform.translation);
+    snapshot
+        .entities
+        .iter()
+        .filter(|entity| entity.id != own)
+        .filter_map(|entity| {
+            let at = frame.to_local(entity.transform.translation);
+            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+                return None;
+            }
+            let scale = entity.transform.scale;
+            match &entity.appearance {
+                Appearance::Primitive {
+                    shape: PrimitiveShape::Cuboid,
+                    size,
+                    ..
+                } => {
+                    let side =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
+                    let flat = side.x.hypot(side.z);
+                    let axis = if flat > 0.5 {
+                        (side.x / flat, side.z / flat)
+                    } else {
+                        (1.0, 0.0)
+                    };
+                    let half = (
+                        f64::from(size.x * scale.x) * 0.5,
+                        f64::from(size.y * scale.y) * 0.5,
+                        f64::from(size.z * scale.z) * 0.5,
+                    );
+                    Some(Seen::Box {
+                        centre_m: (at.x, at.z),
+                        axis,
+                        half_m: (half.0, half.2),
+                        reach_m: (at.y - half.1, at.y + half.1),
+                    })
+                }
+                Appearance::Figure {
+                    kind: StandIn::Person,
+                    size,
+                    ..
+                } => {
+                    let tall = f64::from(size.y * scale.y);
+                    Some(Seen::Disc {
+                        centre_m: (at.x, at.z),
+                        radius_m: SEEN_PERSON_RADIUS_M,
+                        reach_m: (at.y - tall, at.y + tall),
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}

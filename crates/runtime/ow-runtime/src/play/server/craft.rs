@@ -1,0 +1,1503 @@
+//! Everything a player rides or wears that is not a car: the aeroplane, the
+//! boat, the motorcycle, and the fall, wingsuit, parachute, jetpack and
+//! grappling line.
+//!
+//! None of it needs a physics adapter. Each is moved by its own arithmetic
+//! from the core crates and asks the world only where the ground and the
+//! water are, so it behaves the same on every adapter.
+
+use super::weather::wind_of;
+use super::{Around, PlayServer, Player};
+use crate::{PlayerInputs, ServerContext, spawn_replicated};
+use ow_character::{Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
+use ow_entity::Entity;
+use ow_flight::{
+    Canopy, CanopyControls, CanopyRules, FlightControls, Flyer, Freefall, FreefallControls,
+    FreefallRules, Jetpack, JetpackControls, JetpackRules, PlaneRules, WingsuitRules,
+    air_density_kg_m3, heading_of,
+};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_inventory::GearKind;
+use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use ow_rules::{RuleError, RuleSet};
+use ow_scenario::{Activity, Observation};
+use ow_session::{Appearance, NetId, PlayerActivity, PlayerInput, StandIn};
+use ow_vehicles::{
+    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls,
+    SubRules,
+};
+
+/// How near a player must be to a boat or a motorcycle to get on, in metres.
+const CRAFT_REACH_M: f64 = 5.0;
+/// The height above the ground the wind is read at for an aeroplane over
+/// ground that has not loaded, in metres.
+const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;
+/// How near a player must be to the aeroplane to get in, in metres.
+const PLANE_REACH_M: f64 = 7.0;
+/// The fastest a boat or motorcycle may be going for the rider to get off,
+/// in metres per second.
+const DISMOUNT_SPEED_M_S: f64 = 3.0;
+/// How far a key pulls or pushes the stick, as a share of its travel. Less
+/// than all of it, so a held key does not stall the wing.
+const KEY_PITCH: f64 = 0.6;
+/// How fast a held key opens or closes the throttle, per second.
+const THROTTLE_PER_S: f64 = 0.6;
+/// Where the aeroplane is parked: metres ahead and to the right of the start.
+const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
+/// Where the motorcycle is parked: metres ahead and to the right of the start.
+const BIKE_PARKED_AT_M: (f64, f64) = (2.0, -5.5);
+/// Where the bicycle is parked: metres ahead and to the right of the start.
+const BICYCLE_PARKED_AT_M: (f64, f64) = (-2.0, -7.5);
+/// How far from the start a boat is looked for water to float in, in metres.
+const BOAT_SEARCH_M: f64 = 400.0;
+/// The spacing of the places tried for the boat, in metres.
+const BOAT_SEARCH_STEP_M: f64 = 20.0;
+/// The depth of water the boat is moored in, in metres.
+const BOAT_MOORING_DEPTH_M: f64 = 1.5;
+/// A fall becomes freefall this far above the surface, in metres.
+const FREEFALL_FROM_M: f64 = 15.0;
+/// The least fuel a jetpack will start on, in kilograms.
+const EMPTY_TANK_KG: f64 = 0.01;
+/// A fall becomes freefall at this downward speed, in metres per second.
+const FREEFALL_SPEED_M_S: f64 = 10.0;
+/// Above this height a fall opens the wingsuit first, in metres; below it,
+/// the parachute.
+const WINGSUIT_FROM_M: f64 = 60.0;
+/// How much of the speed at which a body hits water counts as hitting ground.
+const WATER_IMPACT_SHARE: f64 = 0.4;
+/// The height of the hand that holds the grappling line above the feet, in metres.
+const GRIP_HEIGHT_M: f64 = 1.3;
+/// The spacing of the points tried along a grappling line's flight, in metres.
+const RAY_STEP_M: f64 = 0.5;
+/// Water deeper than this stops a motorcycle, in metres.
+const BIKE_WADE_M: f64 = 0.7;
+/// A slope steeper than this wrecks an aeroplane that meets it: the Y part
+/// of the ground's unit normal.
+const RUNWAY_NORMAL_Y: f32 = 0.9;
+/// A bank steeper than this wrecks an aeroplane that lands with it, in radians.
+const LANDING_BANK_RAD: f64 = 0.45;
+/// The colour of the aeroplane.
+const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
+/// The colour of the boat.
+const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
+/// The colour of the motorcycle.
+const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
+/// The colour of the bicycle.
+const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+/// The colour of the submersible: the yellow that shows under water.
+const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
+/// The least depth of water the submersible is moored in, in metres:
+/// enough to go under.
+const SUB_MOORING_DEPTH_M: f64 = 3.5;
+/// How far from the boat the submersible must lie, in metres.
+const SUB_CLEAR_OF_BOAT_M: f64 = 8.0;
+
+/// The rules for everything in this module.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct GearRules {
+    pub(super) freefall: FreefallRules,
+    pub(super) wingsuit: WingsuitRules,
+    pub(super) canopy: CanopyRules,
+    pub(super) jetpack: JetpackRules,
+    pub(super) grapple: GrappleRules,
+    pub(super) plane: PlaneRules,
+    pub(super) boat: BoatRules,
+    pub(super) bike: BikeRules,
+    pub(super) bicycle: BicycleRules,
+    pub(super) sub: SubRules,
+}
+
+impl GearRules {
+    /// The realistic or the arcade presets.
+    pub(super) fn preset(arcade: bool) -> Self {
+        if arcade {
+            Self {
+                freefall: FreefallRules::arcade(),
+                wingsuit: WingsuitRules::arcade(),
+                canopy: CanopyRules::arcade(),
+                jetpack: JetpackRules::arcade(),
+                grapple: GrappleRules::arcade(),
+                plane: PlaneRules::arcade(),
+                boat: BoatRules::arcade(),
+                bike: BikeRules::arcade(),
+                bicycle: BicycleRules::default(),
+                sub: SubRules::arcade(),
+            }
+        } else {
+            Self {
+                freefall: FreefallRules::realistic(),
+                wingsuit: WingsuitRules::realistic(),
+                canopy: CanopyRules::realistic(),
+                jetpack: JetpackRules::realistic(),
+                grapple: GrappleRules::realistic(),
+                plane: PlaneRules::realistic(),
+                boat: BoatRules::realistic(),
+                bike: BikeRules::realistic(),
+                bicycle: BicycleRules::default(),
+                sub: SubRules::realistic(),
+            }
+        }
+    }
+
+    /// Lays a rule set over the presets.
+    pub(super) fn apply(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
+        self.freefall.apply(rules)?;
+        self.wingsuit.apply(rules)?;
+        self.canopy.apply(rules)?;
+        self.jetpack.apply(rules)?;
+        self.grapple.apply(rules)?;
+        self.plane.apply(rules)?;
+        self.boat.apply(rules)?;
+        self.sub.apply(rules)?;
+        self.bicycle.apply(rules)?;
+        self.bike.apply(rules)
+    }
+
+    /// Every value as a rule set.
+    pub(super) fn rule_set(&self) -> RuleSet {
+        let mut rules = self.freefall.rule_set();
+        for part in [
+            self.wingsuit.rule_set(),
+            self.canopy.rule_set(),
+            self.jetpack.rule_set(),
+            self.grapple.rule_set(),
+            self.plane.rule_set(),
+            self.boat.rule_set(),
+            self.bike.rule_set(),
+            self.bicycle.rule_set(),
+            self.sub.rule_set(),
+        ] {
+            rules.overlay(&part);
+        }
+        rules
+    }
+}
+
+/// How a player is off the ground without a vehicle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Air {
+    Freefall(Freefall),
+    Wingsuit(Flyer),
+    Parachute(Canopy),
+    Jetpack(Jetpack),
+    /// On a grappling line hooked at a place in the world, with this much
+    /// line out, moving this fast in the player's local frame.
+    Swinging {
+        anchor: DVec3,
+        length_m: f64,
+        velocity: DVec3,
+    },
+}
+
+impl Air {
+    fn activity(&self) -> PlayerActivity {
+        match self {
+            Self::Freefall(_) => PlayerActivity::Freefall,
+            Self::Wingsuit(_) => PlayerActivity::Wingsuit,
+            Self::Parachute(_) => PlayerActivity::Parachute,
+            Self::Jetpack(_) => PlayerActivity::Jetpack,
+            Self::Swinging { .. } => PlayerActivity::Swinging,
+        }
+    }
+
+    fn velocity(&self) -> DVec3 {
+        match self {
+            Self::Freefall(fall) => fall.velocity,
+            Self::Wingsuit(suit) => suit.velocity,
+            Self::Parachute(canopy) => canopy.velocity,
+            Self::Jetpack(pack) => pack.velocity,
+            Self::Swinging { velocity, .. } => *velocity,
+        }
+    }
+}
+
+/// A vehicle moved by its own arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Craft {
+    Plane {
+        flyer: Flyer,
+        throttle: f64,
+        on_ground: bool,
+        wrecked: bool,
+    },
+    Boat(Boat),
+    Bike(Bike),
+    /// A bicycle: it moves as a motorcycle does, on its rider's legs.
+    Cycle(Bike),
+    Sub(Sub),
+}
+
+impl Craft {
+    fn activity(&self) -> PlayerActivity {
+        match self {
+            Self::Plane { .. } => PlayerActivity::Flying,
+            Self::Boat(_) => PlayerActivity::Boating,
+            Self::Bike(_) | Self::Cycle(_) => PlayerActivity::Riding,
+            Self::Sub(_) => PlayerActivity::Submerged,
+        }
+    }
+
+    fn velocity(&self) -> DVec3 {
+        match self {
+            Self::Plane { flyer, .. } => flyer.velocity,
+            Self::Boat(boat) => boat.velocity(),
+            Self::Bike(bike) | Self::Cycle(bike) => bike.velocity(),
+            Self::Sub(sub) => sub.velocity(),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Plane { .. } => "fly",
+            Self::Boat(_) => "take the boat",
+            Self::Bike(_) => "ride",
+            Self::Cycle(_) => "ride the bicycle",
+            Self::Sub(_) => "take the submersible",
+        }
+    }
+}
+
+/// One such vehicle in the world.
+pub(super) struct CraftUnit {
+    pub(super) craft: Craft,
+    pub(super) entity: Entity,
+    pub(super) net_id: NetId,
+    pub(super) rider: Option<PeerId>,
+    pub(super) place: Geodetic,
+}
+
+impl CraftUnit {
+    /// What a player in this vehicle would be doing.
+    pub(super) fn craft_activity(&self) -> PlayerActivity {
+        self.craft.activity()
+    }
+}
+
+/// The frame a thing at a place is moved in: on the ellipsoid under it, so
+/// its Y is its height.
+fn frame_under(place: Geodetic) -> LocalFrame {
+    LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0))
+}
+
+/// The place a local position is at, keeping its Y as the height.
+fn place_of(frame: &LocalFrame, position: DVec3) -> Geodetic {
+    let moved = Geodetic::from_ecef(frame.to_world(position));
+    Geodetic::new(moved.latitude_rad, moved.longitude_rad, position.y)
+}
+
+/// The rotation of something heading, pitched and banked as given, in the
+/// world. Its own axes are X right, Y up and -Z forward.
+fn attitude(frame: &LocalFrame, heading_rad: f64, pitch_rad: f64, bank_rad: f64) -> ow_math::Quat {
+    (frame.orientation()
+        * DQuat::from_rotation_y(-heading_rad)
+        * DQuat::from_rotation_x(pitch_rad)
+        * DQuat::from_rotation_z(-bank_rad))
+    .as_quat()
+}
+
+/// The ground and the water at a spot in a frame: the height of whatever is
+/// solid there at or below `below_m`, and the height of the water's surface
+/// if there is water over it.
+fn surface(
+    around: &Around<'_>,
+    east_m: f64,
+    south_m: f64,
+    below_m: f64,
+) -> Option<(f64, Option<f64>)> {
+    let ground = around.ground(east_m, south_m, below_m)?;
+    let water = around
+        .water_m(east_m, south_m)
+        .filter(|level| *level > ground.height_m);
+    Some((ground.height_m, water))
+}
+
+/// How far along a line from `from` the first solid thing is, within
+/// `reach_m`: the terrain, and anything the physics adapter knows of.
+fn ray(around: &Around<'_>, from: DVec3, direction: DVec3, reach_m: f64) -> Option<f64> {
+    let mut nearest = None;
+    if around.physics.capabilities().collisions {
+        nearest = around
+            .physics
+            .raycast(
+                around.frame.to_world(from),
+                around.frame.direction_to_world(direction).as_vec3(),
+                reach_m,
+                around.ignore,
+            )
+            .map(|hit| hit.distance_m);
+    }
+    let mut along = RAY_STEP_M;
+    while along <= reach_m {
+        let point = from + direction * along;
+        let at = around.geodetic(point.x, point.z);
+        if around
+            .ground
+            .height_m(at.latitude_rad, at.longitude_rad)
+            .is_some_and(|height| point.y <= height)
+        {
+            return Some(nearest.map_or(along, |hit: f64| hit.min(along)));
+        }
+        along += RAY_STEP_M;
+    }
+    nearest
+}
+
+impl PlayServer {
+    /// What a player in the air or in one of these vehicles is doing.
+    pub(super) fn special_activity(&self, player: &Player) -> Option<PlayerActivity> {
+        if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
+            return Some(unit.craft.activity());
+        }
+        player.air.as_ref().map(Air::activity)
+    }
+
+    /// The vehicle a player is in, if it is one of these.
+    pub(super) fn ridden(&self, player: &Player) -> Option<&CraftUnit> {
+        player.riding.and_then(|index| self.crafts.get(index))
+    }
+
+    /// Fuel left in what the player flies, 0 to 1, or negative with no tank.
+    pub(super) fn fuel(&self, player: &Player) -> f32 {
+        match &player.air {
+            Some(Air::Jetpack(pack)) => {
+                (pack.fuel_kg / self.gear.jetpack.fuel_kg.max(1e-6)).clamp(0.0, 1.0) as f32
+            }
+            _ => -1.0,
+        }
+    }
+
+    /// What the use control would do with these vehicles, if anything.
+    pub(super) fn craft_prompt(&self, player: &Player) -> Option<String> {
+        if let Some(unit) = self.ridden(player) {
+            // Only offered while it can be done: nobody steps off at speed.
+            let slow = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
+            return Some(match unit.craft {
+                Craft::Plane { on_ground, .. } if !on_ground => "Press E to jump out".to_owned(),
+                Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
+                _ if slow => "Press E to get out".to_owned(),
+                _ => String::new(),
+            });
+        }
+        let carries = |gear| player.inventory.has_gear(gear, &self.town.catalogue);
+        match &player.air {
+            Some(Air::Freefall(_)) if carries(GearKind::Wingsuit) => {
+                return Some("Press F for the wingsuit".to_owned());
+            }
+            Some(Air::Freefall(_) | Air::Wingsuit(_)) if carries(GearKind::Parachute) => {
+                return Some("Press F for the parachute".to_owned());
+            }
+            Some(Air::Freefall(_) | Air::Wingsuit(_)) => return Some(String::new()),
+            Some(Air::Jetpack(_)) => return Some("Press F to shut the jetpack off".to_owned()),
+            Some(Air::Swinging { .. }) => return Some("Press G to let go".to_owned()),
+            Some(Air::Parachute(_)) => return Some(String::new()),
+            None => {}
+        }
+        let (index, _) = self.craft_in_reach(player)?;
+        Some(format!("Press E to {}", self.crafts[index].craft.name()))
+    }
+
+    /// The nearest free vehicle of these the player can reach, and how far
+    /// it is in metres.
+    fn craft_in_reach(&self, player: &Player) -> Option<(usize, f64)> {
+        let here = player.place.to_ecef();
+        self.crafts
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| unit.rider.is_none())
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(index, distance)| {
+                let reach = match self.crafts[*index].craft {
+                    Craft::Plane { .. } => PLANE_REACH_M,
+                    _ => CRAFT_REACH_M,
+                };
+                *distance <= reach
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and
+    /// the submersible, each once the ground where it goes has arrived.
+    pub(super) fn spawn_crafts(&mut self, context: &mut ServerContext<'_>) {
+        let start = self.config.start;
+        let frame = frame_under(start);
+        let ahead = heading_vector(self.config.heading_rad);
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let heading = self.config.heading_rad;
+        let spot = |forward_m: f64, right_m: f64| {
+            let mut at = Geodetic::from_ecef(frame.to_world(ahead * forward_m + right * right_m));
+            at.height_m = 0.0;
+            at
+        };
+        let sea = self.config.ocean.level_m(context.clock.simulated_seconds());
+
+        if !self.craft_spawned[0] {
+            let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
+            if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            {
+                self.craft_spawned[0] = true;
+                // Not in the sea.
+                if height > sea + 0.5 {
+                    let rules = self.gear.plane;
+                    let place = Geodetic::new(
+                        at.latitude_rad,
+                        at.longitude_rad,
+                        height + rules.gear_height_m,
+                    );
+                    let flyer = Flyer {
+                        position: DVec3::new(0.0, place.height_m, 0.0),
+                        velocity: DVec3::ZERO,
+                        heading_rad: heading,
+                        pitch_rad: 0.0,
+                        bank_rad: 0.0,
+                    };
+                    self.add_craft(
+                        context,
+                        Craft::Plane {
+                            flyer,
+                            throttle: 0.0,
+                            on_ground: true,
+                            wrecked: false,
+                        },
+                        place,
+                        heading,
+                    );
+                }
+            }
+        }
+
+        if !self.craft_spawned[1] {
+            let at = spot(BIKE_PARKED_AT_M.0, BIKE_PARKED_AT_M.1);
+            if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            {
+                self.craft_spawned[1] = true;
+                if height > sea + 0.2 {
+                    let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
+                    self.add_craft(context, Craft::Bike(Bike::new(heading)), place, heading);
+                }
+            }
+        }
+
+        if !self.craft_spawned[4] {
+            let at = spot(BICYCLE_PARKED_AT_M.0, BICYCLE_PARKED_AT_M.1);
+            if self.gear.bicycle.present < 0.5 {
+                self.craft_spawned[4] = true;
+            } else if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            {
+                self.craft_spawned[4] = true;
+                if height > sea + 0.2 {
+                    let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
+                    self.add_craft(context, Craft::Cycle(Bike::new(heading)), place, heading);
+                }
+            }
+        }
+
+        if !self.craft_spawned[2] {
+            // The nearest water deep enough to float in, looking outward
+            // from the start along eight compass lines. A place whose
+            // ground has not arrived stops the search for now, so that the
+            // same world always moors the boat in the same place.
+            let mut found = None;
+            let mut all_known = true;
+            let mut out = BOAT_SEARCH_STEP_M;
+            'search: while out <= BOAT_SEARCH_M {
+                for line in 0..8 {
+                    let bearing = f64::from(line) * std::f64::consts::FRAC_PI_4;
+                    let at = Geodetic::from_ecef(frame.to_world(heading_vector(bearing) * out));
+                    match self.ground.height_m(at.latitude_rad, at.longitude_rad) {
+                        Some(height) if height < sea - BOAT_MOORING_DEPTH_M => {
+                            found = Some((at, bearing));
+                            break 'search;
+                        }
+                        Some(_) => {}
+                        None => {
+                            all_known = false;
+                            break 'search;
+                        }
+                    }
+                }
+                out += BOAT_SEARCH_STEP_M;
+            }
+            if let Some((at, bearing)) = found {
+                self.craft_spawned[2] = true;
+                let place = Geodetic::new(at.latitude_rad, at.longitude_rad, sea);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "the boat is moored at {:.5}, {:.5}",
+                        at.latitude_rad.to_degrees(),
+                        at.longitude_rad.to_degrees()
+                    ),
+                );
+                // Bow out to sea.
+                self.add_craft(
+                    context,
+                    Craft::Boat(Boat::new(DVec3::new(0.0, sea, 0.0), bearing)),
+                    place,
+                    bearing,
+                );
+            } else if all_known {
+                // Dry land all round: no boat here.
+                self.craft_spawned[2] = true;
+            }
+        }
+
+        if self.craft_spawned[2] && !self.craft_spawned[3] {
+            // The nearest water deep enough to go under in, found the
+            // same way, and clear of the boat.
+            let boat = self
+                .crafts
+                .iter()
+                .find(|unit| matches!(unit.craft, Craft::Boat(_)))
+                .map(|unit| unit.place.to_ecef());
+            let mut found = None;
+            let mut all_known = true;
+            let mut out = BOAT_SEARCH_STEP_M;
+            'search: while out <= BOAT_SEARCH_M {
+                for line in 0..8 {
+                    let bearing = f64::from(line) * std::f64::consts::FRAC_PI_4;
+                    let at = Geodetic::from_ecef(frame.to_world(heading_vector(bearing) * out));
+                    let clear = boat.is_none_or(|boat| {
+                        Geodetic::new(at.latitude_rad, at.longitude_rad, sea)
+                            .to_ecef()
+                            .distance(boat)
+                            >= SUB_CLEAR_OF_BOAT_M
+                    });
+                    match self.ground.height_m(at.latitude_rad, at.longitude_rad) {
+                        Some(height) if clear && height < sea - SUB_MOORING_DEPTH_M => {
+                            found = Some((at, bearing));
+                            break 'search;
+                        }
+                        Some(_) => {}
+                        None => {
+                            all_known = false;
+                            break 'search;
+                        }
+                    }
+                }
+                out += BOAT_SEARCH_STEP_M;
+            }
+            if let Some((at, bearing)) = found {
+                self.craft_spawned[3] = true;
+                let afloat = sea - self.gear.sub.surfaced_depth_m();
+                let place = Geodetic::new(at.latitude_rad, at.longitude_rad, afloat);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "the submersible is moored at {:.5}, {:.5}",
+                        at.latitude_rad.to_degrees(),
+                        at.longitude_rad.to_degrees()
+                    ),
+                );
+                self.add_craft(
+                    context,
+                    Craft::Sub(Sub::new(DVec3::new(0.0, afloat, 0.0), bearing)),
+                    place,
+                    bearing,
+                );
+            } else if all_known {
+                // Nowhere deep enough: no submersible here.
+                self.craft_spawned[3] = true;
+            }
+        }
+    }
+
+    fn add_craft(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        craft: Craft,
+        place: Geodetic,
+        heading_rad: f64,
+    ) {
+        let appearance = match craft {
+            Craft::Plane { .. } => Appearance::Figure {
+                kind: StandIn::Plane,
+                size: Vec3::new(
+                    self.gear.plane.span_m as f32,
+                    (self.gear.plane.gear_height_m * 2.2) as f32,
+                    self.gear.plane.length_m as f32,
+                ),
+                color: PLANE_COLOR,
+                ground_drop: self.gear.plane.gear_height_m as f32,
+            },
+            Craft::Boat(_) => Appearance::Figure {
+                kind: StandIn::Boat,
+                size: Vec3::new(
+                    self.gear.boat.width_m as f32,
+                    self.gear.boat.height_m as f32,
+                    self.gear.boat.length_m as f32,
+                ),
+                color: BOAT_COLOR,
+                ground_drop: self.gear.boat.draught_m as f32,
+            },
+            Craft::Sub(_) => Appearance::Figure {
+                kind: StandIn::Submersible,
+                size: Vec3::new(
+                    self.gear.sub.width_m as f32,
+                    self.gear.sub.height_m as f32,
+                    self.gear.sub.length_m as f32,
+                ),
+                color: SUB_COLOR,
+                ground_drop: (self.gear.sub.height_m * 0.5) as f32,
+            },
+            Craft::Bike(_) => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.bike.width_m as f32,
+                    self.gear.bike.height_m as f32,
+                    self.gear.bike.length_m as f32,
+                ),
+                color: BIKE_COLOR,
+                ground_drop: 0.0,
+            },
+            Craft::Cycle(_) => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.bicycle.width_m as f32,
+                    self.gear.bicycle.height_m as f32,
+                    self.gear.bicycle.length_m as f32,
+                ),
+                color: BICYCLE_COLOR,
+                ground_drop: 0.0,
+            },
+        };
+        let frame = LocalFrame::at(place);
+        let transform = Transform::from_translation(frame.origin).with_rotation(attitude(
+            &frame,
+            heading_rad,
+            0.0,
+            0.0,
+        ));
+        let (entity, net_id) = spawn_replicated(context.world, transform, appearance);
+        self.crafts.push(CraftUnit {
+            craft,
+            entity,
+            net_id,
+            rider: None,
+            place,
+        });
+    }
+
+    /// Acts on the use control for these vehicles. Returns true when it did
+    /// something, so the control is not also used on a car.
+    pub(super) fn use_craft(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        if let Some(index) = player.riding {
+            self.leave_craft(peer, index);
+            return true;
+        }
+        if player.air.is_some() || player.driving.is_some() || !player.character.is_alive() {
+            return player.air.is_some();
+        }
+        let Some((index, _)) = self.craft_in_reach(player) else {
+            return false;
+        };
+        self.crafts[index].rider = Some(peer);
+        if matches!(self.crafts[index].craft, Craft::Cycle(_)) {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "play", "a player got on a bicycle");
+        }
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.riding = Some(index);
+            if let Some(body) = player.body.take() {
+                let _ = context.ports.physics.remove_body(body);
+            }
+        }
+        true
+    }
+
+    /// Gets a rider out of a vehicle, if it is going slowly enough, or out
+    /// of an aeroplane in the air whatever it is doing.
+    fn leave_craft(&mut self, peer: PeerId, index: usize) {
+        let Some(unit) = self.crafts.get_mut(index) else {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.riding = None;
+            }
+            return;
+        };
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let velocity = unit.craft.velocity();
+        let frame = frame_under(unit.place);
+        let facing = player.character.facing_rad;
+        let fresh = |player: &mut Player, rules| {
+            let (health, stamina_s, air_s) = (
+                player.character.health,
+                player.character.stamina_s,
+                player.character.air_s,
+            );
+            player.character = Character::new(DVec3::ZERO, facing, rules);
+            player.character.health = health;
+            player.character.stamina_s = stamina_s;
+            player.character.air_s = air_s;
+        };
+        match &mut unit.craft {
+            Craft::Plane {
+                flyer,
+                throttle,
+                on_ground,
+                ..
+            } => {
+                if *on_ground {
+                    if velocity.length() > DISMOUNT_SPEED_M_S {
+                        return;
+                    }
+                    // Out of the left-hand door, onto the ground.
+                    let (_, _, right) = flyer.axes();
+                    let beside = DVec3::new(0.0, unit.place.height_m, 0.0) - right * 3.0;
+                    let mut place = place_of(&frame, beside);
+                    place.height_m = self
+                        .ground
+                        .height_m(place.latitude_rad, place.longitude_rad)
+                        .unwrap_or(place.height_m - self.gear.plane.gear_height_m);
+                    fresh(player, &self.character_rules);
+                    player.place = place;
+                } else {
+                    // Out into the air, a little below the aeroplane.
+                    let mut place = unit.place;
+                    place.height_m -= 1.5;
+                    fresh(player, &self.character_rules);
+                    player.place = place;
+                    player.air = Some(Air::Freefall(Freefall::new(
+                        DVec3::new(0.0, place.height_m, 0.0),
+                        velocity,
+                    )));
+                    *throttle = 0.0;
+                }
+            }
+            Craft::Sub(sub) => {
+                // The hatch opens only at the surface.
+                if velocity.length() > DISMOUNT_SPEED_M_S || !sub.surfaced {
+                    return;
+                }
+                // Into the water beside it.
+                let level = unit.place.height_m + self.gear.sub.surfaced_depth_m();
+                let aside = heading_vector(sub.heading_rad + std::f64::consts::FRAC_PI_2) * -2.0;
+                let place = place_of(&frame, DVec3::new(aside.x, level, aside.z));
+                fresh(player, &self.character_rules);
+                player.place = place;
+            }
+            Craft::Boat(_) | Craft::Bike(_) | Craft::Cycle(_) => {
+                if velocity.length() > DISMOUNT_SPEED_M_S {
+                    return;
+                }
+                let aside = heading_vector(facing + std::f64::consts::FRAC_PI_2) * -1.2;
+                let place = place_of(&frame, DVec3::new(aside.x, unit.place.height_m, aside.z));
+                fresh(player, &self.character_rules);
+                player.place = place;
+            }
+        }
+        // The character works out for itself whether it is standing,
+        // falling or afloat.
+        player.character.mode = Mode::Falling;
+        player.world_known = true;
+        player.riding = None;
+        unit.rider = None;
+    }
+
+    /// Frees whatever a departing player was riding.
+    pub(super) fn release_craft(&mut self, index: usize) {
+        if let Some(unit) = self.crafts.get_mut(index) {
+            unit.rider = None;
+        }
+    }
+
+    /// Acts on the gear control: the jetpack on the ground, the wingsuit
+    /// and then the parachute in the air.
+    pub(super) fn gear_pressed(&mut self, peer: PeerId, input: &PlayerInput) {
+        let has_wingsuit = self.carries_gear(peer, GearKind::Wingsuit);
+        let has_parachute = self.carries_gear(peer, GearKind::Parachute);
+        let has_jetpack = self.carries_gear(peer, GearKind::Jetpack);
+        let gear = self.gear;
+        let ground = &self.ground;
+        let sea = self.config.ocean.level_m(0.0);
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        if player.riding.is_some() || player.driving.is_some() || !player.character.is_alive() {
+            return;
+        }
+        let here = DVec3::new(0.0, player.place.height_m, 0.0);
+        let above = ground
+            .height_m(player.place.latitude_rad, player.place.longitude_rad)
+            .map_or(0.0, |height| player.place.height_m - height.max(sea));
+        let facing = f64::from(input.heading_rad);
+        player.air = match player.air.take() {
+            Some(Air::Freefall(fall)) if has_wingsuit => {
+                Some(Air::Wingsuit(Flyer::new(here, fall.velocity, facing)))
+            }
+            Some(Air::Freefall(fall)) if has_parachute => {
+                Some(Air::Parachute(Canopy::open(here, fall.velocity, facing)))
+            }
+            Some(Air::Wingsuit(suit)) if has_parachute => Some(Air::Parachute(Canopy::open(
+                here,
+                suit.velocity,
+                suit.heading_rad,
+            ))),
+            Some(Air::Jetpack(pack)) => {
+                // Off. High up that is a fall; near the ground the
+                // character sorts itself out.
+                if above > FREEFALL_FROM_M {
+                    Some(Air::Freefall(Freefall::new(here, pack.velocity)))
+                } else {
+                    player.character.velocity = pack.velocity;
+                    player.character.mode = Mode::Falling;
+                    None
+                }
+            }
+            Some(other) => Some(other),
+            None => match player.character.mode {
+                Mode::OnFoot if has_jetpack && player.tank_kg > EMPTY_TANK_KG => {
+                    let mut pack = Jetpack::new(here, player.character.velocity, &gear.jetpack);
+                    pack.fuel_kg = player.tank_kg.min(pack.fuel_kg);
+                    Some(Air::Jetpack(pack))
+                }
+                Mode::Falling if above > WINGSUIT_FROM_M && has_wingsuit => Some(Air::Wingsuit(
+                    Flyer::new(here, player.character.velocity, facing),
+                )),
+                Mode::Falling if has_parachute => Some(Air::Parachute(Canopy::open(
+                    here,
+                    player.character.velocity,
+                    facing,
+                ))),
+                Mode::OnFoot | Mode::Falling | Mode::Swimming => None,
+            },
+        };
+    }
+
+    /// Acts on the grappling control: fires the hook where the camera
+    /// looks, or lets go of the line.
+    pub(super) fn grapple_pressed(
+        &mut self,
+        peer: PeerId,
+        input: &PlayerInput,
+        context: &mut ServerContext<'_>,
+    ) {
+        let seconds = context.clock.simulated_seconds();
+        let physics = &*context.ports.physics;
+        let rules = self.gear.grapple;
+        let has_line = self.carries_gear(peer, GearKind::Grapple);
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        if let Some(Air::Swinging { velocity, .. }) = player.air {
+            // Let go, keeping the swing's speed.
+            player.character.velocity = velocity;
+            player.character.mode = Mode::Falling;
+            player.air = None;
+            return;
+        }
+        if !has_line
+            || player.air.is_some()
+            || player.riding.is_some()
+            || player.driving.is_some()
+            || !player.character.is_alive()
+            || player.character.mode == Mode::Swimming
+            || !player.world_known
+        {
+            return;
+        }
+        let around = Around {
+            frame: frame_under(player.place),
+            ground: &self.ground,
+            physics,
+            ocean: &self.config.ocean,
+            seconds,
+            ignore: player.body,
+            rules: &self.character_rules,
+            people: &[],
+        };
+        let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
+        let pitch = f64::from(input.pitch_rad);
+        let aim =
+            heading_vector(f64::from(input.heading_rad)) * pitch.cos() + DVec3::Y * pitch.sin();
+        let Some(distance) = ray(&around, hand, aim, rules.range_m) else {
+            return;
+        };
+        let anchor = hand + aim * distance;
+        if let Some(rope) = Rope::hook(anchor, hand, &rules) {
+            player.air = Some(Air::Swinging {
+                anchor: around.frame.to_world(anchor),
+                length_m: rope.length_m,
+                velocity: player.character.velocity,
+            });
+        }
+    }
+
+    /// Starts a steered fall for a character that has been falling fast and
+    /// far. Called after the character's own step.
+    pub(super) fn begin_freefall(player: &mut Player, above_m: f64) {
+        if player.air.is_none()
+            && player.character.mode == Mode::Falling
+            && player.character.velocity.y < -FREEFALL_SPEED_M_S
+            && above_m > FREEFALL_FROM_M
+        {
+            player.air = Some(Air::Freefall(Freefall::new(
+                DVec3::new(0.0, player.place.height_m, 0.0),
+                player.character.velocity,
+            )));
+        }
+    }
+
+    /// Moves the aeroplane, the boat and the motorcycle.
+    pub(super) fn step_crafts(
+        &mut self,
+        inputs: &PlayerInputs,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let seconds = context.clock.simulated_seconds();
+        let physics = &*context.ports.physics;
+        let gear = self.gear;
+        let wing = gear.plane.wing();
+        let weather = self.weather;
+        let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
+        let mut told: Vec<String> = Vec::new();
+        for (index, unit) in self.crafts.iter_mut().enumerate() {
+            let frame = frame_under(unit.place);
+            let around = Around {
+                frame,
+                ground: &self.ground,
+                physics,
+                ocean: &self.config.ocean,
+                seconds,
+                ignore: None,
+                rules: &self.character_rules,
+                people: &[],
+            };
+            let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
+            let height = unit.place.height_m;
+            let pedalled = matches!(unit.craft, Craft::Cycle(_));
+            let (position, rotation) = match &mut unit.craft {
+                Craft::Plane {
+                    flyer,
+                    throttle,
+                    on_ground,
+                    wrecked,
+                } => {
+                    flyer.position = DVec3::new(0.0, height, 0.0);
+                    let under = surface(&around, 0.0, 0.0, height + 2.0);
+                    if under.is_none() && *on_ground {
+                        // The world here has not arrived: hold still. In
+                        // the air it flies on over whatever comes.
+                        continue;
+                    }
+                    let water = under.and_then(|(_, water)| water);
+                    let slope = around
+                        .ground(0.0, 0.0, height + 2.0)
+                        .map_or(1.0, |ground| ground.normal.y);
+                    let rest = under
+                        .map(|(ground, water)| water.unwrap_or(ground) + gear.plane.gear_height_m);
+                    let wind_aloft = wind_of(
+                        &weather,
+                        under.map_or(UNKNOWN_GROUND_WIND_HEIGHT_M, |(ground, water)| {
+                            height - water.unwrap_or(ground)
+                        }),
+                    );
+                    let mut controls = FlightControls::default();
+                    match input {
+                        Some(input) if !*wrecked => {
+                            *throttle = (*throttle
+                                + f64::from(input.forward) * THROTTLE_PER_S * dt)
+                                .clamp(0.0, 1.0);
+                            controls.throttle = *throttle;
+                            controls.brake = if input.forward < 0.0 && *throttle <= 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            controls.pitch = KEY_PITCH
+                                * (f64::from(u8::from(input.jump))
+                                    - f64::from(u8::from(input.crouch)));
+                            controls.roll = f64::from(input.right);
+                        }
+                        _ => {
+                            // Nobody at the controls: the engine idles and,
+                            // on the ground, the brakes are on.
+                            *throttle = 0.0;
+                            controls.brake = 1.0;
+                        }
+                    }
+                    let banked = flyer.bank_rad.abs();
+                    let was_flying = !*on_ground;
+                    let report = flyer.step(
+                        dt,
+                        &wing,
+                        &controls,
+                        // A parked aeroplane is held by its brakes; the
+                        // wind is felt once it flies.
+                        if *on_ground { DVec3::ZERO } else { wind_aloft },
+                        air_density_kg_m3(height),
+                        rest,
+                    );
+                    *on_ground = report.on_ground;
+                    if report.on_ground && !*wrecked {
+                        let hard = report
+                            .touchdown_m_s
+                            .is_some_and(|sink| sink > gear.plane.safe_touchdown_m_s);
+                        let ditched = water.is_some();
+                        let bad_ground =
+                            was_flying && (banked > LANDING_BANK_RAD || slope < RUNWAY_NORMAL_Y);
+                        if hard || ditched || bad_ground {
+                            *wrecked = true;
+                            let speed = flyer.velocity.length();
+                            flyer.velocity = DVec3::ZERO;
+                            if let Some(peer) = unit.rider {
+                                thrown.push((peer, index, if ditched { 0.0 } else { speed }));
+                            }
+                        }
+                    }
+                    (
+                        flyer.position,
+                        attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
+                    )
+                }
+                Craft::Boat(boat) => {
+                    boat.position = DVec3::new(0.0, height, 0.0);
+                    let at = unit.place;
+                    let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+                    else {
+                        continue;
+                    };
+                    let level = around
+                        .water_m(0.0, 0.0)
+                        .unwrap_or_else(|| self.config.ocean.level_m(seconds));
+                    let controls = input.map_or(BoatControls::default(), |input| BoatControls {
+                        throttle: f64::from(input.forward),
+                        helm: f64::from(input.right),
+                    });
+                    boat.step(dt, &gear.boat, &controls, level, level - bottom);
+                    (boat.position, attitude(&frame, boat.heading_rad, 0.0, 0.0))
+                }
+                Craft::Sub(sub) => {
+                    sub.position = DVec3::new(0.0, height, 0.0);
+                    let at = unit.place;
+                    let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+                    else {
+                        continue;
+                    };
+                    let level = self.config.ocean.level_m(seconds);
+                    let controls = input.map_or(SubControls::default(), |input| SubControls {
+                        throttle: f64::from(input.forward),
+                        helm: f64::from(input.right),
+                        dive: f64::from(u8::from(input.crouch)) - f64::from(u8::from(input.jump)),
+                    });
+                    // The floor ahead, so it does not nose into a slope.
+                    let ahead = heading_vector(sub.heading_rad) * (gear.sub.length_m * 0.5);
+                    let nose = place_of(&frame, DVec3::new(ahead.x, 0.0, ahead.z));
+                    let floor = self
+                        .ground
+                        .height_m(nose.latitude_rad, nose.longitude_rad)
+                        .map_or(bottom, |ahead| ahead.max(bottom));
+                    let (was_down, was_up) = (sub.on_bottom, sub.surfaced);
+                    sub.step(dt, &gear.sub, &controls, level, floor);
+                    if sub.on_bottom && !was_down && !sub.surfaced {
+                        told.push(format!(
+                            "the submersible settled on the sea floor, {:.0} m down",
+                            sub.depth_m(level)
+                        ));
+                    } else if sub.surfaced && !was_up {
+                        told.push("the submersible came up to the surface".to_owned());
+                    }
+                    (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
+                }
+                Craft::Bike(bike) | Craft::Cycle(bike) => {
+                    let moving = if pedalled {
+                        // Sprinting on the pedals costs what it costs on foot.
+                        let hard = input.is_some_and(|input| input.sprint && input.forward > 0.0);
+                        let made = unit
+                            .rider
+                            .and_then(|peer| self.players.get_mut(&peer))
+                            .is_some_and(|player| {
+                                player.character.exert(dt, hard, &self.character_rules)
+                            });
+                        gear.bicycle.moving(made)
+                    } else {
+                        gear.bike
+                    };
+                    let Some((here, _)) = surface(&around, 0.0, 0.0, height + 1.0) else {
+                        continue;
+                    };
+                    let ahead = heading_vector(bike.heading_rad);
+                    let slope = surface(&around, ahead.x, ahead.z, height + 1.5)
+                        .map_or(0.0, |(next, _)| next - here);
+                    let controls = input.map_or(
+                        BikeControls {
+                            brake: 1.0,
+                            ..BikeControls::default()
+                        },
+                        |input| BikeControls {
+                            throttle: f64::from(input.forward.max(0.0)),
+                            brake: f64::from((-input.forward).max(0.0))
+                                .max(f64::from(u8::from(input.jump))),
+                            steer: f64::from(input.right),
+                        },
+                    );
+                    let (east, south) = bike.step(dt, &moving, &controls, slope);
+                    let mut motion = DVec3::new(east, 0.0, south);
+                    let feet = DVec3::new(0.0, here, 0.0);
+                    if let Some(blocked) = around.sweep(feet, motion)
+                        && blocked.distance_m < motion.length()
+                    {
+                        // Into a wall: the bike stops and the rider feels it.
+                        let hit = bike.speed_m_s;
+                        bike.speed_m_s = 0.0;
+                        motion =
+                            motion.normalize_or(DVec3::ZERO) * (blocked.distance_m - 0.05).max(0.0);
+                        if let Some(peer) = unit.rider.filter(|_| hit > 4.0) {
+                            thrown.push((peer, usize::MAX, hit));
+                        }
+                    }
+                    let (next, water) =
+                        surface(&around, motion.x, motion.z, here + 1.5).unwrap_or((here, None));
+                    if water.is_some_and(|level| level - next > BIKE_WADE_M) {
+                        // Too deep to ride: it stops where it was.
+                        bike.speed_m_s = 0.0;
+                        motion = DVec3::ZERO;
+                        if let Some(peer) = unit.rider {
+                            thrown.push((peer, index, 0.0));
+                        }
+                    }
+                    let y = if motion == DVec3::ZERO { here } else { next };
+                    (
+                        DVec3::new(motion.x, y, motion.z),
+                        attitude(&frame, bike.heading_rad, 0.0, bike.lean_rad),
+                    )
+                }
+            };
+            unit.place = place_of(&frame, position);
+            if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
+                transform.translation = unit.place.to_ecef();
+                transform.rotation = rotation;
+            }
+        }
+
+        for line in told {
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
+
+        // Riders hurt in a crash, and riders tipped out.
+        for (peer, index, speed) in thrown {
+            if let Some(player) = self.players.get_mut(&peer) {
+                let excess = speed - self.character_rules.safe_landing_speed_m_s;
+                if excess > 0.0 {
+                    player.character.health = (player.character.health
+                        - excess * self.character_rules.fall_damage_per_m_s)
+                        .max(0.0);
+                }
+            }
+            if index != usize::MAX {
+                // Out of a ditched aeroplane or a drowned motorcycle,
+                // whatever speed it had is gone.
+                self.leave_craft(peer, index);
+            }
+        }
+    }
+
+    /// Moves the players who are in the air or in one of these vehicles,
+    /// and shows them to the clients.
+    pub(super) fn step_special(
+        &mut self,
+        inputs: &PlayerInputs,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let weather = self.weather;
+        let seconds = context.clock.simulated_seconds();
+        let gear = self.gear;
+        let wing = gear.wingsuit.wing();
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        for peer in peers {
+            let input = inputs.of(peer).copied().unwrap_or_default();
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            let before = player.place;
+
+            // In a vehicle the player simply goes where it goes.
+            if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
+                let velocity = unit.craft.velocity();
+                player.place = unit.place;
+                player.world_known = true;
+                player.climb_m_s = velocity.y as f32;
+                player.speed_m_s = velocity.x.hypot(velocity.z) as f32;
+                let floor = self
+                    .ground
+                    .height_m(player.place.latitude_rad, player.place.longitude_rad)
+                    .unwrap_or(player.place.height_m)
+                    .max(self.config.ocean.level_m(seconds));
+                let drop = match unit.craft {
+                    Craft::Plane { .. } => gear.plane.gear_height_m,
+                    _ => 0.0,
+                };
+                player.above_m = (player.place.height_m - drop - floor).max(0.0) as f32;
+                if matches!(unit.craft, Craft::Sub(_)) {
+                    // Under the surface it is a depth: below nothing.
+                    player.above_m = (player.place.height_m - self.config.ocean.level_m(seconds))
+                        .min(0.0) as f32;
+                }
+                if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
+                    && *appearance != Appearance::Hidden
+                {
+                    *appearance = Appearance::Hidden;
+                }
+                let moved_m = before.to_ecef().distance(player.place.to_ecef());
+                player.runner.observe(&Observation {
+                    dt_seconds: dt,
+                    activity: Activity::Driving,
+                    moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
+                    speed_m_s: f64::from(player.speed_m_s),
+                    sprinting: false,
+                    jumped: false,
+                    looked_rad: f64::from(input.looked_rad),
+                    latitude_deg: player.place.latitude_rad.to_degrees(),
+                    longitude_deg: player.place.longitude_rad.to_degrees(),
+                    script_done: player.script_done,
+                });
+                continue;
+            }
+
+            let Some(mut air) = player.air.take() else {
+                continue;
+            };
+            let wind = wind_of(&weather, f64::from(player.above_m));
+            let frame = frame_under(player.place);
+            let around = Around {
+                frame,
+                ground: &self.ground,
+                physics: &*context.ports.physics,
+                ocean: &self.config.ocean,
+                seconds,
+                ignore: player.body,
+                rules: &self.character_rules,
+                people: &[],
+            };
+            let here = DVec3::new(0.0, player.place.height_m, 0.0);
+            let density = air_density_kg_m3(here.y);
+            let heading = f64::from(input.heading_rad);
+            let up_down = f64::from(u8::from(input.jump)) - f64::from(u8::from(input.crouch));
+            // Where the feet end up, and how the figure is turned.
+            let (position, figure, turned) = match &mut air {
+                Air::Freefall(fall) => {
+                    fall.position = here;
+                    fall.step(
+                        dt,
+                        &gear.freefall,
+                        &FreefallControls {
+                            forward: f64::from(input.forward),
+                            right: f64::from(input.right),
+                            heading_rad: heading,
+                            dive: input.crouch,
+                        },
+                        wind,
+                        density,
+                    );
+                    let pitch = if input.crouch { -1.1 } else { 0.0 };
+                    (fall.position, StandIn::Flier, (heading, pitch, 0.0))
+                }
+                Air::Wingsuit(suit) => {
+                    suit.position = here;
+                    suit.step(
+                        dt,
+                        &wing,
+                        &FlightControls {
+                            // Forward dives for speed, back flares.
+                            pitch: -f64::from(input.forward),
+                            roll: f64::from(input.right),
+                            throttle: 0.0,
+                            brake: 0.0,
+                        },
+                        wind,
+                        density,
+                        None,
+                    );
+                    (
+                        suit.position,
+                        StandIn::Flier,
+                        (suit.heading_rad, suit.pitch_rad, suit.bank_rad),
+                    )
+                }
+                Air::Parachute(canopy) => {
+                    canopy.position = here;
+                    canopy.step(
+                        dt,
+                        &gear.canopy,
+                        &CanopyControls {
+                            steer: f64::from(input.right),
+                            brake: if input.jump || input.forward < 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            },
+                        },
+                        wind,
+                        density,
+                    );
+                    (
+                        canopy.position,
+                        StandIn::Parachutist,
+                        (canopy.heading_rad, 0.0, 0.0),
+                    )
+                }
+                Air::Jetpack(pack) => {
+                    pack.position = here;
+                    pack.step(
+                        dt,
+                        &gear.jetpack,
+                        &JetpackControls {
+                            forward: f64::from(input.forward),
+                            right: f64::from(input.right),
+                            heading_rad: heading,
+                            climb: up_down,
+                        },
+                        wind,
+                        density,
+                    );
+                    (pack.position, StandIn::Jetpacker, (heading, 0.0, 0.0))
+                }
+                Air::Swinging {
+                    anchor,
+                    length_m,
+                    velocity,
+                } => {
+                    let mut rope = Rope {
+                        anchor: frame.to_local(*anchor),
+                        length_m: *length_m,
+                    };
+                    let mut hand = here + DVec3::new(0.0, GRIP_HEIGHT_M, 0.0);
+                    rope.swing(dt, &mut hand, velocity, up_down, &gear.grapple);
+                    *length_m = rope.length_m;
+                    let facing = heading_of(*velocity).unwrap_or(heading);
+                    (
+                        hand - DVec3::new(0.0, GRIP_HEIGHT_M, 0.0),
+                        StandIn::Person,
+                        (facing, 0.0, 0.0),
+                    )
+                }
+            };
+
+            // Has it met the ground or the water?
+            let mut position = position;
+            let mut velocity = air.velocity();
+            let met = surface(&around, position.x, position.z, position.y + 2.0);
+            let (floor, water) = met.unwrap_or((f64::MIN, None));
+            let top = water.unwrap_or(floor);
+            let mut landed = met.is_some() && position.y <= top;
+            if let Air::Jetpack(pack) = &mut air {
+                if landed && water.is_none() {
+                    // Standing on its jets: it does not land until shut off.
+                    position.y = floor;
+                    pack.velocity.y = pack.velocity.y.max(0.0);
+                    pack.velocity.x *= (1.0 - 6.0 * dt).max(0.0);
+                    pack.velocity.z *= (1.0 - 6.0 * dt).max(0.0);
+                    landed = false;
+                }
+                if !pack.has_fuel() {
+                    // Out of fuel: a fall from here.
+                    velocity = pack.velocity;
+                    air = Air::Freefall(Freefall::new(position, velocity));
+                    if position.y - top < FREEFALL_FROM_M {
+                        landed = true;
+                    }
+                }
+            }
+
+            player.place = place_of(&frame, position);
+            player.climb_m_s = velocity.y as f32;
+            player.speed_m_s = velocity.x.hypot(velocity.z) as f32;
+            player.above_m = if met.is_some() {
+                (position.y - top).max(0.0) as f32
+            } else {
+                0.0
+            };
+            player.character.facing_rad = turned.0;
+
+            if landed {
+                // Back to the character, which lands or goes into the
+                // water by its own rules. A body that arrives fast and
+                // flat is hurt by its whole speed, not only the fall.
+                let fast = matches!(air, Air::Freefall(_) | Air::Wingsuit(_));
+                if fast && position.y - top < 1.0 {
+                    let share = if water.is_some() {
+                        WATER_IMPACT_SHARE
+                    } else {
+                        1.0
+                    };
+                    let excess =
+                        velocity.length() * share - self.character_rules.safe_landing_speed_m_s;
+                    if excess > 0.0 {
+                        player.character.health = (player.character.health
+                            - excess * self.character_rules.fall_damage_per_m_s)
+                            .max(0.0);
+                    }
+                    velocity = DVec3::new(0.0, -1.0, 0.0);
+                }
+                player.place.height_m = position.y.max(floor);
+                player.character.velocity = velocity;
+                player.character.mode = Mode::Falling;
+                player.air = None;
+            } else {
+                player.air = Some(air);
+            }
+
+            if let Some(body) = player.body.take() {
+                let _ = context.ports.physics.remove_body(body);
+            }
+            let look = Appearance::Figure {
+                kind: figure,
+                size: match figure {
+                    StandIn::Flier => Vec3::new(
+                        if matches!(player.air, Some(Air::Wingsuit(_))) {
+                            1.9
+                        } else {
+                            1.5
+                        },
+                        0.3,
+                        self.character_rules.height_m as f32,
+                    ),
+                    _ => Vec3::new(
+                        (self.character_rules.radius_m * 1.7) as f32,
+                        self.character_rules.height_m as f32,
+                        (self.character_rules.radius_m * 0.9) as f32,
+                    ),
+                },
+                color: super::PERSON_COLOR,
+                ground_drop: 0.0,
+            };
+            let at = LocalFrame::at(player.place);
+            if let Some(held) = context.world.get_mut::<Transform>(player.entity) {
+                *held = Transform::from_translation(at.origin)
+                    .with_rotation(attitude(&at, turned.0, turned.1, turned.2));
+            }
+            if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
+                && *appearance != look
+            {
+                *appearance = look;
+            }
+            let moved_m = before.to_ecef().distance(player.place.to_ecef());
+            player.runner.observe(&Observation {
+                dt_seconds: dt,
+                activity: Activity::OnFoot,
+                moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
+                speed_m_s: f64::from(player.speed_m_s),
+                sprinting: false,
+                jumped: false,
+                looked_rad: f64::from(input.looked_rad),
+                latitude_deg: player.place.latitude_rad.to_degrees(),
+                longitude_deg: player.place.longitude_rad.to_degrees(),
+                script_done: player.script_done,
+            });
+        }
+    }
+}

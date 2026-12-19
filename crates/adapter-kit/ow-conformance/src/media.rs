@@ -1,0 +1,284 @@
+//! Checks for the audio, animation, model and interface ports.
+
+use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_animation::{AnimationPort, ClipHandle, PlaybackDesc};
+use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
+use ow_port_models::{ModelLimits, ModelPort};
+use ow_port_render::InstanceHandle;
+use ow_port_ui::{Anchor, PlacedWidget, UiFrame, UiPort, Widget};
+
+/// A valid one-tenth-second WAV file of silence: 16-bit mono at 8 kHz.
+fn silent_wav() -> Vec<u8> {
+    let samples = 800u32;
+    let data_bytes = samples * 2;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&8000u32.to_le_bytes());
+    wav.extend_from_slice(&16000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    wav.resize(wav.len() + data_bytes as usize, 0);
+    wav
+}
+
+/// Runs the audio checks against a freshly made adapter.
+pub fn check_audio(port: &mut dyn AudioPort) -> Report {
+    let mut report = Report::new("audio");
+
+    report.check("capabilities name the adapter", || {
+        ensure(!port.capabilities().adapter_name.is_empty(), || {
+            "adapter_name is empty".to_owned()
+        })
+    });
+
+    report.check("unknown sounds and voices are errors", || {
+        ensure_err(
+            port.play(SoundHandle(0xDEAD_BEEF), PlayDesc::default()),
+            "playing an unknown sound",
+        )?;
+        ensure_err(
+            port.unload_sound(SoundHandle(0xDEAD_BEEF)),
+            "unloading an unknown sound",
+        )?;
+        ensure_err(
+            port.stop(VoiceHandle(0xDEAD_BEEF), 0.0),
+            "stopping an unknown voice",
+        )
+    });
+
+    report.check("a looping sound plays until it is stopped", || {
+        let sound = must(port.load_sound(&silent_wav()), "load_sound")?;
+        port.set_listener(
+            Transform::from_translation(DVec3::new(6.4e6, 0.0, 0.0)),
+            Vec3::ZERO,
+        );
+        port.set_bus_gain(AudioBus::Effects, 0.5);
+        let desc = PlayDesc {
+            looped: true,
+            position: Some(DVec3::new(6.4e6, 0.0, 5.0)),
+            ..PlayDesc::default()
+        };
+        let voice = must(port.play(sound, desc), "play")?;
+        ensure_eq(port.active_voices(), 1, "active voices while looping")?;
+        must(
+            port.update_voice(voice, PlayDesc { gain: 0.25, ..desc }),
+            "update_voice",
+        )?;
+        must(port.stop(voice, 0.0), "stop")?;
+        ensure_eq(port.active_voices(), 0, "active voices after stopping")?;
+        ensure_err(port.stop(voice, 0.0), "stopping the same voice twice")?;
+        must(port.unload_sound(sound), "unload_sound")?;
+        ensure_err(
+            port.play(sound, PlayDesc::default()),
+            "playing an unloaded sound",
+        )
+    });
+
+    if port.capabilities().audible {
+        report.check("bytes that are not audio are refused", || {
+            ensure_err(port.load_sound(b"this is not audio"), "load_sound on text")
+        });
+    }
+
+    report
+}
+
+/// Runs the animation checks against a freshly made adapter.
+pub fn check_animation(port: &mut dyn AnimationPort) -> Report {
+    let mut report = Report::new("animation");
+
+    report.check("capabilities name the adapter", || {
+        ensure(!port.capabilities().adapter_name.is_empty(), || {
+            "adapter_name is empty".to_owned()
+        })
+    });
+
+    report.check("an unknown clip is an error", || {
+        let ghost = ClipHandle(0xDEAD_BEEF);
+        ensure_err(
+            port.play(InstanceHandle(1), ghost, PlaybackDesc::default()),
+            "playing an unknown clip",
+        )?;
+        ensure_err(
+            port.stop(InstanceHandle(1), ghost, 0.0),
+            "stopping an unknown clip",
+        )
+    });
+
+    report.check("clips get distinct handles and advancing is safe", || {
+        let first = must(port.load_clip("characters/person.glb", "walk"), "load_clip")?;
+        let second = must(port.load_clip("characters/person.glb", "run"), "load_clip")?;
+        ensure(first != second, || "two clips share a handle".to_owned())?;
+        port.advance(1.0 / 60.0);
+        port.advance(0.0);
+        port.advance(f32::NAN);
+        Ok(())
+    });
+
+    report
+}
+
+/// Runs the model checks against an adapter.
+pub fn check_models(port: &dyn ModelPort) -> Report {
+    let mut report = Report::new("models");
+
+    report.check("extensions are lower case without a dot", || {
+        let extensions = port.supported_extensions();
+        ensure(
+            extensions
+                .iter()
+                .all(|e| !e.starts_with('.') && *e == e.to_lowercase()),
+            || format!("got {extensions:?}"),
+        )
+    });
+
+    report.check("bytes that are not a model are refused", || {
+        ensure_err(
+            port.decode(b"this is not a model", ModelLimits::default()),
+            "decode on text",
+        )?;
+        ensure_err(
+            port.decode(&[], ModelLimits::default()),
+            "decode on nothing",
+        )?;
+        // A header that claims to be binary glTF and then stops.
+        ensure_err(
+            port.decode(
+                b"glTF\x02\x00\x00\x00\xff\xff\xff\xff",
+                ModelLimits::default(),
+            ),
+            "a truncated binary glTF",
+        )
+    });
+
+    report
+}
+
+fn text(text: &str) -> PlacedWidget {
+    PlacedWidget {
+        anchor: Anchor::TopLeft,
+        offset_px: [8.0, 8.0],
+        widget: Widget::Text {
+            text: text.to_owned(),
+            size_px: 16.0,
+            color: [1.0; 4],
+        },
+    }
+}
+
+/// Runs the interface checks against a freshly made adapter.
+pub fn check_ui(port: &mut dyn UiPort) -> Report {
+    let mut report = Report::new("ui");
+    let capabilities = port.capabilities();
+
+    report.check(
+        "capabilities name the adapter and allow some widgets",
+        || {
+            ensure(!capabilities.adapter_name.is_empty(), || {
+                "adapter_name is empty".to_owned()
+            })?;
+            ensure(capabilities.max_widgets >= 64, || {
+                format!("max_widgets is only {}", capabilities.max_widgets)
+            })
+        },
+    );
+
+    report.check("frames are accepted, including an empty one", || {
+        let button = PlacedWidget {
+            anchor: Anchor::Center,
+            offset_px: [0.0, 0.0],
+            widget: Widget::Button {
+                id: "start".to_owned(),
+                label: "Start".to_owned(),
+                enabled: true,
+            },
+        };
+        let bar = PlacedWidget {
+            anchor: Anchor::BottomCenter,
+            offset_px: [0.0, -24.0],
+            widget: Widget::Progress {
+                fraction: 0.5,
+                label: "Loading".to_owned(),
+            },
+        };
+        must(
+            port.submit(UiFrame {
+                widgets: vec![text("Open World Earth"), button, bar],
+            }),
+            "submit",
+        )?;
+        must(port.submit(UiFrame::default()), "submit an empty frame")
+    });
+
+    report.check("an image is accepted and a wrong-sized one refused", || {
+        let image = |width_px: u32, height_px: u32, bytes: usize| PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-8.0, 8.0],
+            widget: Widget::Image {
+                width_px,
+                height_px,
+                revision: 1,
+                rgba: vec![128; bytes].into(),
+            },
+        };
+        must(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 8 * 4 * 4)],
+            }),
+            "submit an image",
+        )?;
+        // The same picture again, unchanged, must be fine too.
+        must(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 8 * 4 * 4)],
+            }),
+            "submit the image again",
+        )?;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 7)],
+            }),
+            "an image with too few bytes",
+        )?;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(0, 4, 0)],
+            }),
+            "an image with no width",
+        )?;
+        let huge = Widget::MAX_IMAGE_SIDE_PX + 1;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(huge, 1, huge as usize * 4)],
+            }),
+            "an image wider than the limit",
+        )?;
+        must(port.submit(UiFrame::default()), "submit an empty frame")
+    });
+
+    if capabilities.max_widgets < 1_000_000 {
+        report.check("a frame with too many widgets is refused", || {
+            let widgets = vec![text("x"); capabilities.max_widgets + 1];
+            ensure_err(
+                port.submit(UiFrame { widgets }),
+                "submitting more than max_widgets",
+            )
+        });
+    }
+
+    report.check("no events arrive when nothing was pressed", || {
+        ensure(port.poll().is_empty(), || {
+            "events arrived without any input".to_owned()
+        })
+    });
+
+    report
+}

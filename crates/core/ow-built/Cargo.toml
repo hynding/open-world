@@ -1,0 +1,16 @@
+[package]
+name = "ow-built"
+description = "Built-world tiles: buildings, roads, trees and labels, and the meshes made from them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-geo.workspace = true
+ow-wire.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,33 @@
+//! The Earth viewer: streamed terrain, buildings, roads and trees, place
+//! names, a free camera from orbit to street level, a map view, and the sun
+//! and sky for a moment in time.
+//!
+//! Everything here works through ports. Tiles come from the geodata port,
+//! pictures are decoded by the codec port and the result is drawn through the
+//! render port, so the same code runs on a desktop, in a browser and in tests
+//! with null adapters.
+
+mod built;
+mod camera;
+mod guide;
+mod labels;
+mod sky;
+mod terrain;
+mod tiles;
+mod tour;
+mod viewer;
+
+/// The name of the state every tileset has: the world as surveyed. Other
+/// states, such as a scenario's aftermath, hold only the layers that differ
+/// and fall back to this one for the rest.
+pub const BASE_STATE: &str = "base";
+
+pub use built::{BUILT_LAYER, BuiltLayer};
+pub use camera::{CameraPose, FlyCamera};
+pub use guide::{Guide, ShopSign, find, flat_distance_m, plan};
+pub use labels::{MAX_LABELS, place_labels, place_names, place_signs, project, visible_distance_m};
+pub use sky::SkyLayer;
+pub use terrain::{TerrainLayer, TerrainStats};
+pub use tiles::{LayerStats, TileInbox};
+pub use tour::{Tour, TourStop};
+pub use viewer::{EarthViewer, EarthViewerConfig};

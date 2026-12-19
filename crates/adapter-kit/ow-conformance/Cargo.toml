@@ -1,0 +1,33 @@
+[package]
+name = "ow-conformance"
+description = "The test suite every adapter must pass against its port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-port-render.workspace = true
+ow-port-physics.workspace = true
+ow-port-animation.workspace = true
+ow-port-models.workspace = true
+ow-port-codec.workspace = true
+ow-port-geodata.workspace = true
+ow-port-storage.workspace = true
+ow-port-net.workspace = true
+ow-port-script.workspace = true
+ow-port-audio.workspace = true
+ow-port-ui.workspace = true
+ow-port-platform.workspace = true
+ow-port-task.workspace = true
+ow-port-nav.workspace = true
+ow-port-telemetry.workspace = true
+ow-port-dialogue.workspace = true
+
+[dev-dependencies]
+ow-null.workspace = true
+
+[lints]
+workspace = true

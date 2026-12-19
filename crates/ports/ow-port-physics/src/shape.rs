@@ -1,0 +1,78 @@
+//! Collision shapes.
+
+use ow_math::{Quat, Vec3};
+
+/// The geometry of a collider, in the body's local space.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// A sphere of the given radius in metres.
+    Sphere {
+        /// Radius in metres.
+        radius_m: f32,
+    },
+    /// A box given by half its size along each axis, in metres.
+    Cuboid {
+        /// Half the length of each side, in metres.
+        half_extents_m: Vec3,
+    },
+    /// A cylinder with rounded ends standing along local Y.
+    Capsule {
+        /// Half the distance between the centres of the two end spheres, in metres.
+        half_height_m: f32,
+        /// Radius in metres.
+        radius_m: f32,
+    },
+    /// A triangle mesh, for static geometry such as buildings.
+    TriangleMesh {
+        /// Vertex positions in metres.
+        vertices: Vec<[f32; 3]>,
+        /// Vertex indices, three per triangle.
+        indices: Vec<u32>,
+    },
+    /// A grid of heights, for terrain. The grid spans `size_m` on X and Z,
+    /// centred on the collider origin.
+    HeightField {
+        /// Heights in metres, `rows` by `columns`, row by row along Z.
+        heights_m: Vec<f32>,
+        /// The number of samples along Z.
+        rows: u32,
+        /// The number of samples along X.
+        columns: u32,
+        /// The full extent on X and Z, in metres.
+        size_m: [f32; 2],
+    },
+}
+
+/// A collider to attach to a body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColliderDesc {
+    /// The geometry.
+    pub shape: Shape,
+    /// The collider's offset from the body origin, in metres.
+    pub offset_m: Vec3,
+    /// The collider's rotation relative to the body.
+    pub rotation: Quat,
+    /// Mass per volume in kilograms per cubic metre. Water is 1000.
+    pub density_kg_m3: f32,
+    /// Resistance to sliding, 0 for ice to about 1 for rubber.
+    pub friction: f32,
+    /// Bounciness, 0 for none to 1 for a perfect bounce.
+    pub restitution: f32,
+    /// Report overlaps but do not push anything.
+    pub sensor: bool,
+}
+
+impl ColliderDesc {
+    /// A solid collider of the given shape with ordinary friction and no bounce.
+    pub fn new(shape: Shape) -> Self {
+        Self {
+            shape,
+            offset_m: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            density_kg_m3: 1000.0,
+            friction: 0.7,
+            restitution: 0.0,
+            sensor: false,
+        }
+    }
+}

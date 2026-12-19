@@ -1,0 +1,13 @@
+[package]
+name = "ow-port-geodata"
+description = "The geodata port: asking for map tiles by address and receiving them later."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,144 @@
+//! Instances, lights, the camera and the environment.
+
+use crate::{MaterialHandle, MeshHandle};
+use ow_math::Transform;
+
+/// One placed copy of a mesh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstanceDesc {
+    /// The mesh to draw.
+    pub mesh: MeshHandle,
+    /// The surface to draw it with.
+    pub material: MaterialHandle,
+    /// Where it is, in world metres.
+    pub transform: Transform,
+    /// Whether it blocks light.
+    pub casts_shadows: bool,
+    /// Whether it is drawn at all.
+    pub visible: bool,
+}
+
+impl InstanceDesc {
+    /// A visible, shadow-casting instance.
+    pub fn new(mesh: MeshHandle, material: MaterialHandle, transform: Transform) -> Self {
+        Self {
+            mesh,
+            material,
+            transform,
+            casts_shadows: true,
+            visible: true,
+        }
+    }
+}
+
+/// The kind of a light and the numbers that go with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightKind {
+    /// Parallel light from far away, such as the sun, shining along the
+    /// light's forward direction.
+    Directional {
+        /// Illuminance on a surface facing the light, in lux. Full sun is about 100,000.
+        illuminance_lux: f32,
+    },
+    /// Light spreading from a point in every direction.
+    Point {
+        /// Luminous power in lumens. A household bulb is about 800.
+        power_lumens: f32,
+        /// The distance in metres beyond which the light is ignored.
+        range_m: f32,
+    },
+    /// A cone of light along the light's forward direction.
+    Spot {
+        /// Luminous power in lumens.
+        power_lumens: f32,
+        /// The distance in metres beyond which the light is ignored.
+        range_m: f32,
+        /// The half-angle of the cone in radians.
+        outer_angle_rad: f32,
+    },
+}
+
+/// A light in the scene.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightDesc {
+    /// The kind of light and its strength.
+    pub kind: LightKind,
+    /// Linear red, green and blue, each 0 to 1.
+    pub color: [f32; 3],
+    /// Position and direction, in world metres. Light shines along local -Z.
+    pub transform: Transform,
+    /// Whether the light casts shadows.
+    pub casts_shadows: bool,
+}
+
+/// How the camera maps the scene onto the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Projection {
+    /// A perspective view.
+    Perspective {
+        /// The full vertical field of view in radians.
+        fov_y_rad: f32,
+        /// The nearest distance drawn, in metres.
+        near_m: f32,
+        /// The farthest distance drawn, in metres.
+        far_m: f32,
+    },
+}
+
+/// The camera the scene is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraDesc {
+    /// Position and direction, in world metres. The camera looks along local -Z.
+    pub transform: Transform,
+    /// The projection.
+    pub projection: Projection,
+    /// How sensitive the camera is to light, as an exposure value at ISO 100.
+    /// About 15 suits full sun, 12 an overcast day and 7 a lit room.
+    pub exposure_ev100: f32,
+}
+
+impl CameraDesc {
+    /// The exposure value that suits a scene lit by full sun.
+    pub const SUNLIGHT_EV100: f32 = 15.0;
+}
+
+impl Default for CameraDesc {
+    fn default() -> Self {
+        Self {
+            transform: Transform::IDENTITY,
+            projection: Projection::Perspective {
+                fov_y_rad: 60.0_f32.to_radians(),
+                near_m: 0.1,
+                far_m: 100_000.0,
+            },
+            exposure_ev100: Self::SUNLIGHT_EV100,
+        }
+    }
+}
+
+/// Everything around the scene that is not an object.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnvironmentDesc {
+    /// The colour drawn where there is nothing, as linear red, green and blue.
+    pub clear_color: [f32; 3],
+    /// The colour of light arriving from every direction.
+    pub ambient_color: [f32; 3],
+    /// The strength of ambient light, in lux.
+    pub ambient_lux: f32,
+    /// The colour distant objects fade towards.
+    pub fog_color: [f32; 3],
+    /// The distance in metres at which fog hides half of an object. `None` turns fog off.
+    pub fog_half_distance_m: Option<f32>,
+}
+
+impl Default for EnvironmentDesc {
+    fn default() -> Self {
+        Self {
+            clear_color: [0.45, 0.65, 0.9],
+            ambient_color: [1.0, 1.0, 1.0],
+            ambient_lux: 8_000.0,
+            fog_color: [0.7, 0.8, 0.9],
+            fog_half_distance_m: None,
+        }
+    }
+}

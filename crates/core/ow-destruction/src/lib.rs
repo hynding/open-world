@@ -1,0 +1,39 @@
+//! Damage.
+//!
+//! Everything that can be damaged is made of a [`Material`], which says
+//! how heavy it is, how much of a blow it takes and whether it burns. A
+//! blow is energy ([`impact_energy_j`]); [`damage_from`] turns it into a
+//! share of the thing's strength lost. What state a thing is in is its
+//! [`Condition`]; the conditions of the things in a map tile that are not
+//! as built are that tile's [`TileDamage`], and a [`DamageBook`] holds
+//! them for every tile, so damage outlives the tile being unloaded and a
+//! session being saved. A thing that breaks comes apart into the
+//! [`Piece`]s [`fracture`] gives, the same for the same seed on every
+//! machine (a trunk or a pole into the [`lengths`] it is cut in), and each piece of [`Debris`] comes to rest and is cleared
+//! away. [`burn`] and [`catch_chance`] are fire: what burning does to a
+//! thing each second and how likely it is to pass to a neighbour.
+//!
+//! A [`Quake`] is an earthquake: how fast the ground moves, for how
+//! long, and what share of walls give way.
+//!
+//! All of it is plain maths with no clock and no random source of its
+//! own.
+
+mod condition;
+mod debris;
+mod fire;
+mod fracture;
+mod impact;
+mod material;
+mod quake;
+
+pub use condition::{
+    Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, ObjectKey, ObjectKind,
+    TileDamage,
+};
+pub use debris::{Debris, DebrisStage};
+pub use fire::{BurnStep, FireRules, burn, catch_chance};
+pub use fracture::{Piece, fracture, lengths};
+pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
+pub use material::{Failure, Material};
+pub use quake::{Quake, QuakeRules, peak_velocity_m_s, shaking_seconds, share_failing};

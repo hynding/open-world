@@ -1,0 +1,249 @@
+//! Checks for the rendering port.
+
+use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
+use ow_math::{DVec3, Transform};
+use ow_port_render::{
+    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightKind, MaterialDesc,
+    MaterialHandle, MeshData, MeshHandle, RenderPort, TextureData, TextureFormat, TextureHandle,
+};
+
+fn triangle() -> MeshData {
+    MeshData {
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        indices: vec![0, 1, 2],
+        ..MeshData::default()
+    }
+}
+
+fn sun() -> LightDesc {
+    LightDesc {
+        kind: LightKind::Directional {
+            illuminance_lux: 100_000.0,
+        },
+        color: [1.0, 1.0, 1.0],
+        transform: Transform::IDENTITY,
+        casts_shadows: true,
+    }
+}
+
+/// Runs the rendering checks against a freshly made adapter with an empty scene.
+pub fn check_render(port: &mut dyn RenderPort) -> Report {
+    let mut report = Report::new("render");
+
+    report.check("capabilities name the adapter", || {
+        ensure(!port.capabilities().adapter_name.is_empty(), || {
+            "adapter_name is empty".to_owned()
+        })
+    });
+
+    report.check("a new scene holds nothing", || {
+        let stats = port.stats();
+        ensure_eq(
+            (stats.meshes, stats.materials, stats.instances, stats.lights),
+            (0, 0, 0, 0),
+            "resource counts",
+        )
+    });
+
+    report.check("invalid meshes and textures are refused", || {
+        ensure_err(port.create_mesh(MeshData::default()), "an empty mesh")?;
+        let mut bad_index = triangle();
+        bad_index.indices = vec![0, 1, 7];
+        ensure_err(
+            port.create_mesh(bad_index),
+            "a mesh with an index past its vertices",
+        )?;
+        let bad_texture = TextureData {
+            width: 4,
+            height: 4,
+            format: TextureFormat::Rgba8Srgb,
+            pixels: vec![0; 3],
+            repeat: false,
+        };
+        ensure_err(
+            port.create_texture(bad_texture),
+            "a texture with too few pixels",
+        )?;
+        ensure_eq(port.stats().meshes, 0, "meshes after refused uploads")
+    });
+
+    report.check(
+        "resources are counted and usable as soon as they are created",
+        || {
+            let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
+            let pixels = TextureData {
+                width: 2,
+                height: 2,
+                format: TextureFormat::Rgba8Srgb,
+                pixels: vec![255; 16],
+                repeat: true,
+            };
+            let texture = must(port.create_texture(pixels), "create_texture")?;
+            let material = must(
+                port.create_material(MaterialDesc {
+                    base_color_texture: Some(texture),
+                    ..MaterialDesc::default()
+                }),
+                "create_material",
+            )?;
+            let instance = must(
+                port.spawn_instance(InstanceDesc::new(mesh, material, Transform::IDENTITY)),
+                "spawn_instance",
+            )?;
+            let stats = port.stats();
+            ensure_eq(
+                (
+                    stats.meshes,
+                    stats.textures,
+                    stats.materials,
+                    stats.instances,
+                ),
+                (1, 1, 1, 1),
+                "resource counts",
+            )?;
+            ensure_eq(stats.mesh_triangles, 1, "mesh_triangles")?;
+            ensure_eq(stats.texture_bytes, 16, "texture_bytes")?;
+
+            must(
+                port.set_instance_transform(
+                    instance,
+                    Transform::from_translation(DVec3::new(6.4e6, 0.0, 0.0)),
+                ),
+                "move",
+            )?;
+            must(port.set_instance_visible(instance, false), "hide")?;
+            must(port.despawn_instance(instance), "despawn_instance")?;
+            ensure_err(
+                port.despawn_instance(instance),
+                "despawning the same instance twice",
+            )?;
+            ensure_err(
+                port.set_instance_transform(instance, Transform::IDENTITY),
+                "moving a despawned instance",
+            )?;
+            must(port.destroy_material(material), "destroy_material")?;
+            must(port.destroy_texture(texture), "destroy_texture")?;
+            must(port.destroy_mesh(mesh), "destroy_mesh")?;
+            ensure_err(port.destroy_mesh(mesh), "destroying the same mesh twice")?;
+            let stats = port.stats();
+            ensure_eq(
+                (
+                    stats.meshes,
+                    stats.textures,
+                    stats.materials,
+                    stats.instances,
+                ),
+                (0, 0, 0, 0),
+                "counts after cleanup",
+            )
+        },
+    );
+
+    report.check("unknown handles are errors", || {
+        let ghost = 0xDEAD_BEEF;
+        ensure_err(port.destroy_mesh(MeshHandle(ghost)), "destroy_mesh")?;
+        ensure_err(
+            port.destroy_texture(TextureHandle(ghost)),
+            "destroy_texture",
+        )?;
+        ensure_err(
+            port.destroy_material(MaterialHandle(ghost)),
+            "destroy_material",
+        )?;
+        ensure_err(
+            port.despawn_instance(InstanceHandle(ghost)),
+            "despawn_instance",
+        )?;
+        ensure_err(
+            port.set_instance_visible(InstanceHandle(ghost), true),
+            "set_instance_visible",
+        )?;
+        let material_with_ghost = MaterialDesc {
+            base_color_texture: Some(TextureHandle(ghost)),
+            ..MaterialDesc::default()
+        };
+        ensure_err(
+            port.create_material(material_with_ghost),
+            "a material naming an unknown texture",
+        )?;
+        let biased = must(
+            port.create_material(MaterialDesc {
+                depth_bias_fraction: 0.002,
+                ..MaterialDesc::default()
+            }),
+            "a material with a depth bias",
+        )?;
+        must(port.destroy_material(biased), "destroy_material")?;
+        let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
+        let material = must(
+            port.create_material(MaterialDesc::default()),
+            "create_material",
+        )?;
+        let no_mesh = InstanceDesc::new(MeshHandle(ghost), material, Transform::IDENTITY);
+        ensure_err(
+            port.spawn_instance(no_mesh),
+            "an instance of an unknown mesh",
+        )?;
+        let no_material = InstanceDesc::new(mesh, MaterialHandle(ghost), Transform::IDENTITY);
+        ensure_err(
+            port.spawn_instance(no_material),
+            "an instance with an unknown material",
+        )?;
+        must(port.destroy_material(material), "destroy_material")?;
+        must(port.destroy_mesh(mesh), "destroy_mesh")
+    });
+
+    report.check("lights can be added, changed and removed", || {
+        let light = must(port.spawn_light(sun()), "spawn_light")?;
+        ensure_eq(port.stats().lights, 1, "lights")?;
+        must(
+            port.update_light(
+                light,
+                LightDesc {
+                    casts_shadows: false,
+                    ..sun()
+                },
+            ),
+            "update_light",
+        )?;
+        must(port.despawn_light(light), "despawn_light")?;
+        ensure_err(port.despawn_light(light), "despawning the same light twice")?;
+        ensure_eq(port.stats().lights, 0, "lights after removal")
+    });
+
+    report.check("camera, environment and origin are accepted", || {
+        port.set_camera(CameraDesc::default());
+        port.set_environment(EnvironmentDesc::default());
+        port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
+        Ok(())
+    });
+
+    report.check("many handles stay distinct", || {
+        let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
+        let material = must(
+            port.create_material(MaterialDesc::default()),
+            "create_material",
+        )?;
+        let mut handles = Vec::new();
+        for i in 0..200 {
+            let transform = Transform::from_translation(DVec3::new(f64::from(i), 0.0, 0.0));
+            handles.push(must(
+                port.spawn_instance(InstanceDesc::new(mesh, material, transform)),
+                "spawn_instance",
+            )?);
+        }
+        let mut unique = handles.clone();
+        unique.sort();
+        unique.dedup();
+        ensure_eq(unique.len(), handles.len(), "distinct instance handles")?;
+        for handle in handles {
+            must(port.despawn_instance(handle), "despawn_instance")?;
+        }
+        must(port.destroy_material(material), "destroy_material")?;
+        must(port.destroy_mesh(mesh), "destroy_mesh")?;
+        ensure_eq(port.stats().instances, 0, "instances after cleanup")
+    });
+
+    report
+}

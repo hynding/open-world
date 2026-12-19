@@ -1,0 +1,17 @@
+[package]
+name = "ow-destruction"
+description = "Damage: what things are made of, how a blow or a fire wears them down, how they come apart, and the record of it that outlives a tile and a session."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-geo.workspace = true
+ow-wire.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

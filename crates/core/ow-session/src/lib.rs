@@ -1,0 +1,35 @@
+//! What the server tells clients about the world.
+//!
+//! The simulation always runs as a server half and a client half, even in single
+//! player. The server builds a [`Snapshot`] each tick, encodes it to bytes, and
+//! sends it through the network port; the client decodes it and draws it. This
+//! crate holds that shared vocabulary and its wire format.
+
+mod appearance;
+mod handover;
+mod lobby;
+mod play;
+mod replication;
+mod save;
+mod snapshot;
+mod view;
+
+pub use appearance::{Appearance, PrimitiveShape, StandIn};
+pub use handover::{
+    HANDOVER_MAGIC, Handover, HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, ServerArea,
+};
+pub use lobby::{
+    CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
+    REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, WELCOME_MAGIC, Welcome,
+    clean_chat, clean_name,
+};
+pub use play::{
+    MAX_PANEL_LINES, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus,
+    message_kind,
+};
+pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
+pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
+pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use view::{
+    ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
+};

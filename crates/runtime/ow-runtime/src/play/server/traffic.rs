@@ -1,0 +1,961 @@
+//! Cars on the roads around the players.
+//!
+//! Every road that carries traffic in the built tiles around the players
+//! is split into lanes, one for each direction, and each lane has places
+//! along it where a car may appear. The hour says how many of those are
+//! filled. A car is a driver following its lane: it keeps a safe distance
+//! behind whatever is ahead, stops for a player in the road, and at the
+//! end of a lane takes a road that leads on from there. Cars appear and
+//! vanish out of the players' way, so the same streets are busy wherever
+//! the players go without the whole city being driven.
+
+use super::PlayServer;
+use super::weather::clock_text;
+use crate::play::GroundTiles;
+use crate::{ServerContext, spawn_replicated};
+use ow_built::{BuiltTile, RoadKind};
+use ow_entity::{Entity, World};
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, StandIn};
+use ow_traffic::{
+    Ahead, Driver, RoadClass, TrafficRules, length_of, place_on, share_on_road,
+    weather_speed_factor,
+};
+use ow_weather::Weather;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How near a player a car's place on a lane must be for the car to be
+/// put out, in metres.
+const APPEAR_WITHIN_M: f64 = 230.0;
+/// How near a player a car is never put out, in metres, so that none
+/// appears in front of someone's eyes or on top of them.
+const NOT_WITHIN_M: f64 = 45.0;
+/// How far from every player a car must be to be taken away, in metres.
+const VANISH_BEYOND_M: f64 = 300.0;
+/// How far from every player a car must be to leave the road when the
+/// hour calls for fewer, in metres.
+const PARK_BEYOND_M: f64 = 90.0;
+/// How often the roads are looked over for cars to put out and take
+/// away, in ticks.
+const FILL_EVERY_TICKS: u64 = 30;
+/// The shortest lane cars are put on, in metres.
+const SHORTEST_LANE_M: f64 = 40.0;
+/// The narrowest road that has a lane in each direction, in metres.
+const TWO_WAY_FROM_M: f64 = 5.0;
+/// How near the start of another lane a lane's end must be for a car to
+/// carry on along it, in metres.
+const JOIN_WITHIN_M: f64 = 12.0;
+/// The fastest a car takes a turn from one road into another, in metres
+/// per second.
+const TURN_M_S: f64 = 5.0;
+/// A change of direction greater than this is a turn, in radians.
+const TURN_FROM_RAD: f64 = 0.5;
+/// How far to the side of a car's line something may be and still be in
+/// its way, in metres.
+const IN_THE_WAY_M: f64 = 1.7;
+/// How near two cars' sides must be to count as touching, in metres:
+/// a little before the bodies meet.
+const TOUCH_MARGIN_M: f64 = 0.25;
+/// How far above or below a player's car a car in traffic may be and
+/// still be run into, in metres.
+const TOUCH_UP_DOWN_M: f32 = 2.5;
+/// How dark a wreck is painted, as a share of its colour.
+const WRECK_SHADE: f32 = 0.35;
+/// How long a driver is told they ran into a car, in seconds.
+const TOLD_FOR_S: f64 = 5.0;
+
+/// How the cars in traffic have fared, kept as a resource of the
+/// server's world for checks and tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrafficWatch {
+    /// How many cars are out.
+    pub cars: usize,
+    /// How many times a player's car has run into one of them.
+    pub struck: u32,
+    /// How many are stopped after being run into, wrecks not counted.
+    pub halted: usize,
+    /// How many are wrecks standing in the road.
+    pub wrecks: usize,
+    /// How many wrecks have been towed away.
+    pub towed: u32,
+    /// The closing speed of the last crash, in metres per second.
+    pub last_closing_m_s: f64,
+    /// Where the car last run into is, if it is still out.
+    pub last_struck: Option<Geodetic>,
+}
+/// How far ahead a driver looks for something in the way, in metres.
+const LOOK_AHEAD_M: f64 = 60.0;
+/// The room a driver leaves around a person or a thing that is not a
+/// car in a lane, in metres.
+const ROOM_FOR_OTHERS_M: f64 = 1.0;
+/// How far apart the two points are that a car's slope is measured
+/// between, in metres.
+const SLOPE_SPAN_M: f64 = 3.0;
+/// The colours traffic is painted.
+const COLORS: [[f32; 4]; 8] = [
+    [0.75, 0.75, 0.76, 1.0],
+    [0.08, 0.08, 0.09, 1.0],
+    [0.9, 0.9, 0.9, 1.0],
+    [0.12, 0.2, 0.42, 1.0],
+    [0.35, 0.36, 0.38, 1.0],
+    [0.45, 0.07, 0.07, 1.0],
+    [0.14, 0.3, 0.2, 1.0],
+    [0.62, 0.55, 0.4, 1.0],
+];
+
+/// A place on a lane where a car may appear.
+struct Slot {
+    /// The number the car is made from.
+    id: u64,
+    /// How far along the lane's line the car starts, in metres.
+    along_m: f64,
+    /// Where that is, in Earth-centred metres.
+    home: DVec3,
+    /// The car is out when the share of cars on the road is above this.
+    off_below: f64,
+    /// Whether the car is out now.
+    out: bool,
+}
+
+/// One direction of a road.
+struct Lane {
+    /// The frame the line is measured in.
+    frame: LocalFrame,
+    /// The road's centre line, in metres east and north.
+    line: Vec<(f64, f64)>,
+    /// The line's length, in metres.
+    length_m: f64,
+    /// How far right of the centre line the lane's middle is, in metres.
+    side_m: f64,
+    /// The height of the road at its start, in metres.
+    height_m: f64,
+    class: RoadClass,
+    /// True when the lane runs from the line's start to its end.
+    forward: bool,
+    /// Where the lane starts and ends in its direction of travel, in
+    /// Earth-centred metres, and the direction it starts in as a unit
+    /// vector.
+    start: DVec3,
+    end: DVec3,
+    start_direction: DVec3,
+    slots: Vec<Slot>,
+}
+
+impl Lane {
+    /// How far along the line a car entering the lane starts.
+    fn entry_m(&self) -> f64 {
+        if self.forward { 0.0 } else { self.length_m }
+    }
+
+    /// The place on the lane a distance along its line, and the compass
+    /// direction of travel there.
+    fn place(&self, along_m: f64, height_m: f64) -> Option<(Geodetic, f64)> {
+        let ((east, north), heading) = place_on(&self.line, along_m, self.forward, self.side_m)?;
+        let at = Geodetic::from_ecef(self.frame.to_world(DVec3::new(east, 0.0, -north)));
+        Some((
+            Geodetic::new(at.latitude_rad, at.longitude_rad, height_m),
+            heading,
+        ))
+    }
+}
+
+/// One car in traffic.
+struct TrafficCar {
+    id: u64,
+    /// The lane the car is on: a tile and the lane's number in it.
+    tile: TileId,
+    lane: usize,
+    /// The place the car was put out at, to free when it is taken away.
+    home: (TileId, usize, usize),
+    driver: Driver,
+    place: Geodetic,
+    heading_rad: f64,
+    /// How many lanes the car has driven to the end of.
+    lanes_driven: u64,
+    entity: Entity,
+    body: Option<BodyId>,
+    /// The share of its strength the car has left, 0 to 1.
+    health: f64,
+    /// How much longer its driver stays stopped after a crash, in seconds.
+    halted_s: f64,
+    /// How long it has stood as a wreck, in seconds, if it is one.
+    wreck_s: Option<f64>,
+}
+
+/// The traffic.
+pub(super) struct Traffic {
+    pub(super) rules: TrafficRules,
+    lanes: BTreeMap<TileId, Vec<Lane>>,
+    cars: Vec<TrafficCar>,
+    settled: BTreeSet<TileId>,
+    since_filled: u64,
+    /// The player's cars and the cars in traffic that are touching: the
+    /// number of the one and the id of the other.
+    touching: BTreeSet<(usize, u64)>,
+    watch: TrafficWatch,
+    /// The id of the car last run into.
+    last_struck: Option<u64>,
+}
+
+/// What a car in traffic looks like and how big it is.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CarShape {
+    /// Width, height and length, in metres.
+    pub(super) size: Vec3,
+    /// How far below the car's origin its wheels reach, in metres.
+    pub(super) ground_drop: f32,
+}
+
+fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
+    let frame = LocalFrame::at(place);
+    let rotation = frame.orientation()
+        * DQuat::from_rotation_y(-heading_rad)
+        * DQuat::from_rotation_x(pitch_rad);
+    Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
+}
+
+impl Traffic {
+    pub(super) fn new(rules: TrafficRules) -> Self {
+        Self {
+            rules,
+            lanes: BTreeMap::new(),
+            cars: Vec::new(),
+            settled: BTreeSet::new(),
+            since_filled: FILL_EVERY_TICKS,
+            touching: BTreeSet::new(),
+            watch: TrafficWatch::default(),
+            last_struck: None,
+        }
+    }
+
+    /// How many cars are out.
+    pub(super) fn count(&self) -> usize {
+        self.cars.len()
+    }
+
+    /// Where each car is, how it is headed in radians and how fast it is
+    /// going in metres per second.
+    pub(super) fn cars(&self) -> Vec<(Geodetic, f64, f64)> {
+        self.cars
+            .iter()
+            .map(|car| (car.place, car.heading_rad, car.driver.speed_m_s))
+            .collect()
+    }
+
+    /// Splits the roads of a tile that has just arrived into lanes.
+    fn roads_arrive(&mut self, tile: &BuiltTile) {
+        let tile_seed = (u64::from(tile.id.level) << 56)
+            ^ (u64::from(tile.id.x) << 28)
+            ^ u64::from(tile.id.y)
+            ^ 0x0074_7261_6666_6963;
+        let every = self.rules.car_every_m.max(10.0);
+        let mut lanes = Vec::new();
+        for (number, road) in tile.roads.iter().enumerate() {
+            let class = match road.kind {
+                RoadKind::Major => RoadClass::Major,
+                RoadKind::Minor => RoadClass::Minor,
+                RoadKind::Residential => RoadClass::Street,
+                _ => continue,
+            };
+            let Some(first) = road.points.first() else {
+                continue;
+            };
+            let frame = LocalFrame::at(Geodetic::from_degrees(
+                first.point.latitude_deg,
+                first.point.longitude_deg,
+                0.0,
+            ));
+            let line: Vec<(f64, f64)> = road
+                .points
+                .iter()
+                .map(|point| {
+                    let local = frame.to_local(
+                        Geodetic::from_degrees(
+                            point.point.latitude_deg,
+                            point.point.longitude_deg,
+                            0.0,
+                        )
+                        .to_ecef(),
+                    );
+                    (local.x, -local.z)
+                })
+                .collect();
+            let length_m = length_of(&line);
+            if length_m < SHORTEST_LANE_M {
+                continue;
+            }
+            let width = f64::from(road.width_m);
+            let two_way = width >= TWO_WAY_FROM_M;
+            let side_m = if two_way { width * 0.25 } else { 0.0 };
+            let height_m = f64::from(first.height_m);
+            let directions: &[bool] = if two_way { &[true, false] } else { &[true] };
+            for (way, &forward) in directions.iter().enumerate() {
+                let world = |along: f64| {
+                    place_on(&line, along, forward, side_m)
+                        .map(|((east, north), _)| frame.to_world(DVec3::new(east, 0.0, -north)))
+                };
+                let (entry, exit) = if forward {
+                    (0.0, length_m)
+                } else {
+                    (length_m, 0.0)
+                };
+                let step = if forward { 1.0 } else { -1.0 };
+                let (Some(start), Some(end), Some(after)) =
+                    (world(entry), world(exit), world(entry + step))
+                else {
+                    continue;
+                };
+                let mut rng = SeededRng::new(tile_seed).fork((number * 2 + way) as u64 + 1);
+                let places = (length_m / every).floor() as usize;
+                let slots = (0..places)
+                    .filter_map(|place| {
+                        let id = rng.next_u64();
+                        let along_m = (place as f64 + rng.next_f64()) * every;
+                        let off_below = rng.next_f64();
+                        Some(Slot {
+                            id,
+                            along_m,
+                            home: world(along_m)?,
+                            off_below,
+                            out: false,
+                        })
+                    })
+                    .collect();
+                lanes.push(Lane {
+                    frame,
+                    line: line.clone(),
+                    length_m,
+                    side_m,
+                    height_m,
+                    class,
+                    forward,
+                    start,
+                    end,
+                    start_direction: (after - start).normalize_or(DVec3::X),
+                    slots,
+                });
+            }
+        }
+        self.lanes.insert(tile.id, lanes);
+    }
+
+    fn remove(car: &TrafficCar, world: &mut World, physics: &mut dyn PhysicsPort) {
+        world.despawn(car.entity);
+        if let Some(body) = car.body {
+            let _ = physics.remove_body(body);
+        }
+    }
+
+    /// Notes the lanes of tiles that have arrived and takes away the cars
+    /// of tiles that have gone. Returns whether anything changed.
+    fn settle(
+        &mut self,
+        ground: &GroundTiles,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) -> bool {
+        let here: BTreeSet<TileId> = ground.built_tiles().map(|tile| tile.id).collect();
+        if here == self.settled {
+            return false;
+        }
+        let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
+        self.cars.retain(|car| {
+            let leaves = gone.contains(&car.tile);
+            if leaves {
+                Self::remove(car, world, physics);
+            }
+            !leaves
+        });
+        for tile in &gone {
+            self.lanes.remove(tile);
+        }
+        for tile in ground.built_tiles() {
+            if !self.settled.contains(&tile.id) {
+                self.roads_arrive(tile);
+            }
+        }
+        self.since_filled = FILL_EVERY_TICKS;
+        self.settled = here;
+        true
+    }
+
+    /// Puts cars out on the lanes near `players` and takes away those far
+    /// from all of them, so that `share` of the places on the busiest
+    /// roads are filled.
+    fn fill(
+        &mut self,
+        players: &[DVec3],
+        share: f64,
+        shape: CarShape,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let nearest = |at: DVec3| {
+            players
+                .iter()
+                .map(|player| player.distance(at))
+                .fold(f64::MAX, f64::min)
+        };
+        let lanes = &mut self.lanes;
+        self.cars.retain(|car| {
+            let away = nearest(car.place.to_ecef());
+            let slot = lanes
+                .get_mut(&car.home.0)
+                .and_then(|list| list.get_mut(car.home.1))
+                .map(|lane| (lane.class, lane.slots.get_mut(car.home.2)));
+            let wanted = slot.as_ref().is_some_and(|(class, slot)| {
+                slot.as_ref()
+                    .is_some_and(|slot| slot.off_below < share * class.busyness())
+            });
+            let stays = away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M);
+            if !stays {
+                Self::remove(car, world, physics);
+                if let Some((_, Some(slot))) = slot {
+                    slot.out = false;
+                }
+            }
+            stays
+        });
+        if players.is_empty() {
+            return;
+        }
+        let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
+        let room = f64::from(shape.size.z) * 2.0;
+        let with_bodies = physics.capabilities().collisions;
+        for (tile, list) in lanes.iter_mut() {
+            for (number, lane) in list.iter_mut().enumerate() {
+                let wanted = share * lane.class.busyness();
+                for place in 0..lane.slots.len() {
+                    let Some(slot) = lane.slots.get(place) else {
+                        continue;
+                    };
+                    let away = nearest(slot.home);
+                    if slot.out
+                        || slot.off_below >= wanted
+                        || away > APPEAR_WITHIN_M
+                        || away < NOT_WITHIN_M
+                        || taken.iter().any(|other| other.distance(slot.home) < room)
+                    {
+                        continue;
+                    }
+                    let (id, along_m) = (slot.id, slot.along_m);
+                    let Some((at, heading_rad)) = lane.place(along_m, lane.height_m) else {
+                        continue;
+                    };
+                    let transform = car_transform(at, heading_rad, 0.0);
+                    let body = if with_bodies {
+                        physics
+                            .create_body(BodyDesc::new(BodyKind::Kinematic, transform))
+                            .ok()
+                            .inspect(|body| {
+                                let mut collider = ColliderDesc::new(Shape::Cuboid {
+                                    half_extents_m: shape.size * 0.5,
+                                });
+                                collider.offset_m =
+                                    Vec3::new(0.0, shape.size.y * 0.5 - shape.ground_drop, 0.0);
+                                let _ = physics.add_collider(*body, collider);
+                            })
+                    } else {
+                        None
+                    };
+                    let (entity, _) = spawn_replicated(
+                        world,
+                        transform,
+                        Appearance::Figure {
+                            kind: StandIn::Car,
+                            size: shape.size,
+                            color: COLORS[(id % COLORS.len() as u64) as usize],
+                            ground_drop: shape.ground_drop,
+                        },
+                    );
+                    if let Some(slot) = lane.slots.get_mut(place) {
+                        slot.out = true;
+                    }
+                    let mut rng = SeededRng::new(id);
+                    self.cars.push(TrafficCar {
+                        id,
+                        tile: *tile,
+                        lane: number,
+                        home: (*tile, number, place),
+                        driver: Driver {
+                            along_m,
+                            forward: lane.forward,
+                            // Already under way, as a car met on the road is.
+                            speed_m_s: lane.class.speed_m_s() * 0.7,
+                            keenness: rng.range(0.85, 1.12),
+                        },
+                        place: at,
+                        heading_rad,
+                        lanes_driven: 0,
+                        entity,
+                        body,
+                        health: 1.0,
+                        halted_s: 0.0,
+                        wreck_s: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// The lane a car carries on along from the end of the one it is on:
+    /// one that starts near there and does not double straight back,
+    /// chosen by the car's own number so that it is the same every run.
+    /// At a dead end the car turns round onto the same road's other lane.
+    fn next_lane(&self, car: &TrafficCar) -> Option<(TileId, usize)> {
+        let lane = self.lanes.get(&car.tile)?.get(car.lane)?;
+        let facing = {
+            let frame = LocalFrame::at(car.place);
+            frame.to_world(DVec3::new(
+                car.heading_rad.sin(),
+                0.0,
+                -car.heading_rad.cos(),
+            )) - frame.origin
+        };
+        let mut onward: Vec<(TileId, usize)> = Vec::new();
+        let mut back: Option<(TileId, usize)> = None;
+        for (tile, list) in &self.lanes {
+            for (number, other) in list.iter().enumerate() {
+                if (*tile, number) == (car.tile, car.lane)
+                    || other.start.distance(lane.end) > JOIN_WITHIN_M
+                {
+                    continue;
+                }
+                if other.start_direction.dot(facing) > -0.5 {
+                    onward.push((*tile, number));
+                } else if back.is_none() {
+                    back = Some((*tile, number));
+                }
+            }
+        }
+        if onward.is_empty() {
+            return back;
+        }
+        let pick = SeededRng::new(car.id)
+            .fork(car.lanes_driven)
+            .index(onward.len());
+        onward.get(pick).copied()
+    }
+
+    /// Drives every car for `dt` seconds. Cars stop for anything in
+    /// `in_the_way` and slow for the weather.
+    #[allow(clippy::too_many_arguments)]
+    fn drive(
+        &mut self,
+        dt: f64,
+        ground: &GroundTiles,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+        in_the_way: &[Geodetic],
+        weather: &Weather,
+        shape: CarShape,
+    ) {
+        let length = f64::from(shape.size.z);
+        let others: Vec<DVec3> = in_the_way.iter().map(Geodetic::to_ecef).collect();
+        let places: Vec<(DVec3, f64, f64)> = self
+            .cars
+            .iter()
+            .map(|car| (car.place.to_ecef(), car.heading_rad, car.driver.speed_m_s))
+            .collect();
+        let mut finished: Vec<usize> = Vec::new();
+        let mut towed: Vec<usize> = Vec::new();
+        let cleared_s = self.rules.wreck_cleared_s.max(0.0);
+        for index in 0..self.cars.len() {
+            // A wreck stands until it is towed; a driver who has been
+            // run into sits a while before driving on.
+            if let Some(car) = self.cars.get_mut(index) {
+                if let Some(stood) = car.wreck_s.as_mut() {
+                    *stood += dt;
+                    if *stood >= cleared_s {
+                        towed.push(index);
+                    }
+                    continue;
+                }
+                if car.halted_s > 0.0 {
+                    car.halted_s -= dt;
+                    car.driver.speed_m_s = 0.0;
+                    continue;
+                }
+            }
+            let Some(car) = self.cars.get(index) else {
+                continue;
+            };
+            let Some(lane) = self.lanes.get(&car.tile).and_then(|l| l.get(car.lane)) else {
+                finished.push(index);
+                continue;
+            };
+            // What is ahead: seen from the car, with the car's own
+            // direction as "ahead".
+            let frame = LocalFrame::at(car.place);
+            let facing = (car.heading_rad.sin(), car.heading_rad.cos());
+            let seen = |at: DVec3| {
+                let local = frame.to_local(at);
+                let (east, north) = (local.x, -local.z);
+                let ahead = east * facing.0 + north * facing.1;
+                let aside = (east * facing.1 - north * facing.0).abs();
+                (ahead > 0.0 && ahead < LOOK_AHEAD_M && aside < IN_THE_WAY_M).then_some(ahead)
+            };
+            let mut ahead: Option<Ahead> = None;
+            let mut nearer = |found: Ahead| {
+                if ahead.is_none_or(|known| found.gap_m < known.gap_m) {
+                    ahead = Some(found);
+                }
+            };
+            for (other, (at, heading, speed)) in places.iter().enumerate() {
+                if other == index {
+                    continue;
+                }
+                if let Some(distance) = seen(*at) {
+                    // A car coming the other way in its own lane is beside
+                    // this one, not ahead; one going the same way moves off
+                    // at its own speed.
+                    let along = (heading - car.heading_rad).cos();
+                    nearer(Ahead {
+                        gap_m: distance - length,
+                        speed_m_s: (speed * along).max(0.0),
+                    });
+                }
+            }
+            for at in &others {
+                if let Some(distance) = seen(*at) {
+                    nearer(Ahead {
+                        gap_m: distance - length * 0.5 - ROOM_FOR_OTHERS_M,
+                        speed_m_s: 0.0,
+                    });
+                }
+            }
+            let usual = lane.class.speed_m_s()
+                * weather_speed_factor(
+                    weather.wetness,
+                    weather.visibility_m,
+                    lane.class.speed_m_s(),
+                    self.rules.braking_m_s2,
+                );
+            let lane_length = lane.length_m;
+            let Some(car) = self.cars.get_mut(index) else {
+                continue;
+            };
+            let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
+            if step.at_end {
+                finished.push(index);
+                continue;
+            }
+            Self::show(car, lane, ground, world, physics);
+        }
+
+        // Cars at the end of their lanes carry on along another, or go.
+        self.watch.towed += towed.len() as u32;
+        let mut leaving: Vec<usize> = towed;
+        for index in finished {
+            let next = self.cars.get(index).and_then(|car| self.next_lane(car));
+            let Some(car) = self.cars.get_mut(index) else {
+                continue;
+            };
+            let Some(lane) = next.and_then(|(tile, number)| {
+                self.lanes
+                    .get(&tile)
+                    .and_then(|list| list.get(number))
+                    .map(|lane| (tile, number, lane))
+            }) else {
+                leaving.push(index);
+                continue;
+            };
+            let (tile, number, lane) = lane;
+            let turn = lane
+                .place(lane.entry_m(), lane.height_m)
+                .map_or(0.0, |(_, heading)| {
+                    (heading - car.heading_rad + std::f64::consts::PI)
+                        .rem_euclid(std::f64::consts::TAU)
+                        - std::f64::consts::PI
+                });
+            if turn.abs() > TURN_FROM_RAD {
+                car.driver.speed_m_s = car.driver.speed_m_s.min(TURN_M_S);
+            }
+            car.tile = tile;
+            car.lane = number;
+            car.lanes_driven += 1;
+            car.driver.along_m = lane.entry_m();
+            car.driver.forward = lane.forward;
+            Self::show(car, lane, ground, world, physics);
+        }
+        leaving.sort_unstable();
+        for index in leaving.into_iter().rev() {
+            if index >= self.cars.len() {
+                continue;
+            }
+            let car = self.cars.remove(index);
+            Self::remove(&car, world, physics);
+            if let Some(slot) = self
+                .lanes
+                .get_mut(&car.home.0)
+                .and_then(|list| list.get_mut(car.home.1))
+                .and_then(|lane| lane.slots.get_mut(car.home.2))
+            {
+                slot.out = false;
+            }
+        }
+    }
+
+    /// Puts a car where its driver is on its lane: on the ground, tilted
+    /// to the slope, with its body and its picture in the same place.
+    fn show(
+        car: &mut TrafficCar,
+        lane: &Lane,
+        ground: &GroundTiles,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let Some((mut place, heading_rad)) = lane.place(car.driver.along_m, car.place.height_m)
+        else {
+            return;
+        };
+        let height_at = |along_m: f64| {
+            lane.place(along_m, 0.0)
+                .and_then(|(at, _)| ground.height_m(at.latitude_rad, at.longitude_rad))
+        };
+        if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+            place.height_m = height;
+        }
+        let way = if lane.forward { 1.0 } else { -1.0 };
+        let half = SLOPE_SPAN_M * 0.5 * way;
+        let pitch_rad = match (
+            height_at(car.driver.along_m + half),
+            height_at(car.driver.along_m - half),
+        ) {
+            (Some(front), Some(back)) => ((front - back) / SLOPE_SPAN_M).atan(),
+            _ => 0.0,
+        };
+        car.place = place;
+        car.heading_rad = heading_rad;
+        let transform = car_transform(place, heading_rad, pitch_rad);
+        if let Some(shown) = world.get_mut::<Transform>(car.entity) {
+            *shown = transform;
+        }
+        if let Some(body) = car.body {
+            let _ = physics.set_body_transform(body, transform);
+        }
+    }
+}
+
+impl PlayServer {
+    /// The size and stance of a car in traffic: the same car players
+    /// drive.
+    fn traffic_shape(&self) -> CarShape {
+        let rules = self.car_rules;
+        let rest = ow_vehicles::Car::new(rules).rest_height_m();
+        CarShape {
+            size: Vec3::new(
+                rules.width_m as f32,
+                rules.height_m as f32,
+                rules.length_m as f32,
+            ),
+            ground_drop: rest,
+        }
+    }
+
+    /// How many cars are in traffic around the players.
+    pub fn traffic_count(&self) -> usize {
+        self.traffic.count()
+    }
+
+    /// Where each car in traffic is, how it is headed in radians and how
+    /// fast it is going in metres per second.
+    pub fn traffic_cars(&self) -> Vec<(Geodetic, f64, f64)> {
+        self.traffic.cars()
+    }
+
+    /// Keeps the traffic in step with the tiles and the hour, and drives
+    /// it for `dt` seconds.
+    pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.step_collisions(dt, context);
+        let hour = self.hour(context.clock.simulated_seconds());
+        let shape = self.traffic_shape();
+        let physics = &mut *context.ports.physics;
+        let settled = self.traffic.settle(&self.ground, context.world, physics);
+        self.traffic.since_filled += 1;
+        if self.traffic.since_filled >= FILL_EVERY_TICKS {
+            self.traffic.since_filled = 0;
+            let players: Vec<DVec3> = self
+                .players
+                .values()
+                .filter(|player| player.world_known)
+                .map(|player| player.place.to_ecef())
+                .collect();
+            let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);
+            let before = self.traffic.count();
+            self.traffic
+                .fill(&players, share, shape, context.world, physics);
+            if (settled || before == 0) && self.traffic.count() > 0 {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "{} cars are on the roads around the players at {}",
+                        self.traffic.count(),
+                        clock_text(hour)
+                    ),
+                );
+            }
+        }
+        let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
+        in_the_way.extend(self.cars.iter().map(|unit| unit.place));
+        in_the_way.extend(self.crafts.iter().map(|unit| unit.place));
+        let weather = self.weather;
+        self.traffic.drive(
+            dt,
+            &self.ground,
+            context.world,
+            physics,
+            &in_the_way,
+            &weather,
+            shape,
+        );
+    }
+}
+
+impl Traffic {
+    fn watch(&self) -> TrafficWatch {
+        TrafficWatch {
+            cars: self.cars.len(),
+            halted: self
+                .cars
+                .iter()
+                .filter(|car| car.wreck_s.is_none() && car.halted_s > 0.0)
+                .count(),
+            wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
+            last_struck: self.last_struck.and_then(|id| {
+                self.cars
+                    .iter()
+                    .find(|car| car.id == id)
+                    .map(|car| car.place)
+            }),
+            ..self.watch
+        }
+    }
+}
+
+/// A player's car that ran into a car in traffic.
+struct Collision {
+    driver: Option<PeerId>,
+    closing_m_s: f64,
+    health: f64,
+    wreck: bool,
+}
+
+impl PlayServer {
+    /// Has the players' cars run into the cars in traffic. A car in
+    /// traffic is on rails and is not shoved; the two are taken to be
+    /// of one mass and to stick, so each loses half the closing speed.
+    /// The player's car is slowed by that here and its damage follows
+    /// from the loss of speed; the car in traffic loses strength by the
+    /// same rule, stops, and is a wreck if little of it is left.
+    fn step_collisions(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let rules = self.traffic.rules;
+        let half_wide = self.car_rules.width_m * 0.5;
+        let half_long = self.car_rules.length_m * 0.5;
+        // The other car as two discs, one at each end.
+        let disc_m = half_wide;
+        let ends_m = (half_long - half_wide).max(0.0);
+        let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
+        let mut collisions: Vec<Collision> = Vec::new();
+        for (index, unit) in self.cars.iter().enumerate() {
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            let to_car = state.transform.rotation.inverse();
+            let velocity = state.linear_velocity.as_dvec3();
+            for car in &mut self.traffic.cars {
+                let frame = LocalFrame::at(car.place);
+                let along = frame.orientation()
+                    * DVec3::new(car.heading_rad.sin(), 0.0, -car.heading_rad.cos());
+                let middle = car.place.to_ecef();
+                let touches = [-ends_m, ends_m].into_iter().any(|end| {
+                    let offset =
+                        to_car * (middle + along * end - state.transform.translation).as_vec3();
+                    f64::from(offset.x.abs()) < half_wide + disc_m + TOUCH_MARGIN_M
+                        && f64::from(offset.z.abs()) < half_long + disc_m + TOUCH_MARGIN_M
+                        && offset.y.abs() < TOUCH_UP_DOWN_M
+                });
+                if !touches {
+                    continue;
+                }
+                touching.insert((index, car.id));
+                if self.traffic.touching.contains(&(index, car.id)) {
+                    continue;
+                }
+                let toward = (middle - state.transform.translation).normalize_or(DVec3::ZERO);
+                let closing = (velocity - along * car.driver.speed_m_s).dot(toward);
+                if closing < rules.crash_from_m_s.max(0.0) {
+                    continue;
+                }
+                let lost = closing * 0.5;
+                let _ = context.ports.physics.set_body_velocity(
+                    unit.body,
+                    (velocity - toward * lost).as_vec3(),
+                    state.angular_velocity,
+                );
+                let (share, _) = ow_destruction::crash(lost, dt, &self.damage.rules);
+                car.health = (car.health - share).max(0.0);
+                car.driver.speed_m_s = 0.0;
+                car.halted_s = rules.stopped_after_crash_s.max(0.0);
+                let wreck = car.health < rules.wreck_below;
+                if wreck && car.wreck_s.is_none() {
+                    car.wreck_s = Some(0.0);
+                }
+                if let Some(Appearance::Figure { color, .. }) =
+                    context.world.get_mut::<Appearance>(car.entity)
+                {
+                    let shade = if wreck {
+                        WRECK_SHADE
+                    } else {
+                        WRECK_SHADE + (1.0 - WRECK_SHADE) * car.health as f32
+                    };
+                    let paint = COLORS[(car.id % COLORS.len() as u64) as usize];
+                    *color = [paint[0] * shade, paint[1] * shade, paint[2] * shade, 1.0];
+                }
+                self.traffic.watch.struck += 1;
+                self.traffic.watch.last_closing_m_s = closing;
+                self.traffic.last_struck = Some(car.id);
+                collisions.push(Collision {
+                    driver: unit.driver,
+                    closing_m_s: closing,
+                    health: car.health,
+                    wreck,
+                });
+            }
+        }
+        self.traffic.touching = touching;
+        let heat = self.town.law.collision_heat;
+        let until = context.clock.simulated_seconds() + TOLD_FOR_S;
+        for collision in collisions {
+            let state = if collision.wreck {
+                "is a wreck".to_owned()
+            } else {
+                format!(
+                    "has {:.0}% of its strength left and has stopped",
+                    collision.health * 100.0
+                )
+            };
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "a car ran into a car in traffic at {:.0} m/s, which {state}",
+                    collision.closing_m_s
+                ),
+            );
+            let Some(peer) = collision.driver else {
+                continue;
+            };
+            let law = self.offend(peer, heat, context);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((format!("You ran into a car.{law}"), until));
+            }
+        }
+        context.world.insert_resource(self.traffic.watch());
+    }
+}

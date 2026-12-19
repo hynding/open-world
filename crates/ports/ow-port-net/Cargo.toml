@@ -1,0 +1,13 @@
+[package]
+name = "ow-port-net"
+description = "The network port: sending and receiving messages between server and clients."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

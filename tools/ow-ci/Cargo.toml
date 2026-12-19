@@ -1,0 +1,12 @@
+[package]
+name = "ow-ci"
+description = "Local checks that a machine can enforce: the dependency policy and crate layering."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -1,0 +1,117 @@
+//! The rendering port.
+//!
+//! The core describes a scene with plain data and handles; an adapter turns
+//! that into draw calls for one renderer. No renderer type crosses this
+//! boundary. Positions are 64-bit world metres: the adapter subtracts the
+//! origin set with [`RenderPort::set_origin`] before narrowing to 32 bits, which
+//! is what keeps distant places free of jitter.
+
+mod capabilities;
+mod scene;
+mod surface;
+
+pub use capabilities::{RenderCapabilities, RenderStats};
+pub use scene::{CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, Projection};
+pub use surface::{MaterialDesc, MeshData, TextureData, TextureFormat};
+
+use ow_math::{DVec3, Transform};
+use std::fmt;
+
+/// A mesh held by the renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MeshHandle(pub u64);
+/// A texture held by the renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TextureHandle(pub u64);
+/// A material held by the renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MaterialHandle(pub u64);
+/// One placed copy of a mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceHandle(pub u64);
+/// One light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LightHandle(pub u64);
+
+/// Why a render call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderError {
+    /// The handle does not name a live resource of that kind.
+    UnknownHandle(u64),
+    /// The data handed over was inconsistent; the text says how.
+    InvalidData(String),
+    /// The adapter cannot do this at all; the text names the missing capability.
+    Unsupported(String),
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownHandle(h) => write!(f, "unknown render handle {h}"),
+            Self::InvalidData(why) => write!(f, "invalid render data: {why}"),
+            Self::Unsupported(what) => write!(f, "renderer does not support {what}"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+/// What the core needs from a renderer.
+///
+/// Calls take effect on the next frame the adapter draws. Handles are valid as
+/// soon as they are returned.
+pub trait RenderPort: Send {
+    /// What this renderer can do. The core picks a quality tier from this and
+    /// never asks which adapter is running.
+    fn capabilities(&self) -> RenderCapabilities;
+
+    /// Uploads a mesh.
+    fn create_mesh(&mut self, mesh: MeshData) -> Result<MeshHandle, RenderError>;
+    /// Releases a mesh. Instances still using it stop being drawn.
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError>;
+
+    /// Uploads a texture.
+    fn create_texture(&mut self, texture: TextureData) -> Result<TextureHandle, RenderError>;
+    /// Releases a texture.
+    fn destroy_texture(&mut self, texture: TextureHandle) -> Result<(), RenderError>;
+
+    /// Creates a material.
+    fn create_material(&mut self, material: MaterialDesc) -> Result<MaterialHandle, RenderError>;
+    /// Releases a material.
+    fn destroy_material(&mut self, material: MaterialHandle) -> Result<(), RenderError>;
+
+    /// Places a copy of a mesh in the scene.
+    fn spawn_instance(&mut self, instance: InstanceDesc) -> Result<InstanceHandle, RenderError>;
+    /// Moves an instance.
+    fn set_instance_transform(
+        &mut self,
+        instance: InstanceHandle,
+        transform: Transform,
+    ) -> Result<(), RenderError>;
+    /// Shows or hides an instance without removing it.
+    fn set_instance_visible(
+        &mut self,
+        instance: InstanceHandle,
+        visible: bool,
+    ) -> Result<(), RenderError>;
+    /// Removes an instance from the scene.
+    fn despawn_instance(&mut self, instance: InstanceHandle) -> Result<(), RenderError>;
+
+    /// Adds a light.
+    fn spawn_light(&mut self, light: LightDesc) -> Result<LightHandle, RenderError>;
+    /// Replaces a light's description.
+    fn update_light(&mut self, light: LightHandle, desc: LightDesc) -> Result<(), RenderError>;
+    /// Removes a light.
+    fn despawn_light(&mut self, light: LightHandle) -> Result<(), RenderError>;
+
+    /// Sets the camera the scene is drawn from.
+    fn set_camera(&mut self, camera: CameraDesc);
+    /// Sets the background, ambient light and fog.
+    fn set_environment(&mut self, environment: EnvironmentDesc);
+    /// Sets the world position, in metres, that the renderer treats as its
+    /// local zero. The core moves it to stay near the camera.
+    fn set_origin(&mut self, origin: DVec3);
+
+    /// Counts of live resources, for budgets and tests.
+    fn stats(&self) -> RenderStats;
+}

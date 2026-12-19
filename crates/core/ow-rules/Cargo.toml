@@ -1,0 +1,13 @@
+[package]
+name = "ow-rules"
+description = "Rule sets: named, tunable numbers with units, read from text and layered over presets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

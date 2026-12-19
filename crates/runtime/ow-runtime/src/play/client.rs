@@ -1,0 +1,565 @@
+//! The client side of play: the player's controls and the camera that
+//! follows them.
+
+use ow_character::{Blocked, CameraRig, Ground, Surroundings};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_platform::{InputEvent, Key};
+use ow_session::{PlayerActivity, PlayerInput};
+
+/// How far the camera turns for one logical pixel of pointer movement, in radians.
+const LOOK_RAD_PER_PX: f64 = 0.0045;
+/// How fast the arrow keys turn the camera, in radians per second.
+const KEY_TURN_RAD_S: f64 = 1.8;
+/// How much one line of scrolling moves the camera in or out.
+const ZOOM_PER_LINE: f64 = 0.9;
+/// How far above a person's feet the camera aims, in metres.
+const PERSON_FOCUS_M: f64 = 1.65;
+/// How far above a vehicle's balance point the camera aims, in metres.
+const VEHICLE_FOCUS_M: f64 = 1.0;
+/// How far behind a vehicle the camera sits compared with a person.
+const VEHICLE_DISTANCE: f64 = 1.7;
+/// How far behind an aeroplane the camera sits compared with a person.
+const PLANE_DISTANCE: f64 = 4.0;
+/// How far behind a person in the air the camera sits compared with one
+/// on the ground.
+const AIRBORNE_DISTANCE: f64 = 1.8;
+/// How far behind a person under a parachute the camera sits compared
+/// with one on the ground, so the canopy overhead is in the picture.
+const PARACHUTE_DISTANCE: f64 = 3.5;
+/// The longest name that can be typed into the search, in characters.
+const MAX_SEARCH_CHARS: usize = 40;
+
+/// The character a key types into the search, if it types one.
+fn typed(key: Key) -> Option<char> {
+    const LETTERS: [(Key, char); 37] = [
+        (Key::A, 'a'),
+        (Key::B, 'b'),
+        (Key::C, 'c'),
+        (Key::D, 'd'),
+        (Key::E, 'e'),
+        (Key::F, 'f'),
+        (Key::G, 'g'),
+        (Key::H, 'h'),
+        (Key::I, 'i'),
+        (Key::J, 'j'),
+        (Key::K, 'k'),
+        (Key::L, 'l'),
+        (Key::M, 'm'),
+        (Key::N, 'n'),
+        (Key::O, 'o'),
+        (Key::P, 'p'),
+        (Key::Q, 'q'),
+        (Key::R, 'r'),
+        (Key::S, 's'),
+        (Key::T, 't'),
+        (Key::U, 'u'),
+        (Key::V, 'v'),
+        (Key::W, 'w'),
+        (Key::X, 'x'),
+        (Key::Y, 'y'),
+        (Key::Z, 'z'),
+        (Key::Digit0, '0'),
+        (Key::Digit1, '1'),
+        (Key::Digit2, '2'),
+        (Key::Digit3, '3'),
+        (Key::Digit4, '4'),
+        (Key::Digit5, '5'),
+        (Key::Digit6, '6'),
+        (Key::Digit7, '7'),
+        (Key::Digit8, '8'),
+        (Key::Digit9, '9'),
+        (Key::Space, ' '),
+    ];
+    LETTERS
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, letter)| *letter)
+}
+
+/// The number a digit key stands for.
+fn digit(key: Key) -> Option<u8> {
+    typed(key)
+        .and_then(|letter| letter.to_digit(10))
+        .map(|number| number as u8)
+}
+
+/// Which controls are held down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Held {
+    forward: bool,
+    back: bool,
+    left: bool,
+    right: bool,
+    sprint: bool,
+    jump: bool,
+    crouch: bool,
+    turn_left: bool,
+    turn_right: bool,
+    look_up: bool,
+    look_down: bool,
+    pointer: bool,
+}
+
+/// Turns keys and pointer movement into what the player asks of their
+/// character, and turns the camera.
+///
+/// W, A, S and D move, Shift sprints, Space jumps (or pulls the handbrake),
+/// C crouches, E uses what is near, F works the gear (the jetpack on the
+/// ground, the wingsuit and then the parachute in the air), G fires the
+/// grappling hook where the camera looks and lets it go, Q pushes whoever
+/// stands just in front, and V switches between the camera behind and the
+/// view from the eyes. In water Space
+/// and C swim up and down; in an aeroplane they pull the nose up and push
+/// it down, while W and S open and close the throttle. Holding a pointer
+/// button and moving it looks around, as do the arrow keys; the wheel
+/// moves the camera nearer or farther.
+///
+/// I opens and closes the list of what is carried. The digits choose a
+/// line from whatever list is open, a shop's shelves included, and 0 or
+/// Escape closes it. T starts a search for a place by name: letters are
+/// typed, Enter looks the name up and Escape gives up; while a name is
+/// being typed no other key does anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayControls {
+    rig: CameraRig,
+    held: Held,
+    use_presses: u32,
+    gear_presses: u32,
+    grapple_presses: u32,
+    choice: u8,
+    choice_presses: u32,
+    bag_presses: u32,
+    push_presses: u32,
+    /// The name being typed into the search, while one is.
+    typing: Option<String>,
+    /// Whether what is being typed is to be said to the session, not
+    /// searched for.
+    saying: bool,
+    /// A name that has been typed and not yet taken.
+    asked: Option<String>,
+    /// Something typed to say and not yet taken.
+    said: Option<String>,
+    sequence: u32,
+}
+
+impl PlayControls {
+    /// Controls with the camera looking along a compass heading, in radians.
+    pub fn new(heading_rad: f64) -> Self {
+        Self {
+            rig: CameraRig::new(heading_rad),
+            held: Held::default(),
+            use_presses: 0,
+            gear_presses: 0,
+            grapple_presses: 0,
+            choice: 0,
+            choice_presses: 0,
+            bag_presses: 0,
+            push_presses: 0,
+            typing: None,
+            saying: false,
+            asked: None,
+            said: None,
+            sequence: 0,
+        }
+    }
+
+    /// The name being typed into the search, while one is.
+    pub fn typing(&self) -> Option<&str> {
+        self.typing.as_deref().filter(|_| !self.saying)
+    }
+
+    /// What is being typed to say to the session, while something is.
+    pub fn saying(&self) -> Option<&str> {
+        self.typing.as_deref().filter(|_| self.saying)
+    }
+
+    /// Whether the keys are spelling something out.
+    pub fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    /// What the player has finished typing to say, once.
+    pub fn take_said(&mut self) -> Option<String> {
+        self.said.take()
+    }
+
+    /// The name the player has finished typing, once. An empty name means
+    /// the player wants no more guidance.
+    pub fn take_search(&mut self) -> Option<String> {
+        self.asked.take()
+    }
+
+    fn choose(&mut self, choice: u8) {
+        self.choice = choice;
+        self.choice_presses = self.choice_presses.wrapping_add(1);
+    }
+
+    /// Takes a key while a name is being typed.
+    fn type_key(&mut self, key: Key) {
+        let Some(text) = &mut self.typing else {
+            return;
+        };
+        match key {
+            Key::Enter if self.saying => {
+                self.said = self.typing.take().filter(|text| !text.trim().is_empty());
+                self.saying = false;
+            }
+            Key::Enter => self.asked = self.typing.take(),
+            Key::Escape => {
+                self.typing = None;
+                self.saying = false;
+            }
+            Key::Backspace => {
+                text.pop();
+            }
+            other => {
+                if let Some(letter) = typed(other)
+                    && text.chars().count()
+                        < if self.saying {
+                            ow_session::MAX_CHAT_CHARS
+                        } else {
+                            MAX_SEARCH_CHARS
+                        }
+                {
+                    text.push(letter);
+                }
+            }
+        }
+    }
+
+    /// The camera the controls turn.
+    pub fn rig(&self) -> &CameraRig {
+        &self.rig
+    }
+
+    /// True while a pointer button is held to look around.
+    pub fn is_looking(&self) -> bool {
+        self.held.pointer
+    }
+
+    /// Takes in a frame's input and returns the message for the server.
+    pub fn handle(&mut self, input: &[InputEvent], elapsed_seconds: f64) -> PlayerInput {
+        let before = self.rig.heading_rad;
+        for event in input {
+            match *event {
+                InputEvent::Key { key, pressed } if self.typing.is_some() => {
+                    if pressed {
+                        self.type_key(key);
+                    }
+                }
+                InputEvent::Key { key, pressed } => {
+                    match key {
+                        Key::W => self.held.forward = pressed,
+                        Key::S => self.held.back = pressed,
+                        Key::A => self.held.left = pressed,
+                        Key::D => self.held.right = pressed,
+                        Key::ShiftLeft | Key::ShiftRight => self.held.sprint = pressed,
+                        Key::Space => self.held.jump = pressed,
+                        Key::C => self.held.crouch = pressed,
+                        Key::F if pressed => {
+                            self.gear_presses = self.gear_presses.wrapping_add(1);
+                        }
+                        Key::G if pressed => {
+                            self.grapple_presses = self.grapple_presses.wrapping_add(1);
+                        }
+                        Key::ArrowLeft => self.held.turn_left = pressed,
+                        Key::ArrowRight => self.held.turn_right = pressed,
+                        Key::ArrowUp => self.held.look_up = pressed,
+                        Key::ArrowDown => self.held.look_down = pressed,
+                        Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
+                        Key::V if pressed => self.rig.toggle(),
+                        Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::Q if pressed => {
+                            self.push_presses = self.push_presses.wrapping_add(1);
+                        }
+                        Key::Escape if pressed => self.choose(0),
+                        Key::T | Key::Enter if pressed => {
+                            // Nothing stays held while a name is typed.
+                            self.held = Held {
+                                pointer: self.held.pointer,
+                                ..Held::default()
+                            };
+                            self.typing = Some(String::new());
+                            self.saying = key == Key::Enter;
+                        }
+                        other if pressed => {
+                            if let Some(number) = digit(other) {
+                                self.choose(number);
+                            }
+                        }
+                        _ => {}
+                    };
+                }
+                InputEvent::PointerButton { pressed, .. } => self.held.pointer = pressed,
+                InputEvent::PointerMoved { dx, dy } if self.held.pointer => {
+                    self.rig.look(
+                        f64::from(dx) * LOOK_RAD_PER_PX,
+                        -f64::from(dy) * LOOK_RAD_PER_PX,
+                    );
+                }
+                InputEvent::Scroll { dy, .. } => self.rig.zoom(ZOOM_PER_LINE.powf(f64::from(dy))),
+                _ => {}
+            }
+        }
+        let dt = if elapsed_seconds.is_finite() {
+            elapsed_seconds.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        let axis =
+            |positive: bool, negative: bool| f64::from(i8::from(positive) - i8::from(negative));
+        self.rig.look(
+            axis(self.held.turn_right, self.held.turn_left) * KEY_TURN_RAD_S * dt,
+            axis(self.held.look_up, self.held.look_down) * KEY_TURN_RAD_S * 0.6 * dt,
+        );
+        self.sequence = self.sequence.wrapping_add(1);
+        PlayerInput {
+            sequence: self.sequence,
+            forward: axis(self.held.forward, self.held.back) as f32,
+            right: axis(self.held.right, self.held.left) as f32,
+            heading_rad: self.rig.heading_rad as f32,
+            looked_rad: ow_math::wrap_angle(self.rig.heading_rad - before) as f32,
+            sprint: self.held.sprint,
+            jump: self.held.jump,
+            crouch: self.held.crouch,
+            pitch_rad: self.rig.pitch_rad as f32,
+            use_presses: self.use_presses,
+            gear_presses: self.gear_presses,
+            grapple_presses: self.grapple_presses,
+            choice: self.choice,
+            choice_presses: self.choice_presses,
+            bag_presses: self.bag_presses,
+            push_presses: self.push_presses,
+        }
+    }
+
+    /// Where the camera is and where it looks when following an entity.
+    ///
+    /// `followed` is the entity's transform in world metres, `activity`
+    /// what the player is doing, and `ground_m` gives the height of the
+    /// ground at a latitude and longitude in radians when it is known.
+    /// Returns the eye in world metres with its height above the ellipsoid,
+    /// and the heading and pitch of the view in radians.
+    pub fn view(
+        &self,
+        followed: &Transform,
+        activity: PlayerActivity,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) -> (Geodetic, f64, f64) {
+        let mut at = Geodetic::from_ecef(followed.translation);
+        let driving = activity.in_vehicle();
+        at.height_m += if driving {
+            VEHICLE_FOCUS_M
+        } else if activity.airborne() {
+            // The figure's middle, not its head: it may be lying flat.
+            PERSON_FOCUS_M * 0.5
+        } else {
+            PERSON_FOCUS_M
+        };
+        let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
+        let world = FollowGround { frame, ground_m };
+        let mut rig = self.rig;
+        rig.distance_m *= match activity {
+            PlayerActivity::Flying => PLANE_DISTANCE,
+            PlayerActivity::Parachute => PARACHUTE_DISTANCE,
+            _ if driving => VEHICLE_DISTANCE,
+            _ if activity.airborne() => AIRBORNE_DISTANCE,
+            _ => 1.0,
+        };
+        let view = rig.view(DVec3::new(0.0, at.height_m, 0.0), &world);
+        let eye = Geodetic::from_ecef(frame.to_world(view.eye));
+        (
+            Geodetic::new(eye.latitude_rad, eye.longitude_rad, view.eye.y),
+            self.rig.heading_rad,
+            self.rig.pitch_rad,
+        )
+    }
+}
+
+/// The ground under the camera, from whatever the client has loaded.
+struct FollowGround<'a> {
+    frame: LocalFrame,
+    ground_m: &'a dyn Fn(f64, f64) -> Option<f64>,
+}
+
+impl Surroundings for FollowGround<'_> {
+    fn ground(&self, east_m: f64, south_m: f64, _below_m: f64) -> Option<Ground> {
+        let at = Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)));
+        (self.ground_m)(at.latitude_rad, at.longitude_rad).map(|height_m| Ground {
+            height_m,
+            normal: Vec3::Y,
+        })
+    }
+
+    fn water_m(&self, _east_m: f64, _south_m: f64) -> Option<f64> {
+        None
+    }
+
+    fn sweep(&self, _feet: DVec3, _motion: DVec3) -> Option<Blocked> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_character::CameraKind;
+    use ow_port_platform::PointerButton;
+
+    fn key(key: Key, pressed: bool) -> InputEvent {
+        InputEvent::Key { key, pressed }
+    }
+
+    #[test]
+    fn enter_opens_a_line_to_say_and_enter_sends_it() {
+        let mut controls = PlayControls::new(1.0);
+        let moving = controls.handle(&[key(Key::W, true)], 0.016);
+        assert_eq!(moving.forward, 1.0);
+        let typing = controls.handle(
+            &[
+                key(Key::Enter, true),
+                key(Key::H, true),
+                key(Key::I, true),
+                key(Key::W, true),
+            ],
+            0.016,
+        );
+        // Nothing is held while typing, and the keys spell words.
+        assert_eq!(typing.forward, 0.0);
+        assert_eq!(controls.saying(), Some("hiw"));
+        assert!(controls.typing().is_none() && controls.is_typing());
+        controls.handle(&[key(Key::Backspace, true), key(Key::Enter, true)], 0.016);
+        assert_eq!(controls.take_said().as_deref(), Some("hi"));
+        assert!(controls.take_said().is_none() && !controls.is_typing());
+        // Escape gives up a line, and an empty line says nothing.
+        controls.handle(&[key(Key::Enter, true), key(Key::A, true)], 0.016);
+        controls.handle(&[key(Key::Escape, true)], 0.016);
+        controls.handle(&[key(Key::Enter, true), key(Key::Enter, true)], 0.016);
+        assert!(controls.take_said().is_none() && controls.take_search().is_none());
+    }
+
+    #[test]
+    fn keys_become_intent_and_stay_held_between_frames() {
+        let mut controls = PlayControls::new(1.0);
+        let first = controls.handle(
+            &[
+                key(Key::W, true),
+                key(Key::D, true),
+                key(Key::ShiftLeft, true),
+                key(Key::E, true),
+            ],
+            0.016,
+        );
+        assert_eq!((first.forward, first.right), (1.0, 1.0));
+        assert!(first.sprint && !first.jump);
+        assert_eq!(first.use_presses, 1);
+        assert_eq!(first.heading_rad, 1.0);
+        let second = controls.handle(&[key(Key::D, false), key(Key::S, true)], 0.016);
+        // Forward and back together cancel.
+        assert_eq!((second.forward, second.right), (0.0, 0.0));
+        assert_eq!(second.use_presses, 1, "holding E is one press");
+        assert_eq!(second.sequence, first.sequence + 1);
+    }
+
+    #[test]
+    fn digits_choose_and_a_typed_name_is_handed_over_once() {
+        let mut controls = PlayControls::new(0.0);
+        let sent = controls.handle(&[key(Key::I, true), key(Key::Digit3, true)], 0.016);
+        assert_eq!(
+            (sent.bag_presses, sent.choice, sent.choice_presses),
+            (1, 3, 1)
+        );
+        let sent = controls.handle(&[key(Key::Escape, true)], 0.016);
+        assert_eq!((sent.choice, sent.choice_presses), (0, 2));
+
+        // While a name is typed the keys spell it and do nothing else.
+        let typed = [
+            Key::T,
+            Key::P,
+            Key::I,
+            Key::E,
+            Key::W,
+            Key::Backspace,
+            Key::R,
+        ]
+        .map(|letter| key(letter, true));
+        let sent = controls.handle(&typed, 0.016);
+        assert_eq!(controls.typing(), Some("pier"));
+        assert_eq!(
+            (sent.forward, sent.use_presses, sent.bag_presses),
+            (0.0, 0, 1)
+        );
+        assert_eq!(controls.take_search(), None);
+        controls.handle(&[key(Key::Enter, true)], 0.016);
+        assert_eq!(controls.typing(), None);
+        assert_eq!(controls.take_search().as_deref(), Some("pier"));
+        assert_eq!(controls.take_search(), None);
+
+        // Escape gives up without asking for anything.
+        controls.handle(
+            &[key(Key::T, true), key(Key::A, true), key(Key::Escape, true)],
+            0.016,
+        );
+        assert_eq!(controls.typing(), None);
+        assert_eq!(controls.take_search(), None);
+    }
+
+    #[test]
+    fn the_camera_turns_with_the_pointer_only_while_a_button_is_held() {
+        let mut controls = PlayControls::new(0.0);
+        let moved = InputEvent::PointerMoved { dx: 100.0, dy: 0.0 };
+        let idle = controls.handle(&[moved], 0.016);
+        assert_eq!(idle.heading_rad, 0.0);
+        let press = InputEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+        };
+        let turned = controls.handle(&[press, moved], 0.016);
+        assert!((f64::from(turned.heading_rad) - 0.45).abs() < 1e-6);
+        assert!((f64::from(turned.looked_rad) - 0.45).abs() < 1e-6);
+        assert!(controls.is_looking());
+
+        // Arrow keys turn it too, by time held.
+        let mut keys = PlayControls::new(0.0);
+        keys.handle(&[key(Key::ArrowRight, true)], 0.0);
+        let after = keys.handle(&[], 0.1);
+        assert!((f64::from(after.heading_rad) - 0.18).abs() < 1e-6);
+        keys.handle(&[key(Key::V, true)], 0.0);
+        assert_eq!(keys.rig().kind, CameraKind::FirstPerson);
+    }
+
+    #[test]
+    fn the_camera_sits_behind_a_person_and_farther_behind_a_car() {
+        let controls = PlayControls::new(0.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let followed = Transform::from_translation(place.to_ecef());
+        let ground = |_: f64, _: f64| Some(30.0);
+        let (eye, heading, pitch) = controls.view(&followed, PlayerActivity::OnFoot, &ground);
+        assert_eq!(heading, 0.0);
+        assert!(pitch < 0.0);
+        // Facing north, the camera is south of the person and above their head.
+        assert!(eye.latitude_rad < place.latitude_rad);
+        assert!(
+            eye.height_m > 31.65 && eye.height_m < 34.0,
+            "{}",
+            eye.height_m
+        );
+        let behind = |eye: Geodetic| (place.latitude_rad - eye.latitude_rad) * 6_371_000.0;
+        let on_foot = behind(eye);
+        assert!((on_foot - 4.4).abs() < 0.3, "{on_foot} m behind");
+        let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &ground);
+        assert!(behind(eye) > on_foot * 1.5);
+
+        // A hillside behind lifts the camera over it.
+        let hill = |latitude: f64, _: f64| {
+            Some(if latitude < place.latitude_rad - 2e-7 {
+                40.0
+            } else {
+                30.0
+            })
+        };
+        let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &hill);
+        assert!(eye.height_m >= 40.3);
+    }
+}

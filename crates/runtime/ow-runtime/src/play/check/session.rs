@@ -1,0 +1,355 @@
+//! The headless check of joining, talking and being put out.
+//!
+//! One server on a slow in-process network. A player joins by name and
+//! is welcomed; one with the same name is given another; one who says
+//! nothing is not let in; one speaking another version, and one more
+//! than the session holds, are refused and told why. What a member
+//! says reaches everyone, but not more than a few lines at once. A
+//! member is put out. A member who loses their connection and comes
+//! back finds themselves where they were. A banned member cannot come
+//! back.
+
+use super::together::{DELAY_SECONDS, Table, table};
+use super::{expect, lock};
+use crate::{AdminRequest, AdminRequests, ServerName};
+use ow_port_net::Delivery;
+use ow_port_physics::PhysicsPort;
+use ow_session::{Hello, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason};
+
+/// How many players the session of this check holds.
+const HOLDS: usize = 3;
+/// Where the car is parked, in metres east of the start.
+const CAR_EAST_M: f64 = 3.5;
+/// Where the car is parked, in metres north of the start.
+const CAR_NORTH_M: f64 = 7.0;
+/// How near the car's middle is near enough to get in, in metres.
+const CAR_NEAR_M: f64 = 2.8;
+/// How long the check allows for a message to go and its answer to
+/// come back, in seconds.
+const ANSWER_S: f64 = 4.0 * DELAY_SECONDS + 1.0;
+
+/// What the check of a session's door measured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionReport {
+    /// The name given to the second player who asked for "Ada".
+    pub second_name: String,
+    /// What the player speaking another version was told.
+    pub wrong_version_words: String,
+    /// How many of ten lines said at once were passed on.
+    pub lines_passed_on: usize,
+    /// How far the player who came back was from where they left, in
+    /// metres.
+    pub back_within_m: f64,
+    /// Whether a player cut off at the wheel of a car came back to it.
+    pub back_at_the_wheel: bool,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+fn ask(table: &mut Table, request: AdminRequest) {
+    table
+        .server
+        .world_mut()
+        .insert_resource(AdminRequests(vec![request]));
+}
+
+fn welcomed(table: &Table, seat: usize) -> Option<String> {
+    table.seats.get(seat).and_then(|seat| {
+        seat.client
+            .session()
+            .welcome
+            .as_ref()
+            .map(|welcome| welcome.name.clone())
+    })
+}
+
+fn refused(table: &Table, seat: usize) -> Option<(RefusalReason, String)> {
+    table.seats.get(seat).and_then(|seat| {
+        seat.client
+            .session()
+            .refusal
+            .as_ref()
+            .map(|refusal| (refusal.reason, refusal.words.clone()))
+    })
+}
+
+/// Runs the session on the adapter `physics` makes and reports how it
+/// went, or says what went wrong.
+pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SessionReport, String> {
+    let mut table = table(physics(), |config| {
+        let _ = config.rules.set("session.max_players", HOLDS as f64);
+    })?;
+    table
+        .server
+        .world_mut()
+        .insert_resource(ServerName("The bay".to_owned()));
+
+    // Ada joins and is welcomed; a second Ada is given another name.
+    table.sit_as("Ada", 11);
+    table.until("Ada being welcomed", ANSWER_S, |table| {
+        welcomed(table, 0).is_some()
+    })?;
+    let welcome = table.seats[0]
+        .client
+        .session()
+        .welcome
+        .clone()
+        .ok_or("no welcome")?;
+    expect(
+        welcome.name == "Ada" && welcome.server_name == "The bay" && !welcome.back,
+        || format!("Ada was welcomed oddly: {welcome:?}"),
+    )?;
+    table.sit_as("Ada", 12);
+    table.until("a second Ada being welcomed", ANSWER_S, |table| {
+        welcomed(table, 1).is_some()
+    })?;
+    let second_name = welcomed(&table, 1).unwrap_or_default();
+    expect(second_name == "Ada 2", || {
+        format!("the second Ada was called {second_name:?}")
+    })?;
+    table.until("both standing in the world", 30.0, |table| {
+        table.everyone_sees(1)
+    })?;
+    table.until("both knowing who is here", ANSWER_S, |table| {
+        table.seats.iter().all(|seat| {
+            let roster = &seat.client.session().roster;
+            roster.members.len() == 2 && roster.members.iter().all(|(_, figure)| figure.is_some())
+        })
+    })?;
+
+    // Someone who says nothing is not let in, however long they try.
+    table.sit_silent();
+    table.run(2.0);
+    expect(
+        table.seats[2].activity().is_none() && table.everyone_but(2, 1),
+        || {
+            format!(
+                "a client that never said hello was let into the world: {:?}",
+                table
+                    .seats
+                    .iter()
+                    .map(|seat| (seat.activity(), lock(&seat.shared).people.len()))
+                    .collect::<Vec<_>>()
+            )
+        },
+    )?;
+    table.leave(2);
+
+    // Another version is refused and told which to get.
+    table.sit_silent();
+    let other = Hello {
+        play_version: PLAY_FORMAT_VERSION + 1,
+        name: "Old".to_owned(),
+        token: 13,
+        handed: false,
+    };
+    let _ = table.seats[2]
+        .client
+        .ports_mut()
+        .net
+        .broadcast(Delivery::ReliableOrdered, other.encode());
+    table.until("another version being refused", ANSWER_S, |table| {
+        refused(table, 2).is_some()
+    })?;
+    let (reason, wrong_version_words) = refused(&table, 2).ok_or("no refusal")?;
+    expect(
+        reason == RefusalReason::WrongVersion
+            && wrong_version_words.contains(&PLAY_FORMAT_VERSION.to_string())
+            && table.seats[2].client.session().ended.is_some(),
+        || format!("another version was answered {reason:?}: {wrong_version_words}"),
+    )?;
+    table.seats.remove(2);
+
+    // The session holds three: a fourth is told it is full.
+    table.sit_as("Bo", 14);
+    table.until("Bo being welcomed", ANSWER_S, |table| {
+        welcomed(table, 2).is_some()
+    })?;
+    table.sit_as("Cy", 15);
+    table.until("a fourth being refused", ANSWER_S, |table| {
+        refused(table, 3).is_some()
+    })?;
+    expect(
+        refused(&table, 3).is_some_and(|(reason, _)| reason == RefusalReason::Full),
+        || format!("a fourth player was answered {:?}", refused(&table, 3)),
+    )?;
+    table.seats.remove(3);
+    table.until("three standing in the world", 30.0, |table| {
+        table.everyone_sees(2)
+    })?;
+
+    // What Ada says reaches all three, by name; ten lines at once do not.
+    let heard_before = table.seats[2].client.session().chat_count;
+    table.seats[0].say("Race you to the pier.");
+    table.until("everyone hearing Ada", ANSWER_S, |table| {
+        table.seats.iter().all(|seat| {
+            seat.client
+                .session()
+                .chat
+                .last()
+                .is_some_and(|chat| chat.from == "Ada" && chat.text == "Race you to the pier.")
+        })
+    })?;
+    for line in 0..10 {
+        table.seats[1].say(&format!("line {line}"));
+    }
+    table.run(ANSWER_S);
+    let lines_passed_on = (table.seats[2].client.session().chat_count - heard_before - 1) as usize;
+    expect(lines_passed_on == 5, || {
+        format!("{lines_passed_on} of ten lines said at once were passed on")
+    })?;
+
+    // Bo walks off, loses the connection, and comes back to where he was.
+    lock(&table.seats[2].shared).input.forward = 1.0;
+    table.run(3.0);
+    lock(&table.seats[2].shared).input.forward = 0.0;
+    table.run(1.0);
+    let left_at = table.seats[2]
+        .own(&table.frame)
+        .ok_or("Bo does not know where he is")?;
+    expect(left_at.0.hypot(left_at.1) > 5.0, || {
+        format!("Bo did not walk off: {left_at:?}")
+    })?;
+    let bo = table.seats[2].peer;
+    table.hub.cut(bo);
+    table.until("Bo being seen to go", ANSWER_S + 5.0, |table| {
+        table.everyone_but(2, 1)
+    })?;
+    table.seats.remove(2);
+    table.sit_as("Bo", 14);
+    table.until("Bo being welcomed back", ANSWER_S, |table| {
+        welcomed(table, 2).is_some()
+    })?;
+    expect(
+        table.seats[2]
+            .client
+            .session()
+            .welcome
+            .as_ref()
+            .is_some_and(|welcome| welcome.back),
+        || "Bo came back and was welcomed as a stranger".to_owned(),
+    )?;
+    table.until("Bo standing in the world again", 30.0, |table| {
+        table.seats[2].activity() == Some(PlayerActivity::OnFoot) && table.everyone_sees(2)
+    })?;
+    table.run(1.0);
+    let back_at = table.seats[2]
+        .own(&table.frame)
+        .ok_or("Bo does not know where he is")?;
+    let back_within_m = (back_at.0 - left_at.0).hypot(back_at.1 - left_at.1);
+    expect(back_within_m < 0.5, || {
+        format!("Bo came back {back_within_m:.1} m from where he left")
+    })?;
+
+    // Ada 2 is put out, and may come back; then banned, and may not.
+    ask(&mut table, AdminRequest::Kick("Ada 2".to_owned()));
+    table.until("Ada 2 being put out", ANSWER_S, |table| {
+        refused(table, 1).is_some_and(|(reason, _)| reason == RefusalReason::Kicked)
+            && table.everyone_but(1, 1)
+    })?;
+    table.seats.remove(1);
+    table.sit_as("Ada 2", 12);
+    table.until("Ada 2 coming back after being put out", ANSWER_S, |table| {
+        welcomed(table, 2).is_some()
+    })?;
+    expect(
+        table.seats[2]
+            .client
+            .session()
+            .welcome
+            .as_ref()
+            .is_some_and(|welcome| !welcome.back),
+        || "someone put out was put back where they were".to_owned(),
+    )?;
+    ask(&mut table, AdminRequest::Ban("Ada 2".to_owned()));
+    table.until("Ada 2 being banned", ANSWER_S, |table| {
+        refused(table, 2).is_some_and(|(reason, _)| reason == RefusalReason::Banned)
+    })?;
+    table.seats.remove(2);
+    table.sit_as("Someone else", 12);
+    table.until("the banned device being refused", ANSWER_S, |table| {
+        refused(table, 2).is_some()
+    })?;
+    expect(
+        refused(&table, 2).is_some_and(|(reason, _)| reason == RefusalReason::Banned),
+        || format!("a banned device was answered {:?}", refused(&table, 2)),
+    )?;
+    table.seats.remove(2);
+    ask(&mut table, AdminRequest::Say("Closing soon.".to_owned()));
+    table.until("the server being heard", ANSWER_S, |table| {
+        table.seats.iter().all(|seat| {
+            seat.client
+                .session()
+                .chat
+                .last()
+                .is_some_and(|chat| chat.from.is_empty() && chat.text == "Closing soon.")
+        })
+    })?;
+
+    // Ada walks to the car, takes the wheel, is cut off at it and comes
+    // back to it.
+    let car = (CAR_EAST_M, CAR_NORTH_M);
+    table.until("Ada reaching the car", 20.0, |table| {
+        let Some(at) = table.seats[0].own(&table.frame) else {
+            return false;
+        };
+        let (east, north) = (car.0 - at.0, car.1 - at.1);
+        let near = east.hypot(north) < CAR_NEAR_M;
+        let mut shared = lock(&table.seats[0].shared);
+        shared.input.heading_rad = east.atan2(north) as f32;
+        shared.input.forward = if near { 0.0 } else { 1.0 };
+        near
+    })?;
+    lock(&table.seats[0].shared).input.use_presses += 1;
+    table.until("Ada taking the wheel", ANSWER_S, |table| {
+        table.seats[0].activity() == Some(PlayerActivity::Driving)
+    })?;
+    let ada = table.seats[0].peer;
+    table.hub.cut(ada);
+    table.until("Ada being seen to go", ANSWER_S + 5.0, |table| {
+        table.seats.iter().skip(1).all(|seat| {
+            seat.client
+                .session()
+                .roster
+                .members
+                .iter()
+                .all(|(name, _)| name != "Ada")
+        })
+    })?;
+    table.seats.remove(0);
+    table.sit_as("Ada", 11);
+    let last = table.seats.len() - 1;
+    let back_at_the_wheel = table
+        .until("Ada being back at the wheel", 30.0, |table| {
+            table.seats[last].activity() == Some(PlayerActivity::Driving)
+        })
+        .is_ok();
+    expect(back_at_the_wheel, || {
+        format!(
+            "Ada left at the wheel and came back {:?}",
+            table.seats[last].activity()
+        )
+    })?;
+
+    Ok(SessionReport {
+        second_name,
+        wrong_version_words,
+        lines_passed_on,
+        back_within_m,
+        back_at_the_wheel,
+        frames: table.frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn players_join_by_name_talk_come_back_and_are_put_out() {
+        let report = check_session(|| Box::new(NullPhysics::new())).unwrap();
+        assert_eq!(report.second_name, "Ada 2");
+        assert_eq!(report.lines_passed_on, 5);
+    }
+}

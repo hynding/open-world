@@ -1,0 +1,15 @@
+[package]
+name = "ow-vehicles"
+description = "How vehicles move: engine, gearbox, suspension and tyres as plain maths, with each vehicle defined as data."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true
