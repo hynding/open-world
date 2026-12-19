@@ -5,6 +5,8 @@
 //! are afloat where they stood on sand. A second surge asked for
 //! meanwhile is not begun. The sea falls back and they stand on the
 //! sand again, unhurt. With surges switched off, asking does nothing.
+//! In a town, the people out on the street run when the sea begins to
+//! rise.
 
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
@@ -39,6 +41,8 @@ pub struct SurgeReport {
     /// How far the player was from where they waited when the sea had
     /// gone back, in metres.
     pub moved_m: f64,
+    /// How many townspeople ran when a surge began in a town.
+    pub people_ran: u32,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -159,11 +163,23 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         format!("a surge began with surges switched off: {:?}", watch(&dry))
     })?;
 
+    // In a town the people run.
+    let mut town = Session::start(physics(), Coast::with_town()?, rules_for)?;
+    town.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    town.run("the street filling", 2.0)?;
+    ask(&mut town, ASKED_M)?;
+    town.run("the surge beginning", 0.5)?;
+    let people_ran = watch(&town).people_ran;
+    expect(people_ran >= 1, || {
+        format!("nobody ran from the rising sea: {:?}", watch(&town))
+    })?;
+
     Ok(SurgeReport {
         rise_m: at_height.rise_m,
         afloat_after_s: f64::from(afloat_at - from) / super::RATE_HZ,
         afloat_for_s: f64::from(down_at - afloat_at) / super::RATE_HZ,
         moved_m: down.distance_m(&waiting),
+        people_ran,
         frames,
     })
 }

@@ -4,7 +4,7 @@
 //! level, stands and falls back (`ow_ocean::Surge`). The sea's level is
 //! the one thing changed: everything that asks how deep the water is
 //! finds out for itself, so people on the sand are afloat and the surf
-//! runs further up the beach. The players are told, and are shown the
+//! runs further up the beach. The townspeople run when it begins. The players are told, and are shown the
 //! risen water as a sheet lying over the low ground around the first
 //! of them.
 
@@ -28,6 +28,8 @@ const SHEET_FROM_M: f64 = 0.05;
 const SHEET_COLOR: [f32; 4] = [0.1, 0.24, 0.27, 1.0];
 /// How long a player is told about a surge, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// How long the townspeople run when the sea begins to rise, in seconds.
+const RUN_SECONDS: f64 = 30.0;
 
 /// A request for a storm surge, put in the server's world as a resource
 /// by a tool or a check. It is taken on the next tick.
@@ -49,6 +51,8 @@ pub struct SurgeWatch {
     pub peak_m: f64,
     /// Whether the risen water is shown to the players now.
     pub shown: bool,
+    /// How many townspeople ran when the last surge began.
+    pub people_ran: u32,
 }
 
 /// The storm surges of a session.
@@ -119,6 +123,8 @@ impl PlayServer {
             self.surges.now = Some(surge);
             self.surges.watch.surges += 1;
             self.surges.watch.peak_m = surge.peak_m;
+            let (_, ran) = self.town.shaken(false, true, RUN_SECONDS, context.world);
+            self.surges.watch.people_ran = ran as u32;
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",

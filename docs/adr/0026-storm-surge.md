@@ -23,6 +23,8 @@ and the dog, reads it each tick.
   over its level) or by a tool or check (the `Flood` resource). A
   height over `surge.most_m` is brought down to it; `surge.enabled 0`
   refuses all. One at a time: asking during one does nothing.
+- **The townspeople run** when it begins, as they do from an
+  earthquake.
 - **Players are told** when the sea begins to rise and when it has
   gone back, and are shown the risen water as a thin dark sheet at the
   sea's height, 3 km across, around the first player. It hides the
@@ -36,7 +38,8 @@ and the dog, reads it each tick.
 - The client's own drawn sea stays at its level; only the sheet shows
   the rise. A client far from the first player sees no sheet.
 - Buildings do not flood inside, nothing is carried by the water,
-  the townspeople and traffic do not flee, and no damage is done.
+  the townspeople run but not to higher ground, traffic drives on,
+  and no damage is done.
   These are owed.
 - A surge is not saved: loading a save made during one finds the sea
   at its level.
@@ -45,5 +48,6 @@ and the dog, reads it each tick.
 
 `check_surge` in `ow-runtime` stands a player on the beach 2 m above
 the sea, asks for 4 m, and expects them told, afloat, risen with the
-sea, set down again unhurt, a second surge refused meanwhile, and
-nothing at all with surges switched off.
+sea, set down again unhurt, a second surge refused meanwhile,
+nothing at all with surges switched off, and people running in a
+town.
