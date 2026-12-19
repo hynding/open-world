@@ -12,10 +12,12 @@
 
 mod camera;
 mod motor;
+mod rope;
 mod tuning;
 
 pub use camera::{CameraKind, CameraRig, RigView};
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };
+pub use rope::{GrappleRules, Rope};
 pub use tuning::CharacterRules;

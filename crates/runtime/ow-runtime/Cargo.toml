@@ -18,6 +18,7 @@ ow-rules.workspace = true
 ow-ocean.workspace = true
 ow-character.workspace = true
 ow-vehicles.workspace = true
+ow-flight.workspace = true
 ow-scenario.workspace = true
 ow-entity.workspace = true
 ow-time.workspace = true

@@ -53,6 +53,14 @@ name = "ow-entity"
 version = "0.1.0"
 
 [[package]]
+name = "ow-flight"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-geo"
 version = "0.1.0"
 dependencies = [
@@ -190,6 +198,7 @@ dependencies = [
  "ow-built",
  "ow-character",
  "ow-entity",
+ "ow-flight",
  "ow-geo",
  "ow-math",
  "ow-null",

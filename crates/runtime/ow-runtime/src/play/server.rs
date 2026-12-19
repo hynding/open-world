@@ -16,6 +16,10 @@ use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, PrimitiveShape
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod craft;
+
+use craft::{Air, CraftUnit, GearRules};
+
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
 /// The layer holding buildings and roads.
@@ -44,6 +48,8 @@ const ORIGIN_LAG_M: f64 = 1_500.0;
 const SLOPE_SPAN_M: f64 = 1.0;
 /// The lowest a wheel ray may point, as the cosine of its angle from straight down.
 const MIN_WHEEL_DOWN: f64 = 0.2;
+/// How fast a player who starts aloft is already falling, in metres per second.
+const FREEFALL_START_M_S: f64 = 12.0;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -67,6 +73,9 @@ pub struct PlayConfig {
     pub arcade: bool,
     /// The sea.
     pub ocean: Ocean,
+    /// Start players this far above the ground, in metres, already
+    /// falling, rather than standing on it.
+    pub aloft_m: Option<f64>,
 }
 
 impl PlayConfig {
@@ -88,6 +97,7 @@ impl PlayConfig {
             // Flat, like the water the viewer draws. Swell comes back when
             // the drawn surface moves with it.
             ocean: Ocean::calm(0.0),
+            aloft_m: None,
         }
     }
 }
@@ -101,6 +111,18 @@ struct Player {
     body: Option<BodyId>,
     /// The index of the car being driven.
     driving: Option<usize>,
+    /// The index of the aeroplane, boat or motorcycle being ridden.
+    riding: Option<usize>,
+    /// How the player is in the air, when it is more than a jump.
+    air: Option<Air>,
+    gear_presses: u32,
+    grapple_presses: u32,
+    /// Height above the ground or the sea, in metres.
+    above_m: f32,
+    /// Speed upward, in metres per second.
+    climb_m_s: f32,
+    /// Speed over the ground, in metres per second.
+    speed_m_s: f32,
     runner: Runner,
     use_presses: u32,
     footsteps: u32,
@@ -261,6 +283,11 @@ pub struct PlayServer {
     car_rules: CarRules,
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
+    crafts: Vec<CraftUnit>,
+    /// Whether the aeroplane, the motorcycle and the boat have been dealt
+    /// with: put out, or found to have nowhere to go.
+    craft_spawned: [bool; 3],
+    gear: GearRules,
     props: Vec<Prop>,
     world_spawned: bool,
     origin: Option<DVec3>,
@@ -275,11 +302,13 @@ impl PlayServer {
         } else {
             (CharacterRules::realistic(), CarRules::realistic())
         };
+        let mut gear = GearRules::preset(config.arcade);
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
             .apply(&rules)
             .and_then(|()| car_rules.apply(&rules))
+            .and_then(|()| gear.apply(&rules))
             .err()
             .map(|error| error.to_string());
         Self {
@@ -289,6 +318,9 @@ impl PlayServer {
             car_rules,
             players: BTreeMap::new(),
             cars: Vec::new(),
+            crafts: Vec::new(),
+            craft_spawned: [false; 3],
+            gear,
             props: Vec::new(),
             world_spawned: false,
             origin: None,
@@ -308,7 +340,7 @@ impl PlayServer {
 
     /// The broad way a player is moving.
     pub fn player_activity(&self, peer: PeerId) -> Option<PlayerActivity> {
-        self.players.get(&peer).map(Self::activity)
+        self.players.get(&peer).map(|player| self.activity(player))
     }
 
     /// A player's health, 0 to 1.
@@ -316,6 +348,15 @@ impl PlayServer {
         self.players
             .get(&peer)
             .map(|player| player.character.health / self.character_rules.health.max(1.0))
+    }
+
+    /// Where the aeroplane, the boat and the motorcycle are, those that
+    /// have been put out, with what a player in each would be doing.
+    pub fn craft_places(&self) -> Vec<(PlayerActivity, Geodetic)> {
+        self.crafts
+            .iter()
+            .map(|unit| (unit.craft_activity(), unit.place))
+            .collect()
     }
 
     /// Where each car is.
@@ -341,8 +382,10 @@ impl PlayServer {
             .map(|player| (player.runner.current_step(), player.runner.is_finished()))
     }
 
-    fn activity(player: &Player) -> PlayerActivity {
-        if player.driving.is_some() {
+    fn activity(&self, player: &Player) -> PlayerActivity {
+        if let Some(activity) = self.special_activity(player) {
+            activity
+        } else if player.driving.is_some() {
             PlayerActivity::Driving
         } else if !player.world_known {
             PlayerActivity::Waiting
@@ -350,6 +393,7 @@ impl PlayServer {
             match player.character.mode {
                 Mode::OnFoot => PlayerActivity::OnFoot,
                 Mode::Falling => PlayerActivity::Falling,
+                Mode::Swimming if player.character.head_under => PlayerActivity::Diving,
                 Mode::Swimming => PlayerActivity::Swimming,
             }
         }
@@ -423,6 +467,13 @@ impl PlayServer {
                 place,
                 body: None,
                 driving: None,
+                riding: None,
+                air: None,
+                gear_presses: 0,
+                grapple_presses: 0,
+                above_m: 0.0,
+                climb_m_s: 0.0,
+                speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
                 use_presses: 0,
                 footsteps: 0,
@@ -444,6 +495,9 @@ impl PlayServer {
         }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get_mut(index)) {
             unit.driver = None;
+        }
+        if let Some(index) = player.riding {
+            self.release_craft(index);
         }
     }
 
@@ -757,6 +811,13 @@ impl PlayServer {
 
     /// Acts on a press of the use control: into or out of a car, or a kick.
     fn use_pressed(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let in_a_car = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.driving.is_some());
+        if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -841,8 +902,16 @@ impl PlayServer {
     }
 
     fn prompt(&self, player: &Player) -> String {
-        if player.driving.is_some() {
-            return "Press E to get out".to_owned();
+        if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            // Only offered while it can be done: nobody gets out at speed.
+            return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
+                "Press E to get out".to_owned()
+            } else {
+                String::new()
+            };
+        }
+        if let Some(prompt) = self.craft_prompt(player) {
+            return prompt;
         }
         let here = player.place.to_ecef();
         if self
@@ -865,6 +934,10 @@ impl PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if player.riding.is_some() || player.air.is_some() {
+                // Moved already, with the vehicles and the flying gear.
+                continue;
+            }
             let before = player.place;
             let was_falling = player.character.mode == Mode::Falling;
             let mut jumped = false;
@@ -900,6 +973,11 @@ impl PlayServer {
                             .ground(0.0, 0.0, terrain + 400.0)
                             .map_or(terrain, |g| g.height_m);
                         player.place.height_m = top;
+                        if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
+                            player.place.height_m = top + aloft;
+                            player.character.mode = Mode::Falling;
+                            player.character.velocity.y = -(FREEFALL_START_M_S);
+                        }
                     }
                 }
                 player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
@@ -910,6 +988,7 @@ impl PlayServer {
                         heading_rad: input.heading_rad,
                         sprint: input.sprint,
                         jump: input.jump,
+                        dive: input.crouch,
                     };
                     let report = player
                         .character
@@ -929,13 +1008,26 @@ impl PlayServer {
                     );
                     let v = player.character.velocity;
                     speed = (v.x * v.x + v.z * v.z).sqrt();
+                    let floor = around.ground(0.0, 0.0, player.place.height_m + 1.0).map_or(
+                        player.place.height_m,
+                        |ground| {
+                            around
+                                .water_m(0.0, 0.0)
+                                .map_or(ground.height_m, |water| water.max(ground.height_m))
+                        },
+                    );
+                    let above = player.place.height_m - floor;
+                    player.above_m = above.max(0.0) as f32;
+                    player.climb_m_s = v.y as f32;
+                    Self::begin_freefall(player, above);
                 } else {
                     player.world_known = false;
                 }
             }
 
+            player.speed_m_s = speed as f32;
             // The body others collide with, and the figure clients see.
-            let standing = player.driving.is_none() && player.world_known;
+            let standing = player.driving.is_none() && player.world_known && player.air.is_none();
             if standing && player.body.is_none() {
                 let place = player.place;
                 let body = {
@@ -991,22 +1083,24 @@ impl PlayServer {
         for (peer, player) in &self.players {
             let unit = player.driving.and_then(|index| self.cars.get(index));
             let steps = player.runner.scenario().steps.len() as u16;
+            let craft = self.ridden(player);
             let status = PlayerStatus {
                 tick,
-                follow: Some(unit.map_or(player.net_id, |unit| unit.net_id)),
-                activity: Self::activity(player),
-                speed_m_s: unit.map_or_else(
-                    || {
-                        let v = player.character.velocity;
-                        ((v.x * v.x + v.z * v.z).sqrt()) as f32
-                    },
-                    |unit| unit.car.speed_m_s,
-                ),
+                follow: Some(craft.map_or_else(
+                    || unit.map_or(player.net_id, |unit| unit.net_id),
+                    |craft| craft.net_id,
+                )),
+                activity: self.activity(player),
+                speed_m_s: unit.map_or(player.speed_m_s, |unit| unit.car.speed_m_s),
                 health: (player.character.health / self.character_rules.health.max(1.0)) as f32,
                 stamina: (player.character.stamina_s / self.character_rules.stamina_s.max(1.0))
                     as f32,
                 gear: unit.map_or(0, |unit| unit.car.gear),
                 engine_rpm: unit.map_or(0.0, |unit| unit.car.engine_rpm),
+                above_m: player.above_m,
+                climb_m_s: player.climb_m_s,
+                fuel: self.fuel(player),
+                air: (player.character.air_s / self.character_rules.breath_s.max(1.0)) as f32,
                 footsteps: player.footsteps,
                 landings: player.landings,
                 splashes: player.splashes,
@@ -1065,6 +1159,7 @@ impl ServerModule for PlayServer {
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         places.extend(self.cars.iter().map(|unit| unit.place));
+        places.extend(self.crafts.iter().map(|unit| unit.place));
         if places.is_empty() {
             places.push(self.config.start);
         }
@@ -1097,6 +1192,9 @@ impl ServerModule for PlayServer {
         if !self.world_spawned {
             self.spawn_world(context);
         }
+        if self.craft_spawned.contains(&false) {
+            self.spawn_crafts(context);
+        }
 
         for (peer, presses) in inputs
             .peers()
@@ -1110,9 +1208,28 @@ impl ServerModule for PlayServer {
                 player.use_presses = presses;
                 self.use_pressed(peer, context);
             }
+            let Some(input) = inputs.of(peer).copied() else {
+                continue;
+            };
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.gear_presses != player.gear_presses {
+                player.gear_presses = input.gear_presses;
+                self.gear_pressed(peer, &input);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.grapple_presses != player.grapple_presses {
+                player.grapple_presses = input.grapple_presses;
+                self.grapple_pressed(peer, &input, context);
+            }
         }
 
         self.drive(&inputs, dt as f32, context);
+        self.step_crafts(&inputs, dt, context);
+        self.step_special(&inputs, dt, context);
         self.walk(&inputs, dt, context);
 
         for prop in &self.props {

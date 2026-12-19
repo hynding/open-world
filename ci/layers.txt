@@ -12,6 +12,7 @@ ow-rules
 ow-ocean
 ow-character
 ow-vehicles
+ow-flight
 ow-scenario
 ow-entity
 ow-time

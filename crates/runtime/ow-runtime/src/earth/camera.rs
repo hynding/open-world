@@ -84,6 +84,7 @@ pub struct FlyCamera {
     held: HashSet<Key>,
     looking: bool,
     scroll_lines: f64,
+    near_cap_m: Option<f64>,
 }
 
 impl FlyCamera {
@@ -94,6 +95,7 @@ impl FlyCamera {
             held: HashSet::new(),
             looking: false,
             scroll_lines: 0.0,
+            near_cap_m: None,
         };
         camera.set_pose(pose);
         camera
@@ -116,6 +118,13 @@ impl FlyCamera {
             heading_rad: wrap_angle(finite(pose.heading_rad, 0.0)),
             pitch_rad: finite(pose.pitch_rad, 0.0).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD),
         };
+    }
+
+    /// Keeps the near plane no farther than `cap_m` metres, however high
+    /// the camera is, so that something followed closely is not cut away.
+    /// `None` lets the near plane grow with height again.
+    pub fn set_near_cap(&mut self, cap_m: Option<f64>) {
+        self.near_cap_m = cap_m.filter(|cap| cap.is_finite() && *cap > 0.0);
     }
 
     /// True while a pointer button is held to look around, when the pointer
@@ -258,7 +267,9 @@ impl FlyCamera {
         let eye = self.eye();
         let height = self.pose.position.height_m;
         let above = (height - ground_height_m.unwrap_or(0.0)).max(MIN_CLEARANCE_M);
-        let near = (above * NEAR_PER_HEIGHT).clamp(MIN_NEAR_M, MAX_NEAR_M);
+        let near = (above * NEAR_PER_HEIGHT)
+            .clamp(MIN_NEAR_M, MAX_NEAR_M)
+            .min(self.near_cap_m.unwrap_or(MAX_NEAR_M));
         // Far enough to reach ground standing just beyond the horizon, or
         // the far side of the globe's edge when seen from space.
         let far = ((horizon_distance_m(height.max(0.0)) + horizon_distance_m(TALLEST_GROUND_M))
@@ -386,5 +397,9 @@ mod tests {
         let Projection::Perspective { near_m, far_m, .. } =
             orbit.camera_desc(None, 15.0).projection;
         assert!(near_m >= 100_000.0 && far_m > 25_000_000.0);
+        // Following something close, the near plane stays close at any height.
+        camera.set_near_cap(Some(0.5));
+        let Projection::Perspective { near_m, .. } = camera.camera_desc(Some(0.0), 15.0).projection;
+        assert!((near_m - 0.5).abs() < 1e-6);
     }
 }

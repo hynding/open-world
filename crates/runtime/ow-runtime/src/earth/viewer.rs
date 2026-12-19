@@ -17,6 +17,9 @@ use ow_world::{DeviceReport, Governor, QualityTier};
 /// The lowest the camera sits when the map view opens, in metres above the
 /// ellipsoid, so a neighbourhood fits on screen.
 const MAP_MIN_HEIGHT_M: f64 = 1_500.0;
+/// The farthest the near plane may be while the camera follows a player,
+/// in metres: nearer than the player is to the camera in any activity.
+const FOLLOW_NEAR_M: f64 = 0.5;
 /// The map view looks this far from straight down, in radians, so that
 /// north stays up on screen.
 const MAP_TILT_RAD: f64 = 0.01;
@@ -365,18 +368,15 @@ impl EarthViewer {
                 "earth_viewer",
                 &format!(
                     "play: now {} at {:.5}, {:.5}, {height}",
-                    match status.activity {
-                        PlayerActivity::Waiting => "waiting",
-                        PlayerActivity::OnFoot => "on foot",
-                        PlayerActivity::Falling => "falling",
-                        PlayerActivity::Swimming => "swimming",
-                        PlayerActivity::Driving => "driving",
-                    },
+                    status.activity.words(),
                     place.latitude_rad.to_degrees(),
                     place.longitude_rad.to_degrees(),
                 ),
             );
         }
+        // High in the air the near plane would otherwise cut the player away.
+        self.camera
+            .set_near_cap((!self.map_on).then_some(FOLLOW_NEAR_M));
         if self.map_on {
             let mut pose = self.camera.pose();
             pose.position.latitude_rad = place.latitude_rad;

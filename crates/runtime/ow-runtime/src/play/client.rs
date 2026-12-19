@@ -19,6 +19,14 @@ const PERSON_FOCUS_M: f64 = 1.65;
 const VEHICLE_FOCUS_M: f64 = 1.0;
 /// How far behind a vehicle the camera sits compared with a person.
 const VEHICLE_DISTANCE: f64 = 1.7;
+/// How far behind an aeroplane the camera sits compared with a person.
+const PLANE_DISTANCE: f64 = 4.0;
+/// How far behind a person in the air the camera sits compared with one
+/// on the ground.
+const AIRBORNE_DISTANCE: f64 = 1.8;
+/// How far behind a person under a parachute the camera sits compared
+/// with one on the ground, so the canopy overhead is in the picture.
+const PARACHUTE_DISTANCE: f64 = 3.5;
 
 /// Which controls are held down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,6 +37,7 @@ struct Held {
     right: bool,
     sprint: bool,
     jump: bool,
+    crouch: bool,
     turn_left: bool,
     turn_right: bool,
     look_up: bool,
@@ -40,14 +49,20 @@ struct Held {
 /// character, and turns the camera.
 ///
 /// W, A, S and D move, Shift sprints, Space jumps (or pulls the handbrake),
-/// E uses what is near, V switches between the camera behind and the view
-/// from the eyes. Holding a pointer button and moving it looks around, as
+/// C crouches, E uses what is near, F works the gear (the jetpack on the
+/// ground, the wingsuit and then the parachute in the air), G fires the
+/// grappling hook where the camera looks and lets it go, and V switches
+/// between the camera behind and the view from the eyes. In water Space
+/// and C swim up and down; in an aeroplane they pull the nose up and push
+/// it down, while W and S open and close the throttle. Holding a pointer button and moving it looks around, as
 /// do the arrow keys; the wheel moves the camera nearer or farther.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayControls {
     rig: CameraRig,
     held: Held,
     use_presses: u32,
+    gear_presses: u32,
+    grapple_presses: u32,
     sequence: u32,
 }
 
@@ -58,6 +73,8 @@ impl PlayControls {
             rig: CameraRig::new(heading_rad),
             held: Held::default(),
             use_presses: 0,
+            gear_presses: 0,
+            grapple_presses: 0,
             sequence: 0,
         }
     }
@@ -85,6 +102,13 @@ impl PlayControls {
                         Key::D => self.held.right = pressed,
                         Key::ShiftLeft | Key::ShiftRight => self.held.sprint = pressed,
                         Key::Space => self.held.jump = pressed,
+                        Key::C => self.held.crouch = pressed,
+                        Key::F if pressed => {
+                            self.gear_presses = self.gear_presses.wrapping_add(1);
+                        }
+                        Key::G if pressed => {
+                            self.grapple_presses = self.grapple_presses.wrapping_add(1);
+                        }
                         Key::ArrowLeft => self.held.turn_left = pressed,
                         Key::ArrowRight => self.held.turn_right = pressed,
                         Key::ArrowUp => self.held.look_up = pressed,
@@ -125,7 +149,11 @@ impl PlayControls {
             looked_rad: ow_math::wrap_angle(self.rig.heading_rad - before) as f32,
             sprint: self.held.sprint,
             jump: self.held.jump,
+            crouch: self.held.crouch,
+            pitch_rad: self.rig.pitch_rad as f32,
             use_presses: self.use_presses,
+            gear_presses: self.gear_presses,
+            grapple_presses: self.grapple_presses,
         }
     }
 
@@ -143,18 +171,25 @@ impl PlayControls {
         ground_m: &dyn Fn(f64, f64) -> Option<f64>,
     ) -> (Geodetic, f64, f64) {
         let mut at = Geodetic::from_ecef(followed.translation);
-        let driving = activity == PlayerActivity::Driving;
+        let driving = activity.in_vehicle();
         at.height_m += if driving {
             VEHICLE_FOCUS_M
+        } else if activity.airborne() {
+            // The figure's middle, not its head: it may be lying flat.
+            PERSON_FOCUS_M * 0.5
         } else {
             PERSON_FOCUS_M
         };
         let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
         let world = FollowGround { frame, ground_m };
         let mut rig = self.rig;
-        if driving {
-            rig.distance_m *= VEHICLE_DISTANCE;
-        }
+        rig.distance_m *= match activity {
+            PlayerActivity::Flying => PLANE_DISTANCE,
+            PlayerActivity::Parachute => PARACHUTE_DISTANCE,
+            _ if driving => VEHICLE_DISTANCE,
+            _ if activity.airborne() => AIRBORNE_DISTANCE,
+            _ => 1.0,
+        };
         let view = rig.view(DVec3::new(0.0, at.height_m, 0.0), &world);
         let eye = Geodetic::from_ecef(frame.to_world(view.eye));
         (

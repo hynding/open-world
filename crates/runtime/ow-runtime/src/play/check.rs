@@ -14,10 +14,14 @@ use ow_null::NullGeodata;
 use ow_ocean::Ocean;
 use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
+use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
 use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+mod traversal;
+
+pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 
 /// The simulation and frame rate of the check, in hertz.
 const RATE_HZ: f64 = 60.0;
@@ -99,13 +103,18 @@ struct Coast {
 
 impl Coast {
     fn new() -> Result<Self, String> {
+        Self::reaching(RINGS)
+    }
+
+    /// The coast out to `rings` tiles from the start in each direction.
+    fn reaching(rings: u32) -> Result<Self, String> {
         let start = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
         let frame = LocalFrame::at(start);
         let at = TileId::containing(LEVEL, start.latitude_rad, start.longitude_rad);
         let side = usize::from(SAMPLES) + 2;
         let mut tiles = Vec::new();
-        for y in at.y.saturating_sub(RINGS)..=at.y + RINGS {
-            for x in at.x.saturating_sub(RINGS)..=at.x + RINGS {
+        for y in at.y.saturating_sub(rings)..=at.y + rings {
+            for x in at.x.saturating_sub(rings)..=at.x + rings {
                 let id = TileId::new(LEVEL, x, y).ok_or("the coast runs off the globe")?;
                 let bounds = id.bounds();
                 let step = 1.0 / f64::from(SAMPLES - 1);
@@ -221,6 +230,8 @@ struct Shared {
     input: PlayerInput,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
+    /// The shape the followed entity is drawn as, when it is a figure.
+    figure: Option<StandIn>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -245,7 +256,7 @@ impl ClientModule for Scripted {
         let input = shared.input;
         context.send_input(&input);
         shared.status = context.status.cloned();
-        shared.followed = context
+        let followed = context
             .status
             .and_then(|status| status.follow)
             .and_then(|id| {
@@ -254,8 +265,12 @@ impl ClientModule for Scripted {
                     .entities
                     .iter()
                     .find(|entity| entity.id == id)
-            })
-            .map(|entity| Geodetic::from_ecef(entity.transform.translation));
+            });
+        shared.followed = followed.map(|entity| Geodetic::from_ecef(entity.transform.translation));
+        shared.figure = followed.and_then(|entity| match entity.appearance {
+            Appearance::Figure { kind, .. } => Some(kind),
+            _ => None,
+        });
     }
 }
 
@@ -268,6 +283,8 @@ struct Session {
     frames: u32,
     lowest_clearance_m: f64,
     top_speed_m_s: f64,
+    /// Where the player was the frame before: metres east and north.
+    before: Option<(f64, f64)>,
 }
 
 /// One moment of the session, as the client saw it.
@@ -283,6 +300,21 @@ struct Moment {
     height_m: f64,
     /// Metres above the ground.
     clearance_m: f64,
+    /// Metres above the ground or the sea, as the server tells it.
+    above_m: f64,
+    /// Speed upward in metres per second.
+    climb_m_s: f64,
+    /// Health left, 0 to 1.
+    health: f64,
+    /// Fuel left, 0 to 1, or negative with no tank.
+    fuel: f64,
+    /// Breath left, 0 to 1.
+    air: f64,
+    /// The compass direction of travel since the frame before, in radians,
+    /// when it moved enough to tell.
+    course_rad: Option<f64>,
+    /// The shape the player, or what they ride, is drawn as.
+    figure: Option<StandIn>,
 }
 
 impl Moment {
@@ -292,6 +324,42 @@ impl Moment {
 }
 
 impl Session {
+    /// Begins free play at the coast's start on `physics`, with everything
+    /// else a null adapter. `adjust` may change how the session starts.
+    fn start(
+        physics: Box<dyn PhysicsPort>,
+        coast: Coast,
+        adjust: impl FnOnce(&mut PlayConfig),
+    ) -> Result<Self, String> {
+        let mut server_ports = ServerPorts::null();
+        server_ports.physics = physics;
+        server_ports.geodata = Box::new(coast.geodata());
+        let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
+        let mut config = PlayConfig::free_play(coast.start, 0.0);
+        // A flat sea, so heights in the water can be checked to the centimetre.
+        config.ocean = Ocean::calm(0.0);
+        adjust(&mut config);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        simulation
+            .server_mut()
+            .ok_or("no server half")?
+            .add_module(Box::new(PlayServer::new(config)));
+        simulation
+            .client_mut()
+            .ok_or("no client half")?
+            .add_module(Box::new(Scripted(shared.clone())));
+        Ok(Self {
+            simulation,
+            shared,
+            frame: LocalFrame::at(coast.start),
+            coast,
+            frames: 0,
+            lowest_clearance_m: f64::INFINITY,
+            top_speed_m_s: 0.0,
+            before: None,
+        })
+    }
+
     fn set(&self, change: impl FnOnce(&mut PlayerInput)) {
         change(&mut lock(&self.shared).input);
     }
@@ -310,6 +378,10 @@ impl Session {
             .height_m(place)
             .ok_or_else(|| format!("the player left the made-up coast at {place:?}"))?;
         let local = self.frame.to_local(place.to_ecef());
+        let course_rad = self.before.and_then(|(east, north)| {
+            let (d_east, d_north) = (local.x - east, -local.z - north);
+            (d_east.hypot(d_north) > 0.01).then(|| d_east.atan2(d_north))
+        });
         let moment = Moment {
             activity: status.activity,
             speed_m_s: f64::from(status.speed_m_s),
@@ -317,7 +389,16 @@ impl Session {
             north_m: -local.z,
             height_m: place.height_m,
             clearance_m: place.height_m - ground,
+            above_m: f64::from(status.above_m),
+            climb_m_s: f64::from(status.climb_m_s),
+            health: f64::from(status.health),
+            fuel: f64::from(status.fuel),
+            air: f64::from(status.air),
+            course_rad,
+            figure: shared.figure,
         };
+        drop(shared);
+        self.before = Some((moment.east_m, moment.north_m));
         if moment.activity != PlayerActivity::Waiting {
             self.lowest_clearance_m = self.lowest_clearance_m.min(moment.clearance_m);
             let slack = if moment.activity == PlayerActivity::Driving {
@@ -379,33 +460,8 @@ fn expect(condition: bool, message: impl FnOnce() -> String) -> Result<(), Strin
 /// null adapter and on a real one.
 pub fn check_play(physics: Box<dyn PhysicsPort>) -> Result<PlayReport, String> {
     use PlayerActivity::{Driving, OnFoot, Swimming};
-    let coast = Coast::new()?;
     let solid_walls = physics.capabilities().shape_casts;
-    let mut server_ports = ServerPorts::null();
-    server_ports.physics = physics;
-    server_ports.geodata = Box::new(coast.geodata());
-    let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
-    let mut config = PlayConfig::free_play(coast.start, 0.0);
-    // A flat sea, so heights in the water can be checked to the centimetre.
-    config.ocean = Ocean::calm(0.0);
-    let shared = Arc::new(Mutex::new(Shared::default()));
-    simulation
-        .server_mut()
-        .ok_or("no server half")?
-        .add_module(Box::new(PlayServer::new(config)));
-    simulation
-        .client_mut()
-        .ok_or("no client half")?
-        .add_module(Box::new(Scripted(shared.clone())));
-    let mut session = Session {
-        simulation,
-        shared,
-        frame: LocalFrame::at(coast.start),
-        coast,
-        frames: 0,
-        lowest_clearance_m: f64::INFINITY,
-        top_speed_m_s: 0.0,
-    };
+    let mut session = Session::start(physics, Coast::new()?, |_| {})?;
 
     // Stand.
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;

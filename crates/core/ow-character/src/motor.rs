@@ -28,7 +28,10 @@ pub struct Intent {
     /// Sprint on land, swim fast in water.
     pub sprint: bool,
     /// Jump. Held down, the character jumps again each time it lands.
+    /// Under water it swims up.
     pub jump: bool,
+    /// Swim down. Only means something in water.
+    pub dive: bool,
 }
 
 /// The surface under a place.
@@ -95,6 +98,8 @@ pub enum Gait {
     Tread,
     /// Swimming along.
     Swim,
+    /// Swimming with the head under water.
+    Dive,
 }
 
 /// What happened during one step.
@@ -112,6 +117,8 @@ pub struct StepReport {
     /// False when the world under the character is not known yet, so it was
     /// held where it is.
     pub world_known: bool,
+    /// True when the head was under water at the end of the step.
+    pub head_under: bool,
 }
 
 /// A person in the world.
@@ -129,6 +136,10 @@ pub struct Character {
     pub health: f64,
     /// Stamina left, in seconds of sprinting.
     pub stamina_s: f64,
+    /// Breath left, in seconds under water.
+    pub air_s: f64,
+    /// True while the head is under water.
+    pub head_under: bool,
     /// Distance covered since the last footstep, in metres.
     stride_m: f64,
     /// True while the jump control has been held since the last jump.
@@ -167,6 +178,8 @@ impl Character {
             mode: Mode::OnFoot,
             health: rules.health,
             stamina_s: rules.stamina_s,
+            air_s: rules.breath_s,
+            head_under: false,
             stride_m: 0.0,
             jump_held: false,
             winded: false,
@@ -254,6 +267,7 @@ impl Character {
             landed_m_s: None,
             splashed: false,
             world_known: true,
+            head_under: self.head_under,
         };
         if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
             report.gait = self.gait(rules, false);
@@ -301,7 +315,23 @@ impl Character {
                 dt_seconds, intent, wish, sprinting, rules, world, ground, water,
             ),
             Mode::Falling => self.fall(dt_seconds, wish, rules, world, &mut report),
-            Mode::Swimming => self.swim(dt_seconds, wish, sprinting, rules, world, water),
+            Mode::Swimming => {
+                self.swim(dt_seconds, intent, wish, sprinting, rules, world, water);
+            }
+        }
+
+        // Breath: it runs down with the head under water and comes back in
+        // the air. With none left, health goes instead.
+        self.head_under = self.mode == Mode::Swimming
+            && water.is_some_and(|surface| surface > self.position.y + rules.eye_height_m);
+        report.head_under = self.head_under;
+        if self.head_under {
+            self.air_s = (self.air_s - dt_seconds).max(0.0);
+            if self.air_s <= 0.0 {
+                self.health = (self.health - rules.drowning_per_s * dt_seconds).max(0.0);
+            }
+        } else {
+            self.air_s = (self.air_s + rules.breath_recovery * dt_seconds).min(rules.breath_s);
         }
 
         // Nothing ends a step under the ground.
@@ -458,9 +488,11 @@ impl Character {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn swim(
         &mut self,
         dt: f64,
+        intent: &Intent,
         wish: DVec3,
         sprinting: bool,
         rules: &CharacterRules,
@@ -487,7 +519,27 @@ impl Character {
 
         let under = submerged_fraction(self.position.y, rules.height_m, surface);
         let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3);
-        self.velocity.y += (lift - rules.water_drag_per_s * self.velocity.y) * dt;
+        // Swimming down, or up from under the water, works against the
+        // body's own lift; otherwise it bobs to where it floats.
+        let stroke = if !self.is_alive() {
+            None
+        } else if intent.dive {
+            Some(-rules.dive_speed_m_s)
+        } else if intent.jump && under >= 1.0 {
+            Some(rules.dive_speed_m_s)
+        } else {
+            None
+        };
+        match stroke {
+            Some(target) => {
+                let gap = target - self.velocity.y;
+                let step = rules.swim_acceleration_m_s2 * dt;
+                self.velocity.y += gap.clamp(-step, step);
+            }
+            None => {
+                self.velocity.y += (lift - rules.water_drag_per_s * self.velocity.y) * dt;
+            }
+        }
         self.slide(dt, world);
         self.turn_toward(self.velocity, dt);
         self.position.y += self.velocity.y * dt;
@@ -515,6 +567,7 @@ impl Character {
         match self.mode {
             Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,
             Mode::Falling => Gait::Fall,
+            Mode::Swimming if self.head_under => Gait::Dive,
             Mode::Swimming if speed > MOVING_M_S => Gait::Swim,
             Mode::Swimming => Gait::Tread,
             Mode::OnFoot if speed <= MOVING_M_S => Gait::Idle,
@@ -795,6 +848,80 @@ mod tests {
         assert_eq!(person.mode, Mode::OnFoot);
         let speed = flat(person.velocity).length();
         assert!(speed < rules.run_speed_m_s * 0.7 && speed > 1.0, "{speed}");
+    }
+
+    #[test]
+    fn a_swimmer_dives_holds_their_breath_and_comes_back_up() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        // Afloat where the sea is 6 m deep (z = 80).
+        let mut person = Character::new(DVec3::new(0.0, -1.6, 80.0), 0.0, &rules);
+        person.mode = Mode::Swimming;
+        run(&mut person, 3.0, Intent::default(), &rules, &world);
+        assert!(!person.head_under);
+        assert_eq!(person.air_s, rules.breath_s);
+
+        let down = Intent {
+            dive: true,
+            ..Intent::default()
+        };
+        let reports = run(&mut person, 5.0, down, &rules, &world);
+        assert!(person.head_under && reports.last().unwrap().head_under);
+        assert_eq!(reports.last().unwrap().gait, Gait::Dive);
+        assert!(person.position.y < -4.0, "{:?}", person.position);
+        // The sea floor stops the dive.
+        run(&mut person, 10.0, down, &rules, &world);
+        assert!(
+            (person.position.y - -6.0).abs() < 0.05,
+            "{:?}",
+            person.position
+        );
+        assert!(person.air_s < rules.breath_s - 10.0);
+        assert_eq!(person.health, rules.health);
+
+        // Letting go, the body floats back up and breath returns.
+        // (slowly: a body is only a little lighter than the sea).
+        run(&mut person, 40.0, Intent::default(), &rules, &world);
+        assert!(!person.head_under, "{:?}", person.position);
+        run(&mut person, 30.0, Intent::default(), &rules, &world);
+        assert_eq!(person.air_s, rules.breath_s);
+    }
+
+    #[test]
+    fn staying_under_too_long_drowns() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, -1.6, 80.0), 0.0, &rules);
+        person.mode = Mode::Swimming;
+        let down = Intent {
+            dive: true,
+            ..Intent::default()
+        };
+        run(&mut person, rules.breath_s + 5.0, down, &rules, &world);
+        assert!(person.air_s <= 0.0);
+        assert!(person.health < rules.health, "{}", person.health);
+        run(&mut person, 60.0, down, &rules, &world);
+        assert!(!person.is_alive());
+    }
+
+    #[test]
+    fn swimming_up_from_the_bottom_is_quicker_than_floating() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let start = {
+            let mut person = Character::new(DVec3::new(0.0, -6.0, 80.0), 0.0, &rules);
+            person.mode = Mode::Swimming;
+            person
+        };
+        let mut floating = start.clone();
+        run(&mut floating, 2.0, Intent::default(), &rules, &world);
+        let mut stroking = start;
+        let up = Intent {
+            jump: true,
+            ..Intent::default()
+        };
+        run(&mut stroking, 2.0, up, &rules, &world);
+        assert!(stroking.position.y > floating.position.y + 0.3);
     }
 
     #[test]

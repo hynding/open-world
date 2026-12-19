@@ -402,6 +402,39 @@ impl Hud {
                 )
             }
             PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
+            PlayerActivity::Diving => format!(
+                "Diving  {:.1} m/s   breath {:.0}%",
+                status.speed_m_s.hypot(status.climb_m_s),
+                status.air.clamp(0.0, 1.0) * 100.0
+            ),
+            PlayerActivity::Boating | PlayerActivity::Riding => {
+                format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
+            }
+            activity if activity == PlayerActivity::Flying || activity.airborne() => {
+                // Speed along the path, height over the ground or sea, and
+                // the rate of climb or descent.
+                let mut line = format!(
+                    "{}  {:.0} km/h   {:.0} m up   {:+.1} m/s",
+                    match activity {
+                        PlayerActivity::Flying => "Flying",
+                        PlayerActivity::Freefall => "Freefall",
+                        PlayerActivity::Wingsuit => "Wingsuit",
+                        PlayerActivity::Parachute => "Parachute",
+                        PlayerActivity::Jetpack => "Jetpack",
+                        _ => "On the line",
+                    },
+                    status.speed_m_s.hypot(status.climb_m_s) * 3.6,
+                    status.above_m,
+                    status.climb_m_s
+                );
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        status.fuel.clamp(0.0, 1.0) * 100.0
+                    ));
+                }
+                line
+            }
             _ => format!("{:.1} m/s", status.speed_m_s),
         };
         widgets.push(text(

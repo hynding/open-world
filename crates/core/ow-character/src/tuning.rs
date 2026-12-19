@@ -54,6 +54,14 @@ rule_struct! {
         body_density_kg_m3: 945.0,
         /// How strongly water resists moving up and down, per second.
         water_drag_per_s: 4.0,
+        /// How fast a swimmer goes down or up under water, in metres per second.
+        dive_speed_m_s: 0.9,
+        /// How long a breath lasts under water, in seconds.
+        breath_s: 45.0,
+        /// Seconds of breath won back per second with the head out.
+        breath_recovery: 6.0,
+        /// Health lost per second under water with no breath left.
+        drowning_per_s: 12.0,
         /// The most stamina, in seconds of sprinting.
         stamina_s: 20.0,
         /// The stamina needed to sprint again after running out, in seconds.
@@ -83,6 +91,9 @@ impl CharacterRules {
             fall_damage_per_m_s: 3.0,
             swim_speed_m_s: 1.6,
             swim_sprint_speed_m_s: 3.0,
+            dive_speed_m_s: 2.0,
+            breath_s: 600.0,
+            drowning_per_s: 4.0,
             stamina_s: 120.0,
             stamina_recovery: 2.0,
             ..Self::default()

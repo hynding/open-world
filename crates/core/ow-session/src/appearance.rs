@@ -24,6 +24,41 @@ pub enum StandIn {
     /// A car. The size is width, height and length; the origin is at the
     /// balance point, with the wheels reaching `ground_drop` below it.
     Car,
+    /// A light aeroplane. The size is wing span, height and length; the
+    /// origin is at the balance point, with the wheels reaching
+    /// `ground_drop` below it.
+    Plane,
+    /// An open boat. The size is width, height and length; the origin is
+    /// at the waterline amidships, with the keel `ground_drop` below it.
+    Boat,
+    /// A motorcycle with its rider. The size is width, height and length;
+    /// the origin is on the ground between the wheels.
+    Bike,
+    /// A person lying flat in the air, arms and legs spread, as in freefall
+    /// or a wingsuit. The size is arm span, body depth and height head to
+    /// toe; the origin is at the middle of the body and -Z is head first.
+    Flier,
+    /// A person hanging under an open parachute. The size is shoulder
+    /// width, the person's height and depth; the origin is at the feet and
+    /// the canopy is above.
+    Parachutist,
+    /// A standing person with a jetpack on their back. The size is as for
+    /// a person.
+    Jetpacker,
+}
+
+impl StandIn {
+    /// Every figure, in the order of their codes on the wire.
+    pub const ALL: [Self; 8] = [
+        Self::Person,
+        Self::Car,
+        Self::Plane,
+        Self::Boat,
+        Self::Bike,
+        Self::Flier,
+        Self::Parachutist,
+        Self::Jetpacker,
+    ];
 }
 
 /// What to draw for an entity.
@@ -84,10 +119,10 @@ impl Appearance {
                 ground_drop,
             } => {
                 w.u8(3);
-                w.u8(match kind {
-                    StandIn::Person => 0,
-                    StandIn::Car => 1,
-                });
+                w.u8(StandIn::ALL
+                    .iter()
+                    .position(|figure| figure == kind)
+                    .unwrap_or(0) as u8);
                 for v in size.to_array().into_iter().chain(*color) {
                     w.f32(v);
                 }
@@ -114,11 +149,10 @@ impl Appearance {
                 asset: r.string()?.to_owned(),
             }),
             3 => {
-                let kind = match r.u8()? {
-                    0 => StandIn::Person,
-                    1 => StandIn::Car,
-                    other => return Err(WireError::UnknownTag(other)),
-                };
+                let code = r.u8()?;
+                let kind = *StandIn::ALL
+                    .get(usize::from(code))
+                    .ok_or(WireError::UnknownTag(code))?;
                 let size = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
                 let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
                 Ok(Self::Figure {

@@ -7,7 +7,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 1;
+pub const PLAY_FORMAT_VERSION: u32 = 2;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 
@@ -34,8 +34,9 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
 
 /// What a player's controls ask for, sent every frame.
 ///
-/// The same message serves on foot and in a vehicle: forward and back become
-/// the accelerator and brake, right and left the steering, jump the handbrake.
+/// The same message serves on foot and in every vehicle: forward and back
+/// become the accelerator and brake, right and left the steering, jump the
+/// handbrake. In the air, jump and crouch pull the nose up and push it down.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PlayerInput {
     /// Counts up with every message, so the server can drop late ones.
@@ -50,11 +51,20 @@ pub struct PlayerInput {
     pub looked_rad: f32,
     /// Sprint.
     pub sprint: bool,
-    /// Jump, or the handbrake in a vehicle.
+    /// Jump, or the handbrake in a vehicle, or up in water and in the air.
     pub jump: bool,
+    /// Crouch: down in water and in the air.
+    pub crouch: bool,
+    /// How far the camera looks above the horizon, in radians.
+    pub pitch_rad: f32,
     /// How many times the use control has been pressed since the session
     /// began. The server acts when the count goes up.
     pub use_presses: u32,
+    /// How many times the gear control has been pressed: it opens the
+    /// wingsuit, then the parachute, and starts and stops the jetpack.
+    pub gear_presses: u32,
+    /// How many times the grappling hook has been fired or let go.
+    pub grapple_presses: u32,
 }
 
 impl PlayerInput {
@@ -70,8 +80,11 @@ impl PlayerInput {
         w.f32(self.right);
         w.f32(self.heading_rad);
         w.f32(self.looked_rad);
-        w.u8(u8::from(self.sprint) | u8::from(self.jump) << 1);
+        w.u8(u8::from(self.sprint) | u8::from(self.jump) << 1 | u8::from(self.crouch) << 2);
+        w.f32(self.pitch_rad);
         w.varint(u64::from(self.use_presses));
+        w.varint(u64::from(self.gear_presses));
+        w.varint(u64::from(self.grapple_presses));
         w.into_bytes()
     }
 
@@ -95,7 +108,12 @@ impl PlayerInput {
         let heading_rad = angle(r.f32()?);
         let looked_rad = angle(r.f32()?);
         let flags = r.u8()?;
-        let use_presses = r.varint()?.min(u64::from(u32::MAX)) as u32;
+        let pitch_rad = angle(r.f32()?).clamp(-1.57, 1.57);
+        let mut presses =
+            || -> Result<u32, WireError> { Ok(r.varint()?.min(u64::from(u32::MAX)) as u32) };
+        let use_presses = presses()?;
+        let gear_presses = presses()?;
+        let grapple_presses = presses()?;
         Ok(Self {
             sequence,
             forward,
@@ -104,7 +122,11 @@ impl PlayerInput {
             looked_rad,
             sprint: flags & 1 != 0,
             jump: flags & 2 != 0,
+            crouch: flags & 4 != 0,
+            pitch_rad,
             use_presses,
+            gear_presses,
+            grapple_presses,
         })
     }
 }
@@ -121,8 +143,83 @@ pub enum PlayerActivity {
     Falling,
     /// Afloat.
     Swimming,
-    /// At the controls of a vehicle.
+    /// At the controls of a car.
     Driving,
+    /// Under water.
+    Diving,
+    /// Falling far enough to steer the fall.
+    Freefall,
+    /// Gliding in a wingsuit.
+    Wingsuit,
+    /// Under an open parachute.
+    Parachute,
+    /// Flying a jetpack.
+    Jetpack,
+    /// Hanging on a grappling line.
+    Swinging,
+    /// At the controls of an aeroplane.
+    Flying,
+    /// At the helm of a boat.
+    Boating,
+    /// Riding a motorcycle.
+    Riding,
+}
+
+impl PlayerActivity {
+    /// Every activity, in the order of their codes on the wire.
+    pub const ALL: [Self; 14] = [
+        Self::Waiting,
+        Self::OnFoot,
+        Self::Falling,
+        Self::Swimming,
+        Self::Driving,
+        Self::Diving,
+        Self::Freefall,
+        Self::Wingsuit,
+        Self::Parachute,
+        Self::Jetpack,
+        Self::Swinging,
+        Self::Flying,
+        Self::Boating,
+        Self::Riding,
+    ];
+
+    /// A few plain words for the activity, such as "on foot".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::OnFoot => "on foot",
+            Self::Falling => "falling",
+            Self::Swimming => "swimming",
+            Self::Driving => "driving",
+            Self::Diving => "diving",
+            Self::Freefall => "in freefall",
+            Self::Wingsuit => "gliding",
+            Self::Parachute => "under a parachute",
+            Self::Jetpack => "on a jetpack",
+            Self::Swinging => "swinging",
+            Self::Flying => "flying",
+            Self::Boating => "boating",
+            Self::Riding => "riding",
+        }
+    }
+
+    /// True in a vehicle of any kind.
+    pub fn in_vehicle(self) -> bool {
+        matches!(
+            self,
+            Self::Driving | Self::Flying | Self::Boating | Self::Riding
+        )
+    }
+
+    /// True when the player is off the ground and out of the water by more
+    /// than a jump.
+    pub fn airborne(self) -> bool {
+        matches!(
+            self,
+            Self::Freefall | Self::Wingsuit | Self::Parachute | Self::Jetpack | Self::Swinging
+        )
+    }
 }
 
 /// What the server tells one player about themselves, every tick.
@@ -144,6 +241,15 @@ pub struct PlayerStatus {
     pub gear: i8,
     /// Engine speed when driving, in turns per minute.
     pub engine_rpm: f32,
+    /// Height above the ground or the sea under the player, in metres.
+    pub above_m: f32,
+    /// Speed upward in metres per second; negative going down.
+    pub climb_m_s: f32,
+    /// Fuel left in whatever is being flown, 0 to 1; negative when there
+    /// is nothing with a tank.
+    pub fuel: f32,
+    /// Breath left, 0 to 1.
+    pub air: f32,
     /// Footsteps since the session began, for sound.
     pub footsteps: u32,
     /// Landings since the session began, for sound.
@@ -196,18 +302,19 @@ impl PlayerStatus {
         w.varint(u64::from(PLAY_FORMAT_VERSION));
         w.varint(self.tick);
         w.varint(self.follow.map_or(0, |id| id.0.saturating_add(1)));
-        w.u8(match self.activity {
-            PlayerActivity::Waiting => 0,
-            PlayerActivity::OnFoot => 1,
-            PlayerActivity::Falling => 2,
-            PlayerActivity::Swimming => 3,
-            PlayerActivity::Driving => 4,
-        });
+        w.u8(PlayerActivity::ALL
+            .iter()
+            .position(|activity| *activity == self.activity)
+            .unwrap_or(0) as u8);
         w.f32(self.speed_m_s);
         w.f32(self.health);
         w.f32(self.stamina);
         w.signed_varint(i64::from(self.gear));
         w.f32(self.engine_rpm);
+        w.f32(self.above_m);
+        w.f32(self.climb_m_s);
+        w.f32(self.fuel);
+        w.f32(self.air);
         w.varint(u64::from(self.footsteps));
         w.varint(u64::from(self.landings));
         w.varint(u64::from(self.splashes));
@@ -229,14 +336,10 @@ impl PlayerStatus {
             0 => None,
             id => Some(NetId(id - 1)),
         };
-        let activity = match r.u8()? {
-            0 => PlayerActivity::Waiting,
-            1 => PlayerActivity::OnFoot,
-            2 => PlayerActivity::Falling,
-            3 => PlayerActivity::Swimming,
-            4 => PlayerActivity::Driving,
-            other => return Err(WireError::UnknownTag(other)),
-        };
+        let code = r.u8()?;
+        let activity = *PlayerActivity::ALL
+            .get(usize::from(code))
+            .ok_or(WireError::UnknownTag(code))?;
         let small = |v: u64| v.min(u64::from(u32::MAX)) as u32;
         Ok(Self {
             tick,
@@ -247,6 +350,10 @@ impl PlayerStatus {
             stamina: r.f32()?,
             gear: r.signed_varint()?.clamp(-1, 16) as i8,
             engine_rpm: r.f32()?,
+            above_m: r.f32()?,
+            climb_m_s: r.f32()?,
+            fuel: r.f32()?,
+            air: r.f32()?,
             footsteps: small(r.varint()?),
             landings: small(r.varint()?),
             splashes: small(r.varint()?),
@@ -277,7 +384,11 @@ mod tests {
             looked_rad: -0.01,
             sprint: true,
             jump: false,
+            crouch: true,
+            pitch_rad: 0.4,
             use_presses: 3,
+            gear_presses: 2,
+            grapple_presses: 1,
         };
         let bytes = input.encode();
         assert_eq!(message_kind(&bytes), Some(MessageKind::Input));
@@ -287,12 +398,31 @@ mod tests {
             forward: 40.0,
             right: f32::NAN,
             heading_rad: f32::INFINITY,
+            pitch_rad: 9.0,
             ..input
         };
         let tamed = PlayerInput::decode(&wild.encode()).unwrap();
         assert_eq!(tamed.forward, 1.0);
         assert_eq!(tamed.right, 0.0);
         assert_eq!(tamed.heading_rad, 0.0);
+        assert_eq!(tamed.pitch_rad, 1.57);
+    }
+
+    #[test]
+    fn every_activity_round_trips_and_has_words() {
+        for activity in PlayerActivity::ALL {
+            let status = PlayerStatus {
+                activity,
+                ..PlayerStatus::default()
+            };
+            assert_eq!(
+                PlayerStatus::decode(&status.encode()).unwrap().activity,
+                activity
+            );
+            assert!(!activity.words().is_empty());
+        }
+        assert!(PlayerActivity::Flying.in_vehicle() && !PlayerActivity::Flying.airborne());
+        assert!(PlayerActivity::Wingsuit.airborne() && !PlayerActivity::Wingsuit.in_vehicle());
     }
 
     #[test]
@@ -306,6 +436,10 @@ mod tests {
             stamina: 0.25,
             gear: -1,
             engine_rpm: 2_400.0,
+            above_m: 310.5,
+            climb_m_s: -4.5,
+            fuel: 0.6,
+            air: 1.0,
             footsteps: 12,
             landings: 1,
             splashes: 2,
