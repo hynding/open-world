@@ -150,6 +150,9 @@ struct Play {
     followed: Option<Geodetic>,
     /// What the player was last seen doing, so a change can be logged.
     activity: Option<PlayerActivity>,
+    /// Whether the last line logged for `activity` could say how high the
+    /// player was.
+    height_logged: bool,
 }
 
 impl EarthViewer {
@@ -163,6 +166,7 @@ impl EarthViewer {
                 sounds: PlaySounds::new(),
                 followed: None,
                 activity: None,
+                height_logged: false,
             }),
             camera: FlyCamera::new(config.start),
             terrain: None,
@@ -340,18 +344,27 @@ impl EarthViewer {
                 .view(&followed.transform, status.activity, &ground_m);
         let place = Geodetic::from_ecef(followed.transform.translation);
         play.followed = Some(place);
-        // A change is logged once the ground there has been drawn, so the
-        // line can say how far above it the player is.
-        if play.activity != Some(status.activity)
-            && let Some(ground) = ground_m(place.latitude_rad, place.longitude_rad)
-        {
+        // A change is logged as it happens. The line says how far above the
+        // ground the player is only when the fine ground there is drawn; a
+        // coarse tile can be hundreds of metres out. A line that could not
+        // say is written again when the ground arrives.
+        let drawn = terrain.is_some_and(TerrainLayer::is_settled);
+        let above = ground_m(place.latitude_rad, place.longitude_rad)
+            .filter(|_| drawn)
+            .map(|ground| place.height_m - ground);
+        let changed = play.activity != Some(status.activity);
+        if changed || (above.is_some() && !play.height_logged) {
             play.activity = Some(status.activity);
-            let above = place.height_m - ground;
+            play.height_logged = above.is_some();
+            let height = match above {
+                Some(above) => format!("{above:.1} m above the ground"),
+                None => "the ground there not yet drawn".to_owned(),
+            };
             context.ports.telemetry.log(
                 Severity::Info,
                 "earth_viewer",
                 &format!(
-                    "play: now {} at {:.5}, {:.5}, {:.1} m above the ground",
+                    "play: now {} at {:.5}, {:.5}, {height}",
                     match status.activity {
                         PlayerActivity::Waiting => "waiting",
                         PlayerActivity::OnFoot => "on foot",
@@ -361,7 +374,6 @@ impl EarthViewer {
                     },
                     place.latitude_rad.to_degrees(),
                     place.longitude_rad.to_degrees(),
-                    above
                 ),
             );
         }
