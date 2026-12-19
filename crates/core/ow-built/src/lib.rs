@@ -15,8 +15,9 @@ mod polygon;
 mod tile;
 
 pub use mesh::{
-    BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, TreeLook,
-    buildings_mesh, door_of, roads_mesh, trees_mesh, trees_mesh_as, trunk_of,
+    Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, TreeLook,
+    WALL_SECTIONS, breach_of, buildings_mesh, buildings_mesh_as, door_of, roads_mesh, trees_mesh,
+    trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{

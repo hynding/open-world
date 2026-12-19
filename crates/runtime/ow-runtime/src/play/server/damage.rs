@@ -71,6 +71,8 @@ pub struct DamageWatch {
     pub pieces: usize,
     /// How many trees have come down in this session.
     pub felled: u32,
+    /// How many holes have been knocked in walls in this session.
+    pub breached: u32,
     /// How many things are on fire.
     pub burning: usize,
     /// How many things have burnt out.
@@ -120,6 +122,7 @@ struct PieceUnit {
 
 /// The damage done in a session and the things it has left lying about.
 pub(super) struct Damage {
+    pub(super) walls: super::breach::Walls,
     pub(super) rules: DestructionRules,
     pub(super) fire_rules: FireRules,
     pub(super) book: DamageBook,
@@ -145,6 +148,7 @@ pub(super) struct Damage {
 impl Damage {
     pub(super) fn new(rules: DestructionRules, fire_rules: FireRules, book: DamageBook) -> Self {
         Self {
+            walls: super::breach::Walls::default(),
             rules,
             fire_rules,
             book,
@@ -292,7 +296,7 @@ impl Damage {
 
     /// Puts one loose piece into the world.
     #[allow(clippy::too_many_arguments)]
-    fn throw(
+    pub(super) fn throw(
         &mut self,
         context: &mut ServerContext<'_>,
         transform: Transform,
@@ -501,6 +505,9 @@ impl PlayServer {
                 .collect();
             self.damage
                 .look(&places, &tiles, context.ports.physics.as_mut());
+            let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
+            let built: Vec<&ow_built::BuiltTile> = self.ground.built_tiles().collect();
+            self.damage.walls.look(&cars, &built);
         }
 
         // Blows from the cars.
@@ -511,6 +518,7 @@ impl PlayServer {
         // Each car's loss of speed this tick and the speed it had, in
         // metres per second.
         let mut crashes: Vec<(usize, f64, f64)> = Vec::new();
+        let mut moving: Vec<super::breach::Moving> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
@@ -539,6 +547,13 @@ impl PlayServer {
             } else {
                 state.linear_velocity
             };
+            if f64::from(struck_at.length()) >= self.damage.rules.least_speed_m_s {
+                moving.push(super::breach::Moving {
+                    car: index,
+                    middle: state.transform.translation,
+                    velocity: struck_at,
+                });
+            }
             let to_car = state.transform.rotation.inverse();
             let reached: Vec<TreeKey> = self
                 .damage
@@ -641,6 +656,8 @@ impl PlayServer {
             }
         }
 
+        self.step_walls(dt, &moving, context);
+
         for (index, lost_m_s, from_m_s) in crashes {
             let (share, harm) = ow_destruction::crash(lost_m_s, dt, &self.damage.rules);
             let Some(unit) = self.cars.get_mut(index) else {
@@ -725,6 +742,7 @@ impl PlayServer {
                 trunks: self.damage.trunk_count(),
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
+                breached: self.damage.breached(),
                 burning: self.damage.fire_told.0,
                 burnt_out: self.damage.fire_told.1,
                 tiles_held: self.ground.built_tiles().map(|tile| tile.id).collect(),

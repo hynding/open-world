@@ -71,6 +71,20 @@ cannot live in the tiles, and there has been no saved game at all.
   (`destruction.repair_dollars_per_tonne`), which takes
   `destruction.repair_seconds` for a wreck while nobody drives it. The
   status message carries the car's damage (play messages version 5).
+- **A wall gives way in sections.** A building's outline is divided
+  into 32 sections counted round from its first corner
+  (`ow_built::WALL_SECTIONS`), and a `Condition` has a bit for each. A
+  car whose front reaches a wall strikes the section there with the
+  energy of its speed toward the wall, so scraping along a wall does
+  nothing. A low building with a pitched roof is taken to be timber and
+  anything else masonry, since the tiles do not say: with the rules as
+  shipped a car breaks a timber section at about 22 m/s and a masonry
+  one at about 35 m/s. A section that gives way is drawn as a hole 3 m
+  wide and 2.4 m high (`breach_of`, `buildings_mesh_as`), opening into
+  the room if the building has one and into a dark hollow if not, and
+  comes down as rubble outside it. The wall stays solid: the rubble is
+  taken to block the gap, and the car is stopped and damaged as by any
+  wall.
 - **Rules**: `destruction.*` and `fire.*` are in force and are listed
   by `PlayServer::rules_in_force` with every other rule.
 
@@ -93,11 +107,15 @@ cannot live in the tiles, and there has been no saved game at all.
 
 ## Not yet done
 
-- Only trees are broken or burnt, and only the player's car breaks
-  them or is damaged. Buildings and street fittings neither break nor
-  burn yet, traffic, aircraft, boats and motorcycles take no damage, and
-  a car's damage is not in the save; `Condition` and `ObjectKind` have
-  room for buildings and fittings.
+- Only trees and wall sections are broken, only trees burn, and only
+  the player's car breaks them or is damaged. Street fittings neither
+  break nor burn yet, buildings do not burn or fall down, traffic,
+  aircraft, boats and motorcycles take no damage, and a car's damage is
+  not in the save; `Condition` and `ObjectKind` have room for fittings.
+- A hole in a wall cannot be gone through, is the same size whatever
+  struck it, is placed to the nearest thirty-second of the outline (so
+  up to a few metres from the blow on a very large building), and
+  cannot be mended. A building with every section gone still stands.
 - Fire in a tile nobody is near waits until the tile is read again.
 - Fire has no flames, smoke or sound of its own: a burning tree is
   drawn with a crown the colour of flame.

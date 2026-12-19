@@ -18,6 +18,7 @@ use ow_session::{
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod breach;
 mod craft;
 mod damage;
 mod fire;

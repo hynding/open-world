@@ -31,6 +31,25 @@ const INSIDE_WALL: [u8; 3] = [226, 221, 210];
 const FLOOR: [u8; 3] = [150, 122, 92];
 /// The colour of a ceiling, as sRGB.
 const CEILING: [u8; 3] = [236, 236, 232];
+/// How many sections a building's outline is divided into for damage:
+/// each is a thirty-second of the way round, counted from the first
+/// corner in the order the corners are stored.
+pub const WALL_SECTIONS: u32 = 32;
+/// The width of the hole a knocked-out wall section leaves, in metres.
+const BREACH_WIDTH_M: f64 = 3.0;
+/// The height of the hole a knocked-out wall section leaves, in metres.
+const BREACH_HEIGHT_M: f64 = 2.4;
+/// The least wall left between a hole and the wall's corners, in metres.
+const BREACH_MARGIN_M: f64 = 0.2;
+/// The narrowest hole a short wall is given, in metres.
+const NARROWEST_BREACH_M: f64 = 0.8;
+/// The least wall left over a hole, in metres.
+const BREACH_UNDER_EAVES_M: f64 = 0.3;
+/// How far behind a hole the dark inside of a building with no room is
+/// drawn, in metres.
+const BREACH_DEPTH_M: f64 = 0.9;
+/// The colour of the unlit inside seen through a hole, as sRGB.
+const BREACH_DARK: [u8; 3] = [34, 31, 28];
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
@@ -234,6 +253,150 @@ struct DoorInWall {
     width: f64,
 }
 
+/// A hole knocked in a wall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Breach {
+    /// The middle of the hole at the foot of the wall.
+    pub point: GeoPoint,
+    /// The height of the foot of the wall, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// The compass direction that leads through the hole into the
+    /// building, in radians clockwise from north.
+    pub inward_rad: f64,
+    /// The width of the hole, in metres.
+    pub width_m: f64,
+    /// The height of the hole, in metres.
+    pub height_m: f64,
+}
+
+/// A hole's place in its wall: the wall's number in the order the corners
+/// are stored, the wall's first corner, the unit direction along it, its
+/// length, the distance of the hole's middle along it, and the hole's
+/// width and height, all in metres.
+struct BreachInWall {
+    wall: usize,
+    from: (f64, f64),
+    along: (f64, f64),
+    length: f64,
+    middle: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Where the hole of wall section `section` is, given the corners in the
+/// order stored. `None` for a section past the last, an outline with no
+/// length, or a wall too short or too low for a hole.
+fn breach_in_wall(corners: &[(f64, f64)], wall_height: f64, section: u32) -> Option<BreachInWall> {
+    let count = corners.len();
+    if count < 3 || section >= WALL_SECTIONS {
+        return None;
+    }
+    let wall = |index: usize| {
+        let from = corners.get(index).copied()?;
+        let to = corners.get((index + 1) % count).copied()?;
+        Some((from, to, (to.0 - from.0).hypot(to.1 - from.1)))
+    };
+    let around: f64 = (0..count)
+        .filter_map(wall)
+        .map(|(_, _, length)| length)
+        .sum();
+    if !positive(around) {
+        return None;
+    }
+    let mut left = (f64::from(section) + 0.5) / f64::from(WALL_SECTIONS) * around;
+    for index in 0..count {
+        let (from, to, length) = wall(index)?;
+        if left > length && index + 1 < count {
+            left -= length;
+            continue;
+        }
+        let width = BREACH_WIDTH_M.min(length - 2.0 * BREACH_MARGIN_M);
+        let height = BREACH_HEIGHT_M.min(wall_height - BREACH_UNDER_EAVES_M);
+        if width.is_nan() || width < NARROWEST_BREACH_M || height.is_nan() || height < 1.0 {
+            return None;
+        }
+        let reach = width / 2.0 + BREACH_MARGIN_M;
+        return Some(BreachInWall {
+            wall: index,
+            from,
+            along: ((to.0 - from.0) / length, (to.1 - from.1) / length),
+            length,
+            middle: left.clamp(reach, length - reach),
+            width,
+            height,
+        });
+    }
+    None
+}
+
+/// The wall section of `building` nearest to `point`, and how far from
+/// the outline the point is, in metres. `None` for a building with no
+/// outline.
+pub fn wall_section_near(building: &Building, point: GeoPoint) -> Option<(u32, f64)> {
+    let first = building.footprint.first().copied()?;
+    if building.footprint.len() < 3 {
+        return None;
+    }
+    let base = f64::from(building.base_m);
+    let site = Site::at(first, base);
+    let corners = local_corners(building, &site);
+    let (east, north, _) = site.local(point, base);
+    let count = corners.len();
+    let mut around = 0.0;
+    // The nearest point of the outline: how far away, and how far round.
+    let mut best: Option<(f64, f64)> = None;
+    for index in 0..count {
+        let from = corners.get(index).copied()?;
+        let to = corners.get((index + 1) % count).copied()?;
+        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        if length < 1e-6 {
+            continue;
+        }
+        let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
+        let run = ((east - from.0) * along.0 + (north - from.1) * along.1).clamp(0.0, length);
+        let away = (east - from.0 - along.0 * run).hypot(north - from.1 - along.1 * run);
+        if best.is_none_or(|(least, _)| away < least) {
+            best = Some((away, around + run));
+        }
+        around += length;
+    }
+    let (away, round) = best?;
+    if !positive(around) || !away.is_finite() {
+        return None;
+    }
+    let section = (round / around * f64::from(WALL_SECTIONS)) as u32;
+    Some((section.min(WALL_SECTIONS - 1), away))
+}
+
+/// The hole that knocking out wall section `section` of `building`
+/// leaves, or `None` when the section's wall is too short or too low for
+/// one.
+pub fn breach_of(building: &Building, section: u32) -> Option<Breach> {
+    let first = building.footprint.first().copied()?;
+    let base = f64::from(building.base_m);
+    let site = Site::at(first, base);
+    let corners = local_corners(building, &site);
+    let hole = breach_in_wall(&corners, f64::from(building.height_m), section)?;
+    let side = if signed_area_m2(&corners) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let inward = (-hole.along.1 * side, hole.along.0 * side);
+    let at = Geodetic::from_ecef(site.world(
+        hole.from.0 + hole.along.0 * hole.middle,
+        hole.from.1 + hole.along.1 * hole.middle,
+        0.0,
+    ));
+    Some(Breach {
+        point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+        base_m: building.base_m,
+        inward_rad: inward.0.atan2(inward.1),
+        width_m: hole.width,
+        height_m: hole.height,
+    })
+}
+
 /// The building's corners in metres east and north of its first corner,
 /// in the order stored.
 fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
@@ -345,7 +508,7 @@ fn wall_pieces(
     pieces
 }
 
-fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
+fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lost_walls: u32) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -390,6 +553,32 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
             ))
         })
         .collect();
+    // The holes of knocked-out wall sections, each with its wall as the
+    // doorways have theirs.
+    let breaches: Vec<(usize, (f64, f64, f64, f64))> = (0..WALL_SECTIONS)
+        .filter(|section| lost_walls & (1 << section) != 0)
+        .filter_map(|section| {
+            let hole = breach_in_wall(&stored, wall_height, section)?;
+            let (wall, middle) = if reversed {
+                let count = stored.len();
+                (
+                    (2 * count - 2 - hole.wall) % count,
+                    hole.length - hole.middle,
+                )
+            } else {
+                (hole.wall, hole.middle)
+            };
+            Some((
+                wall,
+                (
+                    middle - hole.width / 2.0,
+                    middle + hole.width / 2.0,
+                    0.0,
+                    hole.height,
+                ),
+            ))
+        })
+        .collect();
     let tone = 0.92 + 0.16 * variation(first);
     let wall = linear(building.wall_color, tone);
     let roof = linear(building.roof_color, tone);
@@ -398,14 +587,93 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
     let bottom = |index: usize| site.world(corner(index).0, corner(index).1, 0.0);
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
-    if doorways.is_empty() {
+    if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
             mesh.quad(
                 [bottom(index), bottom(index + 1), top(index + 1), top(index)],
                 wall,
             );
         }
+    } else if doorways.is_empty() {
+        // A building nobody goes into, with holes knocked in it: the
+        // walls around the holes, and the dark inside behind each.
+        let dark = linear(BREACH_DARK, 1.0);
+        for index in 0..count {
+            let (from, to) = (corner(index), corner(index + 1));
+            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            if length < 1e-6 {
+                continue;
+            }
+            let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
+            let inward = (-along.1, along.0);
+            let here: Vec<_> = breaches
+                .iter()
+                .filter(|(wall, _)| *wall == index)
+                .map(|(_, hole)| *hole)
+                .collect();
+            let at = |distance: f64, up: f64, inset: f64| {
+                site.world(
+                    from.0 + along.0 * distance + inward.0 * inset,
+                    from.1 + along.1 * distance + inward.1 * inset,
+                    up,
+                )
+            };
+            for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
+                mesh.quad(
+                    [
+                        at(start, low, 0.0),
+                        at(end, low, 0.0),
+                        at(end, high, 0.0),
+                        at(start, high, 0.0),
+                    ],
+                    wall,
+                );
+            }
+            for (start, end, low, high) in here {
+                let (start, end) = (start.max(0.0), end.min(length));
+                let d = BREACH_DEPTH_M;
+                // The back, the two sides, the ground and the top of the
+                // hollow, all facing whoever looks in.
+                mesh.quad(
+                    [
+                        at(start, low, d),
+                        at(end, low, d),
+                        at(end, high, d),
+                        at(start, high, d),
+                    ],
+                    dark,
+                );
+                mesh.quad(
+                    [
+                        at(start, low, 0.0),
+                        at(start, low, d),
+                        at(start, high, d),
+                        at(start, high, 0.0),
+                    ],
+                    dark,
+                );
+                mesh.quad(
+                    [
+                        at(end, low, d),
+                        at(end, low, 0.0),
+                        at(end, high, 0.0),
+                        at(end, high, d),
+                    ],
+                    dark,
+                );
+                mesh.quad(
+                    [
+                        at(start, high, 0.0),
+                        at(start, high, d),
+                        at(end, high, d),
+                        at(end, high, 0.0),
+                    ],
+                    dark,
+                );
+            }
+        }
     } else {
+        let holes: Vec<_> = doorways.iter().chain(breaches.iter()).copied().collect();
         // A building with a door has walls with doorways in them, and a
         // room inside: the walls' inside faces, a floor and a ceiling.
         let floor = doorways
@@ -424,7 +692,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
             let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
             // The corners run counter-clockwise, so inside is to the left.
             let inward = (-along.1, along.0);
-            let here: Vec<_> = doorways
+            let here: Vec<_> = holes
                 .iter()
                 .filter(|(wall, _)| *wall == index)
                 .map(|(_, door)| *door)
@@ -547,6 +815,13 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place]) {
 
 /// The mesh of every building in a tile.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
+    buildings_mesh_as(tile, &|_| 0)
+}
+
+/// The mesh of the buildings in a tile, each with the wall sections
+/// knocked out that `lost_walls` names, one bit a section, when asked
+/// with the building's place in the tile's list.
+pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, building) in tile.buildings.iter().enumerate() {
         let places: Vec<&Place> = tile
@@ -554,7 +829,7 @@ pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
             .iter()
             .filter(|place| place.building as usize == index)
             .collect();
-        add_building(&mut mesh, building, &places);
+        add_building(&mut mesh, building, &places, lost_walls(index as u32));
     }
     mesh
 }
@@ -1109,5 +1384,97 @@ mod tests {
         tile.places[0].building = 9;
         assert_eq!(door_of(&tile, &tile.places[0]), None);
         check_sound(&buildings_mesh(&tile));
+    }
+    #[test]
+    fn a_knocked_out_wall_section_leaves_a_hole_where_it_was() {
+        let mut tile = sample();
+        tile.places.clear();
+        let building = tile.buildings[0].clone();
+        let whole = buildings_mesh(&tile);
+        // Every section of this house has a hole to give, each in a
+        // different place, and the nearest section to a hole's middle is
+        // its own.
+        let mut seen = Vec::new();
+        for section in 0..WALL_SECTIONS {
+            let hole = breach_of(&building, section).unwrap();
+            assert!(hole.width_m >= NARROWEST_BREACH_M && hole.width_m <= BREACH_WIDTH_M);
+            assert!(hole.height_m <= f64::from(building.height_m));
+            let (near, away) = wall_section_near(&building, hole.point).unwrap();
+            assert!(away < 0.01, "{away}");
+            assert!(near.abs_diff(section) <= 1, "{near} for {section}");
+            seen.push((hole.point.longitude_deg, hole.point.latitude_deg));
+        }
+        seen.dedup();
+        assert!(seen.len() > 16);
+        assert!(breach_of(&building, WALL_SECTIONS).is_none());
+
+        // Section 2 is on the first wall, the south one: its hole leads north.
+        let hole = breach_of(&building, 2).unwrap();
+        assert!(hole.inward_rad.abs() < 0.01, "{}", hole.inward_rad);
+        let mesh = buildings_mesh_as(&tile, &|_| 1 << 2);
+        check_sound(&mesh);
+        assert!(mesh.triangle_count() > whole.triangle_count());
+        let site = Site::at(building.footprint[0], f64::from(building.base_m));
+        let (east, north, _) = site.local(hole.point, f64::from(building.base_m));
+        let crossed = |mesh: &BuiltMesh, a: DVec3, b: DVec3| {
+            let (a, b) = (a - mesh.center, b - mesh.center);
+            mesh.indices.chunks(3).any(|t| {
+                let p = |i: usize| Vec3::from_array(mesh.positions[t[i] as usize]).as_dvec3();
+                let (v0, v1, v2) = (p(0), p(1), p(2));
+                let n = (v1 - v0).cross(v2 - v0);
+                let (da, db) = ((a - v0).dot(n), (b - v0).dot(n));
+                if da * db >= 0.0 {
+                    return false;
+                }
+                let hit = a + (b - a) * (da / (da - db));
+                let inside = |p: DVec3, q: DVec3| (q - p).cross(hit - p).dot(n) >= 0.0;
+                inside(v0, v1) && inside(v1, v2) && inside(v2, v0)
+            })
+        };
+        // Through the hole a metre up, the wall's face is gone; the dark
+        // back of the hollow is further in.
+        let outside = site.world(east, north - 0.5, 1.0);
+        let just_in = site.world(east, north + 0.5, 1.0);
+        let deep = site.world(east, north + 1.5, 1.0);
+        assert!(crossed(&whole, outside, just_in));
+        assert!(!crossed(&mesh, outside, just_in));
+        assert!(crossed(&mesh, outside, deep));
+        // Over the hole and beside it the wall still stands.
+        let over = hole.height_m + 0.2;
+        assert!(crossed(
+            &mesh,
+            site.world(east, north - 0.5, over),
+            site.world(east, north + 0.5, over)
+        ));
+        let beside = hole.width_m / 2.0 + 0.5;
+        assert!(crossed(
+            &mesh,
+            site.world(east + beside, north - 0.5, 1.0),
+            site.world(east + beside, north + 0.5, 1.0)
+        ));
+        // The same hole whichever way the corners run.
+        let mut turned = tile.clone();
+        turned.buildings[0].footprint.reverse();
+        let other = wall_section_near(&turned.buildings[0], hole.point)
+            .unwrap()
+            .0;
+        let back = buildings_mesh_as(&turned, &|_| 1 << other);
+        check_sound(&back);
+        assert!(!crossed(&back, outside, just_in));
+        assert!(crossed(&back, outside, deep));
+    }
+
+    #[test]
+    fn a_hole_in_a_shop_wall_opens_into_its_room() {
+        let tile = sample();
+        let building = tile.buildings[0].clone();
+        // The north wall, away from the door.
+        let far = (0..WALL_SECTIONS)
+            .filter_map(|section| Some((section, breach_of(&building, section)?)))
+            .find(|(_, hole)| (hole.inward_rad.abs() - std::f64::consts::PI).abs() < 0.01)
+            .unwrap();
+        let mesh = buildings_mesh_as(&tile, &|_| 1 << far.0);
+        check_sound(&mesh);
+        assert!(mesh.triangle_count() > buildings_mesh(&tile).triangle_count());
     }
 }

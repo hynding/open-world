@@ -23,6 +23,7 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod breach;
 mod damage;
 mod day;
 mod fire;
@@ -30,6 +31,7 @@ mod replay;
 mod town;
 mod traversal;
 
+pub use breach::{BreachReport, check_breach};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use fire::{FireReport, check_fire};
@@ -65,6 +67,8 @@ const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 const HOUSE_HALF_DEPTH_M: f64 = 5.0;
 /// The height of the house's walls, in metres.
 const HOUSE_HEIGHT_M: f32 = 6.0;
+/// The height of the made-up cabin's walls, in metres.
+const CABIN_HEIGHT_M: f32 = 4.0;
 /// The middle of the made-up shop, in metres east of the start.
 const SHOP_EAST_M: f64 = 40.0;
 /// The middle of the made-up shop, in metres north of the start.
@@ -155,6 +159,9 @@ struct Coast {
     /// the start, one tree standing well apart from it to the east, and
     /// one beside the start.
     grove_north_m: Option<f64>,
+    /// A timber cabin, the size of the house with a pitched roof, across
+    /// the way north with its middle this many metres north of the start.
+    cabin_north_m: Option<f64>,
 }
 
 impl Coast {
@@ -201,6 +208,7 @@ impl Coast {
             town: false,
             saplings: None,
             grove_north_m: None,
+            cabin_north_m: None,
         })
     }
 
@@ -282,6 +290,15 @@ impl Coast {
         }
     }
 
+    /// The made-up cabin: low, with a pitched roof, across the way north.
+    fn cabin(&self, north_m: f64) -> Building {
+        let mut cabin = self.block(SAPLINGS_EAST_M, north_m);
+        cabin.height_m = CABIN_HEIGHT_M;
+        cabin.roof = Roof::Gabled;
+        cabin.roof_height_m = 1.5;
+        cabin
+    }
+
     /// A row of young trees from west to east, close enough together
     /// that a car going north must strike one.
     fn saplings(&self, north_m: f64, height_m: f32, gap_m: f64) -> Vec<Tree> {
@@ -347,6 +364,12 @@ impl Coast {
             let mut things = BuiltTile::empty(id);
             if id == house_tile {
                 things.buildings.push(self.house());
+            }
+            if let Some(north_m) = self.cabin_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.cabin(north_m));
+                }
             }
             if let Some((north_m, height_m, gap_m)) = self.saplings {
                 things
