@@ -4,10 +4,13 @@ use crate::earth::{
     BuiltLayer, CameraPose, FlyCamera, LayerStats, SkyLayer, TerrainLayer, TerrainStats, TileInbox,
     Tour, place_labels,
 };
+use crate::play::{Hud, PlayControls, PlaySounds};
 use crate::{ClientContext, ClientModule};
+use ow_geo::Geodetic;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
+use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
 
@@ -31,6 +34,11 @@ const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
 const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
 /// The share of their full distance names are shown from at eye height.
 const GROUND_LABEL_REACH: f64 = 0.12;
+/// Ground lower than this, in metres above the ellipsoid's sea level, is
+/// drawn as water on the small map.
+const MAP_WATER_BELOW_M: f64 = -0.02;
+/// Standing on ground this high or higher, in metres, the surf is not heard.
+const SURF_HEARD_BELOW_M: f64 = 12.0;
 /// The height of the credit line, in logical pixels.
 const CREDIT_TEXT_PX: f32 = 11.0;
 /// The gap between the credit line and the screen's corner, in logical
@@ -67,6 +75,10 @@ pub struct EarthViewerConfig {
     /// Start in the map view: straight down with north up. M switches
     /// between the map and the ground view.
     pub map: bool,
+    /// Play rather than fly: the keys steer the player's character, the
+    /// camera follows it, and the play interface and sounds are on. The
+    /// server needs a [`crate::play::PlayServer`] for anything to happen.
+    pub play: bool,
 }
 
 impl EarthViewerConfig {
@@ -86,6 +98,7 @@ impl EarthViewerConfig {
             built: true,
             labels: true,
             map: false,
+            play: false,
         }
     }
 }
@@ -96,7 +109,11 @@ impl EarthViewerConfig {
 /// button or the arrow keys look around, the wheel changes height, Shift
 /// flies faster, M opens and closes the map view, L shows and hides place
 /// names, Tab starts or stops the tour and Escape closes the application.
+///
+/// When playing, the movement keys belong to the character instead; see
+/// [`PlayControls`].
 pub struct EarthViewer {
+    play: Option<Play>,
     config: EarthViewerConfig,
     camera: FlyCamera,
     terrain: Option<TerrainLayer>,
@@ -124,11 +141,26 @@ pub struct EarthViewer {
     frames: u64,
 }
 
+/// What the viewer keeps while the player plays.
+struct Play {
+    controls: PlayControls,
+    hud: Hud,
+    sounds: PlaySounds,
+    /// Where the followed entity was last seen.
+    followed: Option<Geodetic>,
+}
+
 impl EarthViewer {
     /// A viewer that starts as `config` says.
     pub fn new(config: EarthViewerConfig) -> Self {
         let touring = config.tour.as_ref().is_some_and(|tour| !tour.is_empty());
         Self {
+            play: config.play.then(|| Play {
+                controls: PlayControls::new(config.start.heading_rad),
+                hud: Hud::new(),
+                sounds: PlaySounds::new(),
+                followed: None,
+            }),
             camera: FlyCamera::new(config.start),
             terrain: None,
             built: None,
@@ -228,6 +260,7 @@ impl EarthViewer {
         view: &ow_world::View,
         viewport: ow_port_platform::Viewport,
         above_ground_m: f64,
+        status: Option<&PlayerStatus>,
     ) -> UiFrame {
         let mut widgets = Vec::new();
         if self.labels_on
@@ -262,7 +295,98 @@ impl EarthViewer {
                 },
             });
         }
+        if let (Some(play), Some(status)) = (&self.play, status) {
+            widgets.extend(play.hud.widgets(status));
+        }
         UiFrame { widgets }
+    }
+
+    /// True while the keys steer a character rather than the camera.
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// Sends the player's controls, puts the camera behind whatever the
+    /// server says to follow, and keeps the small map and the sounds up to
+    /// date. Returns false until there is something to follow.
+    fn advance_play(&mut self, context: &mut ClientContext<'_>) -> bool {
+        let Some(play) = &mut self.play else {
+            return false;
+        };
+        let input = play.controls.handle(context.input, context.elapsed_seconds);
+        context.send_input(&input);
+        let Some(status) = context.status else {
+            return false;
+        };
+        let followed = status.follow.and_then(|id| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .find(|entity| entity.id == id)
+        });
+        let Some(followed) = followed else {
+            return false;
+        };
+        let terrain = self.terrain.as_ref();
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
+        };
+        let (eye, heading_rad, pitch_rad) =
+            play.controls
+                .view(&followed.transform, status.activity, &ground_m);
+        let place = Geodetic::from_ecef(followed.transform.translation);
+        play.followed = Some(place);
+        if self.map_on {
+            let mut pose = self.camera.pose();
+            pose.position.latitude_rad = place.latitude_rad;
+            pose.position.longitude_rad = place.longitude_rad;
+            self.camera.set_pose(pose);
+        } else {
+            self.camera.set_pose(CameraPose {
+                position: eye,
+                heading_rad,
+                pitch_rad,
+            });
+        }
+        if play.hud.map_is_due() {
+            let cars: Vec<Geodetic> = context
+                .snapshot
+                .entities
+                .iter()
+                .filter(|entity| {
+                    entity.id != followed.id
+                        && matches!(
+                            entity.appearance,
+                            Appearance::Figure {
+                                kind: StandIn::Car,
+                                ..
+                            }
+                        )
+                })
+                .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+                .collect();
+            let roads = self.built.iter().flat_map(BuiltLayer::roads);
+            play.hud
+                .map_mut()
+                .draw(place, heading_rad, roads, &cars, |latitude, longitude| {
+                    ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)
+                });
+        }
+        let near_sea = if status.activity == PlayerActivity::Swimming {
+            1.0
+        } else {
+            ground_m(place.latitude_rad, place.longitude_rad).map_or(0.0, |height| {
+                1.0 - (height / SURF_HEARD_BELOW_M).clamp(0.0, 1.0)
+            })
+        };
+        play.sounds.update(
+            context.ports.audio.as_mut(),
+            status,
+            near_sea as f32,
+            context.elapsed_seconds as f32,
+        );
+        true
     }
 
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
@@ -351,6 +475,10 @@ impl ClientModule for EarthViewer {
             if let Some(ground) = ground {
                 self.camera.keep_above(ground);
             }
+        } else if self.play.is_some() {
+            // Until the server has put the player in the world the camera
+            // waits where it started.
+            self.advance_play(context);
         } else if self.map_on {
             self.advance_map(context, ground);
         } else {
@@ -382,8 +510,12 @@ impl ClientModule for EarthViewer {
             self.camera.apply_input(context.input);
             self.camera.advance(context.elapsed_seconds, ground);
         }
-        if self.camera.is_looking() != self.pointer_captured {
-            self.pointer_captured = self.camera.is_looking();
+        let looking = match &self.play {
+            Some(play) => play.controls.is_looking(),
+            None => self.camera.is_looking(),
+        };
+        if looking != self.pointer_captured {
+            self.pointer_captured = looking;
             context
                 .ports
                 .platform
@@ -425,7 +557,7 @@ impl ClientModule for EarthViewer {
                     "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
                      built: {} tiles shown to level {}, {} loaded; camera at {:.1} m, ground {:.1} m; \
                      tile memory {:.0} MB of {:.0} MB allowed \
-                     (terrain {:.0} MB, built {:.0} MB)",
+                     (terrain {:.0} MB, built {:.0} MB); detail reduced to fit: terrain x{:.2}, built x{:.2}",
                     self.frames,
                     terrain.shown,
                     terrain.finest_level_shown,
@@ -438,7 +570,9 @@ impl ClientModule for EarthViewer {
                     (terrain.bytes + built.bytes) as f64 / 1_048_576.0,
                     self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0,
                     terrain.bytes as f64 / 1_048_576.0,
-                    built.bytes as f64 / 1_048_576.0
+                    built.bytes as f64 / 1_048_576.0,
+                    f64::from(terrain.coarsened_percent.max(100)) / 100.0,
+                    f64::from(built.coarsened_percent.max(100)) / 100.0
                 ),
             );
         }
@@ -448,6 +582,7 @@ impl ClientModule for EarthViewer {
             &view,
             context.viewport,
             place.height_m - ground.unwrap_or(0.0),
+            context.status,
         ));
         let light = self
             .sky

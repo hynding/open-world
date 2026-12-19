@@ -8,7 +8,7 @@
 mod body;
 mod shape;
 
-pub use body::{BodyDesc, BodyKind, BodyState};
+pub use body::{BodyDesc, BodyKind, BodyState, MassProperties};
 pub use shape::{ColliderDesc, Shape};
 
 use ow_math::{DVec3, Transform, Vec3};
@@ -62,6 +62,8 @@ pub struct PhysicsCapabilities {
     pub triangle_meshes: bool,
     /// Height field colliders are supported.
     pub height_fields: bool,
+    /// Shapes can be swept through the world with [`PhysicsPort::cast_shape`].
+    pub shape_casts: bool,
 }
 
 /// What a ray hit.
@@ -74,6 +76,17 @@ pub struct RayHit {
     /// The hit position in world metres.
     pub point: DVec3,
     /// The unit surface normal at the hit.
+    pub normal: Vec3,
+}
+
+/// What a swept shape hit first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeHit {
+    /// The body that was hit.
+    pub body: BodyId,
+    /// How far the shape travelled before touching, in metres.
+    pub distance_m: f64,
+    /// The unit surface normal of the thing hit, pointing back at the shape.
     pub normal: Vec3,
 }
 
@@ -127,10 +140,21 @@ pub trait PhysicsPort: Send {
     ) -> Result<(), PhysicsError>;
     /// Applies a force in newtons at the centre of mass for the next step.
     fn apply_force(&mut self, body: BodyId, force: Vec3) -> Result<(), PhysicsError>;
+    /// Applies a force in newtons at a point in world metres for the next
+    /// step. A point away from the centre of mass also turns the body.
+    fn apply_force_at_point(
+        &mut self,
+        body: BodyId,
+        force: Vec3,
+        point: DVec3,
+    ) -> Result<(), PhysicsError>;
     /// Applies an instant change of momentum in newton seconds at the centre of mass.
     fn apply_impulse(&mut self, body: BodyId, impulse: Vec3) -> Result<(), PhysicsError>;
     /// Applies a turning force in newton metres for the next step.
     fn apply_torque(&mut self, body: BodyId, torque: Vec3) -> Result<(), PhysicsError>;
+
+    /// The mass of a body and where it balances, from its colliders.
+    fn body_mass(&self, body: BodyId) -> Result<MassProperties, PhysicsError>;
 
     /// Advances the world by `dt_seconds`.
     fn step(&mut self, dt_seconds: f32);
@@ -146,6 +170,19 @@ pub trait PhysicsPort: Send {
         max_distance_m: f64,
         ignore: Option<BodyId>,
     ) -> Option<RayHit>;
+
+    /// Sweeps a shape from a starting transform along a direction and finds
+    /// the first thing it touches within `max_distance_m`. The direction need
+    /// not be unit length. `ignore` skips one body, usually the mover. Sensors
+    /// are never hit. Adapters without the capability return `None`.
+    fn cast_shape(
+        &self,
+        shape: &Shape,
+        from: Transform,
+        direction: Vec3,
+        max_distance_m: f64,
+        ignore: Option<BodyId>,
+    ) -> Option<ShapeHit>;
 
     /// Moves the physics origin, in world metres. Engines that compute in 32
     /// bits use it to stay accurate far from the world's zero.

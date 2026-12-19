@@ -141,6 +141,179 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         })
     });
 
+    report.check("free fall matches half g t squared", || {
+        let start = FAR_ORIGIN + DVec3::new(-300.0, 1_000.0, 0.0);
+        let ball = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Dynamic,
+                Transform::from_translation(start),
+            )),
+            "create",
+        )?;
+        must(
+            port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
+            "collider",
+        )?;
+        step_for(port, 2.0);
+        let fallen = start.y
+            - must(port.body_state(ball), "body_state")?
+                .transform
+                .translation
+                .y;
+        must(port.remove_body(ball), "remove")?;
+        // 0.5 * 9.81 * 2^2 = 19.62 m; fixed-step integration is allowed 2 percent.
+        ensure((fallen - 19.62).abs() < 0.4, || {
+            format!("fell {fallen} m in two seconds, expected 19.62")
+        })
+    });
+
+    report.check("mass comes from the colliders", || {
+        let at = FAR_ORIGIN + DVec3::new(40.0, 300.0, 40.0);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, Transform::from_translation(at));
+        desc.gravity_scale = 0.0;
+        let body = must(port.create_body(desc), "create_body")?;
+        let mut collider = ColliderDesc::new(Shape::Cuboid {
+            half_extents_m: Vec3::new(1.0, 0.5, 2.0),
+        });
+        collider.density_kg_m3 = 250.0;
+        must(port.add_collider(body, collider), "add_collider")?;
+        let mass = must(port.body_mass(body), "body_mass")?;
+        must(port.remove_body(body), "remove_body")?;
+        // 2 x 1 x 4 metres at 250 kilograms a cubic metre.
+        ensure((mass.mass_kg - 2_000.0).abs() < 2.0, || {
+            format!("mass is {} kg, expected 2000", mass.mass_kg)
+        })?;
+        ensure(mass.center_of_mass.approx_eq(at, 1e-3), || {
+            format!("balance point {:?}, expected {at:?}", mass.center_of_mass)
+        })?;
+        // A box turns most easily about its longest axis.
+        let inertia = mass.inertia_kg_m2;
+        ensure(inertia.z < inertia.x && inertia.x < inertia.y, || {
+            format!("turning resistance {inertia:?} is not ordered z < x < y")
+        })?;
+        ensure_err(port.body_mass(BodyId(0xDEAD_BEEF)), "body_mass")
+    });
+
+    report.check("a force gives force over mass", || {
+        let at = FAR_ORIGIN + DVec3::new(-40.0, 300.0, 40.0);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, Transform::from_translation(at));
+        desc.gravity_scale = 0.0;
+        let body = must(port.create_body(desc), "create_body")?;
+        must(
+            port.add_collider(
+                body,
+                ColliderDesc::new(Shape::Cuboid {
+                    half_extents_m: Vec3::splat(0.5),
+                }),
+            ),
+            "add_collider",
+        )?;
+        // One cubic metre of water is 1000 kg; 2000 N for one second.
+        for _ in 0..60 {
+            must(
+                port.apply_force(body, Vec3::new(2_000.0, 0.0, 0.0)),
+                "apply_force",
+            )?;
+            port.step(STEP_SECONDS);
+        }
+        let state = must(port.body_state(body), "body_state")?;
+        must(port.remove_body(body), "remove_body")?;
+        ensure((state.linear_velocity.x - 2.0).abs() < 0.05, || {
+            format!(
+                "speed after one second is {} m/s, expected 2",
+                state.linear_velocity.x
+            )
+        })?;
+        ensure(state.angular_velocity.length() < 1e-3, || {
+            "a force through the balance point made the body spin".to_owned()
+        })
+    });
+
+    report.check("a force off centre also turns the body", || {
+        let at = FAR_ORIGIN + DVec3::new(-40.0, 300.0, -40.0);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, Transform::from_translation(at));
+        desc.gravity_scale = 0.0;
+        let body = must(port.create_body(desc), "create_body")?;
+        must(
+            port.add_collider(
+                body,
+                ColliderDesc::new(Shape::Cuboid {
+                    half_extents_m: Vec3::splat(0.5),
+                }),
+            ),
+            "add_collider",
+        )?;
+        // Pushing along +X at a point on the +Z side turns the body about +Y.
+        for _ in 0..30 {
+            let now = must(port.body_state(body), "body_state")?
+                .transform
+                .translation;
+            must(
+                port.apply_force_at_point(
+                    body,
+                    Vec3::new(500.0, 0.0, 0.0),
+                    now + DVec3::new(0.0, 0.0, 0.5),
+                ),
+                "apply_force_at_point",
+            )?;
+            port.step(STEP_SECONDS);
+        }
+        let state = must(port.body_state(body), "body_state")?;
+        must(port.remove_body(body), "remove_body")?;
+        ensure(state.linear_velocity.x > 0.1, || {
+            format!("the body did not move: {:?}", state.linear_velocity)
+        })?;
+        ensure(state.angular_velocity.y > 0.1, || {
+            format!("the body did not turn: {:?}", state.angular_velocity)
+        })?;
+        ensure_err(
+            port.apply_force_at_point(BodyId(0xDEAD_BEEF), Vec3::X, at),
+            "apply_force_at_point",
+        )
+    });
+
+    report.check("a turning force spins a body about its axis", || {
+        let at = FAR_ORIGIN + DVec3::new(40.0, 300.0, -40.0);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, Transform::from_translation(at));
+        desc.gravity_scale = 0.0;
+        let body = must(port.create_body(desc), "create_body")?;
+        must(
+            port.add_collider(body, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
+            "add_collider",
+        )?;
+        for _ in 0..30 {
+            must(
+                port.apply_torque(body, Vec3::new(0.0, 100.0, 0.0)),
+                "apply_torque",
+            )?;
+            port.step(STEP_SECONDS);
+        }
+        let state = must(port.body_state(body), "body_state")?;
+        must(port.remove_body(body), "remove_body")?;
+        ensure(
+            state.angular_velocity.y > 0.1
+                && state.angular_velocity.x.abs() < 1e-3
+                && state.angular_velocity.z.abs() < 1e-3,
+            || format!("spin is {:?}", state.angular_velocity),
+        )?;
+        ensure(state.transform.translation.approx_eq(at, 1e-3), || {
+            "a pure turning force moved the body".to_owned()
+        })
+    });
+
+    if !capabilities.shape_casts {
+        report.check("an adapter without sweeps says nothing was hit", || {
+            let hit = port.cast_shape(
+                &Shape::Sphere { radius_m: 0.5 },
+                Transform::from_translation(FAR_ORIGIN),
+                Vec3::new(0.0, -1.0, 0.0),
+                100.0,
+                None,
+            );
+            ensure(hit.is_none(), || "a sweep hit something".to_owned())
+        });
+    }
+
     if capabilities.collisions {
         report.check("a falling sphere comes to rest on a static box", || {
             let ground_at = FAR_ORIGIN + DVec3::new(200.0, 0.0, 200.0);
@@ -179,32 +352,6 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
             })?;
             ensure(state.linear_velocity.length() < 0.05, || {
                 format!("ball still moving at {:?}", state.linear_velocity)
-            })
-        });
-
-        report.check("free fall matches half g t squared", || {
-            let start = FAR_ORIGIN + DVec3::new(-300.0, 1_000.0, 0.0);
-            let ball = must(
-                port.create_body(BodyDesc::new(
-                    BodyKind::Dynamic,
-                    Transform::from_translation(start),
-                )),
-                "create",
-            )?;
-            must(
-                port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
-                "collider",
-            )?;
-            step_for(port, 2.0);
-            let fallen = start.y
-                - must(port.body_state(ball), "body_state")?
-                    .transform
-                    .translation
-                    .y;
-            must(port.remove_body(ball), "remove")?;
-            // 0.5 * 9.81 * 2^2 = 19.62 m; fixed-step integration is allowed 2 percent.
-            ensure((fallen - 19.62).abs() < 0.4, || {
-                format!("fell {fallen} m in two seconds, expected 19.62")
             })
         });
 
@@ -256,6 +403,58 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
             })?;
             ensure(miss.is_none(), || {
                 "a ray pointing away still hit".to_owned()
+            })?;
+            ensure(ignored.is_none(), || {
+                "the ignored body was still hit".to_owned()
+            })
+        });
+    }
+
+    if capabilities.collisions && capabilities.shape_casts {
+        report.check("a swept shape stops where it touches", || {
+            let at = FAR_ORIGIN + DVec3::new(600.0, 0.0, -400.0);
+            let wall = must(
+                port.create_body(BodyDesc::new(
+                    BodyKind::Static,
+                    Transform::from_translation(at),
+                )),
+                "create",
+            )?;
+            must(
+                port.add_collider(
+                    wall,
+                    ColliderDesc::new(Shape::Cuboid {
+                        half_extents_m: Vec3::new(5.0, 5.0, 1.0),
+                    }),
+                ),
+                "collider",
+            )?;
+            port.step(STEP_SECONDS);
+            let capsule = Shape::Capsule {
+                half_height_m: 0.6,
+                radius_m: 0.3,
+            };
+            let from = Transform::from_translation(at + DVec3::new(0.0, 0.0, 10.0));
+            let hit = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, None);
+            let short = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 5.0, None);
+            let away = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, 1.0), 50.0, None);
+            let ignored =
+                port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, Some(wall));
+            must(port.remove_body(wall), "remove")?;
+            let hit = hit.ok_or("the sweep missed the wall ahead of it")?;
+            ensure_eq(hit.body, wall, "the body hit")?;
+            // The wall's face is at +1, the capsule's side 0.3 from its axis.
+            ensure((hit.distance_m - 8.7).abs() < 0.02, || {
+                format!("sweep distance {} m, expected 8.7", hit.distance_m)
+            })?;
+            ensure(hit.normal.approx_eq(Vec3::Z, 0.02), || {
+                format!("sweep normal {:?}, expected +Z", hit.normal)
+            })?;
+            ensure(short.is_none(), || {
+                "a sweep shorter than the gap still hit".to_owned()
+            })?;
+            ensure(away.is_none(), || {
+                "a sweep pointing away still hit".to_owned()
             })?;
             ensure(ignored.is_none(), || {
                 "the ignored body was still hit".to_owned()

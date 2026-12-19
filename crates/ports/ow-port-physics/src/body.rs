@@ -1,6 +1,6 @@
 //! Rigid body descriptions and state.
 
-use ow_math::{Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 
 /// How a body moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,4 +65,16 @@ pub struct BodyState {
     pub angular_velocity: Vec3,
     /// True when the engine has put the body to sleep because it is at rest.
     pub sleeping: bool,
+}
+
+/// How heavy a body is and how its mass is spread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MassProperties {
+    /// Mass in kilograms. Zero for a body with no solid collider.
+    pub mass_kg: f32,
+    /// The balance point in world metres.
+    pub center_of_mass: DVec3,
+    /// Resistance to turning about each of the body's own axes, in kilogram
+    /// metres squared.
+    pub inertia_kg_m2: Vec3,
 }

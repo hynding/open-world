@@ -1,11 +1,11 @@
 //! The client half: it receives snapshots and presents them.
 
 use crate::{ClientPorts, OriginTracker, Presenter};
-use ow_port_net::NetEvent;
+use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
-use ow_session::Snapshot;
+use ow_session::{MessageKind, PlayerInput, PlayerStatus, Snapshot, message_kind};
 
 /// What a client module can reach during a frame.
 pub struct ClientContext<'a> {
@@ -13,6 +13,8 @@ pub struct ClientContext<'a> {
     pub ports: &'a mut ClientPorts,
     /// The most recent snapshot received from the server.
     pub snapshot: &'a Snapshot,
+    /// What the server last said about this player, once it has said anything.
+    pub status: Option<&'a PlayerStatus>,
     /// Input since the previous frame, in the order it happened.
     pub input: &'a [InputEvent],
     /// The size of the drawing area.
@@ -24,6 +26,15 @@ pub struct ClientContext<'a> {
 }
 
 impl ClientContext<'_> {
+    /// Sends this player's controls to the server. A message that is lost
+    /// is replaced by the next frame's.
+    pub fn send_input(&mut self, input: &PlayerInput) {
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::Unreliable, input.encode());
+    }
+
     /// Sets the camera, moving the renderer's origin to stay near it.
     pub fn set_camera(&mut self, camera: CameraDesc) {
         if let Some(origin) = self.origin.update(camera.transform.translation) {
@@ -57,6 +68,7 @@ pub struct Client {
     presenter: Presenter,
     origin: OriginTracker,
     snapshot: Snapshot,
+    status: Option<PlayerStatus>,
     snapshots_received: u64,
     started: bool,
     exit_requested: bool,
@@ -71,6 +83,7 @@ impl Client {
             presenter: Presenter::new(),
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
+            status: None,
             snapshots_received: 0,
             started: false,
             exit_requested: false,
@@ -112,25 +125,42 @@ impl Client {
             let NetEvent::Message { bytes, .. } = event else {
                 continue;
             };
-            match Snapshot::decode(&bytes) {
-                // Unreliable delivery can reorder; an older snapshot is dropped.
-                Ok(snapshot) if snapshot.tick >= self.snapshot.tick => {
-                    self.snapshot = snapshot;
-                    self.snapshots_received += 1;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    self.ports.telemetry.log(
-                        Severity::Warning,
-                        "client",
-                        &format!("snapshot dropped: {error}"),
-                    );
-                }
+            let outcome = match message_kind(&bytes) {
+                Some(MessageKind::Snapshot) => Snapshot::decode(&bytes).map(|snapshot| {
+                    // Unreliable delivery can reorder; an older snapshot is dropped.
+                    if snapshot.tick >= self.snapshot.tick {
+                        self.snapshot = snapshot;
+                        self.snapshots_received += 1;
+                    }
+                }),
+                Some(MessageKind::Status) => PlayerStatus::decode(&bytes).map(|status| {
+                    if self
+                        .status
+                        .as_ref()
+                        .is_none_or(|held| status.tick >= held.tick)
+                    {
+                        self.status = Some(status);
+                    }
+                }),
+                // Not for a client, or not ours at all.
+                Some(MessageKind::Input) | None => Ok(()),
+            };
+            if let Err(error) = outcome {
+                self.ports.telemetry.log(
+                    Severity::Warning,
+                    "client",
+                    &format!("message dropped: {error}"),
+                );
             }
         }
     }
 
-    /// Runs one frame: receive snapshots, present them, then run every module.
+    /// What the server last said about this player.
+    pub fn status(&self) -> Option<&PlayerStatus> {
+        self.status.as_ref()
+    }
+
+    /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
         self.receive();
         if let Err(error) = self
@@ -150,6 +180,7 @@ impl Client {
             modules,
             origin,
             snapshot,
+            status,
             started,
             exit_requested,
             ..
@@ -157,6 +188,7 @@ impl Client {
         let mut context = ClientContext {
             ports,
             snapshot,
+            status: status.as_ref(),
             input: &input,
             viewport,
             elapsed_seconds,

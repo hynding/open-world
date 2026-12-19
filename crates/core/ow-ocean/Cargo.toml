@@ -1,0 +1,14 @@
+[package]
+name = "ow-ocean"
+description = "The sea surface: tide, swell and how much of a body the water carries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+
+[lints]
+workspace = true

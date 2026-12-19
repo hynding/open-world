@@ -10,6 +10,7 @@
 mod client;
 pub mod earth;
 mod origin;
+pub mod play;
 mod ports;
 mod presentation;
 mod primitives;
@@ -21,6 +22,6 @@ pub use client::{Client, ClientContext, ClientModule};
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
-pub use primitives::{cuboid_mesh, plane_mesh, sphere_mesh};
-pub use server::{Server, ServerContext, ServerModule};
+pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+pub use server::{PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use simulation::Simulation;

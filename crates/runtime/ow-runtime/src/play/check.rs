@@ -1,0 +1,480 @@
+//! The headless play check.
+//!
+//! One scripted session on a made-up stretch of coast: stand, walk to the
+//! car, get in, drive, stop, get out, run down the beach, swim and come
+//! back. It runs the whole path (controls over the network port, the play
+//! session on the server, status and snapshots back) and is the same for
+//! every physics adapter, so an adapter's own tests can call it.
+
+use crate::play::{PlayConfig, PlayServer};
+use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_null::NullGeodata;
+use ow_ocean::Ocean;
+use ow_port_geodata::TileAddress;
+use ow_port_physics::PhysicsPort;
+use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
+use ow_terrain::TerrainTile;
+use ow_world::TilesetIndex;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// The simulation and frame rate of the check, in hertz.
+const RATE_HZ: f64 = 60.0;
+/// The tile level of the made-up coast; tiles are about 300 m across.
+const LEVEL: u8 = 16;
+/// Heights along one side of a tile, so samples are under 5 m apart.
+const SAMPLES: u16 = 65;
+/// How many tiles the coast reaches from the start in each direction.
+const RINGS: u32 = 3;
+/// The height of the flat ground the session starts on, in metres.
+const LAND_M: f64 = 10.0;
+/// How much the land rises for each metre north of the start.
+const LAND_RISE: f64 = 0.03;
+/// The beach begins this many metres south of the start.
+const BEACH_STARTS_M: f64 = 20.0;
+/// The beach ends this many metres south of the start, at the sea floor.
+const BEACH_ENDS_M: f64 = 100.0;
+/// The height of the sea floor, in metres: 6 m under a sea at zero.
+const SEA_FLOOR_M: f64 = -6.0;
+/// How far a person's feet may be under the ground, in metres, before the
+/// check says they fell through.
+const FEET_SLACK_M: f64 = 0.35;
+/// How far a car's balance point may be under the ground, in metres.
+const CAR_SLACK_M: f64 = 0.05;
+
+/// What the scripted session measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayReport {
+    /// How far the person walked to the car, in metres.
+    pub walked_m: f64,
+    /// How far the car was driven, in metres.
+    pub drove_m: f64,
+    /// The fastest the car went, in metres per second.
+    pub top_speed_m_s: f64,
+    /// How far the person swam, in metres.
+    pub swam_m: f64,
+    /// The lowest the followed person or car was against the ground under
+    /// them at any moment, in metres. Negative is below the ground.
+    pub lowest_clearance_m: f64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// The height of the made-up coast, in metres, at a distance north of the
+/// start in metres.
+fn coast_height_m(north_m: f64) -> f64 {
+    if north_m >= -BEACH_STARTS_M {
+        LAND_M + LAND_RISE * north_m.clamp(0.0, 400.0)
+    } else if north_m > -BEACH_ENDS_M {
+        let along = (-north_m - BEACH_STARTS_M) / (BEACH_ENDS_M - BEACH_STARTS_M);
+        LAND_M + (SEA_FLOOR_M - LAND_M) * along
+    } else {
+        SEA_FLOOR_M
+    }
+}
+
+/// The made-up coast.
+struct Coast {
+    start: Geodetic,
+    tiles: Vec<TerrainTile>,
+}
+
+impl Coast {
+    fn new() -> Result<Self, String> {
+        let start = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
+        let frame = LocalFrame::at(start);
+        let at = TileId::containing(LEVEL, start.latitude_rad, start.longitude_rad);
+        let side = usize::from(SAMPLES) + 2;
+        let mut tiles = Vec::new();
+        for y in at.y.saturating_sub(RINGS)..=at.y + RINGS {
+            for x in at.x.saturating_sub(RINGS)..=at.x + RINGS {
+                let id = TileId::new(LEVEL, x, y).ok_or("the coast runs off the globe")?;
+                let bounds = id.bounds();
+                let step = 1.0 / f64::from(SAMPLES - 1);
+                let mut heights = Vec::with_capacity(side * side);
+                for row in 0..side {
+                    for column in 0..side {
+                        // The stored grid has a ring of one sample outside the tile.
+                        let v = (row as f64 - 1.0) * step;
+                        let u = (column as f64 - 1.0) * step;
+                        let place = Geodetic::new(
+                            bounds.south_rad + v * bounds.height_rad(),
+                            bounds.west_rad + u * bounds.width_rad(),
+                            0.0,
+                        );
+                        let north_m = -frame.to_local(place.to_ecef()).z;
+                        heights.push(coast_height_m(north_m) as f32);
+                    }
+                }
+                tiles.push(
+                    TerrainTile::new(id, SAMPLES, heights, Vec::new())
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+        }
+        Ok(Self { start, tiles })
+    }
+
+    fn geodata(&self) -> NullGeodata {
+        let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
+        let mut geodata = NullGeodata::new();
+        for tile in &self.tiles {
+            let id = tile.id();
+            index.add_range(LEVEL, id.x, id.y, id.x, id.y);
+            geodata.insert_tile(
+                TileAddress {
+                    layer: "terrain".to_owned(),
+                    state: "base".to_owned(),
+                    level: LEVEL,
+                    x: id.x,
+                    y: id.y,
+                },
+                tile.encode(),
+            );
+        }
+        geodata.insert_index("terrain", "base", index.to_text().into_bytes());
+        geodata
+    }
+
+    /// The height of the ground at a place, as the tiles give it.
+    fn height_m(&self, at: Geodetic) -> Option<f64> {
+        let tile = self.tiles.iter().find(|tile| {
+            tile.id()
+                .bounds()
+                .contains(at.latitude_rad, at.longitude_rad)
+        })?;
+        let bounds = tile.id().bounds();
+        let u = (at.longitude_rad - bounds.west_rad) / bounds.width_rad();
+        let v = (at.latitude_rad - bounds.south_rad) / bounds.height_rad();
+        Some(tile.sample_height_m(u, v))
+    }
+}
+
+/// What the script and the client share.
+#[derive(Default)]
+struct Shared {
+    input: PlayerInput,
+    status: Option<PlayerStatus>,
+    followed: Option<Geodetic>,
+}
+
+fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    // A poisoned lock still holds the last state written, which is all the
+    // check reads.
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The client: sends the scripted controls and notes what comes back.
+struct Scripted(Arc<Mutex<Shared>>);
+
+impl ClientModule for Scripted {
+    fn name(&self) -> &str {
+        "scripted_player"
+    }
+
+    fn frame(&mut self, context: &mut ClientContext<'_>) {
+        let mut shared = lock(&self.0);
+        shared.input.sequence = shared.input.sequence.wrapping_add(1);
+        let input = shared.input;
+        context.send_input(&input);
+        shared.status = context.status.cloned();
+        shared.followed = context
+            .status
+            .and_then(|status| status.follow)
+            .and_then(|id| {
+                context
+                    .snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == id)
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation));
+    }
+}
+
+/// The running session.
+struct Session {
+    simulation: Simulation,
+    shared: Arc<Mutex<Shared>>,
+    coast: Coast,
+    frame: LocalFrame,
+    frames: u32,
+    lowest_clearance_m: f64,
+    top_speed_m_s: f64,
+}
+
+/// One moment of the session, as the client saw it.
+#[derive(Debug, Clone, Copy)]
+struct Moment {
+    activity: PlayerActivity,
+    speed_m_s: f64,
+    /// Metres east of the start.
+    east_m: f64,
+    /// Metres north of the start.
+    north_m: f64,
+    /// Metres above the ellipsoid.
+    height_m: f64,
+    /// Metres above the ground.
+    clearance_m: f64,
+}
+
+impl Moment {
+    fn distance_m(&self, other: &Moment) -> f64 {
+        (self.east_m - other.east_m).hypot(self.north_m - other.north_m)
+    }
+}
+
+impl Session {
+    fn set(&self, change: impl FnOnce(&mut PlayerInput)) {
+        change(&mut lock(&self.shared).input);
+    }
+
+    /// Runs one frame and returns what the client then knows, once it
+    /// follows something.
+    fn step(&mut self) -> Result<Option<Moment>, String> {
+        self.simulation.advance(1.0 / RATE_HZ);
+        self.frames += 1;
+        let shared = lock(&self.shared);
+        let (Some(status), Some(place)) = (&shared.status, shared.followed) else {
+            return Ok(None);
+        };
+        let ground = self
+            .coast
+            .height_m(place)
+            .ok_or_else(|| format!("the player left the made-up coast at {place:?}"))?;
+        let local = self.frame.to_local(place.to_ecef());
+        let moment = Moment {
+            activity: status.activity,
+            speed_m_s: f64::from(status.speed_m_s),
+            east_m: local.x,
+            north_m: -local.z,
+            height_m: place.height_m,
+            clearance_m: place.height_m - ground,
+        };
+        if moment.activity != PlayerActivity::Waiting {
+            self.lowest_clearance_m = self.lowest_clearance_m.min(moment.clearance_m);
+            let slack = if moment.activity == PlayerActivity::Driving {
+                self.top_speed_m_s = self.top_speed_m_s.max(moment.speed_m_s);
+                CAR_SLACK_M
+            } else {
+                FEET_SLACK_M
+            };
+            if moment.clearance_m < -slack {
+                return Err(format!(
+                    "fell through the ground on frame {}: {moment:?}",
+                    self.frames
+                ));
+            }
+        }
+        Ok(Some(moment))
+    }
+
+    /// Runs frames until `done` says so, for at most `seconds`.
+    fn until(
+        &mut self,
+        what: &str,
+        seconds: f64,
+        mut done: impl FnMut(&Moment) -> bool,
+    ) -> Result<Moment, String> {
+        let mut last = None;
+        for _ in 0..(seconds * RATE_HZ) as u32 {
+            if let Some(moment) = self.step()? {
+                if done(&moment) {
+                    return Ok(moment);
+                }
+                last = Some(moment);
+            }
+        }
+        Err(format!(
+            "{what} did not happen within {seconds} s; last seen {last:?}"
+        ))
+    }
+
+    /// Runs frames for `seconds` and returns the last moment.
+    fn run(&mut self, what: &str, seconds: f64) -> Result<Moment, String> {
+        let mut frames = (seconds * RATE_HZ) as u32;
+        self.until(what, seconds + 1.0, |_| {
+            frames = frames.saturating_sub(1);
+            frames == 0
+        })
+    }
+}
+
+fn expect(condition: bool, message: impl FnOnce() -> String) -> Result<(), String> {
+    if condition { Ok(()) } else { Err(message()) }
+}
+
+/// Plays the scripted session on `physics` and reports what happened, or
+/// says what went wrong.
+///
+/// Everything else is a null adapter. An adapter without collisions is
+/// carried by the terrain data alone, so the same session passes on the
+/// null adapter and on a real one.
+pub fn check_play(physics: Box<dyn PhysicsPort>) -> Result<PlayReport, String> {
+    use PlayerActivity::{Driving, OnFoot, Swimming};
+    let coast = Coast::new()?;
+    let mut server_ports = ServerPorts::null();
+    server_ports.physics = physics;
+    server_ports.geodata = Box::new(coast.geodata());
+    let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
+    let mut config = PlayConfig::free_play(coast.start, 0.0);
+    // A flat sea, so heights in the water can be checked to the centimetre.
+    config.ocean = Ocean::calm(0.0);
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    simulation
+        .server_mut()
+        .ok_or("no server half")?
+        .add_module(Box::new(PlayServer::new(config)));
+    simulation
+        .client_mut()
+        .ok_or("no client half")?
+        .add_module(Box::new(Scripted(shared.clone())));
+    let mut session = Session {
+        simulation,
+        shared,
+        frame: LocalFrame::at(coast.start),
+        coast,
+        frames: 0,
+        lowest_clearance_m: f64::INFINITY,
+        top_speed_m_s: 0.0,
+    };
+
+    // Stand.
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    let stood = session.run("standing still", 1.0)?;
+    expect(
+        stood.clearance_m.abs() < 0.15
+            && stood.distance_m(&Moment {
+                east_m: 0.0,
+                north_m: 0.0,
+                ..stood
+            }) < 0.5,
+        || format!("the person does not stand where they started: {stood:?}"),
+    )?;
+
+    // Walk towards the car, which is parked ahead and to the right.
+    let towards_car = (3.5_f64).atan2(7.0) as f32;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = towards_car;
+    });
+    let near_car = session.until("walking 5 m", 8.0, |m| m.distance_m(&stood) >= 5.0)?;
+    let walked_m = near_car.distance_m(&stood);
+    expect(near_car.north_m > 3.5 && near_car.east_m > 1.5, || {
+        format!("walking did not go where the camera looked: {near_car:?}")
+    })?;
+    session.set(|input| input.forward = 0.0);
+    session.run("stopping", 0.5)?;
+
+    // Get in and drive north.
+    session.set(|input| {
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    let seated = session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    session.run("sitting in the car", 1.0)?;
+    session.set(|input| input.forward = 1.0);
+    session.run("driving north", 4.0)?;
+    session.set(|input| input.right = 0.35);
+    session.run("steering right", 1.5)?;
+    session.set(|input| input.right = 0.0);
+    let fast = session.run("driving on", 3.0)?;
+    let top_speed_m_s = session.top_speed_m_s;
+    expect(top_speed_m_s > 8.0, || {
+        format!("the car only reached {top_speed_m_s:.1} m/s")
+    })?;
+    expect(fast.east_m - seated.east_m > 2.0, || {
+        format!("steering right did not take the car east: {seated:?} to {fast:?}")
+    })?;
+
+    // Stop with the handbrake and get out.
+    session.set(|input| {
+        input.forward = 0.0;
+        input.jump = true;
+    });
+    let parked = session.until("stopping the car", 20.0, |m| m.speed_m_s < 0.3)?;
+    let drove_m = parked.distance_m(&seated);
+    expect(drove_m > 30.0, || {
+        format!("the car only went {drove_m:.1} m")
+    })?;
+    expect((0.1..1.6).contains(&parked.clearance_m), || {
+        format!("the car does not rest on its wheels: {parked:?}")
+    })?;
+    session.set(|input| {
+        input.jump = false;
+        input.use_presses += 1;
+    });
+    let out = session.until("getting out of the car", 1.0, |m| m.activity == OnFoot)?;
+    expect(out.distance_m(&parked) < 4.0, || {
+        format!("the driver got out far from the car: {parked:?} then {out:?}")
+    })?;
+
+    // Run down the beach into the sea, heading for the water west of where
+    // the session started so the car is not in the way.
+    let to_sea = (-out.east_m - 30.0).atan2(-out.north_m - 110.0) as f32;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.sprint = true;
+        input.heading_rad = to_sea;
+    });
+    let afloat = session.until("reaching the sea", 240.0, |m| m.activity == Swimming)?;
+    expect(afloat.north_m < -65.0, || {
+        format!("swimming began on dry land: {afloat:?}")
+    })?;
+    session.set(|input| {
+        input.sprint = false;
+        input.heading_rad = std::f32::consts::PI;
+    });
+    let swum = session.run("swimming out", 10.0)?;
+    let swam_m = swum.distance_m(&afloat);
+    expect(swum.activity == Swimming && swam_m > 3.0, || {
+        format!("the swimmer did not get anywhere: {afloat:?} to {swum:?}")
+    })?;
+    expect((-2.2..0.3).contains(&swum.height_m), || {
+        format!("the swimmer is not at the surface: {swum:?}")
+    })?;
+
+    // And back out.
+    session.set(|input| input.heading_rad = 0.0);
+    let ashore = session.until("walking back up the beach", 120.0, |m| {
+        m.activity == OnFoot && m.north_m > -60.0
+    })?;
+    expect(ashore.clearance_m.abs() < 0.3, || {
+        format!("the person is not on the beach: {ashore:?}")
+    })?;
+
+    Ok(PlayReport {
+        walked_m,
+        drove_m,
+        top_speed_m_s,
+        swam_m,
+        lowest_clearance_m: session.lowest_clearance_m,
+        frames: session.frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn the_coast_slopes_from_land_to_a_sea_floor() {
+        assert_eq!(coast_height_m(0.0), 10.0);
+        assert!((coast_height_m(100.0) - 13.0).abs() < 1e-9);
+        assert!((coast_height_m(-60.0) - 2.0).abs() < 1e-9);
+        assert_eq!(coast_height_m(-500.0), -6.0);
+        let coast = Coast::new().unwrap();
+        let height = coast.height_m(coast.start).unwrap();
+        assert!((height - 10.0).abs() < 0.05, "{height}");
+    }
+
+    #[test]
+    fn a_player_walks_drives_and_swims_on_the_null_adapter() {
+        let report = check_play(Box::new(NullPhysics::new())).unwrap();
+        assert!(report.lowest_clearance_m > -FEET_SLACK_M, "{report:?}");
+        assert!(report.swam_m > 3.0, "{report:?}");
+    }
+}

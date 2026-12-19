@@ -1,0 +1,826 @@
+//! Moving a character one step at a time.
+
+use crate::CharacterRules;
+use ow_math::{DVec3, Vec3};
+use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
+
+/// The gap kept between the character and anything it walks into, in metres.
+const SKIN_M: f64 = 0.02;
+/// The stick deflection below which the character walks rather than runs.
+const WALK_STICK: f64 = 0.55;
+/// The slowest movement that counts as moving, in metres per second.
+const MOVING_M_S: f64 = 0.15;
+/// The distance covered between two footsteps at a run, in metres.
+const STRIDE_M: f64 = 1.1;
+/// How quickly the body turns to face the way it moves, in radians per second.
+const TURN_RATE_RAD_S: f64 = 10.0;
+
+/// What a character is trying to do, from a player's controls or an AI.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Intent {
+    /// Forward (positive) or back along the heading, -1 to 1.
+    pub forward: f32,
+    /// Right (positive) or left of the heading, -1 to 1.
+    pub right: f32,
+    /// The compass direction that "forward" means, in radians clockwise from
+    /// north. For a player this is where the camera looks.
+    pub heading_rad: f32,
+    /// Sprint on land, swim fast in water.
+    pub sprint: bool,
+    /// Jump. Held down, the character jumps again each time it lands.
+    pub jump: bool,
+}
+
+/// The surface under a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ground {
+    /// The height of the surface in metres.
+    pub height_m: f64,
+    /// The unit normal of the surface.
+    pub normal: Vec3,
+}
+
+/// Something in the way of a sideways move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blocked {
+    /// How far the character can travel before touching it, in metres.
+    pub distance_m: f64,
+    /// The unit normal of the obstacle, pointing back at the character.
+    pub normal: Vec3,
+}
+
+/// What a character can find out about the world around it.
+pub trait Surroundings {
+    /// The highest surface at a place that is not above `below_m`, such as
+    /// the road under a bridge when asked from the road. Solid ground that
+    /// rises above `below_m` is still returned, since nothing can be under
+    /// it. `None` when the world there is not known yet.
+    fn ground(&self, east_m: f64, south_m: f64, below_m: f64) -> Option<Ground>;
+
+    /// The height of the water surface at a place, if there is water there.
+    fn water_m(&self, east_m: f64, south_m: f64) -> Option<f64>;
+
+    /// Sweeps the character's body from where its feet are along a sideways
+    /// move and reports the first thing in the way.
+    fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked>;
+}
+
+/// The broad way a character is moving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Feet on the ground.
+    OnFoot,
+    /// In the air.
+    Falling,
+    /// Afloat.
+    Swimming,
+}
+
+/// What the body is doing, for animation and sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Gait {
+    /// Standing still.
+    Idle,
+    /// Walking.
+    Walk,
+    /// Running.
+    Run,
+    /// Sprinting.
+    Sprint,
+    /// Rising in a jump.
+    Jump,
+    /// Falling.
+    Fall,
+    /// Afloat and staying put.
+    Tread,
+    /// Swimming along.
+    Swim,
+}
+
+/// What happened during one step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepReport {
+    /// What the body is doing now.
+    pub gait: Gait,
+    /// True when a foot came down during this step.
+    pub footstep: bool,
+    /// The downward speed at which the character landed or hit the water
+    /// during this step, in metres per second.
+    pub landed_m_s: Option<f64>,
+    /// True when the character went into the water during this step.
+    pub splashed: bool,
+    /// False when the world under the character is not known yet, so it was
+    /// held where it is.
+    pub world_known: bool,
+}
+
+/// A person in the world.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Character {
+    /// Where the feet are, in metres.
+    pub position: DVec3,
+    /// How the body is moving, in metres per second.
+    pub velocity: DVec3,
+    /// The compass direction the body faces, in radians clockwise from north.
+    pub facing_rad: f64,
+    /// The broad way it is moving.
+    pub mode: Mode,
+    /// Health left, from 0 to the rules' maximum.
+    pub health: f64,
+    /// Stamina left, in seconds of sprinting.
+    pub stamina_s: f64,
+    /// Distance covered since the last footstep, in metres.
+    stride_m: f64,
+    /// True while the jump control has been held since the last jump.
+    jump_held: bool,
+    /// True from the moment stamina runs out until enough is won back.
+    winded: bool,
+}
+
+/// The unit vector for a compass heading: north is -Z, east is +X.
+pub fn heading_vector(heading_rad: f64) -> DVec3 {
+    DVec3::new(heading_rad.sin(), 0.0, -heading_rad.cos())
+}
+
+fn flat(v: DVec3) -> DVec3 {
+    DVec3::new(v.x, 0.0, v.z)
+}
+
+/// Moves `current` toward `target` by at most `step`.
+fn approach(current: DVec3, target: DVec3, step: f64) -> DVec3 {
+    let gap = target - current;
+    let distance = gap.length();
+    if distance <= step || distance <= f64::EPSILON {
+        target
+    } else {
+        current + gap * (step / distance)
+    }
+}
+
+impl Character {
+    /// A character standing at a place with full health and stamina.
+    pub fn new(position: DVec3, facing_rad: f64, rules: &CharacterRules) -> Self {
+        Self {
+            position,
+            velocity: DVec3::ZERO,
+            facing_rad,
+            mode: Mode::OnFoot,
+            health: rules.health,
+            stamina_s: rules.stamina_s,
+            stride_m: 0.0,
+            jump_held: false,
+            winded: false,
+        }
+    }
+
+    /// True while there is health left.
+    pub fn is_alive(&self) -> bool {
+        self.health > 0.0
+    }
+
+    /// Where the eyes are, in metres.
+    pub fn eye(&self, rules: &CharacterRules) -> DVec3 {
+        let height = match self.mode {
+            // Afloat, only the head is above the water.
+            Mode::Swimming => rules.height_m - 0.1,
+            _ => rules.eye_height_m,
+        };
+        self.position + DVec3::new(0.0, height, 0.0)
+    }
+
+    /// The direction the controls ask for, at most one unit long.
+    fn wish(intent: &Intent) -> DVec3 {
+        let heading = f64::from(intent.heading_rad);
+        let forward = heading_vector(heading);
+        let right = DVec3::new(heading.cos(), 0.0, heading.sin());
+        let wish = forward * f64::from(intent.forward.clamp(-1.0, 1.0))
+            + right * f64::from(intent.right.clamp(-1.0, 1.0));
+        let length = wish.length();
+        if length > 1.0 { wish / length } else { wish }
+    }
+
+    /// Moves sideways by the current velocity, stopping at and sliding along
+    /// whatever is in the way.
+    fn slide(&mut self, dt: f64, world: &dyn Surroundings) {
+        let mut motion = flat(self.velocity) * dt;
+        // Two passes: up to the obstacle, then along it.
+        for _ in 0..2 {
+            let distance = motion.length();
+            if distance <= f64::EPSILON {
+                return;
+            }
+            match world.sweep(self.position, motion) {
+                None => {
+                    self.position += motion;
+                    return;
+                }
+                Some(hit) => {
+                    let travel = (hit.distance_m - SKIN_M).clamp(0.0, distance);
+                    self.position += motion * (travel / distance);
+                    let normal = flat(hit.normal.as_dvec3());
+                    let Some(normal) = normal.try_normalize() else {
+                        return;
+                    };
+                    let rest = motion * (1.0 - travel / distance);
+                    motion = rest - normal * rest.dot(normal).min(0.0);
+                    let into = self.velocity.dot(normal).min(0.0);
+                    self.velocity -= normal * into;
+                }
+            }
+        }
+    }
+
+    fn turn_toward(&mut self, direction: DVec3, dt: f64) {
+        if flat(direction).length() < MOVING_M_S {
+            return;
+        }
+        let target = direction.x.atan2(-direction.z);
+        let gap = ow_math::wrap_angle(target - self.facing_rad);
+        let step = (TURN_RATE_RAD_S * dt).min(gap.abs());
+        self.facing_rad = ow_math::wrap_angle(self.facing_rad + step * gap.signum());
+    }
+
+    /// Advances the character by `dt_seconds`.
+    pub fn step(
+        &mut self,
+        dt_seconds: f64,
+        intent: &Intent,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+    ) -> StepReport {
+        let mut report = StepReport {
+            gait: Gait::Idle,
+            footstep: false,
+            landed_m_s: None,
+            splashed: false,
+            world_known: true,
+        };
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            report.gait = self.gait(rules, false);
+            return report;
+        }
+        let reach = self.position.y + rules.step_height_m;
+        let Some(ground) = world.ground(self.position.x, self.position.z, reach) else {
+            // The world here has not arrived. Stay put rather than fall
+            // through where the ground will be.
+            self.velocity = DVec3::ZERO;
+            report.world_known = false;
+            return report;
+        };
+        let wish = if self.is_alive() {
+            Self::wish(intent)
+        } else {
+            DVec3::ZERO
+        };
+        let water = world.water_m(self.position.x, self.position.z);
+        if self.stamina_s <= 0.0 {
+            self.winded = true;
+        } else if self.stamina_s >= rules.second_wind_s.min(rules.stamina_s) {
+            self.winded = false;
+        }
+        let sprinting = intent.sprint && !self.winded && wish.length() > WALK_STICK;
+        let was = self.mode;
+
+        // Deep enough in the water, the character floats whatever it was doing.
+        if let Some(surface) = water {
+            let float_depth = self.float_depth(rules);
+            if self.mode != Mode::Swimming
+                && surface - ground.height_m > rules.swim_depth_m
+                && surface - self.position.y >= float_depth * 0.8
+            {
+                if self.mode == Mode::Falling {
+                    report.landed_m_s = Some((-self.velocity.y).max(0.0));
+                }
+                self.mode = Mode::Swimming;
+                report.splashed = true;
+            }
+        }
+
+        match self.mode {
+            Mode::OnFoot => self.walk(
+                dt_seconds, intent, wish, sprinting, rules, world, ground, water,
+            ),
+            Mode::Falling => self.fall(dt_seconds, wish, rules, world, &mut report),
+            Mode::Swimming => self.swim(dt_seconds, wish, sprinting, rules, world, water),
+        }
+
+        // Nothing ends a step under the ground.
+        if let Some(under) = world.ground(
+            self.position.x,
+            self.position.z,
+            self.position.y + rules.step_height_m,
+        ) && self.position.y < under.height_m
+            && self.mode != Mode::Falling
+        {
+            self.position.y = under.height_m;
+        }
+
+        if sprinting && self.mode != Mode::Falling {
+            self.stamina_s = (self.stamina_s - dt_seconds).max(0.0);
+        } else {
+            self.stamina_s =
+                (self.stamina_s + rules.stamina_recovery * dt_seconds).min(rules.stamina_s);
+        }
+
+        let speed = flat(self.velocity).length();
+        if self.mode == Mode::OnFoot && was == Mode::OnFoot && speed > MOVING_M_S {
+            self.stride_m += speed * dt_seconds;
+            if self.stride_m >= STRIDE_M {
+                self.stride_m = 0.0;
+                report.footstep = true;
+            }
+        }
+        report.gait = self.gait(rules, sprinting);
+        report
+    }
+
+    /// How far below the surface the feet hang when afloat, in metres.
+    fn float_depth(&self, rules: &CharacterRules) -> f64 {
+        rules.height_m * (rules.body_density_kg_m3 / ow_ocean::SEA_WATER_DENSITY_KG_M3).min(1.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        &mut self,
+        dt: f64,
+        intent: &Intent,
+        wish: DVec3,
+        sprinting: bool,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+        ground: Ground,
+        water: Option<f64>,
+    ) {
+        // The ground may have dropped away since the last step.
+        if ground.height_m < self.position.y - rules.ground_snap_m {
+            self.mode = Mode::Falling;
+            return;
+        }
+        self.position.y = self.position.y.max(ground.height_m);
+
+        let stick = wish.length();
+        let mut top = if sprinting {
+            rules.sprint_speed_m_s
+        } else if stick > WALK_STICK {
+            rules.run_speed_m_s
+        } else {
+            rules.walk_speed_m_s / WALK_STICK
+        };
+        if let Some(surface) = water {
+            let depth = (surface - self.position.y).max(0.0);
+            let share = (depth / rules.stand_depth_m.max(0.01)).min(1.0);
+            top *= 1.0 - rules.wading_drag.clamp(0.0, 1.0) * share;
+        }
+        let target = wish * top;
+        let sideways = approach(
+            flat(self.velocity),
+            target,
+            rules.ground_acceleration_m_s2 * dt,
+        );
+        self.velocity = DVec3::new(sideways.x, 0.0, sideways.z);
+
+        let before = self.position;
+        self.slide(dt, world);
+        self.turn_toward(self.velocity, dt);
+
+        // Follow the ground at the new place, unless it is too steep.
+        let reach = before.y + rules.step_height_m;
+        match world.ground(self.position.x, self.position.z, reach) {
+            None => {
+                self.position = before;
+                self.velocity = DVec3::ZERO;
+            }
+            Some(next) => {
+                let run = flat(self.position - before).length();
+                let rise = next.height_m - before.y;
+                let too_steep = rise > rules.step_height_m
+                    || (rise > 0.0
+                        && run > f64::EPSILON
+                        && rise > rules.step_height_m.min(0.05)
+                        && rise / run > rules.max_slope_rad.tan()
+                        && f64::from(next.normal.y) < rules.max_slope_rad.cos());
+                if too_steep {
+                    self.position = before;
+                    self.velocity = DVec3::ZERO;
+                } else if next.height_m < before.y - rules.ground_snap_m {
+                    self.mode = Mode::Falling;
+                } else {
+                    self.position.y = next.height_m;
+                }
+            }
+        }
+
+        if intent.jump && !self.jump_held && self.mode == Mode::OnFoot && self.is_alive() {
+            self.velocity.y = rules.jump_speed_m_s();
+            self.mode = Mode::Falling;
+        }
+        self.jump_held = intent.jump;
+    }
+
+    fn fall(
+        &mut self,
+        dt: f64,
+        wish: DVec3,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+        report: &mut StepReport,
+    ) {
+        self.velocity.y -= rules.gravity_m_s2 * dt;
+        let sideways = flat(self.velocity) + wish * (rules.air_acceleration_m_s2 * dt);
+        // Steering in the air cannot add speed beyond a run.
+        let limit = flat(self.velocity).length().max(rules.run_speed_m_s);
+        let sideways = if sideways.length() > limit {
+            sideways * (limit / sideways.length())
+        } else {
+            sideways
+        };
+        self.velocity.x = sideways.x;
+        self.velocity.z = sideways.z;
+        self.slide(dt, world);
+        self.position.y += self.velocity.y * dt;
+
+        // Landing: ask for the ground from where the feet were, so a roof
+        // passed on the way down is found.
+        let from = self.position.y - self.velocity.y.min(0.0) * dt + rules.step_height_m;
+        if let Some(ground) = world.ground(self.position.x, self.position.z, from)
+            && self.position.y <= ground.height_m
+            && self.velocity.y <= 0.0
+        {
+            let speed = -self.velocity.y;
+            self.position.y = ground.height_m;
+            self.velocity.y = 0.0;
+            self.mode = Mode::OnFoot;
+            report.landed_m_s = Some(speed);
+            let excess = speed - rules.safe_landing_speed_m_s;
+            if excess > 0.0 {
+                self.health = (self.health - excess * rules.fall_damage_per_m_s).max(0.0);
+            }
+        }
+    }
+
+    fn swim(
+        &mut self,
+        dt: f64,
+        wish: DVec3,
+        sprinting: bool,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+        water: Option<f64>,
+    ) {
+        let Some(surface) = water else {
+            // The water is gone: out of a pool, or the tide went out.
+            self.mode = Mode::Falling;
+            return;
+        };
+        let top = if sprinting {
+            rules.swim_sprint_speed_m_s
+        } else {
+            rules.swim_speed_m_s
+        };
+        let sideways = approach(
+            flat(self.velocity),
+            wish * top,
+            rules.swim_acceleration_m_s2 * dt,
+        );
+        self.velocity.x = sideways.x;
+        self.velocity.z = sideways.z;
+
+        let under = submerged_fraction(self.position.y, rules.height_m, surface);
+        let lift = float_acceleration_m_s2(under, rules.body_density_kg_m3);
+        self.velocity.y += (lift - rules.water_drag_per_s * self.velocity.y) * dt;
+        self.slide(dt, world);
+        self.turn_toward(self.velocity, dt);
+        self.position.y += self.velocity.y * dt;
+
+        if let Some(ground) = world.ground(
+            self.position.x,
+            self.position.z,
+            self.position.y + rules.step_height_m,
+        ) {
+            if self.position.y < ground.height_m {
+                self.position.y = ground.height_m;
+                self.velocity.y = self.velocity.y.max(0.0);
+            }
+            // Shallow enough to stand: walk out.
+            if surface - ground.height_m < rules.stand_depth_m {
+                self.mode = Mode::OnFoot;
+                self.position.y = ground.height_m;
+                self.velocity.y = 0.0;
+            }
+        }
+    }
+
+    fn gait(&self, rules: &CharacterRules, sprinting: bool) -> Gait {
+        let speed = flat(self.velocity).length();
+        match self.mode {
+            Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,
+            Mode::Falling => Gait::Fall,
+            Mode::Swimming if speed > MOVING_M_S => Gait::Swim,
+            Mode::Swimming => Gait::Tread,
+            Mode::OnFoot if speed <= MOVING_M_S => Gait::Idle,
+            Mode::OnFoot if sprinting => Gait::Sprint,
+            Mode::OnFoot if speed > (rules.walk_speed_m_s + rules.run_speed_m_s) * 0.5 => Gait::Run,
+            Mode::OnFoot => Gait::Walk,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    /// A beach: flat land in the north, sloping into the sea to the south,
+    /// with an optional wall and an optional cliff.
+    struct Beach {
+        wall_at_east_m: Option<f64>,
+        cliff: bool,
+        known: bool,
+    }
+
+    impl Beach {
+        fn plain() -> Self {
+            Self {
+                wall_at_east_m: None,
+                cliff: false,
+                known: true,
+            }
+        }
+    }
+
+    impl Surroundings for Beach {
+        fn ground(&self, east_m: f64, south_m: f64, _below_m: f64) -> Option<Ground> {
+            if !self.known {
+                return None;
+            }
+            if self.cliff && east_m < -20.0 {
+                return Some(Ground {
+                    height_m: 32.0,
+                    normal: Vec3::Y,
+                });
+            }
+            // Level at 2 m north of z = 0, then down one in ten to the south.
+            let height_m = if south_m <= 0.0 {
+                2.0
+            } else {
+                2.0 - south_m * 0.1
+            };
+            Some(Ground {
+                height_m,
+                normal: Vec3::Y,
+            })
+        }
+
+        fn water_m(&self, _east_m: f64, south_m: f64) -> Option<f64> {
+            (south_m > 15.0).then_some(0.0)
+        }
+
+        fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+            let wall = self.wall_at_east_m?;
+            let face = wall - 0.3;
+            if feet.x <= face && feet.x + motion.x > face && motion.x > 0.0 {
+                let distance_m = (face - feet.x) / motion.x * motion.length();
+                return Some(Blocked {
+                    distance_m,
+                    normal: Vec3::new(-1.0, 0.0, 0.0),
+                });
+            }
+            None
+        }
+    }
+
+    fn run(
+        character: &mut Character,
+        seconds: f64,
+        intent: Intent,
+        rules: &CharacterRules,
+        world: &dyn Surroundings,
+    ) -> Vec<StepReport> {
+        (0..(seconds / DT).round() as usize)
+            .map(|_| character.step(DT, &intent, rules, world))
+            .collect()
+    }
+
+    fn north() -> Intent {
+        Intent {
+            forward: 1.0,
+            ..Intent::default()
+        }
+    }
+
+    #[test]
+    fn running_north_reaches_running_speed_and_makes_footsteps() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -5.0), 0.0, &rules);
+        let reports = run(&mut person, 3.0, north(), &rules, &world);
+        assert!((person.velocity.z + rules.run_speed_m_s).abs() < 1e-6);
+        assert!(person.position.z < -5.0 - 9.0, "{:?}", person.position);
+        assert_eq!(person.position.y, 2.0);
+        assert_eq!(reports.last().unwrap().gait, Gait::Run);
+        let steps = reports.iter().filter(|r| r.footstep).count();
+        assert!((7..=11).contains(&steps), "{steps} footsteps in 3 s");
+    }
+
+    #[test]
+    fn a_gentle_stick_walks_and_heading_turns_the_controls() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -50.0), 0.0, &rules);
+        let east = Intent {
+            forward: 0.5,
+            heading_rad: std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        let reports = run(&mut person, 2.0, east, &rules, &world);
+        assert_eq!(reports.last().unwrap().gait, Gait::Walk);
+        assert!(person.velocity.x > 1.0 && person.velocity.x < 1.5);
+        assert!(person.velocity.z.abs() < 1e-6);
+        assert!((person.facing_rad - std::f64::consts::FRAC_PI_2).abs() < 0.01);
+    }
+
+    #[test]
+    fn sprinting_spends_stamina_and_rest_wins_it_back() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -5.0), 0.0, &rules);
+        let sprint = Intent {
+            sprint: true,
+            ..north()
+        };
+        let reports = run(&mut person, 2.0, sprint, &rules, &world);
+        assert_eq!(reports.last().unwrap().gait, Gait::Sprint);
+        assert!((person.stamina_s - (rules.stamina_s - 2.0)).abs() < 0.05);
+        // Out of breath after 20 s; five more seconds of trying win back
+        // too little to sprint again.
+        let reports = run(&mut person, 23.0, sprint, &rules, &world);
+        assert_eq!(reports.last().unwrap().gait, Gait::Run);
+        assert!(person.stamina_s < rules.second_wind_s);
+        assert!(flat(person.velocity).length() <= rules.run_speed_m_s + 1e-6);
+        run(&mut person, 4.0, Intent::default(), &rules, &world);
+        let reports = run(&mut person, 1.0, sprint, &rules, &world);
+        assert_eq!(reports.last().unwrap().gait, Gait::Sprint);
+    }
+
+    #[test]
+    fn a_jump_reaches_its_height_and_lands_unhurt() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -5.0), 0.0, &rules);
+        let jump = Intent {
+            jump: true,
+            ..Intent::default()
+        };
+        let mut highest: f64 = 0.0;
+        let mut landings = 0;
+        for _ in 0..50 {
+            let report = person.step(DT, &jump, &rules, &world);
+            highest = highest.max(person.position.y - 2.0);
+            landings += usize::from(report.landed_m_s.is_some());
+        }
+        assert!((highest - rules.jump_height_m).abs() < 0.03, "{highest}");
+        assert_eq!(landings, 1);
+        assert_eq!(person.mode, Mode::OnFoot);
+        assert_eq!(person.health, rules.health);
+        // Held down, the control does not bounce the character again at once.
+        assert_eq!(person.position.y, 2.0);
+    }
+
+    #[test]
+    fn a_long_fall_hurts_and_a_longer_one_kills() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 8.0, -5.0), 0.0, &rules);
+        person.mode = Mode::Falling;
+        let reports = run(&mut person, 2.0, Intent::default(), &rules, &world);
+        let landed = reports.iter().find_map(|r| r.landed_m_s).unwrap();
+        // Six metres: about 10.8 m/s.
+        assert!((landed - 10.85).abs() < 0.2, "{landed}");
+        assert!(person.health < rules.health && person.health > 0.0);
+        assert_eq!(person.position.y, 2.0);
+
+        let mut doomed = Character::new(DVec3::new(0.0, 42.0, -5.0), 0.0, &rules);
+        doomed.mode = Mode::Falling;
+        run(&mut doomed, 4.0, Intent::default(), &rules, &world);
+        assert!(!doomed.is_alive());
+        // The dead do not walk.
+        run(&mut doomed, 1.0, north(), &rules, &world);
+        assert_eq!(flat(doomed.velocity).length(), 0.0);
+    }
+
+    #[test]
+    fn walls_stop_and_cliffs_refuse() {
+        let rules = CharacterRules::realistic();
+        let world = Beach {
+            wall_at_east_m: Some(3.0),
+            cliff: true,
+            known: true,
+        };
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -5.0), 0.0, &rules);
+        let east = Intent {
+            forward: 1.0,
+            heading_rad: std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        run(&mut person, 3.0, east, &rules, &world);
+        assert!(
+            person.position.x > 2.6 && person.position.x <= 2.7,
+            "stopped at {}",
+            person.position.x
+        );
+        // Sliding along the wall still works.
+        let north_east = Intent {
+            forward: 1.0,
+            heading_rad: std::f32::consts::FRAC_PI_4,
+            ..Intent::default()
+        };
+        let z = person.position.z;
+        run(&mut person, 1.0, north_east, &rules, &world);
+        assert!(person.position.z < z - 1.0);
+        assert!(person.position.x <= 2.7);
+
+        let west = Intent {
+            forward: 1.0,
+            heading_rad: -std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        run(&mut person, 12.0, west, &rules, &world);
+        assert!(person.position.x >= -20.0, "{}", person.position.x);
+        assert_eq!(person.position.y, 2.0);
+    }
+
+    #[test]
+    fn walking_into_the_sea_turns_into_swimming_and_back() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, 0.0), 0.0, &rules);
+        let south = Intent {
+            forward: -1.0,
+            ..Intent::default()
+        };
+        let reports = run(&mut person, 40.0, south, &rules, &world);
+        assert_eq!(person.mode, Mode::Swimming);
+        assert_eq!(reports.iter().filter(|r| r.splashed).count(), 1);
+        assert_eq!(reports.last().unwrap().gait, Gait::Swim);
+        // Afloat with the head out: feet between 1.5 and 1.8 m under.
+        assert!(
+            person.position.y < -1.5 && person.position.y > -1.8,
+            "feet at {}",
+            person.position.y
+        );
+        assert!((flat(person.velocity).length() - rules.swim_speed_m_s).abs() < 1e-6);
+        // Never under the sea bed on the way.
+        let rest = run(&mut person, 5.0, Intent::default(), &rules, &world);
+        assert_eq!(rest.last().unwrap().gait, Gait::Tread);
+
+        run(&mut person, 60.0, north(), &rules, &world);
+        assert_eq!(person.mode, Mode::OnFoot);
+        assert_eq!(person.position.y, 2.0);
+        assert!(person.position.z < 0.0);
+    }
+
+    #[test]
+    fn wading_is_slower_than_running() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        // Standing where the water is 0.8 m deep (ground at -0.8, z = 28).
+        let mut person = Character::new(DVec3::new(0.0, -0.8, 28.0), 0.0, &rules);
+        let east = Intent {
+            forward: 1.0,
+            heading_rad: std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        run(&mut person, 2.0, east, &rules, &world);
+        assert_eq!(person.mode, Mode::OnFoot);
+        let speed = flat(person.velocity).length();
+        assert!(speed < rules.run_speed_m_s * 0.7 && speed > 1.0, "{speed}");
+    }
+
+    #[test]
+    fn an_unknown_world_holds_the_character_still() {
+        let rules = CharacterRules::realistic();
+        let world = Beach {
+            wall_at_east_m: None,
+            cliff: false,
+            known: false,
+        };
+        let mut person = Character::new(DVec3::new(0.0, 500.0, 0.0), 0.0, &rules);
+        person.mode = Mode::Falling;
+        let reports = run(&mut person, 1.0, north(), &rules, &world);
+        assert!(reports.iter().all(|r| !r.world_known));
+        assert_eq!(person.position, DVec3::new(0.0, 500.0, 0.0));
+    }
+
+    #[test]
+    fn useless_time_steps_change_nothing() {
+        let rules = CharacterRules::realistic();
+        let world = Beach::plain();
+        let mut person = Character::new(DVec3::new(0.0, 2.0, -5.0), 0.0, &rules);
+        let before = person.clone();
+        person.step(0.0, &north(), &rules, &world);
+        person.step(f64::NAN, &north(), &rules, &world);
+        person.step(-1.0, &north(), &rules, &world);
+        assert_eq!(person, before);
+    }
+}

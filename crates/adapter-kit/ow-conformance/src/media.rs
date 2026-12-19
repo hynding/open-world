@@ -218,6 +218,52 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         must(port.submit(UiFrame::default()), "submit an empty frame")
     });
 
+    report.check("an image is accepted and a wrong-sized one refused", || {
+        let image = |width_px: u32, height_px: u32, bytes: usize| PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-8.0, 8.0],
+            widget: Widget::Image {
+                width_px,
+                height_px,
+                revision: 1,
+                rgba: vec![128; bytes].into(),
+            },
+        };
+        must(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 8 * 4 * 4)],
+            }),
+            "submit an image",
+        )?;
+        // The same picture again, unchanged, must be fine too.
+        must(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 8 * 4 * 4)],
+            }),
+            "submit the image again",
+        )?;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(8, 4, 7)],
+            }),
+            "an image with too few bytes",
+        )?;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(0, 4, 0)],
+            }),
+            "an image with no width",
+        )?;
+        let huge = Widget::MAX_IMAGE_SIDE_PX + 1;
+        ensure_err(
+            port.submit(UiFrame {
+                widgets: vec![image(huge, 1, huge as usize * 4)],
+            }),
+            "an image wider than the limit",
+        )?;
+        must(port.submit(UiFrame::default()), "submit an empty frame")
+    });
+
     if capabilities.max_widgets < 1_000_000 {
         report.check("a frame with too many widgets is refused", || {
             let widgets = vec![text("x"); capabilities.max_widgets + 1];

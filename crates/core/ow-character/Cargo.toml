@@ -1,0 +1,16 @@
+[package]
+name = "ow-character"
+description = "How a person moves: walking, running, jumping, falling and swimming, and the cameras that follow."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+ow-ocean.workspace = true
+
+[lints]
+workspace = true

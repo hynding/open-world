@@ -6,6 +6,7 @@
 //! events that name the widget by the identifier the core gave it.
 
 use std::fmt;
+use std::sync::Arc;
 
 /// Where a widget is anchored on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +55,25 @@ pub enum Widget {
         /// The text beside the bar.
         label: String,
     },
+    /// A small picture the core drew itself, such as the minimap.
+    Image {
+        /// The width of the picture in pixels; it is drawn at this many
+        /// logical pixels.
+        width_px: u32,
+        /// The height of the picture in pixels.
+        height_px: u32,
+        /// Changes whenever the pixels do, so an adapter can skip the
+        /// upload when they have not.
+        revision: u64,
+        /// The pixels row by row from the top, four bytes each: red, green,
+        /// blue and alpha, not premultiplied, in sRGB.
+        rgba: Arc<[u8]>,
+    },
+}
+
+impl Widget {
+    /// The largest side of an image an adapter must accept, in pixels.
+    pub const MAX_IMAGE_SIDE_PX: u32 = 512;
 }
 
 /// A widget and where it goes.
@@ -89,6 +109,15 @@ pub enum UiEvent {
 pub enum UiError {
     /// The frame holds more widgets than the adapter will draw.
     TooManyWidgets(usize),
+    /// An image's pixels do not match its size, or it is empty or too large.
+    BadImage {
+        /// The width given, in pixels.
+        width_px: u32,
+        /// The height given, in pixels.
+        height_px: u32,
+        /// The number of bytes given.
+        bytes: usize,
+    },
 }
 
 impl fmt::Display for UiError {
@@ -97,6 +126,14 @@ impl fmt::Display for UiError {
             Self::TooManyWidgets(n) => write!(
                 f,
                 "{n} widgets is more than the interface adapter will draw"
+            ),
+            Self::BadImage {
+                width_px,
+                height_px,
+                bytes,
+            } => write!(
+                f,
+                "an image of {width_px} by {height_px} pixels cannot have {bytes} bytes"
             ),
         }
     }
@@ -113,6 +150,34 @@ pub struct UiCapabilities {
     pub draws: bool,
     /// The most widgets drawn in one frame.
     pub max_widgets: usize,
+}
+
+impl UiFrame {
+    /// Checks every image in the frame: its size is at least one pixel and
+    /// at most [`Widget::MAX_IMAGE_SIDE_PX`] a side, and it has four bytes
+    /// per pixel. Adapters call this before drawing.
+    pub fn check_images(&self) -> Result<(), UiError> {
+        for placed in &self.widgets {
+            if let Widget::Image {
+                width_px,
+                height_px,
+                rgba,
+                ..
+            } = &placed.widget
+            {
+                let side = 1..=Widget::MAX_IMAGE_SIDE_PX;
+                let expected = *width_px as usize * *height_px as usize * 4;
+                if !side.contains(width_px) || !side.contains(height_px) || rgba.len() != expected {
+                    return Err(UiError::BadImage {
+                        width_px: *width_px,
+                        height_px: *height_px,
+                        bytes: rgba.len(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What the core needs from an interface toolkit.

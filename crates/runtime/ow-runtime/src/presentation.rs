@@ -1,11 +1,11 @@
 //! Turning snapshots into a drawn scene.
 
-use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
+use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
 use ow_math::{Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
 };
-use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot};
+use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
 use std::collections::{BTreeMap, HashMap};
 
 /// The number of divisions around a primitive sphere.
@@ -18,12 +18,28 @@ struct Drawn {
     appearance: Appearance,
 }
 
+/// What a mesh is of: a unit solid stretched to size, or a figure built at
+/// its real size and coloured per vertex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Shape {
+    Solid(PrimitiveShape),
+    Figure {
+        kind: StandIn,
+        /// The bits of the size, colour and ground drop, so equal figures
+        /// share one mesh.
+        key: [u32; 8],
+    },
+}
+
+/// The colour of the material figures share; their own colours are per vertex.
+const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
 /// Keeps the renderer's scene in step with the latest snapshot: one instance
 /// per replicated entity, created, moved and removed as the snapshot changes.
 #[derive(Default)]
 pub struct Presenter {
     drawn: BTreeMap<NetId, Drawn>,
-    meshes: HashMap<PrimitiveShape, MeshHandle>,
+    meshes: HashMap<Shape, MeshHandle>,
     materials: HashMap<[u32; 4], MaterialHandle>,
 }
 
@@ -40,16 +56,26 @@ impl Presenter {
 
     fn mesh(
         &mut self,
-        shape: PrimitiveShape,
+        shape: Shape,
+        appearance: &Appearance,
         render: &mut dyn RenderPort,
     ) -> Result<MeshHandle, RenderError> {
         if let Some(handle) = self.meshes.get(&shape) {
             return Ok(*handle);
         }
-        let data = match shape {
-            PrimitiveShape::Cuboid => cuboid_mesh(),
-            PrimitiveShape::Sphere => sphere_mesh(SPHERE_SEGMENTS),
-            PrimitiveShape::Plane => plane_mesh(),
+        let data = match (shape, appearance) {
+            (
+                Shape::Figure { kind, .. },
+                Appearance::Figure {
+                    size,
+                    color,
+                    ground_drop,
+                    ..
+                },
+            ) => figure_mesh(kind, *size, *color, *ground_drop),
+            (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
+            (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
+            (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
         };
         let handle = render.create_mesh(data)?;
         self.meshes.insert(shape, handle);
@@ -70,15 +96,43 @@ impl Presenter {
         Ok(handle)
     }
 
-    /// What to draw for an appearance: a shape, its size and its colour.
-    /// Models are drawn as a placeholder box until model loading arrives.
-    fn look(appearance: &Appearance) -> Option<(PrimitiveShape, Vec3, [f32; 4])> {
+    /// What to draw for an appearance: a shape, the scale to draw it at and
+    /// its material colour. Models are drawn as a placeholder box until
+    /// model loading arrives.
+    fn look(appearance: &Appearance) -> Option<(Shape, Vec3, [f32; 4])> {
         match appearance {
             Appearance::Hidden => None,
-            Appearance::Primitive { shape, size, color } => Some((*shape, *size, *color)),
-            Appearance::Model { .. } => {
-                Some((PrimitiveShape::Cuboid, Vec3::ONE, PLACEHOLDER_COLOR))
+            Appearance::Primitive { shape, size, color } => {
+                Some((Shape::Solid(*shape), *size, *color))
             }
+            Appearance::Figure {
+                kind,
+                size,
+                color,
+                ground_drop,
+            } => {
+                let key = [
+                    size.x,
+                    size.y,
+                    size.z,
+                    color[0],
+                    color[1],
+                    color[2],
+                    color[3],
+                    *ground_drop,
+                ]
+                .map(f32::to_bits);
+                Some((
+                    Shape::Figure { kind: *kind, key },
+                    Vec3::ONE,
+                    FIGURE_MATERIAL,
+                ))
+            }
+            Appearance::Model { .. } => Some((
+                Shape::Solid(PrimitiveShape::Cuboid),
+                Vec3::ONE,
+                PLACEHOLDER_COLOR,
+            )),
         }
     }
 
@@ -129,7 +183,7 @@ impl Presenter {
                 continue;
             }
             self.remove(entity.id, render)?;
-            let mesh = self.mesh(shape, render)?;
+            let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
             let instance = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
             self.drawn.insert(

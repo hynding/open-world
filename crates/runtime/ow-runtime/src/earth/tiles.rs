@@ -122,6 +122,9 @@ pub struct LayerStats {
     pub finest_level_shown: u8,
     /// Bytes of meshes, pictures and tile data held.
     pub bytes: u64,
+    /// How much coarser than the tier asks the layer is drawn so that it
+    /// fits its memory, in percent: 100 when it fits as it is.
+    pub coarsened_percent: u32,
 }
 
 /// Whether a layer must be there.
@@ -214,7 +217,11 @@ impl<C: TileContent> TileLayer<C> {
     /// index has arrived and nothing is being fetched or built, or the
     /// layer is not there at all.
     pub(crate) fn is_settled(&self) -> bool {
-        self.index_failed || (self.streamer.is_some() && self.stats.waiting == 0)
+        self.index_failed
+            || self
+                .streamer
+                .as_ref()
+                .is_some_and(|streamer| self.stats.waiting == 0 && !streamer.is_squeezing())
     }
 
     pub(crate) fn has_failed(&self) -> bool {
@@ -382,6 +389,7 @@ impl<C: TileContent> TileLayer<C> {
         };
         let update = streamer.update(view, error_scale);
         let ready_bytes = streamer.stats().ready_bytes;
+        let coarsened_percent = (streamer.memory_pressure() * 100.0).round() as u32;
 
         for id in &update.cancellations {
             if let Some(request) = self.request_of.remove(id) {
@@ -421,6 +429,7 @@ impl<C: TileContent> TileLayer<C> {
                 .max()
                 .unwrap_or(0),
             bytes: ready_bytes,
+            coarsened_percent,
         };
     }
 }

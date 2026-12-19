@@ -386,3 +386,88 @@ fn the_map_view_looks_straight_down_with_north_up_and_gives_the_view_back() {
     assert!((pose.heading_rad - 1.0).abs() < 1e-9, "{pose:?}");
     assert!((pose.pitch_rad - start.pitch_rad).abs() < 1e-9, "{pose:?}");
 }
+
+/// A platform that holds W down from a given poll onwards.
+struct HoldsForward {
+    polls: u32,
+    from: u32,
+}
+
+impl ow_port_platform::PlatformPort for HoldsForward {
+    fn capabilities(&self) -> ow_port_platform::PlatformCapabilities {
+        ow_null::NullPlatform::new().capabilities()
+    }
+    fn viewport(&self) -> ow_port_platform::Viewport {
+        ow_port_platform::Viewport::default()
+    }
+    fn poll_input(&mut self) -> Vec<ow_port_platform::InputEvent> {
+        self.polls += 1;
+        if self.polls == self.from {
+            vec![ow_port_platform::InputEvent::Key {
+                key: ow_port_platform::Key::W,
+                pressed: true,
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+    fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn request_exit(&mut self) {}
+}
+
+#[test]
+fn when_playing_the_camera_follows_the_person_the_keys_move() {
+    const WALK_FROM: u32 = 400;
+    let start = pier(GROUND_M as f64 + 2.0, -10.0);
+    let mut client_ports = ClientPorts::null();
+    client_ports.geodata = Box::new(geodata());
+    client_ports.platform = Box::new(HoldsForward {
+        polls: 0,
+        from: WALK_FROM,
+    });
+    let mut server_ports = ServerPorts::null();
+    server_ports.geodata = Box::new(geodata());
+    let mut simulation = Simulation::single_player(server_ports, client_ports, 60.0);
+    simulation
+        .server_mut()
+        .unwrap()
+        .add_module(Box::new(ow_runtime::play::PlayServer::new(
+            ow_runtime::play::PlayConfig::free_play(start.position, 0.0),
+        )));
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(EarthViewerConfig {
+        play: true,
+        ..config(start)
+    })));
+    simulation
+        .client_mut()
+        .unwrap()
+        .add_module(Box::new(Shared(viewer.clone())));
+    for _ in 0..WALK_FROM - 1 {
+        simulation.advance(FRAME);
+    }
+    let metres_north =
+        |pose: CameraPose| (pose.position.latitude_rad - start.position.latitude_rad) * 6_371_000.0;
+    let standing = viewer.lock().unwrap().pose();
+    assert!(viewer.lock().unwrap().is_playing());
+    let status = client(&simulation).status().unwrap();
+    assert_eq!(status.activity, ow_session::PlayerActivity::OnFoot);
+    assert!(status.follow.is_some());
+    // The camera sits behind and above a person standing on the ground and
+    // facing north.
+    let behind = -metres_north(standing);
+    assert!((3.0..6.0).contains(&behind), "{behind} m behind");
+    let above = standing.position.height_m - f64::from(GROUND_M);
+    assert!((1.5..4.5).contains(&above), "{above} m above the ground");
+
+    for _ in 0..180 {
+        simulation.advance(FRAME);
+    }
+    let walked = metres_north(viewer.lock().unwrap().pose()) - metres_north(standing);
+    assert!(
+        (2.0..15.0).contains(&walked),
+        "the camera went {walked} m north"
+    );
+    let status = client(&simulation).status().unwrap();
+    assert!(status.speed_m_s > 1.0, "{status:?}");
+    assert!(status.footsteps > 0);
+}

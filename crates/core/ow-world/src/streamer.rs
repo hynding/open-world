@@ -72,7 +72,21 @@ pub struct TileStreamer {
     settings: QualitySettings,
     tiles: BTreeMap<TileId, TileState>,
     frame: u64,
+    /// How much coarser than asked the streamer is drawing, because the
+    /// tiles in use did not fit the memory budget. 1 when they fit.
+    pressure: f64,
+    /// True while the pressure is still rising to fit the budget.
+    squeezing: bool,
 }
+
+/// How much the allowed screen error grows each frame the tiles in use
+/// exceed the memory budget.
+const PRESSURE_STEP: f64 = 1.06;
+/// The most the allowed screen error is multiplied by to save memory.
+const PRESSURE_LIMIT: f64 = 6.0;
+/// The share of the budget the tiles in use must fall below before detail
+/// is given back. Well under 1 so detail does not swing back and forth.
+const PRESSURE_RELIEF_SHARE: f64 = 0.55;
 
 impl TileStreamer {
     /// A streamer for the tiles an index lists, at the detail a tier allows.
@@ -82,6 +96,8 @@ impl TileStreamer {
             settings,
             tiles: BTreeMap::new(),
             frame: 0,
+            pressure: 1.0,
+            squeezing: false,
         }
     }
 
@@ -225,7 +241,7 @@ impl TileStreamer {
     /// governor's scale, or 1 for the tier's own detail.
     pub fn update(&mut self, view: &View, error_scale: f64) -> StreamUpdate {
         self.frame += 1;
-        let max_error_px = self.settings.max_screen_error_px * error_scale.max(1.0);
+        let max_error_px = self.settings.max_screen_error_px * error_scale.max(1.0) * self.pressure;
         let mut update = StreamUpdate::default();
         let mut wanted = BTreeMap::new();
         // A tileset that covers the globe always has its hemispheres
@@ -254,7 +270,42 @@ impl TileStreamer {
         }
         self.plan_requests(&wanted, &mut update);
         self.plan_evictions(&mut update);
+        self.feel_pressure();
         update
+    }
+
+    /// How much coarser than asked the streamer is drawing to stay within
+    /// its memory budget: 1 when the tiles in use fit.
+    pub fn memory_pressure(&self) -> f64 {
+        self.pressure
+    }
+
+    /// True while detail is still being reduced to fit the memory budget, so
+    /// the picture is about to change.
+    pub fn is_squeezing(&self) -> bool {
+        self.squeezing
+    }
+
+    /// Draws coarser while the tiles in use exceed the budget, since those
+    /// are never freed, and gives the detail back once there is room again.
+    fn feel_pressure(&mut self) {
+        let in_use: u64 = self
+            .tiles
+            .values()
+            .filter_map(|state| match state {
+                TileState::Ready {
+                    bytes, last_used, ..
+                } if *last_used == self.frame => Some(*bytes),
+                _ => None,
+            })
+            .sum();
+        let budget = self.settings.tile_memory_bytes;
+        self.squeezing = in_use > budget && self.pressure < PRESSURE_LIMIT;
+        if in_use > budget {
+            self.pressure = (self.pressure * PRESSURE_STEP).min(PRESSURE_LIMIT);
+        } else if self.pressure > 1.0 && (in_use as f64) < budget as f64 * PRESSURE_RELIEF_SHARE {
+            self.pressure = (self.pressure / PRESSURE_STEP).max(1.0);
+        }
     }
 
     /// Cancels requests nobody wants any more and issues new ones, most
@@ -594,6 +645,58 @@ mod tests {
         assert!(update.visible.contains(&broken.parent().unwrap()));
         assert!(covers_exactly_once(&update.visible, 34.0086, -118.4986));
         assert_eq!(streamer.stats().failed, 1);
+    }
+
+    #[test]
+    fn a_view_too_big_for_the_budget_is_drawn_coarser_until_it_fits() {
+        let view = looking_down(34.0086, -118.4986, 800.0);
+        let roomy = QualityTier::High.settings(false);
+        let mut reference = TileStreamer::new(index(), roomy);
+        settle(&mut reference, &view);
+        reference.update(&view, 1.0);
+        let wanted = reference.stats().in_use as u64;
+        assert_eq!(reference.memory_pressure(), 1.0);
+
+        // Less than the view holds at full detail, counting the
+        // coarser tiles above the ones drawn.
+        let mut tight = roomy;
+        tight.tile_memory_bytes = wanted * TILE_BYTES * 17 / 20;
+        let mut streamer = TileStreamer::new(index(), tight);
+        let mut last = StreamUpdate::default();
+        for _ in 0..600 {
+            last = streamer.update(&view, 1.0);
+            for (id, _) in &last.requests {
+                streamer.tile_ready(*id, TILE_BYTES, 0.0, 500.0);
+            }
+        }
+        assert!(streamer.memory_pressure() > 1.0);
+        assert!(streamer.memory_pressure() <= PRESSURE_LIMIT);
+        assert!(
+            streamer.stats().ready_bytes <= tight.tile_memory_bytes,
+            "{} tiles held, {} in use, pressure {}, {} allowed",
+            streamer.stats().ready,
+            streamer.stats().in_use,
+            streamer.memory_pressure(),
+            tight.tile_memory_bytes / TILE_BYTES
+        );
+        assert!(covers_exactly_once(&last.visible, 34.0086, -118.4986));
+        // The picture is steady, not swinging between two levels of detail.
+        let pressure = streamer.memory_pressure();
+        for _ in 0..120 {
+            let update = streamer.update(&view, 1.0);
+            assert!(update.requests.is_empty() && update.evictions.is_empty());
+        }
+        assert_eq!(streamer.memory_pressure(), pressure);
+
+        // From far away the view fits again and the detail comes back.
+        let far = looking_down(34.0086, -118.4986, 9_000_000.0);
+        for _ in 0..400 {
+            let update = streamer.update(&far, 1.0);
+            for (id, _) in &update.requests {
+                streamer.tile_ready(*id, TILE_BYTES, 0.0, 500.0);
+            }
+        }
+        assert_eq!(streamer.memory_pressure(), 1.0);
     }
 
     #[test]

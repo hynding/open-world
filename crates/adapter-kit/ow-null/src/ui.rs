@@ -43,6 +43,7 @@ impl UiPort for NullUi {
         if frame.widgets.len() > Self::MAX_WIDGETS {
             return Err(UiError::TooManyWidgets(frame.widgets.len()));
         }
+        frame.check_images()?;
         self.last_frame = frame;
         Ok(())
     }

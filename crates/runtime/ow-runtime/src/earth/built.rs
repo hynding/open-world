@@ -2,7 +2,7 @@
 
 use crate::ClientPorts;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
-use ow_built::{BuiltMesh, BuiltTile, Label, buildings_mesh, roads_mesh, trees_mesh};
+use ow_built::{BuiltMesh, BuiltTile, Label, Road, buildings_mesh, roads_mesh, trees_mesh};
 use ow_geo::TileId;
 use ow_math::Transform;
 use ow_port_render::{
@@ -41,6 +41,9 @@ enum Part {
 pub(crate) struct DrawnBuilt {
     parts: Vec<(MeshHandle, InstanceHandle)>,
     labels: Vec<Label>,
+    /// The tile's roads, kept for the map; emptied for tiles coarser than
+    /// the finest, which repeat the same roads with less detail.
+    roads: Vec<Road>,
 }
 
 /// How built tiles are built. The three materials are shared by every tile
@@ -145,6 +148,7 @@ impl TileContent for BuiltContent {
         let mut drawn = DrawnBuilt {
             parts: Vec::new(),
             labels: Vec::new(),
+            roads: Vec::new(),
         };
         let mut size = bytes.len() as u64;
         let parts = [
@@ -163,6 +167,7 @@ impl TileContent for BuiltContent {
         }
         let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
         drawn.labels = tile.labels;
+        drawn.roads = tile.roads;
         Ok(Built {
             drawn,
             bytes: size,
@@ -256,6 +261,14 @@ impl BuiltLayer {
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| drawn.labels.iter())
+    }
+
+    /// The roads of the tiles being drawn, for a map.
+    pub fn roads(&self) -> impl Iterator<Item = &Road> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 
     /// Runs one frame of streaming for `view`, taking this layer's answers

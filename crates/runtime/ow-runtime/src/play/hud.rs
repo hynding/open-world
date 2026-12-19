@@ -1,0 +1,553 @@
+//! What the player sees over the scene while playing: the task in hand,
+//! health and stamina, speed, a prompt and a small map.
+
+use ow_built::{Road, RoadKind};
+use ow_geo::Geodetic;
+use ow_port_ui::{Anchor, PlacedWidget, Widget};
+use ow_session::{PlayerActivity, PlayerStatus};
+use std::sync::Arc;
+
+/// The side of the map in pixels.
+const MAP_SIDE_PX: u32 = 168;
+/// How far the map reaches from the player to its edge, in metres.
+const MAP_RANGE_M: f64 = 260.0;
+/// How many frames pass between redraws of the map.
+const MAP_REDRAW_FRAMES: u32 = 6;
+/// The radius used to turn angles on the globe into metres on the map.
+const EARTH_RADIUS_M: f64 = 6_378_137.0;
+/// The gap between the interface and the edge of the screen, in logical pixels.
+const MARGIN_PX: f32 = 14.0;
+/// The height of ordinary interface text, in logical pixels.
+const TEXT_PX: f32 = 18.0;
+
+const LAND: [u8; 4] = [46, 54, 48, 215];
+const WATER: [u8; 4] = [38, 66, 98, 215];
+const ROAD: [u8; 4] = [150, 150, 146, 255];
+const MAIN_ROAD: [u8; 4] = [222, 206, 150, 255];
+const PATH: [u8; 4] = [110, 120, 104, 255];
+const RIM: [u8; 4] = [235, 235, 235, 255];
+const PLAYER: [u8; 4] = [255, 255, 255, 255];
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
+
+/// A small round map, drawn with the player's heading at the top.
+pub struct Minimap {
+    side: u32,
+    range_m: f64,
+    pixels: Vec<u8>,
+    image: Arc<[u8]>,
+    revision: u64,
+}
+
+impl Default for Minimap {
+    fn default() -> Self {
+        Self::new(MAP_SIDE_PX, MAP_RANGE_M)
+    }
+}
+
+impl Minimap {
+    /// An empty map `side_px` pixels across that reaches `range_m` metres
+    /// from its middle to its edge.
+    pub fn new(side_px: u32, range_m: f64) -> Self {
+        let side = side_px.clamp(16, Widget::MAX_IMAGE_SIDE_PX);
+        let pixels = vec![0; (side * side * 4) as usize];
+        Self {
+            side,
+            range_m: range_m.max(10.0),
+            image: pixels.clone().into(),
+            pixels,
+            revision: 0,
+        }
+    }
+
+    fn put(&mut self, x: i32, y: i32, color: [u8; 4]) {
+        let side = self.side as i32;
+        if x < 0 || y < 0 || x >= side || y >= side {
+            return;
+        }
+        // Only inside the round face.
+        let half = side as f32 * 0.5;
+        let (dx, dy) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
+        if dx * dx + dy * dy > (half - 1.0) * (half - 1.0) {
+            return;
+        }
+        let at = ((y * side + x) * 4) as usize;
+        if let Some(pixel) = self.pixels.get_mut(at..at + 4) {
+            pixel.copy_from_slice(&color);
+        }
+    }
+
+    /// Draws a line `width` pixels wide between two points given in pixels.
+    fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: [u8; 4]) {
+        let reach = width * 0.5 + 0.5;
+        let side = self.side as f32;
+        let (x0, x1) = (a.0.min(b.0) - reach, a.0.max(b.0) + reach);
+        let (y0, y1) = (a.1.min(b.1) - reach, a.1.max(b.1) + reach);
+        if x1 < 0.0 || y1 < 0.0 || x0 > side || y0 > side {
+            return;
+        }
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length_squared = dx * dx + dy * dy;
+        for y in y0.max(0.0) as i32..=y1.min(side - 1.0) as i32 {
+            for x in x0.max(0.0) as i32..=x1.min(side - 1.0) as i32 {
+                let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+                let along = if length_squared > 0.0 {
+                    ((px * dx + py * dy) / length_squared).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (ex, ey) = (px - dx * along, py - dy * along);
+                if ex * ex + ey * ey <= width * width * 0.25 {
+                    self.put(x, y, color);
+                }
+            }
+        }
+    }
+
+    /// Redraws the map around `center` with `heading_rad` at the top.
+    ///
+    /// `is_water` says whether a latitude and longitude, in radians, is
+    /// open water; `marks` are other things to show, as places.
+    pub fn draw<'a>(
+        &mut self,
+        center: Geodetic,
+        heading_rad: f64,
+        roads: impl Iterator<Item = &'a Road>,
+        marks: &[Geodetic],
+        is_water: impl Fn(f64, f64) -> bool,
+    ) {
+        let side = self.side as i32;
+        let half = self.side as f64 * 0.5;
+        let scale = half / self.range_m;
+        let (sin, cos) = heading_rad.sin_cos();
+        let metres_per_lon = EARTH_RADIUS_M * center.latitude_rad.cos().max(0.01);
+        // Pixel of a place: east and north in metres, turned so the heading
+        // points up the picture.
+        let pixel = |latitude_rad: f64, longitude_rad: f64| {
+            let east = (longitude_rad - center.longitude_rad) * metres_per_lon;
+            let north = (latitude_rad - center.latitude_rad) * EARTH_RADIUS_M;
+            let right = east * cos - north * sin;
+            let up = east * sin + north * cos;
+            ((half + right * scale) as f32, (half - up * scale) as f32)
+        };
+
+        self.pixels.fill(0);
+        // Land and water, from a coarse grid of the ground.
+        const CELL: i32 = 8;
+        for cell_y in 0..=(side / CELL) {
+            for cell_x in 0..=(side / CELL) {
+                let (px, py) = (
+                    f64::from(cell_x * CELL + CELL / 2),
+                    f64::from(cell_y * CELL + CELL / 2),
+                );
+                let right = (px - half) / scale;
+                let up = (half - py) / scale;
+                let east = right * cos + up * sin;
+                let north = -right * sin + up * cos;
+                let latitude = center.latitude_rad + north / EARTH_RADIUS_M;
+                let longitude = center.longitude_rad + east / metres_per_lon;
+                let color = if is_water(latitude, longitude) {
+                    WATER
+                } else {
+                    LAND
+                };
+                for y in cell_y * CELL..(cell_y + 1) * CELL {
+                    for x in cell_x * CELL..(cell_x + 1) * CELL {
+                        self.put(x, y, color);
+                    }
+                }
+            }
+        }
+
+        // Roads, the lesser ones first so main roads lie on top.
+        let reach_rad = self.range_m * 1.5 / EARTH_RADIUS_M;
+        let mut near: Vec<&Road> = roads
+            .filter(|road| {
+                road.points.iter().any(|p| {
+                    (p.point.latitude_deg.to_radians() - center.latitude_rad).abs() < reach_rad
+                        && (p.point.longitude_deg.to_radians() - center.longitude_rad).abs()
+                            * center.latitude_rad.cos()
+                            < reach_rad
+                })
+            })
+            .collect();
+        let rank = |kind: RoadKind| match kind {
+            RoadKind::Path | RoadKind::Rail => 0,
+            RoadKind::Service => 1,
+            RoadKind::Residential | RoadKind::Runway => 2,
+            RoadKind::Minor => 3,
+            RoadKind::Major | RoadKind::Motorway => 4,
+        };
+        near.sort_by_key(|road| rank(road.kind));
+        for road in near {
+            let (color, least) = match rank(road.kind) {
+                0 => (PATH, 1.0),
+                4 => (MAIN_ROAD, 3.0),
+                3 => (ROAD, 2.2),
+                _ => (ROAD, 1.5),
+            };
+            let width = (f64::from(road.width_m) * scale).max(least) as f32;
+            for pair in road.points.windows(2) {
+                let a = pixel(
+                    pair[0].point.latitude_deg.to_radians(),
+                    pair[0].point.longitude_deg.to_radians(),
+                );
+                let b = pixel(
+                    pair[1].point.latitude_deg.to_radians(),
+                    pair[1].point.longitude_deg.to_radians(),
+                );
+                self.line(a, b, width, color);
+            }
+        }
+
+        // Other things of note: a red square each.
+        for mark in marks {
+            let (x, y) = pixel(mark.latitude_rad, mark.longitude_rad);
+            for dy in -3..=3 {
+                for dx in -3..=3 {
+                    let edge = dx == -3 || dx == 3 || dy == -3 || dy == 3;
+                    self.put(
+                        x as i32 + dx,
+                        y as i32 + dy,
+                        if edge { PLAYER } else { [214, 40, 34, 255] },
+                    );
+                }
+            }
+        }
+
+        // The player: an arrow pointing up, in the middle.
+        let c = half as f32;
+        self.line((c, c - 7.0), (c - 5.0, c + 6.0), 2.4, PLAYER);
+        self.line((c, c - 7.0), (c + 5.0, c + 6.0), 2.4, PLAYER);
+        self.line((c - 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
+        self.line((c + 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
+
+        // A rim, with a tick where north is.
+        let rim = half as f32 - 2.0;
+        let steps = (self.side * 4) as i32;
+        for step in 0..steps {
+            let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+            self.put(
+                (c + angle.cos() * rim) as i32,
+                (c + angle.sin() * rim) as i32,
+                RIM,
+            );
+        }
+        let north = (-(sin as f32), -(cos as f32));
+        self.line(
+            (c + north.0 * (rim - 9.0), c + north.1 * (rim - 9.0)),
+            (c + north.0 * rim, c + north.1 * rim),
+            3.5,
+            [240, 70, 60, 255],
+        );
+
+        self.image = self.pixels.clone().into();
+        self.revision += 1;
+    }
+
+    /// The map as a widget.
+    pub fn widget(&self) -> Widget {
+        Widget::Image {
+            width_px: self.side,
+            height_px: self.side,
+            revision: self.revision,
+            rgba: Arc::clone(&self.image),
+        }
+    }
+
+    /// The colour of one pixel, for tests.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * self.side + x) * 4) as usize;
+        self.pixels
+            .get(at..at + 4)
+            .and_then(|pixel| pixel.try_into().ok())
+            .unwrap_or([0; 4])
+    }
+
+    /// The side of the map in pixels.
+    pub fn side_px(&self) -> u32 {
+        self.side
+    }
+}
+
+/// The interface shown while playing.
+#[derive(Default)]
+pub struct Hud {
+    map: Minimap,
+    frames: u32,
+}
+
+impl Hud {
+    /// An interface that has drawn nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True on the frames when the map should be redrawn: the first, and
+    /// then a few times a second.
+    pub fn map_is_due(&mut self) -> bool {
+        let due = self.frames.is_multiple_of(MAP_REDRAW_FRAMES);
+        self.frames = self.frames.wrapping_add(1);
+        due
+    }
+
+    /// The map, to redraw when [`Hud::map_is_due`] says so.
+    pub fn map_mut(&mut self) -> &mut Minimap {
+        &mut self.map
+    }
+
+    /// The widgets for a player's status.
+    pub fn widgets(&self, status: &PlayerStatus) -> Vec<PlacedWidget> {
+        let text = |anchor, offset_px, text: String, size_px, color| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text,
+                size_px,
+                color,
+            },
+        };
+        let mut widgets = Vec::new();
+
+        // The task in hand, top left.
+        let mut y = MARGIN_PX;
+        if !status.scenario_title.is_empty() && status.scenario_step.1 > 0 {
+            let step = if status.scenario_step.0 > 0 {
+                format!(
+                    "{}  ({} of {})",
+                    status.scenario_title, status.scenario_step.0, status.scenario_step.1
+                )
+            } else {
+                format!("{}  (done)", status.scenario_title)
+            };
+            widgets.push(text(Anchor::TopLeft, [MARGIN_PX, y], step, TEXT_PX, SOFT));
+            y += TEXT_PX + 8.0;
+            if status.scenario_text.is_empty() {
+                widgets.push(text(
+                    Anchor::TopLeft,
+                    [MARGIN_PX, y],
+                    "All done. Carry on as you like.".to_owned(),
+                    TEXT_PX + 4.0,
+                    WHITE,
+                ));
+            } else {
+                widgets.push(text(
+                    Anchor::TopLeft,
+                    [MARGIN_PX, y],
+                    status.scenario_text.clone(),
+                    TEXT_PX + 4.0,
+                    WHITE,
+                ));
+                y += TEXT_PX + 14.0;
+                widgets.push(PlacedWidget {
+                    anchor: Anchor::TopLeft,
+                    offset_px: [MARGIN_PX, y],
+                    widget: Widget::Progress {
+                        fraction: status.scenario_progress.clamp(0.0, 1.0),
+                        label: String::new(),
+                    },
+                });
+            }
+        }
+
+        if status.activity == PlayerActivity::Waiting {
+            widgets.push(text(
+                Anchor::Center,
+                [0.0, 60.0],
+                "Loading the ground around you...".to_owned(),
+                TEXT_PX + 2.0,
+                WHITE,
+            ));
+        }
+        if !status.prompt.is_empty() {
+            widgets.push(text(
+                Anchor::BottomCenter,
+                [0.0, -110.0],
+                status.prompt.clone(),
+                TEXT_PX + 4.0,
+                WHITE,
+            ));
+        }
+
+        // Health and stamina, bottom middle.
+        widgets.push(PlacedWidget {
+            anchor: Anchor::BottomCenter,
+            offset_px: [-110.0, -64.0],
+            widget: Widget::Progress {
+                fraction: status.health.clamp(0.0, 1.0),
+                label: "Health".to_owned(),
+            },
+        });
+        widgets.push(PlacedWidget {
+            anchor: Anchor::BottomCenter,
+            offset_px: [110.0, -64.0],
+            widget: Widget::Progress {
+                fraction: status.stamina.clamp(0.0, 1.0),
+                label: "Stamina".to_owned(),
+            },
+        });
+
+        // Speed, above the map.
+        let side = self.map.side as f32;
+        let speed = match status.activity {
+            PlayerActivity::Driving => {
+                let gear = match status.gear {
+                    gear if gear < 0 => "R".to_owned(),
+                    gear => gear.to_string(),
+                };
+                format!(
+                    "{:.0} km/h   gear {gear}   {:.0} rpm",
+                    status.speed_m_s.abs() * 3.6,
+                    status.engine_rpm
+                )
+            }
+            PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
+            _ => format!("{:.1} m/s", status.speed_m_s),
+        };
+        widgets.push(text(
+            Anchor::BottomRight,
+            [-MARGIN_PX, -(MARGIN_PX + side + 30.0)],
+            speed,
+            TEXT_PX,
+            WHITE,
+        ));
+        widgets.push(PlacedWidget {
+            anchor: Anchor::BottomRight,
+            offset_px: [-MARGIN_PX, -(MARGIN_PX + 24.0)],
+            widget: self.map.widget(),
+        });
+        widgets
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::{GeoPoint, RoadPoint};
+
+    fn road(kind: RoadKind, points: &[(f64, f64)]) -> Road {
+        Road {
+            points: points
+                .iter()
+                .map(|(latitude, longitude)| RoadPoint {
+                    point: GeoPoint::new(*longitude, *latitude),
+                    height_m: 0.0,
+                })
+                .collect(),
+            width_m: 8.0,
+            kind,
+        }
+    }
+
+    #[test]
+    fn the_map_turns_with_the_heading_and_shows_roads_water_and_marks() {
+        let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        // 0.001 degrees of latitude is about 111 m.
+        let north_road = road(RoadKind::Major, &[(34.0, -118.5), (34.002, -118.5)]);
+        let mark = Geodetic::from_degrees(34.0, -118.499, 0.0); // 92 m east
+        let south_is_sea = |latitude: f64, _: f64| latitude < center.latitude_rad - 1e-5;
+
+        let mut map = Minimap::new(160, 200.0);
+        map.draw(
+            center,
+            0.0,
+            [&north_road].into_iter(),
+            &[mark],
+            south_is_sea,
+        );
+        // Facing north: the road runs up from the middle, the sea is below.
+        assert_eq!(map.pixel(80, 30), MAIN_ROAD);
+        assert_eq!(map.pixel(40, 30), LAND);
+        assert_eq!(map.pixel(60, 130), WATER);
+        assert_eq!(map.pixel(80 + 37, 80), [214, 40, 34, 255]);
+        // Outside the round face nothing is drawn.
+        assert_eq!(map.pixel(2, 2), [0; 4]);
+        let first = map.widget();
+
+        // Facing east: the road now runs off to the left, the sea is right.
+        map.draw(
+            center,
+            std::f64::consts::FRAC_PI_2,
+            [&north_road].into_iter(),
+            &[mark],
+            south_is_sea,
+        );
+        assert_eq!(map.pixel(30, 80), MAIN_ROAD);
+        assert_eq!(map.pixel(130, 60), WATER);
+        assert_eq!(map.pixel(80, 80 - 37), [214, 40, 34, 255]);
+        let Widget::Image {
+            revision,
+            rgba,
+            width_px,
+            ..
+        } = map.widget()
+        else {
+            panic!("the map is an image");
+        };
+        assert_eq!(revision, 2);
+        assert_eq!(rgba.len(), 160 * 160 * 4);
+        assert_eq!(width_px, 160);
+        assert_ne!(first, map.widget());
+    }
+
+    #[test]
+    fn the_interface_says_what_the_player_needs() {
+        let mut hud = Hud::new();
+        assert!(hud.map_is_due());
+        assert!(!hud.map_is_due());
+        let status = PlayerStatus {
+            activity: PlayerActivity::Driving,
+            speed_m_s: 10.0,
+            gear: 2,
+            engine_rpm: 3_000.0,
+            health: 1.0,
+            stamina: 0.5,
+            prompt: "Press E to get out".to_owned(),
+            scenario_title: "Controls: driving".to_owned(),
+            scenario_text: "Reach 50 km/h.".to_owned(),
+            scenario_progress: 0.72,
+            scenario_step: (3, 5),
+            ..PlayerStatus::default()
+        };
+        let widgets = hud.widgets(&status);
+        let texts: Vec<&str> = widgets
+            .iter()
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"Controls: driving  (3 of 5)"));
+        assert!(texts.contains(&"Reach 50 km/h."));
+        assert!(texts.contains(&"Press E to get out"));
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with("36 km/h   gear 2"))
+        );
+        assert_eq!(
+            widgets
+                .iter()
+                .filter(|placed| matches!(placed.widget, Widget::Progress { .. }))
+                .count(),
+            3
+        );
+        assert!(
+            widgets
+                .iter()
+                .any(|placed| matches!(placed.widget, Widget::Image { .. }))
+        );
+
+        // Free play shows no task; waiting says so.
+        let waiting = PlayerStatus {
+            activity: PlayerActivity::Waiting,
+            scenario_title: "Free play".to_owned(),
+            ..PlayerStatus::default()
+        };
+        let widgets = hud.widgets(&waiting);
+        assert!(widgets.iter().any(|placed| matches!(&placed.widget,
+            Widget::Text { text, .. } if text.starts_with("Loading"))));
+        assert!(!widgets.iter().any(|placed| matches!(&placed.widget,
+            Widget::Text { text, .. } if text.contains("Free play"))));
+    }
+}

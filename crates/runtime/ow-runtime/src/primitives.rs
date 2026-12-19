@@ -1,6 +1,8 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
+use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_session::StandIn;
 use std::f32::consts::{PI, TAU};
 
 /// A box one metre on each side, centred on the origin, with flat faces.
@@ -123,5 +125,222 @@ mod tests {
     #[test]
     fn the_plane_faces_up() {
         assert_outward(&plane_mesh());
+    }
+}
+
+/// Adds a box of one colour to a mesh.
+fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
+    let unit = cuboid_mesh();
+    let base = mesh.positions.len() as u32;
+    for (position, normal) in unit.positions.iter().zip(&unit.normals) {
+        mesh.positions.push([
+            center.x + position[0] * size.x,
+            center.y + position[1] * size.y,
+            center.z + position[2] * size.z,
+        ]);
+        mesh.normals.push(*normal);
+        mesh.colors.push(color);
+    }
+    mesh.indices
+        .extend(unit.indices.iter().map(|index| base + index));
+}
+
+/// Adds a wheel to a mesh: a short cylinder with its axle along X.
+fn push_wheel(mesh: &mut MeshData, center: Vec3, radius: f32, width: f32, color: [f32; 4]) {
+    const SIDES: u32 = 12;
+    let half = width * 0.5;
+    // The tread: one quad per side, with normals pointing outward.
+    for side in 0..SIDES {
+        let base = mesh.positions.len() as u32;
+        for step in [side, side + 1] {
+            let angle = step as f32 / SIDES as f32 * TAU;
+            let (y, z) = (angle.cos(), angle.sin());
+            for x in [-half, half] {
+                mesh.positions
+                    .push([center.x + x, center.y + y * radius, center.z + z * radius]);
+                mesh.normals.push([0.0, y, z]);
+                mesh.colors.push(color);
+            }
+        }
+        mesh.indices
+            .extend([base, base + 3, base + 1, base, base + 2, base + 3]);
+    }
+    // The two flat faces, each a fan about its middle.
+    for (x, normal) in [(-half, -1.0), (half, 1.0)] {
+        let hub = mesh.positions.len() as u32;
+        mesh.positions.push([center.x + x, center.y, center.z]);
+        mesh.normals.push([normal, 0.0, 0.0]);
+        mesh.colors.push(color);
+        for step in 0..=SIDES {
+            let angle = step as f32 / SIDES as f32 * TAU;
+            mesh.positions.push([
+                center.x + x,
+                center.y + angle.cos() * radius,
+                center.z + angle.sin() * radius,
+            ]);
+            mesh.normals.push([normal, 0.0, 0.0]);
+            mesh.colors.push(color);
+        }
+        for step in 0..SIDES {
+            let (a, b) = (hub + 1 + step, hub + 2 + step);
+            if normal > 0.0 {
+                mesh.indices.extend([hub, a, b]);
+            } else {
+                mesh.indices.extend([hub, b, a]);
+            }
+        }
+    }
+}
+
+fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
+    [color[0] * by, color[1] * by, color[2] * by, color[3]]
+}
+
+/// A figure built from a few solids at its real size, coloured per vertex,
+/// facing -Z. It stands in for a model until the model library has one.
+///
+/// `size` is the figure's overall width, height and length in metres and
+/// `ground_drop` how far below its origin it reaches.
+pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32) -> MeshData {
+    const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
+    const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
+    const GLASS: [f32; 4] = [0.16, 0.22, 0.27, 1.0];
+    const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
+    const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
+    let mut mesh = MeshData::default();
+    let (w, h, l) = (size.x, size.y, size.z);
+    let floor = -ground_drop;
+    match kind {
+        StandIn::Person => {
+            // Legs to 47 percent of the height, a torso to 82, then the head.
+            let leg_h = h * 0.47;
+            let torso_h = h * 0.35;
+            let head = h * 0.13;
+            let trousers = shade(color, 0.35);
+            for side in [-1.0, 1.0] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
+                    Vec3::new(w * 0.32, leg_h, l * 0.7),
+                    trousers,
+                );
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
+                    Vec3::new(w * 0.2, torso_h * 0.9, l * 0.6),
+                    color,
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + leg_h + torso_h * 0.5, 0.0),
+                Vec3::new(w * 0.9, torso_h, l),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + leg_h + torso_h + head * 0.7, 0.0),
+                Vec3::new(head, head * 1.2, head),
+                SKIN,
+            );
+            // A nose, so the way the figure faces can be seen.
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + leg_h + torso_h + head * 0.65, -head * 0.55),
+                Vec3::splat(head * 0.22),
+                shade(SKIN, 0.8),
+            );
+        }
+        StandIn::Car => {
+            let wheel_radius = (h * 0.215).min(ground_drop);
+            let clearance = wheel_radius * 0.55;
+            let body_h = h * 0.42;
+            let body_y = floor + clearance + body_h * 0.5;
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, body_y, 0.0),
+                Vec3::new(w, body_h, l),
+                color,
+            );
+            let cabin_h = h - clearance - body_h;
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, body_y + body_h * 0.5 + cabin_h * 0.5, l * 0.06),
+                Vec3::new(w * 0.86, cabin_h, l * 0.5),
+                GLASS,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, body_y + body_h * 0.5 + cabin_h + 0.01, l * 0.06),
+                Vec3::new(w * 0.84, 0.03, l * 0.44),
+                shade(color, 0.85),
+            );
+            for side in [-1.0, 1.0] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.33, body_y + body_h * 0.15, -l * 0.5),
+                    Vec3::new(w * 0.2, body_h * 0.22, 0.04),
+                    LAMP,
+                );
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.33, body_y + body_h * 0.2, l * 0.5),
+                    Vec3::new(w * 0.2, body_h * 0.18, 0.04),
+                    TAIL,
+                );
+                for end in [-0.31, 0.29] {
+                    push_wheel(
+                        &mut mesh,
+                        Vec3::new(side * (w * 0.5 - 0.1), floor + wheel_radius, l * end),
+                        wheel_radius,
+                        0.21,
+                        DARK,
+                    );
+                }
+            }
+        }
+    }
+    mesh
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+
+    #[test]
+    fn figures_fill_their_size_and_stand_on_their_floor() {
+        for (kind, size, drop) in [
+            (StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0),
+            (StandIn::Car, Vec3::new(1.8, 1.45, 4.4), 0.52),
+        ] {
+            let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
+            assert_eq!(mesh.positions.len(), mesh.normals.len());
+            assert_eq!(mesh.positions.len(), mesh.colors.len());
+            assert!(
+                mesh.indices
+                    .iter()
+                    .all(|i| (*i as usize) < mesh.positions.len())
+            );
+            assert_eq!(mesh.indices.len() % 3, 0);
+            let low = mesh.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            let high = mesh.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+            assert!((low + drop).abs() < 1e-4, "{kind:?} floor at {low}");
+            assert!(
+                (high - low - size.y).abs() < 0.1,
+                "{kind:?} is {} tall",
+                high - low
+            );
+            // Every triangle faces the way its normals say.
+            for triangle in mesh.indices.chunks(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| Vec3::from_array(mesh.positions[triangle[i] as usize]));
+                let face = (b - a).cross(c - a);
+                let normal = Vec3::from_array(mesh.normals[triangle[0] as usize]);
+                assert!(
+                    face.dot(normal) > 0.0,
+                    "{kind:?} has a triangle wound backwards"
+                );
+            }
+        }
     }
 }
