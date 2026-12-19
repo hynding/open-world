@@ -918,6 +918,7 @@ impl PlayServer {
         let wing = gear.plane.wing();
         let weather = self.weather;
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
+        let mut told: Vec<String> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
             let frame = frame_under(unit.place);
             let around = Around {
@@ -1052,7 +1053,16 @@ impl PlayServer {
                         .ground
                         .height_m(nose.latitude_rad, nose.longitude_rad)
                         .map_or(bottom, |ahead| ahead.max(bottom));
+                    let (was_down, was_up) = (sub.on_bottom, sub.surfaced);
                     sub.step(dt, &gear.sub, &controls, level, floor);
+                    if sub.on_bottom && !was_down && !sub.surfaced {
+                        told.push(format!(
+                            "the submersible settled on the sea floor, {:.0} m down",
+                            sub.depth_m(level)
+                        ));
+                    } else if sub.surfaced && !was_up {
+                        told.push("the submersible came up to the surface".to_owned());
+                    }
                     (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
                 }
                 Craft::Bike(bike) => {
@@ -1111,6 +1121,10 @@ impl PlayServer {
                 transform.translation = unit.place.to_ecef();
                 transform.rotation = rotation;
             }
+        }
+
+        for line in told {
+            context.ports.telemetry.log(Severity::Info, "play", &line);
         }
 
         // Riders hurt in a crash, and riders tipped out.

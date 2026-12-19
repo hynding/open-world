@@ -29,6 +29,10 @@ const RIM: [u8; 4] = [235, 235, 235, 255];
 const PLAYER: [u8; 4] = [255, 255, 255, 255];
 /// The colour of the way to a place the player asked for.
 const WAY: [u8; 4] = [40, 210, 255, 255];
+/// How wide a character of the HUD's text is, as a share of its size.
+const GLYPH_WIDTH_SHARE: f32 = 0.58;
+/// A prompt longer than this is split at its sentences, in characters.
+const PROMPT_LINE_CHARS: usize = 44;
 /// The height of a line of an open list, in logical pixels.
 const PANEL_LINE_PX: f32 = 26.0;
 /// How far down the screen an open list starts, in logical pixels.
@@ -458,12 +462,17 @@ impl Hud {
                 WHITE,
             ));
         }
-        if !status.prompt.is_empty() {
+        // What the player is told or offered, in the middle above the
+        // bars: a sentence to a line when it is long, the last lowest.
+        let lines = prompt_lines(&status.prompt);
+        let size = TEXT_PX + 4.0;
+        for (above, line) in lines.iter().rev().enumerate() {
+            let width = line.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
             widgets.push(text(
                 Anchor::BottomCenter,
-                [0.0, -110.0],
-                status.prompt.clone(),
-                TEXT_PX + 4.0,
+                [-width * 0.5, -110.0 - above as f32 * (size + 6.0)],
+                line.clone(),
+                size,
                 WHITE,
             ));
         }
@@ -565,6 +574,28 @@ impl Hud {
         });
         widgets
     }
+}
+
+/// A prompt as the lines it is shown in: whole when it is short, and a
+/// sentence to a line when it is long.
+fn prompt_lines(prompt: &str) -> Vec<String> {
+    if prompt.is_empty() {
+        return Vec::new();
+    }
+    if prompt.chars().count() <= PROMPT_LINE_CHARS {
+        return vec![prompt.to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut rest = prompt;
+    while let Some(end) = rest.find(". ") {
+        let (sentence, after) = rest.split_at(end + 1);
+        lines.push(sentence.trim().to_owned());
+        rest = after.trim_start();
+    }
+    if !rest.is_empty() {
+        lines.push(rest.to_owned());
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -753,5 +784,19 @@ mod tests {
             Widget::Text { text, .. } if text.starts_with("Loading"))));
         assert!(!widgets.iter().any(|placed| matches!(&placed.widget,
             Widget::Text { text, .. } if text.contains("Free play"))));
+    }
+
+    #[test]
+    fn a_long_prompt_is_shown_a_sentence_to_a_line() {
+        assert!(prompt_lines("").is_empty());
+        assert_eq!(prompt_lines("Press E to drive"), ["Press E to drive"]);
+        assert_eq!(
+            prompt_lines("You knocked someone down. Fine: $75.00. Someone has called the police."),
+            [
+                "You knocked someone down.",
+                "Fine: $75.00.",
+                "Someone has called the police."
+            ]
+        );
     }
 }
