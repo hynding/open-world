@@ -26,3 +26,4 @@ core crate, and any exception to the engineering standards.
 | [0018](0018-the-submersible.md) | The submersible |
 | [0019](0019-earthquakes.md) | Earthquakes |
 | [0020](0020-the-pet-dog.md) | The pet dog |
+| [0021](0021-fishing.md) | Fishing |

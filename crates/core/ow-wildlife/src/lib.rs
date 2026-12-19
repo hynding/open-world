@@ -11,9 +11,11 @@
 //! it cannot follow and cowers when the ground shakes.
 
 mod dog;
+mod fishing;
 mod group;
 mod species;
 
 pub use dog::{Dog, DogMood, DogRules, DogSees};
+pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
 pub use species::{Habitat, Species, WildlifeRules};

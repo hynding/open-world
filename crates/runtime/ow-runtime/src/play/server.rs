@@ -22,6 +22,7 @@ mod breach;
 mod craft;
 mod damage;
 mod fire;
+mod fishing;
 mod pet;
 mod quake;
 mod replay;
@@ -35,6 +36,7 @@ mod wildlife;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
 pub use fire::Ignite;
+pub use fishing::FishingWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -387,6 +389,7 @@ pub struct PlayServer {
     damage: damage::Damage,
     quakes: quake::Quakes,
     pets: pet::Pets,
+    fishing: fishing::Fishing,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -457,6 +460,7 @@ impl PlayServer {
         let mut law_rules = ow_agents::LawRules::default();
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
+        let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -474,6 +478,7 @@ impl PlayServer {
             .and_then(|()| law_rules.apply(&rules))
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
+            .and_then(|()| fishing_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -495,6 +500,7 @@ impl PlayServer {
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             quakes: quake::Quakes::new(quake_rules),
             pets: pet::Pets::new(dog_rules),
+            fishing: fishing::Fishing::new(fishing_rules),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -530,6 +536,7 @@ impl PlayServer {
             self.town.law.rule_set(),
             self.quakes.rules.rule_set(),
             self.pets.rules.rule_set(),
+            self.fishing.rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -1077,6 +1084,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -1265,7 +1275,7 @@ impl PlayServer {
         ]
     }
 
-    fn prompt(&self, peer: PeerId, player: &Player, hour: f64) -> String {
+    fn prompt(&self, peer: PeerId, player: &Player, hour: f64, seconds: f64) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
@@ -1287,6 +1297,7 @@ impl PlayServer {
         } else {
             self.town_prompt(player, hour)
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
+                .or_else(|| self.fishing_prompt(peer, seconds))
                 .unwrap_or_default()
         }
     }
@@ -1492,7 +1503,8 @@ impl PlayServer {
     }
 
     fn tell(&self, tick: u64, context: &mut ServerContext<'_>) {
-        let hour = self.hour(context.clock.simulated_seconds());
+        let seconds = context.clock.simulated_seconds();
+        let hour = self.hour(seconds);
         for (peer, player) in &self.players {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
@@ -1521,7 +1533,7 @@ impl PlayServer {
                 landings: player.landings,
                 splashes: player.splashes,
                 prompt: {
-                    let prompt = self.prompt(*peer, player, hour);
+                    let prompt = self.prompt(*peer, player, hour, seconds);
                     // Something just said is shown before what the use
                     // control would do; it gives way after a few seconds.
                     match &player.said {
@@ -1707,6 +1719,7 @@ impl ServerModule for PlayServer {
         self.step_traffic(dt, context);
         self.step_wildlife(dt, context);
         self.step_pets(dt, context);
+        self.step_fishing(dt, context);
         self.step_damage(dt, context);
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {

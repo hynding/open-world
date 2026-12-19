@@ -14,15 +14,18 @@ pub enum GearKind {
     Jetpack,
     /// A grappling line.
     Grapple,
+    /// A fishing rod.
+    Rod,
 }
 
 impl GearKind {
     /// Every kind of gear.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Parachute,
         Self::Wingsuit,
         Self::Jetpack,
         Self::Grapple,
+        Self::Rod,
     ];
 
     /// The word for this gear in an item definition.
@@ -32,6 +35,7 @@ impl GearKind {
             Self::Wingsuit => "wingsuit",
             Self::Jetpack => "jetpack",
             Self::Grapple => "grapple",
+            Self::Rod => "rod",
         }
     }
 
@@ -220,6 +224,13 @@ mass 3.5
 price 260.00
 effect gear grapple
 sold-by sport hardware
+
+item fishing-rod
+name Fishing rod
+mass 0.9
+price 45.00
+effect gear rod
+sold-by sport general hardware
 ";
 
 /// A set of item definitions, by identifier.
@@ -286,7 +297,7 @@ impl Catalogue {
     /// Each item starts with `item ID` and is followed by `name TEXT`,
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
-    /// SECONDS`, `fuel SHARE` and `gear parachute|wingsuit|jetpack|grapple`.
+    /// SECONDS`, `fuel SHARE` and `gear parachute|wingsuit|jetpack|grapple|rod`.
     /// Blank lines and lines starting with `#` are ignored. An item
     /// without a name, a mass or a price is an error, as is an identifier
     /// used twice.
@@ -424,7 +435,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 16);
+        assert_eq!(catalogue.len(), 17);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -488,7 +499,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 17);
+        assert_eq!(catalogue.len(), 18);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }
