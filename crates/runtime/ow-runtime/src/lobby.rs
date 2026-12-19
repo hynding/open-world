@@ -13,8 +13,8 @@ use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster,
-    Welcome, clean_chat, clean_name, message_kind,
+    Across, Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason,
+    Roster, Snapshot, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -131,6 +131,13 @@ pub struct Handovers {
     pub outgoing: Vec<OutgoingHandover>,
     /// Players handed to this server who have yet to be given a place.
     pub incoming: Vec<Handover>,
+    /// What this server shows each neighbour of what is near the edge
+    /// between them, for the host to carry: the newest for each
+    /// neighbour, replaced when it is renewed before it was taken.
+    pub across: Vec<OutgoingHandover>,
+    /// What each neighbour last showed this server, by the neighbour's
+    /// name, and the second of play it arrived.
+    pub shown: BTreeMap<String, (f64, Snapshot)>,
 }
 
 /// The server's doorkeeper.
@@ -431,19 +438,46 @@ impl Lobby {
                                     handovers.incoming.push(handover);
                                 }
                             }
-                            Ok(_) => telemetry.log(
-                                Severity::Warning,
-                                "lobby",
-                                "a handover without this server's key was not taken",
-                            ),
-                            Err(error) => telemetry.log(
-                                Severity::Warning,
-                                "lobby",
-                                &format!("a handover was not taken: {error}"),
-                            ),
+                            Ok(_) => {
+                                telemetry.log(
+                                    Severity::Warning,
+                                    "lobby",
+                                    "a handover without this server's key was not taken",
+                                );
+                                if !members.members.contains_key(from) {
+                                    net.disconnect(*from);
+                                }
+                            }
+                            Err(error) => {
+                                telemetry.log(
+                                    Severity::Warning,
+                                    "lobby",
+                                    &format!("a handover was not taken: {error}"),
+                                );
+                                if !members.members.contains_key(from) {
+                                    net.disconnect(*from);
+                                }
+                            }
                         }
-                        if !members.members.contains_key(from) {
-                            net.disconnect(*from);
+                    }
+                    Some(MessageKind::Across) => {
+                        let key = world.resource::<ServerKey>().map_or(0, |key| key.0);
+                        match Across::decode(bytes) {
+                            Ok((given, across)) if key != 0 && given == key => {
+                                if world.resource::<Handovers>().is_none() {
+                                    world.insert_resource(Handovers::default());
+                                }
+                                if let Some(handovers) = world.resource_mut::<Handovers>() {
+                                    handovers.shown.insert(across.from, (seconds, across.shown));
+                                }
+                            }
+                            // Without the key, or unreadable: whoever
+                            // sent it is no server of this map.
+                            _ => {
+                                if !members.members.contains_key(from) {
+                                    net.disconnect(*from);
+                                }
+                            }
                         }
                     }
                     Some(MessageKind::Chat) => {

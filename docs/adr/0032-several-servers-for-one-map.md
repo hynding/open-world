@@ -35,6 +35,15 @@ one server ran the whole of a region for everyone in it.
   (`Client::move_to_server`): what the first server sent is forgotten
   and it says hello again. Play messages are version 10.
 
+- **Neighbours show each other who is near the edge.** Ten times a
+  second a server gives each neighbour an `Across` message: its players
+  within 150 m of that neighbour's area, and what they drive or ride, as
+  it would show them to a client. The neighbour puts them in its own
+  world to be seen. They cannot be touched, talked to or collided with
+  there. It drops them when they are not renewed for a second. A server
+  no longer hangs up on a connection that gave a message with the key,
+  so the host can keep one open.
+
 `check_handover` runs two servers with a half of the coast each, on
 separate slow networks. A player walks east over the edge and back.
 Measured on the null adapter: handed over 20.8 m east of the start (the
@@ -43,7 +52,9 @@ other server; put 0.78 m from where the first server had them, which is
 what they walked meanwhile; seen by the second server's player and no
 longer by the first's; two handovers for there and back and none while
 standing. A handover with the wrong key is not taken, and one with the
-key arrives with the money it names.
+key arrives with the money it names. Throughout, every player is shown
+every other on both servers; a player walking up to the edge is shown to
+those on the far side within 2.2 m of where their own screen has them.
 
 ## Consequences
 
@@ -54,10 +65,15 @@ key arrives with the money it names.
 
 ## Not done
 
-- **Nobody sees across the edge.** A player near it is not shown the
-  people, cars or animals on the other side, and they are not shown
-  them, until they cross. Each server still makes its own town, traffic
-  and animals around its own start, and none of those cross.
+- **Only players are seen across the edge**, with what they drive or
+  ride. Each server still makes its own townspeople, traffic and animals
+  on both sides of it, seen only by its own players, and none of those
+  cross. Names are not shown over the heads of players on the other
+  server, and they are not in the list of who is here.
+- A player handed over is seen by nobody on the server they left for
+  about half a second, until the other server shows them back.
+- A client's lead of its own player stops at a figure shown from across
+  the edge, though its server lets them walk through.
 - **Only walkers cross.** Someone driving, flying, riding, swimming on a
   board or falling stays with their server past the edge.
 - What is not in a handover is lost: stamina, the scenario step, a pet,

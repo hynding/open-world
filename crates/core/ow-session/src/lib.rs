@@ -16,7 +16,8 @@ mod view;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
 pub use handover::{
-    HANDOVER_MAGIC, Handover, HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, ServerArea,
+    ACROSS_MAGIC, Across, HANDOVER_MAGIC, Handover, HandoverError, MOVE_TO_MAGIC, MoveTo,
+    Neighbour, ServerArea,
 };
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,

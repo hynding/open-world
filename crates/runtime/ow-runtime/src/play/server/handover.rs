@@ -8,11 +8,13 @@
 //! so that their hello puts them where they were.
 
 use super::{Parked, PlayServer};
-use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey};
+use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
+use ow_math::Transform;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_telemetry::Severity;
+use ow_session::{Across, Appearance, ReplicatedEntity, Snapshot};
 use ow_session::{Handover, MoveTo};
 
 /// How far past the edge of this server's area a player is before they
@@ -30,7 +32,151 @@ const HANDOVER_WAIT_S: f64 = 5.0;
 /// still connected, in seconds.
 const MOVED_LINGER_S: f64 = 5.0;
 
+/// How near a neighbour's area a player is before the neighbour is
+/// shown them, in metres.
+const ACROSS_REACH_M: f64 = 150.0;
+/// How often a neighbour is shown what is near the edge, in times a
+/// second.
+const ACROSS_HZ: f64 = 10.0;
+/// How long what a neighbour showed is kept without being renewed, in
+/// seconds.
+const ACROSS_KEPT_S: f64 = 1.0;
+
 impl PlayServer {
+    /// Shows each neighbour the players near the edge shared with it,
+    /// and what they drive or ride, a few times a second.
+    pub(super) fn show_across(&mut self, tick: u64, context: &mut ServerContext<'_>) {
+        let key = context.world.resource::<ServerKey>().map_or(0, |key| key.0);
+        if key == 0 || self.config.area.is_none() || self.config.neighbours.is_empty() {
+            return;
+        }
+        let tick_hz = 1.0 / context.clock.step_seconds();
+        let every = ((tick_hz / ACROSS_HZ).round() as u64).max(1);
+        if !tick.is_multiple_of(every) {
+            return;
+        }
+        let from = context
+            .world
+            .resource::<crate::ServerName>()
+            .map(|name| name.0.clone())
+            .unwrap_or_default();
+        let mut messages = Vec::new();
+        for neighbour in &self.config.neighbours {
+            let mut entities = Vec::new();
+            for player in self.players.values() {
+                if neighbour
+                    .area
+                    .outside_m(player.place.latitude_rad, player.place.longitude_rad)
+                    >= ACROSS_REACH_M
+                {
+                    continue;
+                }
+                let mut theirs = vec![(player.entity, player.net_id)];
+                if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+                    theirs.push((unit.entity, unit.net_id));
+                }
+                if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
+                    theirs.push((unit.entity, unit.net_id));
+                }
+                for (entity, id) in theirs {
+                    let (Some(transform), Some(appearance)) = (
+                        context.world.get::<Transform>(entity),
+                        context.world.get::<Appearance>(entity),
+                    ) else {
+                        continue;
+                    };
+                    if *appearance != Appearance::Hidden {
+                        entities.push(ReplicatedEntity {
+                            id,
+                            transform: *transform,
+                            appearance: appearance.clone(),
+                        });
+                    }
+                }
+            }
+            entities.sort_by_key(|entity| entity.id.0);
+            messages.push(OutgoingHandover {
+                to: neighbour.name.clone(),
+                address: neighbour.address.clone(),
+                bytes: Across {
+                    from: from.clone(),
+                    shown: Snapshot { tick, entities },
+                }
+                .encode(key),
+            });
+        }
+        if context.world.resource::<Handovers>().is_none() {
+            context.world.insert_resource(Handovers::default());
+        }
+        if let Some(handovers) = context.world.resource_mut::<Handovers>() {
+            for message in messages {
+                handovers.across.retain(|waiting| waiting.to != message.to);
+                handovers.across.push(message);
+            }
+        }
+    }
+
+    /// Puts into this server's world what its neighbours last showed
+    /// of theirs near the edge: to be seen, not to be touched.
+    pub(super) fn take_across(&mut self, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
+        let shown: Vec<(String, ReplicatedEntity)> = context
+            .world
+            .resource::<Handovers>()
+            .map(|handovers| {
+                handovers
+                    .shown
+                    .iter()
+                    .filter(|(_, (since, _))| seconds - since <= ACROSS_KEPT_S)
+                    .flat_map(|(from, (_, snapshot))| {
+                        snapshot
+                            .entities
+                            .iter()
+                            .map(|entity| (from.clone(), entity.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut still = std::collections::BTreeSet::new();
+        for (from, entity) in shown {
+            let key = (from, entity.id.0);
+            match self.across.get(&key) {
+                Some(held) => {
+                    let _ = context.world.insert(*held, entity.transform);
+                    let _ = context.world.insert(*held, entity.appearance);
+                }
+                None => {
+                    let (held, _) =
+                        spawn_replicated(context.world, entity.transform, entity.appearance);
+                    self.across.insert(key.clone(), held);
+                }
+            }
+            still.insert(key);
+        }
+        let gone: Vec<(String, u64)> = self
+            .across
+            .keys()
+            .filter(|key| !still.contains(*key))
+            .cloned()
+            .collect();
+        for key in gone {
+            if let Some(held) = self.across.remove(&key) {
+                context.world.despawn(held);
+            }
+        }
+        if self.across.len() != self.across_told {
+            self.across_told = self.across.len();
+            context.ports.telemetry.log(
+                ow_port_telemetry::Severity::Info,
+                "play",
+                &format!(
+                    "the neighbouring servers show {} of their players and vehicles near the edge",
+                    self.across_told
+                ),
+            );
+        }
+    }
+
     /// Gives a place to every player the neighbours have handed over
     /// since the last tick, to be taken up when their client says
     /// hello.

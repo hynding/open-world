@@ -499,6 +499,11 @@ pub struct PlayServer {
     /// Clients told to move to a neighbour, and when, in seconds of
     /// play.
     moved: BTreeMap<PeerId, f64>,
+    /// What the neighbouring servers show of theirs near the edge, by
+    /// the neighbour's name and its own identifier for the thing.
+    across: BTreeMap<(String, u64), Entity>,
+    /// How many of those there were when it was last said.
+    across_told: usize,
     /// Clients sent here whose handover has yet to arrive, and since
     /// when, in seconds of play.
     waiting: BTreeMap<PeerId, f64>,
@@ -627,6 +632,8 @@ impl PlayServer {
             lobby_rules,
             parked: BTreeMap::new(),
             moved: BTreeMap::new(),
+            across: BTreeMap::new(),
+            across_told: 0,
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             playback: None,
@@ -1946,6 +1953,7 @@ impl ServerModule for PlayServer {
             self.leave(peer, context);
         }
         self.take_handovers(context);
+        self.take_across(context);
         for peer in &peers {
             if !self.players.contains_key(peer) && self.may_join(*peer, context) {
                 self.join(*peer, context);
@@ -2078,6 +2086,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.hand_over(context);
+        self.show_across(context.clock.tick().0, context);
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
     }

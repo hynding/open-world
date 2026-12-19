@@ -1,12 +1,13 @@
 //! The headless check of two servers sharing one map.
 //!
 //! Two servers, each with its own half of the coast, its own slow
-//! network and a player of its own. A third player walks east out of
-//! the first server's half: the first server hands them to the second
-//! and tells their client to move, the client connects there, and they
-//! walk on from where they were with what they had, seeing the second
-//! server's player and no longer seen on the first. They walk back and
-//! are handed back. A handover with the wrong key is not taken.
+//! network and a player of its own, all within sight of the edge:
+//! everyone is shown everyone, whichever server has them. A third
+//! player walks east out of the first server's half: the first server
+//! hands them to the second and tells their client to move, the client
+//! connects there, and they walk on from where they were with what they
+//! had. They walk back and are handed back. A handover with the wrong
+//! key is not taken.
 
 use super::together::{Seat, Table, table};
 use super::{expect, lock};
@@ -42,6 +43,12 @@ const AWAY_MOST_S: f64 = 3.0;
 /// travelled.
 const PUT_WITHIN_M: f64 = 1.5;
 
+/// The furthest a player walking up to the edge may be shown, on the
+/// other server, from where their own screen has them, in metres: the
+/// delay to their own server, on to the other, and out to its players,
+/// at a walk that their own screen leads.
+const ACROSS_APART_MOST_M: f64 = 3.0;
+
 /// What the check of two servers measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandoverReport {
@@ -62,6 +69,10 @@ pub struct HandoverReport {
     /// What a player handed over with other than the starting money
     /// arrived with, in cents.
     pub carried_cents: i64,
+    /// The furthest a player walking up to the edge was shown, to the
+    /// players of the server on the other side, from where their own
+    /// screen had them, in metres.
+    pub across_apart_m: f64,
 }
 
 /// The two servers, the links that carry handovers between them, and
@@ -71,7 +82,13 @@ struct Pair {
     /// Connections from one server's host to the other server, kept
     /// until what they carry has arrived.
     links: Vec<Box<dyn NetPort>>,
+    /// The standing connection to each server from the other's host,
+    /// over which each shows the other what is near the edge.
+    standing: [Option<Box<dyn NetPort>>; 2],
     handovers: u32,
+    /// The furthest a walker was shown, on the other server, from
+    /// where their own screen had them, in metres.
+    across_apart_m: f64,
 }
 
 impl Pair {
@@ -109,6 +126,21 @@ impl Pair {
                 self.links.push(Box::new(link));
                 self.handovers += 1;
             }
+            // What this server shows the other of its side of the edge.
+            let across = self.servers[from]
+                .server
+                .world_mut()
+                .resource_mut::<Handovers>()
+                .map(|handovers| std::mem::take(&mut handovers.across))
+                .unwrap_or_default();
+            if !across.is_empty() && self.standing[to].is_none() {
+                self.standing[to] = Some(Box::new(self.servers[to].hub.join()));
+            }
+            if let Some(link) = &mut self.standing[to] {
+                for shown in across {
+                    let _ = link.broadcast(Delivery::ReliableOrdered, shown.bytes);
+                }
+            }
             let told: Vec<usize> = self.servers[from]
                 .seats
                 .iter()
@@ -125,7 +157,11 @@ impl Pair {
                 self.servers[to].seats.push(seat);
             }
         }
-        for link in &mut self.links {
+        for link in self
+            .links
+            .iter_mut()
+            .chain(self.standing.iter_mut().flatten())
+        {
             let _ = link.poll();
         }
     }
@@ -185,15 +221,30 @@ impl Pair {
     fn cross(&mut self, to: usize, heading_rad: f32) -> Result<(f64, f64, f64), String> {
         self.set_heading(heading_rad, 1.0);
         let mut last = None;
+        let mut across_apart_m: f64 = 0.0;
         self.until("the player being told to move", 30.0, |pair| {
             match pair.crosser() {
                 Some((index, _)) if index == to => true,
                 _ => {
                     last = pair.crosser_on(1 - to).or(last);
+                    // Where the other server's players are shown the
+                    // walker, against where the walker's own screen
+                    // has them.
+                    if let Some(own) = last {
+                        for seat in &pair.servers[to].seats {
+                            let nearest = seat
+                                .others(&pair.servers[0].frame)
+                                .iter()
+                                .map(|at| (at.0 - own.0).hypot(at.1 - own.1))
+                                .fold(f64::INFINITY, f64::min);
+                            across_apart_m = across_apart_m.max(nearest);
+                        }
+                    }
                     false
                 }
             }
         })?;
+        self.across_apart_m = self.across_apart_m.max(across_apart_m);
         let from = last.ok_or("the player was never seen before the edge")?;
         let away_s = self.until("the player standing on the other server", 20.0, |pair| {
             pair.crosser_on(to).is_some()
@@ -257,10 +308,14 @@ pub fn check_handover(
     let mut pair = Pair {
         servers: [first, second],
         links: Vec::new(),
+        standing: [None, None],
         handovers: 0,
+        across_apart_m: 0.0,
     };
-    pair.until("everyone joining their own server", 30.0, |pair| {
-        pair.servers[0].everyone_sees(1) && pair.servers[1].everyone_sees(0)
+    // Everyone is within sight of the edge, so each is shown the two
+    // others whichever server has them.
+    pair.until("everyone joining and seeing over the edge", 30.0, |pair| {
+        pair.servers[0].everyone_sees(2) && pair.servers[1].everyone_sees(2)
     })?;
     pair.run(1.0);
     let money_before = pair.money().ok_or("the player has no status")?;
@@ -269,7 +324,7 @@ pub fn check_handover(
     let (away_out_s, put_out_m, handed_east_m) = pair.cross(1, std::f32::consts::FRAC_PI_2)?;
     pair.set_heading(std::f32::consts::FRAC_PI_2, 0.0);
     pair.until("the two servers' players settling", 10.0, |pair| {
-        pair.servers[1].everyone_sees(1) && pair.servers[0].everyone_sees(0)
+        pair.servers[1].everyone_sees(2) && pair.servers[0].everyone_sees(2)
     })
     .map_err(|error| format!("after the handover east: {error}"))?;
     let money_after = pair
@@ -296,7 +351,7 @@ pub fn check_handover(
     let (away_back_s, put_back_m, _) = pair.cross(0, -std::f32::consts::FRAC_PI_2)?;
     pair.set_heading(-std::f32::consts::FRAC_PI_2, 0.0);
     pair.until("the first server's players settling", 10.0, |pair| {
-        pair.servers[0].everyone_sees(1) && pair.servers[1].everyone_sees(0)
+        pair.servers[0].everyone_sees(2) && pair.servers[1].everyone_sees(2)
     })
     .map_err(|error| format!("after the handover back: {error}"))?;
     expect(pair.handovers == 2, || {
@@ -336,7 +391,7 @@ pub fn check_handover(
     pair.run(1.0);
     pair.servers[1].sit_as("Eve", 99);
     pair.until("the forger joining", 20.0, |pair| {
-        pair.servers[1].everyone_sees(1)
+        pair.servers[1].everyone_sees(3) && pair.servers[0].everyone_sees(3)
     })?;
     pair.run(1.0);
     let forger_money = pair.servers[1]
@@ -363,7 +418,7 @@ pub fn check_handover(
     pair.run(1.0);
     pair.servers[1].sit_as("Dee", 98);
     pair.until("the handed player joining", 20.0, |pair| {
-        pair.servers[1].everyone_sees(2)
+        pair.servers[1].everyone_sees(4) && pair.servers[0].everyone_sees(4)
     })?;
     pair.run(1.0);
     let carried_cents = pair.servers[1]
@@ -384,6 +439,12 @@ pub fn check_handover(
     expect(put_within_m < PUT_WITHIN_M, || {
         format!("a server put the player {put_within_m:.2} m from where the other had them")
     })?;
+    expect(pair.across_apart_m < ACROSS_APART_MOST_M, || {
+        format!(
+            "a walker was shown {:.2} m from where they were to the players over the edge",
+            pair.across_apart_m
+        )
+    })?;
     Ok(HandoverReport {
         handovers: pair.handovers,
         away_s,
@@ -391,6 +452,7 @@ pub fn check_handover(
         handed_east_m,
         money_cents: (money_before, money_after),
         carried_cents,
+        across_apart_m: pair.across_apart_m,
     })
 }
 

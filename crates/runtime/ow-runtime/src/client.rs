@@ -317,9 +317,13 @@ impl Client {
                     .map(|to| self.session.move_to = Some(to))
                     .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
-                Some(MessageKind::Input | MessageKind::Hello | MessageKind::Handover) | None => {
-                    Ok(())
-                }
+                Some(
+                    MessageKind::Input
+                    | MessageKind::Hello
+                    | MessageKind::Handover
+                    | MessageKind::Across,
+                )
+                | None => Ok(()),
             };
             if let Err(error) = outcome {
                 self.ports.telemetry.log(

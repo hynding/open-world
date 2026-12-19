@@ -11,11 +11,14 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
+use crate::Snapshot;
 use crate::lobby::{begin, open};
 use ow_wire::WireError;
 
 /// The four bytes a [`Handover`] begins with.
 pub const HANDOVER_MAGIC: [u8; 4] = *b"OWHO";
+/// The four bytes an [`Across`] begins with.
+pub const ACROSS_MAGIC: [u8; 4] = *b"OWAX";
 /// The four bytes a [`MoveTo`] begins with.
 pub const MOVE_TO_MAGIC: [u8; 4] = *b"OWMV";
 /// The radius of the sphere distances outside an area are measured on,
@@ -183,6 +186,38 @@ impl Handover {
     }
 }
 
+/// What one server shows a neighbour of what is near the edge between
+/// them, so that the neighbour's players can see over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Across {
+    /// What the server showing it calls itself.
+    pub from: String,
+    /// The entities near the edge, as that server has them. Their
+    /// identifiers are that server's own.
+    pub shown: Snapshot,
+}
+
+impl Across {
+    /// Encodes the message with the key the servers share.
+    pub fn encode(&self, key: u64) -> Vec<u8> {
+        let mut w = begin(ACROSS_MAGIC);
+        w.u64(key);
+        w.string(&self.from);
+        w.bytes(&self.shown.encode());
+        w.into_bytes()
+    }
+
+    /// Decodes the message and the key it came with, rejecting anything
+    /// malformed.
+    pub fn decode(bytes: &[u8]) -> Result<(u64, Self), WireError> {
+        let mut r = open(bytes, ACROSS_MAGIC)?;
+        let key = r.u64()?;
+        let from = r.string()?.to_owned();
+        let shown = Snapshot::decode(r.bytes()?)?;
+        Ok((key, Self { from, shown }))
+    }
+}
+
 /// A server telling a client that another server has it now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveTo {
@@ -248,6 +283,30 @@ mod tests {
         assert!(Handover::decode(&odd.encode(1)).is_err());
         let bytes = someone().encode(1);
         assert!(Handover::decode(&bytes[..bytes.len() - 3]).is_err());
+    }
+
+    #[test]
+    fn what_is_shown_across_survives_the_wire_with_its_key() {
+        let across = Across {
+            from: "West".to_owned(),
+            shown: Snapshot {
+                tick: 9,
+                entities: vec![crate::ReplicatedEntity {
+                    id: crate::NetId(4),
+                    transform: ow_math::Transform::from_translation(ow_math::DVec3::new(
+                        1.0, 2.0, 3.0,
+                    )),
+                    appearance: crate::Appearance::Hidden,
+                }],
+            },
+        };
+        let bytes = across.encode(5);
+        assert_eq!(Across::decode(&bytes).unwrap(), (5, across));
+        assert_eq!(
+            crate::message_kind(&bytes),
+            Some(crate::MessageKind::Across)
+        );
+        assert!(Across::decode(&bytes[..bytes.len() - 2]).is_err());
     }
 
     #[test]
