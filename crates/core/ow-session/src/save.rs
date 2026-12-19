@@ -5,11 +5,26 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 1;
+pub const SAVE_FORMAT_VERSION: u32 = 2;
+/// The oldest version of a save that is still read.
+const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
 const MAX_STACKS: usize = 4_096;
 /// The least bytes one kind of belonging takes.
 const LEAST_STACK_BYTES: usize = 2;
+
+/// The player's car as it was when the game was saved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SavedCar {
+    /// The car's latitude, in radians.
+    pub latitude_rad: f64,
+    /// The car's longitude, in radians.
+    pub longitude_rad: f64,
+    /// The compass direction the car faces, in radians.
+    pub heading_rad: f64,
+    /// The share of its strength the car has left, 0 to 1.
+    pub health: f32,
+}
 
 /// A session as it was when it was saved.
 ///
@@ -38,6 +53,9 @@ pub struct SaveGame {
     pub belongings: Vec<(String, u32)>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
+    /// The player's car, or `None` in a save from before cars were kept:
+    /// the car is then parked afresh beside the player.
+    pub car: Option<SavedCar>,
 }
 
 /// Why a save could not be read.
@@ -97,6 +115,13 @@ impl SaveGame {
             to.varint(u64::from(*count));
         }
         self.damage.write(&mut to);
+        to.u8(u8::from(self.car.is_some()));
+        if let Some(car) = &self.car {
+            to.f64(car.latitude_rad);
+            to.f64(car.longitude_rad);
+            to.f64(car.heading_rad);
+            to.f32(car.health);
+        }
         to.into_bytes()
     }
 
@@ -109,7 +134,7 @@ impl SaveGame {
             }
         }
         let version = from.u32()?;
-        if version != SAVE_FORMAT_VERSION {
+        if !(OLDEST_SAVE_VERSION..=SAVE_FORMAT_VERSION).contains(&version) {
             return Err(WireError::UnsupportedVersion(version).into());
         }
         let world_seconds = from.f64()?;
@@ -132,6 +157,30 @@ impl SaveGame {
             belongings.push((item, count));
         }
         let damage = DamageBook::read(&mut from)?;
+        let car = if version >= 2 {
+            match from.u8()? {
+                0 => None,
+                1 => {
+                    let car = SavedCar {
+                        latitude_rad: from.f64()?,
+                        longitude_rad: from.f64()?,
+                        heading_rad: from.f64()?,
+                        health: from.f32()?,
+                    };
+                    let sound = car.latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
+                        && car.longitude_rad.abs() <= std::f64::consts::PI
+                        && car.heading_rad.is_finite()
+                        && (0.0..=1.0).contains(&car.health);
+                    if !sound {
+                        return Err(SaveError::BadValue("a car that cannot be"));
+                    }
+                    Some(car)
+                }
+                _ => return Err(SaveError::BadValue("a car that is neither there nor not")),
+            }
+        } else {
+            None
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -154,6 +203,7 @@ impl SaveGame {
             money_cents,
             belongings,
             damage,
+            car,
         })
     }
 }
@@ -188,6 +238,12 @@ mod tests {
             money_cents: -1_250,
             belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
             damage,
+            car: Some(SavedCar {
+                latitude_rad: 0.5937,
+                longitude_rad: -2.0683,
+                heading_rad: 2.5,
+                health: 0.4,
+            }),
         }
     }
 
@@ -219,5 +275,32 @@ mod tests {
         let mut ill = sample();
         ill.health = 1.5;
         assert!(SaveGame::decode(&ill.encode()).is_err());
+    }
+
+    #[test]
+    fn a_save_from_before_cars_were_kept_still_reads() {
+        let mut save = sample();
+        save.car = None;
+        // A version 1 save is a version 2 save without the last byte,
+        // which says whether there is a car.
+        let mut bytes = save.encode();
+        bytes.pop();
+        bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        // A car with more than its whole strength is refused.
+        save.car = Some(SavedCar {
+            latitude_rad: 0.5,
+            longitude_rad: 0.5,
+            heading_rad: 0.0,
+            health: 1.5,
+        });
+        assert!(SaveGame::decode(&save.encode()).is_err());
+        let bytes = SaveGame {
+            car: None,
+            ..sample()
+        }
+        .encode();
+        assert_eq!(bytes.last(), Some(&0));
+        assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

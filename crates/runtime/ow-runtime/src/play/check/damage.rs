@@ -14,6 +14,8 @@ use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
 
+/// The radius of the Earth used to turn angles into metres on the ground.
+const EARTH_RADIUS_M: f64 = 6_378_137.0;
 /// How many tiles the coast reaches from the start for this check: far
 /// enough north to leave the trees' tile behind.
 const RINGS: u32 = 6;
@@ -258,6 +260,26 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     )?;
     expect(watch(&again).pieces == 0, || {
         "loose pieces came back with the save".to_owned()
+    })?;
+    // The car stands where it was left, as damaged as it was.
+    let same_car = match (save.car, carried.car) {
+        (Some(left), Some(found)) => {
+            let north_m = (found.latitude_rad - left.latitude_rad) * EARTH_RADIUS_M;
+            let east_m = (found.longitude_rad - left.longitude_rad)
+                * EARTH_RADIUS_M
+                * left.latitude_rad.cos();
+            left.health < 1.0
+                && (found.health - left.health).abs() < 1e-6
+                && east_m.hypot(north_m) < 2.0
+                && ow_math::wrap_angle(found.heading_rad - left.heading_rad).abs() < 0.2
+        }
+        _ => false,
+    };
+    expect(same_car, || {
+        format!(
+            "the car was left as {:?} and found as {:?}",
+            save.car, carried.car
+        )
     })?;
 
     Ok(DamageReport {

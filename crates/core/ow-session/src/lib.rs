@@ -17,5 +17,5 @@ pub use play::{
     message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
-pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame};
+pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};

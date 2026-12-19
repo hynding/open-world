@@ -486,6 +486,12 @@ impl PlayServer {
                 .map(|stack| (stack.item.clone(), stack.count))
                 .collect(),
             damage: self.damage.book.clone(),
+            car: self.cars.first().map(|unit| ow_session::SavedCar {
+                latitude_rad: unit.place.latitude_rad,
+                longitude_rad: unit.place.longitude_rad,
+                heading_rad: unit.heading_rad,
+                health: unit.health.clamp(0.0, 1.0) as f32,
+            }),
         })
     }
 

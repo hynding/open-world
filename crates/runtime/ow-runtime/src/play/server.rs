@@ -62,6 +62,9 @@ const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 const KICK_REACH_M: f64 = 2.2;
 /// The speed a kick gives an object, in metres per second.
 const KICK_SPEED_M_S: f32 = 5.0;
+/// How far to the left of a car the player who saved at its wheel wakes,
+/// in metres.
+const WAKE_BESIDE_CAR_M: f64 = 2.5;
 /// The speed below which reverse is selected by pulling back, in metres per second.
 const REVERSE_BELOW_M_S: f32 = 1.0;
 /// The distance the physics origin may lag behind the players, in metres.
@@ -211,6 +214,8 @@ struct CarUnit {
     net_id: NetId,
     driver: Option<PeerId>,
     place: Geodetic,
+    /// The compass direction the car faces, in radians.
+    heading_rad: f64,
     /// The share of its strength the car has left, 0 to 1.
     health: f64,
     /// True while a mending that has been paid for is under way.
@@ -393,6 +398,19 @@ impl PlayServer {
         let mut load_problem = None;
         if let Some(save) = &config.load {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
+            // Whoever saved at the wheel wakes standing beside the car.
+            if let Some(car) = save.car {
+                let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
+                let frame = LocalFrame::at(car_at);
+                let apart = frame.to_local(config.start.to_ecef());
+                if apart.x.hypot(apart.z) < WAKE_BESIDE_CAR_M {
+                    let ahead = ow_character::heading_vector(car.heading_rad);
+                    let left = DVec3::new(ahead.z, 0.0, -ahead.x);
+                    let mut beside = Geodetic::from_ecef(frame.to_world(left * WAKE_BESIDE_CAR_M));
+                    beside.height_m = 0.0;
+                    config.start = beside;
+                }
+            }
             config.heading_rad = save.facing_rad;
             config.start_time = WorldTime::from_unix_seconds(save.world_seconds);
             config.weather_seed = save.weather_seed;
@@ -695,7 +713,15 @@ impl PlayServer {
             at.height_m = 0.0;
             at
         };
-        let car_at = spot(CAR_PARKED_AT_M.0, CAR_PARKED_AT_M.1);
+        // The car of a session carried on from a save stands where it was
+        // left, as it was left.
+        let kept = self.config.load.as_ref().and_then(|save| save.car);
+        let car_at = kept.map_or_else(
+            || spot(CAR_PARKED_AT_M.0, CAR_PARKED_AT_M.1),
+            |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
+        );
+        let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
+        let car_health = kept.map_or(1.0, |car| f64::from(car.health));
         if !self
             .ground
             .is_ready_at(car_at.latitude_rad, car_at.longitude_rad)
@@ -720,7 +746,7 @@ impl PlayServer {
         );
         let car_frame = LocalFrame::at(place);
         let rotation =
-            (car_frame.orientation() * DQuat::from_rotation_y(-self.config.heading_rad)).as_quat();
+            (car_frame.orientation() * DQuat::from_rotation_y(-car_heading_rad)).as_quat();
         let transform = Transform::from_translation(car_frame.origin).with_rotation(rotation);
         let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
         desc.continuous_collision = true;
@@ -766,7 +792,8 @@ impl PlayServer {
                 net_id,
                 driver: None,
                 place,
-                health: 1.0,
+                heading_rad: car_heading_rad,
+                health: car_health,
                 mending: false,
             });
         }
@@ -989,6 +1016,8 @@ impl PlayServer {
                 );
             }
             unit.place = at;
+            let facing = frame.direction_to_local((rotation * -Vec3::Z).as_dvec3());
+            unit.heading_rad = facing.x.atan2(-facing.z);
             if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
                 // The figure is drawn about the balance point.
                 *transform = Transform::from_translation(center).with_rotation(rotation);

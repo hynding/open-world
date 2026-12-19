@@ -85,6 +85,10 @@ cannot live in the tiles, and there has been no saved game at all.
   comes down as rubble outside it. The wall stays solid: the rubble is
   taken to block the gap, and the car is stopped and damaged as by any
   wall.
+- **The save keeps the player's car** from version 2 on: where it
+  stands, which way it faces and how much of its strength is left. A
+  player who saved at the wheel wakes standing beside it. A version 1
+  save still reads, and its car is parked afresh beside the player.
 - **Rules**: `destruction.*` and `fire.*` are in force and are listed
   by `PlayServer::rules_in_force` with every other rule.
 
@@ -109,9 +113,9 @@ cannot live in the tiles, and there has been no saved game at all.
 
 - Only trees and wall sections are broken, only trees burn, and only
   the player's car breaks them or is damaged. Street fittings neither
-  break nor burn yet, buildings do not burn or fall down, traffic,
-  aircraft, boats and motorcycles take no damage, and a car's damage is
-  not in the save; `Condition` and `ObjectKind` have room for fittings.
+  break nor burn yet, buildings do not burn or fall down, and traffic,
+  aircraft, boats and motorcycles take no damage; `Condition` and
+  `ObjectKind` have room for fittings.
 - A hole in a wall cannot be gone through, is the same size whatever
   struck it, is placed to the nearest thirty-second of the outline (so
   up to a few metres from the blow on a very large building), and
