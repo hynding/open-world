@@ -8,7 +8,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 8;
+pub const PLAY_FORMAT_VERSION: u32 = 9;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -346,6 +346,10 @@ pub struct PlayerStatus {
     pub shaking_m_s: f32,
     /// The weather where the player is. It travels as 32-bit numbers.
     pub weather: Weather,
+    /// The sequence number of the newest controls from this player that
+    /// the server had acted on when it said this, so the client knows
+    /// which of its controls are still to be answered.
+    pub input_sequence: u32,
 }
 
 /// A weather's numbers in the order they travel in.
@@ -433,6 +437,7 @@ impl PlayerStatus {
         for value in weather_numbers(&self.weather) {
             w.f32(value as f32);
         }
+        w.varint(u64::from(self.input_sequence));
         w.into_bytes()
     }
 
@@ -480,6 +485,7 @@ impl PlayerStatus {
             world_seconds: 0.0,
             shaking_m_s: 0.0,
             weather: Weather::fair(),
+            input_sequence: 0,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -529,6 +535,7 @@ impl PlayerStatus {
             lightning_per_min,
             sea_c,
         };
+        status.input_sequence = small(r.varint()?);
         Ok(status)
     }
 }
@@ -623,6 +630,7 @@ mod tests {
                 "1 Cup of coffee $4.50".to_owned(),
             ],
             world_seconds: 1_734_552_000.25,
+            input_sequence: 4_000_000_000,
             shaking_m_s: 0.25,
             weather: Weather {
                 kind: WeatherKind::Rain,

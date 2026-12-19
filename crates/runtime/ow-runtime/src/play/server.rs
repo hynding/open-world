@@ -1725,6 +1725,16 @@ impl PlayServer {
         {
             return;
         }
+        let heard: Vec<(PeerId, u32)> = context
+            .world
+            .resource::<PlayerInputs>()
+            .map(|inputs| {
+                inputs
+                    .peers()
+                    .filter_map(|peer| Some((peer, inputs.of(peer)?.sequence)))
+                    .collect()
+            })
+            .unwrap_or_default();
         for (peer, player) in &self.players {
             let breath_s =
                 self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
@@ -1780,6 +1790,10 @@ impl PlayServer {
                     .unix_seconds,
                 shaking_m_s: self.quakes.shaking_m_s() as f32,
                 weather: self.weather,
+                input_sequence: heard
+                    .iter()
+                    .find(|(from, _)| from == peer)
+                    .map_or(0, |(_, sequence)| *sequence),
             };
             // A status that is lost is replaced by the next tick's.
             let _ = context

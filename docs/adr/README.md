@@ -34,3 +34,4 @@ core crate, and any exception to the engineering standards.
 | [0026](0026-storm-surge.md) | A storm surge |
 | [0027](0027-what-each-client-is-sent.md) | What each client is sent |
 | [0028](0028-joining-talking-and-being-put-out.md) | Joining, talking and being put out |
+| [0029](0029-your-own-steps-at-once.md) | Your own steps are shown at once |

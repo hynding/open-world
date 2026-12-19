@@ -11,6 +11,7 @@ pub mod check;
 mod client;
 mod ground;
 mod hud;
+pub(crate) mod lead;
 mod replay;
 mod server;
 mod sounds;

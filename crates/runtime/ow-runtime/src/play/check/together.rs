@@ -31,6 +31,10 @@ const BYTES_PER_SECOND_MOST: f64 = 24_000.0;
 /// The farthest a walking player may move on a screen between two
 /// frames, in metres: a walk covers 0.07 m in one.
 const STEP_MOST_M: f64 = 0.25;
+/// The furthest a walking player may be drawn from where the server has
+/// them at that moment, in metres: a little more than the delay one way
+/// at a run.
+const OWN_AHEAD_MOST_M: f64 = 1.0;
 /// The reach of interest in the last part of the check, in metres.
 const REACH_M: f64 = 10.0;
 /// How long everyone walks, in seconds.
@@ -49,6 +53,12 @@ pub struct TogetherReport {
     pub apart_walking_m: f64,
     /// The same once everyone had stood still for a second, in metres.
     pub apart_standing_m: f64,
+    /// The furthest any walking player's own screen had them from where
+    /// the server had them at that moment, in metres.
+    pub own_from_server_m: f64,
+    /// The furthest a walking player's own figure moved between two of
+    /// their frames, in metres.
+    pub own_largest_step_m: f64,
     /// How far each player walked, in metres, at least.
     pub walked_m: f64,
     /// What reached each client while everyone walked, in bytes per
@@ -218,6 +228,22 @@ impl Table {
         Some(worst)
     }
 
+    /// How far, at worst, any player's own screen has them from where
+    /// the server has them at this moment, in metres.
+    fn own_from_server_m(&self) -> f64 {
+        let Some(eyes) = self.server.world().resource::<crate::Eyes>() else {
+            return 0.0;
+        };
+        self.seats
+            .iter()
+            .filter_map(|seat| {
+                let own = seat.own(&self.frame)?;
+                let local = self.frame.to_local(eyes.of(seat.peer)?);
+                Some((own.0 - local.x).hypot(own.1 + local.z))
+            })
+            .fold(0.0, f64::max)
+    }
+
     /// Whether everyone but the player in one seat is on foot and
     /// sees this many others.
     pub(super) fn everyone_but(&self, seat: usize, others: usize) -> bool {
@@ -355,8 +381,17 @@ pub fn check_together(
     let mut apart_walking_m: f64 = 0.0;
     let mut largest_step_m: f64 = 0.0;
     let mut before = table.seats[0].others(&table.frame);
+    let mut own_from_server_m: f64 = 0.0;
+    let mut own_largest_step_m: f64 = 0.0;
+    let mut own_before = table.seats[0].own(&table.frame);
     for _ in 0..(WALK_SECONDS * RATE_HZ) as u32 {
         table.step();
+        own_from_server_m = own_from_server_m.max(table.own_from_server_m());
+        let own_now = table.seats[0].own(&table.frame);
+        if let (Some(at), Some(was)) = (own_now, own_before) {
+            own_largest_step_m = own_largest_step_m.max((at.0 - was.0).hypot(at.1 - was.1));
+        }
+        own_before = own_now;
         let now = table.seats[0].others(&table.frame);
         for (at, was) in now.iter().zip(&before) {
             largest_step_m = largest_step_m.max((at.0 - was.0).hypot(at.1 - was.1));
@@ -397,8 +432,19 @@ pub fn check_together(
     expect(apart_standing_m < 0.05, || {
         format!("players who had stopped were shown {apart_standing_m:.2} m from where they were")
     })?;
-    expect(answered_after_s < 2.0 * DELAY_SECONDS + 0.25, || {
+    // A player's own step shows before the server can have answered,
+    // their own figure stays near where the server has it, and it moves
+    // without jumps.
+    expect(answered_after_s < DELAY_SECONDS + 0.05, || {
         format!("a player's own step took {answered_after_s:.2} s to show")
+    })?;
+    expect(own_from_server_m < OWN_AHEAD_MOST_M, || {
+        format!(
+            "a walking player was shown {own_from_server_m:.2} m from where the server had them"
+        )
+    })?;
+    expect(own_largest_step_m < STEP_MOST_M, || {
+        format!("a player's own figure jumped {own_largest_step_m:.2} m between two frames")
     })?;
 
     // What reaches a client is a fraction of the whole world every tick,
@@ -437,6 +483,8 @@ pub fn check_together(
         players: PLAYERS,
         answered_after_s,
         apart_walking_m,
+        own_from_server_m,
+        own_largest_step_m,
         apart_standing_m,
         walked_m,
         bytes_per_second,

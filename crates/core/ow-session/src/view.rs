@@ -535,6 +535,12 @@ impl ClientView {
         self.updates
     }
 
+    /// Where an entity was when the server last spoke of it, in
+    /// Earth-centred metres.
+    pub fn newest_place(&self, id: NetId) -> Option<DVec3> {
+        Some(self.held.get(&id)?.samples.back()?.place_m)
+    }
+
     /// The newest server tick heard of.
     pub fn newest_tick(&self) -> u64 {
         self.newest_tick

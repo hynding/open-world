@@ -1,5 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
+use crate::play::lead::OwnLead;
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::DamageBook;
 use ow_port_net::{Delivery, NetEvent};
@@ -7,8 +8,8 @@ use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_session::{
-    Chat, ClientView, Hello, MessageKind, PLAY_FORMAT_VERSION, PlayerInput, PlayerStatus, Refusal,
-    Roster, Snapshot, Update, Welcome, message_kind,
+    Chat, ClientView, Hello, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
+    PlayerStatus, Refusal, Roster, Snapshot, Update, Welcome, message_kind,
 };
 
 /// How many lines of talk a client keeps.
@@ -51,6 +52,7 @@ pub struct ClientContext<'a> {
     /// Real seconds since the previous frame.
     pub elapsed_seconds: f64,
     origin: &'a mut OriginTracker,
+    lead: &'a mut OwnLead,
     exit_requested: &'a mut bool,
 }
 
@@ -58,6 +60,13 @@ impl ClientContext<'_> {
     /// Sends this player's controls to the server. A message that is lost
     /// is replaced by the next frame's.
     pub fn send_input(&mut self, input: &PlayerInput) {
+        if self
+            .status
+            .is_some_and(|status| status.activity == PlayerActivity::OnFoot)
+        {
+            let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
+            self.lead.sent(input, self.elapsed_seconds, stamina);
+        }
         let _ = self
             .ports
             .net
@@ -110,6 +119,8 @@ pub struct Client {
     origin: OriginTracker,
     snapshot: Snapshot,
     view: ClientView,
+    /// The lead of this client's own player over a slow link.
+    lead: OwnLead,
     session: SessionNews,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
@@ -131,6 +142,7 @@ impl Client {
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
             view: ClientView::new(),
+            lead: OwnLead::new(),
             session: SessionNews::default(),
             identity: None,
             status: None,
@@ -292,6 +304,44 @@ impl Client {
         &self.damage
     }
 
+    /// Draws this client's own player, on foot over a slow link, ahead
+    /// of where the server last had them by the controls it has not yet
+    /// answered.
+    fn lead_own_player(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|status| status.activity == PlayerActivity::OnFoot)
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                Some((own, status.input_sequence, status.tick, place_m))
+            });
+        let Some((own, sequence, tick, place_m)) = led else {
+            self.lead.rest();
+            return;
+        };
+        // What was answered and where the player was then are said in
+        // two messages. They are taken in only as a pair from the same
+        // tick; when one of the two is late or lost, the lead carries on
+        // from the last pair.
+        if tick == self.view.newest_tick() {
+            self.lead.heard(sequence, place_m);
+        }
+        let Some(shown) = self.lead.place(elapsed_seconds) else {
+            return;
+        };
+        if let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        {
+            entity.transform.translation = shown;
+        }
+    }
+
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
         self.receive();
@@ -299,6 +349,7 @@ impl Client {
             self.view.advance(elapsed_seconds);
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
+            self.lead_own_player(elapsed_seconds);
         }
         if let Err(error) = self
             .presenter
@@ -316,6 +367,7 @@ impl Client {
             ports,
             modules,
             origin,
+            lead,
             snapshot,
             status,
             session,
@@ -335,6 +387,7 @@ impl Client {
             viewport,
             elapsed_seconds,
             origin,
+            lead,
             exit_requested,
         };
         if !*started {
