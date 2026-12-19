@@ -6,8 +6,10 @@
 //! player walks east out of the first server's half: the first server
 //! hands them to the second and tells their client to move, the client
 //! connects there, and they walk on from where they were with what they
-//! had. They walk back and are handed back. A handover with the wrong
-//! key is not taken.
+//! had. They walk back and are handed back. Then they drive the first
+//! server's car over the edge and reverse it back: the car goes with
+//! them each time, still moving, and the server they left has it no
+//! more. A handover with the wrong key is not taken.
 
 use super::together::{Seat, Table, table};
 use super::{expect, lock};
@@ -17,7 +19,7 @@ use ow_math::DVec3;
 use ow_null::NetHub;
 use ow_port_net::{Delivery, NetPort};
 use ow_port_physics::PhysicsPort;
-use ow_session::{Handover, Neighbour, PlayerActivity, ServerArea};
+use ow_session::{Appearance, Handover, Neighbour, PlayerActivity, ServerArea, StandIn};
 
 /// How far east of the first server's start the edge between the two
 /// halves runs, in metres.
@@ -49,6 +51,19 @@ const PUT_WITHIN_M: f64 = 1.5;
 /// at a walk that their own screen leads.
 const ACROSS_APART_MOST_M: f64 = 3.0;
 
+/// Where the first server's car is parked, in metres east and north of
+/// its start.
+const CAR_AT_M: (f64, f64) = (3.5, 7.0);
+/// The most a driver may be away, between being told to move and
+/// being at the wheel on the other server, in seconds.
+const DRIVEN_AWAY_MOST_S: f64 = 3.0;
+/// The least share of its speed a car handed over must still have when
+/// its driver is first told of it on the other server.
+const SPEED_KEPT_LEAST: f32 = 0.5;
+/// The slowest a car may be going when handed over for its speed to be
+/// compared, in metres per second.
+const SPEED_WORTH_COMPARING_M_S: f32 = 2.0;
+
 /// What the check of two servers measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HandoverReport {
@@ -73,6 +88,14 @@ pub struct HandoverReport {
     /// players of the server on the other side, from where their own
     /// screen had them, in metres.
     pub across_apart_m: f64,
+    /// How many times the player was handed over at the wheel.
+    pub driven_handovers: u32,
+    /// The longest the driver was away between being told to move and
+    /// being at the wheel on the other server, in seconds.
+    pub driven_away_s: f64,
+    /// The least share of its speed the car still had when its driver
+    /// was first told of it on the other server.
+    pub speed_kept: f32,
 }
 
 /// The two servers, the links that carry handovers between them, and
@@ -204,6 +227,178 @@ impl Pair {
             shared.input.heading_rad = heading_rad;
             shared.input.forward = forward;
         }
+    }
+
+    /// The crossing player's activity and speed in metres per second,
+    /// as their client was last told, when they are on the given
+    /// server.
+    fn told_on(&self, server: usize) -> Option<(PlayerActivity, f32)> {
+        let (index, seat) = self.crosser()?;
+        if index != server {
+            return None;
+        }
+        lock(&seat.shared)
+            .status
+            .as_ref()
+            .map(|status| (status.activity, status.speed_m_s))
+    }
+
+    /// How many cars a server has in its world, its own and those its
+    /// neighbour shows it.
+    fn cars_on(&self, server: usize) -> usize {
+        self.servers[server]
+            .server
+            .world()
+            .iter::<Appearance>()
+            .filter(|(_, appearance)| {
+                matches!(
+                    appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Car,
+                        ..
+                    }
+                )
+            })
+            .count()
+    }
+
+    fn press_use(&self) {
+        if let Some((_, seat)) = self.crosser() {
+            lock(&seat.shared).input.use_presses += 1;
+        }
+    }
+
+    /// Gets the crossing player, standing by a car on the given
+    /// server, to its wheel.
+    fn get_in(&mut self, server: usize) -> Result<(), String> {
+        self.press_use();
+        eprintln!(
+            "DBG own {:?} told {:?} cars {:?}",
+            self.crosser()
+                .and_then(|(_, seat)| seat.own(&self.servers[0].frame)),
+            self.told_on(server),
+            self.cars_on(server)
+        );
+        self.until("getting into the car", 3.0, |pair| {
+            pair.told_on(server)
+                .is_some_and(|(activity, _)| activity == PlayerActivity::Driving)
+        })
+        .map(|_| ())
+    }
+
+    /// Stops the car the crossing player drives on the given server
+    /// and gets them out of it.
+    fn stop_and_get_out(&mut self, server: usize) -> Result<(), String> {
+        if let Some((_, seat)) = self.crosser() {
+            let mut shared = lock(&seat.shared);
+            shared.input.forward = 0.0;
+            shared.input.right = 0.0;
+            shared.input.jump = true;
+        }
+        self.until("the car stopping", 30.0, |pair| {
+            pair.told_on(server)
+                .is_some_and(|(_, speed)| speed.abs() < 0.2)
+        })?;
+        if let Some((_, seat)) = self.crosser() {
+            lock(&seat.shared).input.jump = false;
+        }
+        self.run(0.5);
+        self.press_use();
+        self.until("getting out of the car", 3.0, |pair| {
+            pair.told_on(server)
+                .is_some_and(|(activity, _)| activity == PlayerActivity::OnFoot)
+        })
+        .map(|_| ())
+    }
+
+    /// Drives the crossing player's car until the other server has
+    /// them at its wheel: forwards and steered to the east, or straight
+    /// back in reverse. Returns how long they were away, in seconds,
+    /// and the share of its speed the car still had on arrival.
+    fn drive_across(&mut self, to: usize, reverse: bool) -> Result<(f64, f32), String> {
+        let from = 1 - to;
+        let frame = self.servers[0].frame;
+        let mut before: Option<(f64, f64)> = None;
+        let mut left_at_m_s = 0.0_f32;
+        let mut frames = 0_u32;
+        self.until("the driver being told to move", 60.0, |pair| {
+            let Some((index, seat)) = pair.crosser() else {
+                return false;
+            };
+            if index == to {
+                return true;
+            }
+            if let Some((_, speed)) = pair.told_on(from) {
+                left_at_m_s = speed;
+            }
+            // Steer by the way the car is seen to go, a few times a
+            // second.
+            frames += 1;
+            let mut right = None;
+            if !reverse && frames.is_multiple_of(6) {
+                let here = seat.own(&frame);
+                if let (Some(was), Some(now)) = (before, here) {
+                    let (east, north) = (now.0 - was.0, now.1 - was.1);
+                    right = Some(if east.hypot(north) < 0.05 {
+                        1.0
+                    } else {
+                        // East is a quarter turn clockwise from north.
+                        let off = std::f64::consts::FRAC_PI_2 - east.atan2(north);
+                        (off * 1.5).clamp(-1.0, 1.0) as f32
+                    });
+                }
+                before = here;
+            }
+            let mut shared = lock(&seat.shared);
+            shared.input.forward = if reverse { -1.0 } else { 0.6 };
+            if let Some(right) = right {
+                shared.input.right = right;
+            }
+            false
+        })?;
+        let mut arrived_at_m_s = None;
+        let away_s = self.until(
+            "the driver being at the wheel again",
+            20.0,
+            |pair| match pair.told_on(to) {
+                Some((PlayerActivity::Driving, speed)) => {
+                    arrived_at_m_s = Some(speed);
+                    true
+                }
+                _ => false,
+            },
+        )?;
+        let arrived_at_m_s = arrived_at_m_s.ok_or("the driver arrived without a speed")?;
+        let kept = if left_at_m_s.abs() < SPEED_WORTH_COMPARING_M_S {
+            1.0
+        } else {
+            arrived_at_m_s / left_at_m_s
+        };
+        Ok((away_s, kept))
+    }
+
+    /// Walks the crossing player to a place, in metres east and north
+    /// of the first server's start.
+    fn walk_to(&mut self, place: (f64, f64), within_m: f64) -> Result<(), String> {
+        let frame = self.servers[0].frame;
+        self.until("walking to the car", 30.0, |pair| {
+            let Some((_, seat)) = pair.crosser() else {
+                return false;
+            };
+            let Some(own) = seat.own(&frame) else {
+                return false;
+            };
+            let (east, north) = (place.0 - own.0, place.1 - own.1);
+            let mut shared = lock(&seat.shared);
+            if east.hypot(north) <= within_m {
+                shared.input.forward = 0.0;
+                return true;
+            }
+            shared.input.heading_rad = east.atan2(north) as f32;
+            shared.input.forward = 1.0;
+            false
+        })
+        .map(|_| ())
     }
 
     fn money(&self) -> Option<i64> {
@@ -367,6 +562,63 @@ pub fn check_handover(
         )
     })?;
 
+    // At the wheel: east over the edge in the first server's car, which
+    // goes too.
+    expect(pair.cars_on(0) == 1 && pair.cars_on(1) == 1, || {
+        format!(
+            "the servers began with {} and {} cars",
+            pair.cars_on(0),
+            pair.cars_on(1)
+        )
+    })?;
+    pair.walk_to(CAR_AT_M, 2.0)?;
+    pair.get_in(0)?;
+    let (driven_out_s, kept_out) = pair
+        .drive_across(1, false)
+        .map_err(|error| format!("driving east: {error}"))?;
+    expect(pair.handovers == 3, || {
+        format!("{} handovers after driving over the edge", pair.handovers)
+    })?;
+    pair.stop_and_get_out(1)?;
+    pair.run(1.5);
+    expect(pair.cars_on(0) == 0 && pair.cars_on(1) == 2, || {
+        format!(
+            "after a car was driven east the servers have {} and {} cars",
+            pair.cars_on(0),
+            pair.cars_on(1)
+        )
+    })?;
+    let money_driven = pair.money().ok_or("the driver has no status")?;
+    expect(money_driven == money_before, || {
+        format!("the driver had {money_before} cents and arrived with {money_driven}")
+    })?;
+
+    // And back, in reverse.
+    pair.get_in(1)?;
+    let (driven_back_s, kept_back) = pair
+        .drive_across(0, true)
+        .map_err(|error| format!("reversing west: {error}"))?;
+    expect(pair.handovers == 4, || {
+        format!("{} handovers after reversing back", pair.handovers)
+    })?;
+    pair.stop_and_get_out(0)?;
+    pair.run(1.5);
+    expect(pair.cars_on(0) == 1 && pair.cars_on(1) == 1, || {
+        format!(
+            "after the car was driven back the servers have {} and {} cars",
+            pair.cars_on(0),
+            pair.cars_on(1)
+        )
+    })?;
+    let driven_away_s = driven_out_s.max(driven_back_s);
+    let speed_kept = kept_out.min(kept_back);
+    expect(driven_away_s < DRIVEN_AWAY_MOST_S, || {
+        format!("the driver was away {driven_away_s:.2} s between the servers")
+    })?;
+    expect(speed_kept >= SPEED_KEPT_LEAST, || {
+        format!("a car handed over kept {speed_kept:.2} of its speed")
+    })?;
+
     // A handover without the key is not taken: the player it names
     // starts as anyone new does.
     let forged = Handover {
@@ -384,6 +636,7 @@ pub fn check_handover(
         health: 1.0,
         money_cents: 99_999,
         belongings: Vec::new(),
+        car: None,
     };
     let mut link = pair.servers[1].hub.join();
     let _ = link.broadcast(Delivery::ReliableOrdered, forged.encode(KEY + 1));
@@ -453,6 +706,9 @@ pub fn check_handover(
         money_cents: (money_before, money_after),
         carried_cents,
         across_apart_m: pair.across_apart_m,
+        driven_handovers: pair.handovers - 2,
+        driven_away_s,
+        speed_kept,
     })
 }
 
@@ -463,7 +719,8 @@ mod tests {
     #[test]
     fn a_player_walks_from_one_server_to_the_next_and_back() {
         let report = check_handover(|| Box::new(ow_null::NullPhysics::new())).unwrap();
-        assert_eq!(report.handovers, 2, "{report:?}");
+        assert_eq!(report.handovers, 4, "{report:?}");
+        assert_eq!(report.driven_handovers, 2, "{report:?}");
         assert_eq!(report.carried_cents, CARRIED_CENTS, "{report:?}");
     }
 }

@@ -486,13 +486,28 @@ impl PlayServer {
                 .map(|stack| (stack.item.clone(), stack.count))
                 .collect(),
             damage: self.damage.book.clone(),
-            car: self.cars.first().map(|unit| ow_session::SavedCar {
-                latitude_rad: unit.place.latitude_rad,
-                longitude_rad: unit.place.longitude_rad,
-                heading_rad: unit.heading_rad,
-                health: unit.health.clamp(0.0, 1.0) as f32,
-            }),
+            car: self
+                .cars
+                .iter()
+                .find(|unit| !unit.gone)
+                .map(|unit| ow_session::SavedCar {
+                    latitude_rad: unit.place.latitude_rad,
+                    longitude_rad: unit.place.longitude_rad,
+                    heading_rad: unit.heading_rad,
+                    health: unit.health.clamp(0.0, 1.0) as f32,
+                }),
         })
+    }
+
+    /// Notes the speed a car was put down with, in metres per second,
+    /// so that being put down moving is not taken for a crash.
+    pub(super) fn car_put_down_going(&mut self, index: usize, velocity: Vec3) {
+        if self.damage.car_velocity.len() <= index {
+            self.damage.car_velocity.resize(index + 1, Vec3::ZERO);
+        }
+        if let Some(slot) = self.damage.car_velocity.get_mut(index) {
+            *slot = velocity;
+        }
     }
 
     /// One tick of damage: trunks for the trees in reach, blows from the
@@ -502,7 +517,7 @@ impl PlayServer {
         if self.damage.ticks % LOOK_EVERY_TICKS == 1 {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
-            places.extend(self.cars.iter().map(|unit| unit.place));
+            places.extend(self.car_spots());
             let tiles: Vec<(TileId, &[Tree])> = self
                 .ground
                 .built_tiles()
@@ -526,6 +541,9 @@ impl PlayServer {
         let mut crashes: Vec<(usize, f64, f64)> = Vec::new();
         let mut moving: Vec<super::breach::Moving> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
+            if unit.gone {
+                continue;
+            }
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
             };

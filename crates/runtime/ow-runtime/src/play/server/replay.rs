@@ -104,7 +104,7 @@ impl PlayServer {
                     .map_or(u64::MAX, |step| step as u64),
             );
         }
-        for unit in &self.cars {
+        for unit in self.cars.iter().filter(|unit| !unit.gone) {
             digest.place(unit.place);
             digest.f64(f64::from(unit.car.speed_m_s));
         }

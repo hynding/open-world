@@ -102,6 +102,22 @@ pub struct Neighbour {
     pub area: ServerArea,
 }
 
+/// The car a player was driving as they were passed on. It goes with
+/// them: the server they leave takes it out of its world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandedCar {
+    /// The compass direction the car faces, in radians.
+    pub heading_rad: f64,
+    /// How fast it goes forwards, in metres per second. Negative in
+    /// reverse.
+    pub speed_m_s: f32,
+    /// The share of its strength it has left, from 0 to 1.
+    pub health: f32,
+}
+
+/// The fastest a handed car may be said to go, in metres per second.
+const MAX_HANDED_SPEED_M_S: f32 = 150.0;
+
 /// A player, as one server passes them to another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Handover {
@@ -121,6 +137,8 @@ pub struct Handover {
     pub money_cents: i64,
     /// What they carry: each thing's identifier and how many.
     pub belongings: Vec<(String, u32)>,
+    /// The car they are driving, which stands where they are.
+    pub car: Option<HandedCar>,
 }
 
 impl Handover {
@@ -139,6 +157,15 @@ impl Handover {
         for (item, count) in &self.belongings {
             w.string(item);
             w.varint(u64::from(*count));
+        }
+        match &self.car {
+            None => w.u8(0),
+            Some(car) => {
+                w.u8(1);
+                w.f64(car.heading_rad);
+                w.f32(car.speed_m_s);
+                w.f32(car.health);
+            }
         }
         w.into_bytes()
     }
@@ -170,6 +197,24 @@ impl Handover {
             let held = r.varint()?.min(u64::from(u32::MAX)) as u32;
             belongings.push((item, held));
         }
+        let car = match r.u8()? {
+            0 => None,
+            1 => {
+                let car = HandedCar {
+                    heading_rad: r.f64()?,
+                    speed_m_s: r.f32()?,
+                    health: r.f32()?,
+                };
+                if !car.heading_rad.is_finite()
+                    || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
+                    || !(0.0..=1.0).contains(&car.health)
+                {
+                    return Err(HandoverError::OutOfRange);
+                }
+                Some(car)
+            }
+            _ => return Err(HandoverError::OutOfRange),
+        };
         Ok((
             key,
             Self {
@@ -181,6 +226,7 @@ impl Handover {
                 health,
                 money_cents,
                 belongings,
+                car,
             },
         ))
     }
@@ -260,7 +306,39 @@ mod tests {
             health: 0.75,
             money_cents: -250,
             belongings: vec![("water".to_owned(), 2), ("rod".to_owned(), 1)],
+            car: None,
         }
+    }
+
+    #[test]
+    fn a_driven_car_goes_with_its_driver() {
+        let mut driver = someone();
+        driver.car = Some(HandedCar {
+            heading_rad: 1.5,
+            speed_m_s: 12.5,
+            health: 0.5,
+        });
+        assert_eq!(
+            Handover::decode(&driver.encode(42)).unwrap(),
+            (42, driver.clone())
+        );
+        for spoil in [
+            |car: &mut HandedCar| car.speed_m_s = 400.0,
+            |car: &mut HandedCar| car.health = 1.5,
+            |car: &mut HandedCar| car.heading_rad = f64::NAN,
+        ] {
+            let mut bad = driver.clone();
+            if let Some(car) = &mut bad.car {
+                spoil(car);
+            }
+            assert!(Handover::decode(&bad.encode(42)).is_err());
+        }
+        // A marker that is neither "no car" nor "a car" is refused.
+        let mut bytes = someone().encode(42);
+        if let Some(last) = bytes.last_mut() {
+            *last = 7;
+        }
+        assert!(Handover::decode(&bytes).is_err());
     }
 
     #[test]

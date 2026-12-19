@@ -1,9 +1,10 @@
 //! Passing players to and from the neighbouring servers of one map.
 //!
-//! A server with an area hands a player on foot to the neighbour whose
-//! area they have walked into, once they are a few metres past the
-//! edge: the neighbour is told who they are, where they stand and what
-//! they carry, and their client is told where to connect. A player
+//! A server with an area hands a player on foot or at the wheel of a
+//! car to the neighbour whose area they have gone into, once they are a
+//! few metres past the edge: the neighbour is told who they are, where
+//! they are, what they carry and what they drive, and their client is
+//! told where to connect. A driven car goes with its driver. A player
 //! handed to this server is kept like one who left a short while ago,
 //! so that their hello puts them where they were.
 
@@ -11,11 +12,11 @@ use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
-use ow_math::Transform;
+use ow_math::{Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, ReplicatedEntity, Snapshot};
-use ow_session::{Handover, MoveTo};
+use ow_session::{HandedCar, Handover, MoveTo};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -206,6 +207,7 @@ impl PlayServer {
                     health: f64::from(handover.health) * self.character_rules.health,
                     inventory,
                     car: None,
+                    brought: handover.car,
                     until_s: seconds + self.lobby_rules.rejoin_seconds.max(HANDOVER_KEPT_S),
                     handed: true,
                 },
@@ -244,11 +246,72 @@ impl PlayServer {
     pub(super) fn forget_moved(&mut self, peer: PeerId) {
         self.moved.remove(&peer);
         self.waiting.remove(&peer);
+        self.arriving.remove(&peer);
     }
 
-    /// Hands every player on foot who has walked into a neighbour's
-    /// area to that neighbour, and cuts off clients that were told to
-    /// move a while ago and are still here.
+    /// Gives every player who was handed over at the wheel their car,
+    /// under them and going as fast as it went, once the ground they
+    /// arrive on is here.
+    pub(super) fn seat_arrivals(&mut self, context: &mut ServerContext<'_>) {
+        let waiting: Vec<(PeerId, HandedCar)> = self
+            .arriving
+            .iter()
+            .map(|(peer, car)| (*peer, *car))
+            .collect();
+        for (peer, car) in waiting {
+            let Some(at) = self
+                .players
+                .get(&peer)
+                .filter(|player| player.driving.is_none())
+                .map(|player| player.place)
+            else {
+                self.arriving.remove(&peer);
+                continue;
+            };
+            let Some(index) = self.put_car(at, car.heading_rad, f64::from(car.health), context)
+            else {
+                continue;
+            };
+            self.arriving.remove(&peer);
+            let mut going = Vec3::ZERO;
+            if let Some(unit) = self.cars.get_mut(index) {
+                unit.car.speed_m_s = car.speed_m_s;
+                // Cars face -Z.
+                if let Some(transform) = context.world.get::<Transform>(unit.entity) {
+                    going = transform
+                        .rotation
+                        .rotate(Vec3::new(0.0, 0.0, -car.speed_m_s));
+                    let _ = context
+                        .ports
+                        .physics
+                        .set_body_velocity(unit.body, going, Vec3::ZERO);
+                }
+            }
+            self.car_put_down_going(index, going);
+            self.enter_car(peer, index, context);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a player handed over at the wheel has their car",
+            );
+        }
+    }
+
+    /// Takes a car that was driven to a neighbour out of this world.
+    fn send_off_car(&mut self, index: usize, context: &mut ServerContext<'_>) {
+        let Some(unit) = self.cars.get_mut(index).filter(|unit| !unit.gone) else {
+            return;
+        };
+        unit.gone = true;
+        unit.driver = None;
+        unit.mending = false;
+        let _ = context.ports.physics.remove_body(unit.body);
+        context.world.despawn(unit.entity);
+    }
+
+    /// Hands every player on foot or driving a car who has gone into a
+    /// neighbour's area to that neighbour, and cuts off clients that
+    /// were told to move a while ago and are still here.
     pub(super) fn hand_over(&mut self, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let lingering: Vec<PeerId> = self
@@ -272,8 +335,7 @@ impl PlayServer {
         for (peer, player) in &self.players {
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
-            if player.driving.is_some()
-                || player.riding.is_some()
+            if player.riding.is_some()
                 || player.air.is_some()
                 || player.surf.is_some()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
@@ -311,14 +373,31 @@ impl PlayServer {
                     .iter()
                     .map(|stack| (stack.item.clone(), stack.count))
                     .collect(),
+                car: player
+                    .driving
+                    .and_then(|index| self.cars.get(index))
+                    .map(|unit| HandedCar {
+                        heading_rad: unit.heading_rad,
+                        speed_m_s: unit.car.speed_m_s,
+                        health: unit.health.clamp(0.0, 1.0) as f32,
+                    }),
             };
-            going.push((*peer, neighbour.clone(), handover));
+            going.push((*peer, neighbour.clone(), handover, player.driving));
         }
-        for (peer, neighbour, handover) in going {
+        for (peer, neighbour, handover, driving) in going {
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
-                &format!("{} is handed over to {}", handover.name, neighbour.name),
+                &format!(
+                    "{} is handed over to {}{}",
+                    handover.name,
+                    neighbour.name,
+                    if handover.car.is_some() {
+                        " at the wheel"
+                    } else {
+                        ""
+                    }
+                ),
             );
             if context.world.resource::<Handovers>().is_none() {
                 context.world.insert_resource(Handovers::default());
@@ -347,6 +426,9 @@ impl PlayServer {
                 );
             }
             self.take_out(peer, context, false);
+            if let Some(index) = driving {
+                self.send_off_car(index, context);
+            }
             self.moved.insert(peer, seconds);
         }
     }

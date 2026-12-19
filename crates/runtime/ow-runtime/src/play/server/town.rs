@@ -820,7 +820,7 @@ impl PlayServer {
         self.step_law(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
-        in_the_way.extend(self.cars.iter().map(|unit| unit.place));
+        in_the_way.extend(self.car_spots());
         let talking: Vec<u64> = self
             .players
             .values()

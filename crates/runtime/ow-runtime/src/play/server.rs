@@ -269,6 +269,10 @@ struct CarUnit {
     health: f64,
     /// True while a mending that has been paid for is under way.
     mending: bool,
+    /// True once the car has been driven off to a neighbouring server.
+    /// Its place in the list is kept, so that the numbers other cars are
+    /// known by stay good, and the next car to arrive takes it.
+    gone: bool,
 }
 
 struct Prop {
@@ -285,6 +289,9 @@ struct Parked {
     inventory: Inventory,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
+    /// The car a neighbouring server handed over with them, to be put
+    /// down under them.
+    brought: Option<ow_session::HandedCar>,
     /// The second of play after which it is kept no longer.
     until_s: f64,
     /// Whether a neighbouring server handed them over.
@@ -496,6 +503,9 @@ pub struct PlayServer {
     /// Players who left a short while ago, by the private number of
     /// their device: where they were and what they had.
     parked: BTreeMap<u64, Parked>,
+    /// Players a neighbour handed over at the wheel, and the car each
+    /// is waiting to be given.
+    arriving: BTreeMap<PeerId, ow_session::HandedCar>,
     /// Clients told to move to a neighbour, and when, in seconds of
     /// play.
     moved: BTreeMap<PeerId, f64>,
@@ -631,6 +641,7 @@ impl PlayServer {
             view_rules,
             lobby_rules,
             parked: BTreeMap::new(),
+            arriving: BTreeMap::new(),
             moved: BTreeMap::new(),
             across: BTreeMap::new(),
             across_told: 0,
@@ -714,7 +725,15 @@ impl PlayServer {
 
     /// Where each car is.
     pub fn car_places(&self) -> Vec<Geodetic> {
-        self.cars.iter().map(|unit| unit.place).collect()
+        self.car_spots().collect()
+    }
+
+    /// Where each car that is still on this server stands.
+    fn car_spots(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .map(|unit| unit.place)
     }
 
     /// The height of the terrain under a place, once it has arrived.
@@ -850,7 +869,9 @@ impl PlayServer {
         let mut back = false;
         let mut handed = false;
         let mut wheel = None;
+        let mut brought = None;
         if let Some(parked) = self.parked.remove(&token) {
+            brought = parked.brought;
             wheel = parked.car;
             place = parked.place;
             place.height_m = 0.0;
@@ -925,6 +946,11 @@ impl PlayServer {
         if let Some(index) = wheel {
             self.enter_car(peer, index, context);
         }
+        // Someone handed over at the wheel is given their car as soon
+        // as there is ground to stand it on.
+        if let Some(car) = brought {
+            self.arriving.insert(peer, car);
+        }
     }
 
     fn leave(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
@@ -963,6 +989,7 @@ impl PlayServer {
                     health: player.character.health,
                     inventory: player.inventory.clone(),
                     car: player.driving,
+                    brought: None,
                     until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
                     handed: false,
                 },
@@ -976,6 +1003,93 @@ impl PlayServer {
         }
         if let Some(index) = player.riding {
             self.release_craft(index);
+        }
+    }
+
+    /// Stands a car on the ground at a place, facing a compass direction
+    /// in radians, with a share of its strength from 0 to 1. Gives the
+    /// number the car is known by, or `None` while there is no ground
+    /// there or the physics will not have it.
+    fn put_car(
+        &mut self,
+        at: Geodetic,
+        heading_rad: f64,
+        health: f64,
+        context: &mut ServerContext<'_>,
+    ) -> Option<usize> {
+        let height = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+        let physics = context.ports.physics.as_mut();
+        let car = Car::new(self.car_rules);
+        let rules = self.car_rules;
+        let place = Geodetic::new(
+            at.latitude_rad,
+            at.longitude_rad,
+            height + f64::from(car.rest_height_m()) + 0.05,
+        );
+        let car_frame = LocalFrame::at(place);
+        let rotation = (car_frame.orientation() * DQuat::from_rotation_y(-heading_rad)).as_quat();
+        let transform = Transform::from_translation(car_frame.origin).with_rotation(rotation);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
+        desc.continuous_collision = true;
+        desc.angular_damping = 0.3;
+        let body = physics.create_body(desc).ok()?;
+        // A heavy floor and a light cabin, sized so the body balances
+        // at its origin and weighs what the rules say.
+        let (w, l) = (rules.width_m as f32, rules.length_m as f32);
+        let floor_half = Vec3::new(w * 0.5, 0.15, l * 0.5);
+        let cabin_half = Vec3::new(w * 0.45, 0.33, l * 0.3);
+        let (floor_y, cabin_y) = (-0.1_f32, 0.4_f32);
+        let mass = rules.mass_kg as f32;
+        // Balance: floor mass times its drop equals cabin mass times its lift.
+        let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
+        let floor_mass = mass - cabin_mass;
+        let volume = |half: Vec3| 8.0 * half.x * half.y * half.z;
+        for (half, y, part_mass) in [
+            (floor_half, floor_y, floor_mass),
+            (cabin_half, cabin_y, cabin_mass),
+        ] {
+            let mut collider = ColliderDesc::new(Shape::Cuboid {
+                half_extents_m: half,
+            });
+            collider.offset_m = Vec3::new(0.0, y, 0.0);
+            collider.density_kg_m3 = part_mass / volume(half);
+            collider.friction = 0.4;
+            let _ = physics.add_collider(body, collider);
+        }
+        let (entity, net_id) = spawn_replicated(
+            context.world,
+            transform,
+            Appearance::Figure {
+                kind: StandIn::Car,
+                size: Vec3::new(w, rules.height_m as f32, l),
+                color: CAR_COLOR,
+                ground_drop: car.rest_height_m(),
+            },
+        );
+        let unit = CarUnit {
+            car,
+            body,
+            entity,
+            net_id,
+            driver: None,
+            place,
+            heading_rad,
+            health,
+            mending: false,
+            gone: false,
+        };
+        // A car takes the place of one that was driven off, if any.
+        match self.cars.iter().position(|unit| unit.gone) {
+            Some(index) => {
+                if let Some(slot) = self.cars.get_mut(index) {
+                    *slot = unit;
+                }
+                Some(index)
+            }
+            None => {
+                self.cars.push(unit);
+                Some(self.cars.len() - 1)
+            }
         }
     }
 
@@ -1006,75 +1120,16 @@ impl PlayServer {
         {
             return;
         }
-        let Some(height) = self
+        if self
             .ground
             .height_m(car_at.latitude_rad, car_at.longitude_rad)
-        else {
+            .is_none()
+        {
             return;
-        };
-        self.world_spawned = true;
-        let physics = context.ports.physics.as_mut();
-
-        let car = Car::new(self.car_rules);
-        let rules = self.car_rules;
-        let place = Geodetic::new(
-            car_at.latitude_rad,
-            car_at.longitude_rad,
-            height + f64::from(car.rest_height_m()) + 0.05,
-        );
-        let car_frame = LocalFrame::at(place);
-        let rotation =
-            (car_frame.orientation() * DQuat::from_rotation_y(-car_heading_rad)).as_quat();
-        let transform = Transform::from_translation(car_frame.origin).with_rotation(rotation);
-        let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
-        desc.continuous_collision = true;
-        desc.angular_damping = 0.3;
-        if let Ok(body) = physics.create_body(desc) {
-            // A heavy floor and a light cabin, sized so the body balances
-            // at its origin and weighs what the rules say.
-            let (w, l) = (rules.width_m as f32, rules.length_m as f32);
-            let floor_half = Vec3::new(w * 0.5, 0.15, l * 0.5);
-            let cabin_half = Vec3::new(w * 0.45, 0.33, l * 0.3);
-            let (floor_y, cabin_y) = (-0.1_f32, 0.4_f32);
-            let mass = rules.mass_kg as f32;
-            // Balance: floor mass times its drop equals cabin mass times its lift.
-            let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
-            let floor_mass = mass - cabin_mass;
-            let volume = |half: Vec3| 8.0 * half.x * half.y * half.z;
-            for (half, y, part_mass) in [
-                (floor_half, floor_y, floor_mass),
-                (cabin_half, cabin_y, cabin_mass),
-            ] {
-                let mut collider = ColliderDesc::new(Shape::Cuboid {
-                    half_extents_m: half,
-                });
-                collider.offset_m = Vec3::new(0.0, y, 0.0);
-                collider.density_kg_m3 = part_mass / volume(half);
-                collider.friction = 0.4;
-                let _ = physics.add_collider(body, collider);
-            }
-            let (entity, net_id) = spawn_replicated(
-                context.world,
-                transform,
-                Appearance::Figure {
-                    kind: StandIn::Car,
-                    size: Vec3::new(w, rules.height_m as f32, l),
-                    color: CAR_COLOR,
-                    ground_drop: car.rest_height_m(),
-                },
-            );
-            self.cars.push(CarUnit {
-                car,
-                body,
-                entity,
-                net_id,
-                driver: None,
-                place,
-                heading_rad: car_heading_rad,
-                health: car_health,
-                mending: false,
-            });
         }
+        self.world_spawned = true;
+        let _ = self.put_car(car_at, car_heading_rad, car_health, context);
+        let physics = context.ports.physics.as_mut();
 
         // Loose objects need something to rest on.
         if !physics.capabilities().collisions {
@@ -1217,6 +1272,9 @@ impl PlayServer {
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
+            if unit.gone {
+                continue;
+            }
             let (Ok(state), Ok(mass)) =
                 (physics.body_state(unit.body), physics.body_mass(unit.body))
             else {
@@ -1316,7 +1374,9 @@ impl PlayServer {
         let car_in_reach = self.players.get(&peer).is_some_and(|player| {
             let here = player.place.to_ecef();
             self.cars.iter().any(|unit| {
-                unit.driver.is_none() && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+                !unit.gone
+                    && unit.driver.is_none()
+                    && unit.place.to_ecef().distance(here) <= CAR_REACH_M
             })
         });
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
@@ -1372,7 +1432,7 @@ impl PlayServer {
             .cars
             .iter()
             .enumerate()
-            .filter(|(_, unit)| unit.driver.is_none())
+            .filter(|(_, unit)| !unit.gone && unit.driver.is_none())
             .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((index, distance)) = nearest_car
@@ -1413,7 +1473,7 @@ impl PlayServer {
         else {
             return;
         };
-        if unit.driver.is_some() || player.driving.is_some() {
+        if unit.gone || unit.driver.is_some() || player.driving.is_some() {
             return;
         }
         player.driving = Some(index);
@@ -1529,11 +1589,11 @@ impl PlayServer {
             return prompt;
         }
         let here = player.place.to_ecef();
-        if self
-            .cars
-            .iter()
-            .any(|unit| unit.driver.is_none() && unit.place.to_ecef().distance(here) <= CAR_REACH_M)
-        {
+        if self.cars.iter().any(|unit| {
+            !unit.gone
+                && unit.driver.is_none()
+                && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+        }) {
             "Press E to drive".to_owned()
         } else {
             self.town_prompt(player, hour)
@@ -1954,6 +2014,7 @@ impl ServerModule for PlayServer {
         }
         self.take_handovers(context);
         self.take_across(context);
+        self.seat_arrivals(context);
         for peer in &peers {
             if !self.players.contains_key(peer) && self.may_join(*peer, context) {
                 self.join(*peer, context);
@@ -1964,8 +2025,15 @@ impl ServerModule for PlayServer {
 
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
-        places.extend(self.cars.iter().map(|unit| unit.place));
+        places.extend(self.car_spots());
         places.extend(self.crafts.iter().map(|unit| unit.place));
+        // And where a neighbour's player is about to arrive.
+        places.extend(
+            self.parked
+                .values()
+                .filter(|parked| parked.handed)
+                .map(|parked| parked.place),
+        );
         if places.is_empty() {
             places.push(self.config.start);
         }

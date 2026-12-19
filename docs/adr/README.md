@@ -38,3 +38,4 @@ core crate, and any exception to the engineering standards.
 | [0030](0030-what-a-second-physics-adapter-found.md) | What a second physics adapter found |
 | [0031](0031-a-crowd-takes-turns.md) | In a crowd, far things take turns |
 | [0032](0032-several-servers-for-one-map.md) | Several servers for one map, and a player handed between them |
+| [0033](0033-a-driven-car-crosses-with-its-driver.md) | A driven car is handed between servers with its driver |

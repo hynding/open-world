@@ -802,7 +802,7 @@ impl PlayServer {
             }
         }
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
-        in_the_way.extend(self.cars.iter().map(|unit| unit.place));
+        in_the_way.extend(self.car_spots());
         in_the_way.extend(self.crafts.iter().map(|unit| unit.place));
         let weather = self.weather;
         self.traffic.drive(
@@ -863,6 +863,9 @@ impl PlayServer {
         let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
         let mut collisions: Vec<Collision> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
+            if unit.gone {
+                continue;
+            }
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
                 continue;
             };
