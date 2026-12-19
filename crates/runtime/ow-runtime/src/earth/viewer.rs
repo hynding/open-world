@@ -340,10 +340,13 @@ impl EarthViewer {
                 .view(&followed.transform, status.activity, &ground_m);
         let place = Geodetic::from_ecef(followed.transform.translation);
         play.followed = Some(place);
-        if play.activity != Some(status.activity) {
+        // A change is logged once the ground there has been drawn, so the
+        // line can say how far above it the player is.
+        if play.activity != Some(status.activity)
+            && let Some(ground) = ground_m(place.latitude_rad, place.longitude_rad)
+        {
             play.activity = Some(status.activity);
-            let above = ground_m(place.latitude_rad, place.longitude_rad)
-                .map_or(f64::NAN, |ground| place.height_m - ground);
+            let above = place.height_m - ground;
             context.ports.telemetry.log(
                 Severity::Info,
                 "earth_viewer",
