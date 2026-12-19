@@ -23,3 +23,4 @@ core crate, and any exception to the engineering standards.
 | [0015](0015-damage-debris-and-saved-games.md) | Damage, debris and saved games |
 | [0016](0016-knock-downs-fear-and-fines.md) | Knock-downs, fear and fines |
 | [0017](0017-pushes-and-the-law.md) | Pushes and the law |
+| [0018](0018-the-submersible.md) | The submersible |

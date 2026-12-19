@@ -197,11 +197,13 @@ pub enum PlayerActivity {
     Riding,
     /// Knocked down, and lying or getting up.
     Down,
+    /// At the controls of a submersible.
+    Submerged,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -217,6 +219,7 @@ impl PlayerActivity {
         Self::Boating,
         Self::Riding,
         Self::Down,
+        Self::Submerged,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -237,6 +240,7 @@ impl PlayerActivity {
             Self::Boating => "boating",
             Self::Riding => "riding",
             Self::Down => "knocked down",
+            Self::Submerged => "in a submersible",
         }
     }
 
@@ -244,7 +248,7 @@ impl PlayerActivity {
     pub fn in_vehicle(self) -> bool {
         matches!(
             self,
-            Self::Driving | Self::Flying | Self::Boating | Self::Riding
+            Self::Driving | Self::Flying | Self::Boating | Self::Riding | Self::Submerged
         )
     }
 

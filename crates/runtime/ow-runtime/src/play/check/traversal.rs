@@ -45,7 +45,7 @@ pub struct JumpReport {
 }
 
 /// Fails unless the player, or what they ride, is drawn as `figure`.
-fn drawn_as(moment: &Moment, figure: StandIn) -> Result<(), String> {
+pub(super) fn drawn_as(moment: &Moment, figure: StandIn) -> Result<(), String> {
     expect(moment.figure == Some(figure), || {
         format!("the player should be drawn as {figure:?}: {moment:?}")
     })
@@ -216,7 +216,7 @@ pub struct GearReport {
 }
 
 /// Walks toward a spot, steering each frame, until within `within_m` of it.
-fn walk_to(
+pub(super) fn walk_to(
     session: &mut Session,
     what: &str,
     (east_m, north_m): (f64, f64),

@@ -30,6 +30,7 @@ mod fire;
 mod knock;
 mod law;
 mod replay;
+mod sub;
 mod town;
 mod traversal;
 
@@ -40,6 +41,7 @@ pub use fire::{FireReport, check_fire};
 pub use knock::{KnockReport, check_knock};
 pub use law::{LawReport, check_law};
 pub use replay::{ReplayReport, STORM_RUN, check_replay};
+pub use sub::{SubReport, check_sub};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 

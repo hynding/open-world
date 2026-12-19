@@ -373,9 +373,9 @@ pub struct PlayServer {
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
-    /// Whether the aeroplane, the motorcycle and the boat have been dealt
+    /// Whether the aeroplane, the motorcycle, the boat and the submersible have been dealt
     /// with: put out, or found to have nowhere to go.
-    craft_spawned: [bool; 3],
+    craft_spawned: [bool; 4],
     gear: GearRules,
     town: Town,
     traffic: traffic::Traffic,
@@ -477,7 +477,7 @@ impl PlayServer {
             players: BTreeMap::new(),
             cars: Vec::new(),
             crafts: Vec::new(),
-            craft_spawned: [false; 3],
+            craft_spawned: [false; 4],
             gear,
             town: Town::new(economy, conflict_rules, law_rules),
             traffic: traffic::Traffic::new(traffic_rules),
@@ -544,7 +544,7 @@ impl PlayServer {
             .map(|player| player.character.health / self.character_rules.health.max(1.0))
     }
 
-    /// Where the aeroplane, the boat and the motorcycle are, those that
+    /// Where the aeroplane, the boat, the submersible and the motorcycle are, those that
     /// have been put out, with what a player in each would be doing.
     pub fn craft_places(&self) -> Vec<(PlayerActivity, Geodetic)> {
         self.crafts

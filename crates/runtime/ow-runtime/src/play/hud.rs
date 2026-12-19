@@ -515,6 +515,12 @@ impl Hud {
                 status.speed_m_s.hypot(status.climb_m_s),
                 status.air.clamp(0.0, 1.0) * 100.0
             ),
+            PlayerActivity::Submerged => format!(
+                "Submersible  {:.1} km/h   {:.0} m down   {:+.1} m/s",
+                status.speed_m_s.abs() * 3.6,
+                (-status.above_m).max(0.0),
+                status.climb_m_s
+            ),
             PlayerActivity::Boating | PlayerActivity::Riding => {
                 format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
             }

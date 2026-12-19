@@ -24,7 +24,9 @@ use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, NetId, PlayerActivity, PlayerInput, StandIn};
-use ow_vehicles::{Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules};
+use ow_vehicles::{
+    Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls, SubRules,
+};
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
 const CRAFT_REACH_M: f64 = 5.0;
@@ -79,6 +81,13 @@ const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
 const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The colour of the motorcycle.
 const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
+/// The colour of the submersible: the yellow that shows under water.
+const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
+/// The least depth of water the submersible is moored in, in metres:
+/// enough to go under.
+const SUB_MOORING_DEPTH_M: f64 = 3.5;
+/// How far from the boat the submersible must lie, in metres.
+const SUB_CLEAR_OF_BOAT_M: f64 = 8.0;
 
 /// The rules for everything in this module.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +100,7 @@ pub(super) struct GearRules {
     pub(super) plane: PlaneRules,
     pub(super) boat: BoatRules,
     pub(super) bike: BikeRules,
+    pub(super) sub: SubRules,
 }
 
 impl GearRules {
@@ -106,6 +116,7 @@ impl GearRules {
                 plane: PlaneRules::arcade(),
                 boat: BoatRules::arcade(),
                 bike: BikeRules::arcade(),
+                sub: SubRules::arcade(),
             }
         } else {
             Self {
@@ -117,6 +128,7 @@ impl GearRules {
                 plane: PlaneRules::realistic(),
                 boat: BoatRules::realistic(),
                 bike: BikeRules::realistic(),
+                sub: SubRules::realistic(),
             }
         }
     }
@@ -130,6 +142,7 @@ impl GearRules {
         self.grapple.apply(rules)?;
         self.plane.apply(rules)?;
         self.boat.apply(rules)?;
+        self.sub.apply(rules)?;
         self.bike.apply(rules)
     }
 
@@ -144,6 +157,7 @@ impl GearRules {
             self.plane.rule_set(),
             self.boat.rule_set(),
             self.bike.rule_set(),
+            self.sub.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -200,6 +214,7 @@ pub(super) enum Craft {
     },
     Boat(Boat),
     Bike(Bike),
+    Sub(Sub),
 }
 
 impl Craft {
@@ -208,6 +223,7 @@ impl Craft {
             Self::Plane { .. } => PlayerActivity::Flying,
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Bike(_) => PlayerActivity::Riding,
+            Self::Sub(_) => PlayerActivity::Submerged,
         }
     }
 
@@ -216,6 +232,7 @@ impl Craft {
             Self::Plane { flyer, .. } => flyer.velocity,
             Self::Boat(boat) => boat.velocity(),
             Self::Bike(bike) => bike.velocity(),
+            Self::Sub(sub) => sub.velocity(),
         }
     }
 
@@ -224,6 +241,7 @@ impl Craft {
             Self::Plane { .. } => "fly",
             Self::Boat(_) => "take the boat",
             Self::Bike(_) => "ride",
+            Self::Sub(_) => "take the submersible",
         }
     }
 }
@@ -344,6 +362,7 @@ impl PlayServer {
             let slow = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
             return Some(match unit.craft {
                 Craft::Plane { on_ground, .. } if !on_ground => "Press E to jump out".to_owned(),
+                Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
                 _ if slow => "Press E to get out".to_owned(),
                 _ => String::new(),
             });
@@ -385,8 +404,8 @@ impl PlayServer {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Puts out the aeroplane, the motorcycle and the boat, each once the
-    /// ground where it goes has arrived.
+    /// Puts out the aeroplane, the motorcycle, the boat and the
+    /// submersible, each once the ground where it goes has arrived.
     pub(super) fn spawn_crafts(&mut self, context: &mut ServerContext<'_>) {
         let start = self.config.start;
         let frame = frame_under(start);
@@ -499,6 +518,66 @@ impl PlayServer {
                 self.craft_spawned[2] = true;
             }
         }
+
+        if self.craft_spawned[2] && !self.craft_spawned[3] {
+            // The nearest water deep enough to go under in, found the
+            // same way, and clear of the boat.
+            let boat = self
+                .crafts
+                .iter()
+                .find(|unit| matches!(unit.craft, Craft::Boat(_)))
+                .map(|unit| unit.place.to_ecef());
+            let mut found = None;
+            let mut all_known = true;
+            let mut out = BOAT_SEARCH_STEP_M;
+            'search: while out <= BOAT_SEARCH_M {
+                for line in 0..8 {
+                    let bearing = f64::from(line) * std::f64::consts::FRAC_PI_4;
+                    let at = Geodetic::from_ecef(frame.to_world(heading_vector(bearing) * out));
+                    let clear = boat.is_none_or(|boat| {
+                        Geodetic::new(at.latitude_rad, at.longitude_rad, sea)
+                            .to_ecef()
+                            .distance(boat)
+                            >= SUB_CLEAR_OF_BOAT_M
+                    });
+                    match self.ground.height_m(at.latitude_rad, at.longitude_rad) {
+                        Some(height) if clear && height < sea - SUB_MOORING_DEPTH_M => {
+                            found = Some((at, bearing));
+                            break 'search;
+                        }
+                        Some(_) => {}
+                        None => {
+                            all_known = false;
+                            break 'search;
+                        }
+                    }
+                }
+                out += BOAT_SEARCH_STEP_M;
+            }
+            if let Some((at, bearing)) = found {
+                self.craft_spawned[3] = true;
+                let afloat = sea - self.gear.sub.surfaced_depth_m();
+                let place = Geodetic::new(at.latitude_rad, at.longitude_rad, afloat);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "the submersible is moored at {:.5}, {:.5}",
+                        at.latitude_rad.to_degrees(),
+                        at.longitude_rad.to_degrees()
+                    ),
+                );
+                self.add_craft(
+                    context,
+                    Craft::Sub(Sub::new(DVec3::new(0.0, afloat, 0.0), bearing)),
+                    place,
+                    bearing,
+                );
+            } else if all_known {
+                // Nowhere deep enough: no submersible here.
+                self.craft_spawned[3] = true;
+            }
+        }
     }
 
     fn add_craft(
@@ -528,6 +607,16 @@ impl PlayServer {
                 ),
                 color: BOAT_COLOR,
                 ground_drop: self.gear.boat.draught_m as f32,
+            },
+            Craft::Sub(_) => Appearance::Figure {
+                kind: StandIn::Submersible,
+                size: Vec3::new(
+                    self.gear.sub.width_m as f32,
+                    self.gear.sub.height_m as f32,
+                    self.gear.sub.length_m as f32,
+                ),
+                color: SUB_COLOR,
+                ground_drop: (self.gear.sub.height_m * 0.5) as f32,
             },
             Craft::Bike(_) => Appearance::Figure {
                 kind: StandIn::Bike,
@@ -642,6 +731,18 @@ impl PlayServer {
                     )));
                     *throttle = 0.0;
                 }
+            }
+            Craft::Sub(sub) => {
+                // The hatch opens only at the surface.
+                if velocity.length() > DISMOUNT_SPEED_M_S || !sub.surfaced {
+                    return;
+                }
+                // Into the water beside it.
+                let level = unit.place.height_m + self.gear.sub.surfaced_depth_m();
+                let aside = heading_vector(sub.heading_rad + std::f64::consts::FRAC_PI_2) * -2.0;
+                let place = place_of(&frame, DVec3::new(aside.x, level, aside.z));
+                fresh(player, &self.character_rules);
+                player.place = place;
             }
             Craft::Boat(_) | Craft::Bike(_) => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
@@ -931,6 +1032,29 @@ impl PlayServer {
                     boat.step(dt, &gear.boat, &controls, level, level - bottom);
                     (boat.position, attitude(&frame, boat.heading_rad, 0.0, 0.0))
                 }
+                Craft::Sub(sub) => {
+                    sub.position = DVec3::new(0.0, height, 0.0);
+                    let at = unit.place;
+                    let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+                    else {
+                        continue;
+                    };
+                    let level = self.config.ocean.level_m(seconds);
+                    let controls = input.map_or(SubControls::default(), |input| SubControls {
+                        throttle: f64::from(input.forward),
+                        helm: f64::from(input.right),
+                        dive: f64::from(u8::from(input.crouch)) - f64::from(u8::from(input.jump)),
+                    });
+                    // The floor ahead, so it does not nose into a slope.
+                    let ahead = heading_vector(sub.heading_rad) * (gear.sub.length_m * 0.5);
+                    let nose = place_of(&frame, DVec3::new(ahead.x, 0.0, ahead.z));
+                    let floor = self
+                        .ground
+                        .height_m(nose.latitude_rad, nose.longitude_rad)
+                        .map_or(bottom, |ahead| ahead.max(bottom));
+                    sub.step(dt, &gear.sub, &controls, level, floor);
+                    (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
+                }
                 Craft::Bike(bike) => {
                     let Some((here, _)) = surface(&around, 0.0, 0.0, height + 1.0) else {
                         continue;
@@ -1044,6 +1168,11 @@ impl PlayServer {
                     _ => 0.0,
                 };
                 player.above_m = (player.place.height_m - drop - floor).max(0.0) as f32;
+                if matches!(unit.craft, Craft::Sub(_)) {
+                    // Under the surface it is a depth: below nothing.
+                    player.above_m = (player.place.height_m - self.config.ocean.level_m(seconds))
+                        .min(0.0) as f32;
+                }
                 if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
                     && *appearance != Appearance::Hidden
                 {

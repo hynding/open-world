@@ -549,6 +549,44 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 shade(color, 0.7),
             );
         }
+        StandIn::Submersible => {
+            // Two skids, the pressure hull, a glass nose, a hatch tower
+            // on top and a thruster each side of the stern.
+            for side in [-0.32, 0.32] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * side, floor + h * 0.05, 0.0),
+                    Vec3::new(w * 0.1, h * 0.1, l * 0.8),
+                    DARK,
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.47, l * 0.08),
+                Vec3::new(w * 0.8, h * 0.74, l * 0.72),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, -l * 0.38),
+                Vec3::new(w * 0.62, h * 0.6, l * 0.24),
+                GLASS,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.92, l * 0.05),
+                Vec3::new(w * 0.34, h * 0.16, l * 0.22),
+                shade(color, 0.8),
+            );
+            for side in [-0.45, 0.45] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * side, floor + h * 0.45, l * 0.42),
+                    Vec3::new(w * 0.1, h * 0.22, l * 0.16),
+                    DARK,
+                );
+            }
+        }
         StandIn::Parachutist => {
             push_person(&mut mesh, w, h, l, floor, color);
             // The canopy, three and a bit body heights up, and two risers.
@@ -608,6 +646,7 @@ mod figure_tests {
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
+            (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());
