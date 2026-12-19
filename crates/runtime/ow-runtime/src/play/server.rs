@@ -68,6 +68,12 @@ const CAR_REACH_M: f64 = 3.5;
 const EXIT_SPEED_M_S: f32 = 2.5;
 /// Where the driver stands after getting out, to the left of the balance point, in metres.
 const EXIT_SIDE_M: f32 = 1.9;
+/// How many players stand abreast in each row behind the start.
+const JOINING_ROW: usize = 4;
+/// The gap between players abreast at the start, in metres.
+const JOINING_ABREAST_M: f64 = 1.5;
+/// The gap between rows of players at the start, in metres.
+const JOINING_ROWS_APART_M: f64 = 1.6;
 /// How far ahead and to the right of the player the car is parked, in metres.
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
 /// How near a player must be to a loose object to kick it, in metres.
@@ -741,15 +747,31 @@ impl PlayServer {
         Some(body)
     }
 
+    /// Where the player who joins when `already` are here stands: metres
+    /// behind the start and to its right. The first stands on the start
+    /// and the rest in rows behind it, clear of what is parked ahead and
+    /// to the left.
+    fn joining_spot(already: usize) -> (f64, f64) {
+        if already == 0 {
+            return (0.0, 0.0);
+        }
+        let slot = already - 1;
+        let row = (slot / JOINING_ROW) as f64 + 1.0;
+        let column = (slot % JOINING_ROW) as f64;
+        (row * JOINING_ROWS_APART_M, column * JOINING_ABREAST_M)
+    }
+
     fn join(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
-        // Later players start a little to the side of the first.
+        // Later players start in rows behind the first.
         let frame = LocalFrame::at(Geodetic::new(
             self.config.start.latitude_rad,
             self.config.start.longitude_rad,
             0.0,
         ));
-        let side = self.players.len() as f64 * 1.5;
-        let mut place = Geodetic::from_ecef(frame.to_world(DVec3::new(side, 0.0, 0.0)));
+        let ahead = ow_character::heading_vector(self.config.heading_rad);
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let (back_m, right_m) = Self::joining_spot(self.players.len());
+        let mut place = Geodetic::from_ecef(frame.to_world(right * right_m - ahead * back_m));
         place.height_m = 0.0;
         let mut character =
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
@@ -1984,6 +2006,18 @@ impl ServerModule for PlayServer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn joining_players_stand_apart_and_behind_the_start() {
+        let spots: Vec<(f64, f64)> = (0..32).map(PlayServer::joining_spot).collect();
+        assert_eq!(spots[0], (0.0, 0.0));
+        for (index, a) in spots.iter().enumerate() {
+            // Nobody stands ahead of the start, where the car is parked.
+            assert!(a.0 >= 0.0 && a.1 >= 0.0, "{a:?}");
+            for b in &spots[index + 1..] {
+                assert!((a.0 - b.0).hypot(a.1 - b.1) >= 1.4, "{a:?} {b:?}");
+            }
+        }
+    }
     #[test]
     fn free_play_has_no_steps_and_a_calm_sea() {
         let config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);

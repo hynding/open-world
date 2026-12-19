@@ -36,6 +36,48 @@ const SIGN_TEXT_PX: f32 = 13.0;
 /// The colour of a shop's name: warm white.
 const SIGN_COLOR: [f32; 4] = [1.0, 0.95, 0.8, 1.0];
 
+/// How far away another player's name is shown from, in metres.
+const NAME_REACH_M: f64 = 80.0;
+/// How far above a player's feet their name floats, in metres.
+const NAME_LIFT_M: f64 = 2.15;
+/// The height of a player's name close by, in logical pixels.
+const NAME_TEXT_PX: f32 = 15.0;
+/// The height of a player's name at the edge of its reach, in logical pixels.
+const NAME_TEXT_FAR_PX: f32 = 10.0;
+/// The colour of a player's name: pale green, unlike any place name.
+const NAME_COLOR: [f32; 4] = [0.75, 1.0, 0.8, 1.0];
+
+/// Writes each player's name over their head: those within 80 m, the
+/// text smaller with distance. `players` gives each name and where that
+/// player's feet are, in Earth-centred metres.
+pub fn place_names<'a>(
+    players: impl Iterator<Item = (&'a str, DVec3)>,
+    view: &View,
+    viewport: Viewport,
+) -> Vec<PlacedWidget> {
+    players
+        .filter_map(|(name, feet_m)| {
+            let up = feet_m.try_normalize()?;
+            let (screen, distance) = project(view, viewport, feet_m + up * NAME_LIFT_M)?;
+            if distance > NAME_REACH_M || name.is_empty() {
+                return None;
+            }
+            let near = (1.0 - distance / NAME_REACH_M) as f32;
+            let size_px = NAME_TEXT_FAR_PX + (NAME_TEXT_PX - NAME_TEXT_FAR_PX) * near;
+            let width = name.chars().count() as f32 * size_px * LETTER_WIDTH;
+            Some(PlacedWidget {
+                anchor: Anchor::TopLeft,
+                offset_px: [screen[0] - width / 2.0, screen[1] - size_px],
+                widget: Widget::Text {
+                    text: name.to_owned(),
+                    size_px,
+                    color: NAME_COLOR,
+                },
+            })
+        })
+        .collect()
+}
+
 /// The distance from which a name of a rank is shown, in metres.
 pub fn visible_distance_m(rank: u8) -> f64 {
     RANK_ZERO_DISTANCE_M / DISTANCE_STEP_PER_RANK.powi(i32::from(rank))
@@ -234,6 +276,38 @@ mod tests {
             kind: LabelKind::Neighbourhood,
             rank,
         }
+    }
+
+    #[test]
+    fn players_names_are_written_over_those_close_by() {
+        let view = view_down_at(34.0, -118.48, 40.0);
+        let feet = |latitude_deg: f64, height_m: f64| {
+            Geodetic::new(
+                latitude_deg.to_radians(),
+                (-118.48f64).to_radians(),
+                height_m,
+            )
+            .to_ecef()
+        };
+        let players = [
+            ("Ada", feet(34.0, 0.0)),
+            ("", feet(34.0, 0.0)),
+            ("Far", feet(34.0, -200.0)),
+            ("Behind", feet(34.0, 90.0)),
+        ];
+        let widgets = place_names(
+            players.iter().map(|(name, at)| (*name, *at)),
+            &view,
+            viewport(),
+        );
+        assert_eq!(widgets.len(), 1, "{widgets:?}");
+        let Widget::Text { text, size_px, .. } = &widgets[0].widget else {
+            panic!("not text");
+        };
+        assert_eq!(text, "Ada");
+        assert!(*size_px > NAME_TEXT_FAR_PX && *size_px < NAME_TEXT_PX);
+        let width = 3.0 * size_px * LETTER_WIDTH;
+        assert!((widgets[0].offset_px[0] + width / 2.0 - 450.0).abs() < 12.0);
     }
 
     #[test]

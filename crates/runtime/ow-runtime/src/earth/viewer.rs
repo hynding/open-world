@@ -2,7 +2,7 @@
 
 use crate::earth::{
     BuiltLayer, CameraPose, FlyCamera, Guide, LayerStats, SkyLayer, TerrainLayer, TerrainStats,
-    TileInbox, Tour, find, flat_distance_m, place_labels, place_signs, plan,
+    TileInbox, Tour, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds};
 use crate::{ClientContext, ClientModule};
@@ -14,7 +14,7 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
+use ow_session::{Appearance, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
 
@@ -381,6 +381,7 @@ impl EarthViewer {
         above_ground_m: f64,
         status: Option<&PlayerStatus>,
         session: &crate::SessionNews,
+        snapshot: &Snapshot,
     ) -> UiFrame {
         let mut widgets = Vec::new();
         if let Some(play) = &self.play {
@@ -425,6 +426,25 @@ impl EarthViewer {
             if self.play.is_some() && !self.map_on {
                 widgets.extend(place_signs(built.signs(), view, viewport));
             }
+        }
+        if self.play.is_some() && self.labels_on && !list_open && !self.map_on {
+            // Everyone in the session but this player, where they are drawn.
+            let own = session
+                .welcome
+                .as_ref()
+                .map(|welcome| welcome.name.as_str());
+            let others = session.roster.members.iter().filter_map(|(name, figure)| {
+                if Some(name.as_str()) == own {
+                    return None;
+                }
+                let figure = (*figure)?;
+                let drawn = snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == figure)?;
+                Some((name.as_str(), drawn.transform.translation))
+            });
+            widgets.extend(place_names(others, view, viewport));
         }
         let credits: Vec<&str> = [
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
@@ -976,6 +996,7 @@ impl ClientModule for EarthViewer {
             place.height_m - ground.unwrap_or(0.0),
             context.status,
             context.session,
+            context.snapshot,
         ));
         let light = self
             .sky
