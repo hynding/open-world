@@ -174,6 +174,29 @@ impl Town {
         ran
     }
 
+    /// The ground moved under everyone: those on their feet fall when
+    /// `fall` is set, or else run for `run_seconds` when `run` is.
+    /// Returns how many fell and how many ran.
+    pub(in crate::play::server) fn shaken(
+        &mut self,
+        fall: bool,
+        run: bool,
+        run_seconds: f64,
+        world: &mut World,
+    ) -> (usize, usize) {
+        let rules = self.conflict;
+        let (mut fell, mut ran) = (0, 0);
+        for person in &mut self.people {
+            if fall && person.composure.fall(&rules) {
+                fell += 1;
+                person.draw(world);
+            } else if run && person.composure.startle(run_seconds) {
+                ran += 1;
+            }
+        }
+        (fell, ran)
+    }
+
     /// Moves the people who are down, getting up or walking back.
     /// Returns how far each person who came to rest in this step was
     /// thrown, in metres.

@@ -319,6 +319,9 @@ pub struct PlayerStatus {
     /// The moment in the world, as seconds since 1 January 1970 at 00:00
     /// UTC. The sun, the shops' hours and the weather all follow it.
     pub world_seconds: f64,
+    /// How fast the ground is moving in an earthquake, in metres per
+    /// second; zero when it is still.
+    pub shaking_m_s: f32,
     /// The weather where the player is. It travels as 32-bit numbers.
     pub weather: Weather,
 }
@@ -403,6 +406,7 @@ impl PlayerStatus {
             w.string(line);
         }
         w.f64(self.world_seconds);
+        w.f32(self.shaking_m_s);
         w.u8(self.weather.kind.number());
         for value in weather_numbers(&self.weather) {
             w.f32(value as f32);
@@ -452,6 +456,7 @@ impl PlayerStatus {
             money_cents: 0,
             panel: Vec::new(),
             world_seconds: 0.0,
+            shaking_m_s: 0.0,
             weather: Weather::fair(),
         };
         status.money_cents = r.signed_varint()?;
@@ -463,6 +468,12 @@ impl PlayerStatus {
             status.panel.push(text(&mut r)?);
         }
         status.world_seconds = r.f64()?;
+        let shaking = r.f32()?;
+        status.shaking_m_s = if shaking.is_finite() {
+            shaking.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
         let code = r.u8()?;
         let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
         let mut numbers = [0.0; 11];
@@ -590,6 +601,7 @@ mod tests {
                 "1 Cup of coffee $4.50".to_owned(),
             ],
             world_seconds: 1_734_552_000.25,
+            shaking_m_s: 0.25,
             weather: Weather {
                 kind: WeatherKind::Rain,
                 cloud_cover: 1.0,

@@ -13,6 +13,9 @@
 //! away. [`burn`] and [`catch_chance`] are fire: what burning does to a
 //! thing each second and how likely it is to pass to a neighbour.
 //!
+//! A [`Quake`] is an earthquake: how fast the ground moves, for how
+//! long, and what share of walls give way.
+//!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
@@ -22,6 +25,7 @@ mod fire;
 mod fracture;
 mod impact;
 mod material;
+mod quake;
 
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, ObjectKey, ObjectKind,
@@ -32,3 +36,4 @@ pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
 pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
 pub use material::{Failure, Material};
+pub use quake::{Quake, QuakeRules, peak_velocity_m_s, shaking_seconds, share_failing};

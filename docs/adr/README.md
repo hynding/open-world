@@ -24,3 +24,4 @@ core crate, and any exception to the engineering standards.
 | [0016](0016-knock-downs-fear-and-fines.md) | Knock-downs, fear and fines |
 | [0017](0017-pushes-and-the-law.md) | Pushes and the law |
 | [0018](0018-the-submersible.md) | The submersible |
+| [0019](0019-earthquakes.md) | Earthquakes |

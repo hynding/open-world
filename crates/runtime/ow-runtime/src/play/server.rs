@@ -22,6 +22,7 @@ mod breach;
 mod craft;
 mod damage;
 mod fire;
+mod quake;
 mod replay;
 mod script;
 mod town;
@@ -37,6 +38,7 @@ use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
+pub use quake::{QuakeWatch, Shake};
 pub use script::HOST_FUNCTIONS;
 pub use town::{ConflictWatch, LawWatch};
 use town::{Panel, Town};
@@ -381,6 +383,7 @@ pub struct PlayServer {
     traffic: traffic::Traffic,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
+    quakes: quake::Quakes,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -449,6 +452,7 @@ impl PlayServer {
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
         let mut law_rules = ow_agents::LawRules::default();
+        let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -464,6 +468,7 @@ impl PlayServer {
             .and_then(|()| fire_rules.apply(&rules))
             .and_then(|()| conflict_rules.apply(&rules))
             .and_then(|()| law_rules.apply(&rules))
+            .and_then(|()| quake_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -483,6 +488,7 @@ impl PlayServer {
             traffic: traffic::Traffic::new(traffic_rules),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
+            quakes: quake::Quakes::new(quake_rules),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -516,6 +522,7 @@ impl PlayServer {
             self.damage.fire_rules.rule_set(),
             self.town.conflict.rule_set(),
             self.town.law.rule_set(),
+            self.quakes.rules.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -1520,6 +1527,7 @@ impl PlayServer {
                 world_seconds: self
                     .world_time(context.clock.simulated_seconds())
                     .unix_seconds,
+                shaking_m_s: self.quakes.shaking_m_s() as f32,
                 weather: self.weather,
             };
             // A status that is lost is replaced by the next tick's.
@@ -1675,6 +1683,7 @@ impl ServerModule for PlayServer {
         self.step_crafts(&inputs, dt, context);
         self.step_special(&inputs, dt, context);
         self.walk(&inputs, dt, context);
+        self.step_quake(context);
         self.step_town(dt, context);
         self.step_traffic(dt, context);
         self.step_wildlife(dt, context);

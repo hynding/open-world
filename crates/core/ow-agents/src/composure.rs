@@ -120,6 +120,31 @@ impl Composure {
         true
     }
 
+    /// Has them lose their footing, whatever the rules say about
+    /// conflict: the ground moved, nobody did it. Returns true when
+    /// they went down.
+    pub fn fall(&mut self, rules: &ConflictRules) -> bool {
+        if !self.can_be_knocked() {
+            return false;
+        }
+        *self = Self::Down {
+            left_s: rules.down_seconds.max(0.0),
+        };
+        true
+    }
+
+    /// Sets them running whatever the rules say about conflict.
+    /// Returns true when they started to run.
+    pub fn startle(&mut self, seconds: f64) -> bool {
+        match self {
+            Self::Calm if seconds > 0.0 => {
+                *self = Self::Fleeing { left_s: seconds };
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Pushes them over, if the rules allow it: a shorter time down
     /// than a blow from a car. Returns true when they went down.
     pub fn push(&mut self, rules: &ConflictRules) -> bool {

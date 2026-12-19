@@ -18,6 +18,11 @@ use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
 
+/// How many times a second the view moves up and down in an earthquake.
+const SHAKE_HZ: f64 = 2.3;
+/// How far the view turns for each metre the ground travels in an
+/// earthquake, in radians.
+const SHAKE_TURN_RAD_PER_M: f64 = 0.2;
 /// The lowest the camera sits when the map view opens, in metres above the
 /// ellipsoid, so a neighbourhood fits on screen.
 const MAP_MIN_HEIGHT_M: f64 = 1_500.0;
@@ -463,9 +468,18 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
-        let (eye, heading_rad, pitch_rad) =
+        let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &ground_m);
+        if status.shaking_m_s > 0.0 {
+            // The view moves with the ground: up and down by about what
+            // ground moving this fast travels, and a little from side
+            // to side.
+            let phase = status.tick as f64 / 60.0 * std::f64::consts::TAU * SHAKE_HZ;
+            let travel_m = f64::from(status.shaking_m_s) / (std::f64::consts::TAU * SHAKE_HZ);
+            eye.height_m += travel_m * phase.sin();
+            heading_rad += travel_m * SHAKE_TURN_RAD_PER_M * (phase * 1.7).sin();
+        }
         let place = Geodetic::from_ecef(followed.transform.translation);
         play.followed = Some(place);
         // A change is logged as it happens. The line says how far above the

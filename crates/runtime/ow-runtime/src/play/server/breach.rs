@@ -49,7 +49,7 @@ const WORTH_TELLING: f64 = 0.25;
 const BREACH_SALT: u64 = 0x0062_7265_6163_6865;
 
 /// A building: its tile and its place in the tile's list of buildings.
-type BuildingKey = (TileId, u32);
+pub(super) type BuildingKey = (TileId, u32);
 
 /// The walls near the cars and what has been done to them.
 #[derive(Default)]
@@ -65,7 +65,7 @@ pub(super) struct Walls {
 
 /// What a building's walls are taken to be made of, and how thick they
 /// are in metres.
-fn wall_of(building: &Building) -> (Material, f64) {
+pub(super) fn wall_of(building: &Building) -> (Material, f64) {
     let pitched = matches!(building.roof, Roof::Gabled | Roof::Hipped);
     if pitched && building.height_m <= TIMBER_UP_TO_M {
         (Material::Wood, WALL_THICKNESS_M.0)
@@ -213,8 +213,12 @@ impl PlayServer {
                 continue;
             }
             let object = ObjectKey::new(ObjectKind::Building, key.1);
-            let mut condition: Condition = self.damage.book.condition(key.0, object);
-            if condition.wall_is_lost(section) {
+            if self
+                .damage
+                .book
+                .condition(key.0, object)
+                .wall_is_lost(section)
+            {
                 continue;
             }
             if share < 1.0 {
@@ -225,55 +229,7 @@ impl PlayServer {
                 );
                 continue;
             }
-            condition.lose_wall(section);
-            condition.hit(1.0 / f64::from(WALL_SECTIONS));
-            self.damage.book.set(key.0, object, condition);
-            self.damage.walls.breached += 1;
-
-            // The section comes down as rubble outside the hole.
-            let foot = Geodetic::from_degrees(
-                hole.point.latitude_deg,
-                hole.point.longitude_deg,
-                f64::from(hole.base_m),
-            );
-            let wall_frame = LocalFrame::at(foot);
-            // Turned so that the pieces' width runs along the wall.
-            let turn = Quat::from_rotation_y(-hole.inward_rad as f32);
-            let rotation = wall_frame.orientation().as_quat() * turn;
-            let outward = DVec3::new(-in_east, 0.0, in_north);
-            let throw = wall_frame.direction_to_world(outward).as_vec3() * RUBBLE_THROW_M_S.0
-                + wall_frame.up.as_vec3() * RUBBLE_THROW_M_S.1;
-            let size = Vec3::new(
-                hole.width_m as f32,
-                hole.height_m as f32,
-                thickness_m as f32,
-            );
-            let seed = BREACH_SALT
-                ^ (u64::from(key.0.x) << 32 | u64::from(key.0.y))
-                ^ u64::from(key.1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                ^ u64::from(section);
-            let color = lit(building.wall_color);
-            for piece in fracture(size, material, seed, MOST_RUBBLE) {
-                let offset = turn * piece.centre;
-                let middle = wall_frame.to_world(
-                    DVec3::new(
-                        f64::from(offset.x),
-                        hole.height_m * 0.5 + f64::from(offset.y),
-                        f64::from(offset.z),
-                    ) + outward * RUBBLE_OUT_M,
-                );
-                self.damage.throw(
-                    context,
-                    Transform::from_translation(middle).with_rotation(rotation),
-                    Shape::Cuboid {
-                        half_extents_m: piece.size * 0.5,
-                    },
-                    (PrimitiveShape::Cuboid, piece.size, color),
-                    material.density_kg_m3() as f32,
-                    throw,
-                    Vec3::ZERO,
-                );
-            }
+            self.bring_down(context, key, &building, section, true);
             let made_of = match material {
                 Material::Wood => "timber",
                 _ => "masonry",
@@ -288,6 +244,85 @@ impl PlayServer {
                 ),
             );
         }
+    }
+}
+
+impl PlayServer {
+    /// Brings a section of a building's wall down: writes it in the
+    /// book and, when `rubble` is set, throws the pieces out in front of
+    /// the hole. Returns false when the section was down already or the
+    /// building has no such wall.
+    pub(super) fn bring_down(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        key: BuildingKey,
+        building: &Building,
+        section: u32,
+        rubble: bool,
+    ) -> bool {
+        let Some(hole) = breach_of(building, section) else {
+            return false;
+        };
+        let object = ObjectKey::new(ObjectKind::Building, key.1);
+        let mut condition: Condition = self.damage.book.condition(key.0, object);
+        if condition.wall_is_lost(section) {
+            return false;
+        }
+        condition.lose_wall(section);
+        condition.hit(1.0 / f64::from(WALL_SECTIONS));
+        self.damage.book.set(key.0, object, condition);
+        self.damage.walls.breached += 1;
+        if !rubble {
+            return true;
+        }
+
+        // The section comes down as rubble outside the hole.
+        let (in_east, in_north) = (hole.inward_rad.sin(), hole.inward_rad.cos());
+        let (material, thickness_m) = wall_of(building);
+        let foot = Geodetic::from_degrees(
+            hole.point.latitude_deg,
+            hole.point.longitude_deg,
+            f64::from(hole.base_m),
+        );
+        let wall_frame = LocalFrame::at(foot);
+        // Turned so that the pieces' width runs along the wall.
+        let turn = Quat::from_rotation_y(-hole.inward_rad as f32);
+        let rotation = wall_frame.orientation().as_quat() * turn;
+        let outward = DVec3::new(-in_east, 0.0, in_north);
+        let throw = wall_frame.direction_to_world(outward).as_vec3() * RUBBLE_THROW_M_S.0
+            + wall_frame.up.as_vec3() * RUBBLE_THROW_M_S.1;
+        let size = Vec3::new(
+            hole.width_m as f32,
+            hole.height_m as f32,
+            thickness_m as f32,
+        );
+        let seed = BREACH_SALT
+            ^ (u64::from(key.0.x) << 32 | u64::from(key.0.y))
+            ^ u64::from(key.1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ u64::from(section);
+        let color = lit(building.wall_color);
+        for piece in fracture(size, material, seed, MOST_RUBBLE) {
+            let offset = turn * piece.centre;
+            let middle = wall_frame.to_world(
+                DVec3::new(
+                    f64::from(offset.x),
+                    hole.height_m * 0.5 + f64::from(offset.y),
+                    f64::from(offset.z),
+                ) + outward * RUBBLE_OUT_M,
+            );
+            self.damage.throw(
+                context,
+                Transform::from_translation(middle).with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: piece.size * 0.5,
+                },
+                (PrimitiveShape::Cuboid, piece.size, color),
+                material.density_kg_m3() as f32,
+                throw,
+                Vec3::ZERO,
+            );
+        }
+        true
     }
 }
 
