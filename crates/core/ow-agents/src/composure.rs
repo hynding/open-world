@@ -152,6 +152,8 @@ impl Composure {
 /// in metres east, north and up of some fixed point, and metres per second.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thrown {
+    /// Where they were struck: east and north, in metres.
+    pub from: (f64, f64),
     /// Where they are: east, north and up, in metres.
     pub at: (f64, f64, f64),
     /// How they are moving: east, north and up, in metres per second.
@@ -164,6 +166,7 @@ impl Thrown {
     pub fn new(at: (f64, f64, f64), struck_by: (f64, f64, f64), rules: &ConflictRules) -> Self {
         let share = rules.throw_share.clamp(0.0, 2.0);
         Self {
+            from: (at.0, at.1),
             at,
             velocity: (
                 struck_by.0 * share,

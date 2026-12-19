@@ -182,6 +182,8 @@ pub(super) struct Town {
     knocked: u32,
     /// What drivers have been fined in this session, in cents.
     fines_cents: i64,
+    /// How far the last person to come to rest was thrown, in metres.
+    last_thrown_m: f64,
     /// Ticks counted for the watch kept for checks.
     watch_ticks: u64,
     /// The roads people walk, by tile.
@@ -245,6 +247,7 @@ impl Town {
             conflict,
             knocked: 0,
             fines_cents: 0,
+            last_thrown_m: 0.0,
             watch_ticks: 0,
             stretches: BTreeMap::new(),
             since_populated: POPULATE_EVERY_TICKS,

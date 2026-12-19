@@ -39,6 +39,8 @@ pub struct KnockReport {
     pub people_before_and_after: (usize, usize),
     /// How many times someone was knocked down with conflict switched off.
     pub knocked_with_conflict_off: u32,
+    /// How far the person struck was thrown, in metres.
+    pub thrown_m: f64,
     /// The health a player dropped from a height had left, 0 to 1.
     pub fall_health_left: f64,
     /// How long the session of the fall took, to walking again, in seconds.
@@ -139,6 +141,38 @@ pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockRe
     expect(struck.down >= 1, || {
         format!("someone was knocked down but nobody is on the ground: {struck:?}")
     })?;
+    // Where the person lies, as the server has it and as the player is shown it.
+    let mut lying = None;
+    for _ in 0..(3.0 * super::RATE_HZ) as u32 {
+        session.step()?;
+        let seen = watch(&session);
+        if seen.last_thrown_m > 0.0 {
+            lying = seen
+                .lying
+                .first()
+                .copied()
+                .map(|at| (at, seen.last_thrown_m));
+            break;
+        }
+    }
+    let Some((lying_at, thrown_m)) = lying else {
+        return Err("someone knocked down never came to rest".to_owned());
+    };
+    let lying_local = {
+        let local = session.frame.to_local(lying_at.to_ecef());
+        (local.x, -local.z)
+    };
+    let shown_m = session
+        .people()
+        .into_iter()
+        .map(|(east, north)| (east - lying_local.0).hypot(north - lying_local.1))
+        .fold(f64::INFINITY, f64::min);
+    expect(thrown_m > 1.0 && thrown_m < 40.0 && shown_m < 0.5, || {
+        format!(
+            "someone struck at {DRIVE_AT_M_S} m/s was thrown {thrown_m:.1} m and the player \
+             is shown them {shown_m:.1} m from where they lie"
+        )
+    })?;
     let people_before = struck.people;
     let fine_cents = struck.fines_cents;
     let status = session.status();
@@ -230,6 +264,7 @@ pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockRe
     let down_for_s = f64::from(fallen.frames) / super::RATE_HZ;
 
     Ok(KnockReport {
+        thrown_m,
         fall_health_left: landed.health,
         fall_session_s: down_for_s,
         knocked,

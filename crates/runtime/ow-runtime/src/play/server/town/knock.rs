@@ -51,6 +51,10 @@ pub struct ConflictWatch {
     pub fines_cents: i64,
     /// Where the people on their feet are.
     pub standing: Vec<Geodetic>,
+    /// Where the people on the ground or getting up are.
+    pub lying: Vec<Geodetic>,
+    /// How far the last person to come to rest was thrown, in metres.
+    pub last_thrown_m: f64,
 }
 
 /// A moving car as the people in its way meet it.
@@ -170,13 +174,16 @@ impl Town {
     }
 
     /// Moves the people who are down, getting up or walking back.
+    /// Returns how far each person who came to rest in this step was
+    /// thrown, in metres.
     fn step_knocked(
         &mut self,
         dt: f64,
         ground: &GroundTiles,
         world: &mut World,
         rules: &ConflictRules,
-    ) {
+    ) -> Vec<f64> {
+        let mut landed = Vec::new();
         for person in &mut self.people {
             let before = person.composure;
             person.composure.pass(dt, rules);
@@ -187,6 +194,9 @@ impl Town {
                 let still = thrown.step(dt, under, rules);
                 person.place = offset(&person.frame, thrown.at.0, thrown.at.1, thrown.at.2);
                 person.thrown = (!still).then_some(thrown);
+                if still {
+                    landed.push((thrown.at.0 - thrown.from.0).hypot(thrown.at.1 - thrown.from.1));
+                }
                 person.draw(world);
             } else if person.composure == Composure::Returning {
                 // Straight back to their place beside the road.
@@ -217,6 +227,7 @@ impl Town {
                 person.draw(world);
             }
         }
+        landed
     }
 
     /// What has happened to the people, for checks and tools.
@@ -237,6 +248,13 @@ impl Town {
                 .filter(|person| !person.composure.is_down())
                 .map(|person| person.place)
                 .collect(),
+            lying: self
+                .people
+                .iter()
+                .filter(|person| person.composure.is_down())
+                .map(|person| person.place)
+                .collect(),
+            last_thrown_m: self.last_thrown_m,
         }
     }
 }
@@ -304,8 +322,17 @@ impl PlayServer {
                 ),
             );
         }
-        self.town
-            .step_knocked(dt, &self.ground, context.world, &rules);
+        for thrown_m in self
+            .town
+            .step_knocked(dt, &self.ground, context.world, &rules)
+        {
+            self.town.last_thrown_m = thrown_m;
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!("someone knocked down came to rest {thrown_m:.0} m on"),
+            );
+        }
         self.town.watch_ticks += 1;
         if self.town.watch_ticks.is_multiple_of(WATCH_EVERY_TICKS) {
             context.world.insert_resource(self.town.conflict_watch());
