@@ -37,3 +37,4 @@ core crate, and any exception to the engineering standards.
 | [0029](0029-your-own-steps-at-once.md) | Your own steps are shown at once |
 | [0030](0030-what-a-second-physics-adapter-found.md) | What a second physics adapter found |
 | [0031](0031-a-crowd-takes-turns.md) | In a crowd, far things take turns |
+| [0032](0032-several-servers-for-one-map.md) | Several servers for one map, and a player handed between them |

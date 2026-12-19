@@ -13,8 +13,8 @@ use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    Chat, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Welcome,
-    clean_chat, clean_name, message_kind,
+    Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster,
+    Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -43,6 +43,8 @@ pub struct Member {
     pub name: String,
     /// The private number their device gave; 0 for none.
     pub token: u64,
+    /// Whether another server of the same map sent them here.
+    pub handed: bool,
 }
 
 /// Who is in the session, kept as a resource of the server's world.
@@ -98,6 +100,38 @@ pub struct AdminRequests(pub Vec<AdminRequest>);
 /// What the server calls itself, as a resource of its world.
 #[derive(Debug, Clone, Default)]
 pub struct ServerName(pub String);
+
+/// The key the servers of one map share, as a resource of the server's
+/// world. A server with none, or with 0, takes no handovers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerKey(pub u64);
+
+/// A handover on its way to a neighbour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutgoingHandover {
+    /// What the neighbour calls itself.
+    pub to: String,
+    /// Where the neighbour is reached.
+    pub address: String,
+    /// The message to give it, as [`Handover::encode`] wrote it.
+    pub bytes: Vec<u8>,
+}
+
+/// Players passing between this server and its neighbours, as a
+/// resource of the server's world.
+///
+/// The host takes what is in `outgoing` and gives each message to the
+/// neighbour it names, by any means: over a connection to the
+/// neighbour's own address, where it is taken like any message that
+/// arrives, or straight into the neighbour's `incoming` when both run
+/// in one process.
+#[derive(Debug, Clone, Default)]
+pub struct Handovers {
+    /// Handovers the host has yet to carry.
+    pub outgoing: Vec<OutgoingHandover>,
+    /// Players handed to this server who have yet to be given a place.
+    pub incoming: Vec<Handover>,
+}
 
 /// The server's doorkeeper.
 #[derive(Default)]
@@ -207,6 +241,7 @@ impl Lobby {
             Member {
                 name: member.name.clone(),
                 token: 0,
+                handed: false,
             },
         ));
         let said = Chat {
@@ -243,7 +278,14 @@ impl Lobby {
             match event {
                 NetEvent::Connected(peer) if !remote => {
                     let name = Self::free_name(&members, DEFAULT_NAME);
-                    members.members.insert(*peer, Member { name, token: 0 });
+                    members.members.insert(
+                        *peer,
+                        Member {
+                            name,
+                            token: 0,
+                            handed: false,
+                        },
+                    );
                 }
                 NetEvent::Connected(_) => {}
                 NetEvent::Disconnected(peer, _) => {
@@ -279,6 +321,7 @@ impl Lobby {
                                     Member {
                                         name,
                                         token: hello.token,
+                                        handed: member.handed,
                                     },
                                 );
                             }
@@ -341,6 +384,7 @@ impl Lobby {
                             Member {
                                 name: name.clone(),
                                 token: hello.token,
+                                handed: hello.handed,
                             },
                         );
                         telemetry.log(
@@ -369,6 +413,38 @@ impl Lobby {
                             text: format!("{name} {}.", if back { "is back" } else { "joined" }),
                         };
                         Self::say_to_all(&members, net, telemetry, &said);
+                    }
+                    Some(MessageKind::Handover) => {
+                        // From another server, which is nobody's member.
+                        let key = world.resource::<ServerKey>().map_or(0, |key| key.0);
+                        match Handover::decode(bytes) {
+                            Ok((given, handover)) if key != 0 && given == key => {
+                                telemetry.log(
+                                    Severity::Info,
+                                    "lobby",
+                                    &format!("{} is handed over to this server", handover.name),
+                                );
+                                if world.resource::<Handovers>().is_none() {
+                                    world.insert_resource(Handovers::default());
+                                }
+                                if let Some(handovers) = world.resource_mut::<Handovers>() {
+                                    handovers.incoming.push(handover);
+                                }
+                            }
+                            Ok(_) => telemetry.log(
+                                Severity::Warning,
+                                "lobby",
+                                "a handover without this server's key was not taken",
+                            ),
+                            Err(error) => telemetry.log(
+                                Severity::Warning,
+                                "lobby",
+                                &format!("a handover was not taken: {error}"),
+                            ),
+                        }
+                        if !members.members.contains_key(from) {
+                            net.disconnect(*from);
+                        }
                     }
                     Some(MessageKind::Chat) => {
                         let Some(member) = members.members.get(from) else {

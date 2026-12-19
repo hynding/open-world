@@ -141,6 +141,7 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         play_version: PLAY_FORMAT_VERSION + 1,
         name: "Old".to_owned(),
         token: 13,
+        handed: false,
     };
     let _ = table.seats[2]
         .client

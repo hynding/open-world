@@ -6,6 +6,7 @@
 //! crate holds that shared vocabulary and its wire format.
 
 mod appearance;
+mod handover;
 mod lobby;
 mod play;
 mod replication;
@@ -14,6 +15,9 @@ mod snapshot;
 mod view;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
+pub use handover::{
+    HANDOVER_MAGIC, Handover, HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, ServerArea,
+};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, WELCOME_MAGIC, Welcome,

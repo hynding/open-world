@@ -8,7 +8,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 9;
+pub const PLAY_FORMAT_VERSION: u32 = 10;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -37,6 +37,10 @@ pub enum MessageKind {
     Chat,
     /// A [`crate::Roster`].
     Roster,
+    /// A [`crate::Handover`], from one server to another.
+    Handover,
+    /// A [`crate::MoveTo`].
+    MoveTo,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -52,6 +56,8 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::REFUSAL_MAGIC => Some(MessageKind::Refusal),
         magic if magic == crate::CHAT_MAGIC => Some(MessageKind::Chat),
         magic if magic == crate::ROSTER_MAGIC => Some(MessageKind::Roster),
+        magic if magic == crate::HANDOVER_MAGIC => Some(MessageKind::Handover),
+        magic if magic == crate::MOVE_TO_MAGIC => Some(MessageKind::MoveTo),
         _ => None,
     }
 }

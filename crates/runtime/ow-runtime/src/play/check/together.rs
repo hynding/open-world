@@ -79,6 +79,8 @@ pub(super) struct Seat {
     pub(super) client: Client,
     pub(super) shared: Arc<Mutex<Shared>>,
     pub(super) peer: PeerId,
+    /// The private number the client says hello with; 0 for none.
+    pub(super) token: u64,
 }
 
 impl Seat {
@@ -172,10 +174,11 @@ impl Table {
             client,
             shared,
             peer,
+            token: identity.map_or(0, |(_, token)| token),
         });
     }
 
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         let dt = 1.0 / RATE_HZ;
         self.hub.advance(dt);
         self.server.tick();

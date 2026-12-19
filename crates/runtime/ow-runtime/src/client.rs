@@ -10,9 +10,9 @@ use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_session::{
-    Appearance, Chat, ClientView, Hello, MessageKind, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
-    PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn, Update, Welcome,
-    message_kind,
+    Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn,
+    Update, Welcome, message_kind,
 };
 
 /// How many lines of talk a client keeps.
@@ -33,6 +33,9 @@ pub struct SessionNews {
     pub chat: Vec<Chat>,
     /// How many things have been said in all: it goes up with each.
     pub chat_count: u64,
+    /// Another server of the same map that has this player now. The
+    /// host connects to it and calls [`Client::move_to_server`].
+    pub move_to: Option<MoveTo>,
 }
 
 /// What a client module can reach during a frame.
@@ -132,6 +135,8 @@ pub struct Client {
     session: SessionNews,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
+    /// Whether the server this client is connected to was moved to.
+    handed: bool,
     status: Option<PlayerStatus>,
     damage: DamageBook,
     damage_news: u64,
@@ -153,6 +158,7 @@ impl Client {
             lead: OwnLead::new(),
             session: SessionNews::default(),
             identity: None,
+            handed: false,
             status: None,
             damage: DamageBook::new(),
             damage_news: 0,
@@ -174,6 +180,23 @@ impl Client {
         &self.session
     }
 
+    /// Moves this client to another server of the same map, over a
+    /// connection the host has made to it. What the first server sent
+    /// is forgotten, and the hello says the client was sent.
+    pub fn move_to_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.ports.net = net;
+        self.snapshot = Snapshot::default();
+        self.view = ClientView::new();
+        self.lead = OwnLead::new();
+        self.status = None;
+        self.session.welcome = None;
+        self.session.refusal = None;
+        self.session.ended = None;
+        self.session.move_to = None;
+        self.session.roster = Roster::default();
+        self.handed = true;
+    }
+
     fn say_hello(&mut self) {
         let Some((name, token)) = &self.identity else {
             return;
@@ -182,6 +205,7 @@ impl Client {
             play_version: PLAY_FORMAT_VERSION,
             name: name.clone(),
             token: *token,
+            handed: self.handed,
         };
         let _ = self
             .ports
@@ -289,8 +313,13 @@ impl Client {
                         self.session.chat_count += 1;
                     })
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::MoveTo) => MoveTo::decode(&bytes)
+                    .map(|to| self.session.move_to = Some(to))
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
-                Some(MessageKind::Input | MessageKind::Hello) | None => Ok(()),
+                Some(MessageKind::Input | MessageKind::Hello | MessageKind::Handover) | None => {
+                    Ok(())
+                }
             };
             if let Err(error) = outcome {
                 self.ports.telemetry.log(

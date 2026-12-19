@@ -149,6 +149,8 @@ impl Recording {
             lockstep: true,
             record: false,
             load: None,
+            area: None,
+            neighbours: Vec::new(),
         })
     }
 

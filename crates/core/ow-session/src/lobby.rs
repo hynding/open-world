@@ -26,7 +26,7 @@ pub const MAX_NAME_CHARS: usize = 24;
 /// The longest thing that can be said at once, in characters.
 pub const MAX_CHAT_CHARS: usize = 200;
 
-fn begin(magic: [u8; 4]) -> ByteWriter {
+pub(crate) fn begin(magic: [u8; 4]) -> ByteWriter {
     let mut w = ByteWriter::new();
     for byte in magic {
         w.u8(byte);
@@ -35,7 +35,7 @@ fn begin(magic: [u8; 4]) -> ByteWriter {
     w
 }
 
-fn open<'a>(bytes: &'a [u8], magic: [u8; 4]) -> Result<ByteReader<'a>, WireError> {
+pub(crate) fn open<'a>(bytes: &'a [u8], magic: [u8; 4]) -> Result<ByteReader<'a>, WireError> {
     let mut r = ByteReader::new(bytes);
     for expected in magic {
         if r.u8()? != expected {
@@ -87,6 +87,9 @@ pub struct Hello {
     /// A private number kept on the player's device. A player who comes
     /// back with the same one is the same player.
     pub token: u64,
+    /// Whether another server of the same map sent the client here, so
+    /// that this one should have been told of the player.
+    pub handed: bool,
 }
 
 impl Hello {
@@ -96,6 +99,7 @@ impl Hello {
         w.varint(u64::from(self.play_version));
         w.string(&self.name);
         w.u64(self.token);
+        w.bool(self.handed);
         w.into_bytes()
     }
 
@@ -106,6 +110,7 @@ impl Hello {
             play_version: r.varint()?.min(u64::from(u32::MAX)) as u32,
             name: r.string()?.to_owned(),
             token: r.u64()?,
+            handed: r.bool()?,
         })
     }
 }
@@ -290,6 +295,7 @@ mod tests {
             play_version: 8,
             name: "Ada".to_owned(),
             token: 0xDEAD_BEEF_0123_4567,
+            handed: true,
         };
         let welcome = Welcome {
             name: "Ada 2".to_owned(),

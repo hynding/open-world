@@ -13,7 +13,8 @@ use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario};
 use ow_session::{
-    Appearance, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame, StandIn,
+    Appearance, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
+    ServerArea, StandIn,
 };
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
@@ -23,6 +24,7 @@ mod craft;
 mod damage;
 mod fire;
 mod fishing;
+mod handover;
 mod pet;
 mod quake;
 mod replay;
@@ -149,6 +151,11 @@ pub struct PlayConfig {
     /// damage take the place of the start. A session carried on from a
     /// save is not recorded.
     pub load: Option<SaveGame>,
+    /// The part of the map this server looks after, when several share
+    /// it. `None` for a server that has the whole map.
+    pub area: Option<ServerArea>,
+    /// The other servers of the map, to hand players to.
+    pub neighbours: Vec<Neighbour>,
 }
 
 impl PlayConfig {
@@ -178,6 +185,8 @@ impl PlayConfig {
             lockstep: false,
             record: false,
             load: None,
+            area: None,
+            neighbours: Vec::new(),
         }
     }
 
@@ -278,6 +287,8 @@ struct Parked {
     car: Option<usize>,
     /// The second of play after which it is kept no longer.
     until_s: f64,
+    /// Whether a neighbouring server handed them over.
+    handed: bool,
 }
 
 /// A loose thing to put down: metres ahead, metres right, its solid shape,
@@ -485,6 +496,12 @@ pub struct PlayServer {
     /// Players who left a short while ago, by the private number of
     /// their device: where they were and what they had.
     parked: BTreeMap<u64, Parked>,
+    /// Clients told to move to a neighbour, and when, in seconds of
+    /// play.
+    moved: BTreeMap<PeerId, f64>,
+    /// Clients sent here whose handover has yet to arrive, and since
+    /// when, in seconds of play.
+    waiting: BTreeMap<PeerId, f64>,
     script: script::ScenarioScript,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
@@ -609,6 +626,8 @@ impl PlayServer {
             view_rules,
             lobby_rules,
             parked: BTreeMap::new(),
+            moved: BTreeMap::new(),
+            waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             playback: None,
             config_at_start,
@@ -822,6 +841,7 @@ impl PlayServer {
             .and_then(|members| members.of(peer))
             .map_or(0, |member| member.token);
         let mut back = false;
+        let mut handed = false;
         let mut wheel = None;
         if let Some(parked) = self.parked.remove(&token) {
             wheel = parked.car;
@@ -830,6 +850,7 @@ impl PlayServer {
             character.facing_rad = parked.facing_rad;
             character.health = parked.health;
             inventory = parked.inventory;
+            handed = parked.handed;
             back = true;
         }
         let (entity, net_id) = spawn_replicated(
@@ -843,7 +864,9 @@ impl PlayServer {
                 "play",
                 &format!(
                     "a player {}; {} in the session",
-                    if back {
+                    if handed {
+                        "was handed over from another server"
+                    } else if back {
                         "came back to where they were"
                     } else {
                         "joined"
@@ -898,6 +921,13 @@ impl PlayServer {
     }
 
     fn leave(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        self.forget_moved(peer);
+        self.take_out(peer, context, true);
+    }
+
+    /// Takes a player out of the world. Their place is kept for a
+    /// while when `keep` is set and they have a private number.
+    fn take_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>, keep: bool) {
         let Some(player) = self.players.remove(&peer) else {
             return;
         };
@@ -917,7 +947,7 @@ impl PlayServer {
                     .map(|(_, member)| member.token)
             })
             .unwrap_or(0);
-        if token != 0 && self.lobby_rules.rejoin_seconds > 0.0 {
+        if keep && token != 0 && self.lobby_rules.rejoin_seconds > 0.0 {
             self.parked.insert(
                 token,
                 Parked {
@@ -927,6 +957,7 @@ impl PlayServer {
                     inventory: player.inventory.clone(),
                     car: player.driving,
                     until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
+                    handed: false,
                 },
             );
         }
@@ -1914,8 +1945,9 @@ impl ServerModule for PlayServer {
         for peer in gone {
             self.leave(peer, context);
         }
+        self.take_handovers(context);
         for peer in &peers {
-            if !self.players.contains_key(peer) {
+            if !self.players.contains_key(peer) && self.may_join(*peer, context) {
                 self.join(*peer, context);
             }
         }
@@ -2045,6 +2077,7 @@ impl ServerModule for PlayServer {
                 transform.rotation = state.transform.rotation;
             }
         }
+        self.hand_over(context);
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
     }
