@@ -373,6 +373,15 @@ pub fn check_net_pair(server: &mut dyn NetPort, client: &mut dyn NetPort) -> Rep
         ensure(server.peers().is_empty(), || {
             "the server still lists the peer".to_owned()
         })?;
+        // Whoever keeps a list of who is here hears of it from the port,
+        // whichever end closed.
+        let own = server.poll();
+        ensure(
+            own.iter().any(
+                |event| matches!(event, NetEvent::Disconnected(peer, _) if *peer == to_client),
+            ),
+            || format!("the end that disconnected was not told of it: it saw {own:?}"),
+        )?;
         ensure_err(
             server.send(to_client, Delivery::ReliableOrdered, vec![1]),
             "sending after disconnect",

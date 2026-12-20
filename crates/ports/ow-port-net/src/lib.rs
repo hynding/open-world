@@ -91,6 +91,7 @@ pub trait NetPort: Send {
     fn poll(&mut self) -> Vec<NetEvent>;
     /// The peers currently connected.
     fn peers(&self) -> Vec<PeerId>;
-    /// Closes the connection to one peer.
+    /// Closes the connection to one peer. Both ends are told of it by a
+    /// [`NetEvent::Disconnected`] on their next poll.
     fn disconnect(&mut self, peer: PeerId);
 }

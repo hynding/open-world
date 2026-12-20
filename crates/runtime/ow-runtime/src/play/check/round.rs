@@ -220,6 +220,9 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
             left.north_m
         )
     })?;
+    expect(after.struck == before.struck, || {
+        format!("a car going round the parked car ran into it: {after:?}")
+    })?;
     // A car coming the other way can still make a driver wait a moment.
     expect(waited < rounded, || {
         format!("all {rounded} cars that went round the parked car stood behind it first")
