@@ -239,7 +239,7 @@ impl Craft {
         }
     }
 
-    fn velocity(&self) -> DVec3 {
+    pub(super) fn velocity(&self) -> DVec3 {
         match self {
             Self::Plane { flyer, .. } => flyer.velocity,
             Self::Boat(boat) => boat.velocity(),

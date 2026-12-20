@@ -215,9 +215,13 @@ struct InTheWay {
     place: Geodetic,
     /// Whether it is left standing with nobody in it.
     parked: bool,
-    /// Whether someone is driving or riding it: it may move off at any
-    /// moment, and a driver behind waits for it and does not pull out.
+    /// Whether someone is driving or riding it. It is given the room a
+    /// person is, as it always was.
     driven: bool,
+    /// Whether it is under way. A driver behind something that moves
+    /// waits for it; behind one that has stopped they wait a while and
+    /// then pull out, as for anyone standing in the road.
+    moving: bool,
     /// The compass direction a car faces, in radians; none for what is
     /// no wider one way than another.
     heading_rad: Option<f64>,
@@ -634,13 +638,14 @@ impl Traffic {
         let length = f64::from(shape.size.z);
         // What is in the way, and whether it is parked: left standing
         // with nobody in it, which a driver goes round without stopping.
-        let others: Vec<(DVec3, bool, bool, Option<f64>)> = in_the_way
+        let others: Vec<(DVec3, bool, bool, bool, Option<f64>)> = in_the_way
             .iter()
             .map(|thing| {
                 (
                     thing.place.to_ecef(),
                     thing.parked,
                     thing.driven,
+                    thing.moving,
                     thing.heading_rad,
                 )
             })
@@ -802,9 +807,9 @@ impl Traffic {
                 }
             }
             let mut parked_ahead = false;
-            for (at, parked, driven, heading) in &others {
+            for (at, parked, driven, moving, heading) in &others {
                 // What someone is driving is given the room it always
-                // was: it will not be gone round, and moves as it likes.
+                // was: it moves as it likes.
                 let reach = if *driven {
                     NARROW_REACH_M
                 } else {
@@ -816,13 +821,13 @@ impl Traffic {
                             gap_m: distance - length * 0.5 - ROOM_FOR_OTHERS_M,
                             speed_m_s: 0.0,
                         },
-                        !*driven,
+                        !*moving,
                     );
                     parked_ahead |=
                         *parked && distance < ROUND_AHEAD_M && from_car(*at).1.abs() < way(reach);
                 }
                 note(*at);
-                if !*driven {
+                if !*moving {
                     to_round(*at, reach);
                 }
             }
@@ -1067,6 +1072,7 @@ impl PlayServer {
                 place: player.place,
                 parked: false,
                 driven: false,
+                moving: false,
                 heading_rad: None,
             })
             .collect();
@@ -1078,6 +1084,8 @@ impl PlayServer {
                     place: unit.place,
                     parked: unit.driver.is_none(),
                     driven: unit.driver.is_some(),
+                    moving: unit.driver.is_some()
+                        && f64::from(unit.car.speed_m_s).abs() >= STANDING_M_S,
                     heading_rad: Some(unit.heading_rad),
                 }),
         );
@@ -1085,6 +1093,7 @@ impl PlayServer {
             place: unit.place,
             parked: unit.rider.is_none(),
             driven: unit.rider.is_some(),
+            moving: unit.rider.is_some() && unit.craft.velocity().length() >= STANDING_M_S,
             heading_rad: None,
         }));
         let weather = self.weather;
