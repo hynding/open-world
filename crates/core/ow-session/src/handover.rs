@@ -115,6 +115,27 @@ pub struct HandedCar {
     pub health: f32,
 }
 
+/// What a player may ride over an edge between servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RideKind {
+    /// A motorcycle.
+    Motorcycle,
+    /// A bicycle.
+    Bicycle,
+}
+
+/// What a player was riding as they were passed on. It goes with them:
+/// the server they leave takes it out of its world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandedRide {
+    /// What it is.
+    pub kind: RideKind,
+    /// The compass direction it points, in radians.
+    pub heading_rad: f64,
+    /// How fast it goes, in metres per second. Never negative.
+    pub speed_m_s: f32,
+}
+
 /// The fastest a handed car may be said to go, in metres per second.
 const MAX_HANDED_SPEED_M_S: f32 = 150.0;
 
@@ -139,6 +160,9 @@ pub struct Handover {
     pub belongings: Vec<(String, u32)>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
+    /// What they are riding, which is where they are. Nobody both
+    /// drives and rides.
+    pub ride: Option<HandedRide>,
 }
 
 impl Handover {
@@ -165,6 +189,17 @@ impl Handover {
                 w.f64(car.heading_rad);
                 w.f32(car.speed_m_s);
                 w.f32(car.health);
+            }
+        }
+        match &self.ride {
+            None => w.u8(0),
+            Some(ride) => {
+                w.u8(match ride.kind {
+                    RideKind::Motorcycle => 1,
+                    RideKind::Bicycle => 2,
+                });
+                w.f64(ride.heading_rad);
+                w.f32(ride.speed_m_s);
             }
         }
         w.into_bytes()
@@ -215,6 +250,28 @@ impl Handover {
             }
             _ => return Err(HandoverError::OutOfRange),
         };
+        let ride = match r.u8()? {
+            0 => None,
+            tag @ (1 | 2) => {
+                let ride = HandedRide {
+                    kind: if tag == 1 {
+                        RideKind::Motorcycle
+                    } else {
+                        RideKind::Bicycle
+                    },
+                    heading_rad: r.f64()?,
+                    speed_m_s: r.f32()?,
+                };
+                if !ride.heading_rad.is_finite()
+                    || !(0.0..=MAX_HANDED_SPEED_M_S).contains(&ride.speed_m_s)
+                    || car.is_some()
+                {
+                    return Err(HandoverError::OutOfRange);
+                }
+                Some(ride)
+            }
+            _ => return Err(HandoverError::OutOfRange),
+        };
         Ok((
             key,
             Self {
@@ -227,6 +284,7 @@ impl Handover {
                 money_cents,
                 belongings,
                 car,
+                ride,
             },
         ))
     }
@@ -334,6 +392,42 @@ mod tests {
             money_cents: -250,
             belongings: vec![("water".to_owned(), 2), ("rod".to_owned(), 1)],
             car: None,
+            ride: None,
+        }
+    }
+
+    #[test]
+    fn what_is_ridden_goes_with_its_rider() {
+        for kind in [RideKind::Motorcycle, RideKind::Bicycle] {
+            let mut rider = someone();
+            rider.ride = Some(HandedRide {
+                kind,
+                heading_rad: 1.5,
+                speed_m_s: 9.0,
+            });
+            assert_eq!(
+                Handover::decode(&rider.encode(42)).unwrap(),
+                (42, rider.clone())
+            );
+            for spoil in [
+                |ride: &mut HandedRide| ride.speed_m_s = 400.0,
+                |ride: &mut HandedRide| ride.speed_m_s = -1.0,
+                |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
+            ] {
+                let mut bad = rider.clone();
+                if let Some(ride) = &mut bad.ride {
+                    spoil(ride);
+                }
+                assert!(Handover::decode(&bad.encode(42)).is_err());
+            }
+            // Nobody both drives and rides.
+            let mut both = rider.clone();
+            both.car = Some(HandedCar {
+                heading_rad: 0.0,
+                speed_m_s: 0.0,
+                health: 1.0,
+            });
+            assert!(Handover::decode(&both.encode(42)).is_err());
         }
     }
 

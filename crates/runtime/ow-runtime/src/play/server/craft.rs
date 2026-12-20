@@ -608,13 +608,14 @@ impl PlayServer {
         }
     }
 
-    fn add_craft(
+    /// Puts a vehicle into the world and returns its number.
+    pub(super) fn add_craft(
         &mut self,
         context: &mut ServerContext<'_>,
         craft: Craft,
         place: Geodetic,
         heading_rad: f64,
-    ) {
+    ) -> usize {
         let appearance = match craft {
             Craft::Plane { .. } => Appearance::Figure {
                 kind: StandIn::Plane,
@@ -682,6 +683,39 @@ impl PlayServer {
             rider: None,
             place,
         });
+        self.crafts.len() - 1
+    }
+
+    /// Takes a vehicle whose rider went to a neighbouring server out of
+    /// this world. The vehicles after it are renumbered, and so are the
+    /// numbers their riders hold.
+    pub(super) fn send_off_craft(&mut self, index: usize, context: &mut ServerContext<'_>) {
+        if index >= self.crafts.len() {
+            return;
+        }
+        let unit = self.crafts.remove(index);
+        context.world.despawn(unit.entity);
+        for player in self.players.values_mut() {
+            player.riding = match player.riding {
+                Some(held) if held == index => None,
+                Some(held) if held > index => Some(held - 1),
+                held => held,
+            };
+        }
+    }
+
+    /// Puts a player on a vehicle.
+    pub(super) fn mount(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let Some(unit) = self.crafts.get_mut(index) else {
+            return;
+        };
+        unit.rider = Some(peer);
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.riding = Some(index);
+            if let Some(body) = player.body.take() {
+                let _ = context.ports.physics.remove_body(body);
+            }
+        }
     }
 
     /// Acts on the use control for these vehicles. Returns true when it did
@@ -700,19 +734,13 @@ impl PlayServer {
         let Some((index, _)) = self.craft_in_reach(player) else {
             return false;
         };
-        self.crafts[index].rider = Some(peer);
         if matches!(self.crafts[index].craft, Craft::Cycle(_)) {
             context
                 .ports
                 .telemetry
                 .log(Severity::Info, "play", "a player got on a bicycle");
         }
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.riding = Some(index);
-            if let Some(body) = player.body.take() {
-                let _ = context.ports.physics.remove_body(body);
-            }
-        }
+        self.mount(peer, index, context);
         true
     }
 

@@ -54,6 +54,9 @@ const ACROSS_APART_MOST_M: f64 = 3.0;
 /// Where the first server's car is parked, in metres east and north of
 /// its start.
 const CAR_AT_M: (f64, f64) = (3.5, 7.0);
+/// Where the first server's motorcycle is parked, in metres east and
+/// north of its start.
+const BIKE_AT_M: (f64, f64) = (-5.5, 2.0);
 /// The most a driver may be away, between being told to move and
 /// being at the wheel on the other server, in seconds.
 const DRIVEN_AWAY_MOST_S: f64 = 3.0;
@@ -106,6 +109,14 @@ pub struct HandoverReport {
     /// The least share of its speed the car still had when its driver
     /// was first told of it on the other server.
     pub speed_kept: f32,
+    /// How many times the player was handed over riding a motorcycle.
+    pub ridden_handovers: u32,
+    /// How long the rider was away between being told to move and
+    /// being on the motorcycle on the other server, in seconds.
+    pub ridden_away_s: f64,
+    /// The share of its speed the motorcycle still had when its rider
+    /// was first told of it on the other server.
+    pub ridden_speed_kept: f32,
     /// How far apart the two servers' clocks were once they had heard
     /// from each other, in seconds of the world's time. They start half
     /// an hour apart.
@@ -285,12 +296,38 @@ impl Pair {
     /// Gets the crossing player, standing by a car on the given
     /// server, to its wheel.
     fn get_in(&mut self, server: usize) -> Result<(), String> {
+        self.get_on(server, PlayerActivity::Driving)
+    }
+
+    /// Gets the crossing player, standing by a vehicle on the given
+    /// server, into or onto it, so that they are `doing` what its
+    /// riders do.
+    fn get_on(&mut self, server: usize, doing: PlayerActivity) -> Result<(), String> {
         self.press_use();
-        self.until("getting into the car", 3.0, |pair| {
+        self.until("getting into or onto the vehicle", 3.0, |pair| {
             pair.told_on(server)
-                .is_some_and(|(activity, _)| activity == PlayerActivity::Driving)
+                .is_some_and(|(activity, _)| activity == doing)
         })
         .map(|_| ())
+    }
+
+    /// How many motorcycles and bicycles a server has in its world, its
+    /// own and those its neighbour shows it.
+    fn bikes_on(&self, server: usize) -> usize {
+        self.servers[server]
+            .server
+            .world()
+            .iter::<Appearance>()
+            .filter(|(_, appearance)| {
+                matches!(
+                    appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Bike,
+                        ..
+                    }
+                )
+            })
+            .count()
     }
 
     /// Stops the car the crossing player drives on the given server
@@ -323,6 +360,17 @@ impl Pair {
     /// back in reverse. Returns how long they were away, in seconds,
     /// and the share of its speed the car still had on arrival.
     fn drive_across(&mut self, to: usize, reverse: bool) -> Result<(f64, f32), String> {
+        self.go_across(to, reverse, PlayerActivity::Driving)
+    }
+
+    /// The same for any vehicle that goes over the edge with whoever
+    /// is `doing` what its riders do.
+    fn go_across(
+        &mut self,
+        to: usize,
+        reverse: bool,
+        doing: PlayerActivity,
+    ) -> Result<(f64, f32), String> {
         let from = 1 - to;
         let frame = self.servers[0].frame;
         let mut before: Option<(f64, f64)> = None;
@@ -368,7 +416,7 @@ impl Pair {
             "the driver being at the wheel again",
             20.0,
             |pair| match pair.told_on(to) {
-                Some((PlayerActivity::Driving, speed)) => {
+                Some((activity, speed)) if activity == doing => {
                     arrived_at_m_s = Some(speed);
                     true
                 }
@@ -699,6 +747,47 @@ pub fn check_handover(
         format!("a car handed over kept {speed_kept:.2} of its speed")
     })?;
 
+    // Riding: east over the edge on the first server's motorcycle, which
+    // goes too. Each server begins with a motorcycle and a bicycle.
+    let handovers = pair.handovers;
+    let bikes = (pair.bikes_on(0), pair.bikes_on(1));
+    expect(bikes.0 >= 1, || {
+        "the first server has no motorcycle to ride".to_owned()
+    })?;
+    pair.walk_to(BIKE_AT_M, 1.5)?;
+    pair.get_on(0, PlayerActivity::Riding)?;
+    let (ridden_away_s, ridden_speed_kept) = pair
+        .go_across(1, false, PlayerActivity::Riding)
+        .map_err(|error| format!("riding east: {error}"))?;
+    let ridden_handovers = pair.handovers - handovers;
+    expect(ridden_handovers == 1, || {
+        format!("{ridden_handovers} handovers after riding over the edge")
+    })?;
+    pair.stop_and_get_out(1)?;
+    pair.run(1.5);
+    expect(
+        pair.bikes_on(0) == bikes.0 - 1 && pair.bikes_on(1) == bikes.1 + 1,
+        || {
+            format!(
+                "the servers had {} and {} motorcycles and bicycles; after one was ridden east they have {} and {}",
+                bikes.0,
+                bikes.1,
+                pair.bikes_on(0),
+                pair.bikes_on(1)
+            )
+        },
+    )?;
+    expect(ridden_away_s < DRIVEN_AWAY_MOST_S, || {
+        format!("the rider was away {ridden_away_s:.2} s between the servers")
+    })?;
+    expect(ridden_speed_kept >= SPEED_KEPT_LEAST, || {
+        format!("a motorcycle handed over kept {ridden_speed_kept:.2} of its speed")
+    })?;
+    let money_ridden = pair.money().ok_or("the rider has no status")?;
+    expect(money_ridden == money_before, || {
+        format!("the rider had {money_before} cents and arrived with {money_ridden}")
+    })?;
+
     // A handover without the key is not taken: the player it names
     // starts as anyone new does.
     let forged = Handover {
@@ -717,6 +806,7 @@ pub fn check_handover(
         money_cents: 99_999,
         belongings: Vec::new(),
         car: None,
+        ride: None,
     };
     let mut link = pair.servers[1].hub.join();
     let _ = link.broadcast(Delivery::ReliableOrdered, forged.encode(KEY + 1));
@@ -779,14 +869,17 @@ pub fn check_handover(
         )
     })?;
     Ok(HandoverReport {
-        handovers: pair.handovers,
+        handovers,
         away_s,
         put_within_m,
         handed_east_m,
         money_cents: (money_before, money_after),
         carried_cents,
         across_apart_m: pair.across_apart_m,
-        driven_handovers: pair.handovers - 2,
+        driven_handovers: handovers - 2,
+        ridden_handovers,
+        ridden_away_s,
+        ridden_speed_kept,
         driven_away_s,
         speed_kept,
         clocks_apart_s,
@@ -802,6 +895,7 @@ mod tests {
         let report = check_handover(|| Box::new(ow_null::NullPhysics::new())).unwrap();
         assert_eq!(report.handovers, 4, "{report:?}");
         assert_eq!(report.driven_handovers, 2, "{report:?}");
+        assert_eq!(report.ridden_handovers, 1, "{report:?}");
         assert_eq!(report.carried_cents, CARRIED_CENTS, "{report:?}");
     }
 }

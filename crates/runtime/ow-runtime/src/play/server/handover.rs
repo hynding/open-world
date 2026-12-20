@@ -8,6 +8,7 @@
 //! handed to this server is kept like one who left a short while ago,
 //! so that their hello puts them where they were.
 
+use super::craft::{Craft, CraftUnit};
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_geo::Geodetic;
@@ -16,7 +17,8 @@ use ow_math::{Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, ReplicatedEntity, Snapshot};
-use ow_session::{HandedCar, Handover, MoveTo};
+use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
+use ow_vehicles::Bike;
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -275,6 +277,7 @@ impl PlayServer {
                     inventory,
                     car: None,
                     brought: handover.car,
+                    rode: handover.ride,
                     until_s: seconds + self.lobby_rules.rejoin_seconds.max(HANDOVER_KEPT_S),
                     handed: true,
                 },
@@ -314,6 +317,7 @@ impl PlayServer {
         self.moved.remove(&peer);
         self.waiting.remove(&peer);
         self.arriving.remove(&peer);
+        self.arriving_rides.remove(&peer);
     }
 
     /// Gives every player who was handed over at the wheel their car,
@@ -364,6 +368,53 @@ impl PlayServer {
         }
     }
 
+    /// Gives every player who was handed over riding what they rode,
+    /// under them and going as fast as it went, once the ground they
+    /// arrive on is here.
+    pub(super) fn mount_arrivals(&mut self, context: &mut ServerContext<'_>) {
+        let waiting: Vec<(PeerId, HandedRide)> = self
+            .arriving_rides
+            .iter()
+            .map(|(peer, ride)| (*peer, *ride))
+            .collect();
+        for (peer, ride) in waiting {
+            let Some(at) = self
+                .players
+                .get(&peer)
+                .filter(|player| player.riding.is_none() && player.driving.is_none())
+                .map(|player| player.place)
+            else {
+                self.arriving_rides.remove(&peer);
+                continue;
+            };
+            let Some(height) = self
+                .ground
+                .height_m(at.latitude_rad, at.longitude_rad)
+                .filter(|_| self.ground.is_ready_at(at.latitude_rad, at.longitude_rad))
+            else {
+                continue;
+            };
+            self.arriving_rides.remove(&peer);
+            let bike = Bike {
+                heading_rad: ride.heading_rad,
+                speed_m_s: f64::from(ride.speed_m_s),
+                lean_rad: 0.0,
+            };
+            let craft = match ride.kind {
+                RideKind::Motorcycle => Craft::Bike(bike),
+                RideKind::Bicycle => Craft::Cycle(bike),
+            };
+            let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
+            let index = self.add_craft(context, craft, place, ride.heading_rad);
+            self.mount(peer, index, context);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a player handed over riding has what they rode",
+            );
+        }
+    }
+
     /// Takes a car that was driven to a neighbour out of this world.
     fn send_off_car(&mut self, index: usize, context: &mut ServerContext<'_>) {
         let Some(unit) = self.cars.get_mut(index).filter(|unit| !unit.gone) else {
@@ -402,8 +453,22 @@ impl PlayServer {
         for (peer, player) in &self.players {
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
-            if player.riding.is_some()
-                || player.air.is_some()
+            // On a motorcycle or a bicycle the rider crosses with it.
+            // Whoever flies, sails, dives or surfs stays with the server
+            // they set out on.
+            let ride = match player.riding.map(|index| self.crafts.get(index)) {
+                None => None,
+                Some(Some(CraftUnit {
+                    craft: Craft::Bike(bike),
+                    ..
+                })) => Some((RideKind::Motorcycle, *bike)),
+                Some(Some(CraftUnit {
+                    craft: Craft::Cycle(bike),
+                    ..
+                })) => Some((RideKind::Bicycle, *bike)),
+                Some(_) => continue,
+            };
+            if player.air.is_some()
                 || player.surf.is_some()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
             {
@@ -448,10 +513,21 @@ impl PlayServer {
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
                     }),
+                ride: ride.map(|(kind, bike)| HandedRide {
+                    kind,
+                    heading_rad: bike.heading_rad,
+                    speed_m_s: bike.speed_m_s.max(0.0) as f32,
+                }),
             };
-            going.push((*peer, neighbour.clone(), handover, player.driving));
+            going.push((
+                *peer,
+                neighbour.clone(),
+                handover,
+                player.driving,
+                player.riding,
+            ));
         }
-        for (peer, neighbour, handover, driving) in going {
+        for (peer, neighbour, handover, driving, riding) in going {
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -461,6 +537,8 @@ impl PlayServer {
                     neighbour.name,
                     if handover.car.is_some() {
                         " at the wheel"
+                    } else if handover.ride.is_some() {
+                        " riding"
                     } else {
                         ""
                     }
@@ -495,6 +573,9 @@ impl PlayServer {
             self.take_out(peer, context, false);
             if let Some(index) = driving {
                 self.send_off_car(index, context);
+            }
+            if let Some(index) = riding {
+                self.send_off_craft(index, context);
             }
             self.moved.insert(peer, seconds);
         }

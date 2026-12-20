@@ -35,9 +35,13 @@ one joined has two, and the reverse holds on the way back.
 
 ## Consequences and what is owed
 
-- Only the car and its driver cross. An aeroplane, boat, motorcycle or
-  bicycle, a player in the air or on a board, a dog that follows, traffic
-  and loose things stay with their server; a rider is not handed over.
+- A car and its driver cross, and so does a motorcycle or a bicycle
+  with its rider (added 2026-12-20): the handover carries what it is,
+  the way it points and its speed, the server left takes it out of its
+  world and the server reached puts it under the rider. Its lean is not
+  carried. An aeroplane, boat or submersible, a player in the air or on
+  a board, a dog that follows, traffic and loose things stay with their
+  server; whoever flies, sails or dives is not handed over.
 - The car's turning, its gear and engine speed are not carried: it
   arrives going straight ahead at its speed.
 - A car left parked across the edge stays with the server that had it.

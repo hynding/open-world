@@ -292,6 +292,9 @@ struct Parked {
     /// The car a neighbouring server handed over with them, to be put
     /// down under them.
     brought: Option<ow_session::HandedCar>,
+    /// What a neighbouring server handed over with them that they were
+    /// riding, to be put under them.
+    rode: Option<ow_session::HandedRide>,
     /// The second of play after which it is kept no longer.
     until_s: f64,
     /// Whether a neighbouring server handed them over.
@@ -506,6 +509,9 @@ pub struct PlayServer {
     /// Players a neighbour handed over at the wheel, and the car each
     /// is waiting to be given.
     arriving: BTreeMap<PeerId, ow_session::HandedCar>,
+    /// The players handed over riding who have not been given what
+    /// they rode yet.
+    arriving_rides: BTreeMap<PeerId, ow_session::HandedRide>,
     /// Clients told to move to a neighbour, and when, in seconds of
     /// play.
     moved: BTreeMap<PeerId, f64>,
@@ -647,6 +653,7 @@ impl PlayServer {
             lobby_rules,
             parked: BTreeMap::new(),
             arriving: BTreeMap::new(),
+            arriving_rides: BTreeMap::new(),
             moved: BTreeMap::new(),
             across: BTreeMap::new(),
             across_ids: BTreeMap::new(),
@@ -877,8 +884,10 @@ impl PlayServer {
         let mut handed = false;
         let mut wheel = None;
         let mut brought = None;
+        let mut rode = None;
         if let Some(parked) = self.parked.remove(&token) {
             brought = parked.brought;
+            rode = parked.rode;
             wheel = parked.car;
             place = parked.place;
             place.height_m = 0.0;
@@ -958,6 +967,9 @@ impl PlayServer {
         if let Some(car) = brought {
             self.arriving.insert(peer, car);
         }
+        if let Some(ride) = rode {
+            self.arriving_rides.insert(peer, ride);
+        }
     }
 
     fn leave(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
@@ -997,6 +1009,7 @@ impl PlayServer {
                     inventory: player.inventory.clone(),
                     car: player.driving,
                     brought: None,
+                    rode: None,
                     until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
                     handed: false,
                 },
@@ -2033,6 +2046,7 @@ impl ServerModule for PlayServer {
         self.keep_time(context);
         self.take_across(context);
         self.seat_arrivals(context);
+        self.mount_arrivals(context);
         for peer in &peers {
             if !self.players.contains_key(peer) && self.may_join(*peer, context) {
                 self.join(*peer, context);
