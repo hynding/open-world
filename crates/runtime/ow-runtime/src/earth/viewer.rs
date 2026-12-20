@@ -507,8 +507,10 @@ impl EarthViewer {
         let mut news = Vec::new();
         if session.welcome.is_none() {
             // Not welcomed yet, or moving to another server of the map:
-            // its welcome is news when it comes.
+            // its welcome is news when it comes, and so is what the
+            // player is doing there, even if it is what they did here.
             play.session_told.0 = false;
+            play.activity = None;
         }
         if let (Some(welcome), false) = (&session.welcome, play.session_told.0) {
             play.session_told.0 = true;
