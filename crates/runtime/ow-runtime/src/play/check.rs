@@ -59,7 +59,7 @@ pub use knock::{KnockReport, check_knock};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
-pub use replay::{ReplayReport, STORM_RUN, check_replay};
+pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use session::{SessionReport, check_session};
 pub use solid::{SolidReport, check_solid};
 pub use sub::{SubReport, check_sub};

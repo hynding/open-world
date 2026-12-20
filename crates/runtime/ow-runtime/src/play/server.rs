@@ -1367,10 +1367,6 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.driving.is_some());
-        if !in_a_car && (self.use_craft(peer, context) || self.use_town(peer, context)) {
-            return;
-        }
-        // The dog, when no car is nearer to hand.
         let car_in_reach = self.players.get(&peer).is_some_and(|player| {
             let here = player.place.to_ecef();
             self.cars.iter().any(|unit| {
@@ -1379,6 +1375,20 @@ impl PlayServer {
                     && unit.place.to_ecef().distance(here) <= CAR_REACH_M
             })
         });
+        let panel_open = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.panel != Panel::Closed);
+        if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
+        // A car within reach comes before a passer-by, as the prompt
+        // says it does: whoever stands by a car door means the car. An
+        // open panel is closed first all the same.
+        if !in_a_car && (panel_open || !car_in_reach) && self.use_town(peer, context) {
+            return;
+        }
+        // The dog, when no car is nearer to hand.
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
             return;
         }

@@ -103,8 +103,20 @@ pub fn check_replay(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
     script: impl Fn() -> Box<dyn ScriptPort>,
 ) -> Result<ReplayReport, String> {
+    check_replay_of(STORM_RUN, physics, script)
+}
+
+/// [`check_replay`] with the scenario given as text, for a scripting
+/// adapter whose language is not the one [`STORM_RUN`] is written in.
+/// The scenario must have the steps of [`STORM_RUN`] and its script must
+/// do what that one does, in the adapter's own language.
+pub fn check_replay_of(
+    scenario: &str,
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+    script: impl Fn() -> Box<dyn ScriptPort>,
+) -> Result<ReplayReport, String> {
     use PlayerActivity::OnFoot;
-    let scenario = Scenario::parse(STORM_RUN)
+    let scenario = Scenario::parse(scenario)
         .map_err(|error| format!("the scenario does not read: {error}"))?;
     let mut ports = ServerPorts::null();
     ports.physics = physics();
