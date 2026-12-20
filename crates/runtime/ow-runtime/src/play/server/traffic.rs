@@ -86,12 +86,52 @@ pub struct TrafficWatch {
     pub last_closing_m_s: f64,
     /// Where the car last run into is, if it is still out.
     pub last_struck: Option<Geodetic>,
+    /// How many times a driver has pulled out round something standing
+    /// in the lane and is back in the lane beyond it.
+    pub rounded: u32,
+    /// How many cars are out of the middle of their lanes now, going
+    /// round something.
+    pub rounding: usize,
+    /// How many times a driver has stood and waited behind something
+    /// standing in the lane until they pulled out round it.
+    pub waited: u32,
 }
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
 /// The room a driver leaves around a person or a thing that is not a
 /// car in a lane, in metres.
 const ROOM_FOR_OTHERS_M: f64 = 1.0;
+/// How slow a car is that counts as standing, in metres per second.
+const STANDING_M_S: f64 = 0.3;
+/// How near something standing ahead must be for a driver to count as
+/// held up by it, in metres of clear road.
+const HELD_WITHIN_M: f64 = 3.0;
+/// How long a driver waits behind something that is standing in the
+/// lane before pulling out round it, in seconds.
+const PATIENCE_S: f64 = 6.0;
+/// How far to the side of the middle of what it goes round a car's own
+/// middle passes, in metres.
+const ROUND_ROOM_M: f64 = 2.8;
+/// How near the line a car pulls out along something else may be, to
+/// the side, for that side to count as not clear, in metres: half a
+/// car's length, for one standing across the road, half a car's width
+/// and a little to spare.
+const ROUND_CLEAR_M: f64 = 3.4;
+/// The furthest from the middle of its lane a car pulls out, in metres.
+const ROUND_MOST_M: f64 = 4.5;
+/// How far ahead a driver looks for what to go round, in metres: they
+/// pull out this far before something parked in the lane, and once out
+/// stay out for whatever stands this near.
+const ROUND_AHEAD_M: f64 = 35.0;
+/// How far past what it went round a car's tail is before the car
+/// pulls back in, in metres.
+const ROUND_PAST_M: f64 = 1.5;
+/// How fast a car moves across the road when pulling out and back in,
+/// in metres per second.
+const ACROSS_M_S: f64 = 1.2;
+/// How far a car is turned from the line of the road while it moves
+/// across it, at most, in radians.
+const ACROSS_LEAN_RAD: f64 = 0.3;
 /// How far apart the two points are that a car's slope is measured
 /// between, in metres.
 const SLOPE_SPAN_M: f64 = 3.0;
@@ -184,6 +224,18 @@ struct TrafficCar {
     halted_s: f64,
     /// How long it has stood as a wreck, in seconds, if it is one.
     wreck_s: Option<f64>,
+    /// How long its driver has waited behind something standing in the
+    /// lane, in seconds.
+    held_s: f64,
+    /// Whether its driver is going round something standing in the lane.
+    rounding: bool,
+    /// The side they go round it on: 1 to the right, -1 to the left.
+    round_side: f64,
+    /// How far right of the middle of its lane the car is, in metres.
+    aside_m: f64,
+    /// How far the car is turned to the right of the line of the road,
+    /// in radians.
+    lean_rad: f64,
 }
 
 /// The traffic.
@@ -496,6 +548,11 @@ impl Traffic {
                         health: 1.0,
                         halted_s: 0.0,
                         wreck_s: None,
+                        held_s: 0.0,
+                        rounding: false,
+                        round_side: 1.0,
+                        aside_m: 0.0,
+                        lean_rad: 0.0,
                     });
                 }
             }
@@ -550,17 +607,33 @@ impl Traffic {
         ground: &GroundTiles,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
-        in_the_way: &[Geodetic],
+        in_the_way: &[(Geodetic, bool)],
         weather: &Weather,
         shape: CarShape,
     ) {
         let length = f64::from(shape.size.z);
-        let others: Vec<DVec3> = in_the_way.iter().map(Geodetic::to_ecef).collect();
-        let places: Vec<(DVec3, f64, f64)> = self
+        // What is in the way, and whether it is parked: left standing
+        // with nobody in it, which a driver goes round without stopping.
+        let others: Vec<(DVec3, bool)> = in_the_way
+            .iter()
+            .map(|(at, parked)| (at.to_ecef(), *parked))
+            .collect();
+        // Every car: where it is, where it faces, how fast it goes, and
+        // whether it is going nowhere (a wreck, or stopped after a crash).
+        let places: Vec<(DVec3, f64, f64, bool)> = self
             .cars
             .iter()
-            .map(|car| (car.place.to_ecef(), car.heading_rad, car.driver.speed_m_s))
+            .map(|car| {
+                (
+                    car.place.to_ecef(),
+                    car.heading_rad,
+                    car.driver.speed_m_s,
+                    car.wreck_s.is_some() || car.halted_s > 0.0,
+                )
+            })
             .collect();
+        let mut rounded = 0_u32;
+        let mut waited = 0_u32;
         let mut finished: Vec<usize> = Vec::new();
         let mut towed: Vec<usize> = Vec::new();
         let cleared_s = self.rules.wreck_cleared_s.max(0.0);
@@ -592,42 +665,94 @@ impl Traffic {
             // direction as "ahead".
             let frame = LocalFrame::at(car.place);
             let facing = (car.heading_rad.sin(), car.heading_rad.cos());
-            let seen = |at: DVec3| {
+            // How far ahead of the car and how far to its right a place is.
+            let from_car = |at: DVec3| {
                 let local = frame.to_local(at);
                 let (east, north) = (local.x, -local.z);
-                let ahead = east * facing.0 + north * facing.1;
-                let aside = (east * facing.1 - north * facing.0).abs();
-                (ahead > 0.0 && ahead < LOOK_AHEAD_M && aside < IN_THE_WAY_M).then_some(ahead)
+                (
+                    east * facing.0 + north * facing.1,
+                    east * facing.1 - north * facing.0,
+                )
             };
-            let mut ahead: Option<Ahead> = None;
-            let mut nearer = |found: Ahead| {
-                if ahead.is_none_or(|known| found.gap_m < known.gap_m) {
-                    ahead = Some(found);
+            let seen = |at: DVec3| {
+                let (ahead, aside) = from_car(at);
+                (ahead > 0.0 && ahead < LOOK_AHEAD_M && aside.abs() < IN_THE_WAY_M).then_some(ahead)
+            };
+            // The nearest thing ahead, and whether it is standing: not
+            // a car that will drive on by itself.
+            let mut ahead: Option<(Ahead, bool)> = None;
+            let mut nearer = |found: Ahead, standing: bool| {
+                if ahead.is_none_or(|(known, _)| found.gap_m < known.gap_m) {
+                    ahead = Some((found, standing));
                 }
             };
-            for (other, (at, heading, speed)) in places.iter().enumerate() {
+            // What a driver who has pulled out is going round: the
+            // nearest standing thing in the lane, as how far right of
+            // the middle of the lane it is. Something that leaves the
+            // lane is not followed.
+            let aside_now = car.aside_m;
+            let mut round: Option<(f64, f64)> = None;
+            let mut to_round = |at: DVec3| {
+                let (along, aside) = from_car(at);
+                let in_lane = aside + aside_now;
+                let near = along > -(length * 0.5 + ROUND_PAST_M) && along < ROUND_AHEAD_M;
+                if near
+                    && in_lane.abs() < IN_THE_WAY_M
+                    && round.is_none_or(|(known, _)| along.abs() < known)
+                {
+                    round = Some((along.abs(), in_lane));
+                }
+            };
+            // Everything else near the road ahead, as how far ahead it is
+            // and how far right of the middle of the lane, for choosing
+            // the side to pull out on.
+            let mut around: Vec<(f64, f64)> = Vec::new();
+            let mut note = |at: DVec3| {
+                let (along, aside) = from_car(at);
+                if along > -length * 0.5 && along < ROUND_AHEAD_M {
+                    around.push((along, aside + aside_now));
+                }
+            };
+            for (other, (at, heading, speed, stays)) in places.iter().enumerate() {
                 if other == index {
                     continue;
                 }
+                note(*at);
+                // A car going the same way moves off at its own speed;
+                // one that faces this one, or is going nowhere, stands.
+                let along = (heading - car.heading_rad).cos();
+                let standing = *stays || (along < 0.0 && *speed < STANDING_M_S);
                 if let Some(distance) = seen(*at) {
-                    // A car coming the other way in its own lane is beside
-                    // this one, not ahead; one going the same way moves off
-                    // at its own speed.
-                    let along = (heading - car.heading_rad).cos();
-                    nearer(Ahead {
-                        gap_m: distance - length,
-                        speed_m_s: (speed * along).max(0.0),
-                    });
+                    nearer(
+                        Ahead {
+                            gap_m: distance - length,
+                            speed_m_s: (speed * along).max(0.0),
+                        },
+                        standing,
+                    );
+                }
+                if standing {
+                    to_round(*at);
                 }
             }
-            for at in &others {
+            let mut parked_ahead = false;
+            for (at, parked) in &others {
                 if let Some(distance) = seen(*at) {
-                    nearer(Ahead {
-                        gap_m: distance - length * 0.5 - ROOM_FOR_OTHERS_M,
-                        speed_m_s: 0.0,
-                    });
+                    nearer(
+                        Ahead {
+                            gap_m: distance - length * 0.5 - ROOM_FOR_OTHERS_M,
+                            speed_m_s: 0.0,
+                        },
+                        true,
+                    );
+                    parked_ahead |= *parked && distance < ROUND_AHEAD_M;
                 }
+                note(*at);
+                to_round(*at);
             }
+            let held = car.driver.speed_m_s < STANDING_M_S
+                && ahead.is_some_and(|(found, standing)| standing && found.gap_m < HELD_WITHIN_M);
+            let ahead = ahead.map(|(found, _)| found);
             let usual = lane.class.speed_m_s()
                 * weather_speed_factor(
                     weather.wetness,
@@ -639,6 +764,53 @@ impl Traffic {
             let Some(car) = self.cars.get_mut(index) else {
                 continue;
             };
+            // A driver pulls out round something parked as they come up to
+            // it. One held up by anything else that is standing, such as
+            // a person, waits a while first. Both pull back in beyond it.
+            car.held_s = if held { car.held_s + dt } else { 0.0 };
+            let line = |in_lane: f64, side: f64| {
+                (in_lane + side * ROUND_ROOM_M).clamp(-ROUND_MOST_M, ROUND_MOST_M)
+            };
+            if (car.held_s >= PATIENCE_S || parked_ahead) && !car.rounding {
+                // Away from the side the thing is on, or on the other
+                // side if something else is in the way there. With both
+                // sides taken the driver waits for one to clear.
+                let side = round.and_then(|(_, in_lane)| {
+                    let away = if in_lane >= 0.0 { -1.0 } else { 1.0 };
+                    let clear = |side: f64| {
+                        let wanted = line(in_lane, side);
+                        !around.iter().any(|(_, beside)| {
+                            (beside - in_lane).abs() >= IN_THE_WAY_M
+                                && (beside - wanted).abs() < ROUND_CLEAR_M
+                        })
+                    };
+                    [away, -away].into_iter().find(|side| clear(*side))
+                });
+                if let Some(side) = side {
+                    car.rounding = true;
+                    car.round_side = side;
+                    if car.held_s >= PATIENCE_S {
+                        waited += 1;
+                    }
+                    car.held_s = 0.0;
+                }
+            }
+            if car.rounding && car.held_s >= PATIENCE_S {
+                // Held up again on the way round: the other side is tried.
+                car.round_side = -car.round_side;
+                car.held_s = 0.0;
+            }
+            if car.rounding {
+                let wanted = round.map_or(0.0, |(_, in_lane)| line(in_lane, car.round_side));
+                let across = (wanted - car.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
+                car.aside_m += across;
+                car.lean_rad = (wanted - car.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
+                if round.is_none() && car.aside_m == 0.0 {
+                    car.rounding = false;
+                    car.held_s = 0.0;
+                    rounded += 1;
+                }
+            }
             let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
             if step.at_end {
                 finished.push(index);
@@ -646,6 +818,8 @@ impl Traffic {
             }
             Self::show(car, lane, ground, world, physics);
         }
+        self.watch.rounded += rounded;
+        self.watch.waited += waited;
 
         // Cars at the end of their lanes carry on along another, or go.
         self.watch.towed += towed.len() as u32;
@@ -717,6 +891,16 @@ impl Traffic {
             lane.place(along_m, 0.0)
                 .and_then(|(at, _)| ground.height_m(at.latitude_rad, at.longitude_rad))
         };
+        if car.aside_m != 0.0 {
+            let (east, north) = (heading_rad.cos(), -heading_rad.sin());
+            let moved = LocalFrame::at(place).to_world(DVec3::new(
+                east * car.aside_m,
+                0.0,
+                -north * car.aside_m,
+            ));
+            let moved = Geodetic::from_ecef(moved);
+            place = Geodetic::new(moved.latitude_rad, moved.longitude_rad, place.height_m);
+        }
         if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
             place.height_m = height;
         }
@@ -731,7 +915,7 @@ impl Traffic {
         };
         car.place = place;
         car.heading_rad = heading_rad;
-        let transform = car_transform(place, heading_rad, pitch_rad);
+        let transform = car_transform(place, heading_rad + car.lean_rad, pitch_rad);
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {
             *shown = transform;
         }
@@ -801,9 +985,19 @@ impl PlayServer {
                 );
             }
         }
-        let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
-        in_the_way.extend(self.car_spots());
-        in_the_way.extend(self.crafts.iter().map(|unit| unit.place));
+        let mut in_the_way: Vec<(Geodetic, bool)> =
+            self.players.values().map(|p| (p.place, false)).collect();
+        in_the_way.extend(
+            self.cars
+                .iter()
+                .filter(|unit| !unit.gone)
+                .map(|unit| (unit.place, unit.driver.is_none())),
+        );
+        in_the_way.extend(
+            self.crafts
+                .iter()
+                .map(|unit| (unit.place, unit.rider.is_none())),
+        );
         let weather = self.weather;
         self.traffic.drive(
             dt,
@@ -827,6 +1021,7 @@ impl Traffic {
                 .filter(|car| car.wreck_s.is_none() && car.halted_s > 0.0)
                 .count(),
             wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
+            rounding: self.cars.iter().filter(|car| car.rounding).count(),
             last_struck: self.last_struck.and_then(|id| {
                 self.cars
                     .iter()
