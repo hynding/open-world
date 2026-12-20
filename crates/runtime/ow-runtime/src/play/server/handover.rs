@@ -42,6 +42,11 @@ const ACROSS_HZ: f64 = 10.0;
 /// How long what a neighbour showed is kept without being renewed, in
 /// seconds.
 const ACROSS_KEPT_S: f64 = 1.0;
+/// How far ahead a neighbour's clock may be, in seconds of play, before
+/// this server puts its own forward. What a neighbour says of its clock
+/// is a moment old when it arrives, so two servers that agree each see
+/// the other a little behind.
+const CLOCK_SLACK_S: f64 = 1.0;
 
 impl PlayServer {
     /// Shows each neighbour the players near the edge shared with it,
@@ -61,6 +66,9 @@ impl PlayServer {
             .resource::<crate::ServerName>()
             .map(|name| name.0.clone())
             .unwrap_or_default();
+        let world_seconds = self
+            .world_time(context.clock.simulated_seconds())
+            .unix_seconds;
         let mut messages = Vec::new();
         for neighbour in &self.config.neighbours {
             let mut entities = Vec::new();
@@ -101,6 +109,7 @@ impl PlayServer {
                 address: neighbour.address.clone(),
                 bytes: Across {
                     from: from.clone(),
+                    world_seconds,
                     shown: Snapshot { tick, entities },
                 }
                 .encode(key),
@@ -114,6 +123,37 @@ impl PlayServer {
                 handovers.across.retain(|waiting| waiting.to != message.to);
                 handovers.across.push(message);
             }
+        }
+    }
+
+    /// Keeps one clock with the neighbours: when one of them is ahead,
+    /// this server puts its own clock forward to theirs. The clock that
+    /// is furthest on leads, so any number of servers settle on one
+    /// hour, and with it one sky, and no clock ever runs back.
+    pub(super) fn keep_time(&mut self, context: &mut ServerContext<'_>) {
+        let told = match context.world.resource_mut::<Handovers>() {
+            Some(handovers) => std::mem::take(&mut handovers.clocks),
+            None => return,
+        };
+        if self.time_rules.fixed_hour >= 0.0 {
+            // A clock held at one hour has nothing to keep.
+            return;
+        }
+        let slack = CLOCK_SLACK_S * self.time_rules.speed.max(1.0);
+        for (from, theirs) in told {
+            let ours = self
+                .world_time(context.clock.simulated_seconds())
+                .unix_seconds;
+            let ahead = theirs - ours;
+            if ahead <= slack {
+                continue;
+            }
+            self.clock_lead_s += ahead;
+            context.ports.telemetry.log(
+                ow_port_telemetry::Severity::Info,
+                "play",
+                &format!("the clock is put forward {ahead:.0} s to keep time with {from}"),
+            );
         }
     }
 

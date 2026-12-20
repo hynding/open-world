@@ -138,6 +138,10 @@ pub struct Handovers {
     /// What each neighbour last showed this server, by the neighbour's
     /// name, and the second of play it arrived.
     pub shown: BTreeMap<String, (f64, Snapshot)>,
+    /// The moment in each neighbour's world when it last showed this
+    /// server anything, in seconds since the start of 1970, by the
+    /// neighbour's name. The play session takes them as it reads them.
+    pub clocks: BTreeMap<String, f64>,
 }
 
 /// The server's doorkeeper.
@@ -468,6 +472,11 @@ impl Lobby {
                                     world.insert_resource(Handovers::default());
                                 }
                                 if let Some(handovers) = world.resource_mut::<Handovers>() {
+                                    if across.world_seconds.is_finite() {
+                                        handovers
+                                            .clocks
+                                            .insert(across.from.clone(), across.world_seconds);
+                                    }
                                     handovers.shown.insert(across.from, (seconds, across.shown));
                                 }
                             }

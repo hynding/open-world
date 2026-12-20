@@ -522,6 +522,9 @@ pub struct PlayServer {
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
     time_rules: TimeRules,
+    /// World seconds this server's clock has been put forward to keep
+    /// time with its neighbours.
+    clock_lead_s: f64,
     weather_model: WeatherModel,
     /// The weather of this tick where the first player is.
     weather: Weather,
@@ -650,6 +653,7 @@ impl PlayServer {
             playback: None,
             config_at_start,
             time_rules,
+            clock_lead_s: 0.0,
             weather_model,
             weather: Weather::fair(),
             weather_told: None,
@@ -2023,6 +2027,7 @@ impl ServerModule for PlayServer {
             self.leave(peer, context);
         }
         self.take_handovers(context);
+        self.keep_time(context);
         self.take_across(context);
         self.seat_arrivals(context);
         for peer in &peers {

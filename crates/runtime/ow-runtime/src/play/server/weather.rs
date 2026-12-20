@@ -74,7 +74,7 @@ impl PlayServer {
         }
         self.config
             .start_time
-            .plus_seconds(simulated_seconds * self.time_rules.speed.max(0.0))
+            .plus_seconds(simulated_seconds * self.time_rules.speed.max(0.0) + self.clock_lead_s)
     }
 
     /// The hour of the local solar day, 0 to 24.

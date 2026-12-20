@@ -238,6 +238,10 @@ impl Handover {
 pub struct Across {
     /// What the server showing it calls itself.
     pub from: String,
+    /// The moment in that server's world, in seconds since the start of
+    /// 1970, so that servers of one map can keep one clock. Whoever
+    /// reads it must not trust it to be a number.
+    pub world_seconds: f64,
     /// The entities near the edge, as that server has them. Their
     /// identifiers are that server's own.
     pub shown: Snapshot,
@@ -249,6 +253,7 @@ impl Across {
         let mut w = begin(ACROSS_MAGIC);
         w.u64(key);
         w.string(&self.from);
+        w.f64(self.world_seconds);
         w.bytes(&self.shown.encode());
         w.into_bytes()
     }
@@ -259,8 +264,16 @@ impl Across {
         let mut r = open(bytes, ACROSS_MAGIC)?;
         let key = r.u64()?;
         let from = r.string()?.to_owned();
+        let world_seconds = r.f64()?;
         let shown = Snapshot::decode(r.bytes()?)?;
-        Ok((key, Self { from, shown }))
+        Ok((
+            key,
+            Self {
+                from,
+                world_seconds,
+                shown,
+            },
+        ))
     }
 }
 
@@ -367,6 +380,7 @@ mod tests {
     fn what_is_shown_across_survives_the_wire_with_its_key() {
         let across = Across {
             from: "West".to_owned(),
+            world_seconds: 1_726_948_440.5,
             shown: Snapshot {
                 tick: 9,
                 entities: vec![crate::ReplicatedEntity {

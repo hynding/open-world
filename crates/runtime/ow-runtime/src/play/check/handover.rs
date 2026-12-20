@@ -60,6 +60,12 @@ const DRIVEN_AWAY_MOST_S: f64 = 3.0;
 /// The least share of its speed a car handed over must still have when
 /// its driver is first told of it on the other server.
 const SPEED_KEPT_LEAST: f32 = 0.5;
+/// How far ahead of the first server's clock the second's starts, in
+/// seconds.
+const CLOCKS_START_APART_S: f64 = 1_800.0;
+/// The furthest apart the two servers' clocks may be once they have
+/// heard from each other, in seconds of the world's time.
+const CLOCKS_APART_MOST_S: f64 = 2.0;
 /// The slowest a car may be going when handed over for its speed to be
 /// compared, in metres per second.
 const SPEED_WORTH_COMPARING_M_S: f32 = 2.0;
@@ -96,6 +102,10 @@ pub struct HandoverReport {
     /// The least share of its speed the car still had when its driver
     /// was first told of it on the other server.
     pub speed_kept: f32,
+    /// How far apart the two servers' clocks were once they had heard
+    /// from each other, in seconds of the world's time. They start half
+    /// an hour apart.
+    pub clocks_apart_s: f64,
 }
 
 /// The two servers, the links that carry handovers between them, and
@@ -401,6 +411,17 @@ impl Pair {
         .map(|_| ())
     }
 
+    /// The moment in a server's world as it last told one of its
+    /// players, in seconds since the start of 1970.
+    fn world_seconds(&self, server: usize) -> Option<f64> {
+        self.servers.get(server)?.seats.iter().find_map(|seat| {
+            lock(&seat.shared)
+                .status
+                .as_ref()
+                .map(|status| status.world_seconds)
+        })
+    }
+
     fn money(&self) -> Option<i64> {
         let (_, seat) = self.crosser()?;
         lock(&seat.shared)
@@ -485,6 +506,8 @@ pub fn check_handover(
             Geodetic::from_ecef(frame.to_world(DVec3::new(SECOND_START_EAST_M, 0.0, 0.0)));
         start.height_m = 0.0;
         config.start = start;
+        // This server's clock starts ahead of the other's.
+        config.start_time = config.start_time.plus_seconds(CLOCKS_START_APART_S);
         config.area = Some(east);
         config.neighbours = vec![Neighbour {
             name: "West".to_owned(),
@@ -514,6 +537,15 @@ pub fn check_handover(
     })?;
     pair.run(1.0);
     let money_before = pair.money().ok_or("the player has no status")?;
+    // The servers started half an hour apart and now keep one clock,
+    // which is the one that was ahead.
+    let clocks_apart_s = match (pair.world_seconds(0), pair.world_seconds(1)) {
+        (Some(west), Some(east)) => (west - east).abs(),
+        _ => return Err("a server did not tell its players the time".to_owned()),
+    };
+    expect(clocks_apart_s < CLOCKS_APART_MOST_S, || {
+        format!("the two servers' clocks were {clocks_apart_s:.1} s apart")
+    })?;
 
     // East, over the edge.
     let (away_out_s, put_out_m, handed_east_m) = pair.cross(1, std::f32::consts::FRAC_PI_2)?;
@@ -709,6 +741,7 @@ pub fn check_handover(
         driven_handovers: pair.handovers - 2,
         driven_away_s,
         speed_kept,
+        clocks_apart_s,
     })
 }
 

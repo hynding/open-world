@@ -44,6 +44,16 @@ one server ran the whole of a region for everyone in it.
   no longer hangs up on a connection that gave a message with the key,
   so the host can keep one open.
 
+- **Neighbours keep one clock.** The `Across` message also carries the
+  moment in the sender's world. A server that hears a neighbour is more
+  than a second of play ahead puts its own clock forward to theirs. The
+  clock furthest on leads, so any number of servers settle on one hour
+  without a leader, no clock runs back, and since the weather is read
+  from the hour, the sky is the same on both sides of an edge. Servers
+  started minutes apart, or at different hours, used to stay that far
+  apart. A clock held at one hour by its rules is left alone. Play
+  messages are version 12.
+
 `check_handover` runs two servers with a half of the coast each, on
 separate slow networks. A player walks east over the edge and back.
 Measured on the null adapter: handed over 20.8 m east of the start (the
@@ -57,6 +67,14 @@ every other on both servers; a player walking up to the edge is shown to
 those on the far side within 2.2 m of where their own screen has them.
 
 ## Consequences
+
+- A server whose clock is put forward skips that much of its day at
+  once: shops open or shut and the weather turns in one tick. It
+  happens when servers first hear from each other, and after one has
+  stood still. A recording of a server with neighbours does not replay
+  exactly, since what the neighbours said is not in it.
+- The check starts the two servers half an hour apart and finds them
+  within 2 s of each other before anyone crosses.
 
 - A player without a private number (one in the same process) is never
   handed over.
