@@ -122,6 +122,45 @@ pub enum RideKind {
     Motorcycle,
     /// A bicycle.
     Bicycle,
+    /// A boat.
+    Boat,
+    /// A submersible.
+    Submersible,
+    /// An aeroplane.
+    Aeroplane,
+}
+
+impl RideKind {
+    /// Every kind, in the order of their numbers on the wire.
+    pub const ALL: [Self; 5] = [
+        Self::Motorcycle,
+        Self::Bicycle,
+        Self::Boat,
+        Self::Submersible,
+        Self::Aeroplane,
+    ];
+
+    /// The number that stands for this kind in a handover. Never zero.
+    fn tag(self) -> u8 {
+        match self {
+            Self::Motorcycle => 1,
+            Self::Bicycle => 2,
+            Self::Boat => 3,
+            Self::Submersible => 4,
+            Self::Aeroplane => 5,
+        }
+    }
+
+    /// The kind a number in a handover stands for.
+    fn of_tag(tag: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.tag() == tag)
+    }
+
+    /// True for what keeps to the ground, and so arrives at the height
+    /// of the ground whatever height it left at.
+    pub fn keeps_to_the_ground(self) -> bool {
+        matches!(self, Self::Motorcycle | Self::Bicycle)
+    }
 }
 
 /// What a player was riding as they were passed on. It goes with them:
@@ -132,9 +171,26 @@ pub struct HandedRide {
     pub kind: RideKind,
     /// The compass direction it points, in radians.
     pub heading_rad: f64,
-    /// How fast it goes, in metres per second. Never negative.
+    /// How fast it goes over the ground or through the water, in metres
+    /// per second. Negative for a boat or a submersible going astern.
     pub speed_m_s: f32,
+    /// How high it is above the ellipsoid, in metres. Negative for a
+    /// submersible under the sea.
+    pub height_m: f64,
+    /// How fast it rises, in metres per second. Negative going down.
+    pub climb_m_s: f32,
+    /// How far its throttle is open, from 0 to 1. Only an aeroplane's
+    /// stays where it is put.
+    pub throttle: f32,
+    /// True for an aeroplane with its wheels on the ground.
+    pub on_ground: bool,
 }
+
+/// The lowest a handed vehicle may be said to be, in metres.
+const MIN_HANDED_HEIGHT_M: f64 = -12_000.0;
+
+/// The highest a handed vehicle may be said to be, in metres.
+const MAX_HANDED_HEIGHT_M: f64 = 30_000.0;
 
 /// The fastest a handed car may be said to go, in metres per second.
 const MAX_HANDED_SPEED_M_S: f32 = 150.0;
@@ -194,12 +250,13 @@ impl Handover {
         match &self.ride {
             None => w.u8(0),
             Some(ride) => {
-                w.u8(match ride.kind {
-                    RideKind::Motorcycle => 1,
-                    RideKind::Bicycle => 2,
-                });
+                w.u8(ride.kind.tag());
                 w.f64(ride.heading_rad);
                 w.f32(ride.speed_m_s);
+                w.f64(ride.height_m);
+                w.f32(ride.climb_m_s);
+                w.f32(ride.throttle);
+                w.u8(u8::from(ride.on_ground));
             }
         }
         w.into_bytes()
@@ -252,25 +309,40 @@ impl Handover {
         };
         let ride = match r.u8()? {
             0 => None,
-            tag @ (1 | 2) => {
+            tag => {
+                let Some(kind) = RideKind::of_tag(tag) else {
+                    return Err(HandoverError::OutOfRange);
+                };
                 let ride = HandedRide {
-                    kind: if tag == 1 {
-                        RideKind::Motorcycle
-                    } else {
-                        RideKind::Bicycle
-                    },
+                    kind,
                     heading_rad: r.f64()?,
                     speed_m_s: r.f32()?,
+                    height_m: r.f64()?,
+                    climb_m_s: r.f32()?,
+                    throttle: r.f32()?,
+                    on_ground: match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(HandoverError::OutOfRange),
+                    },
+                };
+                let slowest = if matches!(kind, RideKind::Boat | RideKind::Submersible) {
+                    -MAX_HANDED_SPEED_M_S
+                } else {
+                    0.0
                 };
                 if !ride.heading_rad.is_finite()
-                    || !(0.0..=MAX_HANDED_SPEED_M_S).contains(&ride.speed_m_s)
+                    || !(slowest..=MAX_HANDED_SPEED_M_S).contains(&ride.speed_m_s)
+                    || !(MIN_HANDED_HEIGHT_M..=MAX_HANDED_HEIGHT_M).contains(&ride.height_m)
+                    || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
+                    || !(0.0..=1.0).contains(&ride.throttle)
+                    || (ride.on_ground && kind != RideKind::Aeroplane)
                     || car.is_some()
                 {
                     return Err(HandoverError::OutOfRange);
                 }
                 Some(ride)
             }
-            _ => return Err(HandoverError::OutOfRange),
         };
         Ok((
             key,
@@ -398,12 +470,16 @@ mod tests {
 
     #[test]
     fn what_is_ridden_goes_with_its_rider() {
-        for kind in [RideKind::Motorcycle, RideKind::Bicycle] {
+        for kind in RideKind::ALL {
             let mut rider = someone();
             rider.ride = Some(HandedRide {
                 kind,
                 heading_rad: 1.5,
                 speed_m_s: 9.0,
+                height_m: 31.5,
+                climb_m_s: -2.0,
+                throttle: 0.75,
+                on_ground: kind == RideKind::Aeroplane,
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -411,8 +487,12 @@ mod tests {
             );
             for spoil in [
                 |ride: &mut HandedRide| ride.speed_m_s = 400.0,
-                |ride: &mut HandedRide| ride.speed_m_s = -1.0,
+                |ride: &mut HandedRide| ride.speed_m_s = -400.0,
                 |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
+                |ride: &mut HandedRide| ride.height_m = f64::NAN,
+                |ride: &mut HandedRide| ride.height_m = 1.0e6,
+                |ride: &mut HandedRide| ride.climb_m_s = 900.0,
+                |ride: &mut HandedRide| ride.throttle = 1.5,
             ] {
                 let mut bad = rider.clone();
                 if let Some(ride) = &mut bad.ride {
@@ -420,6 +500,22 @@ mod tests {
                 }
                 assert!(Handover::decode(&bad.encode(42)).is_err());
             }
+            // Only a boat or a submersible goes astern, and only an
+            // aeroplane has wheels to be on.
+            let mut astern = rider.clone();
+            let mut wheels = rider.clone();
+            if let (Some(back), Some(down)) = (&mut astern.ride, &mut wheels.ride) {
+                back.speed_m_s = -1.0;
+                down.on_ground = true;
+            }
+            assert_eq!(
+                Handover::decode(&astern.encode(42)).is_ok(),
+                matches!(kind, RideKind::Boat | RideKind::Submersible)
+            );
+            assert_eq!(
+                Handover::decode(&wheels.encode(42)).is_ok(),
+                kind == RideKind::Aeroplane
+            );
             // Nobody both drives and rides.
             let mut both = rider.clone();
             both.car = Some(HandedCar {

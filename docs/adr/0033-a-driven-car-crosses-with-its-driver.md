@@ -39,9 +39,15 @@ one joined has two, and the reverse holds on the way back.
   with its rider (added 2026-12-20): the handover carries what it is,
   the way it points and its speed, the server left takes it out of its
   world and the server reached puts it under the rider. Its lean is not
-  carried. An aeroplane, boat or submersible, a player in the air or on
-  a board, a dog that follows, traffic and loose things stay with their
-  server; whoever flies, sails or dives is not handed over.
+  carried. A boat, a submersible and an aeroplane cross the same way
+  (added 2026-12-20), with their height, how fast they rise and, for
+  the aeroplane, its throttle and whether its wheels are down; an
+  aeroplane in the air does not wait for the ground under it to load.
+  Its bank and a boat's sideways drift are not carried, and a wrecked
+  aeroplane stays. The headless check flies one over the edge; the boat
+  and the submersible are checked only as a message there and back. A
+  player falling, gliding, under a canopy or on a board, a dog that
+  follows, traffic and loose things stay with their server.
 - The car's turning, its gear and engine speed are not carried: it
   arrives going straight ahead at its speed.
 - A car left parked across the edge stays with the server that had it.

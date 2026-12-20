@@ -9,7 +9,9 @@
 //! had. They walk back and are handed back. Then they drive the first
 //! server's car over the edge and reverse it back: the car goes with
 //! them each time, still moving, and the server they left has it no
-//! more. A handover with the wrong key is not taken.
+//! more. They ride a motorcycle over, and fly the second server's
+//! aeroplane back over the edge in the air. A handover with the wrong
+//! key is not taken.
 
 use super::together::{Seat, Table, table};
 use super::{expect, lock};
@@ -63,6 +65,15 @@ const DRIVEN_AWAY_MOST_S: f64 = 3.0;
 /// The least share of its speed a car handed over must still have when
 /// its driver is first told of it on the other server.
 const SPEED_KEPT_LEAST: f32 = 0.5;
+/// Where the second server's aeroplane is parked, in metres east and
+/// north of the first server's start.
+const PLANE_AT_M: (f64, f64) = (SECOND_START_EAST_M + 30.0, 0.0);
+/// How high above the ground the aeroplane climbs before it is turned
+/// for the edge, in metres.
+const FLY_TURN_AT_M: f32 = 80.0;
+/// The least height above the ground an aeroplane handed over in the
+/// air must arrive with, in metres.
+const FLOWN_ABOVE_LEAST_M: f32 = 40.0;
 /// The private number of the player who stays on the first server.
 const CY: u64 = 78;
 /// The private number of the player who stays on the second server.
@@ -117,6 +128,17 @@ pub struct HandoverReport {
     /// The share of its speed the motorcycle still had when its rider
     /// was first told of it on the other server.
     pub ridden_speed_kept: f32,
+    /// How many times the player was handed over flying an aeroplane.
+    pub flown_handovers: u32,
+    /// How long the pilot was away between being told to move and
+    /// flying on the other server, in seconds.
+    pub flown_away_s: f64,
+    /// The share of its speed the aeroplane still had when its pilot was
+    /// first told of it on the other server.
+    pub flown_speed_kept: f32,
+    /// How high above the ground the aeroplane was when its pilot was
+    /// first told of it on the other server, in metres.
+    pub flown_above_m: f32,
     /// How far apart the two servers' clocks were once they had heard
     /// from each other, in seconds of the world's time. They start half
     /// an hour apart.
@@ -430,6 +452,85 @@ impl Pair {
             arrived_at_m_s / left_at_m_s
         };
         Ok((away_s, kept))
+    }
+
+    /// The crossing player's height above the ground in metres, as
+    /// their client was last told, when they are on the given server.
+    fn above_on(&self, server: usize) -> Option<f32> {
+        let (index, seat) = self.crosser()?;
+        if index != server {
+            return None;
+        }
+        lock(&seat.shared)
+            .status
+            .as_ref()
+            .map(|status| status.above_m)
+    }
+
+    /// Takes the second server's aeroplane off with the crossing player
+    /// in it, climbs, turns west and flies over the edge. Returns how
+    /// long the pilot was away, in seconds, the share of its speed the
+    /// aeroplane kept, and how high above the ground it arrived, in
+    /// metres.
+    fn fly_west(&mut self) -> Result<(f64, f32, f32), String> {
+        let frame = self.servers[0].frame;
+        if let Some((_, seat)) = self.crosser() {
+            let mut shared = lock(&seat.shared);
+            shared.input.forward = 1.0;
+            shared.input.right = 0.0;
+            shared.input.jump = true;
+        }
+        self.until("the aeroplane climbing away", 300.0, |pair| {
+            pair.above_on(1).is_some_and(|above| above > FLY_TURN_AT_M)
+        })?;
+        // Bank left until it is seen to go west.
+        if let Some((_, seat)) = self.crosser() {
+            lock(&seat.shared).input.right = -1.0;
+        }
+        let mut before: Option<(f64, f64)> = None;
+        let mut frames = 0_u32;
+        self.until("the aeroplane turning west", 120.0, |pair| {
+            frames += 1;
+            if !frames.is_multiple_of(6) {
+                return false;
+            }
+            let here = pair.crosser().and_then(|(_, seat)| seat.own(&frame));
+            let was = std::mem::replace(&mut before, here);
+            match (was, here) {
+                (Some(was), Some(now)) => {
+                    let course = (now.0 - was.0).atan2(now.1 - was.1);
+                    ow_math::wrap_angle(course + std::f64::consts::FRAC_PI_2).abs() < 0.3
+                }
+                _ => false,
+            }
+        })?;
+        if let Some((_, seat)) = self.crosser() {
+            lock(&seat.shared).input.right = 0.0;
+        }
+        let mut left_at_m_s = 0.0_f32;
+        self.until("the pilot being told to move", 180.0, |pair| {
+            if let Some((_, speed)) = pair.told_on(1) {
+                left_at_m_s = speed;
+            }
+            pair.crosser().is_some_and(|(index, _)| index == 0)
+        })?;
+        let mut arrived = None;
+        let away_s = self.until("the pilot flying again", 20.0, |pair| {
+            match (pair.told_on(0), pair.above_on(0)) {
+                (Some((PlayerActivity::Flying, speed)), Some(above)) => {
+                    arrived = Some((speed, above));
+                    true
+                }
+                _ => false,
+            }
+        })?;
+        let (speed, above_m) = arrived.ok_or("the pilot arrived without a speed")?;
+        let kept = if left_at_m_s.abs() < SPEED_WORTH_COMPARING_M_S {
+            1.0
+        } else {
+            speed / left_at_m_s
+        };
+        Ok((away_s, kept, above_m))
     }
 
     /// Walks the crossing player to a place, in metres east and north
@@ -854,6 +955,45 @@ pub fn check_handover(
         format!("a player handed over with {CARRIED_CENTS} cents arrived with {carried_cents}")
     })?;
 
+    // Flying: the second server's aeroplane takes off, turns and goes
+    // west over the edge in the air. It arrives flying, as high and as
+    // fast as it left.
+    let before_flight = pair.handovers;
+    pair.walk_to(PLANE_AT_M, 4.0)?;
+    pair.get_on(1, PlayerActivity::Flying)?;
+    let (flown_away_s, flown_speed_kept, flown_above_m) = pair
+        .fly_west()
+        .map_err(|error| format!("flying west: {error}"))?;
+    let flown_handovers = pair.handovers - before_flight;
+    expect(flown_handovers == 1, || {
+        format!("{flown_handovers} handovers after flying over the edge")
+    })?;
+    expect(flown_away_s < DRIVEN_AWAY_MOST_S, || {
+        format!("the pilot was away {flown_away_s:.2} s between the servers")
+    })?;
+    expect(flown_speed_kept >= SPEED_KEPT_LEAST, || {
+        format!("an aeroplane handed over kept {flown_speed_kept:.2} of its speed")
+    })?;
+    expect(flown_above_m >= FLOWN_ABOVE_LEAST_M, || {
+        format!("an aeroplane handed over in the air arrived {flown_above_m:.1} m up")
+    })?;
+    // It flies on.
+    pair.run(3.0);
+    expect(
+        pair.told_on(0)
+            .is_some_and(|(activity, _)| activity == PlayerActivity::Flying)
+            && pair
+                .above_on(0)
+                .is_some_and(|above| above >= FLOWN_ABOVE_LEAST_M),
+        || {
+            format!(
+                "three seconds after it was handed over the aeroplane was {:?}, {:?} m up",
+                pair.told_on(0),
+                pair.above_on(0)
+            )
+        },
+    )?;
+
     let away_s = away_out_s.max(away_back_s);
     let put_within_m = put_out_m.max(put_back_m);
     expect(away_s < AWAY_MOST_S, || {
@@ -880,6 +1020,10 @@ pub fn check_handover(
         ridden_handovers,
         ridden_away_s,
         ridden_speed_kept,
+        flown_handovers,
+        flown_away_s,
+        flown_speed_kept,
+        flown_above_m,
         driven_away_s,
         speed_kept,
         clocks_apart_s,
@@ -896,6 +1040,7 @@ mod tests {
         assert_eq!(report.handovers, 4, "{report:?}");
         assert_eq!(report.driven_handovers, 2, "{report:?}");
         assert_eq!(report.ridden_handovers, 1, "{report:?}");
+        assert_eq!(report.flown_handovers, 1, "{report:?}");
         assert_eq!(report.carried_cents, CARRIED_CENTS, "{report:?}");
     }
 }

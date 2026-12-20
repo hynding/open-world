@@ -8,17 +8,18 @@
 //! handed to this server is kept like one who left a short while ago,
 //! so that their hello puts them where they were.
 
-use super::craft::{Craft, CraftUnit};
+use super::craft::Craft;
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
+use ow_flight::Flyer;
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
-use ow_math::{Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, ReplicatedEntity, Snapshot};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::Bike;
+use ow_vehicles::{Bike, Boat, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -387,24 +388,22 @@ impl PlayServer {
                 self.arriving_rides.remove(&peer);
                 continue;
             };
-            let Some(height) = self
+            // An aeroplane in the air flies on over whatever comes. All
+            // else waits for the ground or the sea floor under it.
+            let flying = ride.kind == RideKind::Aeroplane && !ride.on_ground;
+            let ground = self
                 .ground
                 .height_m(at.latitude_rad, at.longitude_rad)
-                .filter(|_| self.ground.is_ready_at(at.latitude_rad, at.longitude_rad))
-            else {
-                continue;
+                .filter(|_| self.ground.is_ready_at(at.latitude_rad, at.longitude_rad));
+            let height = match ground {
+                Some(ground) if ride.kind.keeps_to_the_ground() => ground,
+                Some(_) => ride.height_m,
+                None if flying => ride.height_m,
+                None => continue,
             };
             self.arriving_rides.remove(&peer);
-            let bike = Bike {
-                heading_rad: ride.heading_rad,
-                speed_m_s: f64::from(ride.speed_m_s),
-                lean_rad: 0.0,
-            };
-            let craft = match ride.kind {
-                RideKind::Motorcycle => Craft::Bike(bike),
-                RideKind::Bicycle => Craft::Cycle(bike),
-            };
             let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
+            let craft = arriving_craft(&ride, height);
             let index = self.add_craft(context, craft, place, ride.heading_rad);
             self.mount(peer, index, context);
             context.ports.telemetry.log(
@@ -453,20 +452,16 @@ impl PlayServer {
         for (peer, player) in &self.players {
             let (latitude_rad, longitude_rad) =
                 (player.place.latitude_rad, player.place.longitude_rad);
-            // On a motorcycle or a bicycle the rider crosses with it.
-            // Whoever flies, sails, dives or surfs stays with the server
-            // they set out on.
+            // Whoever rides, sails, dives in a submersible or flies an
+            // aeroplane crosses with it. A wrecked aeroplane stays, and
+            // so does whoever falls, glides or surfs.
             let ride = match player.riding.map(|index| self.crafts.get(index)) {
                 None => None,
-                Some(Some(CraftUnit {
-                    craft: Craft::Bike(bike),
-                    ..
-                })) => Some((RideKind::Motorcycle, *bike)),
-                Some(Some(CraftUnit {
-                    craft: Craft::Cycle(bike),
-                    ..
-                })) => Some((RideKind::Bicycle, *bike)),
-                Some(_) => continue,
+                Some(Some(unit)) => match handed_ride(&unit.craft, unit.place.height_m) {
+                    Some(ride) => Some(ride),
+                    None => continue,
+                },
+                Some(None) => continue,
             };
             if player.air.is_some()
                 || player.surf.is_some()
@@ -513,11 +508,7 @@ impl PlayServer {
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
                     }),
-                ride: ride.map(|(kind, bike)| HandedRide {
-                    kind,
-                    heading_rad: bike.heading_rad,
-                    speed_m_s: bike.speed_m_s.max(0.0) as f32,
-                }),
+                ride,
             };
             going.push((
                 *peer,
@@ -537,10 +528,14 @@ impl PlayServer {
                     neighbour.name,
                     if handover.car.is_some() {
                         " at the wheel"
-                    } else if handover.ride.is_some() {
-                        " riding"
                     } else {
-                        ""
+                        match handover.ride.map(|ride| ride.kind) {
+                            Some(RideKind::Motorcycle | RideKind::Bicycle) => " riding",
+                            Some(RideKind::Boat) => " at the helm",
+                            Some(RideKind::Submersible) => " in a submersible",
+                            Some(RideKind::Aeroplane) => " flying",
+                            None => "",
+                        }
                     }
                 ),
             );
@@ -579,5 +574,171 @@ impl PlayServer {
             }
             self.moved.insert(peer, seconds);
         }
+    }
+}
+
+/// What a vehicle at a height above the ellipsoid, in metres, is as its
+/// rider is passed on, or nothing when it stays behind: a wrecked
+/// aeroplane does.
+fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
+    let still = HandedRide {
+        kind: RideKind::Motorcycle,
+        heading_rad: 0.0,
+        speed_m_s: 0.0,
+        height_m,
+        climb_m_s: 0.0,
+        throttle: 0.0,
+        on_ground: false,
+    };
+    Some(match craft {
+        Craft::Bike(bike) | Craft::Cycle(bike) => HandedRide {
+            kind: if matches!(craft, Craft::Cycle(_)) {
+                RideKind::Bicycle
+            } else {
+                RideKind::Motorcycle
+            },
+            heading_rad: bike.heading_rad,
+            speed_m_s: bike.speed_m_s.max(0.0) as f32,
+            ..still
+        },
+        Craft::Boat(boat) => HandedRide {
+            kind: RideKind::Boat,
+            heading_rad: boat.heading_rad,
+            speed_m_s: boat.speed_m_s as f32,
+            ..still
+        },
+        Craft::Sub(sub) => HandedRide {
+            kind: RideKind::Submersible,
+            heading_rad: sub.heading_rad,
+            speed_m_s: sub.speed_m_s as f32,
+            climb_m_s: sub.climb_m_s as f32,
+            ..still
+        },
+        Craft::Plane {
+            flyer,
+            throttle,
+            on_ground,
+            wrecked,
+        } => {
+            if *wrecked {
+                return None;
+            }
+            HandedRide {
+                kind: RideKind::Aeroplane,
+                heading_rad: flyer.heading_rad,
+                speed_m_s: flyer.velocity.x.hypot(flyer.velocity.z) as f32,
+                climb_m_s: flyer.velocity.y as f32,
+                throttle: throttle.clamp(0.0, 1.0) as f32,
+                on_ground: *on_ground,
+                ..still
+            }
+        }
+    })
+}
+
+/// The vehicle a rider who was passed on arrives with, moving as it was.
+/// Its height is given apart, since what keeps to the ground arrives at
+/// the height of the ground here.
+fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
+    let at = DVec3::new(0.0, height_m, 0.0);
+    let speed_m_s = f64::from(ride.speed_m_s);
+    let bike = Bike {
+        heading_rad: ride.heading_rad,
+        speed_m_s,
+        lean_rad: 0.0,
+    };
+    match ride.kind {
+        RideKind::Motorcycle => Craft::Bike(bike),
+        RideKind::Bicycle => Craft::Cycle(bike),
+        RideKind::Boat => {
+            let mut boat = Boat::new(at, ride.heading_rad);
+            boat.speed_m_s = speed_m_s;
+            Craft::Boat(boat)
+        }
+        RideKind::Submersible => {
+            let mut sub = Sub::new(at, ride.heading_rad);
+            sub.speed_m_s = speed_m_s;
+            sub.climb_m_s = f64::from(ride.climb_m_s);
+            Craft::Sub(sub)
+        }
+        RideKind::Aeroplane => {
+            let (sin, cos) = ride.heading_rad.sin_cos();
+            let velocity = DVec3::new(sin * speed_m_s, f64::from(ride.climb_m_s), -cos * speed_m_s);
+            let mut flyer = Flyer::new(at, velocity, ride.heading_rad);
+            flyer.heading_rad = ride.heading_rad;
+            Craft::Plane {
+                flyer,
+                throttle: f64::from(ride.throttle),
+                on_ground: ride.on_ground,
+                wrecked: false,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_handed_over_arrives_as_it_left() {
+        let at = DVec3::new(0.0, 120.0, 0.0);
+        let mut boat = Boat::new(at, 0.4);
+        boat.speed_m_s = -2.5;
+        let mut sub = Sub::new(at, 2.0);
+        sub.speed_m_s = 1.5;
+        sub.climb_m_s = -0.5;
+        let mut bike = Bike::new(1.0);
+        bike.speed_m_s = 14.0;
+        let mut flyer = Flyer::new(at, DVec3::new(30.0, 3.0, -40.0), 0.0);
+        flyer.bank_rad = 0.0;
+        for craft in [
+            Craft::Boat(boat),
+            Craft::Sub(sub),
+            Craft::Bike(bike),
+            Craft::Cycle(bike),
+            Craft::Plane {
+                flyer,
+                throttle: 0.5,
+                on_ground: false,
+                wrecked: false,
+            },
+        ] {
+            let ride = handed_ride(&craft, 120.0).unwrap();
+            let bytes = Handover {
+                token: 1,
+                name: "Ada".to_owned(),
+                latitude_rad: 0.5,
+                longitude_rad: -2.0,
+                facing_rad: 0.0,
+                health: 1.0,
+                money_cents: 0,
+                belongings: Vec::new(),
+                car: None,
+                ride: Some(ride),
+            }
+            .encode(7);
+            let (_, taken) = Handover::decode(&bytes).unwrap();
+            let arrived = arriving_craft(&taken.ride.unwrap(), 120.0);
+            let apart = (arrived.velocity() - craft.velocity()).length();
+            assert!(apart < 1.0e-3, "{craft:?} arrived as {arrived:?}");
+            assert_eq!(
+                std::mem::discriminant(&arrived),
+                std::mem::discriminant(&craft)
+            );
+        }
+        // A wrecked aeroplane stays where it fell.
+        assert!(
+            handed_ride(
+                &Craft::Plane {
+                    flyer,
+                    throttle: 0.0,
+                    on_ground: true,
+                    wrecked: true,
+                },
+                3.0
+            )
+            .is_none()
+        );
     }
 }
