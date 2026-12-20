@@ -282,7 +282,11 @@ impl Server {
             let mut sent_bytes = 0;
             for peer in peers {
                 let eye = world.resource::<Eyes>().and_then(|eyes| eyes.of(peer));
+                let own = world
+                    .resource::<Eyes>()
+                    .and_then(|eyes| eyes.figure_of(peer));
                 let view = views.entry(peer).or_default();
+                view.set_own(own);
                 for update in view.updates(
                     &snapshot,
                     eye,

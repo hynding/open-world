@@ -248,6 +248,10 @@ pub struct Roster {
     /// Each member's name and, once they have one, the entity that is
     /// their player.
     pub members: Vec<(String, Option<NetId>)>,
+    /// Players of neighbouring servers who can be seen over an edge:
+    /// each one's name, the server they are on, and the entity they are
+    /// shown as here. They are not members of this session.
+    pub across: Vec<(String, String, NetId)>,
 }
 
 impl Roster {
@@ -259,6 +263,12 @@ impl Roster {
             w.string(name);
             // Identifiers start at 1, so 0 is free to mean none.
             w.varint(figure.map_or(0, |id| id.0));
+        }
+        w.varint(self.across.len() as u64);
+        for (name, server, figure) in &self.across {
+            w.string(name);
+            w.string(server);
+            w.varint(figure.0);
         }
         w.into_bytes()
     }
@@ -273,15 +283,29 @@ impl Roster {
             let figure = r.varint()?;
             members.push((name, (figure != 0).then_some(NetId(figure))));
         }
-        Ok(Self { members })
+        let count = r.count(3)?;
+        let mut across = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = r.string()?.to_owned();
+            let server = r.string()?.to_owned();
+            across.push((name, server, NetId(r.varint()?)));
+        }
+        Ok(Self { members, across })
     }
 
-    /// The name of the member whose player is `figure`.
+    /// The name of the player shown as `figure`: a member of this
+    /// session, or someone seen on a neighbouring server.
     pub fn name_of(&self, figure: NetId) -> Option<&str> {
         self.members
             .iter()
             .find(|(_, id)| *id == Some(figure))
             .map(|(name, _)| name.as_str())
+            .or_else(|| {
+                self.across
+                    .iter()
+                    .find(|(_, _, id)| *id == figure)
+                    .map(|(name, _, _)| name.as_str())
+            })
     }
 }
 
@@ -313,6 +337,7 @@ mod tests {
         };
         let roster = Roster {
             members: vec![("Ada".to_owned(), Some(NetId(7))), ("Bo".to_owned(), None)],
+            across: vec![("Cy".to_owned(), "East".to_owned(), NetId(9))],
         };
         assert_eq!(Hello::decode(&hello.encode()).unwrap(), hello);
         assert_eq!(Welcome::decode(&welcome.encode()).unwrap(), welcome);

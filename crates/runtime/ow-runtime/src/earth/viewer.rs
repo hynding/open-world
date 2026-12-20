@@ -202,6 +202,9 @@ struct Play {
     /// What of the session the log has been told: whether the welcome,
     /// how many members, and whether the ending.
     session_told: (bool, usize, bool),
+    /// Who the log was last told can be seen on neighbouring servers:
+    /// each name with its server.
+    across_told: Vec<(String, String)>,
 }
 
 impl Play {
@@ -277,6 +280,7 @@ impl EarthViewer {
                 notice: (String::new(), 0),
                 talk: (0, 0.0),
                 session_told: (false, 0, false),
+                across_told: Vec::new(),
                 money_cents: None,
             }),
             camera: FlyCamera::new(config.start),
@@ -444,7 +448,19 @@ impl EarthViewer {
                     .find(|entity| entity.id == figure)?;
                 Some((name.as_str(), drawn.transform.translation))
             });
-            widgets.extend(place_names(others, view, viewport));
+            // And those seen on a neighbouring server, over its edge.
+            let across = session
+                .roster
+                .across
+                .iter()
+                .filter_map(|(name, _, figure)| {
+                    let drawn = snapshot
+                        .entities
+                        .iter()
+                        .find(|entity| entity.id == *figure)?;
+                    Some((name.as_str(), drawn.transform.translation))
+                });
+            widgets.extend(place_names(others.chain(across), view, viewport));
         }
         let credits: Vec<&str> = [
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
@@ -539,6 +555,28 @@ impl EarthViewer {
                 names.len(),
                 names.join(", ")
             ));
+        }
+        let mut across: Vec<(String, String)> = session
+            .roster
+            .across
+            .iter()
+            .map(|(name, server, _)| (name.clone(), server.clone()))
+            .collect();
+        across.sort();
+        if across != play.across_told {
+            news.push(if across.is_empty() {
+                "session: nobody is in sight on another server".to_owned()
+            } else {
+                format!(
+                    "session: in sight on another server: {}",
+                    across
+                        .iter()
+                        .map(|(name, server)| format!("{name} on {server}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            play.across_told = across;
         }
         if session.chat_count != play.talk.0 {
             // Only the newest lines are kept, so at most that many are told.

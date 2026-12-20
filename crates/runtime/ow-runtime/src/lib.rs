@@ -22,7 +22,7 @@ pub mod test_scene;
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use lobby::{
     AdminRequest, AdminRequests, Handovers, LobbyRules, Member, Members, OutgoingHandover,
-    ServerKey, ServerName,
+    SeenAcross, ServerKey, ServerName,
 };
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};

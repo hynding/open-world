@@ -60,6 +60,10 @@ const DRIVEN_AWAY_MOST_S: f64 = 3.0;
 /// The least share of its speed a car handed over must still have when
 /// its driver is first told of it on the other server.
 const SPEED_KEPT_LEAST: f32 = 0.5;
+/// The private number of the player who stays on the first server.
+const CY: u64 = 78;
+/// The private number of the player who stays on the second server.
+const BEN: u64 = 79;
 /// How far ahead of the first server's clock the second's starts, in
 /// seconds.
 const CLOCKS_START_APART_S: f64 = 1_800.0;
@@ -282,13 +286,6 @@ impl Pair {
     /// server, to its wheel.
     fn get_in(&mut self, server: usize) -> Result<(), String> {
         self.press_use();
-        eprintln!(
-            "DBG own {:?} told {:?} cars {:?}",
-            self.crosser()
-                .and_then(|(_, seat)| seat.own(&self.servers[0].frame)),
-            self.told_on(server),
-            self.cars_on(server)
-        );
         self.until("getting into the car", 3.0, |pair| {
             pair.told_on(server)
                 .is_some_and(|(activity, _)| activity == PlayerActivity::Driving)
@@ -422,6 +419,53 @@ impl Pair {
         })
     }
 
+    /// The names the player with this private number is told of on
+    /// neighbouring servers, of those their screen has a figure for, in
+    /// order.
+    fn named_across(&self, token: u64) -> Vec<String> {
+        let Some(seat) = self
+            .servers
+            .iter()
+            .flat_map(|table| table.seats.iter())
+            .find(|seat| seat.token == token)
+        else {
+            return Vec::new();
+        };
+        let snapshot = seat.client.snapshot();
+        let mut names: Vec<String> = seat
+            .client
+            .session()
+            .roster
+            .across
+            .iter()
+            .filter(|(_, _, figure)| snapshot.entities.iter().any(|entity| entity.id == *figure))
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Waits until each of the three players is told the names of
+    /// exactly those on the other server.
+    fn until_named(&mut self, ada: &[&str], cy: &[&str], ben: &[&str]) -> Result<(), String> {
+        let told = |pair: &Pair| {
+            [
+                pair.named_across(CROSSER),
+                pair.named_across(CY),
+                pair.named_across(BEN),
+            ]
+        };
+        self.until("names being shown over the edge", 5.0, |pair| {
+            let [a, c, b] = told(pair);
+            a == ada && c == cy && b == ben
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            let [a, c, b] = told(self);
+            format!("{error}: Ada is told of {a:?}, Cy of {c:?} and Ben of {b:?}")
+        })
+    }
+
     fn money(&self) -> Option<i64> {
         let (_, seat) = self.crosser()?;
         lock(&seat.shared)
@@ -521,8 +565,8 @@ pub fn check_handover(
     second.frame = first.frame;
 
     first.sit_as("Ada", CROSSER);
-    first.sit_as("Cy", 78);
-    second.sit_as("Ben", 79);
+    first.sit_as("Cy", CY);
+    second.sit_as("Ben", BEN);
     let mut pair = Pair {
         servers: [first, second],
         links: Vec::new(),
@@ -546,6 +590,8 @@ pub fn check_handover(
     expect(clocks_apart_s < CLOCKS_APART_MOST_S, || {
         format!("the two servers' clocks were {clocks_apart_s:.1} s apart")
     })?;
+    // Each is told who the figures over the edge are.
+    pair.until_named(&["Ben"], &["Ben"], &["Ada", "Cy"])?;
 
     // East, over the edge.
     let (away_out_s, put_out_m, handed_east_m) = pair.cross(1, std::f32::consts::FRAC_PI_2)?;
@@ -573,6 +619,8 @@ pub fn check_handover(
     expect(welcomed.name == "Ada", || {
         format!("the player arrived as {:?}", welcomed.name)
     })?;
+    // Ada is a member here now, and someone over the edge to Cy.
+    pair.until_named(&["Cy"], &["Ada", "Ben"], &["Cy"])?;
 
     // And back west.
     let (away_back_s, put_back_m, _) = pair.cross(0, -std::f32::consts::FRAC_PI_2)?;

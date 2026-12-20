@@ -11,8 +11,8 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
-use crate::Snapshot;
 use crate::lobby::{begin, open};
+use crate::{NetId, Snapshot};
 use ow_wire::WireError;
 
 /// The four bytes a [`Handover`] begins with.
@@ -245,6 +245,8 @@ pub struct Across {
     /// The entities near the edge, as that server has them. Their
     /// identifiers are that server's own.
     pub shown: Snapshot,
+    /// The names of the players among them, by their identifiers there.
+    pub names: Vec<(NetId, String)>,
 }
 
 impl Across {
@@ -255,6 +257,11 @@ impl Across {
         w.string(&self.from);
         w.f64(self.world_seconds);
         w.bytes(&self.shown.encode());
+        w.varint(self.names.len() as u64);
+        for (id, name) in &self.names {
+            w.varint(id.0);
+            w.string(name);
+        }
         w.into_bytes()
     }
 
@@ -266,12 +273,19 @@ impl Across {
         let from = r.string()?.to_owned();
         let world_seconds = r.f64()?;
         let shown = Snapshot::decode(r.bytes()?)?;
+        let count = r.count(2)?;
+        let mut names = Vec::with_capacity(count);
+        for _ in 0..count {
+            let id = NetId(r.varint()?);
+            names.push((id, r.string()?.to_owned()));
+        }
         Ok((
             key,
             Self {
                 from,
                 world_seconds,
                 shown,
+                names,
             },
         ))
     }
@@ -391,6 +405,7 @@ mod tests {
                     appearance: crate::Appearance::Hidden,
                 }],
             },
+            names: vec![(crate::NetId(4), "Ada".to_owned())],
         };
         let bytes = across.encode(5);
         assert_eq!(Across::decode(&bytes).unwrap(), (5, across));

@@ -72,13 +72,21 @@ impl PlayServer {
         let mut messages = Vec::new();
         for neighbour in &self.config.neighbours {
             let mut entities = Vec::new();
-            for player in self.players.values() {
+            let mut names = Vec::new();
+            for (peer, player) in &self.players {
                 if neighbour
                     .area
                     .outside_m(player.place.latitude_rad, player.place.longitude_rad)
                     >= ACROSS_REACH_M
                 {
                     continue;
+                }
+                if let Some(member) = context
+                    .world
+                    .resource::<crate::Members>()
+                    .and_then(|members| members.of(*peer))
+                {
+                    names.push((player.net_id, member.name.clone()));
                 }
                 let mut theirs = vec![(player.entity, player.net_id)];
                 if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
@@ -104,6 +112,7 @@ impl PlayServer {
                 }
             }
             entities.sort_by_key(|entity| entity.id.0);
+            names.sort_by_key(|(id, _)| id.0);
             messages.push(OutgoingHandover {
                 to: neighbour.name.clone(),
                 address: neighbour.address.clone(),
@@ -111,6 +120,7 @@ impl PlayServer {
                     from: from.clone(),
                     world_seconds,
                     shown: Snapshot { tick, entities },
+                    names,
                 }
                 .encode(key),
             });
@@ -187,9 +197,10 @@ impl PlayServer {
                     let _ = context.world.insert(*held, entity.appearance);
                 }
                 None => {
-                    let (held, _) =
+                    let (held, id) =
                         spawn_replicated(context.world, entity.transform, entity.appearance);
                     self.across.insert(key.clone(), held);
+                    self.across_ids.insert(key.clone(), id);
                 }
             }
             still.insert(key);
@@ -201,9 +212,25 @@ impl PlayServer {
             .cloned()
             .collect();
         for key in gone {
+            self.across_ids.remove(&key);
             if let Some(held) = self.across.remove(&key) {
                 context.world.despawn(held);
             }
+        }
+        // Who they are, for this server's own players to be told.
+        let mut seen = Vec::new();
+        if let Some(handovers) = context.world.resource::<Handovers>() {
+            for (from, names) in &handovers.names {
+                for (theirs, name) in names {
+                    if let Some(here) = self.across_ids.get(&(from.clone(), theirs.0)) {
+                        seen.push((name.clone(), from.clone(), *here));
+                    }
+                }
+            }
+        }
+        let seen = crate::SeenAcross(seen);
+        if context.world.resource::<crate::SeenAcross>() != Some(&seen) {
+            context.world.insert_resource(seen);
         }
         if self.across.len() != self.across_told {
             self.across_told = self.across.len();

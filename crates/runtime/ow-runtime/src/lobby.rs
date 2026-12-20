@@ -97,6 +97,13 @@ pub enum AdminRequest {
 #[derive(Debug, Clone, Default)]
 pub struct AdminRequests(pub Vec<AdminRequest>);
 
+/// The players of neighbouring servers that this server shows its own
+/// players over an edge, as a resource of the server's world: each
+/// one's name, the server they are on, and the entity they are shown
+/// as here. Whichever module shows them keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenAcross(pub Vec<(String, String, ow_session::NetId)>);
+
 /// What the server calls itself, as a resource of its world.
 #[derive(Debug, Clone, Default)]
 pub struct ServerName(pub String);
@@ -138,6 +145,10 @@ pub struct Handovers {
     /// What each neighbour last showed this server, by the neighbour's
     /// name, and the second of play it arrived.
     pub shown: BTreeMap<String, (f64, Snapshot)>,
+    /// The names of the players among what each neighbour last showed,
+    /// by the neighbour's name and then by the neighbour's own
+    /// identifier for each player.
+    pub names: BTreeMap<String, Vec<(ow_session::NetId, String)>>,
     /// The moment in each neighbour's world when it last showed this
     /// server anything, in seconds since the start of 1970, by the
     /// neighbour's name. The play session takes them as it reads them.
@@ -477,6 +488,12 @@ impl Lobby {
                                             .clocks
                                             .insert(across.from.clone(), across.world_seconds);
                                     }
+                                    let names = across
+                                        .names
+                                        .into_iter()
+                                        .filter_map(|(id, name)| Some((id, clean_name(&name)?)))
+                                        .collect();
+                                    handovers.names.insert(across.from.clone(), names);
                                     handovers.shown.insert(across.from, (seconds, across.shown));
                                 }
                             }
@@ -554,6 +571,10 @@ impl Lobby {
                     (member.name.clone(), figure)
                 })
                 .collect(),
+            across: world
+                .resource::<SeenAcross>()
+                .map(|seen| seen.0.clone())
+                .unwrap_or_default(),
         };
         if remote && roster != self.roster_sent {
             let bytes = roster.encode();

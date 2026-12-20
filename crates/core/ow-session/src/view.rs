@@ -270,6 +270,12 @@ struct Sent {
     /// Whether it had moved when it was last sent. Where it comes to
     /// rest is sent twice, in case the first is lost.
     moving: bool,
+    /// Whether it is the client's own player and was new to the client,
+    /// or looked different, when it was last sent. It is then sent in
+    /// full once more, in case the first is lost: a client that has
+    /// never been shown its own player has nothing to follow, and would
+    /// wait for the next refresh.
+    again: bool,
 }
 
 /// What the server remembers having sent one client.
@@ -279,6 +285,8 @@ pub struct PeerView {
     /// Bytes this client may still be sent, carried from earlier sends.
     allowance: f64,
     sends: u64,
+    /// The entity that is this client's own player, when it has one.
+    own: Option<NetId>,
     /// Entities the client is being told to forget, and in how many
     /// more updates it will be told: a farewell is said several times
     /// in case one is lost.
@@ -288,6 +296,8 @@ pub struct PeerView {
 struct Due<'a> {
     entity: &'a ReplicatedEntity,
     full: bool,
+    /// Whether the client has not been shown it as it now looks.
+    fresh: bool,
     /// Lower goes first.
     rank: (u8, u64),
 }
@@ -317,6 +327,12 @@ impl PeerView {
     /// How many entities this client holds, as far as the server knows.
     pub fn held(&self) -> usize {
         self.sent.len()
+    }
+
+    /// Says which entity is this client's own player. It is told to
+    /// the client twice when it is new, in case the first is lost.
+    pub fn set_own(&mut self, own: Option<NetId>) {
+        self.own = own;
     }
 
     /// What to send this client now: the entities of `snapshot` within
@@ -360,6 +376,7 @@ impl PeerView {
                 None => due.push(Due {
                     entity,
                     full: true,
+                    fresh: true,
                     rank: (0, millimetres),
                 }),
                 Some(sent) => {
@@ -373,18 +390,28 @@ impl PeerView {
                         due.push(Due {
                             entity,
                             full: true,
+                            fresh: true,
+                            rank: (0, millimetres),
+                        });
+                    } else if sent.again {
+                        due.push(Due {
+                            entity,
+                            full: true,
+                            fresh: false,
                             rank: (0, millimetres),
                         });
                     } else if (moved && turn) || (!moved && sent.moving) {
                         due.push(Due {
                             entity,
                             full: stale,
+                            fresh: false,
                             rank: (1, turn_rank(tick.saturating_sub(sent.told), millimetres)),
                         });
                     } else if stale {
                         due.push(Due {
                             entity,
                             full: true,
+                            fresh: false,
                             rank: (1, turn_rank(tick.saturating_sub(sent.told), millimetres)),
                         });
                     }
@@ -460,6 +487,7 @@ impl PeerView {
                     refreshed,
                     told: tick,
                     moving,
+                    again: due.fresh && self.own == Some(entry.id),
                 },
             );
             if let Some(update) = updates.last_mut() {
@@ -797,6 +825,26 @@ mod tests {
             .abs();
         // The cosine of half of a tenth of a degree.
         assert!(dot > 1.0 - 3.8e-7, "{dot}");
+    }
+
+    #[test]
+    fn a_clients_own_player_is_shown_to_it_twice() {
+        let mut view = PeerView::new();
+        let rules = remote();
+        let eye = Some(DVec3::ZERO);
+        let things = vec![thing(1, 10.0), thing(2, 20.0)];
+        view.set_own(Some(NetId(2)));
+        let first = view.updates(&world(3, things.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&first), 2);
+        // Nothing moved, and the client's own player is sent in full
+        // once more, in case the first was lost.
+        let again = view.updates(&world(6, things.clone()), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&again), 1);
+        assert_eq!(again[0].entries[0].id, NetId(2));
+        assert!(again[0].entries[0].look.is_some());
+        // And then no more.
+        let quiet = view.updates(&world(9, things), eye, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&quiet), 0);
     }
 
     #[test]

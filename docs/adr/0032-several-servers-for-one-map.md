@@ -54,6 +54,21 @@ one server ran the whole of a region for everyone in it.
   apart. A clock held at one hour by its rules is left alone. Play
   messages are version 12.
 
+- **Players over the edge have their names.** `Across` carries the
+  names of the players it shows. The server that takes it tells its own
+  clients, in the roster, who each of those figures is and which server
+  they are on (`Roster::across`, from the `SeenAcross` resource), apart
+  from the members of its own session. A client draws the name over the
+  figure as it does for a member, and its log says who is in sight on
+  another server. Play messages are version 13.
+- **A client is shown its own player twice.** Updates may be lost, and
+  one that first shows an entity is not said again until the refresh a
+  second later. For most entities that is a late arrival; for the
+  client's own player it is a second with nothing to follow, which the
+  longer check met on the walk back. The server now says which entity
+  is a client's own (`PeerView::set_own`), and that one is sent in full
+  a second time when it is new or looks different.
+
 `check_handover` runs two servers with a half of the coast each, on
 separate slow networks. A player walks east over the edge and back.
 Measured on the null adapter: handed over 20.8 m east of the start (the
@@ -86,8 +101,8 @@ those on the far side within 2.2 m of where their own screen has them.
 - **Only players are seen across the edge**, with what they drive or
   ride. Each server still makes its own townspeople, traffic and animals
   on both sides of it, seen only by its own players, and none of those
-  cross. Names are not shown over the heads of players on the other
-  server, and they are not in the list of who is here.
+  cross. Players on the other server are named, and are not in the list
+  of who is here.
 - A player handed over is seen by nobody on the server they left for
   about half a second, until the other server shows them back.
 - A client's lead of its own player stops at a figure shown from across

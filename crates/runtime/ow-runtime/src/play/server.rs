@@ -512,6 +512,8 @@ pub struct PlayServer {
     /// What the neighbouring servers show of theirs near the edge, by
     /// the neighbour's name and its own identifier for the thing.
     across: BTreeMap<(String, u64), Entity>,
+    /// What each of those is known as to this server's clients.
+    across_ids: BTreeMap<(String, u64), NetId>,
     /// How many of those there were when it was last said.
     across_told: usize,
     /// Clients sent here whose handover has yet to arrive, and since
@@ -647,6 +649,7 @@ impl PlayServer {
             arriving: BTreeMap::new(),
             moved: BTreeMap::new(),
             across: BTreeMap::new(),
+            across_ids: BTreeMap::new(),
             across_told: 0,
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
