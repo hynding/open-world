@@ -515,15 +515,35 @@ impl Pair {
             pair.crosser().is_some_and(|(index, _)| index == 0)
         })?;
         let mut arrived = None;
+        // Until the first server has them they are told nothing new,
+        // and what it first tells them must be that they fly: not that
+        // they stand or fall where the aeroplane was.
+        let mut otherwise = None;
         let away_s = self.until("the pilot flying again", 20.0, |pair| {
             match (pair.told_on(0), pair.above_on(0)) {
                 (Some((PlayerActivity::Flying, speed)), Some(above)) => {
                     arrived = Some((speed, above));
                     true
                 }
+                (Some((activity, _)), _) if activity != PlayerActivity::Waiting => {
+                    otherwise = otherwise.or(Some(activity));
+                    false
+                }
                 _ => false,
             }
+        });
+        let away_s = away_s.map_err(|error| {
+            format!(
+                "{error}: they are told {:?}, {:?} m up, after {otherwise:?}",
+                self.told_on(0),
+                self.above_on(0)
+            )
         })?;
+        if let Some(activity) = otherwise {
+            return Err(format!(
+                "the pilot was told they were {activity:?} before they were flying again"
+            ));
+        }
         let (speed, above_m) = arrived.ok_or("the pilot arrived without a speed")?;
         let kept = if left_at_m_s.abs() < SPEED_WORTH_COMPARING_M_S {
             1.0

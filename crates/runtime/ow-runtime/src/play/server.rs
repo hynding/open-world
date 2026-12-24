@@ -241,6 +241,9 @@ struct Player {
     landings: u32,
     splashes: u32,
     world_known: bool,
+    /// True from when they are handed over in or on a vehicle until it
+    /// is put under them.
+    awaits_vehicle: bool,
     /// Whether the scenario's script says the step in progress is done.
     script_done: bool,
     /// The step the script was last told about; it starts at the first.
@@ -786,7 +789,7 @@ impl PlayServer {
             activity
         } else if player.driving.is_some() {
             PlayerActivity::Driving
-        } else if !player.world_known {
+        } else if !player.world_known || player.awaits_vehicle {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
             PlayerActivity::Down
@@ -961,6 +964,7 @@ impl PlayServer {
                 landings: 0,
                 splashes: 0,
                 world_known: false,
+                awaits_vehicle: false,
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
@@ -982,6 +986,13 @@ impl PlayServer {
         }
         if let Some(ride) = rode {
             self.arriving_rides.insert(peer, ride);
+        }
+        // Until it is under them they are told to wait, not that they
+        // stand or fall where it was.
+        if (brought.is_some() || rode.is_some())
+            && let Some(player) = self.players.get_mut(&peer)
+        {
+            player.awaits_vehicle = true;
         }
     }
 

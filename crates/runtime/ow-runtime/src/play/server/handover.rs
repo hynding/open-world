@@ -412,6 +412,11 @@ impl PlayServer {
                 "a player handed over riding has what they rode",
             );
         }
+        // Whoever no longer has a vehicle coming is done waiting for it.
+        for (peer, player) in &mut self.players {
+            player.awaits_vehicle = player.awaits_vehicle
+                && (self.arriving.contains_key(peer) || self.arriving_rides.contains_key(peer));
+        }
     }
 
     /// Takes a car that was driven to a neighbour out of this world.
