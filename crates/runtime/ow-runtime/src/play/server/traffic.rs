@@ -20,7 +20,7 @@ use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, StandIn};
+use ow_session::{Appearance, ServerArea, StandIn};
 use ow_traffic::{
     Ahead, Driver, RoadClass, TrafficRules, length_of, place_on, share_on_road,
     weather_speed_factor,
@@ -286,6 +286,25 @@ pub(super) struct CarShape {
     pub(super) ground_drop: f32,
 }
 
+/// The solid body of a car in traffic of the given size in metres: moved
+/// from place to place, and stopped by nothing.
+pub(super) fn car_body(
+    physics: &mut dyn PhysicsPort,
+    transform: Transform,
+    size: Vec3,
+    ground_drop: f32,
+) -> Option<BodyId> {
+    let body = physics
+        .create_body(BodyDesc::new(BodyKind::Kinematic, transform))
+        .ok()?;
+    let mut collider = ColliderDesc::new(Shape::Cuboid {
+        half_extents_m: size * 0.5,
+    });
+    collider.offset_m = Vec3::new(0.0, size.y * 0.5 - ground_drop, 0.0);
+    let _ = physics.add_collider(body, collider);
+    Some(body)
+}
+
 fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
     let frame = LocalFrame::at(place);
     let rotation = frame.orientation()
@@ -295,6 +314,23 @@ fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform
 }
 
 impl Traffic {
+    /// The cars within sight of any of `viewers`, given in Earth-centred
+    /// metres.
+    pub(super) fn entities_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.cars
+            .iter()
+            .filter(|car| {
+                let at = car.place.to_ecef();
+                viewers
+                    .iter()
+                    .any(|eye| eye.distance(at) <= VANISH_BEYOND_M)
+            })
+            .map(|car| car.entity)
+    }
+
     pub(super) fn new(rules: TrafficRules) -> Self {
         Self {
             rules,
@@ -465,6 +501,7 @@ impl Traffic {
     fn fill(
         &mut self,
         players: &[DVec3],
+        ceded: &[ServerArea],
         share: f64,
         shape: CarShape,
         world: &mut World,
@@ -487,7 +524,11 @@ impl Traffic {
                 slot.as_ref()
                     .is_some_and(|slot| slot.off_below < share * class.busyness())
             });
-            let stays = away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M);
+            let ours = slot
+                .as_ref()
+                .and_then(|(_, slot)| slot.as_ref())
+                .is_none_or(|slot| !PlayServer::is_ceded(ceded, slot.home));
+            let stays = ours && away <= VANISH_BEYOND_M && (wanted || away <= PARK_BEYOND_M);
             if !stays {
                 Self::remove(car, world, physics);
                 if let Some((_, Some(slot))) = slot {
@@ -515,6 +556,7 @@ impl Traffic {
                         || away > APPEAR_WITHIN_M
                         || away < NOT_WITHIN_M
                         || taken.iter().any(|other| other.distance(slot.home) < room)
+                        || PlayServer::is_ceded(ceded, slot.home)
                     {
                         continue;
                     }
@@ -524,17 +566,7 @@ impl Traffic {
                     };
                     let transform = car_transform(at, heading_rad, 0.0);
                     let body = if with_bodies {
-                        physics
-                            .create_body(BodyDesc::new(BodyKind::Kinematic, transform))
-                            .ok()
-                            .inspect(|body| {
-                                let mut collider = ColliderDesc::new(Shape::Cuboid {
-                                    half_extents_m: shape.size * 0.5,
-                                });
-                                collider.offset_m =
-                                    Vec3::new(0.0, shape.size.y * 0.5 - shape.ground_drop, 0.0);
-                                let _ = physics.add_collider(*body, collider);
-                            })
+                        car_body(physics, transform, shape.size, shape.ground_drop)
                     } else {
                         None
                     };
@@ -1043,16 +1075,11 @@ impl PlayServer {
         self.traffic.since_filled += 1;
         if self.traffic.since_filled >= FILL_EVERY_TICKS {
             self.traffic.since_filled = 0;
-            let players: Vec<DVec3> = self
-                .players
-                .values()
-                .filter(|player| player.world_known)
-                .map(|player| player.place.to_ecef())
-                .collect();
+            let players = self.watchers();
             let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);
             let before = self.traffic.count();
             self.traffic
-                .fill(&players, share, shape, context.world, physics);
+                .fill(&players, &self.ceded, share, shape, context.world, physics);
             if (settled || before == 0) && self.traffic.count() > 0 {
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -1095,6 +1122,19 @@ impl PlayServer {
             driven: unit.rider.is_some(),
             moving: unit.rider.is_some() && unit.craft.velocity().length() >= STANDING_M_S,
             heading_rad: None,
+        }));
+        // And what the neighbours show near the edge.
+        in_the_way.extend(self.across_in_the_way().map(|held| {
+            let place = Geodetic::from_ecef(held.transform.translation);
+            let ahead = LocalFrame::at(place)
+                .direction_to_local(held.transform.rotation.rotate(-Vec3::Z).as_dvec3());
+            InTheWay {
+                place,
+                parked: false,
+                driven: held.is_car(),
+                moving: held.is_car() && held.speed_m_s >= STANDING_M_S,
+                heading_rad: held.is_car().then(|| ahead.x.atan2(-ahead.z)),
+            }
         }));
         let weather = self.weather;
         self.traffic.drive(

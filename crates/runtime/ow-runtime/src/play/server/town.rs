@@ -30,7 +30,7 @@ use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_dialogue::{DialogueRequest, DialogueRequestId};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player must be to a shopkeeper to be served, in metres.
@@ -438,7 +438,15 @@ impl Town {
     /// far from all of them. More are out at the hours when more people
     /// are, and `fair` is the share of those that the weather leaves out,
     /// 0 to 1.
-    fn populate(&mut self, players: &[DVec3], world: &mut World, hour: f64, fair: f64, size: Vec3) {
+    fn populate(
+        &mut self,
+        players: &[DVec3],
+        ceded: &[ServerArea],
+        world: &mut World,
+        hour: f64,
+        fair: f64,
+        size: Vec3,
+    ) {
         let share = share_outdoors(hour) * fair.clamp(0.0, 1.0);
         let nearest = |at: DVec3| {
             players
@@ -456,7 +464,9 @@ impl Town {
             let wanted_out = slot
                 .as_ref()
                 .is_some_and(|slot| slot.stays_in_below < share);
-            let stays = slot.is_some()
+            let stays = slot
+                .as_ref()
+                .is_some_and(|slot| !PlayServer::is_ceded(ceded, slot.home))
                 && away <= VANISH_BEYOND_M
                 && (wanted_out || away <= INDOORS_BEYOND_M);
             if !stays {
@@ -473,6 +483,7 @@ impl Town {
                     if slot.out
                         || slot.stays_in_below >= share
                         || nearest(slot.home) > APPEAR_WITHIN_M
+                        || PlayServer::is_ceded(ceded, slot.home)
                     {
                         continue;
                     }
@@ -584,6 +595,23 @@ impl Town {
         self.since_populated = POPULATE_EVERY_TICKS;
         self.settled = here;
         true
+    }
+
+    /// The people on the streets within sight of any of `viewers`, given
+    /// in Earth-centred metres.
+    pub(super) fn entities_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.people
+            .iter()
+            .filter(|person| {
+                let at = person.place.to_ecef();
+                viewers
+                    .iter()
+                    .any(|eye| eye.distance(at) <= VANISH_BEYOND_M)
+            })
+            .map(|person| person.entity)
     }
 
     /// Where the people who stand in a walker's way are, in
@@ -741,6 +769,34 @@ fn refusal(error: &TradeError) -> String {
 }
 
 impl PlayServer {
+    /// The townspeople, the cars in traffic and the vehicles left
+    /// standing within sight of any of `viewers`, given in Earth-centred
+    /// metres.
+    pub(super) fn roaming_near(&self, viewers: &[DVec3]) -> Vec<Entity> {
+        let cars = self
+            .cars
+            .iter()
+            .filter(|unit| !unit.gone && unit.driver.is_none())
+            .map(|unit| (unit.entity, unit.place));
+        let crafts = self
+            .crafts
+            .iter()
+            .filter(|unit| unit.rider.is_none())
+            .map(|unit| (unit.entity, unit.place));
+        let standing = cars.chain(crafts).filter_map(|(entity, place)| {
+            let at = place.to_ecef();
+            viewers
+                .iter()
+                .any(|eye| eye.distance(at) <= VANISH_BEYOND_M)
+                .then_some(entity)
+        });
+        self.town
+            .entities_near(viewers)
+            .chain(self.traffic.entities_near(viewers))
+            .chain(standing)
+            .collect()
+    }
+
     /// What a player starts with.
     pub(super) fn starting_inventory(&self) -> Inventory {
         let economy = &self.town.economy;
@@ -790,15 +846,10 @@ impl PlayServer {
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
-            let players: Vec<DVec3> = self
-                .players
-                .values()
-                .filter(|player| player.world_known)
-                .map(|player| player.place.to_ecef())
-                .collect();
+            let players = self.watchers();
             let fair = self.weather.outdoor_share();
             self.town
-                .populate(&players, context.world, hour, fair, size);
+                .populate(&players, &self.ceded, context.world, hour, fair, size);
         }
         if settled {
             context.ports.telemetry.log(
@@ -821,6 +872,10 @@ impl PlayServer {
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());
+        in_the_way.extend(
+            self.across_in_the_way()
+                .map(|held| Geodetic::from_ecef(held.transform.translation)),
+        );
         let talking: Vec<u64> = self
             .players
             .values()

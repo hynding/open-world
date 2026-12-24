@@ -13,8 +13,9 @@
 //! aeroplane back over the edge in the air. A handover with the wrong
 //! key is not taken.
 
-use super::together::{Seat, Table, table};
-use super::{expect, lock};
+use super::together::{Seat, Table, table_on};
+use super::{Coast, expect, lock};
+use crate::play::PlayConfig;
 use crate::{Handovers, ServerKey};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
@@ -25,7 +26,7 @@ use ow_session::{Appearance, Handover, Neighbour, PlayerActivity, ServerArea, St
 
 /// How far east of the first server's start the edge between the two
 /// halves runs, in metres.
-const EDGE_EAST_M: f64 = 15.0;
+pub(super) const EDGE_EAST_M: f64 = 15.0;
 /// How far east of the first server's start the second server's own
 /// start is, in metres.
 const SECOND_START_EAST_M: f64 = 40.0;
@@ -147,8 +148,8 @@ pub struct HandoverReport {
 
 /// The two servers, the links that carry handovers between them, and
 /// which of them the crossing player is on.
-struct Pair {
-    servers: [Table; 2],
+pub(super) struct Pair {
+    pub(super) servers: [Table; 2],
     /// Connections from one server's host to the other server, kept
     /// until what they carry has arrived.
     links: Vec<Box<dyn NetPort>>,
@@ -177,7 +178,7 @@ impl Pair {
     /// One frame of both servers and everyone on them, and of the
     /// host's part: carrying handovers across and moving the clients
     /// that were told to move.
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         for table in &mut self.servers {
             table.step();
         }
@@ -236,7 +237,7 @@ impl Pair {
         }
     }
 
-    fn until(
+    pub(super) fn until(
         &mut self,
         what: &str,
         seconds: f64,
@@ -252,7 +253,7 @@ impl Pair {
         Err(format!("{what} did not happen within {seconds} s"))
     }
 
-    fn run(&mut self, seconds: f64) {
+    pub(super) fn run(&mut self, seconds: f64) {
         for _ in 0..(seconds * super::RATE_HZ) as u32 {
             self.step();
         }
@@ -685,12 +686,17 @@ impl Pair {
     }
 }
 
-/// Runs the check of two servers on the given physics adapter.
-pub fn check_handover(
+/// Two servers side by side on a coast, with nobody on them: the first
+/// has everything west of the edge, the second everything east of it.
+/// Returns them and the second's area.
+pub(super) fn pair_on(
+    coast: &Coast,
     physics: impl Fn() -> Box<dyn PhysicsPort>,
-) -> Result<HandoverReport, String> {
+    adjust: impl Fn(&mut PlayConfig),
+) -> Result<(Pair, ServerArea), String> {
     let mut halves: Option<(ServerArea, ServerArea)> = None;
-    let mut first = table(physics(), |config| {
+    let mut first = table_on(coast, physics(), |config| {
+        adjust(config);
         let frame = LocalFrame::at(config.start);
         let edge = Geodetic::from_ecef(frame.to_world(DVec3::new(EDGE_EAST_M, 0.0, 0.0)));
         let west = ServerArea {
@@ -713,7 +719,8 @@ pub fn check_handover(
         }];
     })?;
     let (west, east) = halves.ok_or("the first server was not set up")?;
-    let mut second = table(physics(), |config| {
+    let mut second = table_on(coast, physics(), |config| {
+        adjust(config);
         let frame = LocalFrame::at(config.start);
         let mut start =
             Geodetic::from_ecef(frame.to_world(DVec3::new(SECOND_START_EAST_M, 0.0, 0.0)));
@@ -729,20 +736,35 @@ pub fn check_handover(
         }];
     })?;
     first.server.world_mut().insert_resource(ServerKey(KEY));
+    for (table, name) in [(&mut first, "West"), (&mut second, "East")] {
+        table
+            .server
+            .world_mut()
+            .insert_resource(crate::ServerName(name.to_owned()));
+    }
     second.server.world_mut().insert_resource(ServerKey(KEY));
     // Positions are all measured from the first server's start.
     second.frame = first.frame;
+    Ok((
+        Pair {
+            servers: [first, second],
+            links: Vec::new(),
+            standing: [None, None],
+            handovers: 0,
+            across_apart_m: 0.0,
+        },
+        east,
+    ))
+}
 
-    first.sit_as("Ada", CROSSER);
-    first.sit_as("Cy", CY);
-    second.sit_as("Ben", BEN);
-    let mut pair = Pair {
-        servers: [first, second],
-        links: Vec::new(),
-        standing: [None, None],
-        handovers: 0,
-        across_apart_m: 0.0,
-    };
+/// Runs the check of two servers on the given physics adapter.
+pub fn check_handover(
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+) -> Result<HandoverReport, String> {
+    let (mut pair, east) = pair_on(&Coast::new()?, physics, |_| {})?;
+    pair.servers[0].sit_as("Ada", CROSSER);
+    pair.servers[0].sit_as("Cy", CY);
+    pair.servers[1].sit_as("Ben", BEN);
     // Everyone is within sight of the edge, so each is shown the two
     // others whichever server has them.
     pair.until("everyone joining and seeing over the edge", 30.0, |pair| {
@@ -812,8 +834,11 @@ pub fn check_handover(
     })?;
 
     // At the wheel: east over the edge in the first server's car, which
-    // goes too.
-    expect(pair.cars_on(0) == 1 && pair.cars_on(1) == 1, || {
+    // goes too. Each server has a car of its own, stands it where both
+    // servers' players see it, and shows the other its own: two cars on
+    // each, however they are shared out. A car that stayed behind when
+    // its driver was handed over would be a third.
+    expect(pair.cars_on(0) == 2 && pair.cars_on(1) == 2, || {
         format!(
             "the servers began with {} and {} cars",
             pair.cars_on(0),
@@ -830,7 +855,7 @@ pub fn check_handover(
     })?;
     pair.stop_and_get_out(1)?;
     pair.run(1.5);
-    expect(pair.cars_on(0) == 0 && pair.cars_on(1) == 2, || {
+    expect(pair.cars_on(0) == 2 && pair.cars_on(1) == 2, || {
         format!(
             "after a car was driven east the servers have {} and {} cars",
             pair.cars_on(0),
@@ -852,7 +877,7 @@ pub fn check_handover(
     })?;
     pair.stop_and_get_out(0)?;
     pair.run(1.5);
-    expect(pair.cars_on(0) == 1 && pair.cars_on(1) == 1, || {
+    expect(pair.cars_on(0) == 2 && pair.cars_on(1) == 2, || {
         format!(
             "after the car was driven back the servers have {} and {} cars",
             pair.cars_on(0),
@@ -887,7 +912,7 @@ pub fn check_handover(
     pair.stop_and_get_out(1)?;
     pair.run(1.5);
     expect(
-        pair.bikes_on(0) == bikes.0 - 1 && pair.bikes_on(1) == bikes.1 + 1,
+        pair.bikes_on(0) == bikes.0 && pair.bikes_on(1) == bikes.1 && bikes.0 == bikes.1,
         || {
             format!(
                 "the servers had {} and {} motorcycles and bicycles; after one was ridden east they have {} and {}",

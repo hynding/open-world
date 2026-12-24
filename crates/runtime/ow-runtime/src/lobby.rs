@@ -149,6 +149,12 @@ pub struct Handovers {
     /// by the neighbour's name and then by the neighbour's own
     /// identifier for each player.
     pub names: BTreeMap<String, Vec<(ow_session::NetId, String)>>,
+    /// Which of what each neighbour last showed are townspeople, cars in
+    /// traffic and vehicles left standing, by the neighbour's name.
+    pub roaming: BTreeMap<String, BTreeSet<ow_session::NetId>>,
+    /// Where each neighbour's players who can see over the edge are, in
+    /// Earth-centred metres, by the neighbour's name.
+    pub viewers: BTreeMap<String, Vec<ow_math::DVec3>>,
     /// The moment in each neighbour's world when it last showed this
     /// server anything, in seconds since the start of 1970, by the
     /// neighbour's name. The play session takes them as it reads them.
@@ -494,6 +500,13 @@ impl Lobby {
                                         .filter_map(|(id, name)| Some((id, clean_name(&name)?)))
                                         .collect();
                                     handovers.names.insert(across.from.clone(), names);
+                                    handovers.roaming.insert(
+                                        across.from.clone(),
+                                        across.roaming.into_iter().collect(),
+                                    );
+                                    handovers
+                                        .viewers
+                                        .insert(across.from.clone(), across.viewers);
                                     handovers.shown.insert(across.from, (seconds, across.shown));
                                 }
                             }

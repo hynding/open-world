@@ -11,13 +11,15 @@
 use super::craft::Craft;
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
+use ow_entity::Entity;
 use ow_flight::Flyer;
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
+use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
-use ow_session::{Across, Appearance, ReplicatedEntity, Snapshot};
+use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
 use ow_vehicles::{Bike, Boat, Sub};
 
@@ -45,6 +47,48 @@ const ACROSS_HZ: f64 = 10.0;
 /// How long what a neighbour showed is kept without being renewed, in
 /// seconds.
 const ACROSS_KEPT_S: f64 = 1.0;
+/// How near a neighbour's area a player is for the neighbour to put its
+/// townspeople and traffic out for them, in metres: as far as cars in
+/// traffic are kept on the roads from whoever sees them.
+const VIEW_OVER_M: f64 = 300.0;
+/// How little something a neighbour shows moves to be standing, in
+/// metres.
+const STILL_WITHIN_M: f64 = 0.03;
+/// How long it has not moved for before it is standing, in seconds:
+/// a few times as long as it takes the neighbour to show it again.
+const STILL_AFTER_S: f64 = 0.4;
+
+impl HeldAcross {
+    /// Whether it is a car.
+    pub(super) fn is_car(&self) -> bool {
+        self.car_size.is_some()
+    }
+}
+
+/// Something a neighbour shows, as it is kept in this server's world.
+pub(super) struct HeldAcross {
+    entity: Entity,
+    /// What it is known as to this server's clients.
+    id: NetId,
+    /// The solid body of a car in traffic or one left standing.
+    body: Option<BodyId>,
+    /// Whether it is nobody's: one of the townspeople, a car in traffic
+    /// or a vehicle left standing.
+    roams: bool,
+    /// The size of a car, in metres, and how far below its origin its
+    /// wheels reach. Nothing for what is not a car.
+    car_size: Option<(Vec3, f32)>,
+    /// Whether it is a person.
+    person: bool,
+    /// Where it is and which way it faces.
+    pub(super) transform: Transform,
+    /// Where it was when it last moved, in Earth-centred metres, and
+    /// when that was, in seconds of play.
+    at: DVec3,
+    moved_s: f64,
+    /// How fast it goes, in metres per second.
+    pub(super) speed_m_s: f64,
+}
 /// How far ahead a neighbour's clock may be, in seconds of play, before
 /// this server puts its own forward. What a neighbour says of its clock
 /// is a moment old when it arrives, so two servers that agree each see
@@ -114,6 +158,43 @@ impl PlayServer {
                     }
                 }
             }
+            // The townspeople and the traffic this server puts out, and
+            // vehicles left standing with nobody in them, near anyone of the neighbour's who can see them.
+            let theirs = context
+                .world
+                .resource::<Handovers>()
+                .and_then(|handovers| handovers.viewers.get(&neighbour.name))
+                .cloned()
+                .unwrap_or_default();
+            let mut roaming = Vec::new();
+            for entity in self.roaming_near(&theirs) {
+                let (Some(transform), Some(appearance), Some(replicated)) = (
+                    context.world.get::<Transform>(entity),
+                    context.world.get::<Appearance>(entity),
+                    context.world.get::<ow_session::Replicated>(entity),
+                ) else {
+                    continue;
+                };
+                if *appearance != Appearance::Hidden {
+                    roaming.push(replicated.id);
+                    entities.push(ReplicatedEntity {
+                        id: replicated.id,
+                        transform: *transform,
+                        appearance: appearance.clone(),
+                    });
+                }
+            }
+            let viewers = self
+                .players
+                .values()
+                .filter(|player| {
+                    neighbour
+                        .area
+                        .outside_m(player.place.latitude_rad, player.place.longitude_rad)
+                        < VIEW_OVER_M
+                })
+                .map(|player| player.place.to_ecef())
+                .collect();
             entities.sort_by_key(|entity| entity.id.0);
             names.sort_by_key(|(id, _)| id.0);
             messages.push(OutgoingHandover {
@@ -124,6 +205,8 @@ impl PlayServer {
                     world_seconds,
                     shown: Snapshot { tick, entities },
                     names,
+                    roaming,
+                    viewers,
                 }
                 .encode(key),
             });
@@ -170,11 +253,69 @@ impl PlayServer {
         }
     }
 
+    /// Whether this server puts out the townspeople and the traffic that
+    /// start at a place, in Earth-centred metres: everywhere but in the
+    /// area of a neighbour that is there to do it.
+    pub(super) fn is_ceded(ceded: &[ServerArea], at: DVec3) -> bool {
+        if ceded.is_empty() {
+            return false;
+        }
+        let at = Geodetic::from_ecef(at);
+        ceded
+            .iter()
+            .any(|area| area.contains(at.latitude_rad, at.longitude_rad))
+    }
+
+    /// Everyone this server puts townspeople and traffic out for, in
+    /// Earth-centred metres: its own players, and the neighbours' who
+    /// can see over the edge.
+    pub(super) fn watchers(&self) -> Vec<DVec3> {
+        self.players
+            .values()
+            .filter(|player| player.world_known)
+            .map(|player| player.place.to_ecef())
+            .chain(self.viewers.iter().map(|at| at.to_ecef()))
+            .collect()
+    }
+
+    /// Notes which neighbours are there, and where their players who can
+    /// see over the edge are.
+    fn note_neighbours(&mut self, seconds: f64, context: &ServerContext<'_>) {
+        self.viewers.clear();
+        self.ceded.clear();
+        let Some(area) = self.config.area else {
+            return;
+        };
+        let Some(handovers) = context.world.resource::<Handovers>() else {
+            return;
+        };
+        for neighbour in &self.config.neighbours {
+            let heard = handovers
+                .shown
+                .get(&neighbour.name)
+                .is_some_and(|(since, _)| seconds - since <= ACROSS_KEPT_S);
+            if !heard {
+                continue;
+            }
+            self.ceded.push(neighbour.area);
+            for at in handovers.viewers.get(&neighbour.name).into_iter().flatten() {
+                let at = Geodetic::from_ecef(*at);
+                // Whoever is far from this area sees nothing of it, and
+                // the ground around them is not loaded for them.
+                if area.outside_m(at.latitude_rad, at.longitude_rad) < VIEW_OVER_M {
+                    self.viewers.push(at);
+                }
+            }
+        }
+    }
+
     /// Puts into this server's world what its neighbours last showed
-    /// of theirs near the edge: to be seen, not to be touched.
+    /// of theirs near the edge. Cars in traffic and cars left standing are
+    /// solid, like this server's own; everything else is to be seen, not to be touched.
     pub(super) fn take_across(&mut self, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
-        let shown: Vec<(String, ReplicatedEntity)> = context
+        self.note_neighbours(seconds, context);
+        let shown: Vec<(String, bool, ReplicatedEntity)> = context
             .world
             .resource::<Handovers>()
             .map(|handovers| {
@@ -183,28 +324,101 @@ impl PlayServer {
                     .iter()
                     .filter(|(_, (since, _))| seconds - since <= ACROSS_KEPT_S)
                     .flat_map(|(from, (_, snapshot))| {
-                        snapshot
-                            .entities
-                            .iter()
-                            .map(|entity| (from.clone(), entity.clone()))
+                        let roaming = handovers.roaming.get(from);
+                        snapshot.entities.iter().map(move |entity| {
+                            let roams = roaming.is_some_and(|ids| ids.contains(&entity.id));
+                            (from.clone(), roams, entity.clone())
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default();
+        let with_bodies = context.ports.physics.capabilities().collisions;
         let mut still = std::collections::BTreeSet::new();
-        for (from, entity) in shown {
+        for (from, roams, entity) in shown {
             let key = (from, entity.id.0);
-            match self.across.get(&key) {
-                Some(held) => {
-                    let _ = context.world.insert(*held, entity.transform);
-                    let _ = context.world.insert(*held, entity.appearance);
+            let at = entity.transform.translation;
+            if let Some(held) = self.across.get_mut(&key) {
+                let moved_m = held.at.distance(at);
+                let passed_s = seconds - held.moved_s;
+                if moved_m > STILL_WITHIN_M {
+                    held.speed_m_s = moved_m / passed_s.max(1.0 / ACROSS_HZ);
+                    held.at = at;
+                    held.moved_s = seconds;
+                } else if passed_s > STILL_AFTER_S {
+                    held.speed_m_s = 0.0;
                 }
-                None => {
-                    let (held, id) =
-                        spawn_replicated(context.world, entity.transform, entity.appearance);
-                    self.across.insert(key.clone(), held);
-                    self.across_ids.insert(key.clone(), id);
+                held.transform = entity.transform;
+                if held.roams != roams {
+                    // Someone got into it or out of it.
+                    held.roams = roams;
+                    if let Some(body) = held.body.take() {
+                        let _ = context.ports.physics.remove_body(body);
+                    }
+                    held.body = held.car_size.filter(|_| roams && with_bodies).and_then(
+                        |(size, ground_drop)| {
+                            super::traffic::car_body(
+                                &mut *context.ports.physics,
+                                entity.transform,
+                                size,
+                                ground_drop,
+                            )
+                        },
+                    );
                 }
+                let _ = context.world.insert(held.entity, entity.transform);
+                let _ = context.world.insert(held.entity, entity.appearance);
+                if let Some(body) = held.body {
+                    let _ = context
+                        .ports
+                        .physics
+                        .set_body_transform(body, entity.transform);
+                }
+            } else {
+                let person = matches!(
+                    &entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Person,
+                        ..
+                    }
+                );
+                let car_size = match &entity.appearance {
+                    Appearance::Figure {
+                        kind: StandIn::Car,
+                        size,
+                        ground_drop,
+                        ..
+                    } => Some((*size, *ground_drop)),
+                    _ => None,
+                };
+                let body =
+                    car_size
+                        .filter(|_| roams && with_bodies)
+                        .and_then(|(size, ground_drop)| {
+                            super::traffic::car_body(
+                                &mut *context.ports.physics,
+                                entity.transform,
+                                size,
+                                ground_drop,
+                            )
+                        });
+                let (held, id) =
+                    spawn_replicated(context.world, entity.transform, entity.appearance);
+                self.across.insert(
+                    key.clone(),
+                    HeldAcross {
+                        entity: held,
+                        id,
+                        body,
+                        roams,
+                        car_size,
+                        person,
+                        transform: entity.transform,
+                        at,
+                        moved_s: seconds,
+                        speed_m_s: 0.0,
+                    },
+                );
             }
             still.insert(key);
         }
@@ -215,9 +429,11 @@ impl PlayServer {
             .cloned()
             .collect();
         for key in gone {
-            self.across_ids.remove(&key);
             if let Some(held) = self.across.remove(&key) {
-                context.world.despawn(held);
+                context.world.despawn(held.entity);
+                if let Some(body) = held.body {
+                    let _ = context.ports.physics.remove_body(body);
+                }
             }
         }
         // Who they are, for this server's own players to be told.
@@ -225,8 +441,8 @@ impl PlayServer {
         if let Some(handovers) = context.world.resource::<Handovers>() {
             for (from, names) in &handovers.names {
                 for (theirs, name) in names {
-                    if let Some(here) = self.across_ids.get(&(from.clone(), theirs.0)) {
-                        seen.push((name.clone(), from.clone(), *here));
+                    if let Some(held) = self.across.get(&(from.clone(), theirs.0)) {
+                        seen.push((name.clone(), from.clone(), held.id));
                     }
                 }
             }
@@ -235,17 +451,39 @@ impl PlayServer {
         if context.world.resource::<crate::SeenAcross>() != Some(&seen) {
             context.world.insert_resource(seen);
         }
-        if self.across.len() != self.across_told {
-            self.across_told = self.across.len();
+        let roaming = self.across.values().filter(|held| held.roams).count();
+        let told = (self.across.len() - roaming, roaming);
+        if told.0 != self.across_told.0 {
             context.ports.telemetry.log(
-                ow_port_telemetry::Severity::Info,
+                Severity::Info,
                 "play",
                 &format!(
                     "the neighbouring servers show {} of their players and vehicles near the edge",
-                    self.across_told
+                    told.0
                 ),
             );
         }
+        // How many townspeople and cars there are changes all the time:
+        // it is said when they first come and when the last has gone.
+        if (told.1 == 0) != (self.across_told.1 == 0) {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "the neighbouring servers show {} of their townspeople, cars in traffic and vehicles left standing",
+                    told.1
+                ),
+            );
+        }
+        self.across_told = told;
+    }
+
+    /// What the neighbours show that walkers and drivers here must not
+    /// walk or drive into: everything but their townspeople.
+    pub(super) fn across_in_the_way(&self) -> impl Iterator<Item = &HeldAcross> {
+        self.across
+            .values()
+            .filter(|held| !(held.person && held.roams))
     }
 
     /// Gives a place to every player the neighbours have handed over

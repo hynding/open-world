@@ -9,7 +9,7 @@ use crate::NetId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The version of these messages' wire format.
-pub const LOBBY_FORMAT_VERSION: u32 = 1;
+pub const LOBBY_FORMAT_VERSION: u32 = 2;
 /// The four bytes a [`Hello`] begins with.
 pub const HELLO_MAGIC: [u8; 4] = *b"OWHI";
 /// The four bytes a [`Welcome`] begins with.

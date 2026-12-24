@@ -13,6 +13,7 @@
 
 use crate::lobby::{begin, open};
 use crate::{NetId, Snapshot};
+use ow_math::DVec3;
 use ow_wire::WireError;
 
 /// The four bytes a [`Handover`] begins with.
@@ -377,7 +378,18 @@ pub struct Across {
     pub shown: Snapshot,
     /// The names of the players among them, by their identifiers there.
     pub names: Vec<(NetId, String)>,
+    /// Which of them are nobody's, by their identifiers there:
+    /// townspeople, cars in traffic and vehicles left standing.
+    pub roaming: Vec<NetId>,
+    /// Where that server's players who can see over the edge are, in
+    /// Earth-centred metres. The server told puts its own townspeople
+    /// and traffic out for them as it does for its own players.
+    pub viewers: Vec<DVec3>,
 }
+
+/// The furthest from the middle of the Earth a viewer may be said to be,
+/// in metres.
+const MAX_VIEWER_FROM_MIDDLE_M: f64 = 1.0e7;
 
 impl Across {
     /// Encodes the message with the key the servers share.
@@ -391,6 +403,16 @@ impl Across {
         for (id, name) in &self.names {
             w.varint(id.0);
             w.string(name);
+        }
+        w.varint(self.roaming.len() as u64);
+        for id in &self.roaming {
+            w.varint(id.0);
+        }
+        w.varint(self.viewers.len() as u64);
+        for at in &self.viewers {
+            w.f64(at.x);
+            w.f64(at.y);
+            w.f64(at.z);
         }
         w.into_bytes()
     }
@@ -409,6 +431,21 @@ impl Across {
             let id = NetId(r.varint()?);
             names.push((id, r.string()?.to_owned()));
         }
+        let count = r.count(1)?;
+        let mut roaming = Vec::with_capacity(count);
+        for _ in 0..count {
+            roaming.push(NetId(r.varint()?));
+        }
+        let count = r.count(24)?;
+        let mut viewers = Vec::with_capacity(count);
+        for _ in 0..count {
+            let at = DVec3::new(r.f64()?, r.f64()?, r.f64()?);
+            // One that is nowhere on the Earth is left out, not a reason
+            // to leave out the rest.
+            if at.length() < MAX_VIEWER_FROM_MIDDLE_M {
+                viewers.push(at);
+            }
+        }
         Ok((
             key,
             Self {
@@ -416,6 +453,8 @@ impl Across {
                 world_seconds,
                 shown,
                 names,
+                roaming,
+                viewers,
             },
         ))
     }
@@ -596,14 +635,21 @@ mod tests {
                 }],
             },
             names: vec![(crate::NetId(4), "Ada".to_owned())],
+            roaming: vec![crate::NetId(6), crate::NetId(900)],
+            viewers: vec![DVec3::new(-2.5e6, -4.6e6, 3.5e6)],
         };
         let bytes = across.encode(5);
-        assert_eq!(Across::decode(&bytes).unwrap(), (5, across));
+        assert_eq!(Across::decode(&bytes).unwrap(), (5, across.clone()));
         assert_eq!(
             crate::message_kind(&bytes),
             Some(crate::MessageKind::Across)
         );
         assert!(Across::decode(&bytes[..bytes.len() - 2]).is_err());
+        // A viewer who is nowhere on the Earth is left out.
+        let mut lost = across.clone();
+        lost.viewers.push(DVec3::new(f64::NAN, 0.0, 0.0));
+        lost.viewers.push(DVec3::new(1.0e12, 0.0, 0.0));
+        assert_eq!(Across::decode(&lost.encode(5)).unwrap(), (5, across));
     }
 
     #[test]

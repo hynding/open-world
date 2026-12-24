@@ -530,11 +530,15 @@ pub struct PlayServer {
     moved: BTreeMap<PeerId, f64>,
     /// What the neighbouring servers show of theirs near the edge, by
     /// the neighbour's name and its own identifier for the thing.
-    across: BTreeMap<(String, u64), Entity>,
-    /// What each of those is known as to this server's clients.
-    across_ids: BTreeMap<(String, u64), NetId>,
-    /// How many of those there were when it was last said.
-    across_told: usize,
+    across: BTreeMap<(String, u64), handover::HeldAcross>,
+    /// How many of those are players and their vehicles, and how many
+    /// townspeople and cars in traffic, when it was last said.
+    across_told: (usize, usize),
+    /// Where the neighbours' players who can see over the edge are.
+    viewers: Vec<Geodetic>,
+    /// The areas of the neighbours heard from of late: they put out the
+    /// townspeople and the traffic there, and this server does not.
+    ceded: Vec<ow_session::ServerArea>,
     /// Clients sent here whose handover has yet to arrive, and since
     /// when, in seconds of play.
     waiting: BTreeMap<PeerId, f64>,
@@ -671,8 +675,9 @@ impl PlayServer {
             arriving_rides: BTreeMap::new(),
             moved: BTreeMap::new(),
             across: BTreeMap::new(),
-            across_ids: BTreeMap::new(),
-            across_told: 0,
+            across_told: (0, 0),
+            viewers: Vec::new(),
+            ceded: Vec::new(),
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             playback: None,
@@ -2083,6 +2088,9 @@ impl ServerModule for PlayServer {
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         places.extend(self.car_spots());
         places.extend(self.crafts.iter().map(|unit| unit.place));
+        // And around the neighbours' players who can see over the edge:
+        // what goes about on this side of it is put out for them too.
+        places.extend(self.viewers.iter().copied());
         // And where a neighbour's player is about to arrive.
         places.extend(
             self.parked

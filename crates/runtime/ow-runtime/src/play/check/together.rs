@@ -290,7 +290,15 @@ pub(super) fn table(
     physics: Box<dyn PhysicsPort>,
     adjust: impl FnOnce(&mut PlayConfig),
 ) -> Result<Table, String> {
-    let coast = Coast::new()?;
+    table_on(&Coast::new()?, physics, adjust)
+}
+
+/// The same on a coast of the caller's choosing.
+pub(super) fn table_on(
+    coast: &Coast,
+    physics: Box<dyn PhysicsPort>,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<Table, String> {
     let hub = NetHub::new(6);
     let mut server_ports = ServerPorts::null();
     server_ports.physics = physics;

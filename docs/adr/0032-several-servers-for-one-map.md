@@ -99,9 +99,8 @@ those on the far side within 2.2 m of where their own screen has them.
 ## Not done
 
 - **Only players are seen across the edge**, with what they drive or
-  ride. Each server still makes its own townspeople, traffic and animals
-  on both sides of it, seen only by its own players, and none of those
-  cross. Players on the other server are named, and are not in the list
+  ride. (Townspeople, traffic and vehicles left standing are shared
+  since 0034; each server still makes its own animals.) Players on the other server are named, and are not in the list
   of who is here.
 - A player handed over is seen by nobody on the server they left for
   about half a second, until the other server shows them back.
