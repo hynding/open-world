@@ -37,6 +37,7 @@ mod traffic;
 mod weather;
 mod wildlife;
 
+pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
 pub use fire::Ignite;
@@ -337,6 +338,12 @@ impl Around<'_> {
 
     /// What the physics adapter has in the way of a move.
     fn sweep_solid(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+        self.sweep_body(feet, motion).map(|(blocked, _)| blocked)
+    }
+
+    /// What the physics adapter has in the way of a move, and which
+    /// body it is.
+    fn sweep_body(&self, feet: DVec3, motion: DVec3) -> Option<(Blocked, BodyId)> {
         if !self.physics.capabilities().shape_casts {
             return None;
         }
@@ -362,13 +369,16 @@ impl Around<'_> {
             distance,
             self.ignore,
         )?;
-        Some(Blocked {
-            distance_m: hit.distance_m,
-            normal: self
-                .frame
-                .direction_to_local(hit.normal.as_dvec3())
-                .as_vec3(),
-        })
+        Some((
+            Blocked {
+                distance_m: hit.distance_m,
+                normal: self
+                    .frame
+                    .direction_to_local(hit.normal.as_dvec3())
+                    .as_vec3(),
+            },
+            hit.body,
+        ))
     }
 
     fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
@@ -539,6 +549,8 @@ pub struct PlayServer {
     /// The kind of weather last written to the log.
     weather_told: Option<WeatherKind>,
     props: Vec<Prop>,
+    /// How the motorcycle and the other vehicles have gone.
+    craft_watch: CraftWatch,
     world_spawned: bool,
     origin: Option<DVec3>,
     rule_problem: Option<String>,
@@ -668,6 +680,7 @@ impl PlayServer {
             weather: Weather::fair(),
             weather_told: None,
             props: Vec::new(),
+            craft_watch: CraftWatch::default(),
             world_spawned: false,
             origin: None,
             rule_problem,

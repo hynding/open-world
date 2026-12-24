@@ -20,6 +20,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
@@ -93,6 +94,26 @@ const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
 const SUB_MOORING_DEPTH_M: f64 = 3.5;
 /// How far from the boat the submersible must lie, in metres.
 const SUB_CLEAR_OF_BOAT_M: f64 = 8.0;
+
+/// The heaviest loose thing a motorcycle or bicycle shoves out of its
+/// way and rides on, as a share of its own mass. Anything heavier stops
+/// it as a wall does.
+const SHOVED_MASS_SHARE: f64 = 0.5;
+/// The slowest a shoved thing is sent off, in metres per second: a rider
+/// setting off against it still moves it.
+const SHOVE_LEAST_M_S: f64 = 1.5;
+/// How much faster than what shoved it a shoved thing leaves, as a
+/// share of that speed.
+const SHOVE_AHEAD_SHARE: f64 = 1.3;
+
+/// How the vehicles here have gone, kept as a resource of the server's
+/// world for checks and tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CraftWatch {
+    /// How many times a motorcycle or bicycle has shoved a loose thing
+    /// out of its way.
+    pub shoved: u32,
+}
 
 /// The rules for everything in this module.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -992,6 +1013,9 @@ impl PlayServer {
         let weather = self.weather;
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
         let mut told: Vec<String> = Vec::new();
+        // Loose things a motorcycle or bicycle ran into, and the push
+        // each is given, in kilogram metres per second in the world.
+        let mut shoved: Vec<(BodyId, DVec3)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
             let frame = frame_under(unit.place);
             let around = Around {
@@ -1175,9 +1199,25 @@ impl PlayServer {
                     let (east, south) = bike.step(dt, &moving, &controls, slope);
                     let mut motion = DVec3::new(east, 0.0, south);
                     let feet = DVec3::new(0.0, here, 0.0);
-                    if let Some(blocked) = around.sweep(feet, motion)
-                        && blocked.distance_m < motion.length()
-                    {
+                    let blocked = around
+                        .sweep(feet, motion)
+                        .filter(|blocked| blocked.distance_m < motion.length());
+                    // A loose thing much lighter than the bike is shoved
+                    // on ahead and the bike rides on, a little slower.
+                    let loose = blocked.and_then(|blocked| {
+                        let (solid, body) = around.sweep_body(feet, motion)?;
+                        let prop = self.props.iter().find(|prop| prop.body == body)?;
+                        (solid.distance_m <= blocked.distance_m
+                            && f64::from(prop.mass_kg) <= moving.mass_kg * SHOVED_MASS_SHARE)
+                            .then_some((solid.distance_m, body, f64::from(prop.mass_kg)))
+                    });
+                    if let Some((distance_m, body, mass_kg)) = loose {
+                        let along = motion.normalize_or(DVec3::ZERO);
+                        let sent_m_s = (bike.speed_m_s * SHOVE_AHEAD_SHARE).max(SHOVE_LEAST_M_S);
+                        shoved.push((body, frame.direction_to_world(along) * (sent_m_s * mass_kg)));
+                        bike.speed_m_s *= moving.mass_kg / (moving.mass_kg + mass_kg);
+                        motion = along * (distance_m - 0.05).max(0.0);
+                    } else if let Some(blocked) = blocked {
                         // Into a wall: the bike stops and the rider feels it.
                         let hit = bike.speed_m_s;
                         bike.speed_m_s = 0.0;
@@ -1214,6 +1254,14 @@ impl PlayServer {
         for line in told {
             context.ports.telemetry.log(Severity::Info, "play", &line);
         }
+
+        if !shoved.is_empty() {
+            self.craft_watch.shoved += shoved.len() as u32;
+            for (body, push) in shoved {
+                let _ = context.ports.physics.apply_impulse(body, push.as_vec3());
+            }
+        }
+        context.world.insert_resource(self.craft_watch);
 
         // Riders hurt in a crash, and riders tipped out.
         for (peer, index, speed) in thrown {
