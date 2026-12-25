@@ -22,7 +22,7 @@ pub use hud::{Hud, Minimap};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
 pub use server::{
     Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
-    HOST_FUNCTIONS, Ignite, LawWatch, PetWatch, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
-    Shake, SurfWatch, SurgeWatch, TimeRules, TrafficWatch, WheelWatch,
+    HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, PetWatch, PlayConfig, PlayServer, PowerWatch,
+    QuakeWatch, Shake, SurfWatch, SurgeWatch, TimeRules, TrafficWatch, WheelWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};

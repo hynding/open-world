@@ -6,6 +6,7 @@
 //! session on the server, status and snapshots back) and is the same for
 //! every physics adapter, so an adapter's own tests can call it.
 
+use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
@@ -37,6 +38,7 @@ mod fire;
 mod fishing;
 mod handover;
 mod junctions;
+mod kerb;
 mod knock;
 mod lamp;
 mod law;
@@ -74,6 +76,7 @@ pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
 pub use junctions::{JunctionReport, check_junctions};
+pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
 pub use lamp::{LampReport, check_lamp};
 pub use law::{LawReport, check_law};
@@ -914,11 +917,23 @@ impl Session {
     }
 
     /// Where every car in traffic is, in metres east and north of the
-    /// start.
+    /// start. Cars parked at the kerb are not in traffic.
     fn traffic(&self) -> Vec<(f64, f64)> {
+        let parked: Vec<Geodetic> = self
+            .simulation
+            .server()
+            .and_then(|server| server.world().resource::<KerbWatch>())
+            .map(|kerb| kerb.out.iter().map(|(at, _)| *at).collect())
+            .unwrap_or_default();
+        let is_parked = |place: &&Geodetic| {
+            parked
+                .iter()
+                .any(|at| at.to_ecef().distance(place.to_ecef()) < 0.5)
+        };
         lock(&self.shared)
             .traffic
             .iter()
+            .filter(|place| !is_parked(place))
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());
                 (local.x, -local.z)

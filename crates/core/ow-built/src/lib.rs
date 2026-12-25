@@ -12,6 +12,7 @@
 
 mod lights;
 mod mesh;
+mod parking;
 mod polygon;
 mod tile;
 
@@ -24,6 +25,7 @@ pub use mesh::{
     WALL_SECTIONS, breach_of, buildings_mesh, buildings_mesh_as, door_of, roads_mesh, trees_mesh,
     trees_mesh_as, trunk_of, wall_section_near,
 };
+pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Building, BuiltTile, BuiltTileError, GeoPoint, Label, LabelKind,

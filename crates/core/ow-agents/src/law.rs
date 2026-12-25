@@ -20,6 +20,8 @@ rule_struct! {
         knock_heat: 2.0,
         /// The attention running into a car in traffic draws.
         collision_heat: 1.0,
+        /// The attention driving off in someone's parked car draws.
+        take_car_heat: 2.0,
         /// Attention at or above this earns a warning.
         warn_at: 1.0,
         /// Attention at or above this sends an officer.

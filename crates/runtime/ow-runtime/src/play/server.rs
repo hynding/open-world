@@ -26,6 +26,7 @@ mod damage;
 mod fire;
 mod fishing;
 mod handover;
+mod kerb;
 mod pet;
 mod power;
 mod quake;
@@ -47,6 +48,7 @@ use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
+pub use kerb::KerbWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -539,6 +541,7 @@ pub struct PlayServer {
     gear: GearRules,
     town: Town,
     traffic: traffic::Traffic,
+    kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
     quakes: quake::Quakes,
@@ -713,6 +716,7 @@ impl PlayServer {
             gear,
             town: Town::new(economy, conflict_rules, law_rules),
             traffic: traffic::Traffic::new(traffic_rules),
+            kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             quakes: quake::Quakes::new(quake_rules),
@@ -1123,7 +1127,8 @@ impl PlayServer {
     }
 
     /// Stands a car on the ground at a place, facing a compass direction
-    /// in radians, with a share of its strength from 0 to 1. It stands on
+    /// in radians, with a share of its strength from 0 to 1, painted
+    /// `color`. It stands on
     /// the terrain, or on the deck `deck_m` says is there. Gives the
     /// number the car is known by, or `None` while there is no ground
     /// there or the physics will not have it.
@@ -1133,6 +1138,7 @@ impl PlayServer {
         deck_m: Option<f64>,
         heading_rad: f64,
         health: f64,
+        color: [f32; 4],
         context: &mut ServerContext<'_>,
     ) -> Option<usize> {
         let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
@@ -1183,7 +1189,7 @@ impl PlayServer {
             Appearance::Figure {
                 kind: StandIn::Car,
                 size: Vec3::new(w, rules.height_m as f32, l),
-                color: CAR_COLOR,
+                color,
                 ground_drop: car.rest_height_m(),
             },
         );
@@ -1256,7 +1262,14 @@ impl PlayServer {
             return;
         }
         self.world_spawned = true;
-        let _ = self.put_car(car_at, car_deck_m, car_heading_rad, car_health, context);
+        let _ = self.put_car(
+            car_at,
+            car_deck_m,
+            car_heading_rad,
+            car_health,
+            CAR_COLOR,
+            context,
+        );
         let physics = context.ports.physics.as_mut();
 
         // Loose objects need something to rest on.
@@ -1522,6 +1535,10 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
             return;
         }
+        // Somebody else's car comes last: there is one outside most doors.
+        if !in_a_car && !car_in_reach && self.use_kerb(peer, context) {
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -1747,6 +1764,7 @@ impl PlayServer {
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
+                .or_else(|| self.kerb_prompt(here))
                 .unwrap_or_default()
         }
     }
@@ -2323,6 +2341,7 @@ impl ServerModule for PlayServer {
         self.step_surge(context);
         self.step_town(dt, context);
         self.step_traffic(dt, context);
+        self.step_kerb(dt, context);
         self.step_wildlife(dt, context);
         self.step_pets(dt, context);
         self.step_fishing(dt, context);

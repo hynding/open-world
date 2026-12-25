@@ -7,6 +7,9 @@ rule_struct! {
     pub struct TrafficRules under "traffic" {
         /// The number of cars is multiplied by this; 0 empties the roads.
         density: 1.0,
+        /// The share of the places at the kerb of a residential street that
+        /// have a car parked in them, 0 to 1.
+        parked_share: 0.35,
         /// The spacing of the places along a lane where a car may appear,
         /// in metres.
         car_every_m: 60.0,

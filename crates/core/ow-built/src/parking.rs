@@ -1,0 +1,336 @@
+//! Places to park at the kerb.
+//!
+//! The map does not say where cars are parked, so places are laid out where
+//! a street would have them: nose to tail along both sides of a residential
+//! street, clear of its corners, side roads, shop doors, trees and lights. Everybody who
+//! holds the same tile works out the same places, each with the same number.
+
+use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, from_stretch_m, street_lights};
+use crate::mesh::door_of;
+use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use ow_geo::{Geodetic, LocalFrame};
+
+/// The length and width of the car a place has room for, in metres.
+pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
+/// How far past the edge of the road the middle of a parked car is, in
+/// metres: its side is at the edge, so that traffic has the road.
+const BESIDE_ROAD_M: f64 = 1.05;
+/// The spacing of the places, in metres.
+const EVERY_M: f64 = 6.5;
+/// How much of each end of a road is left clear, in metres, so that drivers
+/// see round the corner.
+const CLEAR_OF_ENDS_M: f64 = 9.0;
+/// The nearest either end of a parked car's middle line is to the edge of its
+/// own road, in metres.
+const CLEAR_OF_BEND_M: f64 = 0.7;
+/// The nearest the middle line of a parked car is to the edge of another
+/// road, to a tree's trunk and to a street light, in metres.
+const CLEAR_OF_ROADS_M: f64 = 1.6;
+const CLEAR_OF_TREES_M: f64 = 1.6;
+const CLEAR_OF_LIGHTS_M: f64 = 1.3;
+
+/// How far straight out from a shop's door the way is kept clear, and how
+/// near it a parked car's middle line may come, in metres.
+const CLEAR_WAY_OUT_M: f64 = 14.0;
+const CLEAR_OF_WAY_M: f64 = 2.2;
+
+/// One place to park at the kerb.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParkingPlace {
+    /// Its number in its tile. Numbers go up along the list, but some are
+    /// left out where a car would have stood in the way.
+    pub number: u32,
+    /// Where the middle of the car is.
+    pub point: GeoPoint,
+    /// The height of the road there, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// The compass direction a car parked there faces, in radians clockwise
+    /// from north: the way the traffic beside it goes.
+    pub heading_rad: f64,
+    /// How steeply the road climbs that way, in metres up for each metre
+    /// along.
+    pub climb: f64,
+}
+
+/// What a tile holds that nobody may park against: its roads, trees,
+/// buildings, street lights and the ways out of its shops.
+pub struct ParkingRoom {
+    frame: LocalFrame,
+    clear: Clear,
+    lights: Vec<(f64, f64)>,
+    /// From each shop's door straight out.
+    ways_out: Vec<((f64, f64), (f64, f64))>,
+}
+
+/// A point as metres east and north in a frame.
+fn local(frame: &LocalFrame, point: GeoPoint) -> (f64, f64) {
+    let at = frame
+        .to_local(Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef());
+    (at.x, -at.z)
+}
+
+impl ParkingRoom {
+    /// The room a tile leaves.
+    pub fn new(tile: &BuiltTile) -> Self {
+        let frame = LocalFrame::at(tile.id.bounds().center());
+        let here = |point: GeoPoint| local(&frame, point);
+        Self {
+            clear: Clear::new(tile, &here),
+            lights: street_lights(tile)
+                .iter()
+                .map(|light| here(light.point))
+                .collect(),
+            ways_out: tile
+                .places
+                .iter()
+                .filter_map(|place| door_of(tile, place))
+                .map(|door| {
+                    let at = here(door.point);
+                    let out = (
+                        at.0 - door.inward_rad.sin() * CLEAR_WAY_OUT_M,
+                        at.1 - door.inward_rad.cos() * CLEAR_WAY_OUT_M,
+                    );
+                    (at, out)
+                })
+                .collect(),
+            frame,
+        }
+    }
+
+    /// Whether a place of a neighbouring tile is clear of everything in
+    /// this one.
+    pub fn leaves(&self, place: &ParkingPlace) -> bool {
+        self.fits(local(&self.frame, place.point), place.heading_rad, None)
+    }
+
+    /// Whether a car fits with its middle at a place in the tile's frame.
+    /// The road with the number `beside`, which it is parked on, may come
+    /// nearer than others, as it does where it bends.
+    fn fits(&self, at: (f64, f64), heading_rad: f64, beside: Option<usize>) -> bool {
+        [-0.5, 0.0, 0.5].into_iter().all(|share| {
+            let end_m = share * PARKED_CAR_M.0;
+            let spot = (
+                at.0 + heading_rad.sin() * end_m,
+                at.1 + heading_rad.cos() * end_m,
+            );
+            self.clear
+                .with_room(spot, beside, CLEAR_OF_ROADS_M, CLEAR_OF_TREES_M)
+                && (beside.is_none()
+                    || self
+                        .clear
+                        .with_room(spot, None, CLEAR_OF_BEND_M, CLEAR_OF_TREES_M))
+                && self
+                    .ways_out
+                    .iter()
+                    .all(|(door, out)| from_stretch_m(spot, *door, *out) >= CLEAR_OF_WAY_M)
+                && self
+                    .lights
+                    .iter()
+                    .all(|light| (light.0 - spot.0).hypot(light.1 - spot.1) >= CLEAR_OF_LIGHTS_M)
+        })
+    }
+}
+
+/// The places to park at the kerbs of a tile's residential streets, given
+/// the room the tile leaves. What stands just over the edge in the next
+/// tile is not looked at: ask that tile's [`ParkingRoom`] too. Only the
+/// places whose numbers are `wanted` are worked out, which saves most of the
+/// work when few are.
+pub fn parking_places(
+    tile: &BuiltTile,
+    room: &ParkingRoom,
+    wanted: impl Fn(u32) -> bool,
+) -> Vec<ParkingPlace> {
+    if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
+        return Vec::new();
+    }
+    let mut places = Vec::new();
+    let mut number = 0;
+    for (road_number, road) in tile.roads.iter().enumerate() {
+        if road.kind != RoadKind::Residential {
+            continue;
+        }
+        let line: Vec<((f64, f64), f64)> = road
+            .points
+            .iter()
+            .map(|point| (local(&room.frame, point.point), f64::from(point.height_m)))
+            .collect();
+        let stretch_m = |pair: &[((f64, f64), f64)]| match pair {
+            [(a, _), (b, _)] => (b.0 - a.0).hypot(b.1 - a.1),
+            _ => 0.0,
+        };
+        let length_m: f64 = line.windows(2).map(stretch_m).sum();
+        let out_m = f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M;
+        let mut next_m = CLEAR_OF_ENDS_M + PARKED_CAR_M.0 * 0.5;
+        let last_m = length_m - next_m;
+        let mut passed_m = 0.0;
+        for pair in line.windows(2) {
+            let [(a, from_m), (b, to_m)] = pair else {
+                continue;
+            };
+            let this_m = stretch_m(pair);
+            if this_m <= 0.0 {
+                continue;
+            }
+            let way = ((b.0 - a.0) / this_m, (b.1 - a.1) / this_m);
+            while next_m <= (passed_m + this_m).min(last_m) {
+                let along_m = next_m - passed_m;
+                let on = (a.0 + way.0 * along_m, a.1 + way.1 * along_m);
+                // To the right of the way the road runs and facing that
+                // way, then to its left and facing back.
+                for side in [1.0, -1.0] {
+                    let faces = (way.0 * side, way.1 * side);
+                    let at = (on.0 + faces.1 * out_m, on.1 - faces.0 * out_m);
+                    let this = number;
+                    number += 1;
+                    let heading_rad = faces.0.atan2(faces.1);
+                    if !wanted(this) || !room.fits(at, heading_rad, Some(road_number)) {
+                        continue;
+                    }
+                    let point = Geodetic::from_ecef(
+                        room.frame.to_world(ow_math::DVec3::new(at.0, 0.0, -at.1)),
+                    );
+                    places.push(ParkingPlace {
+                        number: this,
+                        point: GeoPoint::new(
+                            point.longitude_rad.to_degrees(),
+                            point.latitude_rad.to_degrees(),
+                        ),
+                        base_m: (from_m + (to_m - from_m) * along_m / this_m) as f32,
+                        heading_rad,
+                        climb: (to_m - from_m) / this_m * side,
+                    });
+                }
+                next_m += EVERY_M;
+            }
+            passed_m += this_m;
+        }
+    }
+    places
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lights::tests::street;
+    use crate::{Road, RoadPoint, Tree, TreeKind};
+
+    /// How far north of the middle of the test street a place is, in metres.
+    fn north_m(place: &ParkingPlace) -> f64 {
+        (place.point.latitude_deg - 34.0086) * 110_900.0
+    }
+
+    fn places_of(tile: &BuiltTile) -> Vec<ParkingPlace> {
+        parking_places(tile, &ParkingRoom::new(tile), |_| true)
+    }
+
+    #[test]
+    fn a_street_has_places_down_both_sides_facing_the_way_traffic_goes() {
+        let places = places_of(&street());
+        assert!(places.len() > 60, "{}", places.len());
+        for place in &places {
+            let north_m = north_m(place);
+            assert!((north_m.abs() - 5.55).abs() < 0.1, "{place:?}");
+            // Traffic keeps right: east on the south side, west on the north.
+            assert!(
+                place.heading_rad.sin() * north_m.signum() < -0.99,
+                "{place:?}"
+            );
+            assert!(
+                (place.climb + 0.01 * north_m.signum()).abs() < 1e-3,
+                "{place:?}"
+            );
+        }
+        let mut coarse = street();
+        coarse.id = coarse.id.parent().unwrap();
+        assert!(places_of(&coarse).is_empty());
+    }
+
+    #[test]
+    fn nobody_parks_against_a_light_or_a_tree_or_across_a_side_street() {
+        let mut tile = street();
+        let whole = places_of(&tile);
+        for light in street_lights(&tile) {
+            for place in &whole {
+                let (north, east) = (
+                    (light.point.latitude_deg - place.point.latitude_deg) * 110_900.0,
+                    (light.point.longitude_deg - place.point.longitude_deg) * 92_300.0,
+                );
+                assert!(
+                    north.abs() > 1.2 || east.abs() > PARKED_CAR_M.0 * 0.5,
+                    "{place:?} is against {light:?}"
+                );
+            }
+        }
+        tile.trees.push(Tree {
+            point: whole[0].point,
+            base_m: 12.0,
+            height_m: 8.0,
+            crown_radius_m: 2.0,
+            kind: TreeKind::Palm,
+        });
+        let at = |north_m: f64| RoadPoint {
+            point: GeoPoint::new(-118.4986 + 200.0 / 92_300.0, 34.0086 + north_m / 110_900.0),
+            height_m: 14.0,
+        };
+        tile.roads.push(Road {
+            points: vec![at(0.0), at(80.0)],
+            width_m: 6.0,
+            kind: RoadKind::Service,
+        });
+        let left = places_of(&tile);
+        assert!(left.len() < whole.len() && left.iter().all(|place| whole.contains(place)));
+        assert!(!left.contains(&whole[0]));
+        for place in left.iter().filter(|place| north_m(place) > 0.0) {
+            let east_m = (place.point.longitude_deg + 118.4986) * 92_300.0;
+            assert!(
+                (east_m - 200.0).abs() > 3.0 + PARKED_CAR_M.0 * 0.5,
+                "{place:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nobody_parks_across_a_shops_door() {
+        let mut tile = street();
+        let whole = places_of(&tile);
+        // A shop on the north side with its door 100 m along the street.
+        let shop = crate::tile::tests::sample();
+        let corner = |east_m: f64, north_m: f64| {
+            GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)
+        };
+        let mut building = shop.buildings[0].clone();
+        building.footprint = vec![
+            corner(90.0, 12.0),
+            corner(110.0, 12.0),
+            corner(110.0, 24.0),
+            corner(90.0, 24.0),
+        ];
+        tile.buildings = vec![building];
+        tile.places = vec![crate::Place {
+            building: 0,
+            edge: 0,
+            along: 0.5,
+            floor_m: 12.0,
+            kind: 0,
+            seed: 1,
+        }];
+        let left = places_of(&tile);
+        let across = |place: &&ParkingPlace| {
+            let east_m = (place.point.longitude_deg + 118.4986) * 92_300.0;
+            north_m(place) > 0.0 && (east_m - 100.0).abs() < 3.5
+        };
+        assert_eq!(whole.iter().filter(across).count(), 1);
+        assert_eq!(left.iter().filter(across).count(), 0);
+        assert!(whole.len() - left.len() <= 2);
+        // The same when the shop is in the next tile and the street is not.
+        tile.roads.clear();
+        let room = ParkingRoom::new(&tile);
+        let beside: Vec<_> = whole
+            .iter()
+            .copied()
+            .filter(|place| room.leaves(place))
+            .collect();
+        assert_eq!(beside, left);
+    }
+}

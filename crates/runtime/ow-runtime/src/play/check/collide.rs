@@ -6,13 +6,23 @@
 //! or, if it is a wreck, stand until it is towed; and someone must call
 //! the police.
 
-use super::{Coast, Session, expect};
+use super::{Coast, STREET_NORTH_M, Session, expect};
 use crate::play::{LawWatch, TrafficWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
 
 /// The speed the player drives at, in metres per second.
 const DRIVE_AT_M_S: f64 = 12.0;
+/// The player turns onto the street once they are this near its middle, in
+/// metres: far enough out from between the cars parked along it.
+const ONTO_THE_STREET_M: f64 = 4.5;
+/// How fast they drive while they have far to turn, in metres per second.
+const TURN_AT_M_S: f64 = 4.0;
+/// How much is far to turn, in radians.
+const FAR_TO_TURN_RAD: f64 = 0.5;
+/// They keep to the road until a car is this near, in metres, and aim for a
+/// point on it this far ahead.
+const KEEP_TO_ROAD_M: f64 = 14.0;
 /// How long the player is given to find a car to run into, in seconds.
 const HUNT_SECONDS: f64 = 90.0;
 /// How long a driver who has been run into sits, in seconds: shorter
@@ -93,8 +103,9 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
     });
     session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
 
-    // At the nearest car on the street.
+    // Between the parked cars onto the street, then at the nearest car on it.
     let mut course = 0.0_f64;
+    let mut on_the_street = false;
     let mut before = None;
     for _ in 0..(HUNT_SECONDS * super::RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
@@ -115,10 +126,23 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
         let Some((east, north)) = nearest else {
             continue;
         };
-        let turn = ow_math::wrap_angle(east.atan2(north) - course);
+        on_the_street |= moment.north_m > STREET_NORTH_M - ONTO_THE_STREET_M;
+        let toward = if !on_the_street {
+            0.0
+        } else if east.hypot(north) > KEEP_TO_ROAD_M {
+            (KEEP_TO_ROAD_M * east.signum()).atan2(STREET_NORTH_M - moment.north_m)
+        } else {
+            east.atan2(north)
+        };
+        let turn = ow_math::wrap_angle(toward - course);
+        let drive_at_m_s = if on_the_street && turn.abs() < FAR_TO_TURN_RAD {
+            DRIVE_AT_M_S
+        } else {
+            TURN_AT_M_S
+        };
         session.set(|input| {
             input.right = (turn * 2.0).clamp(-1.0, 1.0) as f32;
-            input.forward = if moment.speed_m_s < DRIVE_AT_M_S {
+            input.forward = if moment.speed_m_s < drive_at_m_s {
                 1.0
             } else {
                 0.0

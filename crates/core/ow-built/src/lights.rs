@@ -109,7 +109,7 @@ impl StreetLight {
 }
 
 /// How far a point is from a stretch of line, all in metres.
-fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let along = (b.0 - a.0, b.1 - a.1);
     let square = along.0 * along.0 + along.1 * along.1;
     let share = if square > 0.0 {
@@ -120,24 +120,73 @@ fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 + along.0 * share - at.0).hypot(a.1 + along.1 * share - at.1)
 }
 
-/// Whether a post may stand at a place: clear of every road, tree and
+/// Whether something may stand at a place: clear of every road, tree and
 /// building.
-struct Clear {
-    /// Every road's line in metres east and north, with half its width.
-    roads: Vec<(Vec<(f64, f64)>, f64)>,
+pub(crate) struct Clear {
+    /// Every road's number in the tile and its line in metres east and
+    /// north, with half its width.
+    roads: Vec<RoadLine>,
     trees: Vec<(f64, f64)>,
-    buildings: Vec<Vec<(f64, f64)>>,
+    /// Every building's corners, with the least and the greatest of them
+    /// east and north.
+    buildings: Vec<Outline>,
+}
+
+/// A road's number in its tile, its line in metres east and north, and half
+/// its width in metres.
+type RoadLine = (usize, Vec<(f64, f64)>, f64);
+
+/// The corners of a building, in metres east and north.
+struct Outline {
+    corners: Vec<(f64, f64)>,
+    least: (f64, f64),
+    greatest: (f64, f64),
+}
+
+impl Outline {
+    fn new(corners: Vec<(f64, f64)>) -> Self {
+        let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        let (least, greatest) = corners.iter().fold(start, |(least, greatest), corner| {
+            (
+                (least.0.min(corner.0), least.1.min(corner.1)),
+                (greatest.0.max(corner.0), greatest.1.max(corner.1)),
+            )
+        });
+        Self {
+            corners,
+            least,
+            greatest,
+        }
+    }
+
+    fn holds(&self, at: (f64, f64)) -> bool {
+        if at.0 < self.least.0
+            || at.1 < self.least.1
+            || at.0 > self.greatest.0
+            || at.1 > self.greatest.1
+        {
+            return false;
+        }
+        let around: Vec<(f64, f64)> = self
+            .corners
+            .iter()
+            .map(|corner| (corner.0 - at.0, corner.1 - at.1))
+            .collect();
+        holds_origin(&around)
+    }
 }
 
 impl Clear {
-    fn new(tile: &BuiltTile, local: &dyn Fn(GeoPoint) -> (f64, f64)) -> Self {
+    pub(crate) fn new(tile: &BuiltTile, local: &dyn Fn(GeoPoint) -> (f64, f64)) -> Self {
         Self {
             roads: tile
                 .roads
                 .iter()
-                .filter(|road| road.kind != RoadKind::Path)
-                .map(|road| {
+                .enumerate()
+                .filter(|(_, road)| road.kind != RoadKind::Path)
+                .map(|(number, road)| {
                     (
+                        number,
                         road.points.iter().map(|p| local(p.point)).collect(),
                         f64::from(road.width_m) * 0.5,
                     )
@@ -147,40 +196,48 @@ impl Clear {
             buildings: tile
                 .buildings
                 .iter()
-                .map(|building| building.footprint.iter().map(|p| local(*p)).collect())
+                .map(|building| {
+                    Outline::new(building.footprint.iter().map(|p| local(*p)).collect())
+                })
                 .collect(),
         }
     }
 
     fn at(&self, at: (f64, f64)) -> bool {
+        self.with_room(at, None, CLEAR_OF_ROADS_M, CLEAR_OF_TREES_M)
+    }
+
+    /// Whether a place is outdoors, at least `roads_m` metres from the edge
+    /// of every road, and `trees_m` metres from every tree. The road with
+    /// the number `beside` in the tile is left out of account.
+    pub(crate) fn with_room(
+        &self,
+        at: (f64, f64),
+        beside: Option<usize>,
+        roads_m: f64,
+        trees_m: f64,
+    ) -> bool {
         let far = |point: &(f64, f64)| {
             (point.0 - at.0).abs() > LOOK_WITHIN_M || (point.1 - at.1).abs() > LOOK_WITHIN_M
         };
-        let on_road = self.roads.iter().any(|(line, half_m)| {
-            line.windows(2).any(|pair| {
-                let [a, b] = pair else { return false };
-                let passes = |one: f64, other: f64, at: f64| {
-                    one.min(other) - LOOK_WITHIN_M < at && at < one.max(other) + LOOK_WITHIN_M
-                };
-                passes(a.0, b.0, at.0)
-                    && passes(a.1, b.1, at.1)
-                    && from_stretch_m(at, *a, *b) < half_m + CLEAR_OF_ROADS_M
-            })
+        let on_road = self.roads.iter().any(|(number, line, half_m)| {
+            Some(*number) != beside
+                && line.windows(2).any(|pair| {
+                    let [a, b] = pair else { return false };
+                    let passes = |one: f64, other: f64, at: f64| {
+                        one.min(other) - LOOK_WITHIN_M < at && at < one.max(other) + LOOK_WITHIN_M
+                    };
+                    passes(a.0, b.0, at.0)
+                        && passes(a.1, b.1, at.1)
+                        && from_stretch_m(at, *a, *b) < half_m + roads_m
+                })
         });
         let in_tree = || {
             self.trees
                 .iter()
-                .any(|tree| !far(tree) && (tree.0 - at.0).hypot(tree.1 - at.1) < CLEAR_OF_TREES_M)
+                .any(|tree| !far(tree) && (tree.0 - at.0).hypot(tree.1 - at.1) < trees_m)
         };
-        let indoors = || {
-            self.buildings.iter().any(|corners| {
-                let around: Vec<(f64, f64)> = corners
-                    .iter()
-                    .map(|corner| (corner.0 - at.0, corner.1 - at.1))
-                    .collect();
-                holds_origin(&around)
-            })
-        };
+        let indoors = || self.buildings.iter().any(|building| building.holds(at));
         !on_road && !in_tree() && !indoors()
     }
 }
@@ -424,14 +481,14 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::tile::tests::sample;
     use crate::{Road, RoadPoint, Tree, TreeKind};
     use ow_math::Vec3;
 
     /// A straight street 300 m long running east, with nothing beside it.
-    fn street() -> BuiltTile {
+    pub(crate) fn street() -> BuiltTile {
         let mut tile = sample();
         let at = |east_m: f64| RoadPoint {
             point: GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086),

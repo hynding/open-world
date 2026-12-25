@@ -579,9 +579,14 @@ impl PlayServer {
                 self.arriving.remove(&peer);
                 continue;
             };
-            let Some(index) =
-                self.put_car(at, None, car.heading_rad, f64::from(car.health), context)
-            else {
+            let Some(index) = self.put_car(
+                at,
+                None,
+                car.heading_rad,
+                f64::from(car.health),
+                super::CAR_COLOR,
+                context,
+            ) else {
                 continue;
             };
             self.arriving.remove(&peer);
@@ -660,7 +665,7 @@ impl PlayServer {
     }
 
     /// Takes a car that was driven to a neighbour out of this world.
-    fn send_off_car(&mut self, index: usize, context: &mut ServerContext<'_>) {
+    pub(super) fn send_off_car(&mut self, index: usize, context: &mut ServerContext<'_>) {
         let Some(unit) = self.cars.get_mut(index).filter(|unit| !unit.gone) else {
             return;
         };

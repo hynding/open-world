@@ -49,3 +49,4 @@ core crate, and any exception to the engineering standards.
 | [0041](0041-one-swell-is-drawn-and-floated-on.md) | One swell is drawn and floated on |
 | [0042](0042-people-cross-where-the-cars-stop.md) | People cross where the cars stop |
 | [0043](0043-street-lights-are-worked-out-from-the-roads.md) | Street lights are worked out from the roads |
+| [0044](0044-parked-cars-are-worked-out-and-wake-when-wanted.md) | Parked cars are worked out from the roads and wake when wanted |

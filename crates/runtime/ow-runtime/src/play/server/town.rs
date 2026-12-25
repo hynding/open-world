@@ -89,6 +89,9 @@ const POPULATE_EVERY_TICKS: u64 = 30;
 const SHORTEST_WALK_M: f64 = 30.0;
 /// How far past the edge of a road people walk, in metres.
 const BESIDE_ROAD_M: f64 = 0.8;
+/// How far past the edge of a road that people park on they walk, in metres:
+/// on the far side of the parked cars.
+const BESIDE_PARKED_M: f64 = 2.6;
 /// How far around a walker others are looked for, in metres.
 const NOTICE_M: f64 = 30.0;
 /// The most lines of stock or belongings a panel lists: one for each
@@ -412,10 +415,11 @@ impl Town {
             if length < SHORTEST_WALK_M {
                 continue;
             }
-            let side_m = if road.kind == RoadKind::Path {
-                (f64::from(road.width_m) * 0.5 - 0.5).max(0.0)
-            } else {
-                f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M
+            let half_m = f64::from(road.width_m) * 0.5;
+            let side_m = match road.kind {
+                RoadKind::Path => (half_m - 0.5).max(0.0),
+                RoadKind::Residential => half_m + BESIDE_PARKED_M,
+                _ => half_m + BESIDE_ROAD_M,
             };
             let height_m = f64::from(first.height_m);
             let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);

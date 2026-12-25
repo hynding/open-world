@@ -1,0 +1,505 @@
+//! Cars parked at the kerb.
+//!
+//! A share of the places along residential streets have a car in them.
+//! They stand still and cost next to nothing until someone wants one: a car
+//! that a player gets into, or is about to run into, becomes a car like the
+//! player's own. Taking someone's car draws the law's attention. A place
+//! whose car has gone stays empty for the session, and a car left far from
+//! everyone is taken away.
+
+use super::traffic::{COLORS, car_body, car_transform, tile_seed};
+use super::{CAR_REACH_M, Panel, PlayServer};
+use crate::{ServerContext, spawn_replicated};
+use ow_built::{ParkingPlace, ParkingRoom, parking_places};
+use ow_entity::Entity;
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::BodyId;
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, NetId, StandIn};
+use ow_vehicles::Car;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How often the kerbs are looked over, in ticks.
+const LOOK_EVERY_TICKS: u64 = 20;
+/// Parked cars this near a player are put out, in metres.
+const OUT_WITHIN_M: f64 = 150.0;
+/// Parked cars this far from every player are taken in, in metres.
+const IN_BEYOND_M: f64 = 180.0;
+/// The most parked cars that are out at once. The nearest come first.
+const MOST_OUT: usize = 120;
+/// Parked cars this near a player or a car can be walked and run into, in
+/// metres.
+const SOLID_WITHIN_M: f64 = 45.0;
+/// Parked cars this far from every player and car no longer are, in metres.
+const SOLID_BEYOND_M: f64 = 60.0;
+/// A place this near another car is left empty, in metres.
+const ROOM_FROM_CARS_M: f64 = 6.0;
+/// The most cars from the kerb that are awake because they were run into.
+/// Past that, one that is run into stands like a wall.
+const MOST_AWAKE: usize = 16;
+/// How far from every player a car taken from the kerb and left must be to
+/// be taken away, in metres.
+const LEFT_BEYOND_M: f64 = 220.0;
+/// The slowest a car wakes a parked one it is about to touch, in metres per
+/// second.
+const WAKE_FROM_M_S: f32 = 1.0;
+/// How near a parked car's side a moving car must come to wake it, in
+/// metres, besides what it covers in the ticks to come.
+const WAKE_MARGIN_M: f32 = 0.2;
+/// How many ticks of its own movement ahead a car wakes a parked one.
+const WAKE_TICKS_AHEAD: f32 = 2.0;
+/// How far above or below a car a parked one may be and still be run into,
+/// in metres.
+const WAKE_UP_DOWN_M: f32 = 2.5;
+/// A parked car moved faster than this has been run into, in metres per
+/// second: more than it settles on its springs with.
+const SHOVED_FROM_M_S: f32 = 0.6;
+/// How long after it wakes a car may be found to have been run into, in
+/// seconds. One that was only passed close by has not.
+const SHOVED_WITHIN_S: f64 = 1.5;
+/// How long a player is told what they did, in seconds.
+const TOLD_FOR_S: f64 = 6.0;
+/// Mixed into a tile's seed so that parked cars differ from traffic.
+const PARKED_SALT: u64 = 0x7061_726b_6564;
+
+/// How the parked cars stand, kept as a resource of the server's world for
+/// checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KerbWatch {
+    /// Where each parked car that is out stands, and the compass direction
+    /// it faces, in radians.
+    pub out: Vec<(Geodetic, f64)>,
+    /// How many can be walked and run into.
+    pub solid: usize,
+    /// How many players have driven off in someone's car.
+    pub taken: u32,
+    /// How many parked cars have been run into.
+    pub struck: u32,
+    /// How many cars from the kerb are awake: taken, or run into.
+    pub awake: usize,
+}
+
+/// A place's tile and its number there.
+type PlaceKey = (TileId, u32);
+
+/// A place with a car in it, whether or not the car is out.
+struct Kept {
+    place: ParkingPlace,
+    /// Its place in Earth-centred metres.
+    at: DVec3,
+    color: [f32; 4],
+}
+
+/// A parked car that is out.
+struct Out {
+    entity: Entity,
+    body: Option<BodyId>,
+    /// The middle of the car.
+    place: Geodetic,
+    at: DVec3,
+    transform: Transform,
+    heading_rad: f64,
+    color: [f32; 4],
+}
+
+/// A car from the kerb that has become a car like the player's own.
+struct Awake {
+    index: usize,
+    net_id: NetId,
+    /// Who is about to run into it, and until when that counts, in
+    /// simulated seconds.
+    run_into: Option<(Option<PeerId>, f64)>,
+}
+
+/// The cars parked at the kerbs around the players.
+#[derive(Default)]
+pub(super) struct Kerb {
+    /// The places with cars in them, of the tiles the session holds.
+    kept: BTreeMap<TileId, (ParkingRoom, Vec<Kept>)>,
+    out: BTreeMap<PlaceKey, Out>,
+    /// The places whose cars have gone.
+    empty: BTreeSet<PlaceKey>,
+    awake: Vec<Awake>,
+    ticks: u64,
+    taken: u32,
+    struck: u32,
+}
+
+impl Kerb {
+    /// The parked car nearest a place and within a car's reach of it.
+    fn in_reach(&self, here: DVec3) -> Option<PlaceKey> {
+        self.out
+            .iter()
+            .map(|(key, car)| (*key, car.at.distance(here)))
+            .filter(|(_, away)| *away <= CAR_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(key, _)| key)
+    }
+
+    fn watch(&self) -> KerbWatch {
+        KerbWatch {
+            out: self
+                .out
+                .values()
+                .map(|car| (car.place, car.heading_rad))
+                .collect(),
+            solid: self.out.values().filter(|car| car.body.is_some()).count(),
+            taken: self.taken,
+            struck: self.struck,
+            awake: self.awake.len(),
+        }
+    }
+}
+
+impl PlayServer {
+    /// Keeps the parked cars in step with the tiles and the players, and
+    /// wakes those about to be run into.
+    pub(super) fn step_kerb(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.kerb.ticks += 1;
+        if self.kerb.ticks % LOOK_EVERY_TICKS == 1 {
+            self.look_along_kerbs(context);
+        }
+        self.wake_struck(dt, context);
+        self.tell_struck(context);
+        context.world.insert_resource(self.kerb.watch());
+    }
+
+    /// Puts parked cars out near the players, takes in those far away, and
+    /// makes solid those that someone could reach.
+    fn look_along_kerbs(&mut self, context: &mut ServerContext<'_>) {
+        let share = self.traffic.rules.parked_share.clamp(0.0, 1.0);
+        let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
+        self.kerb.kept.retain(|tile, _| held.contains(tile));
+        // One new tile at a time: there are hundreds of places to a tile.
+        if let Some(tile) = self
+            .ground
+            .built_tiles()
+            .find(|tile| !self.kerb.kept.contains_key(&tile.id))
+        {
+            let seed = tile_seed(tile.id) ^ PARKED_SALT;
+            let room = ParkingRoom::new(tile);
+            // Nor may a car stand in the way of what is over the edge in
+            // the next tile.
+            let next: Vec<TileId> = self
+                .kerb
+                .kept
+                .keys()
+                .filter(|other| {
+                    other.level == tile.id.level
+                        && other.x.abs_diff(tile.id.x) <= 1
+                        && other.y.abs_diff(tile.id.y) <= 1
+                })
+                .copied()
+                .collect();
+            for id in &next {
+                if let Some((_, theirs)) = self.kerb.kept.get_mut(id) {
+                    theirs.retain(|kept| room.leaves(&kept.place));
+                }
+            }
+            let draw = |number: u32| SeededRng::new(seed).fork(u64::from(number) + 1);
+            let filled = |number: u32| draw(number).next_f64() < share;
+            let kept = parking_places(tile, &room, filled)
+                .into_iter()
+                .filter(|place| {
+                    next.iter()
+                        .filter_map(|id| self.kerb.kept.get(id))
+                        .all(|(room, _)| room.leaves(place))
+                })
+                .map(|place| {
+                    let mut rng = draw(place.number);
+                    // The first number drawn said that there is a car.
+                    let _ = rng.next_f64();
+                    let color = COLORS[(rng.next_u64() % COLORS.len() as u64) as usize];
+                    let at = Geodetic::from_degrees(
+                        place.point.latitude_deg,
+                        place.point.longitude_deg,
+                        place.base_m.into(),
+                    );
+                    Kept {
+                        place,
+                        at: at.to_ecef(),
+                        color,
+                    }
+                })
+                .collect();
+            self.kerb.kept.insert(tile.id, (room, kept));
+        }
+
+        let watchers = self.watchers();
+        let nearest = |to: &[DVec3], at: DVec3| {
+            to.iter()
+                .map(|spot| spot.distance(at))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let cars: Vec<DVec3> = self.car_spots().map(|at| at.to_ecef()).collect();
+        let physics = &mut *context.ports.physics;
+        let world = &mut *context.world;
+        let kept = &self.kerb.kept;
+        self.kerb.out.retain(|(tile, number), car| {
+            let stays = nearest(&watchers, car.at) <= IN_BEYOND_M
+                && kept
+                    .get(tile)
+                    .is_some_and(|(_, kept)| kept.iter().any(|kept| kept.place.number == *number));
+            if !stays {
+                world.despawn(car.entity);
+                if let Some(body) = car.body {
+                    let _ = physics.remove_body(body);
+                }
+            }
+            stays
+        });
+
+        // The nearest come first, in case there are more than may be out.
+        let mut wanted: Vec<(f64, PlaceKey, &Kept)> = self
+            .kerb
+            .kept
+            .iter()
+            .flat_map(|(tile, (_, kept))| {
+                kept.iter().map(|kept| ((*tile, kept.place.number), kept))
+            })
+            .filter(|(key, _)| !self.kerb.out.contains_key(key) && !self.kerb.empty.contains(key))
+            .map(|(key, kept)| (nearest(&watchers, kept.at), key, kept))
+            .filter(|(away, _, kept)| {
+                *away <= OUT_WITHIN_M && nearest(&cars, kept.at) > ROOM_FROM_CARS_M
+            })
+            .collect();
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let shape = self.car_rules;
+        let ground_drop = Car::new(shape).rest_height_m();
+        let size = Vec3::new(
+            shape.width_m as f32,
+            shape.height_m as f32,
+            shape.length_m as f32,
+        );
+        let room = MOST_OUT.saturating_sub(self.kerb.out.len());
+        let mut arrived = Vec::new();
+        for (_, key, kept) in wanted.into_iter().take(room) {
+            let (latitude_rad, longitude_rad) = (
+                kept.place.point.latitude_deg.to_radians(),
+                kept.place.point.longitude_deg.to_radians(),
+            );
+            let Some(height_m) = self.ground.height_m(latitude_rad, longitude_rad) else {
+                continue;
+            };
+            let place = Geodetic::new(
+                latitude_rad,
+                longitude_rad,
+                height_m + f64::from(ground_drop),
+            );
+            let transform = car_transform(place, kept.place.heading_rad, kept.place.climb.atan());
+            let (entity, _) = spawn_replicated(
+                world,
+                transform,
+                Appearance::Figure {
+                    kind: StandIn::Car,
+                    size,
+                    color: kept.color,
+                    ground_drop,
+                },
+            );
+            arrived.push((
+                key,
+                Out {
+                    entity,
+                    body: None,
+                    place,
+                    at: place.to_ecef(),
+                    transform,
+                    heading_rad: kept.place.heading_rad,
+                    color: kept.color,
+                },
+            ));
+        }
+        self.kerb.out.extend(arrived);
+
+        if physics.capabilities().collisions {
+            let near: Vec<DVec3> = watchers.iter().chain(&cars).copied().collect();
+            for car in self.kerb.out.values_mut() {
+                let away = nearest(&near, car.at);
+                match car.body {
+                    None if away <= SOLID_WITHIN_M => {
+                        car.body = car_body(physics, car.transform, size, ground_drop);
+                    }
+                    Some(body) if away > SOLID_BEYOND_M => {
+                        let _ = physics.remove_body(body);
+                        car.body = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Cars from the kerb that were left far from everyone go.
+        let left: Vec<usize> = self
+            .kerb
+            .awake
+            .iter()
+            .filter_map(|awake| {
+                let unit = self.cars.get(awake.index)?;
+                (!unit.gone
+                    && unit.net_id == awake.net_id
+                    && unit.driver.is_none()
+                    && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M)
+                    .then_some(awake.index)
+            })
+            .collect();
+        for index in left {
+            self.send_off_car(index, context);
+        }
+        let cars = &self.cars;
+        self.kerb.awake.retain(|awake| {
+            cars.get(awake.index)
+                .is_some_and(|unit| !unit.gone && unit.net_id == awake.net_id)
+        });
+    }
+
+    /// Turns a parked car into one like the player's own, standing where it
+    /// stood. Gives its number among the cars.
+    fn wake(&mut self, key: PlaceKey, context: &mut ServerContext<'_>) -> Option<usize> {
+        let car = self.kerb.out.remove(&key)?;
+        if let Some(body) = car.body {
+            let _ = context.ports.physics.remove_body(body);
+        }
+        let index = self.put_car(car.place, None, car.heading_rad, 1.0, car.color, context);
+        let Some(index) = index else {
+            // There is no ground there for the moment: it stays parked.
+            self.kerb.out.insert(key, Out { body: None, ..car });
+            return None;
+        };
+        context.world.despawn(car.entity);
+        self.kerb.empty.insert(key);
+        // Whatever the number stood for before has nothing to do with this.
+        self.car_put_down_going(index, Vec3::ZERO);
+        if let Some(unit) = self.cars.get(index) {
+            self.kerb.awake.push(Awake {
+                index,
+                net_id: unit.net_id,
+                run_into: None,
+            });
+        }
+        Some(index)
+    }
+
+    /// Wakes the parked cars that a moving car is about to touch.
+    fn wake_struck(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let half_wide = self.car_rules.width_m as f32 * 0.5;
+        let half_long = self.car_rules.length_m as f32 * 0.5;
+        let ends_m = (half_long - half_wide).max(0.0);
+        let mut struck: Vec<(PlaceKey, Option<PeerId>)> = Vec::new();
+        for unit in self.cars.iter().filter(|unit| !unit.gone) {
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            if state.linear_velocity.length() < WAKE_FROM_M_S {
+                continue;
+            }
+            let to_car = state.transform.rotation.inverse();
+            let ahead = to_car.rotate(state.linear_velocity) * (dt as f32 * WAKE_TICKS_AHEAD);
+            for (key, car) in &self.kerb.out {
+                if car.at.distance(state.transform.translation) > f64::from(half_long) * 3.0 {
+                    continue;
+                }
+                let middle = to_car.rotate((car.at - state.transform.translation).as_vec3());
+                let along = to_car.rotate(car.transform.rotation.rotate(Vec3::new(0.0, 0.0, -1.0)));
+                let touches = [-ends_m, 0.0, ends_m].into_iter().any(|end| {
+                    let offset = middle + along * end;
+                    offset.x.abs() < half_wide * 2.0 + WAKE_MARGIN_M + ahead.x.abs()
+                        && offset.z.abs() < half_long + half_wide + WAKE_MARGIN_M + ahead.z.abs()
+                        && offset.y.abs() < WAKE_UP_DOWN_M
+                });
+                if touches && !struck.iter().any(|(other, _)| other == key) {
+                    struck.push((*key, unit.driver));
+                }
+            }
+        }
+        let until = context.clock.simulated_seconds() + SHOVED_WITHIN_S;
+        for (key, driver) in struck {
+            if self.kerb.awake.len() >= MOST_AWAKE {
+                return;
+            }
+            if self.wake(key, context).is_some()
+                && let Some(awake) = self.kerb.awake.last_mut()
+            {
+                awake.run_into = Some((driver, until));
+            }
+        }
+    }
+
+    /// Tells the drivers who ran into a parked car that they did.
+    fn tell_struck(&mut self, context: &mut ServerContext<'_>) {
+        let now = context.clock.simulated_seconds();
+        let mut drivers = Vec::new();
+        for awake in &mut self.kerb.awake {
+            let Some((driver, until)) = awake.run_into else {
+                continue;
+            };
+            let Some(unit) = self.cars.get(awake.index).filter(|unit| !unit.gone) else {
+                continue;
+            };
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            // Over the ground: it also drops a little onto its springs.
+            let velocity = LocalFrame::at(unit.place)
+                .direction_to_local(state.linear_velocity.as_dvec3())
+                .as_vec3();
+            if velocity.x.hypot(velocity.z) >= SHOVED_FROM_M_S {
+                awake.run_into = None;
+                drivers.push(driver);
+            } else if now > until {
+                awake.run_into = None;
+            }
+        }
+        for driver in drivers {
+            self.kerb.struck += 1;
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "play", "a car ran into a parked car");
+            let Some(peer) = driver else { continue };
+            let law = self.offend(peer, self.town.law.collision_heat, context);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((format!("You ran into a parked car.{law}"), now + TOLD_FOR_S));
+            }
+        }
+    }
+
+    /// What to say to a player who could take a parked car.
+    pub(super) fn kerb_prompt(&self, here: DVec3) -> Option<String> {
+        self.kerb
+            .in_reach(here)
+            .map(|_| "Press E to take this car".to_owned())
+    }
+
+    /// Has a player on foot drive off in the parked car within reach.
+    /// Returns whether there was one.
+    pub(super) fn use_kerb(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        if !player.character.is_alive() || player.panel != Panel::Closed {
+            return false;
+        }
+        let Some(key) = self.kerb.in_reach(player.place.to_ecef()) else {
+            return false;
+        };
+        let Some(index) = self.wake(key, context) else {
+            return false;
+        };
+        self.enter_car(peer, index, context);
+        self.kerb.taken += 1;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            "a player drove off in someone's parked car",
+        );
+        let law = self.offend(peer, self.town.law.take_car_heat, context);
+        let until = context.clock.simulated_seconds() + TOLD_FOR_S;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some((format!("This is someone's car.{law}"), until));
+        }
+        true
+    }
+}

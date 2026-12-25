@@ -167,7 +167,7 @@ const ACROSS_LEAN_RAD: f64 = 0.3;
 /// between, in metres.
 const SLOPE_SPAN_M: f64 = 3.0;
 /// The colours traffic is painted.
-const COLORS: [[f32; 4]; 8] = [
+pub(super) const COLORS: [[f32; 4]; 8] = [
     [0.75, 0.75, 0.76, 1.0],
     [0.08, 0.08, 0.09, 1.0],
     [0.9, 0.9, 0.9, 1.0],
@@ -366,12 +366,20 @@ pub(super) fn car_body(
     Some(body)
 }
 
-fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
+pub(super) fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
     let frame = LocalFrame::at(place);
     let rotation = frame.orientation()
         * DQuat::from_rotation_y(-heading_rad)
         * DQuat::from_rotation_x(pitch_rad);
     Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
+}
+
+/// A seed for what is made up in a tile: the same for everyone.
+pub(super) fn tile_seed(tile: TileId) -> u64 {
+    (u64::from(tile.level) << 56)
+        ^ (u64::from(tile.x) << 28)
+        ^ u64::from(tile.y)
+        ^ 0x0074_7261_6666_6963
 }
 
 impl Traffic {
@@ -428,10 +436,7 @@ impl Traffic {
 
     /// Splits the roads of a tile that has just arrived into lanes.
     fn roads_arrive(&mut self, tile: &BuiltTile) {
-        let tile_seed = (u64::from(tile.id.level) << 56)
-            ^ (u64::from(tile.id.x) << 28)
-            ^ u64::from(tile.id.y)
-            ^ 0x0074_7261_6666_6963;
+        let tile_seed = tile_seed(tile.id);
         let every = self.rules.car_every_m.max(10.0);
         let mut lanes = Vec::new();
         let mut lights = Vec::new();
