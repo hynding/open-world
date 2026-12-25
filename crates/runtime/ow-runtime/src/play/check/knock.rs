@@ -49,7 +49,7 @@ pub struct KnockReport {
     pub frames: u32,
 }
 
-fn watch(session: &Session) -> ConflictWatch {
+pub(super) fn watch(session: &Session) -> ConflictWatch {
     session
         .simulation
         .server()
@@ -61,7 +61,10 @@ fn watch(session: &Session) -> ConflictWatch {
 /// Gets into the car and drives at the nearest person on the street
 /// until `done` says to stop or the time runs out. Returns the most
 /// people seen running at once.
-fn hunt(session: &mut Session, done: impl Fn(&ConflictWatch) -> bool) -> Result<usize, String> {
+pub(super) fn hunt(
+    session: &mut Session,
+    done: impl Fn(&ConflictWatch) -> bool,
+) -> Result<usize, String> {
     use PlayerActivity::{Driving, OnFoot};
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town settling", 1.0)?;
@@ -121,10 +124,11 @@ fn hunt(session: &mut Session, done: impl Fn(&ConflictWatch) -> bool) -> Result<
 /// Drives a car at people on `physics` and reports what happened, or
 /// says what went wrong.
 ///
-/// `physics` is asked for an adapter three times: for the session with
+/// `physics` is asked for an adapter four times: for what it can do, for the session with
 /// the rules as shipped, for the one with conflict switched off, and for
 /// one in which the player falls.
 pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockReport, String> {
+    let limp = physics().capabilities().joints;
     // The made-up street is thinly peopled, so everyone on it is near
     // enough to see.
     let mut session = Session::start(physics(), Coast::with_town()?, |config| {
@@ -251,9 +255,19 @@ pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockRe
     expect(landed.health > 0.0 && landed.health < 1.0, || {
         format!("a hard landing should hurt and be survived: {landed:?}")
     })?;
+    // A limp body is followed by its trunk, which first sinks from where it
+    // stood: nobody goes further than their own length, nor stirs after.
+    let sinks = limp.then(|| fallen.run("sinking down", 1.5)).transpose()?;
+    if let Some(sunk) = &sinks {
+        expect(sunk.distance_m(&landed) < 1.8, || {
+            format!("a player who fell was carried off: {sunk:?}")
+        })?;
+    }
+    let settled = sinks.unwrap_or(landed);
+    let most_m = if limp { 0.1 } else { 0.5 };
     let lying = fallen.run("lying there", 2.0)?;
     expect(
-        lying.activity == PlayerActivity::Down && lying.distance_m(&landed) < 0.5,
+        lying.activity == PlayerActivity::Down && lying.distance_m(&settled) < most_m,
         || format!("a player knocked down moved or got up at once: {lying:?}"),
     )?;
     let up = fallen.until("getting up", 15.0, |m| m.activity == PlayerActivity::OnFoot)?;

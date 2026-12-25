@@ -69,11 +69,18 @@ pub enum StandIn {
     /// that is follows from it: red at the top, green at the bottom. A
     /// dark colour is a light with no power.
     TrafficLight,
+    /// The trunk of a person whose limbs are drawn apart from it, as when
+    /// they lie where they fell. The size is width, height and depth; the
+    /// origin is at its middle, Y is towards the head and -Z is the chest.
+    Torso,
+    /// A person's head on its own, with a face on the -Z side. The size is
+    /// width, height and depth; the origin is at its middle.
+    Head,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -88,6 +95,8 @@ impl StandIn {
         Self::Dog,
         Self::Surfer,
         Self::TrafficLight,
+        Self::Torso,
+        Self::Head,
     ];
 }
 

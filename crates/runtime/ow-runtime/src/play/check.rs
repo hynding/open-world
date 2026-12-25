@@ -45,6 +45,7 @@ mod lamp;
 mod law;
 mod pet;
 mod quake;
+mod ragdoll;
 mod replay;
 mod rewind;
 mod round;
@@ -86,6 +87,7 @@ pub use lamp::{LampReport, check_lamp};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
+pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
 pub use round::{RoundReport, check_round};
@@ -667,6 +669,8 @@ struct Shared {
     animals: (usize, usize),
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
+    /// The trunks and heads drawn by themselves, of people lying limp.
+    parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
     keepers: usize,
     /// What the server has said is not as built.
@@ -722,8 +726,9 @@ impl ClientModule for Scripted {
                 Some(entity.id) != me
                     && matches!(
                         entity.appearance,
+                        // Someone lying limp is where their trunk is.
                         Appearance::Figure {
-                            kind: StandIn::Person,
+                            kind: StandIn::Person | StandIn::Torso,
                             ..
                         }
                     )
@@ -770,6 +775,18 @@ impl ClientModule for Scripted {
                 )
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.parts = context
+            .snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.appearance {
+                Appearance::Figure {
+                    kind: kind @ (StandIn::Torso | StandIn::Head),
+                    ..
+                } => Some((kind, Geodetic::from_ecef(entity.transform.translation))),
+                _ => None,
+            })
             .collect();
         shared.traffic = context
             .snapshot

@@ -249,6 +249,11 @@ impl PlayServer {
                         player.driving.is_none() && player.riding.is_none() && player.air.is_none();
                     if on_foot && player.composure.fall(&conflict) {
                         players_fell += 1;
+                        player.fall = Some(super::town::stumble(
+                            &ow_geo::LocalFrame::at(player.place),
+                            player.character.facing_rad,
+                            players_fell.into(),
+                        ));
                     }
                 }
             }

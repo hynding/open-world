@@ -12,6 +12,7 @@
 mod junctions;
 
 use super::PlayServer;
+use super::struck::Oncoming;
 use super::weather::clock_text;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
@@ -1466,6 +1467,24 @@ struct Collision {
     closing_m_s: f64,
     health: f64,
     wreck: bool,
+}
+
+impl Traffic {
+    /// The cars on the move, as whoever is in their way meets them, with
+    /// half the width and half the length they strike with, in metres.
+    pub(super) fn oncoming(&self, half_m: (f32, f32)) -> impl Iterator<Item = Oncoming> + '_ {
+        self.cars.iter().map(move |car| {
+            let transform = car_transform(car.place, car.heading_rad, 0.0);
+            Oncoming {
+                by: None,
+                in_traffic: true,
+                middle: transform.translation,
+                rotation: transform.rotation,
+                velocity: transform.rotation * Vec3::new(0.0, 0.0, -(car.driver.speed_m_s as f32)),
+                half_m,
+            }
+        })
+    }
 }
 
 impl PlayServer {

@@ -97,6 +97,22 @@ impl Composure {
         matches!(self, Self::Down { .. })
     }
 
+    /// True when `dt` more seconds of lying are the last.
+    pub fn is_about_to_rise(self, dt: f64) -> bool {
+        matches!(self, Self::Down { left_s } if left_s <= dt)
+    }
+
+    /// How much of getting up is done, 0 to 1, or `None` when they are not
+    /// getting up.
+    pub fn risen_share(self, rules: &ConflictRules) -> Option<f64> {
+        match self {
+            Self::Rising { left_s } => {
+                Some((1.0 - left_s / rules.rise_seconds.max(1e-3)).clamp(0.0, 1.0))
+            }
+            _ => None,
+        }
+    }
+
     /// True while they are running from something.
     pub fn is_fleeing(self) -> bool {
         matches!(self, Self::Fleeing { .. })

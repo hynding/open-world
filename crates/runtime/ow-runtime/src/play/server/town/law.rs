@@ -8,15 +8,17 @@
 //! enough away for long enough is lost. Nobody is arrested or hurt.
 //! All of it is in the `conflict` and `law` rules.
 
+use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
+use crate::play::server::ragdoll::Fall;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{SearchEnd, Standing, Thrown};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
@@ -105,6 +107,13 @@ impl Town {
             heading_rad,
             &rules,
         ));
+        let along = DVec3::new(ahead_east, 0.0, -ahead_north);
+        person.fall = Some(Fall {
+            velocity: person.frame.direction_to_world(along).as_vec3()
+                * rules.push_m_s.max(0.0) as f32,
+            topple: PUSHED_HIGH,
+            facing_rad: person.heading_rad,
+        });
         person.heading_rad = heading_rad;
         Some(person.place)
     }

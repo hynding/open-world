@@ -19,6 +19,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-bodies"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-built"
 version = "0.1.0"
 dependencies = [
@@ -249,6 +257,7 @@ version = "0.1.0"
 dependencies = [
  "ow-agents",
  "ow-assembly",
+ "ow-bodies",
  "ow-built",
  "ow-character",
  "ow-destruction",

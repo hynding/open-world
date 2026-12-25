@@ -10,22 +10,27 @@ use super::{Person, Town, apart, offset};
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
+use crate::play::server::ragdoll::{Fall, Falling, Ragdoll};
+use crate::play::server::struck::{Knocked, Oncoming};
 use ow_agents::{Composure, ConflictRules, Thrown};
+use ow_bodies::{BodyPlan, RagdollRules};
 use ow_entity::World;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Transform};
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
+use ow_session::Appearance;
 
-/// How far past a car's sides and ends someone is still struck by it,
-/// in metres: about half a person.
-const BODY_REACH_M: f32 = 0.35;
-/// How far above and below a car's middle someone's feet may be and
-/// still be struck, in metres.
-const FEET_WITHIN_M: f32 = 1.6;
 /// How far off the ground someone lying down is drawn, in metres: half
 /// the depth of a body.
 const LYING_LIFT_M: f64 = 0.2;
+/// How much faster the head of someone pushed goes than their feet, as a
+/// share of the push.
+pub(in crate::play::server) const PUSHED_HIGH: f32 = 1.4;
+/// How fast someone goes over when the ground moves under them, in metres
+/// per second.
+const STUMBLE_M_S: f32 = 0.9;
 /// How near where they were going someone walking back must come to
 /// carry on as before, in metres.
 const BACK_WITHIN_M: f64 = 0.3;
@@ -57,26 +62,6 @@ pub struct ConflictWatch {
     pub last_thrown_m: f64,
 }
 
-/// A moving car as the people in its way meet it.
-pub(in crate::play::server) struct Oncoming {
-    /// The car's number.
-    pub(in crate::play::server) car: usize,
-    /// Where its middle is, in Earth-centred metres.
-    pub(in crate::play::server) middle: DVec3,
-    /// Which way it is turned.
-    pub(in crate::play::server) rotation: Quat,
-    /// How it is moving, in metres per second in the world's frame.
-    pub(in crate::play::server) velocity: Vec3,
-}
-
-/// Someone knocked down: which car did it, where, and how fast it was
-/// going in metres per second.
-struct Knocked {
-    car: usize,
-    at: Geodetic,
-    speed_m_s: f64,
-}
-
 impl Person {
     /// Where they are in their road's frame: metres east and north.
     pub(super) fn local(&self) -> (f64, f64) {
@@ -86,6 +71,10 @@ impl Person {
 
     /// Draws them where they are: upright, or flat on their back.
     fn draw(&self, world: &mut World) {
+        if self.ragdoll.is_some() {
+            // Every part of them is drawn by itself.
+            return;
+        }
         let Some(transform) = world.get_mut::<Transform>(self.entity) else {
             return;
         };
@@ -101,43 +90,135 @@ impl Person {
     }
 }
 
-impl Town {
-    /// Knocks down whoever a moving car has reached.
-    fn knock(
+/// What letting people fall limp takes.
+pub(super) struct Limp<'a> {
+    pub(super) plan: BodyPlan,
+    pub(super) rules: RagdollRules,
+    /// How many more may fall limp now.
+    pub(super) room: usize,
+    /// The height of the sea's surface, in metres above the ellipsoid.
+    pub(super) sea_m: f64,
+    pub(super) physics: &'a mut dyn PhysicsPort,
+}
+
+/// How someone falls when the ground moves under them: slowly over, to a
+/// side that follows from who they are.
+pub(in crate::play::server) fn stumble(frame: &LocalFrame, facing_rad: f64, who: u64) -> Fall {
+    let aside = facing_rad + (who % 8) as f64 * std::f64::consts::FRAC_PI_4;
+    Fall {
+        velocity: frame
+            .direction_to_world(DVec3::new(aside.sin(), 0.0, -aside.cos()))
+            .as_vec3()
+            * STUMBLE_M_S,
+        topple: PUSHED_HIGH,
+        facing_rad,
+    }
+}
+
+impl Person {
+    /// Lets them fall limb by limb, if there is room for one more and the
+    /// physics can. Otherwise they go down stiff.
+    fn go_limp(&mut self, fall: &Fall, limp: &mut Limp<'_>, world: &mut World) {
+        if limp.room == 0 || self.ragdoll.is_some() || !self.composure.is_flat() {
+            return;
+        }
+        let Some(Appearance::Figure { color, .. }) = world.get::<Appearance>(self.entity) else {
+            return;
+        };
+        let who = Falling {
+            plan: &limp.plan,
+            entity: self.entity,
+            color: *color,
+            person: true,
+            feet: PlayServer::person_transform(self.place, fall.facing_rad),
+            velocity: fall.velocity,
+            topple: fall.topple,
+        };
+        self.ragdoll = Ragdoll::start(&who, &limp.rules, limp.physics, world);
+        if self.ragdoll.is_some() {
+            limp.room -= 1;
+            self.thrown = None;
+        }
+    }
+
+    /// One tick of tumbling, lying limp and getting up. Returns how far
+    /// they were thrown in the tick they come to rest, in metres.
+    fn step_limp(
         &mut self,
-        cars: &[Oncoming],
-        half_size: (f32, f32),
+        dt: f64,
+        ground: &GroundTiles,
+        world: &mut World,
         rules: &ConflictRules,
-    ) -> Vec<Knocked> {
+        limp: &mut Limp<'_>,
+    ) -> Option<f64> {
+        let ragdoll = self.ragdoll.as_mut()?;
+        let under = ground.height_m(self.place.latitude_rad, self.place.longitude_rad);
+        if self.composure.is_flat() {
+            let water = under
+                .filter(|under| *under < limp.sea_m)
+                .map(|_| limp.sea_m);
+            let landed = ragdoll.step(dt, under, water, &limp.rules, limp.physics, world);
+            self.place = ragdoll.place();
+            return landed;
+        }
+        ragdoll.gather(limp.physics);
+        if let Some(under) = under {
+            self.place.height_m = under;
+        }
+        let feet = PlayServer::person_transform(self.place, self.heading_rad);
+        if let Some(share) = self.composure.risen_share(rules) {
+            ragdoll.show_rising(share, &feet, world);
+        } else if let Some(ragdoll) = self.ragdoll.take() {
+            ragdoll.end(limp.physics, world);
+            self.draw(world);
+        }
+        None
+    }
+
+    /// Takes everything that is drawn of them, and any solid of theirs, out
+    /// of the world.
+    pub(super) fn vanish(&mut self, physics: &mut dyn PhysicsPort, world: &mut World) {
+        if let Some(ragdoll) = self.ragdoll.take() {
+            ragdoll.end(physics, world);
+        }
+        world.despawn(self.entity);
+    }
+}
+
+impl Town {
+    /// How many people lie limp or are getting up from it.
+    pub(in crate::play::server) fn limp_count(&self) -> usize {
+        self.people
+            .iter()
+            .filter(|person| person.ragdoll.is_some())
+            .count()
+    }
+
+    /// Knocks down whoever a vehicle has reached. Cars in traffic do not
+    /// touch the people on the pavements beside them.
+    fn knock(&mut self, vehicles: &[Oncoming], dt: f64, rules: &ConflictRules) -> Vec<Knocked> {
         let mut knocked = Vec::new();
-        for car in cars {
-            let speed_m_s = f64::from(car.velocity.length());
-            if speed_m_s < rules.knock_least_m_s {
-                continue;
-            }
-            let to_car = car.rotation.inverse();
+        for vehicle in vehicles.iter().filter(|vehicle| !vehicle.in_traffic) {
+            let speed_m_s = vehicle.speed_m_s();
             for person in &mut self.people {
-                if !person.composure.can_be_knocked() {
+                if !person.composure.can_be_knocked()
+                    || !vehicle.strikes(person.place.to_ecef(), dt)
+                    || !person.composure.knock(speed_m_s, rules)
+                {
                     continue;
                 }
-                let offset = to_car * (person.place.to_ecef() - car.middle).as_vec3();
-                let struck = offset.x.abs() < half_size.0 + BODY_REACH_M
-                    && offset.z.abs() < half_size.1 + BODY_REACH_M
-                    && offset.y.abs() < FEET_WITHIN_M;
-                if !struck || !person.composure.knock(speed_m_s, rules) {
-                    continue;
-                }
-                let moving = person.frame.direction_to_local(car.velocity.as_dvec3());
+                let moving = person.frame.direction_to_local(vehicle.velocity.as_dvec3());
                 let (east, north) = person.local();
                 person.thrown = Some(Thrown::new(
                     (east, north, person.place.height_m),
                     (moving.x, -moving.z, 0.0),
                     rules,
                 ));
+                person.fall = Some(vehicle.throws(person.place, person.heading_rad, rules));
                 // They land facing the way they were thrown.
                 person.heading_rad = moving.x.atan2(-moving.z);
                 knocked.push(Knocked {
-                    car: car.car,
+                    by: vehicle.by,
                     at: person.place,
                     speed_m_s,
                 });
@@ -194,6 +275,7 @@ impl Town {
         for person in &mut self.people {
             if fall && person.composure.fall(&rules) {
                 fell += 1;
+                person.fall = Some(stumble(&person.frame, person.heading_rad, person.id));
                 person.draw(world);
             } else if run && person.composure.startle(run_seconds) {
                 ran += 1;
@@ -211,12 +293,25 @@ impl Town {
         ground: &GroundTiles,
         world: &mut World,
         rules: &ConflictRules,
+        limp: &mut Limp<'_>,
     ) -> Vec<f64> {
         let mut landed = Vec::new();
         for person in &mut self.people {
+            if let Some(fall) = person.fall.take() {
+                person.go_limp(&fall, limp, world);
+            }
             let before = person.composure;
-            person.composure.pass(dt, rules);
-            if let Some(mut thrown) = person.thrown {
+            let tumbles = person
+                .ragdoll
+                .as_ref()
+                .is_some_and(|ragdoll| !ragdoll.is_still());
+            // Nobody gets up before they have come to rest.
+            if !(tumbles && person.composure.is_about_to_rise(dt)) {
+                person.composure.pass(dt, rules);
+            }
+            if person.ragdoll.is_some() {
+                landed.extend(person.step_limp(dt, ground, world, rules, limp));
+            } else if let Some(mut thrown) = person.thrown {
                 let under = ground
                     .height_m(person.place.latitude_rad, person.place.longitude_rad)
                     .unwrap_or(person.place.height_m);
@@ -297,31 +392,15 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let rules = self.town.conflict;
-        let cars: Vec<Oncoming> = self
-            .cars
-            .iter()
-            .enumerate()
-            .filter_map(|(car, unit)| {
-                let state = context.ports.physics.body_state(unit.body).ok()?;
-                Some(Oncoming {
-                    car,
-                    middle: state.transform.translation,
-                    rotation: state.transform.rotation,
-                    velocity: state.linear_velocity,
-                })
-            })
-            .collect();
-        let half_size = (
-            (self.car_rules.width_m * 0.5) as f32,
-            (self.car_rules.length_m * 0.5) as f32,
-        );
-        let knocked = self.town.knock(&cars, half_size, &rules);
+        let vehicles = self.oncoming(context.ports.physics.as_ref());
+        let mut knocked = self.town.knock(&vehicles, dt, &rules);
+        knocked.extend(self.knock_players(&vehicles, dt));
         let now = context.clock.simulated_seconds();
         for blow in knocked {
             self.town.knocked += 1;
             let ran = self.town.frighten(blow.at, rules.flee_within_m);
             let fine_cents = (rules.fine_dollars.max(0.0) * 100.0).round() as i64;
-            let peer = self.cars.get(blow.car).and_then(|unit| unit.driver);
+            let peer = blow.by;
             let follows = match peer {
                 Some(peer) => self.offend(peer, self.town.law.knock_heat, context),
                 None => "",
@@ -346,16 +425,24 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "a car at {:.0} m/s knocked someone down; {ran} people ran{fined}; \
+                    "a vehicle at {:.0} m/s knocked someone down; {ran} people ran{fined}; \
                      {} knocked down in this session",
                     blow.speed_m_s, self.town.knocked
                 ),
             );
         }
-        for thrown_m in self
+        let room = (self.ragdoll_rules.most.max(0.0) as usize).saturating_sub(self.limp_count());
+        let mut limp = Limp {
+            plan: self.person_plan(),
+            rules: self.ragdoll_rules,
+            room,
+            sea_m: self.config.ocean.level_m(now),
+            physics: context.ports.physics.as_mut(),
+        };
+        let landed = self
             .town
-            .step_knocked(dt, &self.ground, context.world, &rules)
-        {
+            .step_knocked(dt, &self.ground, context.world, &rules, &mut limp);
+        for thrown_m in landed {
             self.town.last_thrown_m = thrown_m;
             context.ports.telemetry.log(
                 Severity::Info,

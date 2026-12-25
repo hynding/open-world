@@ -611,6 +611,29 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             );
             push_person(&mut mesh, w * 0.9, h - board, w * 0.5, floor + board, color);
         }
+        StandIn::Torso => {
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, 0.0),
+                Vec3::new(w, h, l),
+                color,
+            );
+        }
+        StandIn::Head => {
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, 0.0),
+                Vec3::new(w, h, l),
+                color,
+            );
+            // A nose, where the standing figure has one.
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.46, -l * 0.55),
+                Vec3::splat(w * 0.22),
+                shade(color, 0.8),
+            );
+        }
         StandIn::TrafficLight => {
             // A post, a dark head on top of it and three lamps on the
             // side the drivers see, one of them lit.
@@ -755,6 +778,8 @@ mod figure_tests {
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
+            (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
+            (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());

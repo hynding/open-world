@@ -61,6 +61,7 @@ people on the street as if they were not there.
   do the motorcycle, the boat or the aeroplane.
 - A player is knocked down only by a fall, not by a vehicle or a blow.
 - Someone down is drawn as the same stiff figure on its back: there is
-  no jointed body, so this is not yet the ragdoll of the plan.
+  no jointed body, so this is not yet the ragdoll of the plan (done since:
+  0072).
 - People run along their road only; they do not leave it, hide or call
   for help, and their traits do not change what they do.

@@ -136,6 +136,13 @@ impl PlayServer {
                     names.push((player.net_id, member.name.clone()));
                 }
                 let mut theirs = vec![(player.entity, player.net_id)];
+                // And their limbs, while they lie limp.
+                theirs.extend(player.ragdoll.iter().flat_map(|ragdoll| {
+                    ragdoll.limbs().iter().filter_map(|limb| {
+                        let shown = context.world.get::<ow_session::Replicated>(*limb)?;
+                        Some((*limb, shown.id))
+                    })
+                }));
                 if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
                     theirs.push((unit.entity, unit.net_id));
                 }
