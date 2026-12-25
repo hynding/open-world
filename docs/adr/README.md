@@ -61,3 +61,4 @@ core crate, and any exception to the engineering standards.
 | [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |
 | [0073](0073-animals-have-bodies.md) | Animals have bodies |
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
+| [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |

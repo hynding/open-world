@@ -14,6 +14,7 @@ mod hud;
 pub(crate) mod lead;
 mod replay;
 mod server;
+pub(crate) use server::road_marks;
 mod sounds;
 
 pub use client::PlayControls;

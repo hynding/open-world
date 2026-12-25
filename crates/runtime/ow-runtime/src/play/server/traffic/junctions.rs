@@ -4,7 +4,7 @@
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar};
 use crate::play::GroundTiles;
 use crate::spawn_replicated;
-use ow_built::BuiltTile;
+use ow_built::{BuiltTile, RoadMark};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
@@ -254,6 +254,21 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         }
     }
     stops
+}
+
+/// What is painted at the ends of a tile's roads: a line wherever cars
+/// stop, and bars to cross on where there are lights.
+pub(crate) fn road_marks(tile: &BuiltTile) -> Vec<RoadMark> {
+    stops_of(tile)
+        .into_iter()
+        .filter(|(_, stop)| stop.control != Control::Free)
+        .map(|((road, at_end), stop)| RoadMark {
+            road,
+            at_end,
+            back_m: stop.back_m,
+            crossing: stop.has_lights(),
+        })
+        .collect()
 }
 
 /// The light for cars coming to `stop` along `line`, if it has one.

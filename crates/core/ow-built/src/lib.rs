@@ -28,7 +28,7 @@ pub use mesh::{
     WALL_SECTIONS, breach_of, buildings_mesh, buildings_mesh_as, door_of, roads_mesh, trees_mesh,
     trees_mesh_as, trunk_of, wall_section_near,
 };
-pub use paint::streets_mesh;
+pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{

@@ -41,6 +41,8 @@ pub struct JunctionReport {
     pub largest_step_m: f64,
     /// For how many car-ticks, of all, two cars were in the same place.
     pub overlaps: (u32, u32),
+    /// How many times a driver moved over into the lane beside theirs.
+    pub moved_over: u32,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -78,6 +80,7 @@ fn watch(physics: Box<dyn PhysicsPort>, minded: f64) -> Result<JunctionReport, S
         longest_wait_s: 0.0,
         largest_step_m: 0.0,
         overlaps: (0, 0),
+        moved_over: 0,
         frames: 0,
     };
     for _ in 0..(WATCH_SECONDS * RATE_HZ) as u32 {
@@ -99,6 +102,7 @@ fn watch(physics: Box<dyn PhysicsPort>, minded: f64) -> Result<JunctionReport, S
     report.crossed = now.crossed;
     report.let_go = now.let_go;
     report.longest_wait_s = now.longest_wait_s;
+    report.moved_over = now.moved_over;
     report.largest_step_m = now.largest_step_m;
     Ok(report)
 }
@@ -123,6 +127,9 @@ pub fn check_junctions(
     })?;
     expect(report.largest_step_m < STEP_MOST_M, || {
         format!("a car jumped: {report:?}")
+    })?;
+    expect(report.moved_over >= 1, || {
+        format!("nobody passed anyone on the road with two lanes: {report:?}")
     })?;
     expect(report.overlaps.0 == 0, || {
         format!("cars drove through one another: {report:?}")
