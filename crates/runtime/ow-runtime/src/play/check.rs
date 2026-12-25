@@ -102,7 +102,8 @@ pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use fence::{
-    FenceReport, WallReport, check_fence, check_fence_by_hand, check_power_pole, check_wall,
+    FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
+    check_power_pole,
 };
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};

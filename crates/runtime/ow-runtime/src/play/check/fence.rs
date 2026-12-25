@@ -114,7 +114,7 @@ pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceRe
 
 /// What the check of the garden wall measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WallReport {
+pub struct GardenWallReport {
     /// How fast the car came to the wall, in metres per second.
     pub reached_at_m_s: f64,
     /// How many panels of the wall came down.
@@ -129,7 +129,9 @@ pub struct WallReport {
 /// adapter `physics` makes. The wall must break where the car goes through,
 /// and the rail must hold a car that is no longer going fast. Reports what
 /// happened, or says what went wrong.
-pub fn check_wall(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WallReport, String> {
+pub fn check_garden_wall(
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+) -> Result<GardenWallReport, String> {
     let physics = physics();
     let is_solid = physics.capabilities().collisions;
     let mut coast = Coast::new()?;
@@ -151,7 +153,7 @@ pub fn check_wall(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WallRepo
     })?;
     let down = panels_down(&session);
     let north_m = session.run("driving into the rail", 4.0)?.north_m;
-    let report = WallReport {
+    let report = GardenWallReport {
         reached_at_m_s: nearing.speed_m_s,
         down,
         rail_at_m_s: at_rail.speed_m_s,
@@ -290,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_car_goes_through_a_wall_and_a_guard_rail_holds_it() {
-        check_wall(|| Box::new(NullPhysics::new())).unwrap();
+        check_garden_wall(|| Box::new(NullPhysics::new())).unwrap();
     }
 
     #[test]
