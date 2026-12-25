@@ -16,6 +16,7 @@ mod law;
 mod onward;
 mod riders;
 mod shelves;
+mod work;
 
 pub(super) use aim::{Arrival, Target};
 pub(super) use brawl::Fighter;
@@ -25,6 +26,7 @@ pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
 pub use law::LawWatch;
 pub use riders::RiderWatch;
+pub(super) use work::Errand;
 
 use super::ragdoll::{Fall, Ragdoll};
 use super::traffic::{Stop, stops_of};
@@ -41,7 +43,7 @@ use ow_agents::{
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
-use ow_economy::{EconomyRules, Shop, ShopKind, TradeError};
+use ow_economy::{EconomyRules, Shop, ShopKind, TradeError, WorkRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
@@ -247,6 +249,8 @@ struct Person {
 pub(super) struct Town {
     pub(super) catalogue: Catalogue,
     pub(super) economy: EconomyRules,
+    /// What errands pay.
+    pub(super) work: WorkRules,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
@@ -381,6 +385,7 @@ impl Town {
 
     pub(super) fn new(
         economy: EconomyRules,
+        work: WorkRules,
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -388,6 +393,7 @@ impl Town {
         Self {
             catalogue: Catalogue::built_in(),
             economy,
+            work,
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
@@ -1285,6 +1291,8 @@ impl PlayServer {
                 // The prompt says it is closed; the press goes no further.
                 return true;
             }
+            let thanked = self.hand_over_parcel(peer, index, context);
+            let unit = &self.town.shops[index];
             let (keeper, name) = (unit.keeper.clone(), unit.shop.name.clone());
             let said = self.speak(
                 peer,
@@ -1296,7 +1304,7 @@ impl PlayServer {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Shop {
                     shop: index,
-                    said,
+                    said: thanked.unwrap_or(said),
                     page: 0,
                     selling: false,
                 };
@@ -1419,8 +1427,14 @@ impl PlayServer {
     }
 
     /// Uses the line `line` of what a player carries, chosen on page `page`.
-    fn use_carried(&mut self, peer: PeerId, page: usize, line: usize) {
-        if let Some(said) = self.use_by_hand(peer, line) {
+    fn use_carried(
+        &mut self,
+        peer: PeerId,
+        page: usize,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        if let Some(said) = self.use_by_hand(peer, line, context) {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Bag {
                     said,
@@ -1519,11 +1533,12 @@ impl PlayServer {
                     None => say(&who, &Topic::NoDirections),
                 }
             }
-            2 => say(&who, &Topic::Farewell),
+            2 => self.give_errand(peer, from, context),
+            3 => say(&who, &Topic::Farewell),
             _ => return,
         };
         if let Some(player) = self.players.get_mut(&peer) {
-            player.panel = if line == 2 {
+            player.panel = if line == 3 {
                 Panel::Closed
             } else {
                 Panel::Talk { person, said }
@@ -1591,7 +1606,8 @@ impl PlayServer {
                     said.clone(),
                     "1 How are you?".to_owned(),
                     "2 Where is the nearest shop?".to_owned(),
-                    "3 Goodbye".to_owned(),
+                    "3 Is there any work going?".to_owned(),
+                    "4 Goodbye".to_owned(),
                     "0 Walk away".to_owned(),
                 ]
             }
