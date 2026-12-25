@@ -1,17 +1,21 @@
 //! What is done to a car while it stands: mending, filling up, painting and
 //! fitting better parts.
 
-use super::{CAR_REACH_M, CarUnit, PlayServer, Player};
+use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, opaque};
 use crate::ServerContext;
 use ow_economy::ShopKind;
+use ow_geo::Geodetic;
 use ow_inventory::{CarPart, Item};
+use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, CarFit};
+use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
 use ow_vehicles::{FuelRules, TuneRules};
 
 /// A tank this full is not worth filling up, as a share.
 const FULL_ENOUGH: f64 = 0.98;
+/// A car this near a player when the game is saved is kept with it, in metres.
+const THEIRS_WITHIN_M: f64 = 60.0;
 
 /// The rules of what goes into a car.
 #[derive(Default)]
@@ -49,6 +53,68 @@ impl CarUnit {
 }
 
 impl PlayServer {
+    /// A car as a save has it.
+    pub(super) fn saved_car(&self, unit: &CarUnit) -> SavedCar {
+        SavedCar {
+            latitude_rad: unit.place.latitude_rad,
+            longitude_rad: unit.place.longitude_rad,
+            height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
+            heading_rad: unit.heading_rad,
+            health: unit.health.clamp(0.0, 1.0) as f32,
+            look: Some(unit.look),
+            fit: unit.fit(&self.garage.fuel),
+        }
+    }
+
+    /// The cars besides the first that a player would miss: those by houses
+    /// that are owned, those near the player, and those of the save they
+    /// carried on from that nobody has come near yet.
+    pub(super) fn other_cars(&self, player: &Player) -> Vec<SavedCar> {
+        let here = player.place.to_ecef();
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .skip(1)
+            .filter(|unit| {
+                let at = unit.place.to_ecef();
+                at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at)
+            })
+            .map(|unit| self.saved_car(unit))
+            .chain(self.cars_due.iter().copied())
+            .take(MAX_OTHER_CARS)
+            .collect()
+    }
+
+    /// Stands the other cars of the save a session was carried on from where
+    /// they were left, once the ground there has come.
+    pub(super) fn stand_cars_due(&mut self, context: &mut ServerContext<'_>) {
+        let (ready, due): (Vec<SavedCar>, Vec<SavedCar>) = std::mem::take(&mut self.cars_due)
+            .into_iter()
+            .partition(|car| self.ground.is_ready_at(car.latitude_rad, car.longitude_rad));
+        self.cars_due = due;
+        for car in ready {
+            let made_rgb = car.look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
+            let index = self.put_car(
+                Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
+                car.height_m,
+                car.heading_rad,
+                f64::from(car.health),
+                made_rgb,
+                context,
+            );
+            let Some(index) = index else {
+                self.cars_due.push(car);
+                continue;
+            };
+            if let Some(look) = car.look {
+                self.paint_car(index, look.now_rgb, context);
+            }
+            self.fit_car(index, car.fit);
+            self.car_put_down_going(index, Vec3::ZERO);
+            self.goes_when_left(index);
+        }
+    }
+
     /// Gives a car the tank and the parts that were kept of it.
     pub(super) fn fit_car(&mut self, index: usize, fit: CarFit) {
         let garage = &self.garage;

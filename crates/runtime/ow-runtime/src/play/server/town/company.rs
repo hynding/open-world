@@ -269,6 +269,8 @@ impl Town {
             onward: None,
             ends_met: 0,
             at_stop: None,
+            rest: None,
+            rested_at: None,
             done_with: None,
             place: beside,
             heading_rad: facing_rad,

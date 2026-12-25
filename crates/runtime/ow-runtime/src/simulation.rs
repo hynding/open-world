@@ -203,6 +203,7 @@ mod tests {
                 company: Vec::new(),
                 damage: ow_destruction::DamageBook::new(),
                 car: None,
+                other_cars: Vec::new(),
             });
         }
     }

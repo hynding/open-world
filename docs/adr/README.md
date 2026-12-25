@@ -115,3 +115,4 @@ core crate, and any exception to the engineering standards.
 | [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
 | [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
 | [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
+| [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |

@@ -747,6 +747,9 @@ pub struct PlayServer {
     /// How the motorcycle and the other vehicles have gone.
     craft_watch: CraftWatch,
     world_spawned: bool,
+    /// The cars of the save the session was carried on from, besides the
+    /// first, that wait for the ground they stand on.
+    cars_due: Vec<ow_session::SavedCar>,
     /// How many ticks the car has waited for the deck it is to stand on.
     spawn_waited: u32,
     origin: Option<DVec3>,
@@ -802,6 +805,11 @@ impl PlayServer {
             (CharacterRules::realistic(), CarRules::realistic())
         };
         let mut gear = GearRules::preset(config.arcade);
+        let cars_due = config
+            .load
+            .as_ref()
+            .map(|save| save.other_cars.clone())
+            .unwrap_or_default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
@@ -961,6 +969,7 @@ impl PlayServer {
             props: Vec::new(),
             craft_watch: CraftWatch::default(),
             world_spawned: false,
+            cars_due,
             spawn_waited: 0,
             origin: None,
             rule_problem,
@@ -2644,6 +2653,8 @@ impl ServerModule for PlayServer {
 
         if !self.world_spawned {
             self.spawn_world(context);
+        } else if !self.cars_due.is_empty() {
+            self.stand_cars_due(context);
         }
         if self.craft_spawned.contains(&false) {
             self.spawn_crafts(context);

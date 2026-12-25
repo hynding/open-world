@@ -2,7 +2,8 @@
 //!
 //! The player runs until they are out of breath, sits down on a bench by the
 //! made-up street, gets their breath and some health back sooner than
-//! standing, and gets up again on the side the bench faces.
+//! standing, and gets up again on the side the bench faces. By day one of the
+//! townspeople sits down there, and goes on their way.
 
 use super::strike::resource;
 use super::traversal::walk_to;
@@ -18,6 +19,10 @@ const SITS_S: f64 = 10.0;
 /// near side of the street.
 const BENCH_AT_M: (f64, f64) = (-14.0, 8.0);
 
+/// The longest it may take until one of the townspeople sits down, and until
+/// the bench is empty again, in seconds.
+const TOWN_SECONDS: u32 = 900;
+
 /// What the check of sitting down measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BenchReport {
@@ -25,8 +30,32 @@ pub struct BenchReport {
     pub winded: f64,
     /// The share they had when they got up.
     pub rested: f64,
-    /// How many frames the session took.
+    /// How long the first of the townspeople sat, in seconds.
+    pub neighbour_s: f64,
+    /// How many frames the sessions took.
     pub frames: u32,
+}
+
+/// Waits by day until one of the townspeople has sat down and got up again.
+/// Returns how long they sat, in seconds, and how many frames it took.
+fn watch_the_bench(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let mut coast = Coast::with_town()?;
+    coast.bench_at_m = Some(BENCH_AT_M);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("time.fixed_hour", 12.0);
+    })?;
+    let mut waits_until = |wanted: bool| -> Result<f64, String> {
+        for second in 0..TOWN_SECONDS {
+            session.run("the townspeople going by", 1.0)?;
+            if (resource::<BenchWatch>(&session).townspeople > 0) == wanted {
+                return Ok(f64::from(second + 1));
+            }
+        }
+        Err(format!("a bench with someone on it: never {wanted}"))
+    };
+    waits_until(true)?;
+    let sat_s = waits_until(false)?;
+    Ok((sat_s, session.frames))
 }
 
 /// Sits down with the adapter `physics` makes and reports what good it did, or says what went
@@ -109,10 +138,14 @@ pub fn check_bench(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BenchRe
         resource::<BenchWatch>(&session).sitting == 0 && ahead_m > 0.4,
         || format!("the player did not get up: {up:?}"),
     )?;
+    let frames = session.frames;
+    drop(session);
+    let (neighbour_s, watched) = watch_the_bench(physics())?;
     Ok(BenchReport {
         winded,
         rested,
-        frames: session.frames,
+        neighbour_s,
+        frames: frames + watched,
     })
 }
 

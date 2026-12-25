@@ -18,6 +18,7 @@ mod onward;
 mod property;
 mod riders;
 mod shelves;
+mod sitters;
 mod work;
 
 pub(super) use aim::{Arrival, Target};
@@ -236,6 +237,10 @@ struct Person {
     ends_met: u64,
     /// What they are doing about a bus.
     at_stop: Option<AtStop>,
+    /// Their place on a bench, if they are to sit or do.
+    rest: Option<sitters::Rest>,
+    /// The bench they last had to do with, until they are well away from it.
+    rested_at: Option<Geodetic>,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -724,6 +729,8 @@ impl Town {
                         onward: None,
                         ends_met: 0,
                         at_stop: None,
+                        rest: None,
+                        rested_at: None,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -854,7 +861,10 @@ impl Town {
             .iter()
             .filter(|person| {
                 // Whoever is along steps aside for whom they go with.
-                !person.composure.is_down() && !person.composure.is_held() && person.hired.is_none()
+                !person.composure.is_down()
+                    && !person.composure.is_held()
+                    && person.hired.is_none()
+                    && !person.sits()
             })
             .map(|person| person.place.to_ecef())
             .collect()
@@ -904,6 +914,7 @@ impl Town {
             if talking.contains(&person.id)
                 || person.hired.is_some()
                 || person.at_stop.is_some()
+                || person.rest.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
                 || person.composure.is_held()
@@ -1242,6 +1253,15 @@ impl PlayServer {
                 cars: &cars,
             },
         );
+        // With sitting down switched off there is no bench to sit on.
+        let benches: Vec<super::bench::Bench> = self
+            .damage
+            .benches()
+            .filter(|_| self.rest_rules.enabled >= 0.5)
+            .collect();
+        let taken = self.seats_taken();
+        self.town
+            .step_sitters(dt, &benches, &taken, &talking, &self.ground, context.world);
         let stops = std::mem::take(&mut self.town.bus_stops);
         self.town.step_riders(
             dt,

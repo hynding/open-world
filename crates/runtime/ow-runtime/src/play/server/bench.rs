@@ -13,7 +13,7 @@ use ow_math::DVec3;
 use ow_port_net::PeerId;
 
 /// How far in front of a bench someone who gets up stands, in metres.
-const STANDS_AHEAD_M: f64 = 0.8;
+pub(super) const STANDS_AHEAD_M: f64 = 0.8;
 /// Two people sit this far apart, in metres along the bench.
 const APART_M: f64 = 0.8;
 /// A stick pushed less than this is not a move.
@@ -51,11 +51,13 @@ pub struct BenchWatch {
     pub benches: Vec<(Geodetic, f64)>,
     /// How many players sit now.
     pub sitting: usize,
+    /// How many of the people on the streets do.
+    pub townspeople: usize,
 }
 
 /// A place `ahead_m` metres in front of the middle of a bench and `along_m`
 /// metres along it.
-fn by_bench(bench: &Bench, ahead_m: f64, along_m: f64) -> Geodetic {
+pub(super) fn by_bench(bench: &Bench, ahead_m: f64, along_m: f64) -> Geodetic {
     let ahead = ow_character::heading_vector(bench.heading_rad);
     let along = DVec3::new(-ahead.z, 0.0, ahead.x);
     let at = LocalFrame::at(bench.foot).to_world(ahead * ahead_m + along * along_m);
@@ -63,7 +65,22 @@ fn by_bench(bench: &Bench, ahead_m: f64, along_m: f64) -> Geodetic {
     Geodetic::new(at.latitude_rad, at.longitude_rad, bench.foot.height_m)
 }
 
+/// How far along a bench from its middle someone sits at an end of it, 0 or
+/// 1, in metres.
+pub(super) fn end_along_m(end: usize) -> f64 {
+    (end as f64 - 0.5) * APART_M
+}
+
 impl PlayServer {
+    /// The ends of benches players sit on.
+    pub(super) fn seats_taken(&self) -> Vec<(StandingKey, usize)> {
+        self.players
+            .values()
+            .filter_map(|player| player.sits)
+            .map(|sits| (sits.bench, sits.end))
+            .collect()
+    }
+
     /// The bench a player may sit down on, and which end of it is free.
     fn bench_near(&self, player: &Player) -> Option<(Bench, usize)> {
         if self.rest_rules.enabled < 0.5
@@ -84,6 +101,7 @@ impl PlayServer {
                 .values()
                 .filter_map(|other| other.sits)
                 .any(|sits| sits.bench == bench.key && sits.end == end)
+                || self.town.has_seat(bench.key, end)
         };
         (0..2).find(|end| !taken(*end)).map(|end| (bench, end))
     }
@@ -109,8 +127,7 @@ impl PlayServer {
         let Some((bench, end)) = self.bench_near(player) else {
             return false;
         };
-        let along_m = (end as f64 - 0.5) * APART_M;
-        let place = by_bench(&bench, 0.0, along_m);
+        let place = by_bench(&bench, 0.0, end_along_m(end));
         if let Some(player) = self.players.get_mut(&peer) {
             player.sits = Some(Sits {
                 bench: bench.key,
@@ -188,6 +205,7 @@ impl PlayServer {
                 .values()
                 .filter(|player| player.sits.is_some())
                 .count(),
+            townspeople: self.town.sitting(),
         };
         context.world.insert_resource(watch);
     }

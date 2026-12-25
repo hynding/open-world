@@ -88,7 +88,7 @@ impl Person {
 
     /// Goes straight toward a place for `dt` seconds. Returns whether they
     /// have come to it.
-    fn go_toward(
+    pub(super) fn go_toward(
         &mut self,
         to: Geodetic,
         dt: f64,
@@ -131,7 +131,7 @@ impl Person {
     }
 
     /// Where the path they walk along is, beside the road.
-    fn on_path(&self) -> Option<Geodetic> {
+    pub(super) fn on_path(&self) -> Option<Geodetic> {
         let ((east, north), _) = self.walker.place(&self.line)?;
         Some(offset(&self.frame, east, north, self.place.height_m))
     }
@@ -191,7 +191,9 @@ impl Town {
     ) {
         let mut boards: Vec<(usize, u64)> = Vec::new();
         for (index, person) in self.people.iter_mut().enumerate() {
-            let calm = person.composure == Composure::Calm && person.hired.is_none();
+            let calm = person.composure == Composure::Calm
+                && person.hired.is_none()
+                && person.rest.is_none();
             if !calm || person.crossing.is_some() {
                 person.at_stop = None;
                 continue;
