@@ -105,3 +105,16 @@ fn every_report_runs_at_least_one_check() {
     assert!(conformance::check_render(&mut NullRender::new()).check_count() >= 7);
     assert!(conformance::check_physics(&mut NullPhysics::new()).check_count() >= 6);
 }
+
+#[test]
+fn null_voice() {
+    conformance::check_microphone(&mut ow_null::NullMicrophone::new())
+        .into_result()
+        .unwrap();
+    conformance::check_microphone(&mut ow_null::FedMicrophone::new())
+        .into_result()
+        .unwrap();
+    conformance::check_voice_codec(&ow_null::PlainVoiceCodec)
+        .into_result()
+        .unwrap();
+}

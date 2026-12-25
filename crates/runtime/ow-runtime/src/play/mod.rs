@@ -16,6 +16,7 @@ mod replay;
 mod server;
 pub(crate) use server::road_marks;
 mod sounds;
+mod voice;
 
 pub use client::PlayControls;
 pub(crate) use client::digit;
@@ -31,3 +32,4 @@ pub use server::{
     VolleyWatch, WheelWatch, WildlifeWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};
+pub use voice::{VoiceChat, VoiceMode};

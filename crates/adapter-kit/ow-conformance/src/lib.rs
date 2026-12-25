@@ -15,6 +15,7 @@ mod physics;
 mod render;
 mod report;
 mod system;
+mod voice;
 
 pub use io::{check_codec, check_geodata, check_net_pair, check_storage};
 pub use media::{check_animation, check_audio, check_models, check_ui};
@@ -25,3 +26,4 @@ pub use system::{
     ScriptSamples, check_dialogue, check_nav, check_platform, check_script, check_script_runs,
     check_task, check_telemetry,
 };
+pub use voice::{check_microphone, check_voice_codec};

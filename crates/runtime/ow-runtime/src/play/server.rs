@@ -588,6 +588,8 @@ pub struct PlayServer {
     view_rules: ow_session::ViewRules,
     /// Who may join and how long a place is kept for someone who left.
     lobby_rules: crate::LobbyRules,
+    /// How far voices carry.
+    voice_rules: crate::VoiceRules,
     /// Players who left a short while ago, by the private number of
     /// their device: where they were and what they had.
     parked: BTreeMap<u64, Parked>,
@@ -701,6 +703,7 @@ impl PlayServer {
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
+        let mut voice_rules = crate::VoiceRules::default();
         let mut strike_rules = ow_bodies::StrikeRules::default();
         let mut ragdoll_rules = ow_bodies::RagdollRules::default();
         let mut rules = config.rules.clone();
@@ -729,6 +732,7 @@ impl PlayServer {
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
+            .and_then(|()| voice_rules.apply(&rules))
             .and_then(|()| ragdoll_rules.apply(&rules))
             .and_then(|()| strike_rules.apply(&rules))
             .err()
@@ -778,6 +782,7 @@ impl PlayServer {
             ragdoll_rules,
             view_rules,
             lobby_rules,
+            voice_rules,
             parked: BTreeMap::new(),
             arriving: BTreeMap::new(),
             arriving_rides: BTreeMap::new(),
@@ -834,6 +839,7 @@ impl PlayServer {
             self.swell.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
+            self.voice_rules.rule_set(),
             self.ragdoll_rules.rule_set(),
             self.town.strike.rule_set(),
         ] {
@@ -2280,6 +2286,7 @@ impl ServerModule for PlayServer {
     fn start(&mut self, context: &mut ServerContext<'_>) {
         context.world.insert_resource(self.view_rules);
         context.world.insert_resource(self.lobby_rules);
+        context.world.insert_resource(self.voice_rules);
         context.world.insert_resource(crate::Eyes::default());
         context.world.insert_resource(crate::Greeting {
             start: Some(ow_session::StartPlace {

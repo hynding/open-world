@@ -82,6 +82,38 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
         )
     });
 
+    report.check("a stream plays what it is fed until it is stopped", || {
+        let desc = PlayDesc {
+            position: Some(DVec3::new(6.4e6, 0.0, 5.0)),
+            bus: AudioBus::Voice,
+            ..PlayDesc::default()
+        };
+        let stream = must(port.open_stream(24_000, desc), "open_stream")?;
+        ensure_eq(port.active_voices(), 1, "active voices with a stream open")?;
+        must(port.feed_stream(stream, &[0.0; 2_400]), "feed_stream")?;
+        let waiting = must(
+            port.stream_waiting_seconds(stream),
+            "stream_waiting_seconds",
+        )?;
+        ensure((0.0..=0.11).contains(&waiting), || {
+            format!("fed a tenth of a second, {waiting} s wait to be played")
+        })?;
+        must(
+            port.update_voice(stream, PlayDesc { gain: 0.5, ..desc }),
+            "update_voice",
+        )?;
+        must(port.stop(stream, 0.0), "stop")?;
+        ensure_eq(port.active_voices(), 0, "active voices after stopping")?;
+        ensure_err(
+            port.feed_stream(stream, &[0.0]),
+            "feeding a stream that was stopped",
+        )?;
+        ensure_err(
+            port.stream_waiting_seconds(stream),
+            "asking about a stream that was stopped",
+        )
+    });
+
     if port.capabilities().audible {
         report.check("bytes that are not audio are refused", || {
             ensure_err(port.load_sound(b"this is not audio"), "load_sound on text")

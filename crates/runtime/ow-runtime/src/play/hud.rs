@@ -45,6 +45,9 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
 const TALK_ABOVE_PX: f32 = 60.0;
+/// How far above the bottom edge the line about voices is, in pixels:
+/// under the talk and over the data credit.
+const VOICE_ABOVE_PX: f32 = 38.0;
 /// How many things said are shown at once.
 const TALK_LINES: usize = 5;
 const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
@@ -402,6 +405,29 @@ impl Hud {
             ));
         }
         widgets
+    }
+
+    /// The line about voices: that the player is being heard, or why not,
+    /// and who is speaking nearby. `None` when there is nothing to say.
+    pub fn voice_widget(talking: bool, problem: &str, speaking: &[String]) -> Option<PlacedWidget> {
+        let mut parts = Vec::new();
+        if !problem.is_empty() {
+            parts.push(format!("Nobody hears you: {problem}"));
+        } else if talking {
+            parts.push("You are speaking".to_owned());
+        }
+        if !speaking.is_empty() {
+            parts.push(format!("Speaking: {}", speaking.join(", ")));
+        }
+        (!parts.is_empty()).then(|| PlacedWidget {
+            anchor: Anchor::BottomLeft,
+            offset_px: [MARGIN_PX, -VOICE_ABOVE_PX],
+            widget: Widget::Text {
+                text: parts.join("  |  "),
+                size_px: TEXT_PX - 2.0,
+                color: WHITE,
+            },
+        })
     }
 
     /// The widgets for a player's status. `typing` is the name being

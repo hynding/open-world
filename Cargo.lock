@@ -70,6 +70,7 @@ dependencies = [
  "ow-port-task",
  "ow-port-telemetry",
  "ow-port-ui",
+ "ow-port-voice",
 ]
 
 [[package]]
@@ -147,6 +148,7 @@ dependencies = [
  "ow-port-task",
  "ow-port-telemetry",
  "ow-port-ui",
+ "ow-port-voice",
 ]
 
 [[package]]
@@ -244,6 +246,10 @@ name = "ow-port-ui"
 version = "0.1.0"
 
 [[package]]
+name = "ow-port-voice"
+version = "0.1.0"
+
+[[package]]
 name = "ow-routes"
 version = "0.1.0"
 
@@ -286,6 +292,7 @@ dependencies = [
  "ow-port-task",
  "ow-port-telemetry",
  "ow-port-ui",
+ "ow-port-voice",
  "ow-routes",
  "ow-rules",
  "ow-scenario",

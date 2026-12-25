@@ -12,8 +12,8 @@ use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn,
-    Update, Welcome, message_kind,
+    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, Speech,
+    StandIn, Update, Welcome, message_kind,
 };
 use ow_vehicles::CarRules;
 
@@ -62,6 +62,8 @@ pub struct ClientContext<'a> {
     pub damage: (&'a DamageBook, u64),
     /// The session beyond the world: the welcome, who is here and talk.
     pub session: &'a SessionNews,
+    /// What was heard said since the previous frame, as it came.
+    pub speech: &'a [Speech],
     /// Input since the previous frame, in the order it happened.
     pub input: &'a [InputEvent],
     /// The size of the drawing area.
@@ -198,6 +200,8 @@ pub struct Client {
     /// The server's rules of breaking, for how a damaged car goes.
     breaking: DestructionRules,
     session: SessionNews,
+    /// What was heard said since the last frame.
+    speech: Vec<Speech>,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
     /// Whether the server this client is connected to was moved to.
@@ -227,6 +231,7 @@ impl Client {
             craft_lead: CraftLead::new(),
             breaking: DestructionRules::default(),
             session: SessionNews::default(),
+            speech: Vec::new(),
             identity: None,
             handed: false,
             status: None,
@@ -445,6 +450,9 @@ impl Client {
                 Some(MessageKind::MoveTo) => MoveTo::decode(&bytes)
                     .map(|to| self.session.move_to = Some(to))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Speech) => Speech::decode(&bytes)
+                    .map(|speech| self.speech.push(speech))
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
                     MessageKind::Input
@@ -640,6 +648,7 @@ impl Client {
             snapshot,
             status,
             session,
+            speech,
             damage,
             damage_news,
             view,
@@ -656,6 +665,7 @@ impl Client {
             status: status.as_ref(),
             damage: (damage, *damage_news),
             session,
+            speech,
             input: &input,
             viewport,
             elapsed_seconds,
@@ -686,6 +696,7 @@ impl Client {
             .telemetry
             .gauge("client.frame_ms", elapsed_seconds * 1000.0);
         context.ports.telemetry.frame_mark();
+        self.speech.clear();
     }
 }
 

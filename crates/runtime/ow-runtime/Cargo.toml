@@ -47,6 +47,7 @@ ow-port-net.workspace = true
 ow-port-script.workspace = true
 ow-port-audio.workspace = true
 ow-port-ui.workspace = true
+ow-port-voice.workspace = true
 ow-port-platform.workspace = true
 ow-port-task.workspace = true
 ow-port-nav.workspace = true
