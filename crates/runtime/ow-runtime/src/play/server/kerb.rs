@@ -20,6 +20,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
 use ow_vehicles::Car;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How often the kerbs are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
@@ -119,7 +120,7 @@ struct Awake {
 #[derive(Default)]
 pub(super) struct Kerb {
     /// The places with cars in them, of the tiles the session holds.
-    kept: BTreeMap<TileId, (ParkingRoom, Vec<Kept>)>,
+    kept: BTreeMap<TileId, (Arc<ParkingRoom>, Vec<Kept>)>,
     out: BTreeMap<PlaceKey, Out>,
     /// The places whose cars have gone.
     empty: BTreeSet<PlaceKey>,
@@ -175,13 +176,13 @@ impl PlayServer {
         let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
         self.kerb.kept.retain(|tile, _| held.contains(tile));
         // One new tile at a time: there are hundreds of places to a tile.
-        if let Some(tile) = self
+        if let Some((tile, worked)) = self
             .ground
-            .built_tiles()
-            .find(|tile| !self.kerb.kept.contains_key(&tile.id))
+            .built_worked()
+            .find(|(tile, _)| !self.kerb.kept.contains_key(&tile.id))
         {
             let seed = tile_seed(tile.id) ^ PARKED_SALT;
-            let room = ParkingRoom::new(tile);
+            let room = Arc::clone(&worked.parking);
             // Nor may a car stand in the way of what is over the edge in
             // the next tile.
             let next: Vec<TileId> = self

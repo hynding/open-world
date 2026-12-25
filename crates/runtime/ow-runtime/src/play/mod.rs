@@ -21,7 +21,7 @@ mod voice;
 
 pub use client::PlayControls;
 pub(crate) use client::digit;
-pub use ground::GroundTiles;
+pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 pub use hud::{Hud, Minimap};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;

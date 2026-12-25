@@ -1,6 +1,6 @@
 //! The server side of play.
 
-use super::GroundTiles;
+use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
@@ -43,6 +43,7 @@ mod swell;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+pub(in crate::play) use damage::{Post, posts_of};
 pub(crate) use traffic::road_marks;
 mod trail;
 mod volley;
@@ -2385,17 +2386,24 @@ impl ServerModule for PlayServer {
         if places.is_empty() {
             places.push(self.config.start);
         }
-        context.timed("play.ground", |context| {
+        let how = if self.config.lockstep || self.config.record {
+            context.ports.geodata.settle();
+            MakeTiles::AtOnce
+        } else {
+            MakeTiles::AsTheyCome
+        };
+        let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
-            if self.config.lockstep || self.config.record {
-                ports.geodata.settle();
-            }
             self.ground.update(
                 &places,
-                ports.geodata.as_mut(),
-                ports.physics.as_mut(),
-                ports.telemetry.as_mut(),
-            );
+                how,
+                GroundPorts {
+                    geodata: ports.geodata.as_mut(),
+                    physics: ports.physics.as_mut(),
+                    task: ports.task.as_mut(),
+                    telemetry: ports.telemetry.as_mut(),
+                },
+            )
         });
 
         // Gravity points at the middle of the Earth from where play is, and
@@ -2488,7 +2496,7 @@ impl ServerModule for PlayServer {
             self.step_special(&inputs, dt, context);
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
-            self.step_landmarks(context);
+            self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);
         });
         context.timed("play.walk", |context| {
