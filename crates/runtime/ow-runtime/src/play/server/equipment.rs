@@ -8,7 +8,7 @@
 //! whoever it hits is in `town::aim`.
 
 use super::craft::GRIP_HEIGHT_M;
-use super::damage::StandingKey;
+use super::damage::{PaneKey, StandingKey};
 use super::town::{Arrival, Target};
 use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
@@ -45,6 +45,10 @@ const CLEAR_M: f64 = 0.01;
 const HEARD_ABOVE_M_S: f64 = 3.0;
 /// The share of its speed a ball keeps when it has hit someone.
 const KEPT_OFF_SOMEONE: f64 = 0.15;
+/// The share of its speed something keeps through a window it breaks, and how
+/// far behind the glass it goes on from, in metres.
+const KEPT_THROUGH_GLASS: f64 = 0.4;
+const BEHIND_GLASS_M: f64 = 0.4;
 /// How long a player is told something, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
 /// How much wider, taller and deeper than someone a net round them is, in
@@ -277,6 +281,8 @@ enum Met {
     Animal,
     /// The lamp of a street light.
     Lamp(StandingKey),
+    /// The window of a shop.
+    Window(PaneKey),
     /// A surface with a unit normal in the shot's frame, and whose it is
     /// when it is a body's.
     Surface(DVec3, Option<BodyId>),
@@ -427,6 +433,12 @@ impl PlayServer {
             .then(|| self.damage.lamp_met(&flying.frame, (from, to)))
             .flatten()
             .map(|(share, key)| (share, Met::Lamp(key)));
+        let window = flying
+            .strike
+            .is_some_and(|strike| strike != Strike::Paint)
+            .then(|| self.window_met(&flying.frame, (from, to)))
+            .flatten()
+            .map(|(share, pane)| (share, Met::Window(pane)));
         let way = to - from;
         let far = way.length();
         let physics = context.ports.physics.as_ref();
@@ -471,7 +483,7 @@ impl PlayServer {
                     )
                 })
         };
-        [someone, animal, lamp, solid, ground]
+        [someone, animal, lamp, window, solid, ground]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -562,6 +574,24 @@ impl PlayServer {
                     flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
                     flying.shot.position =
                         at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
+                Met::Window(pane) => {
+                    let blow = (flying.mass_kg, going.length());
+                    let place = flying.frame.to_world(at);
+                    self.startle(place);
+                    if self.window_is_hit(flying.by, pane, place, blow, context) {
+                        // On into the shop, slower, and no longer a danger. The
+                        // wall is there until it has been made again, so it
+                        // starts from behind that.
+                        flying.strike = None;
+                        flying.shot.velocity = going * KEPT_THROUGH_GLASS;
+                        flying.shot.position =
+                            at + going.normalize_or(DVec3::ZERO) * BEHIND_GLASS_M;
+                    } else {
+                        flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                        flying.shot.position =
+                            at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                    }
                 }
                 Met::Surface(normal, body) => {
                     if going.length() > HEARD_ABOVE_M_S {

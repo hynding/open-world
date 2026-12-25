@@ -126,3 +126,5 @@ core crate, and any exception to the engineering standards.
 | [0163](0163-motorcycles-and-bicycles-in-traffic.md) | Motorcycles and bicycles go along with the traffic, and riders fall off when struck |
 | [0164](0164-music-on-the-street.md) | Somebody plays outside some shops, and people stop to listen |
 | [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |
+| [0171](0171-shots-break-shop-windows.md) | Shots break shop windows |
+| [0172](0172-boats-fill-up-at-piers.md) | Boats fill up at piers |

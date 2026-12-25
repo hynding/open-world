@@ -12,6 +12,7 @@
 
 mod by_hand;
 mod by_shot;
+pub(super) use by_shot::PaneKey;
 
 use super::bench::Bench;
 use super::{PlayServer, road_marks};
@@ -141,6 +142,11 @@ pub struct DamageWatch {
     /// How many street lamps have been broken by something thrown or fired in
     /// this session.
     pub lamps_broken: u32,
+    /// How many shop windows shots have broken.
+    pub windows_broken: u32,
+    /// How many shops have walls that let things through where their windows
+    /// are broken.
+    pub shops_open: usize,
     /// How many benches, bins and other things along the streets have been
     /// knocked down in this session.
     pub fittings_down: u32,
@@ -475,6 +481,7 @@ pub(super) struct Damage {
     lights_down: u32,
     /// How many street lamps something thrown or fired has broken.
     lamps_broken: u32,
+    windows_broken: u32,
     fittings_down: u32,
     panels_down: u32,
     poles_down: u32,
@@ -498,6 +505,7 @@ impl Damage {
             felled: 0,
             lights_down: 0,
             lamps_broken: 0,
+            windows_broken: 0,
             fittings_down: 0,
             panels_down: 0,
             poles_down: 0,
@@ -1035,6 +1043,7 @@ impl PlayServer {
     pub(super) fn step_damage(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.damage.ticks += 1;
         if self.damage.ticks % LOOK_EVERY_TICKS == 1 {
+            self.let_through_broken_windows();
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
@@ -1315,6 +1324,8 @@ impl PlayServer {
                 felled: self.damage.felled,
                 lights_down: self.damage.lights_down,
                 lamps_broken: self.damage.lamps_broken,
+                windows_broken: self.damage.windows_broken,
+                shops_open: self.shops_let_through(),
                 fittings_down: self.damage.fittings_down,
                 panels_down: self.damage.panels_down,
                 poles_down: self.damage.poles_down,

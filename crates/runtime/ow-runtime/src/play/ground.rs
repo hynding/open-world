@@ -9,8 +9,8 @@
 
 use super::server::{Post, posts_of};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, barriers_mesh, bridges_mesh, buildings_solid,
-    deck_height_m, house_doors,
+    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, ShopWindow, barriers_mesh, bridges_mesh,
+    buildings_solid, deck_height_m, house_doors, shop_windows,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -86,6 +86,8 @@ pub(super) struct BuiltWork {
     pub(super) parking: Arc<ParkingRoom>,
     /// The front doors of its houses.
     pub(super) doors: Vec<HouseDoor>,
+    /// The windows of its shops.
+    pub(super) windows: Vec<ShopWindow>,
 }
 
 impl Collidable for BuiltTile {
@@ -104,6 +106,7 @@ impl Collidable for BuiltTile {
             posts: posts_of(self),
             parking: Arc::new(ParkingRoom::new(self)),
             doors: house_doors(self),
+            windows: shop_windows(self),
         }
     }
 }
@@ -545,10 +548,25 @@ type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
 #[derive(Default)]
 struct OpenDoors {
     wanted: BTreeMap<TileId, Open>,
+    /// The shops whose windows are broken, in the same way.
+    broken: BTreeMap<TileId, Open>,
     /// What the physics adapter has.
     stand: BTreeMap<TileId, Open>,
     /// The jobs that are working tiles over.
     making: BTreeMap<TaskId, TileId>,
+}
+
+impl OpenDoors {
+    /// What is to be open in a tile: front doors and broken windows. A house
+    /// has no shop window.
+    fn asked(&self, id: &TileId) -> Open {
+        let all = [&self.wanted, &self.broken];
+        all.into_iter()
+            .filter_map(|open| open.get(id))
+            .flatten()
+            .copied()
+            .collect()
+    }
 }
 
 impl GroundTiles {
@@ -572,6 +590,17 @@ impl GroundTiles {
     /// Has the front doors of these houses, and no others, stand open.
     pub(super) fn stand_open(&mut self, wanted: BTreeMap<TileId, Open>) {
         self.doors.wanted = wanted;
+    }
+
+    /// The buildings that have been worked over with something open.
+    pub(super) fn standing_open(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.doors.stand.values().flatten().copied()
+    }
+
+    /// Has the broken windows of these shops, and of no others, let things
+    /// through.
+    pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
+        self.doors.broken = broken;
     }
 
     /// Whether the front door of a house stands open, for whoever would walk
@@ -610,14 +639,14 @@ impl GroundTiles {
                     continue;
                 };
                 let none = Open::new();
-                let wanted = doors.wanted.get(id).unwrap_or(&none);
-                if wanted == doors.stand.get(id).unwrap_or(&none)
+                let wanted = doors.asked(id);
+                if wanted == *doors.stand.get(id).unwrap_or(&none)
                     || doors.making.values().any(|making| making == id)
                     || made.iter().any(|(ready, _)| ready == id)
                 {
                     continue;
                 }
-                let (tile, open, make_ready) = (tile.clone(), wanted.clone(), make_ready.clone());
+                let (tile, open, make_ready) = (tile.clone(), wanted, make_ready.clone());
                 let work = move || -> Reworked {
                     let solid = solid_with(&tile, &open).map(|(center, vertices, indices)| {
                         let shape = Shape::TriangleMesh { vertices, indices };
@@ -635,7 +664,8 @@ impl GroundTiles {
             }
         } else {
             // Nothing is solid, so every door is as good as open.
-            doors.stand.clone_from(&doors.wanted);
+            let asked = doors.wanted.keys().chain(doors.broken.keys());
+            doors.stand = asked.map(|id| (*id, doors.asked(id))).collect();
         }
         for (id, (open, solid)) in made {
             let Some((Slot::Ready { body, .. }, _)) = tiles.get_mut(&id) else {
