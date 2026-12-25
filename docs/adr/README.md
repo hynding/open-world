@@ -60,3 +60,4 @@ core crate, and any exception to the engineering standards.
 | [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
 | [0053](0053-shops-have-fronts.md) | Shops have fronts |
 | [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |
+| [0055](0055-things-the-map-knows-stand-where-it-has-them.md) | What the map knows to stand along a street stands where the map has it |

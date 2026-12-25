@@ -247,6 +247,7 @@ fn city_block(id: TileId) -> BuiltTile {
             rank: 1,
         }],
         places: Vec::new(),
+        ..BuiltTile::empty(id)
     }
 }
 

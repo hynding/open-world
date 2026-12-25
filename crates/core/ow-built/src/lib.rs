@@ -38,5 +38,5 @@ pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Building, BuiltTile, BuiltTileError, GeoPoint, Label, LabelKind,
-    Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+    Place, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
