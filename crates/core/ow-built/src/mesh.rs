@@ -251,6 +251,13 @@ impl Site {
         (local.x, -local.z, local.y)
     }
 
+    /// The site some metres east and north of this one, as high.
+    pub(crate) fn moved(&self, east: f64, north: f64) -> Self {
+        Self {
+            frame: LocalFrame::at_ecef(self.world(east, north, 0.0)),
+        }
+    }
+
     /// The Earth-centred position of a point given in metres east, north
     /// and up from the site.
     pub(crate) fn world(&self, east: f64, north: f64, up: f64) -> DVec3 {

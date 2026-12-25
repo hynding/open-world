@@ -5,11 +5,11 @@ use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use crate::fairground::make_room;
-use crate::play::inside_footprint;
+use crate::play::{inside_footprint, road_marks};
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Roof, StreetLight, Tree,
-    TreeLook, buildings_mesh_as, door_of, facade_pictures, street_lights, street_lights_meshes,
-    streets_mesh, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
+    Tree, TreeLook, add_fittings, buildings_mesh_as, door_of, facade_pictures, fittings,
+    street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -126,6 +126,8 @@ pub(crate) struct DrawnBuilt {
     places: Vec<Place>,
     /// The tile's street lights, and the numbers of those that are down.
     lights: Vec<StreetLight>,
+    /// What else stands along the streets.
+    fittings: Vec<Fitting>,
     lights_down: Vec<u32>,
     /// The buildings with wall sections knocked out, by their place in
     /// the tile's list, with the sections as one bit each.
@@ -228,8 +230,15 @@ fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
 
 /// The meshes of a tile's street lights as they stand, each with the part
 /// it is.
-fn lights_of(id: TileId, lights: &[StreetLight], down: &[u32]) -> [(Part, BuiltMesh); 3] {
-    let meshes = street_lights_meshes(&BuiltTile::empty(id), lights, &|number| {
+fn lights_of(
+    id: TileId,
+    (lights, fittings): (&[StreetLight], &[Fitting]),
+    down: &[u32],
+) -> [(Part, BuiltMesh); 3] {
+    let mut meshes = street_lights_meshes(&BuiltTile::empty(id), lights, &|number| {
+        !down.contains(&number)
+    });
+    add_fittings(&mut meshes.posts, fittings, &|number| {
         !down.contains(&number)
     });
     [
@@ -497,7 +506,7 @@ impl BuiltContent {
         if down == drawn.lights_down {
             return Ok(());
         }
-        for (part, mesh) in lights_of(id, &drawn.lights, &down) {
+        for (part, mesh) in lights_of(id, (&drawn.lights, &drawn.fittings), &down) {
             self.redraw_part(render, part, mesh, drawn, shown)?;
         }
         drawn.lights_down = down;
@@ -563,6 +572,8 @@ impl TileContent for BuiltContent {
         let felled = felled_in(&self.damage, id);
         let breached = breached_in(&self.damage, id);
         let lights = street_lights(&tile);
+        let marks = road_marks(&tile);
+        let things = fittings(&tile, &marks);
         let lights_down = lights_down_in(&self.damage, id);
         let mut drawn = DrawnBuilt {
             parts: Vec::new(),
@@ -572,6 +583,7 @@ impl TileContent for BuiltContent {
             places: tile.places.clone(),
             breached: breached.clone(),
             lights: lights.clone(),
+            fittings: things.clone(),
             lights_down: lights_down.clone(),
             labels: Vec::new(),
             roads: Vec::new(),
@@ -583,7 +595,7 @@ impl TileContent for BuiltContent {
                 Part::Buildings,
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
-            (Part::Roads, streets_mesh(&tile)),
+            (Part::Roads, streets_mesh(&tile, &marks)),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
@@ -591,7 +603,7 @@ impl TileContent for BuiltContent {
         ];
         let parts = parts
             .into_iter()
-            .chain(lights_of(id, &lights, &lights_down));
+            .chain(lights_of(id, (&lights, &things), &lights_down));
         for (part, mesh) in parts {
             match self.add_part(render, part, mesh, &mut drawn) {
                 Ok(bytes) => size += bytes,

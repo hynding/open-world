@@ -122,6 +122,20 @@ pub struct Road {
     pub kind: RoadKind,
 }
 
+/// The narrowest a lane of a main road is, in metres.
+const LANE_LEAST_M: f64 = 3.0;
+
+impl Road {
+    /// How many lanes the road has for each way its cars go. The map does
+    /// not say: a main road has as many as fit, others have one.
+    pub fn lanes_each_way(&self) -> usize {
+        match self.kind {
+            RoadKind::Major => ((f64::from(self.width_m) * 0.5 / LANE_LEAST_M) as usize).max(1),
+            _ => 1,
+        }
+    }
+}
+
 /// The general shape of a tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TreeKind {

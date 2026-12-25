@@ -328,7 +328,7 @@ pub struct StreetLightMeshes {
 /// that way and `up_m` metres up, with its length, width and thickness, all
 /// in metres. Its faces share their corners: there are hundreds of these
 /// in a tile and each is a few pixels across.
-fn add_box(
+pub(crate) fn add_box(
     mesh: &mut BuiltMesh,
     site: &Site,
     (heading_rad, out_m, up_m): (f64, f64, f64),
