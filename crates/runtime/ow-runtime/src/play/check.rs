@@ -68,6 +68,7 @@ mod ragdoll;
 mod replay;
 mod rewind;
 mod round;
+mod sail;
 mod session;
 mod shared;
 mod shove;
@@ -137,6 +138,7 @@ pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
 pub use round::{RoundReport, check_round};
+pub use sail::{SailReport, check_sail};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
@@ -1329,6 +1331,12 @@ impl Session {
                 (local.x, -local.z)
             })
             .collect()
+    }
+
+    /// The way whatever the player is or sits in faces, in radians clockwise
+    /// from north.
+    fn facing_rad(&self) -> f64 {
+        lock(&self.shared).facing_rad
     }
 
     /// How many helicopters with a still rotor the client drew last.

@@ -43,6 +43,8 @@ const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
 const HELICOPTER_SIZE_M: (f32, f32) = (1.6, 4.0);
 /// The same for a boat.
 const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
+/// The same for a sailing dinghy.
+const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
 
 /// A moving vehicle as whoever is in its way meets it.
 pub(super) struct Oncoming {
@@ -146,6 +148,7 @@ impl PlayServer {
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
+                Craft::Dinghy(_) => ("a dinghy", DINGHY_SIZE_M),
                 Craft::Sub(_) => return None,
             };
             let transform = Self::person_transform(unit.place, heading_rad);

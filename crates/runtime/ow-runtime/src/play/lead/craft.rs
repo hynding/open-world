@@ -21,7 +21,9 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
-use ow_vehicles::{Bike, BikeControls, Boat, BoatControls, Sub, SubControls};
+use ow_vehicles::{
+    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Sub, SubControls,
+};
 use std::collections::VecDeque;
 
 /// How far a key pulls or pushes the stick, as a share of its travel. Less
@@ -70,6 +72,15 @@ pub(crate) fn plane_controls(input: &PlayerInput, throttle: &mut f64, dt: f64) -
         brake: key(input.forward < 0.0 && *throttle <= 0.0),
         pitch: KEY_PITCH * (key(input.jump) - key(input.crouch)),
         roll: f64::from(input.right),
+    }
+}
+
+/// What a sailor's keys ask of a dinghy: W hauls the sail in so that it draws
+/// and A and D steer. Let go, the sail flies loose.
+pub(crate) fn dinghy_controls(input: &PlayerInput) -> DinghyControls {
+    DinghyControls {
+        sheet: f64::from(input.forward).max(0.0),
+        helm: f64::from(input.right),
     }
 }
 
@@ -183,6 +194,8 @@ enum Shadow {
     },
     /// A boat, and how the waves hold it: pitch and bank, in radians.
     Boat(Boat, f64, f64),
+    /// A dinghy, and how the waves and the wind hold it, as for a boat.
+    Dinghy(Dinghy, f64, f64),
     Sub(Sub),
     /// A motorcycle or a bicycle, which has no place of its own.
     Bike {
@@ -292,6 +305,11 @@ impl Shadow {
                 boat.speed_m_s = speed_m_s;
                 Self::Boat(boat, pitch_rad, bank_rad)
             }
+            PlayerActivity::Sailing => {
+                let mut dinghy = Dinghy::new(position, heading_rad);
+                dinghy.hull.speed_m_s = speed_m_s;
+                Self::Dinghy(dinghy, pitch_rad, bank_rad)
+            }
             PlayerActivity::Submerged => {
                 let mut sub = Sub::new(position, heading_rad);
                 sub.speed_m_s = speed_m_s;
@@ -328,6 +346,7 @@ impl Shadow {
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
             | (Self::Boat(..), PlayerActivity::Boating)
+            | (Self::Dinghy(..), PlayerActivity::Sailing)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
             (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
@@ -343,6 +362,7 @@ impl Shadow {
             Self::Freefall { fall, .. } => fall.position,
             Self::Jetpack { pack, .. } => pack.position,
             Self::Boat(boat, ..) => boat.position,
+            Self::Dinghy(dinghy, ..) => dinghy.hull.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
         }
@@ -361,7 +381,10 @@ impl Shadow {
             Self::Jetpack { heading_rad, .. } | Self::Swinging { heading_rad, .. } => {
                 (*heading_rad, 0.0, 0.0)
             }
-            Self::Boat(boat, pitch_rad, bank_rad) => (boat.heading_rad, *pitch_rad, *bank_rad),
+            Self::Boat(boat, pitch_rad, bank_rad)
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad) => {
+                (boat.heading_rad, *pitch_rad, *bank_rad)
+            }
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
             Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
         }
@@ -394,7 +417,8 @@ impl Shadow {
                 pack.velocity += faster;
                 *heading_rad = to.0;
             }
-            Self::Boat(boat, pitch_rad, bank_rad) => {
+            Self::Boat(boat, pitch_rad, bank_rad)
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad) => {
                 boat.position = at;
                 (boat.heading_rad, *pitch_rad, *bank_rad) = to;
                 boat.speed_m_s += along;
@@ -474,6 +498,10 @@ impl Shadow {
             }
             Self::Boat(boat, ..) => {
                 boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
+            }
+            Self::Dinghy(dinghy, ..) => {
+                let controls = dinghy_controls(input);
+                dinghy.step(dt, &rules.dinghy, &controls, wind, around.sea_m, DEEP_M);
             }
             Self::Sub(sub) => {
                 let floor_m = around.sea_m - rules.sub.rated_depth_m;
@@ -596,6 +624,7 @@ impl CraftLead {
                 | PlayerActivity::Freefall
                 | PlayerActivity::Jetpack
                 | PlayerActivity::Boating
+                | PlayerActivity::Sailing
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
                 | PlayerActivity::Swinging

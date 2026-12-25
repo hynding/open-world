@@ -21,6 +21,7 @@ pub mod play;
 mod ports;
 mod presentation;
 mod primitives;
+mod sail_mesh;
 mod saves;
 mod sea;
 mod server;

@@ -10,6 +10,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_session::PlayerActivity;
+use ow_vehicles::Dinghy;
 
 /// How far a player or a vehicle may be from the mark and be left alone,
 /// in metres.
@@ -117,6 +118,7 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
             *on_ground,
         ),
         Craft::Boat(boat) => (boat.heading_rad, 0.0, 0.0, 0.0, false),
+        Craft::Dinghy(dinghy) => (dinghy.hull.heading_rad, 0.0, dinghy.heel_rad, 0.0, false),
         Craft::Bike(bike) | Craft::Cycle(bike) => {
             (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false)
         }
@@ -151,11 +153,14 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
             machine.rotor_share = mark.throttle;
             *on_ground = mark.on_ground;
         }
-        Craft::Boat(boat) => {
+        Craft::Boat(boat) | Craft::Dinghy(Dinghy { hull: boat, .. }) => {
             let starboard = heading_vector(mark.heading_rad + std::f64::consts::FRAC_PI_2);
             boat.heading_rad = mark.heading_rad;
             boat.speed_m_s = ahead_m_s;
             boat.drift_m_s = mark.velocity.dot(starboard);
+            if let Craft::Dinghy(dinghy) = craft {
+                dinghy.heel_rad = mark.bank_rad;
+            }
         }
         Craft::Bike(bike) | Craft::Cycle(bike) => {
             bike.heading_rad = mark.heading_rad;

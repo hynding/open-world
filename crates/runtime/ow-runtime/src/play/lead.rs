@@ -17,9 +17,9 @@ mod craft;
 mod drive;
 
 pub(crate) use craft::{
-    CraftLead, CraftNews, bike_controls, boat_controls, canopy_controls, freefall_controls,
-    freefall_pitch_rad, helicopter_controls, jetpack_controls, plane_controls, stand_on_jets,
-    sub_controls, wingsuit_controls,
+    CraftLead, CraftNews, bike_controls, boat_controls, canopy_controls, dinghy_controls,
+    freefall_controls, freefall_pitch_rad, helicopter_controls, jetpack_controls, plane_controls,
+    stand_on_jets, sub_controls, wingsuit_controls,
 };
 pub(crate) use drive::{CarLead, car_controls};
 

@@ -690,6 +690,7 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
+            PlayerActivity::Sailing => sailing(status),
             PlayerActivity::Boating
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
@@ -744,6 +745,16 @@ impl Hud {
         });
         widgets
     }
+}
+
+/// How fast a dinghy goes and what wind it has to go by.
+fn sailing(status: &PlayerStatus) -> String {
+    format!(
+        "Sailing  {:.0} km/h   wind {:.0} km/h from the {}",
+        status.speed_m_s.abs() * 3.6,
+        status.weather.wind_speed_m_s() * 3.6,
+        status.weather.wind_from()
+    )
 }
 
 /// What to say of a body with these regions sore, each from 0 to 255 in the

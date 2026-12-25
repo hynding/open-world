@@ -236,6 +236,9 @@ impl Own {
                 hold("own wash", wash(speed));
                 air_db = Some(-4.0);
             }
+            PlayerActivity::Sailing => {
+                hold("own wash", wash(speed));
+            }
             PlayerActivity::Jetpack => {
                 let recipe = Recipe::Jet;
                 hold("own engine", Sounding::here(recipe).louder(HELMET_DB));

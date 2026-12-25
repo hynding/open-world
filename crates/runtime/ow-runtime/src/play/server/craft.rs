@@ -10,9 +10,9 @@ use super::open_ground::Room;
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
-    bike_controls, boat_controls, canopy_controls, freefall_controls, freefall_pitch_rad,
-    helicopter_controls, jetpack_controls, plane_controls, stand_on_jets, sub_controls,
-    wingsuit_controls,
+    bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
+    freefall_pitch_rad, helicopter_controls, jetpack_controls, plane_controls, stand_on_jets,
+    sub_controls, wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
@@ -32,8 +32,8 @@ use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, StandIn};
 use ow_vehicles::{
-    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls,
-    SubRules,
+    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
+    DinghyControls, DinghyRules, Sub, SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -93,6 +93,12 @@ const RUNWAY_NORMAL_Y: f32 = 0.9;
 const LANDING_BANK_RAD: f64 = 0.45;
 /// The colour of the aeroplane.
 const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
+/// How far to the side of the boat the dinghy is moored, in metres.
+const DINGHY_BESIDE_M: f64 = 14.0;
+/// The colour of the dinghy.
+const DINGHY_COLOR: [f32; 4] = [0.9, 0.9, 0.86, 1.0];
+/// The share of the mast's height at which the wind counts for the sail.
+const SAIL_AT_SHARE: f64 = 0.45;
 /// The colour of the helicopter.
 const HELICOPTER_COLOR: [f32; 4] = [0.55, 0.07, 0.06, 1.0];
 /// The share of its working speed from which a rotor is drawn turning and
@@ -303,6 +309,7 @@ pub(crate) struct GearRules {
     pub(crate) plane: PlaneRules,
     pub(crate) helicopter: HelicopterRules,
     pub(crate) boat: BoatRules,
+    pub(crate) dinghy: DinghyRules,
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) sub: SubRules,
@@ -321,6 +328,7 @@ impl GearRules {
                 plane: PlaneRules::arcade(),
                 helicopter: HelicopterRules::arcade(),
                 boat: BoatRules::arcade(),
+                dinghy: DinghyRules::arcade(),
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
                 sub: SubRules::arcade(),
@@ -335,6 +343,7 @@ impl GearRules {
                 plane: PlaneRules::realistic(),
                 helicopter: HelicopterRules::realistic(),
                 boat: BoatRules::realistic(),
+                dinghy: DinghyRules::realistic(),
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
                 sub: SubRules::realistic(),
@@ -352,6 +361,7 @@ impl GearRules {
         self.plane.apply(rules)?;
         self.helicopter.apply(rules)?;
         self.boat.apply(rules)?;
+        self.dinghy.apply(rules)?;
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.bike.apply(rules)
@@ -368,6 +378,7 @@ impl GearRules {
             self.plane.rule_set(),
             self.helicopter.rule_set(),
             self.boat.rule_set(),
+            self.dinghy.rule_set(),
             self.bike.rule_set(),
             self.bicycle.rule_set(),
             self.sub.rule_set(),
@@ -446,6 +457,7 @@ pub(super) enum Craft {
         wrecked: bool,
     },
     Boat(Boat),
+    Dinghy(Dinghy),
     Bike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
@@ -458,6 +470,7 @@ impl Craft {
             Self::Plane { .. } => PlayerActivity::Flying,
             Self::Helicopter { .. } => PlayerActivity::Helicopter,
             Self::Boat(_) => PlayerActivity::Boating,
+            Self::Dinghy(_) => PlayerActivity::Sailing,
             Self::Bike(_) | Self::Cycle(_) => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
         }
@@ -468,6 +481,7 @@ impl Craft {
             Self::Plane { flyer, .. } => flyer.velocity,
             Self::Helicopter { machine, .. } => machine.flyer.velocity,
             Self::Boat(boat) => boat.velocity(),
+            Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::Bike(bike) | Self::Cycle(bike) => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
         }
@@ -478,6 +492,7 @@ impl Craft {
             Self::Plane { .. } => "fly",
             Self::Helicopter { .. } => "fly the helicopter",
             Self::Boat(_) => "take the boat",
+            Self::Dinghy(_) => "sail the dinghy",
             Self::Bike(_) => "ride",
             Self::Cycle(_) => "ride the bicycle",
             Self::Sub(_) => "take the submersible",
@@ -501,7 +516,7 @@ impl Craft {
         match self {
             Self::Plane { flyer, .. } => flyer.heading_rad,
             Self::Helicopter { machine, .. } => machine.flyer.heading_rad,
-            Self::Boat(boat) => boat.heading_rad,
+            Self::Boat(boat) | Self::Dinghy(Dinghy { hull: boat, .. }) => boat.heading_rad,
             Self::Bike(bike) | Self::Cycle(bike) => bike.heading_rad,
             Self::Sub(sub) => sub.heading_rad,
         }
@@ -909,12 +924,9 @@ impl PlayServer {
                     ),
                 );
                 // Bow out to sea.
-                self.add_craft(
-                    context,
-                    Craft::Boat(Boat::new(DVec3::new(0.0, sea, 0.0), bearing)),
-                    place,
-                    bearing,
-                );
+                let up = DVec3::new(0.0, sea, 0.0);
+                self.add_craft(context, Craft::Boat(Boat::new(up, bearing)), place, bearing);
+                self.moor_dinghy(context, place, bearing);
             } else if all_known {
                 // Dry land all round: no boat here.
                 self.craft_spawned[2] = true;
@@ -1012,6 +1024,16 @@ impl PlayServer {
                 color: BOAT_COLOR,
                 ground_drop: self.gear.boat.draught_m as f32,
             },
+            Craft::Dinghy(_) => Appearance::Figure {
+                kind: StandIn::Dinghy,
+                size: Vec3::new(
+                    self.gear.dinghy.width_m as f32,
+                    self.gear.dinghy.height_m as f32,
+                    self.gear.dinghy.length_m as f32,
+                ),
+                color: DINGHY_COLOR,
+                ground_drop: self.gear.dinghy.draught_m as f32,
+            },
             Craft::Sub(_) => Appearance::Figure {
                 kind: StandIn::Submersible,
                 size: Vec3::new(
@@ -1059,6 +1081,24 @@ impl PlayServer {
             place,
         });
         self.crafts.len() - 1
+    }
+
+    /// Moors the dinghy beside the boat, if the water is deep enough there.
+    fn moor_dinghy(&mut self, context: &mut ServerContext<'_>, boat: Geodetic, bearing: f64) {
+        if self.gear.dinghy.present < 0.5 {
+            return;
+        }
+        let aside = heading_vector(bearing + std::f64::consts::FRAC_PI_2) * DINGHY_BESIDE_M;
+        let mut place = Geodetic::from_ecef(frame_under(boat).to_world(aside));
+        place.height_m = boat.height_m;
+        let bottom = self
+            .ground
+            .height_m(place.latitude_rad, place.longitude_rad);
+        if bottom.is_some_and(|bottom| bottom < boat.height_m - BOAT_MOORING_DEPTH_M) {
+            let up = DVec3::new(0.0, boat.height_m, 0.0);
+            let dinghy = Craft::Dinghy(Dinghy::new(up, bearing));
+            self.add_craft(context, dinghy, place, bearing);
+        }
     }
 
     /// How the helicopter is drawn.
@@ -1203,7 +1243,7 @@ impl PlayServer {
                 fresh(player, &self.character_rules);
                 player.place = place;
             }
-            Craft::Boat(_) | Craft::Bike(_) | Craft::Cycle(_) => {
+            Craft::Boat(_) | Craft::Dinghy(_) | Craft::Bike(_) | Craft::Cycle(_) => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
@@ -1599,8 +1639,7 @@ impl PlayServer {
                         attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
                     )
                 }
-                Craft::Boat(boat) => {
-                    boat.position = DVec3::new(0.0, height, 0.0);
+                craft @ (Craft::Boat(_) | Craft::Dinghy(_)) => {
                     let at = unit.place;
                     let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
                     else {
@@ -1609,18 +1648,48 @@ impl PlayServer {
                     let level = around
                         .water_m(0.0, 0.0)
                         .unwrap_or_else(|| self.config.ocean.level_m(seconds));
-                    let controls = input
-                        .as_ref()
-                        .map_or(BoatControls::default(), boat_controls);
-                    let faced_rad = boat.heading_rad;
-                    boat.step(dt, &gear.boat, &controls, level, level - bottom);
-                    let hull = Hull {
-                        length_m: gear.boat.length_m,
-                        width_m: gear.boat.width_m,
-                        height_m: gear.boat.height_m,
+                    let from = DVec3::new(0.0, height, 0.0);
+                    let faced_rad = craft.heading_rad();
+                    let (boat, heel_rad, hull, draught_m) = match craft {
+                        Craft::Dinghy(dinghy) => {
+                            let rules = &gear.dinghy;
+                            let controls = input
+                                .as_ref()
+                                .map_or(DinghyControls::default(), dinghy_controls);
+                            // Nobody holds an empty one against the wind: it
+                            // lies to its anchor.
+                            let wind = if input.is_some() {
+                                wind_of(&weather, rules.mast_m * SAIL_AT_SHARE)
+                            } else {
+                                DVec3::ZERO
+                            };
+                            dinghy.hull.position = from;
+                            dinghy.step(dt, rules, &controls, wind, level, level - bottom);
+                            let hull = Hull {
+                                length_m: rules.length_m,
+                                width_m: rules.width_m,
+                                height_m: rules.height_m,
+                            };
+                            (&mut dinghy.hull, dinghy.heel_rad, hull, rules.draught_m)
+                        }
+                        Craft::Boat(boat) => {
+                            let rules = &gear.boat;
+                            let controls = input
+                                .as_ref()
+                                .map_or(BoatControls::default(), boat_controls);
+                            boat.position = from;
+                            boat.step(dt, rules, &controls, level, level - bottom);
+                            let hull = Hull {
+                                length_m: rules.length_m,
+                                width_m: rules.width_m,
+                                height_m: rules.height_m,
+                            };
+                            (boat, 0.0, hull, rules.draught_m)
+                        }
+                        _ => continue,
                     };
                     // The middle of the hull, which sits its draught deep.
-                    let raised_m = gear.boat.height_m * 0.5 - gear.boat.draught_m;
+                    let raised_m = hull.height_m * 0.5 - draught_m;
                     let middle = DVec3::new(0.0, level + raised_m, 0.0);
                     if hull.cannot_turn(&around, middle, faced_rad, boat.heading_rad) {
                         boat.heading_rad = faced_rad;
@@ -1653,7 +1722,7 @@ impl PlayServer {
                     let bank = -(HULL_FOLLOWS * (east * cos - north * sin)).atan();
                     (
                         boat.position,
-                        attitude(&frame, boat.heading_rad, pitch, bank),
+                        attitude(&frame, boat.heading_rad, pitch, bank + heel_rad),
                     )
                 }
                 Craft::Sub(sub) => {

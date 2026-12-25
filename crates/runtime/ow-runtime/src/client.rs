@@ -644,6 +644,9 @@ impl Client {
         }
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
+        if let Some(status) = &self.status {
+            self.presenter.blow_from(status.weather.wind_from_rad());
+        }
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())

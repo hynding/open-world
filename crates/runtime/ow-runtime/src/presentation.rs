@@ -2,13 +2,16 @@
 
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
+use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{Quat, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
     RenderError, RenderPort,
 };
 use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
+use ow_vehicles::boom_rad;
 use std::collections::{BTreeMap, HashMap};
 
 /// The number of divisions around a primitive sphere.
@@ -26,8 +29,11 @@ struct Drawn {
     appearance: Appearance,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
-    /// The rotor over it, if it is a helicopter.
-    rotor: Option<InstanceHandle>,
+    /// The part of it that turns: the rotor of a helicopter or the sail of a
+    /// dinghy.
+    turning: Option<InstanceHandle>,
+    /// How far that was turned last, in radians.
+    turned_rad: f64,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -45,6 +51,8 @@ enum Shape {
     },
     /// The rotor of a helicopter, by the bits of its width.
     Rotor(u32),
+    /// The mast and the sail of a dinghy, by the bits of its length.
+    Rig(u32),
 }
 
 /// The colour of the material figures share; their own colours are per vertex.
@@ -57,12 +65,20 @@ pub struct Presenter {
     drawn: BTreeMap<NetId, Drawn>,
     meshes: HashMap<Shape, MeshHandle>,
     materials: HashMap<[u32; 4], MaterialHandle>,
+    /// Where the wind comes from, in radians clockwise from north.
+    wind_from_rad: f64,
 }
 
 impl Presenter {
     /// A presenter that has drawn nothing yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Says where the wind comes from, in radians clockwise from north, for
+    /// the sails to be set by.
+    pub fn blow_from(&mut self, wind_from_rad: f64) {
+        self.wind_from_rad = wind_from_rad;
     }
 
     /// The number of entities currently drawn.
@@ -90,6 +106,7 @@ impl Presenter {
                 },
             ) => figure_mesh(kind, *size, *color, *ground_drop),
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
+            (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
@@ -191,9 +208,46 @@ impl Presenter {
         Ok(())
     }
 
-    /// Draws the rotor over a helicopter, turned as far as it is by now if
-    /// it runs. `moved` says that the helicopter itself has.
-    fn turn_rotor(
+    /// What turns on a figure, where on it, and how far it is turned by now,
+    /// in radians: a rotor by the tick, and a sail by the wind.
+    fn turning_part(
+        &self,
+        appearance: &Appearance,
+        placed: &Transform,
+        tick: u64,
+    ) -> Option<(Shape, Vec3, f64)> {
+        let Appearance::Figure {
+            kind,
+            size,
+            ground_drop,
+            ..
+        } = appearance
+        else {
+            return None;
+        };
+        let rotor = Shape::Rotor(size.x.to_bits());
+        let turned = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
+        match kind {
+            StandIn::Helicopter => Some((rotor, hub(*size, *ground_drop), 0.0)),
+            StandIn::HelicopterRunning => Some((rotor, hub(*size, *ground_drop), turned)),
+            StandIn::Dinghy => {
+                let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
+                let bow = placed.rotation.rotate(-Vec3::Z).as_dvec3();
+                let bow = here.direction_to_local(bow);
+                let off_bow_rad = self.wind_from_rad - bow.x.atan2(-bow.z);
+                Some((
+                    Shape::Rig(size.z.to_bits()),
+                    mast_foot(*size, *ground_drop),
+                    boom_rad(off_bow_rad),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Draws the part of a figure that turns. `moved` says that the figure
+    /// itself has.
+    fn turn_part(
         &mut self,
         id: NetId,
         placed: &Transform,
@@ -204,40 +258,32 @@ impl Presenter {
         let Some(drawn) = self.drawn.get(&id) else {
             return Ok(());
         };
-        let Appearance::Figure {
-            kind: kind @ (StandIn::Helicopter | StandIn::HelicopterRunning),
-            size,
-            ground_drop,
-            ..
-        } = drawn.appearance
-        else {
+        let Some((shape, from, angle)) = self.turning_part(&drawn.appearance, placed, tick) else {
             return Ok(());
         };
-        let runs = kind == StandIn::HelicopterRunning;
-        let rotor = drawn.rotor;
-        if rotor.is_some() && !moved && !runs {
+        let turning = drawn.turning;
+        if turning.is_some() && !moved && drawn.turned_rad == angle {
             return Ok(());
         }
-        let angle = if runs {
-            (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU)
-        } else {
-            0.0
-        };
-        let over = placed.rotation.rotate(hub(size, ground_drop));
         let transform = Transform {
-            translation: placed.translation + over.as_dvec3(),
+            translation: placed.translation + placed.rotation.rotate(from).as_dvec3(),
             rotation: placed.rotation * Quat::from_rotation_y(angle as f32),
             scale: Vec3::ONE,
         };
-        if let Some(rotor) = rotor {
-            return render.set_instance_transform(rotor, transform);
-        }
-        let shape = Shape::Rotor(size.x.to_bits());
-        let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
-        let material = self.material(FIGURE_MATERIAL, render)?;
-        let rotor = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+        let turning = match turning {
+            Some(turning) => {
+                render.set_instance_transform(turning, transform)?;
+                turning
+            }
+            None => {
+                let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
+                let material = self.material(FIGURE_MATERIAL, render)?;
+                render.spawn_instance(InstanceDesc::new(mesh, material, transform))?
+            }
+        };
         if let Some(drawn) = self.drawn.get_mut(&id) {
-            drawn.rotor = Some(rotor);
+            drawn.turning = Some(turning);
+            drawn.turned_rad = angle;
         }
         Ok(())
     }
@@ -248,8 +294,8 @@ impl Presenter {
                 if let Some(light) = drawn.light {
                     render.despawn_light(light)?;
                 }
-                if let Some(rotor) = drawn.rotor {
-                    render.despawn_instance(rotor)?;
+                if let Some(turning) = drawn.turning {
+                    render.despawn_instance(turning)?;
                 }
                 render.despawn_instance(drawn.instance)
             }
@@ -297,7 +343,7 @@ impl Presenter {
                     drawn.transform = transform;
                 }
                 self.shine(entity.id, &transform, render)?;
-                self.turn_rotor(entity.id, &transform, moved, snapshot.tick, render)?;
+                self.turn_part(entity.id, &transform, moved, snapshot.tick, render)?;
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -310,12 +356,13 @@ impl Presenter {
                     instance,
                     appearance: entity.appearance.clone(),
                     light: None,
-                    rotor: None,
+                    turning: None,
+                    turned_rad: 0.0,
                     transform,
                 },
             );
             self.shine(entity.id, &transform, render)?;
-            self.turn_rotor(entity.id, &transform, true, snapshot.tick, render)?;
+            self.turn_part(entity.id, &transform, true, snapshot.tick, render)?;
         }
         Ok(())
     }

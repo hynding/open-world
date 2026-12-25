@@ -106,11 +106,14 @@ pub enum StandIn {
     Helicopter,
     /// A helicopter whose rotor turns, measured as one that stands still is.
     HelicopterRunning,
+    /// A sailing dinghy without its mast and sail, measured as a boat is. The
+    /// client adds them, turned by the wind there is.
+    Dinghy,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -137,6 +140,7 @@ impl StandIn {
         Self::Tram,
         Self::Helicopter,
         Self::HelicopterRunning,
+        Self::Dinghy,
     ];
 }
 

@@ -140,17 +140,20 @@ pub enum RideKind {
     Aeroplane,
     /// A helicopter.
     Helicopter,
+    /// A sailing dinghy.
+    Dinghy,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
         Self::Submersible,
         Self::Aeroplane,
         Self::Helicopter,
+        Self::Dinghy,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -162,6 +165,7 @@ impl RideKind {
             Self::Submersible => 4,
             Self::Aeroplane => 5,
             Self::Helicopter => 6,
+            Self::Dinghy => 7,
         }
     }
 
@@ -174,6 +178,11 @@ impl RideKind {
     /// of the ground whatever height it left at.
     pub fn keeps_to_the_ground(self) -> bool {
         matches!(self, Self::Motorcycle | Self::Bicycle)
+    }
+
+    /// True for what lies on or in the water and can go astern there.
+    pub fn floats(self) -> bool {
+        matches!(self, Self::Boat | Self::Submersible | Self::Dinghy)
     }
 
     /// True for what flies, and so can be told from what stands on the
@@ -377,7 +386,7 @@ impl Handover {
                         _ => return Err(HandoverError::OutOfRange),
                     },
                 };
-                let slowest = if matches!(kind, RideKind::Boat | RideKind::Submersible) {
+                let slowest = if kind.floats() {
                     -MAX_HANDED_SPEED_M_S
                 } else {
                     0.0
@@ -611,7 +620,7 @@ mod tests {
                 }
                 assert!(Handover::decode(&bad.encode(42)).is_err());
             }
-            // Only a boat or a submersible goes astern, and only what
+            // Only what floats goes astern, and only what
             // flies is told from what stands.
             let mut astern = rider.clone();
             let mut wheels = rider.clone();
@@ -619,10 +628,7 @@ mod tests {
                 back.speed_m_s = -1.0;
                 down.on_ground = true;
             }
-            assert_eq!(
-                Handover::decode(&astern.encode(42)).is_ok(),
-                matches!(kind, RideKind::Boat | RideKind::Submersible)
-            );
+            assert_eq!(Handover::decode(&astern.encode(42)).is_ok(), kind.floats());
             assert_eq!(Handover::decode(&wheels.encode(42)).is_ok(), kind.flies());
             // Nobody both drives and rides.
             let mut both = rider.clone();

@@ -21,7 +21,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Sub};
+use ow_vehicles::{Bike, Boat, Dinghy, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -828,7 +828,7 @@ impl PlayServer {
                     } else {
                         match handover.ride.map(|ride| ride.kind) {
                             Some(RideKind::Motorcycle | RideKind::Bicycle) => " riding",
-                            Some(RideKind::Boat) => " at the helm",
+                            Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane) => " flying",
                             Some(RideKind::Helicopter) => " flying a helicopter",
@@ -924,6 +924,12 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
             speed_m_s: boat.speed_m_s as f32,
             ..still
         },
+        Craft::Dinghy(dinghy) => HandedRide {
+            kind: RideKind::Dinghy,
+            heading_rad: dinghy.hull.heading_rad,
+            speed_m_s: dinghy.hull.speed_m_s as f32,
+            ..still
+        },
         Craft::Sub(sub) => HandedRide {
             kind: RideKind::Submersible,
             heading_rad: sub.heading_rad,
@@ -980,6 +986,11 @@ fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             let mut boat = Boat::new(at, ride.heading_rad);
             boat.speed_m_s = speed_m_s;
             Craft::Boat(boat)
+        }
+        RideKind::Dinghy => {
+            let mut dinghy = Dinghy::new(at, ride.heading_rad);
+            dinghy.hull.speed_m_s = speed_m_s;
+            Craft::Dinghy(dinghy)
         }
         RideKind::Submersible => {
             let mut sub = Sub::new(at, ride.heading_rad);
