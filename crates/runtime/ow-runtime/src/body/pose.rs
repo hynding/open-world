@@ -35,6 +35,8 @@ pub(crate) struct Side {
     /// How far forward the thigh is swung, and how far the knee bends.
     pub(crate) hip_rad: f32,
     pub(crate) knee_rad: f32,
+    /// How far the leg is turned out to its side.
+    pub(crate) spread_rad: f32,
     /// How far the toes are off level, down where it is negative.
     pub(crate) foot_rad: f32,
     /// How far forward the upper arm is, how far out to the side, how far
@@ -84,12 +86,113 @@ fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
+/// What someone sits on that they steer by its bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mount {
+    Motorcycle,
+    Bicycle,
+}
+
+/// How far a bicycle goes for each turn of its pedals, in metres.
+pub(crate) const PEDALS_TURN_M: f32 = 4.6;
+
+/// Where the bars and the rests for the feet are from the hips of whoever sits
+/// there: how far ahead, how far down and how far aside, in metres.
+struct Reach {
+    leans_rad: f32,
+    hands_m: (f32, f32, f32),
+    ankles_m: (f32, f32),
+    /// How long the cranks are.
+    cranks_m: f32,
+    spread_rad: f32,
+}
+
+const ON_MOTORCYCLE: Reach = Reach {
+    leans_rad: 0.12,
+    hands_m: (0.46, -0.1, 0.33),
+    ankles_m: (0.05, 0.37),
+    cranks_m: 0.0,
+    spread_rad: 0.42,
+};
+const ON_BICYCLE: Reach = Reach {
+    leans_rad: 0.27,
+    hands_m: (0.47, -0.12, 0.26),
+    ankles_m: (0.2, 0.51),
+    cranks_m: 0.17,
+    spread_rad: 0.05,
+};
+
+/// How far the first of two lengths is swung forward from hanging down, and
+/// how far the joint between them bends, for the end of the second to be so far
+/// ahead and down. `folds` is 1 where the joint points ahead, as a knee does,
+/// and -1 where it points back, as an elbow does.
+fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f32) -> (f32, f32) {
+    let far = ahead_m.hypot(down_m);
+    let far = far.clamp((upper_m - lower_m).abs() + 1e-3, upper_m + lower_m - 1e-3);
+    let corner = |a: f32, b: f32, across: f32| {
+        ((a * a + b * b - across * across) / (2.0 * a * b))
+            .clamp(-1.0, 1.0)
+            .acos()
+    };
+    let toward = ahead_m.atan2(down_m);
+    let swung = toward + folds * corner(upper_m, far, lower_m);
+    (swung, PI - corner(upper_m, lower_m, far))
+}
+
 impl Pose {
+    /// Someone on a motorcycle or a bicycle whose pedals have turned
+    /// `turns_rad`.
+    pub(crate) fn on(mount: Mount, turns_rad: f32) -> Self {
+        let reach = match mount {
+            Mount::Motorcycle => ON_MOTORCYCLE,
+            Mount::Bicycle => ON_BICYCLE,
+        };
+        let (sin, cos) = reach.leans_rad.sin_cos();
+        // From the shoulders to the bars.
+        let (hands_ahead_m, hands_down_m, hands_out_m) = reach.hands_m;
+        let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
+        let down_m = hands_down_m + SHOULDERS_UP_M * cos;
+        // The same as whoever leans has it, and aside.
+        let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
+        let aside_m = hands_out_m - SHOULDER_OUT_M;
+        let out_rad = aside_m.atan2(down_m);
+        let bones_m = (UPPER_ARM_M, FOREARM_M);
+        let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+        let side = |turns_rad: f32| {
+            // The upper pedal goes ahead.
+            let (up, on) = (-turns_rad).sin_cos();
+            let (ankle_ahead_m, ankle_down_m) = reach.ankles_m;
+            let (hip_rad, knee_rad) = two_bones(
+                ankle_ahead_m + on * reach.cranks_m,
+                ankle_down_m - up * reach.cranks_m,
+                (THIGH_M, SHIN_M),
+                1.0,
+            );
+            Side {
+                hip_rad,
+                knee_rad,
+                spread_rad: reach.spread_rad,
+                foot_rad: 0.0,
+                shoulder_rad,
+                out_rad,
+                elbow_rad,
+                in_rad: 0.0,
+            }
+        };
+        Self {
+            sides: [side(turns_rad), side(turns_rad + PI)],
+            leans_rad: reach.leans_rad,
+            twists_rad: 0.0,
+            hips_up_m: Some(SITS_UP_M),
+        }
+    }
+
     /// Someone standing about.
     pub(crate) fn standing() -> Self {
         let side = Side {
             hip_rad: 0.02,
             knee_rad: 0.04,
+            spread_rad: 0.0,
             foot_rad: 0.0,
             shoulder_rad: 0.02,
             out_rad: 0.1,
@@ -133,6 +236,7 @@ impl Pose {
             Side {
                 hip_rad: mix(still.hip_rad, hip_rad, moves),
                 knee_rad: mix(still.knee_rad, bends, moves),
+                spread_rad: 0.0,
                 // The toes hang while the foot is off the ground.
                 foot_rad: -0.55 * lifts * moves,
                 // The arm goes against the leg on its side.
@@ -162,6 +266,7 @@ impl Pose {
                 let side = Side {
                     hip_rad: 1.45,
                     knee_rad: 1.4,
+                    spread_rad: 0.0,
                     foot_rad: 0.0,
                     shoulder_rad: if rides { 1.0 } else { 0.45 },
                     out_rad: if rides { 0.2 } else { 0.08 },
@@ -181,6 +286,7 @@ impl Pose {
                 pose.sides[0] = Side {
                     hip_rad: 0.5,
                     knee_rad: 0.45,
+                    spread_rad: 0.0,
                     foot_rad: 0.0,
                     shoulder_rad: 0.75,
                     elbow_rad: 2.0,
@@ -190,6 +296,7 @@ impl Pose {
                 pose.sides[1] = Side {
                     hip_rad: -0.35,
                     knee_rad: 0.2,
+                    spread_rad: 0.0,
                     foot_rad: 0.0,
                     shoulder_rad: FRAC_PI_2,
                     elbow_rad: 0.05,
@@ -209,6 +316,7 @@ impl Pose {
                     *side = Side {
                         hip_rad,
                         knee_rad: hip_rad + 0.35,
+                        spread_rad: 0.0,
                         foot_rad: 0.0,
                         shoulder_rad: 0.35,
                         out_rad: 1.05,
@@ -265,6 +373,7 @@ impl Pose {
         let tread = |hip_rad: f32| Side {
             hip_rad,
             knee_rad: hip_rad + 0.6,
+            spread_rad: 0.0,
             foot_rad: -0.7,
             shoulder_rad: 0.55,
             out_rad: 0.75,
@@ -285,6 +394,7 @@ impl Pose {
             Side {
                 hip_rad: LIES_LEGS_RAD + 0.2 * kick,
                 knee_rad: 0.15 + 0.15 * kick,
+                spread_rad: 0.0,
                 foot_rad: -PI * 0.88,
                 shoulder_rad,
                 out_rad: 0.12,
@@ -331,6 +441,7 @@ impl Pose {
         let side = |a: &Side, b: &Side| Side {
             hip_rad: mix(a.hip_rad, b.hip_rad, share),
             knee_rad: mix(a.knee_rad, b.knee_rad, share),
+            spread_rad: mix(a.spread_rad, b.spread_rad, share),
             foot_rad: mix(a.foot_rad, b.foot_rad, share),
             shoulder_rad: mix(a.shoulder_rad, b.shoulder_rad, share),
             out_rad: mix(a.out_rad, b.out_rad, share),
@@ -370,6 +481,7 @@ impl Pose {
             [
                 a.hip_rad - b.hip_rad,
                 a.knee_rad - b.knee_rad,
+                a.spread_rad - b.spread_rad,
                 a.foot_rad - b.foot_rad,
                 a.shoulder_rad - b.shoulder_rad,
                 a.out_rad - b.out_rad,
@@ -441,11 +553,12 @@ impl Frames {
         let leg = |index: usize| {
             let side = &pose.sides[index];
             let from = hips + Vec3::new(side_of(index) * HIP_OUT_M, 0.0, 0.0);
-            let turned = Quat::from_rotation_x(side.hip_rad);
+            let spread = Quat::from_rotation_y(-side_of(index) * side.spread_rad);
+            let turned = spread * Quat::from_rotation_x(side.hip_rad);
             let knee = from + turned.rotate(Vec3::new(0.0, -THIGH_M, 0.0));
-            let shin = Quat::from_rotation_x(side.hip_rad - side.knee_rad);
+            let shin = spread * Quat::from_rotation_x(side.hip_rad - side.knee_rad);
             let ankle = knee + shin.rotate(Vec3::new(0.0, -SHIN_M, 0.0));
-            let foot = Quat::from_rotation_x(side.foot_rad);
+            let foot = spread * Quat::from_rotation_x(side.foot_rad);
             ((from, turned), (knee, shin), (ankle, foot))
         };
         let (arms, legs) = ([arm(0), arm(1)], [leg(0), leg(1)]);
@@ -566,6 +679,42 @@ mod tests {
         assert!(runs.sides[1].elbow_rad > 1.2 && runs.leans_rad > 0.1);
         // A leg and the arm on its side go opposite ways.
         assert!(runs.sides[0].hip_rad * runs.sides[0].shoulder_rad < 0.0);
+    }
+
+    #[test]
+    fn feet_go_round_with_the_pedals_and_hands_stay_on_the_bars() {
+        for (mount, reach) in [
+            (Mount::Motorcycle, ON_MOTORCYCLE),
+            (Mount::Bicycle, ON_BICYCLE),
+        ] {
+            for step in 0..12 {
+                let turned = step as f32 / 12.0 * TAU;
+                let pose = Pose::on(mount, turned);
+                let frames = Frames::of(&pose);
+                let hips = Vec3::new(0.0, SITS_UP_M, 0.0);
+                let hand = frames.hand() - hips;
+                let (ahead, down, out) = reach.hands_m;
+                assert!((hand.z + ahead).abs() < 0.03, "{mount:?} {hand:?}");
+                assert!((hand.y + down).abs() < 0.03, "{mount:?} {hand:?}");
+                assert!((hand.x - out).abs() < 0.04, "{mount:?} {hand:?}");
+                let feet = [0, 1].map(|side| frames.at(Joint::Ankle(side)).0 - hips);
+                let middle = (feet[0] + feet[1]) * 0.5;
+                let (ahead, down) = reach.ankles_m;
+                let spread = reach.spread_rad.cos();
+                assert!((middle.z + ahead * spread).abs() < 0.03, "{middle:?}");
+                assert!((middle.y + down).abs() < 0.03, "{middle:?}");
+                let apart = Vec3::new(0.0, feet[0].y - feet[1].y, feet[0].z - feet[1].z);
+                assert!((apart.length() - reach.cranks_m * 2.0).abs() < 0.03);
+            }
+        }
+        // The upper foot goes ahead.
+        let foot = |turned: f32| {
+            Frames::of(&Pose::on(Mount::Bicycle, turned))
+                .at(Joint::Ankle(0))
+                .0
+        };
+        let (now, next) = (foot(-FRAC_PI_2), foot(-FRAC_PI_2 + 0.1));
+        assert!(now.y > foot(FRAC_PI_2).y && next.z < now.z);
     }
 
     #[test]

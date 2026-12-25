@@ -61,6 +61,13 @@ rule_struct! {
         bus_stands_s: 12.0,
         /// What a ride on a bus costs, in dollars.
         bus_fare: 1.25,
+        /// The share of the places along a lane that hold a motorcycle
+        /// instead of a car, 0 to 1.
+        motorcycle_share: 0.04,
+        /// The same for a bicycle, on any road but a motorway.
+        bicycle_share: 0.05,
+        /// How fast people on bicycles go, in metres per second.
+        bicycle_m_s: 5.5,
     }
 }
 

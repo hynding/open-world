@@ -27,7 +27,7 @@ pub use brawl::StrikeWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
-pub(super) use knock::stumble;
+pub(super) use knock::{Limp, stumble};
 pub use law::LawWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};

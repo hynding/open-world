@@ -117,9 +117,9 @@ const ROTOR_STRUCK_M_S: f64 = 9.0;
 /// The colour of the boat.
 const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The colour of the motorcycle.
-const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
+pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
-const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
 const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
 /// The least depth of water the submersible is moored in, in metres:

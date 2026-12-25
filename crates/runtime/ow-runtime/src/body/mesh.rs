@@ -50,6 +50,13 @@ const HAIRS: [[f32; 3]; 7] = [
     [0.4, 0.4, 0.4],
     [0.2, 0.06, 0.025],
 ];
+const HELMETS: [[f32; 3]; 5] = [
+    [0.03, 0.03, 0.035],
+    [0.7, 0.7, 0.7],
+    [0.5, 0.04, 0.03],
+    [0.04, 0.12, 0.35],
+    [0.15, 0.15, 0.16],
+];
 /// How many of the hair colours go with every skin.
 const DARK_HAIRS: u64 = 3;
 /// The skins from which on hair is dark.
@@ -73,6 +80,7 @@ pub(crate) struct Looks {
     hair: u8,
     trousers: u8,
     long_hair: bool,
+    helmet: bool,
 }
 
 impl Looks {
@@ -100,7 +108,13 @@ impl Looks {
             hair: pick(hairs) as u8,
             trousers: pick(TROUSERS.len() as u64) as u8,
             long_hair: pick(5) < 2,
+            helmet: false,
         }
+    }
+
+    /// The same person with a helmet on, or without.
+    pub(crate) fn in_helmet(self, helmet: bool) -> Self {
+        Self { helmet, ..self }
     }
 
     /// The colour of a kind of cloth, or of what is not covered by any, for
@@ -114,6 +128,7 @@ impl Looks {
             Cloth::Shirt => shirt,
             Cloth::Skin => of(&SKINS, self.skin),
             Cloth::Hair => of(&HAIRS, self.hair),
+            Cloth::Helmet => of(&HELMETS, (self.hair + self.trousers) % HELMETS.len() as u8),
             Cloth::Trousers if luminance(shirt) < UNIFORM_BELOW => {
                 [shirt[0] * 0.7, shirt[1] * 0.7, shirt[2] * 0.7, shirt[3]]
             }
@@ -134,6 +149,7 @@ pub(crate) enum Cloth {
     Trousers,
     Skin,
     Hair,
+    Helmet,
 }
 
 /// One part of a body.
@@ -144,6 +160,7 @@ pub(crate) enum Part {
     Head,
     Hair,
     LongHair,
+    Helmet,
     UpperArm,
     Forearm,
     Thigh,
@@ -159,12 +176,15 @@ impl Part {
             Self::Hips | Self::Thigh | Self::Shin | Self::Shoe => Cloth::Trousers,
             Self::Head | Self::Forearm => Cloth::Skin,
             Self::Hair | Self::LongHair => Cloth::Hair,
+            Self::Helmet => Cloth::Helmet,
         }
     }
 
     /// What someone is made of: each part and the joint it hangs on.
     pub(crate) fn all(looks: Looks) -> [(Self, Joint); 14] {
-        let hair = if looks.long_hair {
+        let hair = if looks.helmet {
+            Self::Helmet
+        } else if looks.long_hair {
             Self::LongHair
         } else {
             Self::Hair
@@ -260,6 +280,7 @@ impl Part {
                     );
                 }
             }
+            Self::Helmet => push_helmet(&mut mesh),
             Self::Hair => push_hair(&mut mesh),
             Self::LongHair => {
                 push_hair(&mut mesh);
@@ -343,6 +364,17 @@ const SKULL_M: Vec3 = Vec3::new(0.075, 0.105, 0.096);
 /// the face is.
 const HAIR_OUT: f32 = 1.09;
 const HAIR_UNDER: f32 = 0.9;
+
+/// How much a helmet stands out from the skull.
+const HELMET_OUT: f32 = 1.3;
+
+fn push_helmet(mesh: &mut MeshData) {
+    push_blob(mesh, SKULL, SKULL_M, WHITE, |way| {
+        let face = way.z < -0.3 && way.y < 0.5;
+        let neck = way.y < -0.75;
+        if face || neck { HAIR_UNDER } else { HELMET_OUT }
+    });
+}
 
 fn push_hair(mesh: &mut MeshData) {
     push_blob(mesh, SKULL, SKULL_M, WHITE, |way| {

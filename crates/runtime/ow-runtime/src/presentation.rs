@@ -1,11 +1,13 @@
 //! Turning snapshots into a drawn scene.
 
-use crate::body::{Body, Looks, People};
+use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use crate::body::{Body, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
+use crate::seats::sits_on;
 use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -333,6 +335,7 @@ impl Presenter {
         &mut self,
         entity: &ReplicatedEntity,
         carries: bool,
+        mounts: &[Mounted],
         render: &mut dyn RenderPort,
     ) -> Result<bool, RenderError> {
         let id = entity.id;
@@ -355,6 +358,7 @@ impl Presenter {
                 drop_m: *ground_drop,
                 shirt: *color,
                 carries,
+                mount: mount_of(entity, *kind, mounts),
             },
             _ => {
                 self.people.remove(id, render)?;
@@ -421,8 +425,9 @@ impl Presenter {
                 _ => None,
             })
             .collect();
+        let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
         for entity in &snapshot.entities {
-            if self.walks(entity, holders.contains(&entity.id), render)? {
+            if self.walks(entity, holders.contains(&entity.id), &mounts, render)? {
                 continue;
             }
             let Some((shape, size, color)) = Self::look(entity, snapshot) else {
@@ -467,6 +472,40 @@ impl Presenter {
         }
         Ok(())
     }
+}
+
+/// A motorcycle or a bicycle that someone may sit on: where it is, its size and
+/// how far it reaches below its origin, in metres.
+type Mounted = (Transform, Vec3, f32);
+
+/// An entity as something to sit on, if it is one.
+fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
+    match &entity.appearance {
+        Appearance::Figure {
+            kind: StandIn::Bike,
+            size,
+            ground_drop,
+            ..
+        } => Some((entity.transform, *size, *ground_drop)),
+        _ => None,
+    }
+}
+
+/// What someone sits on that they steer by its bars.
+fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Option<Mount> {
+    if kind != StandIn::Riding {
+        return None;
+    }
+    mounts
+        .iter()
+        .find(|(at, size, drop)| sits_on(&entity.transform, at, StandIn::Bike, *size, *drop))
+        .map(|(_, size, _)| {
+            if size.x >= MOTORCYCLE_FROM_M {
+                Mount::Motorcycle
+            } else {
+                Mount::Bicycle
+            }
+        })
 }
 
 /// The material of a colour, made when it is first asked for.

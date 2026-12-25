@@ -157,6 +157,8 @@ const DECK_WAIT_TICKS: u32 = 5;
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
 pub(crate) const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
+/// The colours of what stands ready for players and never drives by itself.
+pub(crate) const OWN_COLORS: [[f32; 4]; 3] = [CAR_COLOR, craft::BIKE_COLOR, craft::BICYCLE_COLOR];
 
 /// How a play session starts.
 #[derive(Debug, Clone, PartialEq)]

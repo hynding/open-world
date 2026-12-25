@@ -1,12 +1,13 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
+use crate::bike_mesh::push_bike;
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::push_car;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
-use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, SADDLE_UP_SHARE};
+use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -703,37 +704,7 @@ pub(crate) fn figure_mesh_of(
                 DARK,
             );
         }
-        StandIn::Bike => {
-            let wheel_radius = h * 0.23;
-            for end in [-0.34, 0.34] {
-                push_wheel(
-                    &mut mesh,
-                    Vec3::new(0.0, floor + wheel_radius, l * end),
-                    wheel_radius,
-                    0.13,
-                    DARK,
-                );
-            }
-            // Frame and tank, seat and bars.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + wheel_radius + h * 0.12, 0.0),
-                Vec3::new(w * 0.32, h * 0.22, l * 0.55),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * SADDLE_UP_SHARE - h * 0.03, l * 0.2),
-                Vec3::new(w * 0.3, h * 0.06, l * 0.3),
-                DARK,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.62, -l * 0.27),
-                Vec3::new(w, 0.04, 0.04),
-                DARK,
-            );
-        }
+        StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1134,7 +1105,8 @@ mod figure_tests {
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
             (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
-            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.63),
+            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
+            (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),

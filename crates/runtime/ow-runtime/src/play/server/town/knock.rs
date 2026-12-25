@@ -91,14 +91,14 @@ impl Person {
 }
 
 /// What letting people fall limp takes.
-pub(super) struct Limp<'a> {
-    pub(super) plan: BodyPlan,
-    pub(super) rules: RagdollRules,
+pub(in crate::play::server) struct Limp<'a> {
+    pub(in crate::play::server) plan: BodyPlan,
+    pub(in crate::play::server) rules: RagdollRules,
     /// How many more may fall limp now.
-    pub(super) room: usize,
+    pub(in crate::play::server) room: usize,
     /// The height of the sea's surface, in metres above the ellipsoid.
-    pub(super) sea_m: f64,
-    pub(super) physics: &'a mut dyn PhysicsPort,
+    pub(in crate::play::server) sea_m: f64,
+    pub(in crate::play::server) physics: &'a mut dyn PhysicsPort,
 }
 
 /// How someone falls when the ground moves under them: slowly over, to a
@@ -190,6 +190,11 @@ impl Person {
 }
 
 impl Town {
+    /// Notes that a driver was fined so many cents.
+    pub(in crate::play::server) fn fined(&mut self, cents: i64) {
+        self.fines_cents += cents;
+    }
+
     /// How many people lie limp or are getting up from it.
     pub(in crate::play::server) fn limp_count(&self) -> usize {
         self.people
@@ -237,7 +242,7 @@ impl Town {
 
     /// Sets the people within `within_m` metres of `at` running away
     /// from it along their roads. Returns how many started to run.
-    pub(super) fn frighten(&mut self, at: Geodetic, within_m: f64) -> usize {
+    pub(in crate::play::server) fn frighten(&mut self, at: Geodetic, within_m: f64) -> usize {
         let rules = self.conflict;
         let mut ran = 0;
         for person in &mut self.people {

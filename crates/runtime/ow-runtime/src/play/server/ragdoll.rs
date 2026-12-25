@@ -388,6 +388,7 @@ impl PlayServer {
                 .values()
                 .filter(|player| player.ragdoll.is_some())
                 .count()
+            + self.traffic.limp_count()
             + self.wildlife.limp_count()
             + self.pets.limp_count()
     }

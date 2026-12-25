@@ -69,6 +69,7 @@ mod quake;
 mod ragdoll;
 mod replay;
 mod rewind;
+mod riders;
 mod round;
 mod sail;
 mod session;
@@ -141,6 +142,7 @@ pub use quake::{QuakeReport, check_quake};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
+pub use riders::{RidersReport, check_riders};
 pub use round::{RoundReport, check_round};
 pub use sail::{SailReport, check_sail};
 pub use session::{SessionReport, check_session};
@@ -1193,10 +1195,10 @@ impl ClientModule for Scripted {
                     && matches!(
                         entity.appearance,
                         Appearance::Figure {
-                            kind: StandIn::Car | StandIn::Bus,
+                            kind: StandIn::Car | StandIn::Bus | StandIn::Bike,
                             color,
                             ..
-                        } if color != super::server::CAR_COLOR
+                        } if !super::server::OWN_COLORS.contains(&color)
                     )
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))

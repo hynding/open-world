@@ -2,9 +2,10 @@
 //! people, rides.
 
 use super::mixer::{Mixer, Sounding};
-use super::own::{MOTORCYCLE_FROM_M, tyres, wash, with_speed};
+use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
+use crate::bike_mesh::MOTORCYCLE_FROM_M;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
@@ -382,7 +383,7 @@ fn vehicle(
                 hold("tyres", wheels.louder(6.0));
             }
         }
-        StandIn::Bike if runs && size.x > MOTORCYCLE_FROM_M => {
+        StandIn::Bike if runs && size.x >= MOTORCYCLE_FROM_M => {
             let recipe = Recipe::Motorcycle;
             hold(
                 "engine",

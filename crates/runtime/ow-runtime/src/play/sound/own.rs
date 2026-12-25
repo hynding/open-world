@@ -4,6 +4,7 @@
 use super::mixer::{Mixer, Sounding};
 use super::others::engine;
 use super::scene::{SoundScene, Underfoot};
+use crate::bike_mesh::MOTORCYCLE_FROM_M;
 use ow_math::Vec3;
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, PlayerActivity, PlayerStatus};
@@ -41,8 +42,6 @@ const AIR_FROM_M_S: f32 = 5.0;
 /// be without taking any, in metres per second.
 const STROKE_EVERY_S: f64 = 1.3;
 const STROKES_FROM_M_S: f32 = 0.4;
-/// A bicycle is narrower than this and a motorcycle wider, in metres.
-pub(super) const MOTORCYCLE_FROM_M: f32 = 0.7;
 
 /// What of the player is remembered from frame to frame.
 #[derive(Default)]
@@ -327,7 +326,7 @@ fn rides_motorcycle(scene: &SoundScene<'_>) -> bool {
             Appearance::Figure {
                 size: Vec3 { x, .. },
                 ..
-            } => *x > MOTORCYCLE_FROM_M,
+            } => *x >= MOTORCYCLE_FROM_M,
             _ => false,
         })
 }

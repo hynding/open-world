@@ -1,7 +1,7 @@
 //! The people near enough to see walk, drawn limb by limb.
 
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
-use super::pose::{Frames, Pose, STROKES_M, stride_m};
+use super::pose::{Frames, Mount, PEDALS_TURN_M, Pose, STROKES_M, stride_m};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
 use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
@@ -41,6 +41,8 @@ pub(crate) struct Body {
     pub(crate) shirt: [f32; 4],
     /// Whether they have something in their right hand.
     pub(crate) carries: bool,
+    /// What they steer by its bars, if they sit on such a thing.
+    pub(crate) mount: Option<Mount>,
 }
 
 struct Drawn {
@@ -116,10 +118,11 @@ impl People {
         render: &mut dyn RenderPort,
         mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<(), RenderError> {
-        let looks = Looks::of(id.0);
-        let dressed = self.drawn.get(&id).map(|drawn| drawn.body.shirt);
-        if dressed.is_some_and(|shirt| shirt != body.shirt) {
-            // Another shirt is another material: they are drawn afresh, in
+        let looks = Looks::of(id.0).in_helmet(body.mount.is_some());
+        let wears = |body: &Body| (body.shirt, body.mount.is_some());
+        let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
+        if dressed.is_some_and(|dressed| dressed != wears(&body)) {
+            // Another shirt is another material, and a helmet another part: they are drawn afresh, in
             // the pose they were in.
             let Some(mut drawn) = self.drawn.remove(&id) else {
                 return Ok(());
@@ -213,6 +216,9 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
+        StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
+            Pose::on(mount, turns_rad)
+        }),
         kind => Pose::of(kind),
     }
 }
@@ -234,13 +240,17 @@ impl Drawn {
             self.speed_m_s += (along_m / dt - self.speed_m_s) * share;
             let stride = if body.kind == StandIn::Swimming {
                 STROKES_M
+            } else if body.kind == StandIn::Riding {
+                PEDALS_TURN_M
             } else {
                 stride_m(self.speed_m_s)
             };
             let turns = along_m / stride * TAU;
             self.turns_rad = (self.turns_rad + turns).rem_euclid(TAU);
         }
-        let changes = body.kind != self.body.kind || body.carries != self.body.carries;
+        let changes = body.kind != self.body.kind
+            || body.carries != self.body.carries
+            || body.mount != self.body.mount;
         if changes {
             self.left = self.pose;
             self.settled = 0.0;
@@ -277,6 +287,7 @@ mod tests {
             drop_m: 0.0,
             shirt: [0.7, 0.2, 0.2, 1.0],
             carries: false,
+            mount: None,
         }
     }
 

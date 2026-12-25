@@ -419,7 +419,7 @@ impl PlayServer {
                 let carried = matches!(&entity.appearance, Appearance::Carried { .. });
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
-                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
+                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram | StandIn::Bike,
                         size,
                         ground_drop,
                         ..
