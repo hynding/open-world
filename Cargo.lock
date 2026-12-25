@@ -338,6 +338,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-sound"
+version = "0.1.0"
+dependencies = [
+ "ow-destruction",
+ "ow-math",
+ "ow-rules",
+ "ow-wire",
+]
+
+[[package]]
 name = "ow-terrain"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,358 @@
+//! What happened and was heard: said by the server, played by clients.
+
+use crate::Recipe;
+use ow_destruction::Material;
+use ow_math::DVec3;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+
+/// What marks a message of noises.
+pub const NOISES_MAGIC: [u8; 4] = *b"OWNZ";
+/// The most noises one message holds: it must fit in one datagram.
+pub const MOST_NOISES: usize = 32;
+
+/// The energy at which a knock is as loud as [`Recipe::level_db`] says, in
+/// joules: a full bottle that falls from a table.
+const KNOCK_J: f32 = 10.0;
+/// The same for what breaks a car or a wall, and for what breaks a pane or a
+/// plank, in joules.
+const CRASH_J: f32 = 100_000.0;
+const SNAP_J: f32 = 2_000.0;
+/// How far from its usual loudness a noise can go, down and up, in decibels.
+const SOFTER_DB: f32 = 30.0;
+const LOUDER_DB: f32 = 15.0;
+/// How much a sound drops in pitch for ten times the energy: what is hit
+/// harder is mostly bigger.
+const DEEPER: f32 = 0.93;
+/// How much quieter the lesser half of a knock is, in decibels: the thing
+/// that rings less.
+const LESSER_DB: f32 = 5.0;
+/// The bytes of one noise on the wire.
+const NOISE_BYTES: usize = 1 + 1 + 1 + 4 + 3 * 4;
+
+/// What made a noise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NoiseKind {
+    /// One thing knocked against another.
+    Struck(Material, Material),
+    /// Something broke.
+    Broke(Material),
+    /// A fist landed.
+    Punch,
+    /// A ball was struck.
+    Ball,
+    /// A referee blew a whistle.
+    Whistle,
+    /// Onlookers cheered.
+    Cheer,
+    /// A driver sounded a horn.
+    Horn,
+    /// A bus driver did.
+    BusHorn,
+    /// A bus stopped and let its brakes go.
+    AirBrake,
+    /// A car's door closed.
+    Door,
+    /// An engine was started.
+    Starter,
+    /// A grappling hook was fired.
+    Hook,
+    /// A parachute opened.
+    Canopy,
+    /// Someone was hurt.
+    Oof,
+    /// Someone was startled.
+    Yelp,
+    /// Something went into the water.
+    Splash,
+}
+
+impl NoiseKind {
+    /// The kinds that carry no material, in the order of their numbers,
+    /// which begin after the two that do.
+    const PLAIN: [(Self, Recipe); 14] = [
+        (Self::Punch, Recipe::Punch),
+        (Self::Ball, Recipe::Ball),
+        (Self::Whistle, Recipe::Whistle),
+        (Self::Cheer, Recipe::Cheer),
+        (Self::Horn, Recipe::Horn),
+        (Self::BusHorn, Recipe::BusHorn),
+        (Self::AirBrake, Recipe::AirBrake),
+        (Self::Door, Recipe::Door),
+        (Self::Starter, Recipe::Starter),
+        (Self::Hook, Recipe::Hook),
+        (Self::Canopy, Recipe::Canopy),
+        (Self::Oof, Recipe::Oof),
+        (Self::Yelp, Recipe::Yelp),
+        (Self::Splash, Recipe::Splash),
+    ];
+
+    fn numbers(self) -> [u8; 3] {
+        match self {
+            Self::Struck(a, b) => [0, a.number(), b.number()],
+            Self::Broke(material) => [1, material.number(), 0],
+            plain => {
+                let at = Self::PLAIN.iter().position(|(kind, _)| *kind == plain);
+                [2 + at.unwrap_or(0) as u8, 0, 0]
+            }
+        }
+    }
+
+    fn from_numbers([kind, a, b]: [u8; 3]) -> Option<Self> {
+        match kind {
+            0 => Some(Self::Struck(
+                Material::from_number(a)?,
+                Material::from_number(b)?,
+            )),
+            1 => Some(Self::Broke(Material::from_number(a)?)),
+            plain => Self::PLAIN
+                .get(usize::from(plain) - 2)
+                .map(|(kind, _)| *kind),
+        }
+    }
+}
+
+/// Something that happened and was heard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Noise {
+    /// What it was.
+    pub kind: NoiseKind,
+    /// Where, in metres of the world.
+    pub at: DVec3,
+    /// How hard, in joules, of what knocks and what breaks. Of anything else
+    /// it says nothing.
+    pub energy_j: f32,
+}
+
+/// One sound to play for a noise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Voicing {
+    /// The sound.
+    pub recipe: Recipe,
+    /// How loud it is a metre away, in decibels.
+    pub level_db: f32,
+    /// How fast to play it: 1 as it was made.
+    pub pitch: f32,
+}
+
+impl Voicing {
+    /// A sound as it was made.
+    pub fn plain(recipe: Recipe) -> Self {
+        Self {
+            recipe,
+            level_db: recipe.level_db(),
+            pitch: 1.0,
+        }
+    }
+
+    /// A sound of something done with some energy, where the sound was made
+    /// for `usual_j`, both in joules.
+    fn with_energy(recipe: Recipe, energy_j: f32, usual_j: f32) -> Self {
+        let tenfold = (energy_j.max(1e-3) / usual_j).log10();
+        let tenfold = tenfold.clamp(-SOFTER_DB / 10.0, LOUDER_DB / 10.0);
+        Self {
+            recipe,
+            level_db: recipe.level_db() + 10.0 * tenfold,
+            pitch: DEEPER.powf(tenfold),
+        }
+    }
+}
+
+/// How well a thing rings when it is knocked: the better, the more of the
+/// sound is its own.
+fn rings(material: Material) -> u8 {
+    match material {
+        Material::Glass => 6,
+        Material::Steel | Material::Aluminium => 5,
+        Material::Wood => 4,
+        Material::Plastic => 3,
+        Material::Concrete | Material::Masonry => 2,
+        Material::Plant | Material::Rope => 1,
+        Material::Fabric | Material::Soil => 0,
+    }
+}
+
+impl Noise {
+    /// The sounds it makes: one, or two when two different things met.
+    pub fn voicings(&self) -> impl Iterator<Item = Voicing> + use<> {
+        let energy_j = self.energy_j;
+        let (first, second) = match self.kind {
+            NoiseKind::Struck(a, b) => {
+                let (more, less) = if rings(a) >= rings(b) { (a, b) } else { (b, a) };
+                let knock =
+                    |of: Material| Voicing::with_energy(Recipe::Struck(of), energy_j, KNOCK_J);
+                let lesser = (more != less).then(|| {
+                    let knock = knock(less);
+                    Voicing {
+                        level_db: knock.level_db - LESSER_DB,
+                        ..knock
+                    }
+                });
+                (knock(more), lesser)
+            }
+            NoiseKind::Broke(material) => {
+                let usual_j = match material {
+                    Material::Steel | Material::Concrete | Material::Masonry => CRASH_J,
+                    _ => SNAP_J,
+                };
+                let broken = Voicing::with_energy(Recipe::Broken(material), energy_j, usual_j);
+                (broken, None)
+            }
+            plain => {
+                let recipe = NoiseKind::PLAIN
+                    .iter()
+                    .find(|(kind, _)| *kind == plain)
+                    .map_or(Recipe::Tick, |(_, recipe)| *recipe);
+                (Voicing::plain(recipe), None)
+            }
+        };
+        [Some(first), second].into_iter().flatten()
+    }
+
+    /// How loud it is a metre away, in decibels.
+    pub fn level_db(&self) -> f32 {
+        self.voicings()
+            .map(|voicing| voicing.level_db)
+            .fold(f32::NEG_INFINITY, crate::louder_together_db)
+    }
+}
+
+/// The noises of one tick, as they are sent.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Noises {
+    /// They, no more than [`MOST_NOISES`].
+    pub noises: Vec<Noise>,
+}
+
+impl Noises {
+    /// The bytes of a message. What is past [`MOST_NOISES`] is left out.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut writer = ByteWriter::new();
+        for byte in NOISES_MAGIC {
+            writer.u8(byte);
+        }
+        let noises = &self.noises[..self.noises.len().min(MOST_NOISES)];
+        // Places are said from the first of them, so that they are short.
+        let origin = noises.first().map_or(DVec3::ZERO, |noise| noise.at);
+        for metres in [origin.x, origin.y, origin.z] {
+            writer.f64(metres);
+        }
+        writer.varint(noises.len() as u64);
+        for noise in noises {
+            for number in noise.kind.numbers() {
+                writer.u8(number);
+            }
+            writer.f32(noise.energy_j);
+            let from = noise.at - origin;
+            for metres in [from.x, from.y, from.z] {
+                writer.f32(metres as f32);
+            }
+        }
+        writer.into_bytes()
+    }
+
+    /// Reads a message back.
+    ///
+    /// # Errors
+    ///
+    /// When it is not such a message, is cut short, or says something that
+    /// cannot be.
+    pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
+        let mut reader = ByteReader::new(bytes);
+        for expected in NOISES_MAGIC {
+            if reader.u8()? != expected {
+                return Err(WireError::WrongMagic);
+            }
+        }
+        let origin = DVec3::new(reader.f64()?, reader.f64()?, reader.f64()?);
+        let count = reader.count(NOISE_BYTES)?;
+        if count > MOST_NOISES {
+            return Err(WireError::BlockTooLarge(count as u64));
+        }
+        let mut noises = Vec::with_capacity(count);
+        for _ in 0..count {
+            let numbers = [reader.u8()?, reader.u8()?, reader.u8()?];
+            let kind = NoiseKind::from_numbers(numbers).ok_or(WireError::UnknownTag(numbers[0]))?;
+            let energy_j = reader.f32()?;
+            let from = DVec3::new(
+                f64::from(reader.f32()?),
+                f64::from(reader.f32()?),
+                f64::from(reader.f32()?),
+            );
+            let at = origin + from;
+            // A noise that is nowhere is not heard, and the rest are.
+            if at.is_finite() && energy_j.is_finite() {
+                noises.push(Noise { kind, at, energy_j });
+            }
+        }
+        if !reader.is_finished() {
+            return Err(WireError::BlockTooLarge(reader.remaining() as u64));
+        }
+        Ok(Self { noises })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn struck(a: Material, b: Material, energy_j: f32) -> Noise {
+        Noise {
+            kind: NoiseKind::Struck(a, b),
+            at: DVec3::new(-2_500_000.0, 1.5, 4_600_000.0),
+            energy_j,
+        }
+    }
+
+    #[test]
+    fn noises_read_back_and_nonsense_does_not() {
+        let mut noises = vec![
+            struck(Material::Steel, Material::Concrete, 900.0),
+            Noise {
+                kind: NoiseKind::Broke(Material::Glass),
+                at: DVec3::new(-2_499_980.25, 3.0, 4_600_010.5),
+                energy_j: 40.0,
+            },
+        ];
+        noises.extend(NoiseKind::PLAIN.map(|(kind, _)| Noise { kind, ..noises[0] }));
+        let message = Noises { noises };
+        let bytes = message.encode();
+        assert_eq!(Noises::decode(&bytes).unwrap(), message);
+        for end in 0..bytes.len() {
+            assert!(Noises::decode(&bytes[..end]).is_err());
+        }
+        let mut odd = bytes.clone();
+        odd[29] = 200;
+        assert!(Noises::decode(&odd).is_err());
+        let full = Noises {
+            noises: vec![message.noises[0]; MOST_NOISES + 9],
+        };
+        assert!(full.encode().len() < 1_000);
+        assert_eq!(
+            Noises::decode(&full.encode()).unwrap().noises.len(),
+            MOST_NOISES
+        );
+    }
+
+    #[test]
+    fn a_harder_knock_is_louder_and_deeper() {
+        let first = |noise: Noise| noise.voicings().next().unwrap();
+        let soft = first(struck(Material::Steel, Material::Concrete, 5.0));
+        let hard = first(struck(Material::Steel, Material::Concrete, 500.0));
+        assert!((hard.level_db - soft.level_db - 18.0).abs() < 3.1);
+        assert!(hard.pitch < soft.pitch);
+        // However hard, it stays a sound that can be.
+        let wild = struck(Material::Steel, Material::Soil, f32::MAX);
+        assert!(wild.level_db() < 130.0);
+    }
+
+    #[test]
+    fn what_rings_most_is_heard_most() {
+        let noise = struck(Material::Soil, Material::Glass, 10.0);
+        let heard: Vec<Voicing> = noise.voicings().collect();
+        assert_eq!(heard.len(), 2);
+        assert_eq!(heard[0].recipe, Recipe::Struck(Material::Glass));
+        assert!(heard[0].level_db > heard[1].level_db);
+        let same = struck(Material::Wood, Material::Wood, 10.0);
+        assert_eq!(same.voicings().count(), 1);
+    }
+}
