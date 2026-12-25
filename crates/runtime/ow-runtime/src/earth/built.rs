@@ -3,16 +3,17 @@
 use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::guide::ShopSign;
+use crate::earth::hearing::Flat;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
 use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, Label, Place, ROOM_HEIGHT_M,
-    Road, Roof, StreetLight, Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_look_as,
-    buildings_mesh_as, door_of, facade_pictures, fittings, is_of_a_line, street_lights,
-    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, GeoPoint, Label, Place,
+    ROOM_HEIGHT_M, Road, Roof, StreetLight, Tree, TreeLook, add_fittings, barriers_mesh_as,
+    buildings_look_as, buildings_mesh_as, door_of, facade_pictures, fittings, is_of_a_line,
+    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -895,6 +896,17 @@ impl TileContent for BuiltContent {
     }
 }
 
+/// What stands near a place, as the tiles being drawn have it.
+#[derive(Default)]
+pub(crate) struct Standing<'a> {
+    pub(crate) buildings: Vec<&'a Building>,
+    pub(crate) roads: Vec<&'a Road>,
+    /// The middles of the crowns of the trees that stand, and of those on
+    /// fire, in Earth-centred metres.
+    pub(crate) trees: Vec<DVec3>,
+    pub(crate) fires: Vec<DVec3>,
+}
+
 /// Streams the built layer of a tileset: buildings, roads and trees as
 /// meshes, and place names for the interface.
 ///
@@ -1128,6 +1140,47 @@ impl BuiltLayer {
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| drawn.signs.iter())
+    }
+
+    /// What stands within some metres of the middle of `flat`, or has its
+    /// first corner or a point of its line there.
+    pub(crate) fn standing_near(&self, flat: &Flat, within_m: f64) -> Standing<'_> {
+        let is_near = |point: GeoPoint| {
+            let (east, north) = flat.of(point);
+            east.abs() < within_m && north.abs() < within_m
+        };
+        let mut standing = Standing::default();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            standing.buildings.extend(
+                drawn
+                    .buildings
+                    .iter()
+                    .filter(|building| building.footprint.first().is_some_and(|at| is_near(*at))),
+            );
+            standing.roads.extend(
+                drawn
+                    .roads
+                    .iter()
+                    .filter(|road| road.points.iter().any(|at| is_near(at.point))),
+            );
+            for (index, tree) in drawn.trees.iter().enumerate() {
+                if !is_near(tree.point) {
+                    continue;
+                }
+                let crown = Geodetic::from_degrees(
+                    tree.point.latitude_deg,
+                    tree.point.longitude_deg,
+                    f64::from(tree.base_m + tree.height_m * 0.7),
+                )
+                .to_ecef();
+                match look_of(&drawn.felled, index as u32) {
+                    TreeLook::Standing => standing.trees.push(crown),
+                    TreeLook::Burning => standing.fires.push(crown),
+                    _ => {}
+                }
+            }
+        }
+        standing
     }
 
     /// The roads of the tiles being drawn, for a map.

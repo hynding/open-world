@@ -1,0 +1,17 @@
+[package]
+name = "ow-sound"
+description = "Sound: every sound of the world worked out from arithmetic, how loud and how late it is where someone hears it, what was heard, and measures of what a sound is like."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-destruction.workspace = true
+ow-rules.workspace = true
+ow-wire.workspace = true
+
+[lints]
+workspace = true

@@ -13,7 +13,7 @@ use ow_session::PlayerActivity;
 
 /// How far north of the start the fence is, in metres: room to get up to a
 /// speed at which a hedge gives way.
-const FENCE_NORTH_M: f64 = 120.0;
+pub(super) const FENCE_NORTH_M: f64 = 120.0;
 /// The most panels of one fence or hedge a car is wide enough to knock down.
 const MOST_AT_ONCE: u32 = 3;
 
@@ -31,7 +31,7 @@ pub struct FenceReport {
 }
 
 /// Gets into the car and drives north.
-fn set_off(session: &mut Session) -> Result<(), String> {
+pub(super) fn set_off(session: &mut Session) -> Result<(), String> {
     use PlayerActivity::{Driving, OnFoot};
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.set(|input| {

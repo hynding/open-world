@@ -1,0 +1,310 @@
+//! The sounds of the player: their steps, what they drive, the air past
+//! their ears, and the lists they open.
+
+use super::mixer::{Mixer, Sounding};
+use super::others::engine;
+use super::scene::{SoundScene, Underfoot};
+use ow_math::Vec3;
+use ow_port_audio::AudioBus;
+use ow_session::{Appearance, PlayerActivity, PlayerStatus};
+use ow_sound::Recipe;
+
+/// How much quieter an engine is to whoever sits behind it with the windows
+/// up, in decibels, and how much louder than a metre away to whoever sits on
+/// it.
+const IN_CAR_DB: f32 = -8.0;
+const IN_PLANE_DB: f32 = -18.0;
+/// The slowest a car's engine turns, in turns a minute, and the share of its
+/// strength a car has lost when it does not turn any more.
+const IDLES_AT_RPM: f32 = 700.0;
+const WRECKED_FROM: f32 = 0.995;
+/// How much of a jetpack is left behind a helmet, in decibels.
+const HELMET_DB: f32 = -22.0;
+/// Someone who goes faster than this on foot runs, in metres per second, and
+/// their steps are louder by so many decibels.
+const RUNS_FROM_M_S: f32 = 3.5;
+const RUNNING_DB: f32 = 7.0;
+/// Ground wetter than this splashes underfoot, 0 to 1.
+const SPLASHES_FROM: f64 = 0.55;
+/// A car that loses speed faster than this slides, in metres per second
+/// squared, if it goes at least so fast, in metres per second.
+const SLIDES_FROM_M_S2: f64 = 6.5;
+const SLIDES_ABOVE_M_S: f32 = 4.0;
+/// How long tyres are heard after they stop sliding, in seconds.
+const SLIDES_ON_S: f64 = 0.15;
+/// The air past one's ears is this much louder for ten times the speed, in
+/// decibels: the noise of rough air grows with the fifth power or so.
+const AIR_DB_TENFOLD: f32 = 52.0;
+/// Below this speed nothing is heard of it, in metres per second.
+const AIR_FROM_M_S: f32 = 5.0;
+/// How long a swimmer takes over a stroke, in seconds, and how slow they can
+/// be without taking any, in metres per second.
+const STROKE_EVERY_S: f64 = 1.3;
+const STROKES_FROM_M_S: f32 = 0.4;
+/// A bicycle is narrower than this and a motorcycle wider, in metres.
+pub(super) const MOTORCYCLE_FROM_M: f32 = 0.7;
+
+/// What of the player is remembered from frame to frame.
+#[derive(Default)]
+pub(super) struct Own {
+    before: Option<PlayerStatus>,
+    /// How long tyres go on sliding, in seconds.
+    sliding_s: f64,
+    since_stroke_s: f64,
+}
+
+/// How much louder something is that grows with speed: at `tenfold_db`
+/// decibels for each ten times the speed it was made at.
+pub(super) fn with_speed(recipe: Recipe, speed_m_s: f32, tenfold_db: f32) -> f32 {
+    (speed_m_s.max(0.1) / recipe.made_at()).log10() * tenfold_db
+}
+
+/// The sound of a road under tyres for whoever is a metre away, given how
+/// wet it is, 0 to 1.
+pub(super) fn tyres(speed_m_s: f32, wetness: f64) -> Option<Sounding> {
+    if speed_m_s < 1.0 {
+        return None;
+    }
+    let recipe = if wetness > SPLASHES_FROM {
+        Recipe::TyresWet
+    } else {
+        Recipe::Tyres
+    };
+    // Tyres are 9 dB louder for twice the speed.
+    let louder_db = with_speed(recipe, speed_m_s, 30.0);
+    let pitch = (speed_m_s / recipe.made_at()).powf(0.25).clamp(0.6, 1.5);
+    Some(Sounding::here(recipe).louder(louder_db).pitched(pitch))
+}
+
+fn step_on(underfoot: Underfoot, wetness: f64) -> Recipe {
+    match underfoot {
+        Underfoot::Boards => Recipe::StepBoards,
+        Underfoot::Sand => Recipe::StepSand,
+        Underfoot::Paving | Underfoot::Grass if wetness > SPLASHES_FROM => Recipe::StepWet,
+        Underfoot::Paving => Recipe::StepPaving,
+        Underfoot::Grass => Recipe::StepGrass,
+    }
+}
+
+fn interface(recipe: Recipe) -> Sounding {
+    Sounding {
+        bus: AudioBus::Interface,
+        ..Sounding::here(recipe)
+    }
+}
+
+impl Own {
+    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let status = scene.status;
+        // The first status only sets the counts, so joining a session late
+        // does not play every footstep there has been.
+        if let Some(before) = self.before.take() {
+            self.what_changed(&before, scene, mixer);
+            self.slides(&before, scene, mixer);
+        }
+        self.goes_on(scene, mixer);
+        self.before = Some(status.clone());
+    }
+
+    fn what_changed(&self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let status = scene.status;
+        if status.footsteps != before.footsteps {
+            let recipe = step_on(scene.around.underfoot, status.weather.wetness);
+            let run_db = if status.speed_m_s > RUNS_FROM_M_S {
+                RUNNING_DB
+            } else {
+                0.0
+            };
+            mixer.once(Sounding::here(recipe).louder(run_db));
+        }
+        if status.landings != before.landings {
+            mixer.once(Sounding::here(Recipe::Land));
+        }
+        if status.splashes != before.splashes {
+            mixer.once(Sounding::here(Recipe::Splash));
+        }
+        if status.money_cents != before.money_cents {
+            mixer.once(interface(Recipe::Coins));
+        }
+        if status.panel.is_empty() != before.panel.is_empty() {
+            let recipe = if before.panel.is_empty() {
+                Recipe::Open
+            } else {
+                Recipe::Tick
+            };
+            mixer.exactly_once(interface(recipe));
+        } else if status.panel != before.panel {
+            mixer.exactly_once(interface(Recipe::Tick));
+        }
+        if status.scenario_step != before.scenario_step && status.scenario_step.0 > 1 {
+            mixer.exactly_once(interface(Recipe::Notice));
+        }
+    }
+
+    /// Tyres that slide under braking.
+    fn slides(&mut self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let status = scene.status;
+        let drives = |status: &PlayerStatus| status.activity == PlayerActivity::Driving;
+        // The status comes with the server's ticks, not with every frame.
+        if status.tick != before.tick {
+            let ticks = status.tick.saturating_sub(before.tick) as f64;
+            let lost_m_s2 = f64::from(before.speed_m_s - status.speed_m_s) * 60.0 / ticks.max(1.0);
+            if drives(status)
+                && drives(before)
+                && before.speed_m_s > SLIDES_ABOVE_M_S
+                && lost_m_s2 > SLIDES_FROM_M_S2
+            {
+                self.sliding_s = SLIDES_ON_S;
+            }
+        }
+        self.sliding_s = (self.sliding_s - scene.elapsed_s).max(0.0);
+        if self.sliding_s > 0.0 && drives(status) {
+            let fast = (status.speed_m_s / 20.0).clamp(0.0, 1.0);
+            mixer.hold(
+                ("skid", 0),
+                Sounding::here(Recipe::Skid)
+                    .louder(IN_CAR_DB - 6.0 * (1.0 - fast))
+                    .pitched(0.85 + 0.25 * fast),
+            );
+        }
+    }
+
+    fn goes_on(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let status = scene.status;
+        let speed = status.speed_m_s.abs();
+        let through_air = speed.hypot(status.climb_m_s);
+        let mut hold = |what: &'static str, sounding: Sounding| mixer.hold((what, 0), sounding);
+        let mut air_db = None;
+        match status.activity {
+            PlayerActivity::Driving => {
+                let runs = status.vehicle_damage < WRECKED_FROM;
+                for (sounding, _) in
+                    engine(status.engine_rpm.max(IDLES_AT_RPM), None).filter(|_| runs)
+                {
+                    hold("own engine", sounding.louder(IN_CAR_DB));
+                }
+                if let Some(tyres) = tyres(speed, status.weather.wetness) {
+                    hold("own tyres", tyres.louder(IN_CAR_DB - 6.0));
+                }
+                air_db = Some(-16.0);
+            }
+            PlayerActivity::Riding => {
+                if rides_motorcycle(scene) {
+                    let rpm = 1_300.0 + speed * 170.0;
+                    let recipe = Recipe::Motorcycle;
+                    hold(
+                        "own engine",
+                        Sounding::here(recipe)
+                            .louder((speed / 30.0).min(1.0) * 4.0 - 4.0)
+                            .pitched(rpm / recipe.made_at()),
+                    );
+                } else if speed > 0.8 {
+                    let recipe = Recipe::Freewheel;
+                    hold(
+                        "own engine",
+                        Sounding::here(recipe)
+                            .louder(with_speed(recipe, speed, 20.0))
+                            .pitched((speed / recipe.made_at()).clamp(0.3, 2.0)),
+                    );
+                }
+                air_db = Some(-4.0);
+            }
+            PlayerActivity::Flying => {
+                let recipe = Recipe::Propeller;
+                let pitch = 0.75 + 0.35 * (through_air / 50.0).min(1.0);
+                hold(
+                    "own engine",
+                    Sounding::here(recipe).louder(IN_PLANE_DB).pitched(pitch),
+                );
+                air_db = Some(-12.0);
+            }
+            PlayerActivity::Boating => {
+                let recipe = Recipe::Outboard;
+                hold(
+                    "own engine",
+                    Sounding::here(recipe)
+                        .louder(-6.0 + (speed / 12.0).min(1.0) * 6.0)
+                        .pitched(0.45 + 0.75 * (speed / 14.0).min(1.0)),
+                );
+                hold("own wash", wash(speed));
+                air_db = Some(-4.0);
+            }
+            PlayerActivity::Jetpack => {
+                let recipe = Recipe::Jet;
+                hold("own engine", Sounding::here(recipe).louder(HELMET_DB));
+                air_db = Some(-10.0);
+            }
+            PlayerActivity::Submerged => {
+                let pitch = 0.7 + 0.5 * (speed / 5.0).min(1.0);
+                hold(
+                    "own engine",
+                    Sounding::here(Recipe::Thrusters).pitched(pitch),
+                );
+            }
+            PlayerActivity::Surfing => {
+                hold("own wash", wash(speed).louder(4.0));
+                air_db = Some(-4.0);
+            }
+            PlayerActivity::Wingsuit | PlayerActivity::Parachute => {
+                let share = if status.activity == PlayerActivity::Wingsuit {
+                    0.0
+                } else {
+                    -14.0
+                };
+                hold("own cloth", Sounding::here(Recipe::Flutter).louder(share));
+                air_db = Some(0.0);
+            }
+            PlayerActivity::Freefall
+            | PlayerActivity::Falling
+            | PlayerActivity::Swinging
+            | PlayerActivity::Down => air_db = Some(0.0),
+            PlayerActivity::Swimming => {
+                hold("own wash", wash(speed).louder(-14.0));
+                self.since_stroke_s += scene.elapsed_s;
+                if speed > STROKES_FROM_M_S && self.since_stroke_s > STROKE_EVERY_S {
+                    self.since_stroke_s = 0.0;
+                    mixer.once(Sounding::here(Recipe::Stroke));
+                }
+            }
+            PlayerActivity::OnFoot
+            | PlayerActivity::Diving
+            | PlayerActivity::Waiting
+            | PlayerActivity::OnWheel
+            | PlayerActivity::OnBus => {}
+        }
+        if let Some(share_db) = air_db
+            && through_air > AIR_FROM_M_S
+        {
+            let recipe = Recipe::AirRush;
+            mixer.hold(
+                ("own air", 0),
+                Sounding::here(recipe)
+                    .louder(with_speed(recipe, through_air, AIR_DB_TENFOLD) + share_db)
+                    .pitched((through_air / recipe.made_at()).powf(0.35).clamp(0.5, 1.8)),
+            );
+        }
+    }
+}
+
+/// Water along something that goes through it.
+pub(super) fn wash(speed_m_s: f32) -> Sounding {
+    let recipe = Recipe::HullWash;
+    Sounding::here(recipe)
+        .louder(with_speed(recipe, speed_m_s.max(0.6), 34.0))
+        .pitched((speed_m_s / recipe.made_at()).powf(0.2).clamp(0.6, 1.4))
+}
+
+fn rides_motorcycle(scene: &SoundScene<'_>) -> bool {
+    scene
+        .snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == scene.own)
+        .is_some_and(|entity| match &entity.appearance {
+            Appearance::Figure {
+                size: Vec3 { x, .. },
+                ..
+            } => *x > MOTORCYCLE_FROM_M,
+            _ => false,
+        })
+}

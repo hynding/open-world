@@ -20,6 +20,7 @@ use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
+use ow_sound::Noise;
 use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -59,6 +60,7 @@ mod session;
 mod shared;
 mod shove;
 mod solid;
+mod sound;
 mod strike;
 mod sub;
 mod surf;
@@ -108,6 +110,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use solid::{SolidReport, check_solid};
+pub use sound::{SoundReport, check_sound};
 pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
@@ -899,6 +902,8 @@ struct Shared {
     keepers: usize,
     /// What the server has said is not as built.
     damage: DamageBook,
+    /// Every noise the server has told of, in order.
+    noises: Vec<Noise>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -926,6 +931,7 @@ impl ClientModule for Scripted {
         if shared.damage != *context.damage.0 {
             shared.damage = context.damage.0.clone();
         }
+        shared.noises.extend(context.noises);
         let followed = context
             .status
             .and_then(|status| status.follow)

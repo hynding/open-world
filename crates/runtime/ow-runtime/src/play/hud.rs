@@ -361,7 +361,7 @@ impl Hud {
     /// "14:05  rain, 14 C". The degree sign is left out: the text ports'
     /// fonts need not have it.
     pub fn sky_line(status: &PlayerStatus, longitude_deg: f64) -> PlacedWidget {
-        let hour = (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0);
+        let hour = Self::hour(status, longitude_deg);
         let minutes = (hour * 60.0).floor() as u32;
         PlacedWidget {
             anchor: Anchor::TopRight,
@@ -378,6 +378,30 @@ impl Hud {
                 color: SOFT,
             },
         }
+    }
+
+    /// The hour of the day by the sun at a longitude in degrees, 0 to 24.
+    pub fn hour(status: &PlayerStatus, longitude_deg: f64) -> f64 {
+        (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0)
+    }
+
+    /// Lines for what a player who cannot hear it would have heard, such as
+    /// "[a car horn, to the left]", under the time of day.
+    pub fn captions(lines: &[String]) -> Vec<PlacedWidget> {
+        let first_px = MARGIN_PX + 2.0 * (TEXT_PX + 10.0) + 8.0;
+        lines
+            .iter()
+            .enumerate()
+            .map(|(below, line)| PlacedWidget {
+                anchor: Anchor::TopRight,
+                offset_px: [-MARGIN_PX, first_px + below as f32 * (TEXT_PX + 6.0)],
+                widget: Widget::Text {
+                    text: line.clone(),
+                    size_px: TEXT_PX,
+                    color: WHITE,
+                },
+            })
+            .collect()
     }
 
     /// An interface that has drawn nothing yet.
