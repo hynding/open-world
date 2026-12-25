@@ -99,6 +99,7 @@ impl RenderPort for NullRender {
     }
 
     fn create_material(&mut self, material: MaterialDesc) -> Result<MaterialHandle, RenderError> {
+        material.validate()?;
         if let Some(texture) = material.base_color_texture
             && !self.textures.contains_key(&texture)
         {

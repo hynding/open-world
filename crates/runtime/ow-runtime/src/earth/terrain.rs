@@ -5,12 +5,13 @@ use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, Tile
 use ow_geo::TileId;
 use ow_math::Transform;
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort, TextureHandle,
+    InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
+    RenderError, RenderPort, Ripple, TextureHandle,
 };
 use ow_port_telemetry::Severity;
 use ow_terrain::{TerrainTile, build_mesh, build_water_mesh, skirt_height_m};
 use ow_world::{QualitySettings, View};
+use std::collections::BTreeMap;
 
 /// The largest side, in pixels, of a tile picture that will be accepted.
 const MAX_PICTURE_SIZE_PX: u32 = 2_048;
@@ -28,8 +29,22 @@ const WATER_REACH_M: f64 = 0.3;
 /// The colour of the water's surface: a deep blue-green that lets the
 /// ground beneath show through near the shore.
 const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
-/// Water is smooth enough to glint in the sun.
+/// Water between the ripples is smooth enough to glint in the sun.
 const WATER_ROUGHNESS: f32 = 0.12;
+/// The level whose tiles hold the ripples once: the finest of terrain,
+/// about 600 m from south to north.
+const RIPPLE_LEVEL: u8 = 15;
+/// The wind the ripples are drawn for, in metres per second: a light sea
+/// breeze.
+const SEA_BREEZE_M_S: f64 = 4.0;
+/// The way that wind blows, in radians clockwise from north: onshore at
+/// Santa Monica, toward the east-north-east.
+const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
+/// The latitude the ripples are the right length at, in radians: that of
+/// Los Angeles. Tiles narrow toward the poles, and the ripples with them.
+const RIPPLE_LATITUDE_RAD: f64 = 0.594;
+/// The seed of the ripples.
+const RIPPLE_SEED: u64 = 0x5EA;
 /// Bytes per mesh vertex: a position, a normal and a picture coordinate.
 const BYTES_PER_VERTEX: u64 = 32;
 
@@ -48,11 +63,39 @@ pub(crate) struct DrawnTile {
 /// Counts describing what the terrain layer holds.
 pub type TerrainStats = LayerStats;
 
+/// The small waves on the water of the tiles of a level.
+///
+/// They are made for a tile of [`RIPPLE_LEVEL`] and go round as many times
+/// in a larger one as such tiles fit across it, so the same waves run on
+/// over the edges between tiles of any size.
+fn sea_ripples(level: u8) -> Vec<Ripple> {
+    let across = 2.0_f64.powi(i32::from(RIPPLE_LEVEL) - i32::from(level));
+    let north_m = TileId::size_rad(RIPPLE_LEVEL) * ow_geo::MEAN_RADIUS_M;
+    let east_m = north_m * RIPPLE_LATITUDE_RAD.cos();
+    let sea = ow_ocean::ripples(
+        MAX_RIPPLES,
+        (east_m, north_m),
+        SEA_BREEZE_M_S,
+        SEA_BREEZE_TOWARD_RAD,
+        RIPPLE_SEED,
+    );
+    sea.into_iter()
+        .map(|train| Ripple {
+            turns: [train.across_east, train.across_north]
+                .map(|turns| (f64::from(turns) * across) as f32),
+            steepness: train.steepness as f32,
+            period_s: train.period_s as f32,
+            phase_rad: train.phase_rad as f32,
+        })
+        .collect()
+}
+
 /// How terrain tiles are built.
 #[derive(Default)]
 pub(crate) struct TerrainContent {
-    /// The one material every tile's water shares, made when first needed.
-    water_material: Option<MaterialHandle>,
+    /// The material the water of every tile of a level shares, by level,
+    /// made when first needed.
+    water_materials: BTreeMap<u8, MaterialHandle>,
 }
 
 impl TerrainContent {
@@ -70,8 +113,9 @@ impl TerrainContent {
             return None;
         }
         let water = build_water_mesh(tile, SEA_LEVEL_M, WATER_REACH_M)?;
-        let material = match self.water_material {
-            Some(material) => material,
+        let level = tile.id().level;
+        let material = match self.water_materials.get(&level) {
+            Some(material) => *material,
             None => {
                 let material = render
                     .create_material(MaterialDesc {
@@ -79,10 +123,11 @@ impl TerrainContent {
                         roughness: WATER_ROUGHNESS,
                         alpha_blend: true,
                         double_sided: true,
+                        ripples: sea_ripples(level),
                         ..MaterialDesc::default()
                     })
                     .ok()?;
-                self.water_material = Some(material);
+                self.water_materials.insert(level, material);
                 material
             }
         };
@@ -329,5 +374,26 @@ impl TerrainLayer {
         error_scale: f64,
     ) {
         self.tiles.update(ports, inbox, view, error_scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_waves_run_over_the_edge_of_any_tile() {
+        let ripples = sea_ripples(RIPPLE_LEVEL);
+        assert_eq!(ripples.len(), MAX_RIPPLES);
+        for ripple in &ripples {
+            assert_eq!(ripple.turns.map(f32::fract), [0.0, 0.0]);
+        }
+        for coarser in 1..=2_u8 {
+            for (one, other) in ripples.iter().zip(sea_ripples(RIPPLE_LEVEL - coarser)) {
+                let times = f32::from(1_u16 << coarser);
+                assert_eq!(one.turns.map(|turns| turns * times), other.turns);
+                assert_eq!(one.period_s, other.period_s);
+            }
+        }
     }
 }

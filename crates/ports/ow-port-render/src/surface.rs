@@ -111,6 +111,31 @@ impl TextureData {
     }
 }
 
+/// The most trains of ripples one material may have.
+pub const MAX_RIPPLES: usize = 8;
+
+/// One train of waves that crosses a surface and tilts it, without moving
+/// it: how water is made to glint. The surface's texture coordinates say
+/// where on it a point is, so it needs them.
+///
+/// At texture coordinates (u, v) and `t` seconds the surface rises along
+/// the way the train travels by `steepness` times the cosine of
+/// `phase_rad` + 2 pi (`turns[0]` u + `turns[1]` v - t / `period_s`),
+/// in metres for each metre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ripple {
+    /// Waves in one unit of each texture coordinate. The train travels the
+    /// way these point. Whole numbers join up at the edges of a unit.
+    pub turns: [f32; 2],
+    /// The slope of the steepest part, in metres up for each metre along,
+    /// 0 to 1.
+    pub steepness: f32,
+    /// The time from one crest to the next, in seconds, above 0.
+    pub period_s: f32,
+    /// Where in its cycle the train is at (0, 0) at time zero, in radians.
+    pub phase_rad: f32,
+}
+
 /// A physically based surface, following the glTF material model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialDesc {
@@ -137,6 +162,11 @@ pub struct MaterialDesc {
     /// where the two surfaces nearly coincide. 0 for none; values are
     /// expected between 0 and 0.1.
     pub depth_bias_fraction: f32,
+    /// Trains of waves that tilt the surface as they cross it, at most
+    /// [`MAX_RIPPLES`]. Where they are too small to be made out they make
+    /// the surface rougher instead. Time runs with the frames drawn. A
+    /// renderer that cannot do this leaves the surface flat.
+    pub ripples: Vec<Ripple>,
 }
 
 impl Default for MaterialDesc {
@@ -151,6 +181,7 @@ impl Default for MaterialDesc {
             double_sided: false,
             alpha_blend: false,
             depth_bias_fraction: 0.0,
+            ripples: Vec::new(),
         }
     }
 }
@@ -161,6 +192,30 @@ impl MaterialDesc {
         Self {
             base_color,
             ..Self::default()
+        }
+    }
+
+    /// Checks that the ripples are few enough and make sense.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        if self.ripples.len() > MAX_RIPPLES {
+            return Err(RenderError::InvalidData(format!(
+                "a material has {} trains of ripples and may have {MAX_RIPPLES}",
+                self.ripples.len()
+            )));
+        }
+        let sound = |ripple: &Ripple| {
+            ripple.turns.iter().all(|turns| turns.is_finite())
+                && (0.0..=1.0).contains(&ripple.steepness)
+                && ripple.period_s.is_finite()
+                && ripple.period_s > 0.0
+                && ripple.phase_rad.is_finite()
+        };
+        if self.ripples.iter().all(sound) {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidData(
+                "a train of ripples has a number that cannot be".to_owned(),
+            ))
         }
     }
 }

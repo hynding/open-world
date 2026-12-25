@@ -3,8 +3,9 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightKind, MaterialDesc,
-    MaterialHandle, MeshData, MeshHandle, RenderPort, TextureData, TextureFormat, TextureHandle,
+    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightKind, MAX_RIPPLES,
+    MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple, TextureData,
+    TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -175,6 +176,33 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             "a material with a depth bias",
         )?;
         must(port.destroy_material(biased), "destroy_material")?;
+        let ripple = Ripple {
+            turns: [3.0, -2.0],
+            steepness: 0.1,
+            period_s: 2.0,
+            phase_rad: 1.0,
+        };
+        let rippled = |ripple: Ripple, trains: usize| MaterialDesc {
+            ripples: vec![ripple; trains],
+            ..MaterialDesc::default()
+        };
+        let water = must(
+            port.create_material(rippled(ripple, MAX_RIPPLES)),
+            "a material with ripples",
+        )?;
+        must(port.destroy_material(water), "destroy_material")?;
+        ensure_err(
+            port.create_material(rippled(ripple, MAX_RIPPLES + 1)),
+            "a material with too many trains of ripples",
+        )?;
+        let still = Ripple {
+            period_s: 0.0,
+            ..ripple
+        };
+        ensure_err(
+            port.create_material(rippled(still, 1)),
+            "ripples that take no time to pass",
+        )?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(
             port.create_material(MaterialDesc::default()),

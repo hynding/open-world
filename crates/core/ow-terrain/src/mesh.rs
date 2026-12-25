@@ -380,9 +380,6 @@ pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Optio
         indices: Vec::new(),
         radius_m: 0.0,
     };
-    let width_m =
-        (bounds.width_rad() * bounds.center().latitude_rad.cos()).abs() * ow_geo::MEAN_RADIUS_M;
-    let height_m = bounds.height_rad() * ow_geo::MEAN_RADIUS_M;
     // Every corner is made, so cells share vertices; only wet cells get
     // triangles.
     for row in 0..=cells {
@@ -399,7 +396,7 @@ pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Optio
             mesh.push(
                 point - center,
                 ow_geo::LocalFrame::at(position).up,
-                [(u * width_m) as f32, (v * height_m) as f32],
+                [u as f32, v as f32],
             );
         }
     }

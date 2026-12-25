@@ -12,7 +12,7 @@ mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use scene::{CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, Projection};
-pub use surface::{MaterialDesc, MeshData, TextureData, TextureFormat};
+pub use surface::{MAX_RIPPLES, MaterialDesc, MeshData, Ripple, TextureData, TextureFormat};
 
 use ow_math::{DVec3, Transform};
 use std::fmt;
