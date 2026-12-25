@@ -8,6 +8,7 @@
 mod about;
 mod appearance;
 mod bans;
+mod errand;
 mod handover;
 mod lobby;
 mod moderators;
@@ -21,6 +22,7 @@ mod voice;
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
+pub use errand::KeptErrand;
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
     MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,

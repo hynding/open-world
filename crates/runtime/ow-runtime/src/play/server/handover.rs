@@ -535,6 +535,9 @@ impl PlayServer {
                     health: f64::from(handover.health) * self.character_rules.health,
                     injuries: ow_bodies::Injuries::default(),
                     inventory,
+                    errand: handover
+                        .errand
+                        .map(|kept| super::town::Errand::taken_up(kept, seconds)),
                     car: None,
                     brought: handover.car,
                     rode: handover.ride,
@@ -772,6 +775,7 @@ impl PlayServer {
                     .map(|stack| (stack.item.clone(), stack.count))
                     .collect(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
+                errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -987,6 +991,7 @@ mod tests {
                 money_cents: 0,
                 belongings: Vec::new(),
                 in_use: Vec::new(),
+                errand: None,
                 car: None,
                 ride: Some(ride),
             }

@@ -954,6 +954,10 @@ impl PlayServer {
                 .map(|stack| (stack.item.clone(), stack.count))
                 .collect(),
             in_use: player.inventory.in_use().map(str::to_owned).collect(),
+            errand: player
+                .errand
+                .as_ref()
+                .map(|errand| errand.kept(simulated_seconds)),
             damage: self.damage.book.clone(),
             car: self
                 .cars

@@ -5,6 +5,7 @@
 //! of their hands. A tow rope pulls on whatever is at its two ends once it is
 //! taut, and parts when it is pulled too hard.
 
+use super::kerb::PlaceKey;
 use super::{CAR_REACH_M, GRAVITY_M_S2, KICK_REACH_M, PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{HandlingRules, heading_vector};
@@ -15,6 +16,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, PrimitiveShape};
+use ow_vehicles::CarControls;
 
 /// What the catalogue calls a coil of rope.
 pub(super) const ROPE: &str = "rope";
@@ -31,8 +33,16 @@ const HELD_BETWEEN_M: (f64, f64) = (0.4, 1.9);
 const SLIPS_AT_M: f64 = 1.6;
 /// The share of its turning something carried keeps from tick to tick.
 const TURNS_ON: f32 = 0.85;
-/// How far behind the middle of a car a rope is tied, in metres.
+/// How far ahead of or behind the middle of a car a rope is tied, in metres.
 const CAR_HOOK_M: f32 = 2.2;
+/// The brake a car in tow is held with while its rope hangs slack, 0 to 1, so
+/// that it does not roll into the car ahead.
+const SLACK_BRAKE: f32 = 0.35;
+/// A rope shorter than this share of its length hangs slack.
+const SLACK_BELOW: f64 = 0.9;
+/// How far a car in tow turns its wheel for each radian its rope is to one
+/// side of straight ahead.
+const STEERS_PER_RAD: f32 = 1.8;
 /// How thick a rope is drawn, in metres.
 const ROPE_THICK_M: f32 = 0.035;
 const ROPE_COLOR: [f32; 4] = [0.55, 0.42, 0.22, 1.0];
@@ -53,6 +63,8 @@ pub struct HaulWatch {
     pub tied: u32,
     /// How many ropes have parted.
     pub parted: u32,
+    /// Where the two ends of each rope are.
+    pub ropes: Vec<[Geodetic; 2]>,
     /// Where each loose thing is, in the order they were put out.
     pub loose: Vec<Geodetic>,
 }
@@ -72,6 +84,13 @@ struct End {
     body: BodyId,
     at_m: Vec3,
     mass_kg: f64,
+}
+
+/// What a player may tie a rope to: something loose or a car, or a car that
+/// stands at the kerb and has yet to be woken.
+enum Post {
+    End(End),
+    Kerb(PlaceKey),
 }
 
 /// A rope between two things.
@@ -169,6 +188,10 @@ impl PlayServer {
             return false;
         };
         if player.lifts.take().is_some() {
+            return true;
+        }
+        // Stooping by a car reaches the rope that is tied to it.
+        if crouches && self.untie_car(peer, context) {
             return true;
         }
         let rules = self.haul.rules;
@@ -295,9 +318,41 @@ impl PlayServer {
                 self.loose_near(context.ports.physics.as_ref(), player, KICK_REACH_M)
             })
             .and_then(|(body, _)| self.tow_of(body));
-        let Some(index) = index else {
+        index.is_some_and(|index| self.untie(peer, index, context))
+    }
+
+    /// Unties the rope of the car a player stands by. Returns false when
+    /// none is tied to it.
+    fn untie_car(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let index = self
+            .players
+            .get(&peer)
+            .and_then(|player| self.car_tow_near(player));
+        index.is_some_and(|index| self.untie(peer, index, context))
+    }
+
+    /// The rope of the nearest car that a player on foot can reach.
+    pub(super) fn car_tow_near(&self, player: &Player) -> Option<usize> {
+        if !Self::has_hands_free(player) {
+            return None;
+        }
+        let here = player.place.to_ecef();
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .filter_map(|unit| {
+                let far = unit.place.to_ecef().distance(here);
+                (far <= CAR_REACH_M).then_some((self.tow_of(unit.body)?, far))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    }
+
+    /// Unties a rope and gives it to a player.
+    fn untie(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) -> bool {
+        if index >= self.haul.tows.len() {
             return false;
-        };
+        }
         let tow = self.haul.tows.remove(index);
         context.world.despawn(tow.entity);
         let now = context.clock.simulated_seconds();
@@ -309,12 +364,58 @@ impl PlayServer {
         true
     }
 
+    /// The end of a car nearer to a place, as somewhere to tie a rope.
+    fn hook(&self, body: BodyId, here: DVec3, physics: &dyn PhysicsPort) -> Option<End> {
+        let state = physics.body_state(body).ok()?;
+        let ahead = state.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+        let is_ahead = (here - state.transform.translation).dot(ahead) > 0.0;
+        Some(End {
+            body,
+            at_m: Vec3::new(0.0, 0.0, if is_ahead { -CAR_HOOK_M } else { CAR_HOOK_M }),
+            mass_kg: self.car_rules.mass_kg,
+        })
+    }
+
+    /// What a player would tie a rope to, other than `first`: what is loose
+    /// before a car, and the nearest car.
+    fn post_near(
+        &self,
+        physics: &dyn PhysicsPort,
+        player: &Player,
+        first: Option<End>,
+    ) -> Option<Post> {
+        let here = player.place.to_ecef();
+        let is_other = |body| first.is_none_or(|first| first.body != body);
+        let loose = self
+            .loose_near(physics, player, self.haul.rules.reach_m)
+            .filter(|(body, _)| is_other(*body));
+        if let Some((body, mass_kg)) = loose {
+            return Some(Post::End(End {
+                body,
+                at_m: Vec3::ZERO,
+                mass_kg,
+            }));
+        }
+        let car = self
+            .cars
+            .iter()
+            .filter(|unit| !unit.gone && is_other(unit.body))
+            .map(|unit| (unit.body, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let parked = self.kerb.in_reach(here);
+        match (car, parked) {
+            (Some((_, far)), Some((key, parked_far))) if parked_far < far => Some(Post::Kerb(key)),
+            (Some((body, _)), _) => self.hook(body, here, physics).map(Post::End),
+            (None, parked) => parked.map(|(key, _)| Post::Kerb(key)),
+        }
+    }
+
     /// Uses a coil of rope: the first use ties one end to what is nearest,
     /// a loose thing or a car, and the second the other end to something
     /// else. Returns what to say about it.
     pub(super) fn tie(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> String {
         let rules = self.haul.rules;
-        let physics = context.ports.physics.as_ref();
         let Some(player) = self.players.get(&peer) else {
             return String::new();
         };
@@ -323,29 +424,23 @@ impl PlayServer {
         }
         let here = player.place.to_ecef();
         let first = self.haul.begun.get(&peer).copied();
-        let loose = self
-            .loose_near(physics, player, rules.reach_m)
-            .map(|(body, mass_kg)| End {
-                body,
-                at_m: Vec3::ZERO,
-                mass_kg,
-            });
-        let car = self
-            .cars
-            .iter()
-            .filter(|unit| !unit.gone && unit.place.to_ecef().distance(here) <= CAR_REACH_M)
-            .map(|unit| End {
-                body: unit.body,
-                at_m: Vec3::new(0.0, 0.0, CAR_HOOK_M),
-                mass_kg: self.car_rules.mass_kg,
-            })
-            .next();
-        // Something else than the first end, and what is loose before a car.
-        let Some(end) = [loose, car]
-            .into_iter()
-            .flatten()
-            .find(|end| first.is_none_or(|first| first.body != end.body))
-        else {
+        let post = self.post_near(context.ports.physics.as_ref(), player, first);
+        let mut law = "";
+        let end = match post {
+            Some(Post::End(end)) => Some(end),
+            // Whoever ties a rope to someone's car means to move it.
+            Some(Post::Kerb(key)) => {
+                let body = self
+                    .wake(key, context)
+                    .and_then(|index| self.cars.get(index))
+                    .map(|unit| unit.body);
+                law = self.offend(peer, self.town.law.take_car_heat, context);
+                body.and_then(|body| self.hook(body, here, context.ports.physics.as_ref()))
+            }
+            None => None,
+        };
+        let physics = context.ports.physics.as_ref();
+        let Some(end) = end else {
             return if first.is_some() {
                 "Rope: stand by the other thing to tie it to.".to_owned()
             } else {
@@ -354,12 +449,8 @@ impl PlayServer {
         };
         let Some(first) = first else {
             self.haul.begun.insert(peer, end);
-            return "Rope: one end tied. Use it again by the other thing.".to_owned();
+            return format!("Rope: one end tied. Use it again by the other thing.{law}");
         };
-        let is_loose = |body| self.props.iter().any(|prop| prop.body == body);
-        if !is_loose(first.body) && !is_loose(end.body) {
-            return "Rope: one end must be on something loose.".to_owned();
-        }
         let (Some((from, _)), Some((to, _))) = (first.state(physics), end.state(physics)) else {
             self.haul.begun.remove(&peer);
             return "Rope: the other end is gone.".to_owned();
@@ -393,7 +484,48 @@ impl PlayServer {
             "play",
             "a player tied a rope between two things",
         );
-        "Rope: tied.".to_owned()
+        format!("Rope: tied.{law}")
+    }
+
+    /// What the wheel and the brake of each car do that a driven one has in
+    /// tow, by its body. Whoever is towed steers after the rope.
+    pub(super) fn towed_cars(&self, physics: &dyn PhysicsPort) -> Vec<(BodyId, CarControls)> {
+        let car_of = |body| {
+            self.cars
+                .iter()
+                .find(|unit| unit.body == body && !unit.gone)
+        };
+        self.haul
+            .tows
+            .iter()
+            .flat_map(|tow| [tow.ends, [tow.ends[1], tow.ends[0]]])
+            .filter_map(|[behind, ahead]| {
+                let towed = car_of(behind.body)?;
+                let tows = car_of(ahead.body)?.driver.is_some();
+                if towed.driver.is_some() || !tows {
+                    return None;
+                }
+                let (from, _) = behind.state(physics)?;
+                let (to, _) = ahead.state(physics)?;
+                let rotation = physics.body_state(behind.body).ok()?.transform.rotation;
+                let way = rotation.inverse().rotate((to - from).as_vec3());
+                // One that is towed by its tail only rolls.
+                let steer = if behind.at_m.z < 0.0 {
+                    (way.x.atan2(-way.z) * STEERS_PER_RAD).clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                let is_slack = from.distance(to) < self.haul.rules.rope_m * SLACK_BELOW;
+                Some((
+                    behind.body,
+                    CarControls {
+                        steer,
+                        brake: if is_slack { SLACK_BRAKE } else { 0.0 },
+                        ..CarControls::default()
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// One tick of everything carried and towed.
@@ -479,6 +611,17 @@ impl PlayServer {
         });
         let players = &self.players;
         self.haul.begun.retain(|peer, _| players.contains_key(peer));
+        self.haul.watch.ropes = self
+            .haul
+            .tows
+            .iter()
+            .filter_map(|tow| {
+                let [first, second] = tow.ends;
+                let (from, _) = first.state(physics)?;
+                let (to, _) = second.state(physics)?;
+                Some([Geodetic::from_ecef(from), Geodetic::from_ecef(to)])
+            })
+            .collect();
         self.haul.watch.loose = self
             .props
             .iter()

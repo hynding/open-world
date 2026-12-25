@@ -179,7 +179,7 @@ pub fn check_haul(physics: Box<dyn PhysicsPort>) -> Result<Option<HaulReport>, S
     })?;
     let at = session.run("the rope lying", 0.2)?;
     let (east, north) = (3.5 - at.east_m, 7.0 - at.north_m);
-    if session.status().prompt != "Press E to drive" {
+    if !session.status().prompt.starts_with("Press E to drive") {
         return Err(format!(
             "the car is not in reach {:.1} m away: {}",
             east.hypot(north),

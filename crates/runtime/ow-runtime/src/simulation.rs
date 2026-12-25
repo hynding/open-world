@@ -197,6 +197,7 @@ mod tests {
                 money_cents: 0,
                 belongings: Vec::new(),
                 in_use: Vec::new(),
+                errand: None,
                 damage: ow_destruction::DamageBook::new(),
                 car: None,
             });

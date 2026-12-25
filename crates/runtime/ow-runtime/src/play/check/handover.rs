@@ -961,6 +961,7 @@ pub fn check_handover(
         money_cents: 99_999,
         belongings: Vec::new(),
         in_use: Vec::new(),
+        errand: None,
         car: None,
         ride: None,
     };

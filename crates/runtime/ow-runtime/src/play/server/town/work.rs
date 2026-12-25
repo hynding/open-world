@@ -8,6 +8,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::KeptErrand;
 
 /// What the catalogue calls a parcel.
 const PARCEL: &str = "parcel";
@@ -23,6 +24,30 @@ pub(in crate::play::server) struct Errand {
     pays_cents: i64,
     /// The second of play after which it comes late.
     due_s: f64,
+}
+
+impl Errand {
+    /// The errand as it is kept, `now` being the second of play.
+    pub(in crate::play::server) fn kept(&self, now: f64) -> KeptErrand {
+        KeptErrand {
+            shop: self.shop.clone(),
+            latitude_rad: self.door.latitude_rad,
+            longitude_rad: self.door.longitude_rad,
+            height_m: self.door.height_m,
+            pays_cents: self.pays_cents,
+            left_s: self.due_s - now,
+        }
+    }
+
+    /// The errand that was kept, gone on with at the second `now` of play.
+    pub(in crate::play::server) fn taken_up(kept: KeptErrand, now: f64) -> Self {
+        Self {
+            shop: kept.shop,
+            door: Geodetic::new(kept.latitude_rad, kept.longitude_rad, kept.height_m),
+            pays_cents: kept.pays_cents,
+            due_s: now + kept.left_s,
+        }
+    }
 }
 
 /// The way from one place to another: how far in metres, and its compass
@@ -163,6 +188,19 @@ impl PlayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_errand_taken_up_again_has_as_long_left() {
+        let errand = Errand {
+            shop: "Palm Kite Cafe".to_owned(),
+            door: Geodetic::from_degrees(34.0, -118.5, 10.0),
+            pays_cents: 850,
+            due_s: 500.0,
+        };
+        let later = Errand::taken_up(errand.kept(440.0), 1_000.0);
+        assert_eq!(later.due_s, 1_060.0);
+        assert_eq!(later.door, errand.door);
+    }
 
     #[test]
     fn the_way_is_told_as_people_tell_it() {

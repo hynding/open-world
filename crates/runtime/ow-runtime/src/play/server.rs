@@ -401,6 +401,8 @@ struct Parked {
     /// What hurt. A player from a neighbouring server arrives sound.
     injuries: ow_bodies::Injuries,
     inventory: Inventory,
+    /// The errand they were on.
+    errand: Option<town::Errand>,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -1108,6 +1110,8 @@ impl PlayServer {
         let mut character =
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
+        let mut errand = None;
+        let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
         if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
@@ -1118,10 +1122,13 @@ impl PlayServer {
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
+            errand = save
+                .errand
+                .clone()
+                .map(|kept| town::Errand::taken_up(kept, seconds));
         }
         // Someone who left a short while ago is put back where they
         // were, with what they had.
-        let seconds = context.clock.simulated_seconds();
         self.parked.retain(|_, parked| parked.until_s >= seconds);
         let token = context
             .world
@@ -1146,6 +1153,7 @@ impl PlayServer {
             character.health = parked.health;
             fighter.injuries = parked.injuries;
             inventory = parked.inventory;
+            errand = parked.errand;
             handed = parked.handed;
             back = true;
         }
@@ -1192,7 +1200,7 @@ impl PlayServer {
                 holds: None,
                 keeps_hold: false,
                 lifts: None,
-                errand: None,
+                errand,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1288,6 +1296,7 @@ impl PlayServer {
                     health: player.character.health,
                     injuries: player.fighter.injuries,
                     inventory: player.inventory.clone(),
+                    errand: player.errand.clone(),
                     car: player.driving,
                     brought: None,
                     rode: None,
@@ -1601,6 +1610,7 @@ impl PlayServer {
     }
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
+        let towed = self.towed_cars(context.ports.physics.as_ref());
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
             if unit.gone {
@@ -1619,10 +1629,13 @@ impl PlayServer {
             let input = unit.driver.and_then(|peer| inputs.of(peer)).copied();
             let forward_speed = state.linear_velocity.dot(rotation.rotate(-Vec3::Z));
             let controls = match input {
-                None => CarControls {
-                    handbrake: true,
-                    ..CarControls::default()
-                },
+                None => towed.iter().find(|(body, _)| *body == unit.body).map_or(
+                    CarControls {
+                        handbrake: true,
+                        ..CarControls::default()
+                    },
+                    |(_, controls)| *controls,
+                ),
                 Some(input) => {
                     // A damaged car limps and a wrecked one does not go.
                     let power = ow_destruction::power_left(unit.health, &self.damage.rules) as f32;
@@ -1979,7 +1992,11 @@ impl PlayServer {
                 && unit.driver.is_none()
                 && unit.place.to_ecef().distance(here) <= CAR_REACH_M
         }) {
-            "Press E to drive".to_owned()
+            if self.car_tow_near(player).is_some() {
+                "Press E to drive, or C with E to untie the rope".to_owned()
+            } else {
+                "Press E to drive".to_owned()
+            }
         } else {
             self.ride_prompt(peer)
                 .or_else(|| self.lying_prompt(player))

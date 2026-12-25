@@ -1,11 +1,12 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::errand::{KeptErrand, read_errand, write_errand};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 4;
+pub const SAVE_FORMAT_VERSION: u32 = 5;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -62,6 +63,9 @@ pub struct SaveGame {
     /// Which of those things they wear and hold. Empty in a save from
     /// before that was kept.
     pub in_use: Vec<String>,
+    /// The errand they are on, if any. `None` in a save from before errands
+    /// were kept.
+    pub errand: Option<KeptErrand>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
@@ -141,6 +145,7 @@ impl SaveGame {
         for item in &self.in_use {
             to.string(item);
         }
+        write_errand(&mut to, self.errand.as_ref());
         to.into_bytes()
     }
 
@@ -218,6 +223,11 @@ impl SaveGame {
                 in_use.push(from.string()?.to_owned());
             }
         }
+        let errand = if version >= 5 {
+            read_errand(&mut from)?.ok_or(SaveError::BadValue("an errand that cannot be"))?
+        } else {
+            None
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -241,6 +251,7 @@ impl SaveGame {
             money_cents,
             belongings,
             in_use,
+            errand,
             damage,
             car,
         })
@@ -302,6 +313,14 @@ mod tests {
             money_cents: -1_250,
             belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
             in_use: vec!["sun-hat".to_owned()],
+            errand: Some(KeptErrand {
+                shop: "Palm Kite Cafe".to_owned(),
+                latitude_rad: 0.5938,
+                longitude_rad: -2.0681,
+                height_m: 8.0,
+                pays_cents: 850,
+                left_s: 240.0,
+            }),
             damage,
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
@@ -344,11 +363,22 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_errands_were_kept_still_reads() {
+        let mut save = sample();
+        save.errand = None;
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 1);
+        bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
     fn a_save_from_before_things_were_in_use_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 1);
+        bytes.truncate(bytes.len() - 2);
         bytes[4..8].copy_from_slice(&3_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
     }
@@ -357,14 +387,16 @@ mod tests {
     fn a_save_from_before_heights_were_kept_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
         save.height_m = None;
         if let Some(car) = &mut save.car {
             car.height_m = None;
         }
-        // A version 2 save is a version 4 save without the last three bytes,
-        // which say whether the heights are known and what is in use.
+        // A version 2 save is a version 5 save without the last four bytes,
+        // which say whether the heights are known, what is in use and
+        // whether there is an errand.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 3);
+        bytes.truncate(bytes.len() - 4);
         bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
         let mut odd = sample();
@@ -376,13 +408,14 @@ mod tests {
     fn a_save_from_before_cars_were_kept_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a version 4 save without the last three bytes,
-        // which say whether there is a car, whether the height is known and
-        // what is in use.
+        // A version 1 save is a version 5 save without the last four bytes,
+        // which say whether there is a car, whether the height is known, what
+        // is in use and whether there is an errand.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 3);
+        bytes.truncate(bytes.len() - 4);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -398,10 +431,11 @@ mod tests {
             car: None,
             height_m: None,
             in_use: Vec::new(),
+            errand: None,
             ..sample()
         }
         .encode();
-        assert_eq!(bytes[bytes.len() - 3..], [0, 0, 0]);
+        assert_eq!(bytes[bytes.len() - 4..], [0, 0, 0, 0]);
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

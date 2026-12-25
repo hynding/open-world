@@ -25,7 +25,7 @@ rule_struct! {
         /// How long a tow rope is, in metres.
         rope_m: 4.0,
         /// The pull that parts a tow rope, in newtons.
-        rope_breaks_n: 9000.0,
+        rope_breaks_n: 20000.0,
     }
 }
 
@@ -37,6 +37,8 @@ const PUT_RIGHT: f64 = 0.4;
 /// How stiff a rope is, as the turns per second, in radians, of what hangs
 /// on it.
 const ROPE_RAD_S: f64 = 12.0;
+/// The most force a rope takes to stretch by a metre, in newtons.
+const ROPE_STIFF_N_M: f64 = 12_000.0;
 /// How much of a rope's swing in and out is taken away: 1 is all of it.
 const ROPE_DAMPS: f64 = 0.8;
 
@@ -89,8 +91,10 @@ impl HandlingRules {
         }
         let (a, b) = masses_kg;
         let shared_kg = a * b / (a + b).max(1e-6);
-        let spring = ROPE_RAD_S * ROPE_RAD_S * past_m;
-        let damping = 2.0 * ROPE_DAMPS * ROPE_RAD_S * parting_m_s;
+        // A rope gives the more, the heavier what hangs on it.
+        let rad_s = ROPE_RAD_S.min((ROPE_STIFF_N_M / shared_kg.max(1e-6)).sqrt());
+        let spring = rad_s * rad_s * past_m;
+        let damping = 2.0 * ROPE_DAMPS * rad_s * parting_m_s;
         // A rope only ever pulls.
         (shared_kg * (spring + damping)).max(0.0)
     }
