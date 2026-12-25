@@ -8,8 +8,8 @@ use crate::fairground::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
-    Tree, TreeLook, add_fittings, barriers_mesh_with_wires, buildings_mesh_as, door_of,
-    facade_pictures, fittings, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
+    Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_mesh_as, door_of, facade_pictures,
+    fittings, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -126,10 +126,13 @@ pub(crate) struct DrawnBuilt {
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Vec<Building>,
     places: Vec<Place>,
-    /// The tile's street lights, and the numbers of those that are down.
+    /// The tile's street lights.
     lights: Vec<StreetLight>,
     /// What else stands along the streets.
     fittings: Vec<Fitting>,
+    /// The tile with nothing but its barriers, poles and wires.
+    lines: BuiltTile,
+    /// The numbers of all of these that are down.
     lights_down: Vec<u32>,
     /// The buildings with wall sections knocked out, by their place in
     /// the tile's list, with the sections as one bit each.
@@ -495,7 +498,7 @@ impl BuiltContent {
         Ok(())
     }
 
-    /// Draws a tile's street lights again after one has come down or been
+    /// Draws a tile's street lights, fences and poles again after one has come down or been
     /// put back.
     fn redraw_lights(
         &mut self,
@@ -510,6 +513,14 @@ impl BuiltContent {
         }
         for (part, mesh) in lights_of(id, (&drawn.lights, &drawn.fittings), &down) {
             self.redraw_part(render, part, mesh, drawn, shown)?;
+        }
+        if down
+            .iter()
+            .chain(&drawn.lights_down)
+            .any(|number| is_of_a_line(*number))
+        {
+            let mesh = barriers_mesh_as(&drawn.lines, &|number| !down.contains(&number));
+            self.redraw_part(render, Part::Barriers, mesh, drawn, shown)?;
         }
         drawn.lights_down = down;
         Ok(())
@@ -586,6 +597,12 @@ impl TileContent for BuiltContent {
             breached: breached.clone(),
             lights: lights.clone(),
             fittings: things.clone(),
+            lines: BuiltTile {
+                barriers: tile.barriers.clone(),
+                poles: tile.poles.clone(),
+                wires: tile.wires.clone(),
+                ..BuiltTile::empty(id)
+            },
             lights_down: lights_down.clone(),
             labels: Vec::new(),
             roads: Vec::new(),
@@ -598,7 +615,10 @@ impl TileContent for BuiltContent {
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
             (Part::Roads, streets_mesh(&tile, &marks)),
-            (Part::Barriers, barriers_mesh_with_wires(&tile)),
+            (
+                Part::Barriers,
+                barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
+            ),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),

@@ -1,0 +1,116 @@
+//! The headless check that a car goes through a fence and a hedge.
+//!
+//! Both stand across a car's way on the made-up coast. The car must knock
+//! down a panel or two of each and no more, the player must be told which,
+//! and the car must lose some speed and carry on.
+
+use super::{Coast, HEDGE_BEYOND_M, LEVEL, SAPLINGS_EAST_M, Session, expect, lock};
+use crate::play::DamageWatch;
+use ow_destruction::ObjectKind;
+use ow_geo::TileId;
+use ow_port_physics::PhysicsPort;
+use ow_session::PlayerActivity;
+
+/// How far north of the start the fence is, in metres: room to get up to a
+/// speed at which a hedge gives way.
+const FENCE_NORTH_M: f64 = 120.0;
+/// The most panels of one fence or hedge a car is wide enough to knock down.
+const MOST_AT_ONCE: u32 = 3;
+
+/// What the check of the fence measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FenceReport {
+    /// How fast the car came to the fence, in metres per second.
+    pub reached_at_m_s: f64,
+    /// How fast it was going behind the hedge, in metres per second.
+    pub went_on_at_m_s: f64,
+    /// How many panels of the fence came down, and how many of the hedge.
+    pub down: (u32, u32),
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+fn panels_down(session: &Session) -> u32 {
+    session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<DamageWatch>())
+        .map_or(0, |watch| watch.panels_down)
+}
+
+/// Drives through a fence and a hedge on the adapter `physics` makes and
+/// reports what happened, or says what went wrong.
+pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceReport, String> {
+    use PlayerActivity::{Driving, OnFoot};
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(FENCE_NORTH_M);
+    let at = coast.place(SAPLINGS_EAST_M, FENCE_NORTH_M);
+    let tile = TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad);
+    let mut session = Session::start(physics(), coast, |config| {
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = (3.5_f64).atan2(7.0) as f32;
+    });
+    session.until("walking to the car", 8.0, |m| m.distance_m(&stood) >= 5.0)?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    session.set(|input| input.forward = 1.0);
+    let nearing = session.until("driving to the fence", 60.0, |m| {
+        m.north_m >= FENCE_NORTH_M - 6.0
+    })?;
+    expect(panels_down(&session) == 0, || {
+        "the fence came down before the car reached it".to_owned()
+    })?;
+    session.until("driving through the fence", 10.0, |m| {
+        m.north_m >= FENCE_NORTH_M + HEDGE_BEYOND_M * 0.5
+    })?;
+    let fence = panels_down(&session);
+    let through = session.until("driving through the hedge", 10.0, |m| {
+        m.north_m >= FENCE_NORTH_M + HEDGE_BEYOND_M * 1.5
+    })?;
+    let report = FenceReport {
+        reached_at_m_s: nearing.speed_m_s,
+        went_on_at_m_s: through.speed_m_s,
+        down: (fence, panels_down(&session) - fence),
+        frames: session.frames,
+    };
+    for down in [report.down.0, report.down.1] {
+        expect((1..=MOST_AT_ONCE).contains(&down), || {
+            format!("a gap as wide as the car should be left: {report:?}")
+        })?;
+    }
+    expect(report.went_on_at_m_s > 1.0, || {
+        format!("the car should carry on: {report:?}")
+    })?;
+    session.run("the last of it falling", 1.0)?;
+    let told = lock(&session.shared)
+        .damage
+        .tile(tile)
+        .into_iter()
+        .flat_map(|damage| damage.iter())
+        .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
+        .count();
+    expect(told == (report.down.0 + report.down.1) as usize, || {
+        format!("the player was told that {told} panels are down: {report:?}")
+    })?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn a_car_goes_through_a_fence_and_a_hedge() {
+        let report = check_fence(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(report.went_on_at_m_s > 1.0, "{report:?}");
+    }
+}
