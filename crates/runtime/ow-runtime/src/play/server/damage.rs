@@ -13,7 +13,8 @@
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, TreeKind, fittings, street_lights, trunk_of,
+    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, TreeKind, fittings,
+    panels, street_lights, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -21,7 +22,7 @@ use ow_destruction::{
 };
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
@@ -78,6 +79,18 @@ const FITTING_FOOT_MOST_KG: f64 = 70.0;
 /// The slimmest and the widest that a thing along the street is to run
 /// into, as a radius in metres.
 const FITTING_RADIUS_M: (f64, f64) = (0.06, 0.45);
+/// The weight of what breaks when a square metre of fence or of hedge comes
+/// down, in kilograms: its nails and thin boards, or its stems.
+const FENCE_BREAKS_KG_M2: f64 = 3.0;
+const HEDGE_BREAKS_KG_M2: f64 = 8.0;
+/// The most lengths a panel of fence or hedge comes down in.
+const PANEL_LENGTHS: usize = 2;
+/// How finely a panel is looked along for a car against it, in metres.
+const PANEL_LOOK_M: f64 = 0.4;
+/// The radius of a timber pole, in metres.
+const POLE_RADIUS_M: f64 = 0.14;
+/// The colour of a fence's boards.
+const BOARD_COLOR: [f32; 4] = [0.254, 0.15, 0.077, 1.0];
 /// The colour of a street light's post, and of its lamp.
 const POST_COLOR: [f32; 4] = [0.107, 0.122, 0.127, 1.0];
 const LAMP_COLOR: [f32; 4] = [0.49, 0.515, 0.503, 1.0];
@@ -105,6 +118,11 @@ pub struct DamageWatch {
     /// How many benches, bins and other things along the streets have been
     /// knocked down in this session.
     pub fittings_down: u32,
+    /// How many panels of fence and hedge have been knocked down in this
+    /// session.
+    pub panels_down: u32,
+    /// How many timber poles have come down in this session.
+    pub poles_down: u32,
     /// How many holes have been knocked in walls in this session.
     pub breached: u32,
     /// How many things are on fire.
@@ -115,7 +133,7 @@ pub struct DamageWatch {
     pub tiles_held: Vec<TileId>,
 }
 
-/// A tree or a street light: its tile and what it is there.
+/// Something that stands: its tile and what it is there.
 type StandingKey = (TileId, ObjectKey);
 
 /// What stands on a trunk or a post.
@@ -127,6 +145,39 @@ enum Top {
     Lamp,
     /// Nothing: it is one of the things that stand along a street.
     Fitting(FittingKind),
+    /// Nothing: it is a length of fence or hedge, whose foot is its middle.
+    Panel(Side),
+    /// The arm of a timber pole.
+    Wires,
+}
+
+/// The shape of a panel of fence or hedge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Side {
+    kind: BarrierKind,
+    /// From its middle to its end on the level, in metres east and north.
+    half_m: (f64, f64),
+}
+
+impl Side {
+    fn half_long_m(self) -> f64 {
+        self.half_m.0.hypot(self.half_m.1)
+    }
+
+    /// How its long side is turned from lying east, about the vertical.
+    fn turned(self) -> Quat {
+        Quat::from_rotation_y(self.half_m.1.atan2(self.half_m.0) as f32)
+    }
+
+    /// The weight of what must break for a panel so high to come down, in
+    /// kilograms.
+    fn breaking_kg(self, height_m: f64) -> f64 {
+        let per_m2 = match self.kind {
+            BarrierKind::Hedge => HEDGE_BREAKS_KG_M2,
+            _ => FENCE_BREAKS_KG_M2,
+        };
+        per_m2 * self.half_long_m() * 2.0 * height_m
+    }
 }
 
 impl Top {
@@ -135,6 +186,8 @@ impl Top {
         match self {
             Top::Crown(..) => Material::Plant,
             Top::Lamp | Top::Fitting(_) => Material::Aluminium,
+            Top::Panel(side) if side.kind == BarrierKind::Hedge => Material::Plant,
+            Top::Panel(_) | Top::Wires => Material::Wood,
         }
     }
 
@@ -144,6 +197,9 @@ impl Top {
             Top::Crown(..) => "tree",
             Top::Lamp => "street light",
             Top::Fitting(kind) => kind.name(),
+            Top::Panel(side) if side.kind == BarrierKind::Hedge => "hedge",
+            Top::Panel(_) => "fence",
+            Top::Wires => "power pole",
         }
     }
 }
@@ -173,7 +229,39 @@ fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             Top::Fitting(thing.kind),
         )
     });
-    lights.chain(others).collect()
+    let sides = panels(tile).into_iter().map(panel_post);
+    let poles = timber_poles(tile).map(|(number, pole)| {
+        let height_m = f64::from(pole.height_m);
+        (
+            ObjectKey::new(ObjectKind::Prop, number),
+            (pole.point, pole.base_m),
+            (POLE_RADIUS_M, height_m, height_m),
+            Top::Wires,
+        )
+    });
+    lights.chain(others).chain(sides).chain(poles).collect()
+}
+
+/// A panel as something that stands on its middle.
+fn panel_post(panel: Panel) -> Post {
+    let (from, to) = panel.ends;
+    let place = |end: GeoPoint| Geodetic::from_degrees(end.latitude_deg, end.longitude_deg, 0.0);
+    let far = LocalFrame::at(place(from.point)).to_local(place(to.point).to_ecef());
+    let side = Side {
+        kind: panel.kind,
+        half_m: (far.x * 0.5, -far.z * 0.5),
+    };
+    let middle = GeoPoint::new(
+        (from.point.longitude_deg + to.point.longitude_deg) * 0.5,
+        (from.point.latitude_deg + to.point.latitude_deg) * 0.5,
+    );
+    let height_m = f64::from(panel.height_m);
+    (
+        ObjectKey::new(ObjectKind::Prop, panel.number),
+        (middle, (from.height_m + to.height_m) * 0.5),
+        (panel.kind.thick_m() * 0.5, height_m, height_m),
+        Top::Panel(side),
+    )
 }
 
 /// A standing tree or street light near enough to be run into.
@@ -206,6 +294,61 @@ impl Trunk {
             }
             Top::Lamp => POST_FOOT_KG,
             Top::Fitting(kind) => (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG),
+            Top::Panel(side) => side.breaking_kg(self.height_m),
+            Top::Wires => {
+                std::f64::consts::PI
+                    * self.radius_m
+                    * self.radius_m
+                    * self.height_m
+                    * Material::Wood.density_kg_m3()
+            }
+        }
+    }
+}
+
+impl Trunk {
+    /// Whether it comes within a car: a box `half_wide` and `half_long`
+    /// metres to each side of `middle`, turned by the inverse of `to_car`.
+    fn is_reached(&self, middle: DVec3, to_car: Quat, half_wide: f64, half_long: f64) -> bool {
+        let foot = to_car * (self.foot_ecef - middle).as_vec3();
+        if foot.y >= CAR_REACH_UP_DOWN_M.0 || foot.y + self.bare_m as f32 <= -CAR_REACH_UP_DOWN_M.1
+        {
+            return false;
+        }
+        let reach = self.radius_m + STRIKE_MARGIN_M;
+        let is_in = |at: Vec3| {
+            f64::from(at.x.abs()) < half_wide + reach && f64::from(at.z.abs()) < half_long + reach
+        };
+        let Top::Panel(side) = self.top else {
+            return is_in(foot);
+        };
+        let frame = LocalFrame::at(self.foot);
+        let half = DVec3::new(side.half_m.0, 0.0, -side.half_m.1);
+        let half = to_car * (frame.to_world(half) - frame.origin).as_vec3();
+        let looks = (side.half_long_m() / PANEL_LOOK_M).ceil().max(1.0) as i32;
+        (-looks..=looks).any(|look| is_in(foot + half * (look as f32 / looks as f32)))
+    }
+
+    /// The solid shape of it, turned as given about its middle.
+    fn shape(&self) -> (Shape, Quat) {
+        match self.top {
+            Top::Panel(side) => (
+                Shape::Cuboid {
+                    half_extents_m: Vec3::new(
+                        side.half_long_m() as f32,
+                        (self.bare_m * 0.5) as f32,
+                        self.radius_m as f32,
+                    ),
+                },
+                side.turned(),
+            ),
+            _ => (
+                Shape::Capsule {
+                    half_height_m: (self.bare_m * 0.5 - self.radius_m).max(0.05) as f32,
+                    radius_m: self.radius_m as f32,
+                },
+                Quat::IDENTITY,
+            ),
         }
     }
 }
@@ -245,6 +388,8 @@ pub(super) struct Damage {
     /// How many street lights have come down in this session.
     lights_down: u32,
     fittings_down: u32,
+    panels_down: u32,
+    poles_down: u32,
 }
 
 impl Damage {
@@ -266,6 +411,8 @@ impl Damage {
             felled: 0,
             lights_down: 0,
             fittings_down: 0,
+            panels_down: 0,
+            poles_down: 0,
         }
     }
 
@@ -333,22 +480,29 @@ impl Damage {
                 {
                     continue;
                 }
-                let body = solid
+                let mut trunk = Trunk {
+                    body: None,
+                    foot,
+                    foot_ecef,
+                    radius_m,
+                    bare_m,
+                    height_m,
+                    top,
+                };
+                trunk.body = solid
                     .then(|| {
                         let frame = LocalFrame::at(Geodetic::new(
                             foot.latitude_rad,
                             foot.longitude_rad,
                             foot.height_m + bare_m * 0.5,
                         ));
+                        let (shape, turned) = trunk.shape();
                         let transform = Transform::from_translation(frame.origin)
-                            .with_rotation(frame.orientation().as_quat());
+                            .with_rotation(frame.orientation().as_quat() * turned);
                         let body = physics
                             .create_body(BodyDesc::new(BodyKind::Static, transform))
                             .ok()?;
-                        let collider = ColliderDesc::new(Shape::Capsule {
-                            half_height_m: (bare_m * 0.5 - radius_m).max(0.05) as f32,
-                            radius_m: radius_m as f32,
-                        });
+                        let collider = ColliderDesc::new(shape);
                         match physics.add_collider(body, collider) {
                             Ok(_) => Some(body),
                             Err(_) => {
@@ -358,18 +512,7 @@ impl Damage {
                         }
                     })
                     .flatten();
-                self.trunks.insert(
-                    key,
-                    Trunk {
-                        body,
-                        foot,
-                        foot_ecef,
-                        radius_m,
-                        bare_m,
-                        height_m,
-                        top,
-                    },
-                );
+                self.trunks.insert(key, trunk);
             }
         }
     }
@@ -489,7 +632,11 @@ impl Damage {
             self.fittings_down += 1;
             return;
         }
-        let Top::Crown(kind, crown_m) = trunk.top else {
+        if let Top::Panel(side) = trunk.top {
+            self.fell_panel(trunk, side, seed, along, context);
+            return;
+        }
+        if trunk.top == Top::Lamp {
             let middle = frame.to_world(DVec3::new(0.0, trunk.bare_m * 0.5, 0.0));
             self.throw(
                 context,
@@ -516,7 +663,7 @@ impl Damage {
             );
             self.lights_down += 1;
             return;
-        };
+        }
         for log in lengths(whole, seed, TRUNK_LENGTHS) {
             let middle = frame.to_world(DVec3::new(
                 f64::from(log.centre.x),
@@ -535,6 +682,10 @@ impl Damage {
                 spin,
             );
         }
+        let Top::Crown(kind, crown_m) = trunk.top else {
+            self.poles_down += 1;
+            return;
+        };
         let crown_m = crown_m as f32 * FALLEN_CROWN_SHARE;
         let crown_at = match kind {
             TreeKind::Palm => trunk.height_m * 0.9,
@@ -557,6 +708,53 @@ impl Damage {
             );
         }
         self.felled += 1;
+    }
+
+    /// Brings a panel of fence or hedge down in lengths, ahead of a car that
+    /// was going `along` on the level, in metres per second.
+    fn fell_panel(
+        &mut self,
+        trunk: &Trunk,
+        side: Side,
+        seed: u64,
+        along: Vec3,
+        context: &mut ServerContext<'_>,
+    ) {
+        let frame = LocalFrame::at(trunk.foot);
+        let turned = side.turned();
+        let rotation = frame.orientation().as_quat() * turned;
+        let up = frame.up.as_vec3();
+        let way = along.normalize_or(Vec3::ZERO);
+        let is_hedge = side.kind == BarrierKind::Hedge;
+        let (color, density_kg_m3) = if is_hedge {
+            (LEAF_COLOR, CROWN_DENSITY_KG_M3)
+        } else {
+            (BOARD_COLOR, Material::Wood.density_kg_m3() as f32)
+        };
+        // Broken along its length, which `lengths` takes to be upright.
+        let whole = Vec3::new(
+            trunk.bare_m as f32,
+            side.half_long_m() as f32 * 2.0,
+            trunk.radius_m as f32 * 2.0,
+        );
+        for piece in lengths(whole, seed, PANEL_LENGTHS) {
+            let size = Vec3::new(piece.size.y, piece.size.x, piece.size.z);
+            let centre = turned * Vec3::new(piece.centre.y, piece.centre.x, piece.centre.z);
+            let middle = frame.to_world(centre.as_dvec3() + DVec3::Y * (trunk.bare_m * 0.5));
+            self.throw(
+                context,
+                Transform::from_translation(middle + (way * FITTING_AHEAD_M).as_dvec3())
+                    .with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: size * 0.5,
+                },
+                (PrimitiveShape::Cuboid, size, color),
+                density_kg_m3,
+                along * FITTING_KEEP_SPEED + up * PIECES_LIFT_M_S,
+                up.cross(way) * TOPPLE_RAD_S,
+            );
+        }
+        self.panels_down += 1;
     }
 
     /// Moves the loose pieces with their bodies, lets the ones at rest
@@ -688,6 +886,7 @@ impl PlayServer {
         }
 
         // Blows from the cars.
+        let poles_down = self.damage.poles_down;
         let half_wide = self.car_rules.width_m * 0.5;
         let half_long = self.car_rules.length_m * 0.5;
         let car_mass_kg = self.car_rules.mass_kg;
@@ -740,12 +939,7 @@ impl PlayServer {
                 .trunks
                 .iter()
                 .filter(|(_, trunk)| {
-                    let offset = to_car * (trunk.foot_ecef - state.transform.translation).as_vec3();
-                    let reach = trunk.radius_m + STRIKE_MARGIN_M;
-                    f64::from(offset.x.abs()) < half_wide + reach
-                        && f64::from(offset.z.abs()) < half_long + reach
-                        && offset.y < CAR_REACH_UP_DOWN_M.0
-                        && offset.y + trunk.bare_m as f32 > -CAR_REACH_UP_DOWN_M.1
+                    trunk.is_reached(state.transform.translation, to_car, half_wide, half_long)
                 })
                 .map(|(key, _)| *key)
                 .collect();
@@ -823,6 +1017,8 @@ impl PlayServer {
                             self.damage.felled
                                 + self.damage.lights_down
                                 + self.damage.fittings_down
+                                + self.damage.panels_down
+                                + self.damage.poles_down
                         ),
                     );
                 } else {
@@ -840,6 +1036,10 @@ impl PlayServer {
             }
         }
 
+        if self.damage.poles_down > poles_down {
+            // The lines it carried are cut.
+            let _ = self.power.ask(self.power.rules.pole_cut_s);
+        }
         self.step_walls(dt, &moving, context);
 
         for (index, lost_m_s, from_m_s) in crashes {
@@ -928,6 +1128,8 @@ impl PlayServer {
                 felled: self.damage.felled,
                 lights_down: self.damage.lights_down,
                 fittings_down: self.damage.fittings_down,
+                panels_down: self.damage.panels_down,
+                poles_down: self.damage.poles_down,
                 breached: self.damage.breached(),
                 burning: self.damage.fire_told.0,
                 burnt_out: self.damage.fire_told.1,

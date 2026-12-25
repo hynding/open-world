@@ -64,6 +64,7 @@ core crate, and any exception to the engineering standards.
 | [0056](0056-buses-run-between-the-real-stops.md) | Buses run between the real stops |
 | [0057](0057-walls-fences-and-power-lines.md) | Walls, fences, hedges and power lines stand where the map has them |
 | [0058](0058-people-go-on-along-the-next-road.md) | People go on along the next road |
+| [0059](0059-fences-and-hedges-break.md) | Fences, hedges and power poles come down |
 | [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
 | [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |
 | [0062](0062-voices-carry-over-the-edge-between-servers.md) | Voices carry over the edge between servers |

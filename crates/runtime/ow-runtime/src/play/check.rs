@@ -10,8 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Building, BuiltTile, FittingKind, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof, Standing,
-    Tree, TreeKind,
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Place, Pole, PoleKind, Road,
+    RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -39,6 +39,7 @@ mod damage;
 mod day;
 mod deck;
 mod drive_lead;
+mod fence;
 mod fire;
 mod fishing;
 mod handover;
@@ -88,6 +89,7 @@ pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use fence::{FenceReport, check_fence, check_power_pole};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
@@ -183,6 +185,10 @@ const SAPLINGS_EAST_M: f64 = 3.5;
 const LIT_ROAD_EAST_M: f64 = -1.5;
 /// Half the length of that road, in metres: room for one light.
 const LIT_ROAD_HALF_M: f64 = 27.6;
+/// How far to each side of the car's way the fence and the hedge run, and
+/// how far behind the fence the hedge is, in metres.
+const FENCE_HALF_M: f64 = 8.0;
+const HEDGE_BEYOND_M: f64 = 40.0;
 /// How far east of the start the furnished road runs, and how far north it
 /// begins and ends, in metres. What stands on its pavement is in the car's
 /// way.
@@ -292,6 +298,12 @@ struct Coast {
     /// A short road with one street light, which stands in the way of a
     /// car going north this many metres north of the start.
     lit_road_north_m: Option<f64>,
+    /// How far north of the start a power pole stands in the car's way, in
+    /// metres.
+    pole_north_m: Option<f64>,
+    /// How far north of the start a fence runs across the car's way, in
+    /// metres, with a hedge behind it.
+    fence_north_m: Option<f64>,
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
@@ -358,6 +370,8 @@ impl Coast {
             crossroads: false,
             bridge: false,
             lit_road_north_m: None,
+            pole_north_m: None,
+            fence_north_m: None,
             furnished_road: false,
             bus_road: false,
             deck_north_m: None,
@@ -533,6 +547,22 @@ impl Coast {
     }
 
     /// A main road running north beside the car's way.
+    /// A fence or a hedge across the car's way.
+    fn barrier(&self, kind: BarrierKind, north_m: f64) -> Barrier {
+        let end = |east_m: f64| {
+            let at = self.place(SAPLINGS_EAST_M + east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Barrier {
+            kind,
+            points: vec![end(-FENCE_HALF_M), end(FENCE_HALF_M)],
+            height_m: kind.usual_height_m() as f32,
+        }
+    }
+
     fn furnished_road(&self) -> Road {
         let end = |north_m: f64| {
             let at = self.place(FURNISHED_ROAD_M.0, north_m);
@@ -745,6 +775,29 @@ impl Coast {
                 let at = self.place(FURNISHED_ROAD_M.0, FURNISHED_ROAD_M.1);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.roads.push(self.furnished_road());
+                }
+            }
+            if let Some(north_m) = self.pole_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.poles.push(Pole {
+                        kind: PoleKind::Timber,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                        height_m: PoleKind::Timber.usual_height_m() as f32,
+                    });
+                }
+            }
+            if let Some(north_m) = self.fence_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.barriers.extend([
+                        self.barrier(BarrierKind::Fence, north_m),
+                        self.barrier(BarrierKind::Hedge, north_m + HEDGE_BEYOND_M),
+                    ]);
                 }
             }
             if let Some(north_m) = self.lit_road_north_m {

@@ -10,11 +10,17 @@ use crate::tile::{Barrier, BarrierKind, BuiltTile, GeoPoint, Pole, PoleKind, Roa
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 
+/// The number of a tile's first panel, and of its first timber pole: past
+/// those of everything else that stands in it.
+const FIRST_PANEL: u32 = 3 << 20;
+const FIRST_POLE: u32 = 1 << 22;
+/// The longest a panel of fence or hedge is, in metres.
+const PANEL_M: f64 = 2.4;
 /// How far into the ground a barrier or a pole goes, in metres, so that none
 /// floats on a slope.
 const SUNK_M: f64 = 0.4;
-/// How far apart the posts of a fence and of a guard rail stand, in metres.
-const POSTS_M: (f64, f64) = (2.4, 3.8);
+/// How far apart the posts of a guard rail stand, in metres.
+const POSTS_M: f64 = 3.8;
 /// How wide a post is, in metres.
 const POST_M: f64 = 0.1;
 /// How far a post stands above the boards, in metres.
@@ -38,6 +44,8 @@ const TOWER_FOOT: f64 = 0.16;
 const TOWER_LEG_M: f64 = 0.22;
 /// How many stages of bracing a lattice tower has.
 const TOWER_STAGES: usize = 5;
+/// How near a pole's foot a wire's end is that it holds, in metres.
+const HELD_WITHIN_M: f64 = 1.0;
 /// How wide a wire is drawn, in metres: wider than it is, to be seen at all.
 const WIRE_M: f64 = 0.035;
 /// How far a wire hangs down in the middle, as a share of the span.
@@ -55,6 +63,9 @@ const ZINC: [u8; 3] = [150, 154, 158];
 const POLE_TIMBER: [u8; 3] = [94, 74, 56];
 const WIRE: [u8; 3] = [40, 40, 42];
 
+/// The shortest barrier there is anything of, in metres.
+const SHORTEST_M: f64 = 0.1;
+
 impl BarrierKind {
     /// Every kind.
     pub const ALL: [Self; 5] = [
@@ -64,6 +75,11 @@ impl BarrierKind {
         Self::Hedge,
         Self::GuardRail,
     ];
+
+    /// Whether a car that runs into it knocks it down.
+    pub fn gives_way(self) -> bool {
+        matches!(self, Self::Fence | Self::Hedge)
+    }
 
     /// How thick it is, in metres.
     pub fn thick_m(self) -> f64 {
@@ -103,12 +119,91 @@ impl PoleKind {
     }
 }
 
+/// A length of fence or hedge that comes down by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Panel {
+    /// Its number among what stands in its tile, whatever else is there.
+    pub number: u32,
+    /// What it is a panel of.
+    pub kind: BarrierKind,
+    /// Where it begins and ends, with the height of the ground in metres.
+    pub ends: (RoadPoint, RoadPoint),
+    /// How high it stands, in metres.
+    pub height_m: f32,
+}
+
+/// The panels of a tile's fences and hedges, in the order of their numbers.
+/// Walls and guard rails have none: they stay up.
+pub fn panels(tile: &BuiltTile) -> Vec<Panel> {
+    let ground = Ground::of(tile);
+    let mut found = Vec::new();
+    for barrier in &tile.barriers {
+        let laid = ground.laid(&barrier.points);
+        for (from_m, to_m) in panels_along(barrier, &laid) {
+            let (Some(from), Some(to)) = (laid.at(from_m), laid.at(to_m)) else {
+                continue;
+            };
+            let end = |laid: LaidPoint| RoadPoint {
+                point: ground.point(laid.at),
+                height_m: laid.height_m as f32,
+            };
+            found.push(Panel {
+                number: FIRST_PANEL + found.len() as u32,
+                kind: barrier.kind,
+                ends: (end(from), end(to)),
+                height_m: barrier.height_m,
+            });
+        }
+    }
+    found
+}
+
+/// The timber poles of a tile with the number each has among what stands in
+/// it. Towers are not among them: they stay up.
+pub fn timber_poles(tile: &BuiltTile) -> impl Iterator<Item = (u32, &Pole)> {
+    (FIRST_POLE..)
+        .zip(&tile.poles)
+        .filter(|(_, pole)| pole.kind == PoleKind::Timber)
+}
+
+/// Whether `number` is that of a panel or a pole, and not of something along
+/// a street.
+pub fn is_of_a_line(number: u32) -> bool {
+    number >= FIRST_PANEL
+}
+
+/// Where the panels of a barrier begin and end along it, in metres. Every
+/// panel of a tile is counted, so all of them can be found again.
+fn panels_along(barrier: &Barrier, laid: &Laid) -> Vec<(f64, f64)> {
+    let total_m = laid.points.last().map_or(0.0, |last| last.along_m);
+    if !barrier.kind.gives_way() || total_m < SHORTEST_M {
+        return Vec::new();
+    }
+    let many = (total_m / PANEL_M).ceil().max(1.0) as u32;
+    let at = |panel: u32| total_m * f64::from(panel) / f64::from(many);
+    (0..many).map(|panel| (at(panel), at(panel + 1))).collect()
+}
+
 /// The frame a tile's shapes are measured in, and the two ways through it.
 struct Ground {
     frame: LocalFrame,
 }
 
 impl Ground {
+    fn of(tile: &BuiltTile) -> Self {
+        Self {
+            frame: LocalFrame::at(tile.id.bounds().center()),
+        }
+    }
+
+    fn point(&self, at: Plan) -> GeoPoint {
+        let place = Geodetic::from_ecef(self.frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
+        GeoPoint::new(
+            place.longitude_rad.to_degrees(),
+            place.latitude_rad.to_degrees(),
+        )
+    }
+
     fn local(&self, point: GeoPoint) -> Plan {
         let at = self.frame.to_local(
             Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
@@ -147,7 +242,7 @@ fn add_barrier(mesh: &mut BuiltMesh, ground: &Ground, barrier: &Barrier) {
         return;
     };
     let total_m = last.along_m;
-    if total_m < 0.1 || first.along_m != 0.0 {
+    if total_m < SHORTEST_M || first.along_m != 0.0 {
         return;
     }
     let world = |at: Plan, height_m: f64| ground.world(at, height_m);
@@ -173,30 +268,73 @@ fn add_barrier(mesh: &mut BuiltMesh, ground: &Ground, barrier: &Barrier) {
             bar(-SUNK_M, high_m, thick_m, CONCRETE);
             return;
         }
-        BarrierKind::Hedge => {
-            bar(-SUNK_M, high_m, thick_m, LEAVES);
-            return;
-        }
-        BarrierKind::Fence => {
-            bar(BOARDS_FROM_M, high_m, thick_m, BOARDS);
-            POSTS_M.0
-        }
+        // Drawn panel by panel.
+        BarrierKind::Hedge | BarrierKind::Fence => return,
         BarrierKind::GuardRail => {
             bar(high_m - RAIL_M, high_m, thick_m, ZINC);
-            POSTS_M.1
+            POSTS_M
         }
-    };
-    let (color, above_m) = match barrier.kind {
-        BarrierKind::Fence => (POSTS, POST_ABOVE_M),
-        _ => (ZINC, 0.0),
     };
     let gaps = (total_m / posts_m).ceil().max(1.0) as u32;
     for post in 0..=gaps {
         let at_m = total_m * f64::from(post) / f64::from(gaps);
-        let from_m = (at_m - POST_M * 0.5).clamp(0.0, (total_m - POST_M).max(0.0));
-        let along = between(&laid, from_m, from_m + POST_M);
-        let bar = middle_bar(POST_M, -SUNK_M, high_m + above_m);
-        add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
+        add_post(mesh, ground, &laid, at_m, high_m, ZINC);
+    }
+}
+
+/// A post on a barrier's line, `at_m` metres along it.
+fn add_post(
+    mesh: &mut BuiltMesh,
+    ground: &Ground,
+    laid: &Laid,
+    at_m: f64,
+    high_m: f64,
+    color: [u8; 3],
+) {
+    let total_m = laid.points.last().map_or(0.0, |last| last.along_m);
+    let from_m = (at_m - POST_M * 0.5).clamp(0.0, (total_m - POST_M).max(0.0));
+    let along = between(laid, from_m, from_m + POST_M);
+    let bar = middle_bar(POST_M, -SUNK_M, high_m);
+    let world = |at: Plan, height_m: f64| ground.world(at, height_m);
+    add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
+}
+
+/// Adds the panels of the fences and hedges for whose numbers `stands` says
+/// so.
+fn add_panels(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    ground: &Ground,
+    stands: &dyn Fn(u32) -> bool,
+) {
+    let world = |at: Plan, height_m: f64| ground.world(at, height_m);
+    let mut numbers = FIRST_PANEL..;
+    for barrier in &tile.barriers {
+        let laid = ground.laid(&barrier.points);
+        let high_m = f64::from(barrier.height_m);
+        let (low_m, color) = match barrier.kind {
+            BarrierKind::Fence => (BOARDS_FROM_M, BOARDS),
+            _ => (-SUNK_M, LEAVES),
+        };
+        let has_posts = barrier.kind == BarrierKind::Fence;
+        // How far the post at the end of the last panel is along.
+        let mut posted_m = f64::NEG_INFINITY;
+        for (from_m, to_m) in panels_along(barrier, &laid) {
+            if !numbers.next().is_some_and(stands) {
+                continue;
+            }
+            let bar = middle_bar(barrier.kind.thick_m(), low_m, high_m);
+            let along = between(&laid, from_m, to_m);
+            add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
+            if has_posts {
+                for at_m in [from_m, to_m] {
+                    if at_m > posted_m {
+                        add_post(mesh, ground, &laid, at_m, high_m + POST_ABOVE_M, POSTS);
+                        posted_m = at_m;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -241,7 +379,7 @@ fn wires_run(tile: &BuiltTile, ground: &Ground, at: Plan) -> Option<Plan> {
         let line: Vec<Plan> = wire.iter().map(|point| ground.local(point.point)).collect();
         let here = line
             .iter()
-            .position(|there| (there.0 - at.0).hypot(there.1 - at.1) < 1.0)?;
+            .position(|there| (there.0 - at.0).hypot(there.1 - at.1) < HELD_WITHIN_M)?;
         let from = line.get(here.saturating_sub(1))?;
         let to = line.get(here + 1).or(line.get(here))?;
         let way = (to.0 - from.0, to.1 - from.1);
@@ -312,12 +450,15 @@ fn add_pole(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground, pole: &Pole
 }
 
 /// Adds the wires of a tile, three side by side, hanging between where they
-/// are held.
-fn add_wires(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground) {
+/// are held. Those that hung from a pole that is `down` are left out.
+fn add_wires(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground, down: &[&Pole]) {
     let color = linear(WIRE, 1.0);
     for wire in &tile.wires {
         for pair in wire.windows(2) {
             let [a, b] = pair else { continue };
+            if is_loose(ground, a.point, down) || is_loose(ground, b.point, down) {
+                continue;
+            }
             let (from, to) = (ground.local(a.point), ground.local(b.point));
             let way = (to.0 - from.0, to.1 - from.1);
             let span_m = way.0.hypot(way.1);
@@ -345,37 +486,49 @@ fn add_wires(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground) {
     }
 }
 
-fn add_solid(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground) {
-    for barrier in &tile.barriers {
-        add_barrier(mesh, ground, barrier);
-    }
-    for pole in &tile.poles {
-        add_pole(mesh, tile, ground, pole);
-    }
+/// Whether the end of a wire is where a pole that is `down` held it.
+fn is_loose(ground: &Ground, wire_end: GeoPoint, down: &[&Pole]) -> bool {
+    let at = ground.local(wire_end);
+    down.iter().any(|pole| {
+        let foot = ground.local(pole.point);
+        (foot.0 - at.0).hypot(foot.1 - at.1) < HELD_WITHIN_M
+    })
 }
 
-/// The barriers, poles and wires of a tile as they are drawn. A tile
-/// coarser than level 15 shows none.
-pub fn barriers_mesh_with_wires(tile: &BuiltTile) -> BuiltMesh {
+/// The barriers, poles and wires of a tile as they are drawn, with those
+/// that can come down only where `stands` says of their numbers that they are
+/// up. A wire goes with the pole it hangs from. A tile coarser than level 15
+/// shows none.
+pub fn barriers_mesh_as(tile: &BuiltTile, stands: &dyn Fn(u32) -> bool) -> BuiltMesh {
     if tile.id.level < PAINT_FROM_LEVEL {
         return BuiltMesh::new(tile);
     }
     let mut mesh = barriers_mesh(tile);
-    let ground = Ground {
-        frame: LocalFrame::at(tile.id.bounds().center()),
-    };
-    add_wires(&mut mesh, tile, &ground);
+    let ground = Ground::of(tile);
+    add_panels(&mut mesh, tile, &ground, stands);
+    let (up, down): (Vec<_>, Vec<_>) = timber_poles(tile).partition(|(number, _)| stands(*number));
+    for (_, pole) in up {
+        add_pole(&mut mesh, tile, &ground, pole);
+    }
+    let down: Vec<&Pole> = down.into_iter().map(|(_, pole)| pole).collect();
+    add_wires(&mut mesh, tile, &ground, &down);
     mesh
 }
 
-/// The barriers and poles of a tile as something solid. Whoever flies
-/// passes through the wires, which are left out.
+/// The barriers and towers of a tile that nothing knocks down, as something
+/// solid. The rest is solid thing by thing, by [`panels`] and
+/// [`timber_poles`]. Whoever flies passes through the wires.
 pub fn barriers_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    let ground = Ground {
-        frame: LocalFrame::at(tile.id.bounds().center()),
-    };
-    add_solid(&mut mesh, tile, &ground);
+    let ground = Ground::of(tile);
+    for barrier in &tile.barriers {
+        add_barrier(&mut mesh, &ground, barrier);
+    }
+    for pole in &tile.poles {
+        if pole.kind == PoleKind::Tower {
+            add_pole(&mut mesh, tile, &ground, pole);
+        }
+    }
     mesh
 }
 
@@ -418,7 +571,10 @@ mod tests {
                 points: vec![point(0.0, 0.0, 10.0), point(12.0, 0.0, 10.0)],
                 height_m: 1.5,
             });
-            let mesh = barriers_mesh(&tile);
+            let mesh = barriers_mesh_as(&tile, &|_| true);
+            // What gives way is solid panel by panel.
+            assert_eq!(barriers_mesh(&tile).is_empty(), kind.gives_way());
+            assert_eq!(panels(&tile).is_empty(), !kind.gives_way());
             let (low, high) = heights(&mesh);
             assert!((9.5..10.0).contains(&low), "{kind:?} {low}");
             assert!((11.4..11.7).contains(&high), "{kind:?} {high}");
@@ -436,20 +592,52 @@ mod tests {
                 height_m: 11.0,
             });
         }
-        let solid = barriers_mesh(&tile);
+        let bare = barriers_mesh_as(&tile, &|_| true);
         let wires_at = 10.0 + PoleKind::Timber.wires_at_m(11.0) as f32;
         tile.wires
             .push(vec![point(0.0, 0.0, wires_at), point(40.0, 0.0, wires_at)]);
-        assert_eq!(barriers_mesh(&tile).indices.len(), solid.indices.len());
-        let drawn = barriers_mesh_with_wires(&tile);
-        assert!(drawn.indices.len() > solid.indices.len());
+        assert!(barriers_mesh(&tile).is_empty());
+        let drawn = barriers_mesh_as(&tile, &|_| true);
+        assert!(drawn.indices.len() > bare.indices.len());
+        // With one pole down its wires are gone and the other pole stands.
+        let first = timber_poles(&tile).next().unwrap().0;
+        let after = barriers_mesh_as(&tile, &|number| number != first);
+        assert_eq!(after.indices.len() * 2, bare.indices.len());
         let mut wires = BuiltMesh::new(&tile);
         let frame = LocalFrame::at(tile.id.bounds().center());
-        add_wires(&mut wires, &tile, &Ground { frame });
+        add_wires(&mut wires, &tile, &Ground { frame }, &[]);
         let (low, high) = heights(&wires);
         // Forty metres of wire hang 0.8 m.
         assert!((f64::from(wires_at) - low - 0.8).abs() < 0.05, "{low}");
         assert!((high - f64::from(wires_at)).abs() < 0.05, "{high}");
+    }
+
+    #[test]
+    fn a_fence_is_panels_and_a_gap_is_left_where_one_is_down() {
+        let mut tile = BuiltTile::empty(sample_id());
+        for (kind, north_m) in [(BarrierKind::Fence, 0.0), (BarrierKind::Hedge, 20.0)] {
+            tile.barriers.push(Barrier {
+                kind,
+                points: vec![point(0.0, north_m, 10.0), point(9.0, north_m, 12.0)],
+                height_m: 1.5,
+            });
+        }
+        let all = panels(&tile);
+        assert_eq!(all.len(), 8);
+        let numbers: Vec<u32> = all.iter().map(|panel| panel.number).collect();
+        assert_eq!(numbers, (FIRST_PANEL..FIRST_PANEL + 8).collect::<Vec<_>>());
+        let second = all[1];
+        assert!((second.ends.0.height_m - 10.5).abs() < 0.02, "{second:?}");
+        assert!((second.ends.1.height_m - 11.0).abs() < 0.02, "{second:?}");
+        assert_eq!(all[2].ends.0, second.ends.1);
+        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
+        // Four panels and five posts of fence, and four of hedge.
+        assert_eq!(boxes(&barriers_mesh_as(&tile, &|_| true)), 13);
+        // A panel that is down leaves the posts of those beside it.
+        let gap = barriers_mesh_as(&tile, &|number| number != second.number);
+        assert_eq!(boxes(&gap), 12);
+        let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
+        assert_eq!(boxes(&end), 11);
     }
 
     #[test]
