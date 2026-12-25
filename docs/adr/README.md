@@ -76,3 +76,4 @@ core crate, and any exception to the engineering standards.
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
 | [0081](0081-riding-a-train-of-a-landmark.md) | Players ride the trains of landmarks |
+| [0082](0082-decks-stand-on-piles.md) | A deck is open underneath and stands on piles |

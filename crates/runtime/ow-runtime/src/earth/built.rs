@@ -181,7 +181,7 @@ fn flat_top_under(
     let at = (longitude_rad.to_degrees(), latitude_rad.to_degrees());
     buildings
         .iter()
-        .filter(|building| building.roof == Roof::Flat)
+        .filter(|building| matches!(building.roof, Roof::Flat | Roof::Deck))
         .map(|building| (f64::from(building.base_m + building.height_m), building))
         .filter(|(top_m, _)| *top_m <= feet_m + FOOTING_M)
         .filter(|(_, building)| {
