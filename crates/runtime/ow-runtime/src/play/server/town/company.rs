@@ -17,6 +17,7 @@ use crate::play::server::{PlayServer, Player};
 use crate::spawn_replicated;
 use ow_agents::{Composure, Deed, Identity, Stance, Walker, identity};
 use ow_character::Mode;
+use ow_entity::Entity;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
@@ -75,6 +76,20 @@ impl Passenger {
     /// Whether they are the one with a number.
     pub(super) fn is(&self, id: u64) -> bool {
         self.person.id == id
+    }
+}
+
+impl Town {
+    /// Everybody who is along in something: with whom, what shows them, and
+    /// how they look on their feet.
+    pub(in crate::play::server) fn aboard(
+        &self,
+    ) -> impl Iterator<Item = (PeerId, Entity, Appearance)> {
+        self.passengers.iter().map(|along| {
+            let person = &along.person;
+            let look = on_the_street(person.id, self.person_size);
+            (along.by, person.entity, look)
+        })
     }
 }
 

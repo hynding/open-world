@@ -24,6 +24,12 @@ once: steering, letting the sail in and out, and leaning against the heel.
 - It is moored beside the motor boat. An empty one lies to its anchor.
 - The mast and sail are drawn apart from the hull, as a rotor is. The client
   sets the boom by the wind it is told of and the way the boat lies.
+- Whoever sails is seen on the high edge, facing in. The same goes for all
+  that is open to view: people sit at the helm of the boat, behind its screen
+  and on the saddles of motorcycles and bicycles, as figures of their own in
+  the poses `Riding` and `Sitting`. A bike that nobody rides has no rider. The
+  seats are in `ow-runtime`'s `seats` module, which both sides use: over a
+  slow line the client moves whoever sits along with what it draws ahead.
 - Scenarios can put one out as `dinghy`, and it crosses between servers with
   whoever sails it. Its numbers are the rule set `dinghy`.
 

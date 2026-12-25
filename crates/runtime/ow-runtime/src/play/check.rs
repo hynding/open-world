@@ -1039,6 +1039,8 @@ struct Shared {
     animals: (usize, usize),
     /// How many helicopters with a still rotor are drawn.
     helicopters: usize,
+    /// How many people are drawn at the bars, the helm or the tiller.
+    riders: usize,
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
@@ -1116,6 +1118,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Striking
                                 | StandIn::Guarding
                                 | StandIn::Sitting
+                                | StandIn::Riding
                                 | StandIn::Torso,
                             ..
                         }
@@ -1149,6 +1152,7 @@ impl ClientModule for Scripted {
                 .count()
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
         shared.dogs = context
             .snapshot
@@ -1339,6 +1343,11 @@ impl Session {
     /// from north.
     fn facing_rad(&self) -> f64 {
         lock(&self.shared).facing_rad
+    }
+
+    /// How many people the client drew at the bars, the helm or the tiller.
+    fn riders(&self) -> usize {
+        lock(&self.shared).riders
     }
 
     /// How many helicopters with a still rotor the client drew last.

@@ -22,6 +22,7 @@ use ow_session::{
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod aboard;
 mod beast;
 mod bench;
 mod breach;
@@ -2737,6 +2738,7 @@ impl ServerModule for PlayServer {
             self.step_pads(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
+            self.show_aboard(context.clock.simulated_seconds(), context);
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);

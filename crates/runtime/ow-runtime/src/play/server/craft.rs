@@ -1981,11 +1981,6 @@ impl PlayServer {
                     player.above_m = (player.place.height_m - self.config.ocean.level_m(seconds))
                         .min(0.0) as f32;
                 }
-                if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
-                    && *appearance != Appearance::Hidden
-                {
-                    *appearance = Appearance::Hidden;
-                }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
                 let news = player.runner.observe(&Observation {
                     dt_seconds: dt,

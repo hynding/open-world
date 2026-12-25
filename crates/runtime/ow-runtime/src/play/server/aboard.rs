@@ -1,0 +1,122 @@
+//! Showing the people on what is open to view, each on their seat: whoever
+//! steers a boat, sails a dinghy or rides, and whoever they have along.
+
+use super::craft::Craft;
+use super::{PlayServer, Player};
+use crate::ServerContext;
+use crate::seats::{aboard, seat};
+use ow_entity::Entity;
+use ow_math::Transform;
+use ow_port_net::PeerId;
+use ow_session::{Appearance, StandIn};
+
+/// What someone sits on: where it is, how it looks and how far it heels to
+/// starboard, in radians.
+struct Mount {
+    at: Transform,
+    look: Appearance,
+    heel_rad: f32,
+}
+
+impl Mount {
+    /// Where whoever has seat `number` is. Nothing where they are inside.
+    fn seat(&self, number: usize) -> Option<Transform> {
+        let Appearance::Figure {
+            kind,
+            size,
+            ground_drop,
+            ..
+        } = &self.look
+        else {
+            return None;
+        };
+        let on = seat(*kind, *size, *ground_drop, number, self.heel_rad)?;
+        Some(aboard(&self.at, &on))
+    }
+}
+
+/// Draws someone at a place, or not at all.
+fn show(
+    context: &mut ServerContext<'_>,
+    entity: Entity,
+    at: Option<Transform>,
+    look: impl FnOnce() -> Appearance,
+) {
+    let wanted = if at.is_some() {
+        look()
+    } else {
+        Appearance::Hidden
+    };
+    if let Some(at) = at
+        && let Some(transform) = context.world.get_mut::<Transform>(entity)
+    {
+        *transform = at;
+    }
+    if let Some(appearance) = context.world.get_mut::<Appearance>(entity)
+        && *appearance != wanted
+    {
+        *appearance = wanted;
+    }
+}
+
+/// A figure in another pose.
+fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
+    if let Appearance::Figure { kind, .. } = &mut look {
+        *kind = pose;
+    }
+    look
+}
+
+impl PlayServer {
+    /// What a player rides, sails or steers.
+    fn mount_of(&self, player: &Player, context: &ServerContext<'_>) -> Option<Mount> {
+        let unit = self.crafts.get(player.riding?)?;
+        Some(Mount {
+            at: *context.world.get::<Transform>(unit.entity)?,
+            look: context.world.get::<Appearance>(unit.entity)?.clone(),
+            heel_rad: match &unit.craft {
+                Craft::Dinghy(dinghy) => dinghy.heel_rad as f32,
+                _ => 0.0,
+            },
+        })
+    }
+
+    /// Puts everybody aboard something open on their seat, once it has moved,
+    /// and hides whoever is out of sight inside.
+    pub(super) fn show_aboard(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
+        for player in self.players.values() {
+            if player.riding.is_none() {
+                continue;
+            }
+            let at = self
+                .mount_of(player, context)
+                .and_then(|mount| mount.seat(0));
+            show(context, player.entity, at, || {
+                let mut look = posed(self.person_appearance(), StandIn::Riding);
+                if let Appearance::Figure { color, .. } = &mut look {
+                    *color = self.color_of(player, seconds);
+                }
+                look
+            });
+        }
+        let mut along: Vec<(PeerId, usize)> = Vec::new();
+        for (by, entity, look) in self.town.aboard() {
+            let number = match along.iter_mut().find(|(peer, _)| *peer == by) {
+                Some((_, count)) => {
+                    *count += 1;
+                    *count
+                }
+                None => {
+                    along.push((by, 1));
+                    1
+                }
+            };
+            let at = self
+                .players
+                .get(&by)
+                .and_then(|player| self.mount_of(player, context))
+                .and_then(|mount| mount.seat(number));
+            show(context, entity, at, || posed(look, StandIn::Sitting));
+        }
+    }
+}

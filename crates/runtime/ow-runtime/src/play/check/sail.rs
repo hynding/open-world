@@ -75,6 +75,10 @@ pub fn check_sail(physics: Box<dyn PhysicsPort>) -> Result<SailReport, String> {
     session.set(|input| input.use_presses += 1);
     let aboard = session.until("getting into the dinghy", 3.0, |m| m.activity == Sailing)?;
     drawn_as(&aboard, StandIn::Dinghy)?;
+    session.run("taking the tiller", 0.2)?;
+    expect(session.riders() == 1, || {
+        format!("{} people are drawn at a tiller", session.riders())
+    })?;
     let weather = session.status().weather;
     let wind_m_s = weather.wind_speed_m_s();
     expect(wind_m_s > 2.0, || {
@@ -128,6 +132,10 @@ pub fn check_sail(physics: Box<dyn PhysicsPort>) -> Result<SailReport, String> {
     session.until("lying still", 30.0, |m| m.speed_m_s < 2.0)?;
     session.set(|input| input.use_presses += 1);
     session.until("going over the side", 5.0, |m| m.activity == Swimming)?;
+    session.run("letting go of the tiller", 0.2)?;
+    expect(session.riders() == 0, || {
+        "somebody is still drawn at the tiller".to_owned()
+    })?;
     Ok(SailReport {
         wind_m_s,
         across_m_s: across.speed_m_s,

@@ -24,6 +24,7 @@ mod primitives;
 mod sail_mesh;
 mod saves;
 mod sea;
+mod seats;
 mod server;
 mod server_board;
 mod simulation;
