@@ -3,6 +3,7 @@
 
 use super::mixer::{Mixer, Sounding};
 use super::own::{MOTORCYCLE_FROM_M, tyres, wash, with_speed};
+use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
@@ -125,6 +126,13 @@ struct Mover {
     seen: u64,
 }
 
+impl Mover {
+    /// Whether its engine runs.
+    fn runs(&self) -> bool {
+        self.still_s.is_some_and(|still_s| still_s < RUNS_ON_S)
+    }
+}
+
 /// What is remembered of what moves.
 #[derive(Default)]
 pub(super) struct Others {
@@ -192,7 +200,9 @@ impl Others {
         *mover
     }
 
-    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    /// Sounds all of it, and says which cars go by.
+    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) -> Vec<Passing> {
+        let mut passing = Vec::new();
         self.frame += 1;
         let before_s = self.before_s.replace(scene.seconds);
         let ear = scene.ear.translation;
@@ -211,6 +221,14 @@ impl Others {
                 continue;
             }
             let mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
+            if *kind == StandIn::Car && mover.runs() {
+                passing.push(Passing {
+                    car: entity.id,
+                    at,
+                    velocity: mover.velocity.as_vec3(),
+                    away_m,
+                });
+            }
             match kind {
                 StandIn::Person if away_m < TALK_WITHIN_M => {
                     talking.push(at);
@@ -242,6 +260,7 @@ impl Others {
         self.rides(scene, mixer);
         let frame = self.frame;
         self.movers.retain(|_, mover| mover.seen == frame);
+        passing
     }
 
     fn steps(
@@ -324,7 +343,7 @@ fn vehicle(
     let speed = velocity.length();
     let from = Some((entity.transform.translation, velocity));
     let wetness = scene.status.weather.wetness;
-    let runs = mover.still_s.is_some_and(|still_s| still_s < RUNS_ON_S);
+    let runs = mover.runs();
     let mut hold = |what: &'static str, sounding: Sounding| {
         mixer.hold((what, id), Sounding { from, ..sounding });
     };

@@ -3,14 +3,15 @@
 //! Every sound comes from [`ow_sound`], which makes each from arithmetic and
 //! says how loud the real thing is. This module says what sounds in each
 //! frame: the player's own steps and engine (`own`), everyone and
-//! everything else that moves (`others`), the air, the sea and the town
-//! (`air`), and what the server says was heard. A mixer turns that into
+//! everything else that moves (`others`), radios (`radio`), the air, the sea and
+//! the town (`air`), and what the server says was heard. A mixer turns that into
 //! what the audio port plays.
 
 mod air;
 mod mixer;
 mod others;
 mod own;
+mod radio;
 mod scene;
 
 pub use scene::{Around, Block, FixedSound, Ride, Shut, SoundScene, Underfoot};
@@ -75,6 +76,7 @@ pub struct WorldSound {
     own: own::Own,
     others: others::Others,
     air: air::Air,
+    radios: radio::Radios,
     /// Whether the port has been told the volumes.
     is_set_up: bool,
     /// What the port was last told surrounds the player.
@@ -90,6 +92,7 @@ impl WorldSound {
             own: own::Own::default(),
             others: others::Others::default(),
             air: air::Air::default(),
+            radios: radio::Radios::default(),
             is_set_up: false,
             space: None,
         }
@@ -129,7 +132,8 @@ impl WorldSound {
         }
         if scene.status.activity != PlayerActivity::Waiting {
             self.own.sound(scene, &mut self.mixer);
-            self.others.sound(scene, &mut self.mixer);
+            let passing = self.others.sound(scene, &mut self.mixer);
+            self.radios.sound(scene, &passing, &mut self.mixer);
             self.air.sound(scene, &mut self.mixer);
             self.hear_noises(scene);
         }
@@ -137,13 +141,22 @@ impl WorldSound {
             .play(audio, &scene.ear, scene.around, scene.elapsed_s);
     }
 
-    /// Lines for what was heard of late, for a player who asked for them.
+    /// Turns the dial of the radio in the player's car by so many stations.
+    /// It does nothing when they drive none.
+    pub fn turn_dial(&mut self, by: i32) {
+        self.radios.turn = by;
+    }
+
+    /// Lines to show: the station just tuned to, and for a player who asked
+    /// for it what was heard of late.
     pub fn captions(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.radios.dial().into_iter().collect();
         if self.hearing.captions {
-            self.mixer.captions().collect()
-        } else {
-            Vec::new()
+            let said = self.mixer.said();
+            lines.extend(said.map(|said| format!("[radio: {said}]")));
+            lines.extend(self.mixer.captions());
         }
+        lines
     }
 
     /// What the server said was heard.

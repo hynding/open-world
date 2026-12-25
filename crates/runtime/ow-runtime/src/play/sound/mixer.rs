@@ -6,6 +6,7 @@
 //! voices to match. Nothing drowned by something louder is played, which is
 //! also what keeps the number of voices down.
 
+use super::radio::{Playing, Receivers};
 use super::scene::{Around, Shut};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
@@ -149,6 +150,8 @@ pub(super) struct Mixer {
     seconds: f64,
     rng: SeededRng,
     captions: Vec<Caption>,
+    /// The radios that play, which are made as they are heard.
+    receivers: Receivers,
     /// What was played once, and how loud, for tests.
     #[cfg(test)]
     pub(super) played: Vec<(Recipe, f32)>,
@@ -200,6 +203,7 @@ impl Mixer {
             seconds: 0.0,
             rng: SeededRng::new(0x736f_756e_6473),
             captions: Vec::new(),
+            receivers: Receivers::default(),
             #[cfg(test)]
             played: Vec::new(),
             #[cfg(test)]
@@ -225,6 +229,16 @@ impl Mixer {
         self.wanted.insert((source, sounding.recipe), sounding);
     }
 
+    /// A radio plays in this frame. It ends by not being said.
+    pub(super) fn on_air(&mut self, playing: Playing) {
+        self.receivers.wanted.push(playing);
+    }
+
+    /// What the player's own radio says now, in words, if it speaks.
+    pub(super) fn said(&self) -> Option<&str> {
+        self.receivers.said()
+    }
+
     /// Something sounds once, a little different each time.
     pub(super) fn once(&mut self, sounding: Sounding) {
         let pitch = sounding.pitch * self.rng.range(0.95, 1.05) as f32;
@@ -243,6 +257,12 @@ impl Mixer {
         self.captions
             .iter()
             .map(|caption| format!("[{}{}]", caption.words, caption.side))
+    }
+
+    /// The radios that play now.
+    #[cfg(test)]
+    pub(super) fn stations(&self) -> Vec<(super::radio::Set, ow_sound::Station)> {
+        self.receivers.stations()
     }
 
     /// How many sounds go on now.
@@ -273,12 +293,23 @@ impl Mixer {
     }
 
     fn arrives(sounding: &Sounding, ear: &Transform, around: &Around) -> Arrives {
-        let Some((place, _)) = sounding.from else {
+        Self::arriving(sounding.level_db, sounding.from, sounding.bus, ear, around)
+    }
+
+    /// What is left of something so loud a metre away, in decibels.
+    fn arriving(
+        level_db: f32,
+        from: Option<(DVec3, Vec3)>,
+        bus: AudioBus,
+        ear: &Transform,
+        around: &Around,
+    ) -> Arrives {
+        let Some((place, _)) = from else {
             return Arrives {
-                level_db: sounding.level_db,
+                level_db,
                 clear_below_hz: f32::INFINITY,
                 // One's own steps ring in a hall too.
-                echo: if sounding.bus == AudioBus::Effects {
+                echo: if bus == AudioBus::Effects {
                     around.echo * 0.5
                 } else {
                     0.0
@@ -286,7 +317,7 @@ impl Mixer {
             };
         };
         let away_m = place.distance(ear.translation);
-        let mut level_db = level_at_db(sounding.level_db, away_m as f32);
+        let mut level_db = level_at_db(level_db, away_m as f32);
         let mut clear_hz = clear_below_hz(away_m as f32);
         if away_m > AT_HAND_M {
             let between = match around.shut {
@@ -363,6 +394,16 @@ impl Mixer {
             .map(|(key, sounding)| (key, sounding, Self::arrives(&sounding, ear, around)))
             .collect();
 
+        let on_air: Vec<(Playing, Arrives)> = std::mem::take(&mut self.receivers.wanted)
+            .into_iter()
+            .map(|playing| {
+                let mut arrives =
+                    Self::arriving(playing.level_db, playing.from, AudioBus::Music, ear, around);
+                arrives.clear_below_hz = arrives.clear_below_hz.min(playing.clear_below_hz);
+                (playing, arrives)
+            })
+            .collect();
+
         self.minded.retain(|(until, _)| *until > now);
         self.minded.extend(
             come.iter()
@@ -372,10 +413,12 @@ impl Mixer {
             .iter()
             .map(|(_, _, arrives)| arrives.level_db)
             .chain(self.minded.iter().map(|(_, level_db)| *level_db))
+            .chain(on_air.iter().map(|(_, arrives)| arrives.level_db))
             .fold(f32::NEG_INFINITY, louder_together_db);
         self.ear.hear(loudest_db, elapsed_s as f32);
 
         self.play_going(audio, going);
+        self.play_radios(audio, on_air, elapsed_s);
         self.captions.retain(|caption| caption.until > now);
         for (sounding, arrives) in come {
             let Some(gain) = self.ear.gain(arrives.level_db) else {
@@ -393,6 +436,29 @@ impl Mixer {
         if !self.has_loaded {
             self.make_ready(audio);
         }
+    }
+
+    fn play_radios(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        on_air: Vec<(Playing, Arrives)>,
+        elapsed_s: f64,
+    ) {
+        let heard: Vec<(Playing, PlayDesc)> = on_air
+            .into_iter()
+            .filter_map(|(playing, arrives)| {
+                let gain = self.ear.gain(arrives.level_db)?;
+                let as_sounding = Sounding {
+                    from: playing.from,
+                    bus: AudioBus::Music,
+                    // Only where it is and what it goes to are asked of it.
+                    ..Sounding::here(Recipe::Tick)
+                };
+                let desc = self.desc(&as_sounding, &arrives, gain, false);
+                Some((playing, desc))
+            })
+            .collect();
+        self.receivers.play(audio, &heard, elapsed_s);
     }
 
     /// Brings the voices that go on in line with what goes on.
