@@ -12,7 +12,7 @@ streets looked flat, and cars and people seemed to float.
 - A light says how far from the camera its shadows are drawn
   (`LightDesc::shadows_to_m`, in place of a yes or no). Zero draws none.
 - Each quality tier has its own reach: none on low, 120 metres on medium, 250
-  on high and 500 on ultra. Software rendering is always low.
+  on high and 500 on ultra.
 - When detail has been cut to a third to hold the frame rate, the shadows go
   too, and come back once the device has kept up in full detail for a minute.
 - None are drawn by moonlight or from more than 1,500 metres up.
