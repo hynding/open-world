@@ -33,8 +33,8 @@ triangles of a new mesh.
 - A page in a browser has one thread. Its task port says that it runs one job
   at a time beside the frame, and keeps the jobs in a queue it goes through
   between frames. A job cannot be cut short, so what makes a tile is written
-  as steps (read it, its lights, its street things, its walls, its streets,
-  its fences, its trees), and where only one job runs at a time each step is a
+  as steps (read it, its lights, its street things, its buildings in four
+  parts, its streets, its fences, its trees), and where only one job runs at a time each step is a
   job of its own. With threads to spare the steps run as one job.
 - Where the task port runs jobs inline, the client makes no more in a frame
   than 16 KB of built tiles, and the server one tile of each layer a tick.
