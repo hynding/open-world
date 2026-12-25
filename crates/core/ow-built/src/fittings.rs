@@ -1,10 +1,11 @@
 //! What stands along a street: benches, bins, hydrants, letter boxes,
 //! parking meters, bus shelters and stop signs.
 //!
-//! None of it is on the map. It is put where a street of its kind would
-//! have it, the same for everybody who holds the same tile.
+//! What the map knows of stands where the map has it. The rest is put where
+//! a street of its kind would have it, the same for everybody who holds the
+//! same tile.
 
-use crate::lights::{Clear, add_box, street_lights};
+use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -15,6 +16,14 @@ use std::f64::consts::PI;
 /// The number of the first thing in a tile, more than there are street
 /// lights in any.
 const FIRST_NUMBER: u32 = 1 << 20;
+/// The number of the first thing in a tile that the map knows of, more than
+/// there are places for the others in any.
+const FIRST_MAPPED_NUMBER: u32 = 1 << 21;
+/// How near a road something on the map stands to face it, in metres.
+const FACES_ROAD_M: f64 = 12.0;
+/// How far from one on the map another of its kind may be made up, in
+/// metres.
+const NONE_MADE_UP_M: f64 = 120.0;
 /// How far in from the kerb the middle of a thing stands, as a share of
 /// the width of the pavement: in line with the street lights, with people
 /// walking between them and the kerb.
@@ -47,6 +56,12 @@ pub enum FittingKind {
     BusShelter,
     /// The sign at a junction where cars must stop.
     StopSign,
+    /// A sign on a post where a bus stops.
+    BusStop,
+    /// A fountain to drink from.
+    Fountain,
+    /// A hoop to lock a bicycle to.
+    BicycleStand,
 }
 
 impl FittingKind {
@@ -60,6 +75,9 @@ impl FittingKind {
             Self::Meter => "parking meter",
             Self::BusShelter => "bus shelter",
             Self::StopSign => "stop sign",
+            Self::BusStop => "bus stop",
+            Self::Fountain => "drinking fountain",
+            Self::BicycleStand => "bicycle stand",
         }
     }
 
@@ -68,6 +86,7 @@ impl FittingKind {
         match self {
             Self::Hydrant => HYDRANT_YELLOW,
             Self::StopSign => SIGN_RED,
+            Self::BusStop => BLUE,
             _ => blocks(self).first().map_or(IRON, |(_, _, color)| *color),
         }
     }
@@ -81,7 +100,9 @@ impl FittingKind {
             Self::LetterBox => 100.0,
             Self::Meter => 20.0,
             Self::BusShelter => 500.0,
-            Self::StopSign => 15.0,
+            Self::StopSign | Self::BicycleStand => 15.0,
+            Self::BusStop => 25.0,
+            Self::Fountain => 80.0,
         }
     }
 
@@ -97,7 +118,15 @@ impl FittingKind {
             Self::BusShelter => (3.4, 1.3, 2.5),
             // The plate is above whoever walks past.
             Self::StopSign => (0.08, 0.08, SIGN_M.0 + SIGN_M.1),
+            Self::BusStop => (0.1, 0.1, 2.75),
+            Self::Fountain => (0.45, 0.45, 0.95),
+            Self::BicycleStand => (0.75, 0.06, 0.85),
         }
+    }
+
+    /// Whether it marks where a bus stops.
+    fn is_bus_stop(self) -> bool {
+        matches!(self, Self::BusStop | Self::BusShelter)
     }
 }
 
@@ -190,7 +219,20 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         .iter()
         .map(|light| local(light.point))
         .collect();
-    let mut found = Vec::new();
+    let mut found = mapped(tile, &clear, &local, &point_at);
+    taken.extend(found.iter().map(|thing| local(thing.point)));
+    let known: Vec<(FittingKind, (f64, f64))> = tile
+        .standing
+        .iter()
+        .map(|thing| (thing.kind, local(thing.point)))
+        .collect();
+    // Whether the map has shown where things of a kind are about here.
+    let shown = |kind: FittingKind, at: (f64, f64)| {
+        known.iter().any(|(other, there)| {
+            (kind.is_bus_stop() && other.is_bus_stop())
+                || (kind == *other && (there.0 - at.0).hypot(there.1 - at.1) < NONE_MADE_UP_M)
+        })
+    };
     // Counted for every place there might be something, so that a thing's
     // number does not hang on what is in the way of others.
     let mut number_of_next = FIRST_NUMBER;
@@ -275,6 +317,9 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
                 let (Some(kind), Some((at, way, height_m))) = (kind, here) else {
                     continue;
                 };
+                if shown(kind, at) {
+                    continue;
+                }
                 let room_m = CLEAR_OF_OTHERS_M + kind.size_m().0 * 0.5;
                 let alone = taken
                     .iter()
@@ -293,6 +338,119 @@ pub fn fittings(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<Fitting> {
         }
     }
     found
+}
+
+/// What the map knows to stand in a tile. What it has in the road or on the
+/// pavement goes in line with the rest of what is on the pavement, and faces
+/// the road; what it has inside a building or a tree is left out.
+fn mapped(
+    tile: &BuiltTile,
+    clear: &Clear,
+    local: &dyn Fn(GeoPoint) -> (f64, f64),
+    point_at: &dyn Fn((f64, f64)) -> GeoPoint,
+) -> Vec<Fitting> {
+    let mut found: Vec<Fitting> = Vec::new();
+    for (thing, number) in tile.standing.iter().zip(FIRST_MAPPED_NUMBER..) {
+        let at = local(thing.point);
+        let turn = SeededRng::new(u64::from(number)).range(0.0, 2.0 * PI);
+        let (mut at, mut base_m, mut heading_rad) = (at, thing.base_m, turn);
+        let near = nearest_road(tile, at, local);
+        if let Some(near) = &near {
+            heading_rad = near.side.0.atan2(near.side.1) + PI;
+            if let Some((wide_m, begins_m)) = near.pavement
+                && near.away_m < near.half_m + begins_m + wide_m
+            {
+                let out_m = near.half_m + begins_m + wide_m * IN_FROM_KERB_SHARE;
+                at = (
+                    near.foot.0 + near.side.0 * out_m,
+                    near.foot.1 + near.side.1 * out_m,
+                );
+                base_m = near.height_m + (ROAD_LIFT_M - PAVEMENT_DROP_M) as f32;
+            }
+        }
+        let room_m = thing.kind.size_m().0 * 0.5;
+        let alone = found.iter().all(|other| {
+            let there = local(other.point);
+            (there.0 - at.0).hypot(there.1 - at.1) > room_m + other.kind.size_m().0 * 0.5
+        });
+        if alone && clear.with_room(at, near.map(|near| near.number), 0.0, room_m) {
+            found.push(Fitting {
+                number,
+                kind: thing.kind,
+                point: point_at(at),
+                base_m,
+                heading_rad,
+            });
+        }
+    }
+    found
+}
+
+/// The road nearest a place.
+struct NearRoad {
+    /// Its number in the tile.
+    number: usize,
+    /// How far its line is, in metres.
+    away_m: f64,
+    /// The nearest place on its line, in metres east and north.
+    foot: (f64, f64),
+    /// The way from there to the place, east and north, one metre long.
+    side: (f64, f64),
+    /// The height of the road there, in metres.
+    height_m: f32,
+    /// Half its width, in metres.
+    half_m: f64,
+    /// Its pavement, if it has one.
+    pavement: Option<(f64, f64)>,
+}
+
+/// The road for cars nearest to a place, by its edge, if one is within
+/// [`FACES_ROAD_M`] of it.
+fn nearest_road(
+    tile: &BuiltTile,
+    at: (f64, f64),
+    local: &dyn Fn(GeoPoint) -> (f64, f64),
+) -> Option<NearRoad> {
+    let mut best: Option<NearRoad> = None;
+    let roads = tile.roads.iter().enumerate();
+    for (number, road) in roads.filter(|(_, road)| along(road.kind).is_some()) {
+        let half_m = f64::from(road.width_m) * 0.5;
+        for pair in road.points.windows(2) {
+            let [from, to] = pair else { continue };
+            let (a, b) = (local(from.point), local(to.point));
+            let way = (b.0 - a.0, b.1 - a.1);
+            let length_m = way.0.hypot(way.1);
+            if length_m <= 0.0 {
+                continue;
+            }
+            let share = (((at.0 - a.0) * way.0 + (at.1 - a.1) * way.1) / (length_m * length_m))
+                .clamp(0.0, 1.0);
+            let foot = (a.0 + way.0 * share, a.1 + way.1 * share);
+            let out = (at.0 - foot.0, at.1 - foot.1);
+            let away_m = out.0.hypot(out.1);
+            let edge_m = away_m - half_m;
+            if edge_m > FACES_ROAD_M || best.as_ref().is_some_and(|b| b.away_m - b.half_m <= edge_m)
+            {
+                continue;
+            }
+            // On the line itself, the right of the way it runs.
+            let side = if away_m > 1e-3 {
+                (out.0 / away_m, out.1 / away_m)
+            } else {
+                (way.1 / length_m, -way.0 / length_m)
+            };
+            best = Some(NearRoad {
+                number,
+                away_m,
+                foot,
+                side,
+                height_m: from.height_m + (to.height_m - from.height_m) * share as f32,
+                half_m,
+                pavement: pavement(road.kind),
+            });
+        }
+    }
+    best
 }
 
 /// A box by its middle: metres out along the way a thing faces, metres to
@@ -340,6 +498,19 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
         ],
         FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
         FittingKind::Hydrant => &[],
+        FittingKind::BusStop => &[
+            ((0.0, 0.0, 1.3), (0.06, 0.06, 2.9), STEEL),
+            ((0.0, -0.24, 2.4), (0.42, 0.03, 0.55), BLUE),
+        ],
+        FittingKind::Fountain => &[
+            ((0.0, 0.0, 0.35), (0.28, 0.28, 1.0), STEEL),
+            ((0.0, 0.0, 0.9), (0.45, 0.4, 0.1), STEEL),
+        ],
+        FittingKind::BicycleStand => &[
+            ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
+            ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
+            ((0.0, 0.0, 0.825), (0.75, 0.05, 0.05), STEEL),
+        ],
     }
 }
 
@@ -360,7 +531,7 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
         for ((out, right, up), (long, deep, high), color) in blocks(fitting.kind) {
             let foot = site.moved(sin * out + cos * right, cos * out - sin * right);
             let size = (*deep, *long, *high);
-            add_box(mesh, &foot, (heading, 0.0, *up), size, linear(*color, 1.0));
+            add_block(mesh, &foot, (heading, 0.0, *up), size, linear(*color, 1.0));
         }
         match fitting.kind {
             FittingKind::StopSign => {
@@ -372,6 +543,34 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
             _ => {}
         }
     }
+}
+
+/// A box about a place `up_m` metres above a site and `out_m` metres along
+/// the way `heading_rad`, with its depth along that way, its length across
+/// it and its height, in metres. Its faces are flat to the light.
+fn add_block(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (heading_rad, out_m, up_m): (f64, f64, f64),
+    (deep, long, high): (f64, f64, f64),
+    color: [f32; 4],
+) {
+    let (sin, cos) = heading_rad.sin_cos();
+    let at = |(out, right): (f64, f64), up: f64| {
+        let out = out_m + out * deep * 0.5;
+        let right = right * long * 0.5;
+        site.world(
+            sin * out + cos * right,
+            cos * out - sin * right,
+            up_m + up * high * 0.5,
+        )
+    };
+    // Round the sides, each from its left foot as seen from outside.
+    let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)];
+    for (a, b) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+        mesh.quad([at(a, -1.0), at(b, -1.0), at(b, 1.0), at(a, 1.0)], color);
+    }
+    mesh.quad(corners.map(|corner| at(corner, 1.0)), color);
 }
 
 /// An eight-sided plate that faces the way `heading_rad`, `out_m` metres
@@ -421,8 +620,8 @@ fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
         }
     }
     let caps = (turn, 0.0, 0.42);
-    add_box(mesh, site, caps, (0.12, 0.4, 0.12), color);
-    add_box(mesh, site, (turn, 0.15, 0.42), (0.1, 0.14, 0.14), color);
+    add_block(mesh, site, caps, (0.12, 0.4, 0.12), color);
+    add_block(mesh, site, (turn, 0.15, 0.42), (0.1, 0.14, 0.14), color);
 }
 
 #[cfg(test)]
@@ -431,6 +630,7 @@ mod tests {
     use crate::Tree;
     use crate::TreeKind;
     use crate::lights::tests::street;
+    use crate::tile::Standing;
     use ow_math::Vec3;
 
     fn north_m(fitting: &Fitting) -> f64 {
@@ -444,6 +644,8 @@ mod tests {
     fn main_road() -> BuiltTile {
         let mut tile = street();
         tile.roads[0].kind = RoadKind::Major;
+        // Nothing the map knows of, so that all of it is made up.
+        tile.standing.clear();
         tile
     }
 
@@ -491,6 +693,46 @@ mod tests {
     }
 
     #[test]
+    fn what_the_map_knows_stands_there_and_none_is_made_up_beside_it() {
+        let at = |east_m: f64, north_m: f64| {
+            GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)
+        };
+        let thing = |kind, point| Standing {
+            kind,
+            point,
+            base_m: 12.0,
+        };
+        let mut tile = main_road();
+        let made_up = fittings(&tile, &[]);
+        tile.standing = vec![
+            // In the road, as the map often has them.
+            thing(FittingKind::BusStop, at(100.0, -2.0)),
+            thing(FittingKind::Bench, at(150.0, 40.0)),
+            thing(FittingKind::Bench, at(160.0, 9.0)),
+        ];
+        let found = fittings(&tile, &[]);
+        let stop = found[0];
+        assert_eq!(stop.kind, FittingKind::BusStop);
+        assert!((north_m(&stop) + 6.37).abs() < 0.1, "{stop:?}");
+        assert!((east_m(&stop) - 100.0).abs() < 0.2, "{stop:?}");
+        assert!(stop.heading_rad.cos() > 0.99, "{stop:?}");
+        // Out on the grass it stays where it is, on the ground.
+        assert!((north_m(&found[1]) - 40.0).abs() < 0.2 && found[1].base_m == 12.0);
+        // Beside the road it stays there too, and looks at the road.
+        assert!((north_m(&found[2]) - 9.0).abs() < 0.2, "{:?}", found[2]);
+        assert!(found[2].heading_rad.cos() < -0.99, "{:?}", found[2]);
+        // No shelter is made up anywhere, and no bench near those.
+        let near = |f: &Fitting| (east_m(f) - 155.0).abs() < 100.0;
+        for other in &found[3..] {
+            assert_ne!(other.kind, FittingKind::BusShelter);
+            assert!(other.kind != FittingKind::Bench || !near(other));
+        }
+        // What is still made up keeps its number and its place.
+        let kept = found[3..].iter().filter(|f| made_up.contains(f)).count();
+        assert!(kept > 5 && kept + 3 >= found.len() - 3, "{kept}");
+    }
+
+    #[test]
     fn a_stop_sign_faces_whoever_comes_to_it_on_their_right() {
         let mark = |at_end, crossing| RoadMark {
             road: 0,
@@ -517,7 +759,20 @@ mod tests {
     #[test]
     fn what_is_drawn_fits_the_room_it_takes_and_what_is_down_is_gone() {
         use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, StopSign};
-        for kind in [Bench, Bin, Hydrant, LetterBox, Meter, BusShelter, StopSign] {
+        use FittingKind::{BicycleStand, BusStop, Fountain};
+        let kinds = [
+            Bench,
+            Bin,
+            Hydrant,
+            LetterBox,
+            Meter,
+            BusShelter,
+            StopSign,
+            BusStop,
+            Fountain,
+            BicycleStand,
+        ];
+        for kind in kinds {
             let tile = main_road();
             let fitting = Fitting {
                 number: 7,

@@ -293,7 +293,9 @@ impl PlayServer {
                 kept.place.point.latitude_deg.to_radians(),
                 kept.place.point.longitude_deg.to_radians(),
             );
-            let Some(height_m) = self.ground.height_m(latitude_rad, longitude_rad) else {
+            let near_m = f64::from(kept.place.base_m);
+            let height_m = self.ground.surface_m(latitude_rad, longitude_rad, near_m);
+            let Some(height_m) = height_m else {
                 continue;
             };
             let place = Geodetic::new(

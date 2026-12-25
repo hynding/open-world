@@ -10,6 +10,7 @@
 //! the tile, from the same ground the terrain tiles hold, so that nothing
 //! floats or sinks.
 
+mod bridge;
 mod facade;
 mod fittings;
 mod lights;
@@ -17,8 +18,10 @@ mod mesh;
 mod paint;
 mod parking;
 mod polygon;
+mod shopfront;
 mod tile;
 
+pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{
@@ -35,5 +38,5 @@ pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Building, BuiltTile, BuiltTileError, GeoPoint, Label, LabelKind,
-    Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+    Place, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };

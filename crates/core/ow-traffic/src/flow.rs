@@ -61,6 +61,9 @@ rule_struct! {
 /// The kinds of road that carry traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RoadClass {
+    /// A road for through traffic alone, with no junctions, or a ramp to or
+    /// from one.
+    Motorway,
     /// A main road through a town.
     Major,
     /// A road that collects traffic from side streets.
@@ -71,9 +74,10 @@ pub enum RoadClass {
 
 impl RoadClass {
     /// The speed traffic holds on an open, dry road of this kind, in
-    /// metres per second: about 55, 45 and 30 kilometres per hour.
+    /// metres per second: about 100, 55, 45 and 30 kilometres per hour.
     pub fn speed_m_s(self) -> f64 {
         match self {
+            RoadClass::Motorway => 27.5,
             RoadClass::Major => 15.5,
             RoadClass::Minor => 12.5,
             RoadClass::Street => 8.5,
@@ -83,7 +87,7 @@ impl RoadClass {
     /// How busy this kind of road is next to the busiest kind, 0 to 1.
     pub fn busyness(self) -> f64 {
         match self {
-            RoadClass::Major => 1.0,
+            RoadClass::Motorway | RoadClass::Major => 1.0,
             RoadClass::Minor => 0.6,
             RoadClass::Street => 0.25,
         }
@@ -158,6 +162,7 @@ mod tests {
 
     #[test]
     fn main_roads_are_faster_and_busier() {
+        assert!(RoadClass::Motorway.speed_m_s() > RoadClass::Major.speed_m_s());
         assert!(RoadClass::Major.speed_m_s() > RoadClass::Street.speed_m_s());
         assert!(RoadClass::Major.busyness() > RoadClass::Street.busyness());
     }

@@ -1,13 +1,16 @@
 //! The built tile and its file format.
 
+use crate::fittings::FittingKind;
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 2;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 4;
 /// The oldest version of the format this crate still reads. Version 1 has
-/// no places.
+/// no places, versions before 3 do not say which roads are one-way or on
+/// bridges, and versions before 4 have nothing the map knows to stand along
+/// the streets.
 const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
@@ -112,7 +115,7 @@ pub struct RoadPoint {
 }
 
 /// One stretch of road.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Road {
     /// The centre line, in order.
     pub points: Vec<RoadPoint>,
@@ -120,19 +123,42 @@ pub struct Road {
     pub width_m: f32,
     /// The kind of way.
     pub kind: RoadKind,
+    /// Whether its cars all go the way the centre line runs.
+    pub one_way: bool,
+    /// The parts of it that are on bridges, each by the places of its first
+    /// and its last point in the centre line, in order.
+    pub bridges: Vec<(u16, u16)>,
 }
 
 /// The narrowest a lane of a main road is, in metres.
 const LANE_LEAST_M: f64 = 3.0;
+/// The narrowest a lane of a motorway is, in metres.
+const MOTORWAY_LANE_LEAST_M: f64 = 3.4;
 
 impl Road {
     /// How many lanes the road has for each way its cars go. The map does
     /// not say: a main road has as many as fit, others have one.
     pub fn lanes_each_way(&self) -> usize {
+        let share = if self.goes_one_way() { 1.0 } else { 0.5 };
+        let one_way_m = f64::from(self.width_m) * share;
         match self.kind {
-            RoadKind::Major => ((f64::from(self.width_m) * 0.5 / LANE_LEAST_M) as usize).max(1),
+            RoadKind::Major => ((one_way_m / LANE_LEAST_M) as usize).max(1),
+            RoadKind::Motorway => ((one_way_m / MOTORWAY_LANE_LEAST_M) as usize).max(1),
             _ => 1,
         }
+    }
+
+    /// Whether its cars all go one way: a motorway's always do.
+    pub fn goes_one_way(&self) -> bool {
+        self.one_way || self.kind == RoadKind::Motorway
+    }
+
+    /// Whether the stretch from one point of the centre line to the next is
+    /// on a bridge, by the place of the first of the two.
+    pub fn is_bridge(&self, from: usize) -> bool {
+        self.bridges
+            .iter()
+            .any(|(first, last)| (usize::from(*first)..usize::from(*last)).contains(&from))
     }
 }
 
@@ -218,6 +244,17 @@ pub struct Place {
     pub seed: u32,
 }
 
+/// Something small that the map says stands somewhere: a bench, a bus stop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Standing {
+    /// What it is.
+    pub kind: FittingKind,
+    /// Where the map has it.
+    pub point: GeoPoint,
+    /// The height of the ground there, in metres above the ellipsoid.
+    pub base_m: f32,
+}
+
 /// Why a built tile could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuiltTileError {
@@ -231,6 +268,9 @@ pub enum BuiltTileError {
     TooLong,
     /// A place names a building or a wall the tile does not have.
     BadPlace,
+    /// What is said of a road names one the tile does not have, or points
+    /// the road does not have.
+    BadRoad,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -240,6 +280,7 @@ impl fmt::Display for BuiltTileError {
             Self::BadAddress => write!(f, "built tile has an invalid address"),
             Self::UnknownKind(code) => write!(f, "built tile uses unknown kind code {code}"),
             Self::TooLong => write!(f, "built tile holds an over-long item"),
+            Self::BadRoad => write!(f, "built tile says more of a road it does not have"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -268,6 +309,8 @@ pub struct BuiltTile {
     pub labels: Vec<Label>,
     /// The places people go into.
     pub places: Vec<Place>,
+    /// What the map knows to stand along the streets and in the parks.
+    pub standing: Vec<Standing>,
 }
 
 macro_rules! coded {
@@ -290,6 +333,10 @@ coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3 });
 coded!(RoadKind {
     Motorway = 0, Major = 1, Minor = 2, Residential = 3, Service = 4, Path = 5, Rail = 6,
     Runway = 7,
+});
+coded!(FittingKind {
+    Bench = 0, Bin = 1, Hydrant = 2, LetterBox = 3, Meter = 4, BusShelter = 5, StopSign = 6,
+    BusStop = 7, Fountain = 8, BicycleStand = 9,
 });
 coded!(TreeKind { Broadleaf = 0, Conifer = 1, Palm = 2 });
 coded!(LabelKind { City = 0, Neighbourhood = 1, Landmark = 2, Road = 3, Water = 4, Peak = 5 });
@@ -368,6 +415,7 @@ impl BuiltTile {
             trees: Vec::new(),
             labels: Vec::new(),
             places: Vec::new(),
+            standing: Vec::new(),
         }
     }
 
@@ -378,6 +426,7 @@ impl BuiltTile {
             && self.trees.is_empty()
             && self.labels.is_empty()
             && self.places.is_empty()
+            && self.standing.is_empty()
     }
 
     /// The lowest and highest heights of anything in the tile, in metres
@@ -397,6 +446,9 @@ impl BuiltTile {
         }
         for tree in &self.trees {
             include(tree.base_m, tree.base_m + tree.height_m);
+        }
+        for thing in &self.standing {
+            include(thing.base_m, thing.base_m + thing.kind.size_m().2 as f32);
         }
         for label in &self.labels {
             include(label.height_m, label.height_m);
@@ -524,6 +576,31 @@ impl BuiltTile {
             w.u8(place.kind);
             w.varint(u64::from(place.seed));
         }
+
+        // What there is to say of a road beyond its line, for the few that
+        // need it.
+        let further = self.roads.iter().enumerate();
+        let further: Vec<(usize, &Road)> = further
+            .filter(|(_, road)| road.one_way || !road.bridges.is_empty())
+            .collect();
+        w.varint(further.len() as u64);
+        for (index, road) in further {
+            w.varint(index as u64);
+            w.u8(u8::from(road.one_way));
+            w.varint(road.bridges.len() as u64);
+            for (first, last) in &road.bridges {
+                w.varint(u64::from(*first));
+                w.varint(u64::from(*last));
+            }
+        }
+
+        w.varint(self.standing.len() as u64);
+        coder.restart();
+        for thing in &self.standing {
+            coder.write(&mut w, thing.point);
+            write_height(&mut w, thing.base_m);
+            w.u8(thing.kind.code());
+        }
         w.into_bytes()
     }
 
@@ -596,6 +673,7 @@ impl BuiltTile {
                 points,
                 width_m: read_height(&mut r)?,
                 kind: RoadKind::from_code(r.u8()?)?,
+                ..Road::default()
             });
         }
 
@@ -656,6 +734,34 @@ impl BuiltTile {
                 });
             }
         }
+        // At least 3 bytes for a road, 2 for a bridge.
+        if version >= 3 {
+            for _ in 0..r.count(3)? {
+                let index = usize::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
+                let road = roads.get_mut(index).ok_or(BuiltTileError::BadRoad)?;
+                road.one_way = r.u8()? & 1 != 0;
+                for _ in 0..r.count(2)? {
+                    let first = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
+                    let last = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
+                    if first >= last || usize::from(last) >= road.points.len() {
+                        return Err(BuiltTileError::BadRoad);
+                    }
+                    road.bridges.push((first, last));
+                }
+            }
+        }
+        // At least 4 bytes each.
+        let mut standing = Vec::new();
+        if version >= 4 {
+            coder.restart();
+            for _ in 0..r.count(4)? {
+                standing.push(Standing {
+                    point: coder.read(&mut r)?,
+                    base_m: read_height(&mut r)?,
+                    kind: FittingKind::from_code(r.u8()?)?,
+                });
+            }
+        }
         Ok(Self {
             id,
             buildings,
@@ -663,6 +769,7 @@ impl BuiltTile {
             trees,
             labels,
             places,
+            standing,
         })
     }
 }
@@ -708,6 +815,7 @@ pub(crate) mod tests {
                 ],
                 width_m: 9.0,
                 kind: RoadKind::Residential,
+                ..Road::default()
             }],
             trees: vec![Tree {
                 point: at(30.0, 5.0),
@@ -731,6 +839,11 @@ pub(crate) mod tests {
                 floor_m: 12.5,
                 kind: 4,
                 seed: 77,
+            }],
+            standing: vec![Standing {
+                kind: FittingKind::Bench,
+                point: at(-10.0, -14.0),
+                base_m: 12.2,
             }],
         }
     }
@@ -769,6 +882,8 @@ pub(crate) mod tests {
         assert_eq!((back.places[0].kind, back.places[0].seed), (4, 77));
         assert!((back.places[0].along - 0.5).abs() < 1e-4);
         assert!((back.places[0].floor_m - 12.5).abs() < 0.006);
+        assert_eq!(back.standing[0].kind, FittingKind::Bench);
+        assert!((back.standing[0].base_m - 12.2).abs() < 0.006);
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
     }
@@ -777,20 +892,65 @@ pub(crate) mod tests {
     fn a_version_one_tile_still_reads_and_has_no_places() {
         let mut tile = sample();
         tile.places.clear();
+        tile.standing.clear();
         let mut bytes = tile.encode();
-        // Version 1 is the same bytes without the count of places, and
-        // says 1 where version 2 says 2.
-        assert_eq!(bytes[4], 2);
+        // Version 1 is the same bytes without the counts of places, of roads
+        // there is more to say of and of what stands along them, and says 1
+        // where version 4 says 4.
+        assert_eq!(bytes[4], 4);
         bytes[4] = 1;
-        assert_eq!(bytes.pop(), Some(0));
+        assert_eq!(bytes.split_off(bytes.len() - 3), [0, 0, 0]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 3;
+        bytes[4] = 5;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(3)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(5)))
         ));
+    }
+
+    #[test]
+    fn a_version_two_tile_still_reads_and_every_road_goes_both_ways() {
+        let mut tile = sample();
+        tile.standing.clear();
+        let mut bytes = tile.encode();
+        bytes[4] = 2;
+        assert_eq!(bytes.split_off(bytes.len() - 2), [0, 0]);
+        let back = BuiltTile::decode(&bytes).unwrap();
+        assert_eq!(back.places.len(), 1);
+        assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
+    }
+
+    #[test]
+    fn a_version_three_tile_still_reads_with_nothing_on_the_map_along_it() {
+        let mut tile = sample();
+        tile.roads[0].one_way = true;
+        tile.standing.clear();
+        let mut bytes = tile.encode();
+        bytes[4] = 3;
+        assert_eq!(bytes.pop(), Some(0));
+        let back = BuiltTile::decode(&bytes).unwrap();
+        assert!(back.roads[0].one_way && back.standing.is_empty());
+    }
+
+    #[test]
+    fn a_road_keeps_its_direction_and_its_bridges() {
+        let mut tile = sample();
+        tile.roads.push(tile.roads[0].clone());
+        tile.roads[1].one_way = true;
+        tile.roads[1].bridges = vec![(0, 1), (1, 2)];
+        let back = BuiltTile::decode(&tile.encode()).unwrap();
+        assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
+        assert!(back.roads[1].one_way);
+        assert_eq!(back.roads[1].bridges, [(0, 1), (1, 2)]);
+        assert!(back.roads[1].is_bridge(1) && !back.roads[1].is_bridge(2));
+        // A bridge to a point the road does not have is refused.
+        tile.roads[1].bridges = vec![(1, 3)];
+        assert_eq!(
+            BuiltTile::decode(&tile.encode()),
+            Err(BuiltTileError::BadRoad)
+        );
     }
 
     #[test]

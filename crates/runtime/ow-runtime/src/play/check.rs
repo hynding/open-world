@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 mod blackout;
 mod body_lead;
 mod breach;
+mod bridge;
 mod collide;
 mod craft_lead;
 mod crossing;
@@ -68,6 +69,7 @@ mod wheel;
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
+pub use bridge::{BridgeReport, check_bridge};
 pub use collide::{CollideReport, check_collide};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -172,6 +174,18 @@ const LIT_ROAD_HALF_M: f64 = 27.6;
 /// begins and ends, in metres. What stands on its pavement is in the car's
 /// way.
 const FURNISHED_ROAD_M: (f64, f64, f64) = (-4.4, 110.0, 230.0);
+/// Where the made-up bridge crosses over the motorway, in metres east and
+/// north of the start: in front of the parked car.
+const BRIDGE_MIDDLE_M: (f64, f64) = (3.5, 145.0);
+/// How high the bridge is above the ground there, in metres.
+const BRIDGE_UP_M: f64 = 6.5;
+/// Half the length of the level part of the bridge, in metres.
+const BRIDGE_LEVEL_HALF_M: f64 = 25.0;
+/// Where the bridge begins and ends, in metres north of the start.
+const BRIDGE_BEGINS_M: f64 = 60.0;
+const BRIDGE_ENDS_M: f64 = 230.0;
+/// How far west and east of the start the motorway goes, in metres.
+const MOTORWAY_REACH_M: f64 = 260.0;
 /// How tall the young trees are, in metres.
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How many trees the grove has along each side.
@@ -260,6 +274,9 @@ struct Coast {
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
+    /// Whether a street goes over a motorway on a bridge, across the way
+    /// north.
+    bridge: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
@@ -315,6 +332,7 @@ impl Coast {
             hangar_north_m: None,
             mole_north_m: None,
             crossroads: false,
+            bridge: false,
             lit_road_north_m: None,
             furnished_road: false,
             deck_north_m: None,
@@ -397,6 +415,7 @@ impl Coast {
                 .collect(),
             width_m,
             kind,
+            ..Road::default()
         })
         .collect()
     }
@@ -418,7 +437,48 @@ impl Coast {
             ],
             width_m: STREET_WIDTH_M,
             kind: RoadKind::Residential,
+            ..Road::default()
         }
+    }
+
+    /// The street that goes over a bridge, and the one-way motorway that
+    /// runs east under it.
+    fn bridged_roads(&self) -> [Road; 2] {
+        let point = |east_m: f64, north_m: f64, up_m: f64| {
+            let at = self.place(east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: (coast_height_m(north_m) + up_m) as f32,
+            }
+        };
+        let (east_m, middle_m) = BRIDGE_MIDDLE_M;
+        let level_m = coast_height_m(middle_m) + BRIDGE_UP_M;
+        let deck = |north_m: f64| point(east_m, north_m, level_m - coast_height_m(north_m));
+        let street = Road {
+            points: vec![
+                point(east_m, 5.0, 0.0),
+                point(east_m, BRIDGE_BEGINS_M, 0.0),
+                deck(middle_m - BRIDGE_LEVEL_HALF_M),
+                deck(middle_m + BRIDGE_LEVEL_HALF_M),
+                point(east_m, BRIDGE_ENDS_M, 0.0),
+                point(east_m, BRIDGE_ENDS_M + 20.0, 0.0),
+            ],
+            width_m: 10.0,
+            kind: RoadKind::Minor,
+            bridges: vec![(1, 4)],
+            ..Road::default()
+        };
+        let motorway = Road {
+            points: vec![
+                point(-MOTORWAY_REACH_M, middle_m, 0.0),
+                point(MOTORWAY_REACH_M, middle_m, 0.0),
+            ],
+            width_m: 14.0,
+            kind: RoadKind::Motorway,
+            one_way: true,
+            ..Road::default()
+        };
+        [street, motorway]
     }
 
     /// A main road running north beside the car's way.
@@ -434,6 +494,7 @@ impl Coast {
             points: vec![end(FURNISHED_ROAD_M.1), end(FURNISHED_ROAD_M.2)],
             width_m: 12.0,
             kind: RoadKind::Major,
+            ..Road::default()
         }
     }
 
@@ -456,6 +517,7 @@ impl Coast {
             points,
             width_m: STREET_WIDTH_M,
             kind: RoadKind::Residential,
+            ..Road::default()
         }
     }
 
@@ -645,6 +707,12 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
             {
                 things.roads.extend(self.crossing_roads());
+            }
+            if self.bridge
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.roads.extend(self.bridged_roads());
             }
             if self.town {
                 let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);

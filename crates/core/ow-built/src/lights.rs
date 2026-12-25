@@ -328,7 +328,7 @@ pub struct StreetLightMeshes {
 /// that way and `up_m` metres up, with its length, width and thickness, all
 /// in metres. Its faces share their corners: there are hundreds of these
 /// in a tile and each is a few pixels across.
-pub(crate) fn add_box(
+fn add_box(
     mesh: &mut BuiltMesh,
     site: &Site,
     (heading_rad, out_m, up_m): (f64, f64, f64),
@@ -501,6 +501,7 @@ pub(crate) mod tests {
             points: vec![at(0.0), at(100.0), at(300.0)],
             width_m: 9.0,
             kind: RoadKind::Residential,
+            ..Road::default()
         }];
         tile
     }
@@ -554,6 +555,7 @@ pub(crate) mod tests {
                 .to_vec(),
             width_m: 6.0,
             kind: RoadKind::Service,
+            ..Road::default()
         });
         let numbers: Vec<u32> = street_lights(&tile).iter().map(|l| l.number).collect();
         assert_eq!(numbers, [0, 2, 4]);

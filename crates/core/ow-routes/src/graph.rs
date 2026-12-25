@@ -8,6 +8,9 @@ const JOIN_WITHIN_M: f64 = 1.5;
 /// The size of the squares used to find lines and junctions near a point,
 /// in metres.
 const CELL_M: f64 = 40.0;
+/// Ways further apart than this in height where they cross do not meet, in
+/// metres.
+const OVER_OR_UNDER_M: f64 = 2.5;
 /// How fast a person walks a route, in metres per second.
 const WALKING_M_S: f64 = 1.4;
 
@@ -29,6 +32,9 @@ pub struct WayClass {
     pub drive: bool,
     /// The speed cars travel on it, in metres per second.
     pub drive_m_s: f64,
+    /// Whether cars may only go the way it was given, from its first point
+    /// to its last.
+    pub one_way: bool,
 }
 
 impl WayClass {
@@ -39,6 +45,7 @@ impl WayClass {
             walk: true,
             drive: true,
             drive_m_s,
+            one_way: false,
         }
     }
 
@@ -48,6 +55,7 @@ impl WayClass {
             walk: true,
             drive: false,
             drive_m_s: 0.0,
+            one_way: false,
         }
     }
 
@@ -57,6 +65,15 @@ impl WayClass {
             walk: false,
             drive: true,
             drive_m_s,
+            one_way: false,
+        }
+    }
+
+    /// The same, for cars going one way only.
+    pub const fn one_way(self) -> Self {
+        Self {
+            one_way: true,
+            ..self
         }
     }
 
@@ -77,6 +94,8 @@ pub struct Route {
     /// The line to follow, in metres east and north on the graph's plane,
     /// from the junction nearest the start to the one nearest the end.
     pub points: Vec<(f64, f64)>,
+    /// How high the ways are at each of those points, in metres.
+    pub heights: Vec<f64>,
     /// The length of that line, in metres.
     pub length_m: f64,
     /// The time it takes, in seconds.
@@ -88,6 +107,8 @@ struct Link {
     to: u32,
     length_m: f64,
     class: WayClass,
+    /// Whether it goes back along a one-way road.
+    backwards: bool,
 }
 
 /// One straight piece of a way, as it was given.
@@ -95,6 +116,8 @@ struct Link {
 struct Piece {
     a: (f64, f64),
     b: (f64, f64),
+    /// The height at each end, in metres.
+    heights: (f64, f64),
     way: u32,
     class: WayClass,
 }
@@ -102,13 +125,15 @@ struct Piece {
 /// Roads and paths as junctions and the stretches between them.
 ///
 /// Add every way with [`RoadGraph::add_way`], then ask for routes. Ways
-/// that touch or cross are joined where they do, so a bridge is joined to
-/// the road beneath it; the data has nothing to tell them apart.
+/// that touch or cross are joined where they do, unless one passes well over
+/// the other on a bridge.
 #[derive(Debug, Clone, Default)]
 pub struct RoadGraph {
     pieces: Vec<Piece>,
     ways: u32,
     nodes: Vec<(f64, f64)>,
+    /// The height of each junction or bend, in metres.
+    heights: Vec<f64>,
     links: Vec<Vec<Link>>,
     near: BTreeMap<(i64, i64), Vec<u32>>,
     built: bool,
@@ -123,6 +148,13 @@ fn cell(point: (f64, f64)) -> (i64, i64) {
 
 fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+impl Piece {
+    /// How high it is a share of the way along, in metres.
+    fn height_m(&self, share: f64) -> f64 {
+        self.heights.0 + (self.heights.1 - self.heights.0) * share
+    }
 }
 
 /// Where two straight pieces meet, as the share of the way along each, if
@@ -180,16 +212,30 @@ impl RoadGraph {
     /// Adds a way along `points`, in metres east and north. Points that
     /// are not finite end the way there.
     pub fn add_way(&mut self, points: &[(f64, f64)], class: WayClass) {
+        self.add_way_at(points, &[], class);
+    }
+
+    /// Adds a way along `points` with the height of each in metres, so that
+    /// a bridge is told from the road under it. A height that is missing is
+    /// taken as zero.
+    pub fn add_way_at(&mut self, points: &[(f64, f64)], heights: &[f64], class: WayClass) {
+        let height = |index: usize| heights.get(index).copied().unwrap_or(0.0);
         let way = self.ways;
         self.ways += 1;
         self.built = false;
-        for pair in points.windows(2) {
+        for (index, pair) in points.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
                 break;
             }
             if distance(a, b) > 1e-6 {
-                self.pieces.push(Piece { a, b, way, class });
+                self.pieces.push(Piece {
+                    a,
+                    b,
+                    heights: (height(index), height(index + 1)),
+                    way,
+                    class,
+                });
             }
         }
     }
@@ -205,7 +251,7 @@ impl RoadGraph {
         self.nodes.len()
     }
 
-    fn node_at(&mut self, point: (f64, f64)) -> u32 {
+    fn node_at(&mut self, point: (f64, f64), height_m: f64) -> u32 {
         let home = cell(point);
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -224,6 +270,7 @@ impl RoadGraph {
         }
         let node = self.nodes.len() as u32;
         self.nodes.push(point);
+        self.heights.push(height_m);
         self.links.push(Vec::new());
         self.near.entry(home).or_default().push(node);
         node
@@ -233,6 +280,7 @@ impl RoadGraph {
     /// first route after ways were added.
     fn build(&mut self) {
         self.nodes.clear();
+        self.heights.clear();
         self.links.clear();
         self.near.clear();
         // Which pieces pass through each square.
@@ -260,7 +308,9 @@ impl RoadGraph {
                     if p.way == q.way {
                         continue;
                     }
-                    if let Some((t, u)) = meeting(p, q) {
+                    if let Some((t, u)) = meeting(p, q)
+                        && (p.height_m(t) - q.height_m(u)).abs() < OVER_OR_UNDER_M
+                    {
                         cuts[*first as usize].push(t);
                         cuts[*second as usize].push(u);
                     }
@@ -278,9 +328,9 @@ impl RoadGraph {
                     piece.a.1 + (piece.b.1 - piece.a.1) * share,
                 )
             };
-            let mut from = self.node_at(at(0.0));
+            let mut from = self.node_at(at(0.0), piece.height_m(0.0));
             for share in shares.into_iter().skip(1) {
-                let to = self.node_at(at(share));
+                let to = self.node_at(at(share), piece.height_m(share));
                 if to == from {
                     continue;
                 }
@@ -289,11 +339,13 @@ impl RoadGraph {
                     to,
                     length_m,
                     class: piece.class,
+                    backwards: false,
                 });
                 self.links[to as usize].push(Link {
                     to: from,
                     length_m,
                     class: piece.class,
+                    backwards: piece.class.one_way,
                 });
                 from = to;
             }
@@ -353,6 +405,26 @@ impl RoadGraph {
         }
         let start = self.nearest(from, travel)?;
         let goal = self.nearest(to, travel)?;
+        // Where the ways known stop short, one-way roads may lead nowhere:
+        // a way against one is better than none.
+        let with_the_traffic = travel == Travel::Drive;
+        self.quickest(start, goal, travel, with_the_traffic)
+            .or_else(|| {
+                with_the_traffic
+                    .then(|| self.quickest(start, goal, travel, false))
+                    .flatten()
+            })
+    }
+
+    /// The quickest way from one junction to another, keeping to the way
+    /// the traffic goes on one-way roads or not.
+    fn quickest(
+        &self,
+        start: u32,
+        goal: u32,
+        travel: Travel,
+        with_the_traffic: bool,
+    ) -> Option<Route> {
         let goal_at = self.nodes[goal as usize];
         // The fastest anything goes, so the guess of what is left never
         // overshoots.
@@ -379,6 +451,9 @@ impl RoadGraph {
             }
             let so_far = best[node as usize];
             for link in &self.links[node as usize] {
+                if link.backwards && with_the_traffic {
+                    continue;
+                }
                 let Some(seconds) = link.class.seconds(link.length_m, travel) else {
                     continue;
                 };
@@ -397,6 +472,7 @@ impl RoadGraph {
             return None;
         }
         let mut points = vec![goal_at];
+        let mut heights = vec![self.heights[goal as usize]];
         let mut node = goal;
         while node != start {
             node = came_from[node as usize];
@@ -404,14 +480,17 @@ impl RoadGraph {
                 return None;
             }
             points.push(self.nodes[node as usize]);
+            heights.push(self.heights[node as usize]);
         }
         points.reverse();
+        heights.reverse();
         let length_m = points
             .windows(2)
             .map(|pair| distance(pair[0], pair[1]))
             .sum();
         Some(Route {
             points,
+            heights,
             length_m,
             seconds: best[goal as usize],
         })
@@ -464,6 +543,41 @@ mod tests {
                 .windows(2)
                 .all(|pair| distance(pair[0], pair[1]) <= 141.5)
         );
+    }
+
+    #[test]
+    fn a_bridge_is_not_joined_to_the_road_under_it() {
+        let mut graph = RoadGraph::new();
+        let street = WayClass::street(8.0);
+        graph.add_way_at(&[(0.0, -100.0), (0.0, 100.0)], &[6.0, 6.0], street);
+        graph.add_way_at(&[(-100.0, 0.0), (100.0, 0.0)], &[0.0, 0.0], street);
+        let (from, to) = ((0.0, -100.0), (100.0, 0.0));
+        assert_eq!(graph.route(from, to, Travel::Walk), None);
+        // Level with each other they are.
+        let mut graph = RoadGraph::new();
+        graph.add_way_at(&[(0.0, -100.0), (0.0, 100.0)], &[1.0, 1.0], street);
+        graph.add_way_at(&[(-100.0, 0.0), (100.0, 0.0)], &[0.0, 0.0], street);
+        let route = graph.route(from, to, Travel::Walk).unwrap();
+        assert_eq!(route.heights.len(), route.points.len());
+        assert!((route.length_m - 200.0).abs() < 0.5, "{route:?}");
+    }
+
+    #[test]
+    fn a_car_goes_round_rather_than_against_a_one_way_road() {
+        let mut graph = RoadGraph::new();
+        let street = WayClass::street(8.0);
+        // Given from east to west.
+        graph.add_way(&[(100.0, 0.0), (0.0, 0.0)], street.one_way());
+        let (from, to) = ((0.0, 0.0), (100.0, 0.0));
+        // With no other way it is better than none.
+        assert!((graph.route(from, to, Travel::Drive).unwrap().length_m - 100.0).abs() < 0.5);
+        graph.add_way(
+            &[(0.0, 0.0), (0.0, 50.0), (100.0, 50.0), (100.0, 0.0)],
+            street,
+        );
+        assert!((graph.route(from, to, Travel::Drive).unwrap().length_m - 200.0).abs() < 0.5);
+        assert!((graph.route(to, from, Travel::Drive).unwrap().length_m - 100.0).abs() < 0.5);
+        assert!((graph.route(from, to, Travel::Walk).unwrap().length_m - 100.0).abs() < 0.5);
     }
 
     #[test]

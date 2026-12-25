@@ -230,6 +230,7 @@ fn city_block(id: TileId) -> BuiltTile {
             ],
             width_m: 8.0,
             kind: RoadKind::Residential,
+            ..Road::default()
         }],
         trees: vec![Tree {
             point: point(0.0004, 0.00015),
@@ -246,6 +247,7 @@ fn city_block(id: TileId) -> BuiltTile {
             rank: 1,
         }],
         places: Vec::new(),
+        ..BuiltTile::empty(id)
     }
 }
 

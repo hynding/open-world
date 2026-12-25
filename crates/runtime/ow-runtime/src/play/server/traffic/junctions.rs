@@ -151,6 +151,7 @@ pub(in crate::play::server) type RoadEnd = (usize, bool);
 /// How a class of road is drawn from the map, if cars drive on it.
 pub(super) fn class_of(kind: ow_built::RoadKind) -> Option<RoadClass> {
     match kind {
+        ow_built::RoadKind::Motorway => Some(RoadClass::Motorway),
         ow_built::RoadKind::Major => Some(RoadClass::Major),
         ow_built::RoadKind::Minor => Some(RoadClass::Minor),
         ow_built::RoadKind::Residential => Some(RoadClass::Street),
@@ -168,10 +169,11 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
             (point.point.longitude_deg * 1.0e6).round() as i64,
         )
     };
-    /// Road ends that share a point, with the width of each road.
+    /// Road ends that share a point, with the width of each road and
+    /// whether its cars come to the point and leave by it.
     #[derive(Default)]
     struct Meeting {
-        ends: Vec<(RoadEnd, Arm, f64)>,
+        ends: Vec<(RoadEnd, Arm, f64, (bool, bool))>,
         /// The widest road that goes straight through here, in metres.
         through_m: f64,
     }
@@ -215,12 +217,25 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
                 (number, at_end),
                 Arm { heading_rad, class },
                 f64::from(road.width_m),
+                if road.goes_one_way() {
+                    (at_end, !at_end)
+                } else {
+                    (true, true)
+                },
             ));
         }
     }
     let mut stops = BTreeMap::new();
     for ((latitude, longitude), meeting) in meetings {
-        let arms: Vec<Arm> = meeting.ends.iter().map(|(_, arm, _)| *arm).collect();
+        let arms: Vec<Arm> = meeting.ends.iter().map(|(_, arm, ..)| *arm).collect();
+        if arms.iter().all(|arm| arm.class == RoadClass::Motorway) {
+            // Nobody stops on a motorway: ramps run into it.
+            continue;
+        }
+        let ways: Vec<(bool, bool)> = meeting.ends.iter().map(|(.., ways)| *ways).collect();
+        if meeting.through_m == 0.0 && nobody_crosses(&ways) {
+            continue;
+        }
         let run = if meeting.through_m > 0.0 {
             // A road that is not cut here goes first.
             vec![Control::GiveWay; arms.len()]
@@ -234,13 +249,13 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         let junction = ow_math::SeededRng::new(latitude as u64)
             .fork(longitude as u64)
             .next_u64();
-        for (index, (end, _, _)) in meeting.ends.iter().enumerate() {
+        for (index, (end, ..)) in meeting.ends.iter().enumerate() {
             let widest_m = meeting
                 .ends
                 .iter()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
-                .map(|(_, (_, _, width_m))| *width_m)
+                .map(|(_, (_, _, width_m, _))| *width_m)
                 .fold(meeting.through_m, f64::max);
             stops.insert(
                 *end,
@@ -254,6 +269,20 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         }
     }
     stops
+}
+
+/// Whether no two cars can want the same road out of a place where roads
+/// meet, by whether cars come to it and leave it along each. So it is where
+/// a road divides into one for each way, and wherever cars come by one road
+/// alone.
+fn nobody_crosses(ways: &[(bool, bool)]) -> bool {
+    let count = |wanted: (bool, bool)| ways.iter().filter(|way| **way == wanted).count();
+    let (both, only_in, only_out) = (
+        count((true, true)),
+        count((true, false)),
+        count((false, true)),
+    );
+    both + only_in <= 1 || (both, only_in, only_out) == (1, 1, 1)
 }
 
 /// What is painted at the ends of a tile's roads: a line wherever cars

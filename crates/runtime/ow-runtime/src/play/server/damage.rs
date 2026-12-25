@@ -66,6 +66,15 @@ const POST_FOOT_KG: f64 = 35.0;
 /// The part of a thing along the street that has to give way for it to come
 /// off its fixings, as a share of what it weighs.
 const FITTING_FOOT_SHARE: f64 = 0.4;
+/// How fast something knocked off the pavement goes, as a share of the speed
+/// of the car that struck it, how fast it is thrown up, in metres per second,
+/// and how far ahead of where it stood it starts, in metres.
+const FITTING_KEEP_SPEED: f32 = 1.2;
+const FITTING_LIFT_M_S: f32 = 2.5;
+const FITTING_AHEAD_M: f32 = 0.4;
+/// The most of it that has to, in kilograms: a bus shelter is mostly roof and
+/// glass on thin posts.
+const FITTING_FOOT_MOST_KG: f64 = 70.0;
 /// The slimmest and the widest that a thing along the street is to run
 /// into, as a radius in metres.
 const FITTING_RADIUS_M: (f64, f64) = (0.06, 0.45);
@@ -196,7 +205,7 @@ impl Trunk {
                     * self.top.material().density_kg_m3()
             }
             Top::Lamp => POST_FOOT_KG,
-            Top::Fitting(kind) => kind.mass_kg() * FITTING_FOOT_SHARE,
+            Top::Fitting(kind) => (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG),
         }
     }
 }
@@ -461,10 +470,14 @@ impl Damage {
                 let value = f32::from(value) / 255.0;
                 value * value
             });
+            // Something light goes off ahead of the car that hit it rather
+            // than under it.
+            let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
+            let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
+            let velocity = along * FITTING_KEEP_SPEED + up * FITTING_LIFT_M_S;
             self.throw(
                 context,
-                Transform::from_translation(frame.to_world(DVec3::new(0.0, high * 0.5, 0.0)))
-                    .with_rotation(rotation),
+                Transform::from_translation(clear).with_rotation(rotation),
                 Shape::Cuboid {
                     half_extents_m: whole * 0.5,
                 },

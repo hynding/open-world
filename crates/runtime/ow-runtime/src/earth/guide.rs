@@ -40,7 +40,8 @@ pub struct Guide {
     pub name: String,
     /// Where it is.
     pub target: Geodetic,
-    /// The line to follow, from the player to the place.
+    /// The line to follow, from the player to the place, at the height of
+    /// the road where it is on one.
     pub line: Vec<Geodetic>,
     /// The length of the line, in metres.
     pub length_m: f64,
@@ -132,14 +133,25 @@ pub fn plan<'a>(
             .iter()
             .any(|point| (point.0 - middle.0).hypot(point.1 - middle.1) <= reach)
         {
-            graph.add_way(&points, class);
+            let heights: Vec<f64> = road
+                .points
+                .iter()
+                .map(|point| f64::from(point.height_m))
+                .collect();
+            let class = if road.goes_one_way() {
+                class.one_way()
+            } else {
+                class
+            };
+            graph.add_way_at(&points, &heights, class);
         }
     }
     let travel = if driving { Travel::Drive } else { Travel::Walk };
-    let back = |point: (f64, f64)| {
+    let raised = |point: (f64, f64), height_m: f64| {
         let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
-        Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0)
+        Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
     };
+    let back = |point: (f64, f64)| raised(point, 0.0);
     let straight = end.0.hypot(end.1);
     let found = graph.route((0.0, 0.0), end, travel).filter(|route| {
         // A way that starts further off than the place itself is no help.
@@ -156,7 +168,8 @@ pub fn plan<'a>(
             );
             let off_road = first.0.hypot(first.1) + (end.0 - last.0).hypot(end.1 - last.1);
             let mut line = vec![back((0.0, 0.0))];
-            line.extend(route.points.iter().copied().map(back));
+            let along = route.points.iter().zip(&route.heights);
+            line.extend(along.map(|(point, height_m)| raised(*point, *height_m)));
             line.push(back(end));
             Guide {
                 name: name.to_owned(),
@@ -211,7 +224,10 @@ impl Guide {
             .collect();
         // Points close enough together to follow the ground.
         let mut path: Vec<(f64, f64)> = Vec::new();
-        for pair in flat.windows(2) {
+        // How high the road is there, where the line follows one: a bridge
+        // is above the ground.
+        let mut road_m: Vec<f64> = Vec::new();
+        for (pair, ends) in flat.windows(2).zip(self.line.windows(2)) {
             let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
             let pieces = (length / RIBBON_STEP_M).ceil().max(1.0) as usize;
             for piece in 0..pieces {
@@ -220,6 +236,12 @@ impl Guide {
                     pair[0].0 + (pair[1].0 - pair[0].0) * along,
                     pair[0].1 + (pair[1].1 - pair[0].1) * along,
                 ));
+                let (from_m, to_m) = (ends[0].height_m, ends[1].height_m);
+                road_m.push(if from_m == 0.0 || to_m == 0.0 {
+                    f64::MIN
+                } else {
+                    from_m + (to_m - from_m) * along
+                });
             }
         }
         path.push(*flat.last()?);
@@ -240,7 +262,8 @@ impl Guide {
             let side = (north / length, -east / length);
             let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
             height = ground_m(at.latitude_rad, at.longitude_rad).or(height);
-            let up = height? + RIBBON_LIFT_M;
+            let road_m = road_m.get(index).copied().unwrap_or(f64::MIN);
+            let up = height?.max(road_m) + RIBBON_LIFT_M;
             for sign in [-0.5, 0.5] {
                 let corner = Geodetic::from_ecef(frame.to_world(DVec3::new(
                     point.0 + side.0 * sign * RIBBON_WIDTH_M,
@@ -300,6 +323,7 @@ mod tests {
                 .collect(),
             width_m: 7.0,
             kind,
+            ..Road::default()
         }
     }
 

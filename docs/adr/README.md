@@ -58,5 +58,8 @@ core crate, and any exception to the engineering standards.
 | [0050](0050-streets-are-painted-from-their-kind.md) | Streets are painted from their kind |
 | [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |
 | [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
+| [0053](0053-shops-have-fronts.md) | Shops have fronts |
+| [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |
+| [0055](0055-things-the-map-knows-stand-where-it-has-them.md) | What the map knows to stand along a street stands where the map has it |
 | [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
 | [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |

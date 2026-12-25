@@ -266,7 +266,10 @@ impl PlayServer {
         let (east, north) = unit.dog.step(dt, &sees, &rules);
         if east != 0.0 || north != 0.0 {
             let mut next = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
-            match self.ground.height_m(next.latitude_rad, next.longitude_rad) {
+            match self
+                .ground
+                .surface_m(next.latitude_rad, next.longitude_rad, unit.place.height_m)
+            {
                 Some(height) if height >= sea - rules.wades_m => {
                     next.height_m = height;
                     unit.place = next;
@@ -295,7 +298,11 @@ impl PlayServer {
                 let mut place = Geodetic::from_ecef(out);
                 place.height_m = self
                     .ground
-                    .height_m(place.latitude_rad, place.longitude_rad)
+                    .surface_m(
+                        place.latitude_rad,
+                        place.longitude_rad,
+                        player.place.height_m,
+                    )
                     .unwrap_or(player.place.height_m);
                 unit.place = place;
             }
