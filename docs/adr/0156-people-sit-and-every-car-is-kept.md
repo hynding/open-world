@@ -21,5 +21,6 @@ Saved games stay at version 7, which holds the company of 0154 as well.
 
 - A car taken from the kerb and driven home is there the next day. Its place
   at the kerb is filled again, as the streets are made afresh.
-- Motorcycles, boats and cars left elsewhere are not kept.
+- Cars left elsewhere are not kept. Motorcycles, boats and aircraft are since
+  [0157](0157-aircraft-burn-fuel-and-rides-are-kept.md).
 - `rest.enabled` set to 0 keeps everyone on their feet.
