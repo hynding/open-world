@@ -15,6 +15,10 @@ const SHADE_AT_FOOT: f32 = 0.45;
 /// How far below the ground a plant starts, in metres, so that none hangs
 /// over a slope.
 const ROOTED_M: f64 = 0.25;
+/// How high the stump of a felled tree stands, in metres, and the colour of
+/// the wood where it broke.
+const STUMP_M: f64 = 0.45;
+const CUT_WOOD: [f32; 3] = [0.3, 0.2, 0.11];
 /// Scrub with less leaf than this shows its twigs.
 const TWIGGY_BELOW: f64 = 0.8;
 
@@ -284,6 +288,12 @@ fn add_plant(
 ) {
     let (height, radius) = (plant.height_m, plant.radius_m);
     let near = detail == Detail::Near;
+    if plant.felled {
+        if plant.kind.form() == PlantForm::Tree {
+            add_stump(mesh, plant, foot);
+        }
+        return;
+    }
     // Flowers drawn one by one near by are a tint farther off.
     let tint = if near { 0.12 } else { 0.42 };
     let paint = Paint {
@@ -424,6 +434,23 @@ fn add_plant(
     }
 }
 
+/// The radius of a tree's trunk, in metres.
+fn trunk_m(height_m: f64) -> f64 {
+    (height_m * 0.034).max(0.09)
+}
+
+/// What is left of a tree that was brought down.
+fn add_stump(mesh: &mut PlantMesh, plant: &Plant, foot: DVec3) {
+    let radius_m = trunk_m(plant.height_m);
+    mesh.limb(
+        foot - DVec3::Y * ROOTED_M * 2.0,
+        foot + DVec3::Y * STUMP_M,
+        (radius_m * 1.25, radius_m * 1.1),
+        CUT_WOOD,
+        7,
+    );
+}
+
 fn add_tree(
     mesh: &mut PlantMesh,
     plant: &Plant,
@@ -446,7 +473,7 @@ fn add_tree(
             PlantKind::Willow => 0.14,
             _ => 0.24,
         };
-    let trunk_m = (height * 0.034).max(0.09);
+    let trunk_m = trunk_m(height);
     let lean = DVec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * (height * 0.05);
     let fork = foot + lean + DVec3::Y * fork_m;
     let sides = if detail == Detail::Near { 7 } else { 3 };
@@ -560,7 +587,28 @@ mod tests {
             height_m,
             radius_m: height_m * kind.spread(),
             own: 0.4,
+            number: 0,
+            felled: false,
         }
+    }
+
+    #[test]
+    fn a_felled_tree_is_a_stump_and_a_felled_bush_is_nothing() {
+        let season = Season {
+            day_of_year: 100.0,
+            growth: Growth::SPRING,
+        };
+        let felled = |kind| {
+            let plant = Plant {
+                felled: true,
+                ..one(kind)
+            };
+            plants_mesh(&frame(), &[plant], Detail::Near, &season)
+        };
+        let stump = felled(PlantKind::LiveOak);
+        assert!(!stump.indices.is_empty());
+        assert!(stump.positions.iter().all(|at| at[1] < 0.6), "{stump:?}");
+        assert!(felled(PlantKind::Chamise).indices.is_empty());
     }
 
     const DETAILS: [Detail; 3] = [Detail::Far, Detail::Middle, Detail::Near];

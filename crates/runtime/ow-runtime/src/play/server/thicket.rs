@@ -1,26 +1,25 @@
 //! Wild plants as something to come up against.
 //!
 //! Clients draw the wild plants they work out from the tiles. The server
-//! works out the same ones near each player: the trunks of the trees are
-//! solid, and scrub slows whoever pushes through it on foot.
+//! works out the same ones near each player: the trees stand among the
+//! things that can be run into and brought down, and scrub slows whoever
+//! pushes through it on foot.
 
 use super::PlayServer;
+use super::damage::{Damage, Post, Top};
 use crate::ServerContext;
 use crate::wild::{Bars, LandSurvey, around};
-use ow_built::BuiltTile;
+use ow_built::{BuiltTile, GeoPoint, TreeKind};
 use ow_ecology::{CELL_LEVEL, Creature, Detail, Plant, PlantForm};
-use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, Transform};
-use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_geo::{Geodetic, TileId};
 use ow_wildlife::Species;
 use std::collections::BTreeMap;
 
 /// How often the plants around the players are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
-/// Trees this near a player are solid, and stay so until they are this
-/// far, in metres.
-const SOLID_WITHIN_M: f64 = 45.0;
-const SOLID_UNTIL_M: f64 = 60.0;
+/// How far round a player plants are worked out, in metres: farther than
+/// trunks are put up.
+const REACH_M: f64 = 45.0;
 /// How many cells are worked out at one look, so that no tick is long.
 const CELLS_PER_LOOK: usize = 1;
 /// The share of a tree's height that is trunk to walk into.
@@ -40,14 +39,8 @@ const METRES_PER_RAD: f64 = 6_371_009.0;
 
 /// The plants of one cell that matter to someone in it.
 struct Cell {
-    trees: Vec<Tree>,
+    trees: Vec<Post>,
     scrub: Vec<Plant>,
-}
-
-struct Tree {
-    plant: Plant,
-    foot: DVec3,
-    body: Option<BodyId>,
 }
 
 /// The wild plants near the players.
@@ -77,44 +70,26 @@ fn foot_of(plant: &Plant) -> Geodetic {
     Geodetic::new(plant.latitude_rad, plant.longitude_rad, plant.base_m)
 }
 
-/// A trunk to run into.
-fn trunk_body(physics: &mut dyn PhysicsPort, plant: &Plant) -> Option<BodyId> {
-    let (radius_m, bare_m) = (trunk_m(plant), plant.height_m * BARE_SHARE);
-    let mut middle = foot_of(plant);
-    middle.height_m += bare_m * 0.5;
-    let frame = LocalFrame::at(middle);
-    let transform =
-        Transform::from_translation(frame.origin).with_rotation(frame.orientation().as_quat());
-    let body = physics
-        .create_body(BodyDesc::new(BodyKind::Static, transform))
-        .ok()?;
-    let shape = Shape::Capsule {
-        half_height_m: (bare_m * 0.5) as f32,
-        radius_m: radius_m as f32,
-    };
-    if physics
-        .add_collider(body, ColliderDesc::new(shape))
-        .is_err()
-    {
-        let _ = physics.remove_body(body);
-        return None;
-    }
-    Some(body)
+/// A wild tree as something that stands and can be run into, like the trees
+/// of the map: its key is its number in its cell.
+fn standing(plant: &Plant) -> Post {
+    (
+        Damage::tree_key(plant.number),
+        (
+            GeoPoint::new(
+                plant.longitude_rad.to_degrees(),
+                plant.latitude_rad.to_degrees(),
+            ),
+            plant.base_m as f32,
+        ),
+        (trunk_m(plant), plant.height_m * BARE_SHARE, plant.height_m),
+        Top::Crown(TreeKind::Broadleaf, plant.radius_m),
+    )
 }
 
 /// How far apart two places are over the ground, in metres.
 fn apart_m(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).hypot((a.1 - b.1) * a.0.cos())) * METRES_PER_RAD
-}
-
-impl Cell {
-    fn drop_bodies(&mut self, physics: &mut dyn PhysicsPort) {
-        for tree in &mut self.trees {
-            if let Some(body) = tree.body.take() {
-                let _ = physics.remove_body(body);
-            }
-        }
-    }
 }
 
 impl Thicket {
@@ -140,15 +115,16 @@ impl Thicket {
         1.0 - MOST_SLOWED * thick.sqrt()
     }
 
-    fn watch(&self) -> ThicketWatch {
+    /// The trees of each cell, as things that stand.
+    pub(super) fn standing(&self) -> impl Iterator<Item = (TileId, &[Post])> {
+        self.cells
+            .iter()
+            .map(|(id, cell)| (*id, cell.trees.as_slice()))
+    }
+
+    fn watch(&self, trees: Vec<(Geodetic, f64)>) -> ThicketWatch {
         ThicketWatch {
-            trees: self
-                .cells
-                .values()
-                .flat_map(|cell| &cell.trees)
-                .filter(|tree| tree.body.is_some())
-                .map(|tree| (foot_of(&tree.plant), trunk_m(&tree.plant)))
-                .collect(),
+            trees,
             scrub: self
                 .cells
                 .values()
@@ -187,8 +163,6 @@ impl PlayServer {
             .filter(|player| player.world_known)
             .map(|player| player.place)
             .collect();
-        let physics = context.ports.physics.as_mut();
-        let solid = physics.capabilities().collisions;
 
         let mut near: Vec<TileId> = Vec::new();
         for place in &places {
@@ -204,7 +178,7 @@ impl PlayServer {
                 (-0.7, 0.7),
                 (-0.7, -0.7),
             ] {
-                let reach_rad = SOLID_WITHIN_M / METRES_PER_RAD;
+                let reach_rad = REACH_M / METRES_PER_RAD;
                 let id = TileId::containing(
                     CELL_LEVEL,
                     place.latitude_rad + north * reach_rad,
@@ -218,13 +192,7 @@ impl PlayServer {
         if density <= 0.0 {
             near.clear();
         }
-        self.thicket.cells.retain(|id, cell| {
-            let stays = near.contains(id);
-            if !stays {
-                cell.drop_bodies(physics);
-            }
-            stays
-        });
+        self.thicket.cells.retain(|id, _| near.contains(id));
 
         let ground = &self.ground;
         let missing: Vec<TileId> = near
@@ -268,11 +236,7 @@ impl PlayServer {
             };
             for plant in survey.plants(id, Detail::Middle, density) {
                 match plant.kind.form() {
-                    PlantForm::Tree => cell.trees.push(Tree {
-                        foot: foot_of(&plant).to_ecef(),
-                        plant,
-                        body: None,
-                    }),
+                    PlantForm::Tree => cell.trees.push(standing(&plant)),
                     PlantForm::Shrub if plant.height_m > STEPPED_OVER_M => cell.scrub.push(plant),
                     _ => {}
                 }
@@ -280,34 +244,7 @@ impl PlayServer {
             self.thicket.cells.insert(id, cell);
         }
 
-        let spots: Vec<DVec3> = places.iter().map(Geodetic::to_ecef).collect();
-        // Nothing grows up through a car that stands there already.
-        let cars: Vec<DVec3> = self.cars.iter().map(|unit| unit.place.to_ecef()).collect();
-        for tree in self
-            .thicket
-            .cells
-            .values_mut()
-            .flat_map(|cell| &mut cell.trees)
-        {
-            let away_m = spots
-                .iter()
-                .map(|spot| spot.distance(tree.foot))
-                .fold(f64::INFINITY, f64::min);
-            match tree.body {
-                None if solid && away_m < SOLID_WITHIN_M => {
-                    let is_clear = cars.iter().all(|car| car.distance(tree.foot) > 3.5);
-                    if is_clear {
-                        tree.body = trunk_body(physics, &tree.plant);
-                    }
-                }
-                Some(body) if away_m > SOLID_UNTIL_M => {
-                    let _ = physics.remove_body(body);
-                    tree.body = None;
-                }
-                _ => {}
-            }
-        }
-        let watch = self.thicket.watch();
+        let watch = self.thicket.watch(self.damage.wild_trunks());
         context.world.insert_resource(watch);
     }
 }

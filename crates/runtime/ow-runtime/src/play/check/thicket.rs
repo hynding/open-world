@@ -4,7 +4,7 @@
 //! has. Someone who walks at a tree must be stopped by its trunk, scrub must
 //! slow them, and with wild plants switched off neither may happen.
 
-use super::{Coast, Session, expect};
+use super::{Coast, Session, expect, lock};
 use crate::play::ThicketWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -13,6 +13,12 @@ use ow_session::PlayerActivity;
 const HILLS_AT_M: (f64, f64) = (150.0, 165.0);
 /// Trees this near the start are walked at, in metres.
 const TREE_WITHIN_M: f64 = 60.0;
+/// Where the car stands from where the player starts, in metres east and
+/// north, how far south of a tree the player starts, and how long the drive
+/// may take, in seconds.
+const CAR_FROM_START_M: (f64, f64) = (3.5, 7.0);
+const RUN_UP_M: f64 = 110.0;
+const DRIVE_SECONDS: f64 = 20.0;
 /// How long walking up to a tree may take, in seconds.
 const WALK_SECONDS: f64 = 60.0;
 /// Scrub at least this wide and high is walked through, in metres.
@@ -32,6 +38,8 @@ pub struct ThicketReport {
     pub slowed: f64,
     /// How many frames the sessions took.
     pub frames: u32,
+    /// How many wild trees a car brought down.
+    pub brought_down: usize,
 }
 
 fn watch(session: &Session) -> ThicketWatch {
@@ -96,8 +104,80 @@ fn walk_through(session: &mut Session, spot: (f64, f64)) -> Result<(f64, f64), S
     Ok((nearest_m, slowed))
 }
 
+/// Drives a car flat out into a slender wild tree. Returns how many came
+/// down. The tree must give way as a tree of the map does, be known to the
+/// player as felled, and stop being solid.
+fn drive_at_trees(
+    physics: Box<dyn PhysicsPort>,
+    seen: &ThicketWatch,
+    frames: &mut u32,
+) -> Result<usize, String> {
+    let coast = Coast::new()?;
+    let frame = ow_geo::LocalFrame::at(coast.place(0.0, 0.0));
+    let tree = seen
+        .trees
+        .iter()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(place, _)| frame.to_local(place.to_ecef()));
+    let Some(tree) = tree else {
+        return Ok(0);
+    };
+    // The car stands a little east and north of where the player starts.
+    let start = coast.place(tree.x - CAR_FROM_START_M.0, -tree.z - RUN_UP_M);
+    let mut session = Session::start(physics, coast, |config| {
+        config.start = start;
+        let _ = config.rules.set("wildlife.density", 0.0);
+    })?;
+    session.until("standing below the tree", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = CAR_FROM_START_M.0.atan2(CAR_FROM_START_M.1) as f32;
+    });
+    session.run("walking to the car", 2.5)?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    session.until("getting into the car", 1.0, |m| {
+        m.activity == PlayerActivity::Driving
+    })?;
+    session.set(|input| input.forward = 1.0);
+    let wild_down = |session: &Session| -> Vec<ow_geo::TileId> {
+        lock(&session.shared)
+            .damage
+            .tiles()
+            .filter(|(cell, _)| cell.level == ow_ecology::CELL_LEVEL)
+            .flat_map(|(cell, held)| {
+                held.iter()
+                    .filter(|(_, condition)| condition.is_destroyed())
+                    .map(move |_| cell)
+            })
+            .collect()
+    };
+    let mut down = Vec::new();
+    for _ in 0..(DRIVE_SECONDS * super::RATE_HZ) as u32 {
+        if let Some(moment) = session.step()? {
+            let way = (tree.x - moment.east_m).atan2(-tree.z - moment.north_m);
+            let off = way - moment.course_rad.unwrap_or(0.0);
+            session.set(|input| input.right = (off * 2.0).clamp(-1.0, 1.0) as f32);
+        }
+        down = wild_down(&session);
+        if !down.is_empty() {
+            break;
+        }
+    }
+    expect(!down.is_empty(), || {
+        "a car driven at a slender wild tree did not bring it down".to_owned()
+    })?;
+    *frames += session.frames;
+    Ok(down.len())
+}
+
 /// Walks at the wild plants on `physics` and reports how it went, or says
-/// what went wrong. `physics` is asked for an adapter three times.
+/// what went wrong. `physics` is asked for an adapter four times.
 pub fn check_thicket(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<ThicketReport, String> {
     let solid = physics().capabilities().collisions;
     let nearest_to_start = |a: (f64, f64)| (a.0 - HILLS_AT_M.0).hypot(a.1 - HILLS_AT_M.1);
@@ -127,6 +207,8 @@ pub fn check_thicket(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Thick
     let mut frames = session.frames;
     drop(session);
 
+    let brought_down = drive_at_trees(physics(), &seen, &mut frames)?;
+
     let mut session = hills(physics(), 1.0)?;
     let scrub = watch(&session)
         .scrub
@@ -154,6 +236,7 @@ pub fn check_thicket(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Thick
     Ok(ThicketReport {
         trees_and_scrub: (seen.trees.len(), seen.scrub.len()),
         from_trunk_m,
+        brought_down,
         slowed,
         frames,
     })
