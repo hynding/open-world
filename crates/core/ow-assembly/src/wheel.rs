@@ -8,7 +8,7 @@
 //! down whoever asks to get off.
 
 use crate::{Assembly, Connection, Part, Piece};
-use ow_math::{Quat, Vec3};
+use ow_math::Vec3;
 use ow_rules::rule_struct;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -294,16 +294,6 @@ fn angle_of(car: usize, cars: usize) -> f32 {
     (car as f64 * TAU / cars.max(1) as f64) as f32
 }
 
-/// A bar from one place to another, `thick` metres square.
-fn bar(from: Vec3, to: Vec3, thick: f32, color: [f32; 4]) -> Piece {
-    let along = to - from;
-    let length = along.length();
-    let turn = Quat::from_rotation_z(along.y.atan2(along.x));
-    let lean = -(along.z / length.max(1e-6)).asin();
-    Piece::block((from + to) * 0.5, Vec3::new(length, thick, thick), color)
-        .turned(turn * Quat::from_rotation_y(lean))
-}
-
 /// The legs, the axle and the step people get on from.
 fn legs(shape: &WheelShape) -> Vec<Piece> {
     /// How far apart a pair of legs stands, as a share of the height.
@@ -317,19 +307,19 @@ fn legs(shape: &WheelShape) -> Vec<Piece> {
         let top = hub + Vec3::Z * (side * out);
         for way in [-1.0, 1.0] {
             let foot = Vec3::new(way * shape.hub_m * SPREAD, 0.0, side * (out + 1.2));
-            pieces.push(bar(foot, top, LEG_M, shape.frame_color));
+            pieces.push(Piece::bar(foot, top, LEG_M, shape.frame_color));
         }
         // A brace between the legs, a third of the way up.
         let (low, share) = (shape.hub_m / 3.0, SPREAD * 2.0 / 3.0);
         let z = side * (out + 0.8);
-        pieces.push(bar(
+        pieces.push(Piece::bar(
             Vec3::new(-shape.hub_m * share, low, z),
             Vec3::new(shape.hub_m * share, low, z),
             LEG_M * 0.5,
             shape.frame_color,
         ));
     }
-    pieces.push(bar(
+    pieces.push(Piece::bar(
         hub - Vec3::Z * out,
         hub + Vec3::Z * out,
         0.5,
@@ -356,10 +346,15 @@ fn rim(shape: &WheelShape) -> Vec<Piece> {
         let after = Vec3::new(next.cos(), next.sin(), 0.0);
         for side in [-half, half] {
             let z = Vec3::Z * side;
-            pieces.push(bar(z, out * shape.radius_m + z, 0.12, shape.frame_color));
+            pieces.push(Piece::bar(
+                z,
+                out * shape.radius_m + z,
+                0.12,
+                shape.frame_color,
+            ));
             for share in [1.0, 0.62] {
                 let radius = shape.radius_m * share;
-                pieces.push(bar(
+                pieces.push(Piece::bar(
                     out * radius + z,
                     after * radius + z,
                     0.14,
@@ -379,7 +374,7 @@ fn rim(shape: &WheelShape) -> Vec<Piece> {
             }
         }
         let end = out * shape.radius_m;
-        pieces.push(bar(
+        pieces.push(Piece::bar(
             end - Vec3::Z * half,
             end + Vec3::Z * half,
             0.1,
@@ -555,7 +550,7 @@ mod tests {
             Vec3::new(1.0, 1.0, 6.0),
         ] {
             let from = Vec3::ONE;
-            let piece = bar(from, to, 0.1, [1.0; 4]);
+            let piece = Piece::bar(from, to, 0.1, [1.0; 4]);
             let end = piece.center + piece.rotation.rotate(Vec3::X * piece.size.x * 0.5);
             assert!((end - to).length() < 1e-4, "{end:?} {to:?}");
         }

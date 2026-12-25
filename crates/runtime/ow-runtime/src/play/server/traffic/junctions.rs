@@ -462,14 +462,8 @@ pub(super) struct Junctions {
 }
 
 impl Junctions {
-    /// Notes where the cars are. `half_length_m` is half a car's length,
-    /// and `dark` whether the lights are out.
-    pub(super) fn of(
-        cars: &[TrafficCar],
-        lanes: &BTreeMap<TileId, Vec<Lane>>,
-        half_length_m: f64,
-        dark: bool,
-    ) -> Self {
+    /// Notes where the cars are. `dark` is whether the lights are out.
+    pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: bool) -> Self {
         let mut found = Self::default();
         for car in cars {
             if car.turn.is_some() {
@@ -490,7 +484,7 @@ impl Junctions {
                 found.let_go(&stop, car.id);
             }
             let left_m = lane.left_m(car.driver.along_m);
-            if left_m < MINDS_WITHIN_M && car.wreck_s.is_none() {
+            if left_m < MINDS_WITHIN_M && car.wreck_s.is_none() && !car.at_stop() {
                 let left = car
                     .next
                     .and_then(|(tile, number)| lanes.get(&tile)?.get(number))
@@ -501,7 +495,7 @@ impl Junctions {
                     control: stop.control,
                     heading_rad: car.heading_rad,
                     left,
-                    front_m: left_m - half_length_m,
+                    front_m: left_m - car.half_m.1,
                     speed_m_s: car.driver.speed_m_s,
                     waited_s: car.waited_s,
                 });

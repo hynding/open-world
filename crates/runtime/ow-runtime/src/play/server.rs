@@ -28,6 +28,7 @@ mod fire;
 mod fishing;
 mod handover;
 mod kerb;
+mod landmarks;
 mod pet;
 mod power;
 mod quake;
@@ -65,7 +66,7 @@ pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
-pub use town::{ConflictWatch, CrossingWatch, LawWatch, StrikeWatch};
+pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
@@ -182,11 +183,18 @@ pub struct PlayConfig {
     pub neighbours: Vec<Neighbour>,
     /// The big wheels of the world, for players to ride.
     pub wheels: Vec<crate::PlacedWheel>,
+    /// The landmarks of the world, for players to come up against.
+    pub landmarks: Vec<crate::PlacedLandmark>,
     /// The volleyball courts of the world, for people to play on.
     pub courts: Vec<PlacedCourt>,
 }
 
 impl PlayConfig {
+    /// The blocks of the map that wheels and landmarks stand in place of.
+    fn cleared(&self) -> Vec<crate::Cleared> {
+        crate::landmarks::cleared_by(&self.wheels, &self.landmarks)
+    }
+
     /// Free play at a place, with realistic rules and a calm sea.
     pub fn free_play(start: Geodetic, heading_rad: f64) -> Self {
         Self {
@@ -216,6 +224,7 @@ impl PlayConfig {
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
+            landmarks: Vec::new(),
             courts: Vec::new(),
         }
     }
@@ -291,6 +300,8 @@ struct Player {
     surf: Option<ow_ocean::Ride>,
     /// The car of a big wheel they are in, if they are in one.
     seat: Option<rides::Seat>,
+    /// The bus they ride, if they ride one.
+    bus: Option<traffic::BusSeat>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -577,6 +588,7 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     surf: surf::Surfing,
     rides: rides::Rides,
+    landmarks: landmarks::Landmarks,
     courts: volley::Courts,
     power: power::Power,
     surges: surge::Surges,
@@ -741,11 +753,12 @@ impl PlayServer {
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
+        let landmarks = landmarks::Landmarks::new(&config.landmarks);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
                 let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
-                ground.leave_room_for(&config.wheels);
+                ground.leave_out(&config.cleared());
                 ground
             },
             config,
@@ -775,6 +788,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
+            landmarks,
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
@@ -921,6 +935,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
+        } else if player.bus.is_some() {
+            PlayerActivity::OnBus
         } else if player.surf.is_some() {
             PlayerActivity::Surfing
         } else {
@@ -1106,6 +1122,7 @@ impl PlayServer {
                 said: None,
                 surf: None,
                 seat: None,
+                bus: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 fall: None,
@@ -1580,6 +1597,9 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.panel != Panel::Closed);
+        if self.use_bus(peer, context) {
+            return;
+        }
         if self.is_aboard(peer) {
             self.use_ride(peer);
             return;
@@ -1817,6 +1837,9 @@ impl PlayServer {
                 String::new()
             };
         }
+        if let Some(prompt) = self.bus_prompt(player) {
+            return prompt;
+        }
         if let Some(prompt) = self.craft_prompt(player) {
             return prompt;
         }
@@ -1882,8 +1905,8 @@ impl PlayServer {
                 player.place = unit.place;
                 player.world_known = true;
                 speed = f64::from(unit.car.speed_m_s.abs());
-            } else if player.seat.is_some() {
-                // Carried by the wheel already.
+            } else if player.is_carried() {
+                // Carried by the wheel or the bus already.
                 player.world_known = true;
                 speed = f64::from(player.speed_m_s);
             } else {
@@ -2079,7 +2102,10 @@ impl PlayServer {
                 );
             }
             // The body others collide with, and the figure clients see.
-            let standing = player.driving.is_none() && player.world_known && player.air.is_none();
+            let standing = player.driving.is_none()
+                && player.bus.is_none()
+                && player.world_known
+                && player.air.is_none();
             if standing && player.body.is_none() {
                 let place = player.place;
                 let body = {
@@ -2461,6 +2487,8 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
+        self.step_landmarks(context);
+        self.step_bus_riders(&inputs, context);
         self.step_limp_players(dt, context);
         self.walk(&inputs, dt, context);
         self.step_courts(&inputs, dt, context);

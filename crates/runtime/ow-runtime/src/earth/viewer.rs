@@ -3,12 +3,12 @@
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
-    BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LayerStats, RainLayer, SkyLayer,
-    TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels,
-    place_names, place_signs, plan,
+    BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LandmarkLayer, LayerStats, Moment,
+    RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find,
+    flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds, VoiceChat, VoiceMode};
-use crate::{ClientContext, ClientModule, PlacedWheel};
+use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
@@ -120,6 +120,9 @@ pub struct EarthViewerConfig {
     /// The big wheels of the world. When playing, the server must be
     /// given the same ones.
     pub wheels: Vec<PlacedWheel>,
+    /// The landmarks of the world. When playing, the server must be given
+    /// the same ones.
+    pub landmarks: Vec<PlacedLandmark>,
 }
 
 impl EarthViewerConfig {
@@ -142,6 +145,7 @@ impl EarthViewerConfig {
             play: false,
             voice: VoiceMode::default(),
             wheels: Vec::new(),
+            landmarks: Vec::new(),
         }
     }
 }
@@ -184,6 +188,10 @@ pub struct EarthViewer {
     clouds: CloudLayer,
     rain: RainLayer,
     wheels: WheelLayer,
+    landmarks: LandmarkLayer,
+    /// How long the viewer has run, in seconds: the clock trains keep while
+    /// there is no server to share one.
+    viewed_seconds: f64,
     lamps: StreetLamps,
     /// The wheels turning by themselves, while no server says how they
     /// stand.
@@ -315,7 +323,7 @@ impl Play {
         let mut marks = Vec::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::Car,
+                kind: StandIn::Car | StandIn::Bus,
                 color,
                 ..
             } = entity.appearance
@@ -376,6 +384,8 @@ impl EarthViewer {
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wheels: WheelLayer::new(config.wheels.clone()),
+            landmarks: LandmarkLayer::new(config.landmarks.clone()),
+            viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             turning: config
                 .wheels
@@ -1039,7 +1049,10 @@ impl ClientModule for EarthViewer {
         ));
         if self.config.built {
             let mut built = BuiltLayer::new(&self.config.state, settings);
-            built.leave_room_for(&self.config.wheels);
+            built.leave_out(&crate::landmarks::cleared_by(
+                &self.config.wheels,
+                &self.config.landmarks,
+            ));
             self.built = Some(built);
             self.damage_shown = None;
         }
@@ -1253,9 +1266,20 @@ impl ClientModule for EarthViewer {
         let sea = self.sea(context);
         context.ports.render.set_sea(sea);
         let wheels = self.wheel_states(context);
+        let seconds = context.play_seconds();
         self.wheels
             .update(context.ports, eye, &wheels, light.sun_elevation_rad);
         let power = context.status.is_none_or(|status| status.power_on);
+        self.viewed_seconds += elapsed;
+        self.landmarks.update(
+            context.ports,
+            &Moment {
+                eye,
+                seconds: seconds.unwrap_or(self.viewed_seconds),
+                sun_rad: light.sun_elevation_rad,
+                powered: power,
+            },
+        );
         self.lamps.update(
             context.ports,
             self.built.as_mut(),

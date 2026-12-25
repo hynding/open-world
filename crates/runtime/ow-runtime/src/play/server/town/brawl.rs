@@ -270,7 +270,7 @@ impl PlayServer {
         player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
-            && player.seat.is_none()
+            && !player.is_carried()
             && player.character.mode == Mode::OnFoot
             && player.character.is_alive()
             && !player.composure.is_down()

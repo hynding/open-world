@@ -156,7 +156,7 @@ impl PlayServer {
             })
         });
         cars.chain(crafts)
-            .chain(self.traffic.oncoming(car_half(TRAFFIC_REACH_M)))
+            .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()
     }
@@ -169,7 +169,7 @@ impl PlayServer {
             let on_foot = player.driving.is_none()
                 && player.riding.is_none()
                 && player.air.is_none()
-                && player.seat.is_none()
+                && !player.is_carried()
                 && player.world_known
                 && player.character.mode == Mode::OnFoot
                 && player.character.is_alive();

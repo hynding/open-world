@@ -1,15 +1,15 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
+use crate::Cleared;
 use crate::ClientPorts;
-use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
-use crate::fairground::make_room;
+use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
-    Tree, TreeLook, add_fittings, buildings_mesh_as, door_of, facade_pictures, fittings,
-    street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
+    Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_mesh_as, door_of, facade_pictures,
+    fittings, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -62,6 +62,8 @@ enum Part {
     Buildings,
     Roads,
     Trees,
+    /// Walls, fences and hedges, and the poles and wires that carry power.
+    Barriers,
     /// The posts of the street lights, with their lamps dark.
     Posts,
     /// The lamps of the street lights, lit.
@@ -124,10 +126,13 @@ pub(crate) struct DrawnBuilt {
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Vec<Building>,
     places: Vec<Place>,
-    /// The tile's street lights, and the numbers of those that are down.
+    /// The tile's street lights.
     lights: Vec<StreetLight>,
     /// What else stands along the streets.
     fittings: Vec<Fitting>,
+    /// The tile with nothing but its barriers, poles and wires.
+    lines: BuiltTile,
+    /// The numbers of all of these that are down.
     lights_down: Vec<u32>,
     /// The buildings with wall sections knocked out, by their place in
     /// the tile's list, with the sections as one bit each.
@@ -157,8 +162,8 @@ pub(crate) struct BuiltContent {
     lit: bool,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
-    /// The big wheels, drawn on their own in place of what the tiles have.
-    wheels: Vec<PlacedWheel>,
+    /// The blocks that something drawn on its own stands in place of.
+    cleared: Vec<Cleared>,
 }
 
 /// How far into a flat top someone's feet may be and still stand on it, in
@@ -377,7 +382,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
-            Part::Posts => (
+            Part::Posts | Part::Barriers => (
                 &mut self.posts,
                 MaterialDesc {
                     roughness: POST_ROUGHNESS,
@@ -441,7 +446,7 @@ impl BuiltContent {
                 mesh: handle,
                 material,
                 transform: Transform::from_translation(mesh.center),
-                casts_shadows: part == Part::Buildings,
+                casts_shadows: matches!(part, Part::Buildings | Part::Barriers),
                 visible: false,
             })
         };
@@ -493,7 +498,7 @@ impl BuiltContent {
         Ok(())
     }
 
-    /// Draws a tile's street lights again after one has come down or been
+    /// Draws a tile's street lights, fences and poles again after one has come down or been
     /// put back.
     fn redraw_lights(
         &mut self,
@@ -508,6 +513,14 @@ impl BuiltContent {
         }
         for (part, mesh) in lights_of(id, (&drawn.lights, &drawn.fittings), &down) {
             self.redraw_part(render, part, mesh, drawn, shown)?;
+        }
+        if down
+            .iter()
+            .chain(&drawn.lights_down)
+            .any(|number| is_of_a_line(*number))
+        {
+            let mesh = barriers_mesh_as(&drawn.lines, &|number| !down.contains(&number));
+            self.redraw_part(render, Part::Barriers, mesh, drawn, shown)?;
         }
         drawn.lights_down = down;
         Ok(())
@@ -567,7 +580,7 @@ impl TileContent for BuiltContent {
         if tile.id != id {
             return Err("the tile's own address does not match its file".to_owned());
         }
-        make_room(&mut tile, &self.wheels);
+        make_room(&mut tile, &self.cleared);
         let render = ports.render.as_mut();
         let felled = felled_in(&self.damage, id);
         let breached = breached_in(&self.damage, id);
@@ -584,6 +597,12 @@ impl TileContent for BuiltContent {
             breached: breached.clone(),
             lights: lights.clone(),
             fittings: things.clone(),
+            lines: BuiltTile {
+                barriers: tile.barriers.clone(),
+                poles: tile.poles.clone(),
+                wires: tile.wires.clone(),
+                ..BuiltTile::empty(id)
+            },
             lights_down: lights_down.clone(),
             labels: Vec::new(),
             roads: Vec::new(),
@@ -596,6 +615,10 @@ impl TileContent for BuiltContent {
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
             (Part::Roads, streets_mesh(&tile, &marks)),
+            (
+                Part::Barriers,
+                barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
+            ),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
@@ -688,11 +711,11 @@ impl BuiltLayer {
         }
     }
 
-    /// Leaves room for big wheels that are drawn on their own, in the
-    /// tiles built from now on.
-    pub fn leave_room_for(&mut self, wheels: &[PlacedWheel]) {
+    /// Leaves out blocks that something drawn on its own stands in place
+    /// of, from the tiles built from now on.
+    pub fn leave_out(&mut self, cleared: &[Cleared]) {
         self.tiles
-            .rework_content(|content| content.wheels = wheels.to_vec());
+            .rework_content(|content| content.cleared = cleared.to_vec());
     }
 
     /// Changes the quality settings.

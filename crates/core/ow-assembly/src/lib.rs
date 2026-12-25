@@ -10,11 +10,20 @@
 //! [`BigWheel`] is the first machine: a fairground wheel, turned by a
 //! motor that needs power, that stops to let people on and off. The power
 //! comes from the [`Mains`], which can be cut.
+//!
+//! A [`Track`] is a closed run of rails that a [`Train`] goes round. How
+//! fast it goes at each place follows from the shape of the track, so where
+//! the train is depends on the time alone. [`lettering`] writes words in
+//! pieces, for signs.
 
 mod assembly;
+mod lettering;
 mod power;
+mod track;
 mod wheel;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
+pub use lettering::{lettering, lettering_width_m};
 pub use power::{Mains, PowerRules};
+pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};

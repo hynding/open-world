@@ -10,7 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Building, BuiltTile, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Place, Pole, PoleKind, Road,
+    RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -28,6 +29,7 @@ mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
+mod bus;
 mod collide;
 mod craft_lead;
 mod crossing;
@@ -37,6 +39,7 @@ mod damage;
 mod day;
 mod deck;
 mod drive_lead;
+mod fence;
 mod fire;
 mod fishing;
 mod handover;
@@ -44,6 +47,7 @@ mod junctions;
 mod kerb;
 mod knock;
 mod lamp;
+mod landmark;
 mod law;
 mod pet;
 mod quake;
@@ -74,6 +78,7 @@ pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
+pub use bus::{BusReport, check_bus};
 pub use collide::{CollideReport, check_collide};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -83,6 +88,7 @@ pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use fence::{FenceReport, check_fence, check_power_pole};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
@@ -90,6 +96,7 @@ pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
 pub use lamp::{LampReport, check_lamp, check_street_things};
+pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
@@ -109,7 +116,7 @@ pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
-pub use voice::{VoiceReport, check_voice};
+pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use waves::{WavesReport, check_waves};
@@ -176,6 +183,10 @@ const SAPLINGS_EAST_M: f64 = 3.5;
 const LIT_ROAD_EAST_M: f64 = -1.5;
 /// Half the length of that road, in metres: room for one light.
 const LIT_ROAD_HALF_M: f64 = 27.6;
+/// How far to each side of the car's way the fence and the hedge run, and
+/// how far behind the fence the hedge is, in metres.
+const FENCE_HALF_M: f64 = 8.0;
+const HEDGE_BEYOND_M: f64 = 40.0;
 /// How far east of the start the furnished road runs, and how far north it
 /// begins and ends, in metres. What stands on its pavement is in the car's
 /// way.
@@ -215,6 +226,14 @@ const WALL_SLACK_M: f64 = 0.1;
 const FEET_SLACK_M: f64 = 0.35;
 /// How far a car's balance point may be under the ground, in metres.
 const CAR_SLACK_M: f64 = 0.05;
+
+/// Where the road with bus stops runs: how far east of the start, how far
+/// north its ends are and how wide it is, in metres.
+const BUS_ROAD_EAST_M: f64 = -20.0;
+const BUS_ROAD_ENDS_M: (f64, f64) = (-10.0, 220.0);
+const BUS_ROAD_WIDTH_M: f32 = 14.0;
+/// How far north of the start its bus stops are, in metres.
+const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
 
 /// What the scripted session measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -277,9 +296,18 @@ struct Coast {
     /// A short road with one street light, which stands in the way of a
     /// car going north this many metres north of the start.
     lit_road_north_m: Option<f64>,
+    /// How far north of the start a power pole stands in the car's way, in
+    /// metres.
+    pole_north_m: Option<f64>,
+    /// How far north of the start a fence runs across the car's way, in
+    /// metres, with a hedge behind it.
+    fence_north_m: Option<f64>,
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
+    /// Whether a main road with two bus stops on it runs north, west of the
+    /// start.
+    bus_road: bool,
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
@@ -340,7 +368,10 @@ impl Coast {
             crossroads: false,
             bridge: false,
             lit_road_north_m: None,
+            pole_north_m: None,
+            fence_north_m: None,
             furnished_road: false,
+            bus_road: false,
             deck_north_m: None,
         })
     }
@@ -487,7 +518,49 @@ impl Coast {
         [street, motorway]
     }
 
+    /// A main road running north, west of the start, and the bus stops on
+    /// the side of it towards the start.
+    fn bus_road(&self) -> (Road, [Standing; 2]) {
+        let point = |east_m: f64, north_m: f64| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let end = |north_m: f64| RoadPoint {
+            point: point(BUS_ROAD_EAST_M, north_m),
+            height_m: coast_height_m(north_m) as f32,
+        };
+        let road = Road {
+            points: vec![end(BUS_ROAD_ENDS_M.0), end(BUS_ROAD_ENDS_M.1)],
+            width_m: BUS_ROAD_WIDTH_M,
+            kind: RoadKind::Major,
+            ..Road::default()
+        };
+        let beside_m = BUS_ROAD_EAST_M + f64::from(BUS_ROAD_WIDTH_M) * 0.5 + 0.6;
+        let stops = BUS_STOPS_NORTH_M.map(|north_m| Standing {
+            kind: FittingKind::BusStop,
+            point: point(beside_m, north_m),
+            base_m: coast_height_m(north_m) as f32,
+        });
+        (road, stops)
+    }
+
     /// A main road running north beside the car's way.
+    /// A fence or a hedge across the car's way.
+    fn barrier(&self, kind: BarrierKind, north_m: f64) -> Barrier {
+        let end = |east_m: f64| {
+            let at = self.place(SAPLINGS_EAST_M + east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Barrier {
+            kind,
+            points: vec![end(-FENCE_HALF_M), end(FENCE_HALF_M)],
+            height_m: kind.usual_height_m() as f32,
+        }
+    }
+
     fn furnished_road(&self) -> Road {
         let end = |north_m: f64| {
             let at = self.place(FURNISHED_ROAD_M.0, north_m);
@@ -702,6 +775,29 @@ impl Coast {
                     things.roads.push(self.furnished_road());
                 }
             }
+            if let Some(north_m) = self.pole_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.poles.push(Pole {
+                        kind: PoleKind::Timber,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                        height_m: PoleKind::Timber.usual_height_m() as f32,
+                    });
+                }
+            }
+            if let Some(north_m) = self.fence_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.barriers.extend([
+                        self.barrier(BarrierKind::Fence, north_m),
+                        self.barrier(BarrierKind::Hedge, north_m + HEDGE_BEYOND_M),
+                    ]);
+                }
+            }
             if let Some(north_m) = self.lit_road_north_m {
                 let at = self.place(LIT_ROAD_EAST_M, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -713,6 +809,14 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
             {
                 things.roads.extend(self.crossing_roads());
+            }
+            if self.bus_road
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (road, stops) = self.bus_road();
+                things.roads.push(road);
+                things.standing.extend(stops);
             }
             if self.bridge
                 && id
@@ -920,7 +1024,7 @@ impl ClientModule for Scripted {
                     && matches!(
                         entity.appearance,
                         Appearance::Figure {
-                            kind: StandIn::Car,
+                            kind: StandIn::Car | StandIn::Bus,
                             color,
                             ..
                         } if color != super::server::CAR_COLOR

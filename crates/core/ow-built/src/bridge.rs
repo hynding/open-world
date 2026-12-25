@@ -66,7 +66,7 @@ pub fn deck_half_width_m(road: &Road) -> f64 {
 
 /// The part of a road between two places along it, with the points on the
 /// way.
-fn between(laid: &Laid, from_m: f64, to_m: f64) -> Vec<LaidPoint> {
+pub(crate) fn between(laid: &Laid, from_m: f64, to_m: f64) -> Vec<LaidPoint> {
     let on_the_way = laid
         .points
         .iter()
@@ -90,14 +90,14 @@ fn beside(point: &LaidPoint, out_m: f64) -> Plan {
 /// A bar along a road with four flat sides and closed ends: `right_m` and
 /// `left_m` are how far left of the road's line its sides are, `low_m` and
 /// `high_m` how far above the road.
-struct Bar {
-    right_m: f64,
-    left_m: f64,
-    low_m: f64,
-    high_m: f64,
+pub(crate) struct Bar {
+    pub(crate) right_m: f64,
+    pub(crate) left_m: f64,
+    pub(crate) low_m: f64,
+    pub(crate) high_m: f64,
 }
 
-fn add_bar(
+pub(crate) fn add_bar(
     mesh: &mut BuiltMesh,
     world: &dyn Fn(Plan, f64) -> DVec3,
     along: &[LaidPoint],

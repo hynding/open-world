@@ -67,6 +67,9 @@ pub fn check_crossing(
     expect(people.crossed >= 10 && people.at_lights >= 3, || {
         format!("hardly anyone crossed: {report:?}")
     })?;
+    expect(people.went_on >= 5, || {
+        format!("hardly anyone went on along another road: {report:?}")
+    })?;
     expect(people.caught == 0, || {
         format!("someone was in the road when its light turned green: {report:?}")
     })?;

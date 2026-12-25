@@ -7,7 +7,7 @@
 //! adapter can take one. Heights are answered from the tile data itself, so
 //! the ground is known even on an adapter with no collisions.
 
-use ow_built::{BuiltTile, GeoPoint, bridges_mesh, buildings_mesh, deck_height_m};
+use ow_built::{BuiltTile, GeoPoint, barriers_mesh, bridges_mesh, buildings_mesh, deck_height_m};
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
 use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
@@ -60,12 +60,13 @@ impl Collidable for BuiltTile {
 
     fn solid(&self) -> Option<(ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>)> {
         let mut mesh = buildings_mesh(self);
-        // Bridges are measured from the same middle of the tile.
-        let bridges = bridges_mesh(self);
-        let first = u32::try_from(mesh.positions.len()).ok()?;
-        mesh.positions.extend(bridges.positions);
-        let corners = bridges.indices.iter();
-        mesh.indices.extend(corners.map(|index| index + first));
+        // Each is measured from the same middle of the tile.
+        for more in [bridges_mesh(self), barriers_mesh(self)] {
+            let first = u32::try_from(mesh.positions.len()).ok()?;
+            mesh.positions.extend(more.positions);
+            let corners = more.indices.iter();
+            mesh.indices.extend(corners.map(|index| index + first));
+        }
         (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
     }
 }
@@ -343,8 +344,8 @@ impl<T: Collidable> Layer<T> {
 pub struct GroundTiles {
     terrain: Layer<TerrainTile>,
     built: Layer<BuiltTile>,
-    /// The big wheels that stand in place of what the tiles have there.
-    wheels: Vec<crate::PlacedWheel>,
+    /// The blocks that something else stands in place of.
+    cleared: Vec<crate::Cleared>,
     tick: u64,
 }
 
@@ -355,15 +356,14 @@ impl GroundTiles {
         Self {
             terrain: Layer::new(terrain_layer, state),
             built: Layer::new(built_layer, state),
-            wheels: Vec::new(),
+            cleared: Vec::new(),
             tick: 0,
         }
     }
 
-    /// Leaves out of the tiles still to come the blocks that stand where
-    /// big wheels do.
-    pub fn leave_room_for(&mut self, wheels: &[crate::PlacedWheel]) {
-        self.wheels = wheels.to_vec();
+    /// Leaves these blocks out of the tiles still to come.
+    pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
+        self.cleared = cleared.to_vec();
     }
 
     /// Streams the tiles around each of `places` and drops the ones no
@@ -385,9 +385,9 @@ impl GroundTiles {
         }
         let arrived = geodata.poll();
         self.terrain.receive(&arrived, physics, telemetry, &|_| ());
-        let wheels = &self.wheels;
+        let cleared = &self.cleared;
         self.built.receive(&arrived, physics, telemetry, &|tile| {
-            crate::fairground::make_room(tile, wheels);
+            crate::landmarks::make_room(tile, cleared);
         });
         self.terrain.forget_old(self.tick, geodata, physics);
         self.built.forget_old(self.tick, geodata, physics);

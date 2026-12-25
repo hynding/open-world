@@ -10,7 +10,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 18;
+pub const PLAY_FORMAT_VERSION: u32 = 19;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -53,6 +53,8 @@ pub enum MessageKind {
     About,
     /// A [`crate::Speech`].
     Speech,
+    /// A [`crate::SpeechAcross`], from one server to another.
+    SpeechAcross,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -74,6 +76,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::ASK_MAGIC => Some(MessageKind::Ask),
         magic if magic == crate::ABOUT_MAGIC => Some(MessageKind::About),
         magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
+        magic if magic == crate::SPEECH_ACROSS_MAGIC => Some(MessageKind::SpeechAcross),
         _ => None,
     }
 }
@@ -261,11 +264,13 @@ pub enum PlayerActivity {
     Surfing,
     /// Riding in a car of a big wheel.
     OnWheel,
+    /// Riding a bus.
+    OnBus,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -284,6 +289,7 @@ impl PlayerActivity {
         Self::Submerged,
         Self::Surfing,
         Self::OnWheel,
+        Self::OnBus,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -307,6 +313,7 @@ impl PlayerActivity {
             Self::Submerged => "in a submersible",
             Self::Surfing => "surfing",
             Self::OnWheel => "riding the big wheel",
+            Self::OnBus => "riding a bus",
         }
     }
 
@@ -314,7 +321,12 @@ impl PlayerActivity {
     pub fn in_vehicle(self) -> bool {
         matches!(
             self,
-            Self::Driving | Self::Flying | Self::Boating | Self::Riding | Self::Submerged
+            Self::Driving
+                | Self::Flying
+                | Self::Boating
+                | Self::Riding
+                | Self::Submerged
+                | Self::OnBus
         )
     }
 
