@@ -14,6 +14,8 @@ use ow_math::DVec3;
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
 pub const ROAD_LIFT_M: f64 = 0.08;
+/// The stones a track lies in, as sRGB.
+pub(crate) const BALLAST_COLOR: [u8; 3] = [96, 84, 76];
 /// The sharpest a road corner is widened to keep its width, as a multiple
 /// of the half width. Sharper corners are cut off instead of spiking.
 const MAX_MITER: f64 = 2.5;
@@ -60,8 +62,9 @@ const BREACH_DARK: [u8; 3] = [34, 31, 28];
 const PILES_APART_M: f64 = 6.0;
 /// The most piles one deck has. A larger one has them further apart.
 const MOST_PILES: f64 = 1_200.0;
-/// How thick a pile is, in metres.
-const PILE_M: f64 = 0.45;
+/// How thick a pile is at most, in metres, and as a share of its length:
+/// short ones, such as the posts under a roof, are slimmer.
+const PILE_M: (f64, f64) = (0.45, 0.07);
 /// How far in from the edge of the deck the piles are at least, in metres.
 const PILE_INSET_M: f64 = 0.6;
 /// The colour of piles, as sRGB: old wood, dark with water.
@@ -667,7 +670,7 @@ fn add_underside(
         holds_origin(&around)
     };
     let wood = linear(PILE_COLOR, 1.0);
-    let half = PILE_M / 2.0;
+    let half = PILE_M.0.min(deep_m * PILE_M.1) / 2.0;
     for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
         let x = from_x + PILE_INSET_M + i as f64 * apart;
         let y = from_y + PILE_INSET_M + j as f64 * apart;
@@ -1066,7 +1069,7 @@ fn road_color(kind: RoadKind) -> [u8; 3] {
         RoadKind::Residential => [116, 116, 116],
         RoadKind::Service => [128, 126, 122],
         RoadKind::Path => [176, 164, 140],
-        RoadKind::Rail => [96, 84, 76],
+        RoadKind::Rail => BALLAST_COLOR,
         RoadKind::Runway => [84, 84, 88],
     }
 }
@@ -1134,12 +1137,12 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
 }
 
 /// The mesh of every road in a tile. In a tile fine enough for painted lines
-/// the footpaths are left to [`streets_mesh`](crate::streets_mesh), which
-/// knows where they meet a road.
+/// the footpaths and railways are left to
+/// [`streets_mesh`](crate::streets_mesh), which knows where they meet a road.
 pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     let is_painted = tile.id.level >= PAINT_FROM_LEVEL;
-    let kept = |road: &&Road| !(is_painted && road.kind == RoadKind::Path);
+    let kept = |road: &&Road| !(is_painted && matches!(road.kind, RoadKind::Path | RoadKind::Rail));
     for road in tile.roads.iter().filter(kept) {
         add_road(&mut mesh, road);
     }
