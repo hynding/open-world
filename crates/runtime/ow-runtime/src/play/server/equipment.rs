@@ -12,6 +12,7 @@ use super::damage::{PaneKey, StandingKey};
 use super::town::{Arrival, Target};
 use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
+use ow_built::ROAD_LIFT_M;
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
 use ow_geo::{Geodetic, LocalFrame};
@@ -24,6 +25,7 @@ use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape};
 use ow_sound::NoiseKind;
 use ow_vehicles::{has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_2;
 
 /// How near something on the ground a player must be to pick it up, in metres.
 const PICK_UP_REACH_M: f64 = 1.5;
@@ -188,14 +190,16 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
 }
 
 /// Where something of `look` lies on ground at a place, facing a compass
-/// direction in radians.
-fn lies_at(place: Geodetic, heading_rad: f64, look: &Look) -> Transform {
+/// direction in radians and tilted up to its right by so many. It lies as high
+/// as streets are drawn, or what is thin would be hidden under them.
+fn lies_at(place: Geodetic, (heading_rad, tilt_rad): (f64, f64), look: &Look) -> Transform {
     let middle = Geodetic::new(
         place.latitude_rad,
         place.longitude_rad,
-        place.height_m + f64::from(look.size_m[1]) * 0.5,
+        place.height_m + ROAD_LIFT_M + f64::from(look.size_m[1]) * 0.5,
     );
-    PlayServer::person_transform(middle, heading_rad)
+    let level = PlayServer::person_transform(middle, heading_rad);
+    level.with_rotation(level.rotation * Quat::from_rotation_z(tilt_rad as f32))
 }
 
 /// The turn that takes up to `out`, a unit direction.
@@ -245,14 +249,14 @@ impl Equipment {
         &mut self,
         item: &Item,
         count: u32,
-        (place, heading_rad): (Geodetic, f64),
+        (place, turned): (Geodetic, (f64, f64)),
         seconds: f64,
         world: &mut World,
     ) {
         let look = item.look.unwrap_or(PARCEL);
         let (entity, _) = spawn_replicated(
             world,
-            lies_at(place, heading_rad, &look),
+            lies_at(place, turned, &look),
             Appearance::Primitive {
                 shape: shape_of_look(&look),
                 size: Vec3::from_array(look.size_m),
@@ -267,7 +271,7 @@ impl Equipment {
             until_s: seconds + self.rules.lies_s.max(0.0),
             spikes: (item.effect == Effect::Spikes).then(|| {
                 let half = [look.size_m[0], look.size_m[2]].map(|size_m| f64::from(size_m) * 0.5);
-                (lies_at(place, heading_rad, &look), half)
+                (lies_at(place, turned, &look), half)
             }),
         });
         if self.lying.len() > LIE_AT_MOST {
@@ -666,7 +670,8 @@ impl PlayServer {
         {
             place.height_m = ground_m;
         }
-        self.equipment.lay(&item, 1, (place, 0.0), seconds, world);
+        self.equipment
+            .lay(&item, 1, (place, (0.0, 0.0)), seconds, world);
     }
 
     /// Leaves a mark of paint on a surface.
@@ -959,10 +964,24 @@ impl PlayServer {
             // Not down a drop, or up onto a wall.
             .filter(|ground_m| (ground_m - player.place.height_m).abs() < 1.0)
             .unwrap_or(player.place.height_m);
+        // What is wide lies as the ground does under its two ends.
+        let half_m = f64::from(item.look.unwrap_or(PARCEL).size_m[0]) * 0.5;
+        let right = ow_character::heading_vector(facing_rad + FRAC_PI_2) * half_m;
+        let frame = LocalFrame::at(place);
+        let [left_m, right_m] = [-right, right].map(|end| {
+            let at = Geodetic::from_ecef(frame.to_world(end));
+            self.ground
+                .surface_m(at.latitude_rad, at.longitude_rad, place.height_m)
+                .map_or(0.0, |ground_m| ground_m - place.height_m)
+                .clamp(-half_m, half_m)
+        });
+        let tilt_rad = (right_m - left_m).atan2(half_m * 2.0);
+        // Over whatever rises between them, so that no end is under it.
+        place.height_m += (f64::midpoint(left_m, right_m)).max(0.0);
         self.equipment.lay(
             &item,
             stack.count,
-            (place, facing_rad),
+            (place, (facing_rad, tilt_rad)),
             context.clock.simulated_seconds(),
             context.world,
         );
