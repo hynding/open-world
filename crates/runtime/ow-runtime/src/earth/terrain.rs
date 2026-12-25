@@ -71,7 +71,7 @@ const SWELL_FULL_DEPTH_M: f64 = 12.0;
 pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
 /// The way that wind blows, in radians clockwise from north: onshore at
 /// Santa Monica, toward the east-north-east.
-const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
+pub(crate) const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
 /// The seed of the ripples.
 const RIPPLE_SEED: u64 = 0x5EA;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal

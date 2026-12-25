@@ -3,7 +3,7 @@
 use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::StreetLamps;
-use crate::earth::terrain::SEA_BREEZE_M_S;
+use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
     LayerStats, Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
@@ -1130,10 +1130,15 @@ impl EarthViewer {
     /// that of a light breeze, on the viewer's own clock, when not.
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
         self.sea_seconds += context.elapsed_seconds;
-        let wind_m_s = self.sky.weather().map_or(SEA_BREEZE_M_S, |weather| {
-            let (east, north) = weather.wind_at_height_m_s(WIND_AT_M);
-            east.hypot(north)
-        });
+        let (east_m_s, north_m_s) = self.sky.weather().map_or(
+            (
+                SEA_BREEZE_TOWARD_RAD.sin() * SEA_BREEZE_M_S,
+                SEA_BREEZE_TOWARD_RAD.cos() * SEA_BREEZE_M_S,
+            ),
+            |weather| weather.wind_at_height_m_s(WIND_AT_M),
+        );
+        let wind_m_s = east_m_s.hypot(north_m_s);
+        let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
             .status
             .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting)
@@ -1150,6 +1155,7 @@ impl EarthViewer {
             seconds,
             swell_m,
             ripple_scale: steeper.sqrt() as f32,
+            wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
 

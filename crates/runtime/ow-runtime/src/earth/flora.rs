@@ -39,6 +39,9 @@ const CHECKED_PER_FRAME: usize = 4;
 /// share of any of the land's numbers.
 const DAYS_SEEN: f64 = 4.0;
 const GROWTH_SEEN: f64 = 0.06;
+/// How far a strong wind bends the tip of a blade of grass, in metres. What
+/// is stiffer says so in the mesh.
+const SWAY_M: f32 = 0.45;
 /// Leaves are matt.
 const ROUGHNESS: f32 = 1.0;
 /// Bytes a vertex takes: a position, a normal and a colour.
@@ -428,6 +431,7 @@ fn make(
         *material = render
             .create_material(MaterialDesc {
                 roughness: ROUGHNESS,
+                sway_m: SWAY_M,
                 ..MaterialDesc::default()
             })
             .ok();

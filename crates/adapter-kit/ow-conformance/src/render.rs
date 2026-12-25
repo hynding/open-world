@@ -275,6 +275,16 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             })),
             "grain on a surface of no size",
         )?;
+        let swaying = |sway_m: f32| MaterialDesc {
+            sway_m,
+            ..MaterialDesc::default()
+        };
+        let leaf = must(port.create_material(swaying(0.4)), "a material that sways")?;
+        must(port.destroy_material(leaf), "destroy_material")?;
+        ensure_err(
+            port.create_material(swaying(f32::NAN)),
+            "a material that sways by no distance that can be",
+        )?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(
             port.create_material(MaterialDesc::default()),
@@ -319,6 +329,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             seconds: 1.0e6,
             swell_m: 2.0,
             ripple_scale: 1.5,
+            wind: ow_math::Vec3::new(3.0, -2.0, 0.5),
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
         Ok(())
