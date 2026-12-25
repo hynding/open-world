@@ -274,8 +274,25 @@ fn push_posed(
     );
 }
 
-/// A city bus: a long box with a band of windows, a low floor, two doors on
-/// its right and its number over the windscreen.
+/// How thick the panels, the floor and the roof of a bus are, in metres.
+const BUS_PANEL_M: f32 = 0.06;
+/// How high the floor of a bus is above the road, the sills of its windows
+/// and the tops of them, as shares of its height.
+const BUS_LEVELS: (f32, f32, f32) = (0.1, 0.42, 0.78);
+/// Where the doors of a bus are, on its right, as shares of its length
+/// behind its middle, and how wide they are, in metres.
+const BUS_DOORS: ([f32; 2], f32) = ([-0.42, 0.06], 1.2);
+/// How far apart the rows of seats in a bus are, how wide a seat is, how
+/// high its cushion is above the floor and how high its back is above that,
+/// in metres.
+const BUS_SEATS_M: (f32, f32, f32, f32) = (0.8, 0.44, 0.42, 0.55);
+/// Where the first and the last row of seats are, as shares of the length of
+/// the bus behind its middle.
+const BUS_ROWS: (f32, f32) = (-0.27, 0.45);
+
+/// A city bus: a hollow box with open windows, a low floor, two doors on its
+/// right and its number over the windscreen, with its seats, its poles and
+/// its driver inside.
 fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
     const TRIM: [f32; 4] = [0.82, 0.84, 0.84, 1.0];
@@ -285,39 +302,36 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     const SIGN: [f32; 4] = [0.95, 0.55, 0.08, 1.0];
     let (w, h, l) = (size.x, size.y, size.z);
     let radius = h * 0.16;
-    let sill = floor + h * 0.42;
+    let foot = floor + h * BUS_LEVELS.0;
+    let sill = floor + h * BUS_LEVELS.1;
+    let roof_low = floor + h * BUS_LEVELS.2;
+    let top = floor + h;
+    push_bus_inside(mesh, size, foot, color);
     let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, long: f32, color: [f32; 4]| {
         push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, long), color);
     };
-    let foot = floor + h * 0.1;
-    part(0.0, (foot + sill) * 0.5, 0.0, w, sill - foot, l, color);
-    // The windows stand a little in from the sides, with posts between them.
-    let glass_h = h * 0.36;
-    let glass_y = sill + glass_h * 0.5;
-    part(0.0, glass_y, 0.0, w * 0.97, glass_h, l * 0.99, GLASS);
-    for post in 0..7 {
-        let z = l * (post as f32 / 6.0 - 0.5) * 0.97;
-        if post != 0 {
-            part(0.0, glass_y, z, w * 0.99, glass_h, 0.12, color);
-        }
-    }
-    let top = floor + h;
-    let roof_low = sill + glass_h;
+    let thick = BUS_PANEL_M;
+    part(0.0, foot + thick * 0.5, 0.0, w, thick, l, DARK);
     part(0.0, (roof_low + top) * 0.5, 0.0, w, top - roof_low, l, TRIM);
+    let panel_y = (foot + sill) * 0.5;
+    let window_y = (sill + roof_low) * 0.5;
+    for side in [-1.0, 1.0] {
+        let x = side * (w - thick) * 0.5;
+        part(x, panel_y, 0.0, thick, sill - foot, l, color);
+        // Posts between the windows.
+        for post in 0..7 {
+            let z = (l - 0.12) * (post as f32 / 6.0 - 0.5);
+            part(x, window_y, z, thick, roof_low - sill, 0.12, color);
+        }
+        let z = side * (l - thick) * 0.5;
+        part(0.0, panel_y, z, w, sill - foot, thick, color);
+    }
     let sign_y = (roof_low + top) * 0.5;
     part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, SIGN);
-    // The doors, front and middle, on the right.
-    for z in [-0.42, 0.06] {
+    for z in BUS_DOORS.0 {
         let door_h = roof_low - foot - 0.1;
-        part(
-            w * 0.5,
-            foot + door_h * 0.5,
-            l * z,
-            0.05,
-            door_h,
-            1.2,
-            GLASS,
-        );
+        let y = foot + door_h * 0.5;
+        part(w * 0.5, y, l * z, 0.05, door_h, BUS_DOORS.1, GLASS);
     }
     for side in [-1.0, 1.0] {
         let lamp_y = foot + h * 0.12;
@@ -349,6 +363,66 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
                 0.28,
                 DARK,
             );
+        }
+    }
+}
+
+/// What is inside a bus of that size whose floor is at `foot`: two seats a
+/// row on each side of an aisle, poles to hold on to, and the driver.
+fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) {
+    const CLOTH: [f32; 4] = [0.05, 0.09, 0.2, 1.0];
+    const POLE: [f32; 4] = [0.75, 0.52, 0.05, 1.0];
+    const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
+    let (w, l) = (size.x, size.z);
+    let floor = foot + BUS_PANEL_M;
+    let ceiling = foot + size.y * (BUS_LEVELS.2 - BUS_LEVELS.0);
+    let (row_m, seat_w, seat_h, back_h) = BUS_SEATS_M;
+    let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, long: f32, color: [f32; 4]| {
+        push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, long), color);
+    };
+    let mut seat = |x: f32, z: f32| {
+        let cushion_y = floor + seat_h - 0.05;
+        part(x, cushion_y, z, seat_w, 0.1, seat_w, CLOTH);
+        let back_y = floor + seat_h + back_h * 0.5;
+        part(x, back_y, z + seat_w * 0.5, seat_w, back_h, 0.07, CLOTH);
+    };
+    let beside_wall = w * 0.5 - BUS_PANEL_M - seat_w * 0.5 - 0.03;
+    let beside_aisle = beside_wall - seat_w - 0.03;
+    let rows = (l * (BUS_ROWS.1 - BUS_ROWS.0) / row_m) as u32;
+    for row in 0..=rows {
+        let z = l * BUS_ROWS.0 + row as f32 * row_m;
+        for side in [-1.0, 1.0] {
+            // Nobody sits before a door.
+            let at_door = side > 0.0
+                && BUS_DOORS
+                    .0
+                    .iter()
+                    .any(|door| (z - l * door).abs() < (BUS_DOORS.1 + row_m) * 0.5);
+            if !at_door {
+                seat(side * beside_wall, z);
+                seat(side * beside_aisle, z);
+            }
+        }
+    }
+    let driver = Vec3::new(-w * 0.25, floor + seat_h, -l * 0.43);
+    seat(driver.x, driver.z);
+    part(driver.x, driver.y + 0.3, driver.z, 0.42, 0.6, 0.26, color);
+    part(driver.x, driver.y + 0.75, driver.z, 0.2, 0.26, 0.22, SKIN);
+    part(
+        driver.x,
+        driver.y + 0.3,
+        driver.z - 0.5,
+        w * 0.4,
+        0.25,
+        0.2,
+        shade(CLOTH, 0.3),
+    );
+    let pole_x = beside_aisle - seat_w * 0.5;
+    for row in (0..=rows).step_by(3) {
+        let z = l * BUS_ROWS.0 + (row as f32 + 0.5) * row_m;
+        for side in [-1.0, 1.0] {
+            let y = (floor + ceiling) * 0.5;
+            part(side * pole_x, y, z, 0.035, ceiling - floor, 0.035, POLE);
         }
     }
 }
