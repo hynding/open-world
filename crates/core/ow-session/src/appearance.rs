@@ -131,11 +131,15 @@ pub enum StandIn {
     Thigh,
     /// A leg from the knee down, with the foot.
     Shin,
+    /// A breaking wave that comes toward -Z. The size is how long, how high
+    /// and how thick it is, and the origin its middle; the colour is that of
+    /// its water, and the client adds the foam.
+    Breaker,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -171,6 +175,7 @@ impl StandIn {
         Self::Forearm,
         Self::Thigh,
         Self::Shin,
+        Self::Breaker,
     ];
 }
 

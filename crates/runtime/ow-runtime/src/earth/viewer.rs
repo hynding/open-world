@@ -4,6 +4,7 @@ use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
     LayerStats, Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
@@ -212,6 +213,7 @@ pub struct EarthViewer {
     flora: FloraLayer,
     clouds: CloudLayer,
     rain: RainLayer,
+    wakes: WakeLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
@@ -454,6 +456,7 @@ impl EarthViewer {
             flora: FloraLayer::new(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
+            wakes: WakeLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
@@ -1524,6 +1527,8 @@ impl ClientModule for EarthViewer {
         self.rain.update(context.ports, eye, elapsed, weather);
         let sea = self.sea(context);
         context.ports.render.set_sea(sea);
+        self.wakes
+            .update(context.ports, context.snapshot, eye, &sea, elapsed);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

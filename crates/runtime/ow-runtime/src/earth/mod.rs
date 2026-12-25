@@ -22,6 +22,7 @@ mod terrain;
 mod tiles;
 mod tour;
 mod viewer;
+mod wakes;
 mod wheels;
 
 /// The name of the state every tileset has: the world as surveyed. Other

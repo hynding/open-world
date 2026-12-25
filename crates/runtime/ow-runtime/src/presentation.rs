@@ -1,6 +1,7 @@
 //! Turning snapshots into a drawn scene.
 
 use crate::body::{Body, Looks, People};
+use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::primitives::figure_mesh_of;
@@ -24,6 +25,9 @@ const SPHERE_SEGMENTS: u32 = 32;
 const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
 /// The most torches lit at once: each is a light the renderer pays for.
 const TORCHES_AT_MOST: usize = 6;
+/// How many steps there are of each channel of a breaking wave's colour, so
+/// that one that whitens as it runs in needs few meshes.
+const WATER_STEPS: f32 = 40.0;
 /// How far a helicopter's rotor turns in one tick, in radians: about 400
 /// turns a minute at 60 ticks a second.
 const ROTOR_TURN_RAD: f64 = 0.7;
@@ -55,6 +59,9 @@ enum Shape {
         /// The looks of a person. Nothing else has any.
         looks: Option<Looks>,
     },
+    /// A breaking wave, stretched to size, by the colour of its water in
+    /// steps of [`WATER_STEPS`]: it changes as the wave runs in.
+    Breaker([u8; 3]),
     /// The rotor of a helicopter, by the bits of its width.
     Rotor(u32),
     /// The mast and the sail of a dinghy, by the bits of its length.
@@ -123,6 +130,10 @@ impl Presenter {
                 let looks = looks.unwrap_or(Looks::of(0));
                 figure_mesh_of(kind, *size, *color, *ground_drop, looks)
             }
+            (Shape::Breaker(steps), _) => {
+                let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
+                breaker_mesh([r, g, b, 1.0])
+            }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
@@ -152,6 +163,19 @@ impl Presenter {
             | Appearance::Carried {
                 shape, size, color, ..
             } => Some((Shape::Solid(*shape), *size, *color)),
+            Appearance::Figure {
+                kind: StandIn::Breaker,
+                size,
+                color: [r, g, b, _],
+                ..
+            } => {
+                let step = |channel: f32| (channel.clamp(0.0, 1.0) * WATER_STEPS).round() as u8;
+                Some((
+                    Shape::Breaker([r, g, b].map(|channel| step(*channel))),
+                    *size,
+                    FIGURE_MATERIAL,
+                ))
+            }
             Appearance::Figure {
                 kind,
                 size,

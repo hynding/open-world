@@ -122,3 +122,4 @@ core crate, and any exception to the engineering standards.
 | [0159](0159-players-walk-into-their-houses.md) | Players walk into the houses they own |
 | [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |
 | [0161](0161-people-have-bodies-and-walk.md) | People are drawn with rounded bodies and their own looks, and walk and run |
+| [0162](0162-white-water.md) | Boats leave wakes of foam, and breakers are drawn as waves |
