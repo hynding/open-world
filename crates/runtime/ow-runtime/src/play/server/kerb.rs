@@ -362,8 +362,9 @@ impl PlayServer {
                 (!unit.gone
                     && unit.net_id == awake.net_id
                     && unit.driver.is_none()
-                    && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M)
-                    .then_some(awake.index)
+                    && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M
+                    && !self.is_by_a_home(unit.place.to_ecef()))
+                .then_some(awake.index)
             })
             .collect();
         for index in left {

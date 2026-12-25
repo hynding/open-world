@@ -546,6 +546,7 @@ impl PlayServer {
                     errand: handover
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
+                    homes: handover.homes,
                     regard: ow_agents::Regard::kept(
                         handover
                             .regard
@@ -793,6 +794,7 @@ impl PlayServer {
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
+                homes: player.homes.clone(),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -1012,6 +1014,7 @@ mod tests {
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),
+                homes: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }

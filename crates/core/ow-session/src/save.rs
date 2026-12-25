@@ -2,6 +2,7 @@
 
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
+use crate::home::{KeptHome, read_homes, write_homes};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
 use ow_destruction::{DamageBook, DamageError};
@@ -77,6 +78,8 @@ pub struct SaveGame {
     /// What people think of them: the number each is known by, and from -1
     /// for the worst to 1. Empty in a save from before that was kept.
     pub regard: Vec<(u64, f32)>,
+    /// The houses they own. Empty in a save from before that was kept.
+    pub homes: Vec<KeptHome>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
@@ -167,6 +170,7 @@ impl SaveGame {
         if let Some(car) = &self.car {
             car.fit.write(&mut to);
         }
+        write_homes(&mut to, &self.homes);
         to.into_bytes()
     }
 
@@ -270,6 +274,11 @@ impl SaveGame {
             car.fit = CarFit::read(&mut from)?
                 .ok_or(SaveError::BadValue("a tank that is more than full"))?;
         }
+        let homes = if version >= 6 {
+            read_homes(&mut from)?.ok_or(SaveError::BadValue("a house that cannot be"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -295,6 +304,7 @@ impl SaveGame {
             in_use,
             errand,
             regard,
+            homes,
             damage,
             car,
         })
@@ -366,6 +376,13 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            homes: vec![KeptHome {
+                latitude_rad: 0.5936,
+                longitude_rad: -2.0684,
+                height_m: 9.5,
+                paid_cents: 84_000,
+                stored: vec![("bat".to_owned(), 1)],
+            }],
             damage,
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
@@ -415,12 +432,14 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
-    /// The bytes a car's tank and its parts take, which came with version 6.
-    const FIT_BYTES: usize = 7;
+    /// The bytes a car's tank and its parts take, and the count of no houses,
+    /// which came with version 6.
+    const FIT_BYTES: usize = 8;
 
     #[test]
     fn a_save_from_before_tanks_were_kept_still_reads() {
         let mut save = sample();
+        save.homes.clear();
         if let Some(car) = &mut save.car {
             car.fit = CarFit::default();
         }
@@ -440,6 +459,7 @@ mod tests {
     /// car.
     fn forget_the_rest(save: &mut SaveGame) {
         save.regard.clear();
+        save.homes.clear();
         if let Some(car) = &mut save.car {
             car.look = None;
             car.fit = CarFit::default();
@@ -499,11 +519,12 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last five bytes,
+        // A version 1 save is a newer one without the last six bytes,
         // which say whether there is a car, whether the height is known, what
-        // is in use, whether there is an errand and what people think.
+        // is in use, whether there is an errand, what people think and what
+        // houses there are.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 5);
+        bytes.truncate(bytes.len() - 6);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -523,10 +544,11 @@ mod tests {
             in_use: Vec::new(),
             errand: None,
             regard: Vec::new(),
+            homes: Vec::new(),
             ..sample()
         }
         .encode();
-        assert_eq!(bytes[bytes.len() - 4..], [0, 0, 0, 0]);
+        assert_eq!(bytes[bytes.len() - 5..], [0, 0, 0, 0, 0]);
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

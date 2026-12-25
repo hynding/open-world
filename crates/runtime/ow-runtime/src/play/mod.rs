@@ -30,10 +30,10 @@ pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     BenchWatch, Blackout, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
-    EquipmentWatch, FishingWatch, Flood, HOST_FUNCTIONS, HaulWatch, Ignite, KerbWatch, LawWatch,
-    NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RiderWatch,
-    Shake, StrikeWatch, SurfWatch, SurgeWatch, ThicketWatch, TimeRules, TrafficWatch, TrainWatch,
-    VolleyWatch, WheelWatch, WildlifeWatch,
+    EquipmentWatch, FishingWatch, Flood, HOST_FUNCTIONS, HaulWatch, HouseWatch, Ignite, KerbWatch,
+    LawWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
+    RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch, ThicketWatch, TimeRules, TrafficWatch,
+    TrainWatch, VolleyWatch, WheelWatch, WildlifeWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

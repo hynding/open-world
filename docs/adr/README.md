@@ -106,3 +106,6 @@ core crate, and any exception to the engineering standards.
 | [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
 | [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
 | [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |
+| [0150](0150-a-full-bag-slows-and-cars-burn-petrol.md) | A full bag slows people, and cars burn petrol |
+| [0151](0151-cars-take-better-parts.md) | Cars take better parts |
+| [0152](0152-players-own-houses.md) | Players own houses |

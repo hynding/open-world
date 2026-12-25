@@ -998,6 +998,7 @@ impl PlayServer {
                 .as_ref()
                 .map(|errand| errand.kept(simulated_seconds)),
             regard: super::handover::kept_regard(&player.regard),
+            homes: player.homes.clone(),
             damage: self.damage.book.clone(),
             car: self
                 .cars

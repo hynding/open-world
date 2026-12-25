@@ -199,6 +199,7 @@ mod tests {
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),
+                homes: Vec::new(),
                 damage: ow_destruction::DamageBook::new(),
                 car: None,
             });

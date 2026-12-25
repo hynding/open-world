@@ -83,7 +83,9 @@ pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
-pub use town::{CompanyWatch, ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
+pub use town::{
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StrikeWatch,
+};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use trains::TrainWatch;
@@ -296,6 +298,8 @@ struct Player {
     errand: Option<town::Errand>,
     /// What people think of them.
     regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -420,6 +424,8 @@ struct Parked {
     errand: Option<town::Errand>,
     /// What people think of them.
     regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -660,6 +666,7 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
     garage: garage::Garage,
+    houses: town::Houses,
     haul: haul::Haul,
     surf: surf::Surfing,
     rides: rides::Rides,
@@ -801,6 +808,7 @@ impl PlayServer {
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
+        let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
@@ -840,6 +848,7 @@ impl PlayServer {
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
@@ -898,6 +907,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
             garage,
+            houses: town::Houses::new(property_rules),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
@@ -968,6 +978,7 @@ impl PlayServer {
             self.equipment.rules.rule_set(),
             self.garage.fuel.rule_set(),
             self.garage.tune.rule_set(),
+            self.houses.rules.rule_set(),
             self.haul.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
@@ -1150,6 +1161,7 @@ impl PlayServer {
         let mut inventory = self.starting_inventory();
         let mut errand = None;
         let mut regard = ow_agents::Regard::default();
+        let mut homes = Vec::new();
         let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
@@ -1164,6 +1176,7 @@ impl PlayServer {
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
             inventory.capacity_kg = room_kg;
+            homes = save.homes.clone();
             regard = ow_agents::Regard::kept(
                 save.regard
                     .iter()
@@ -1203,6 +1216,7 @@ impl PlayServer {
             inventory = parked.inventory;
             errand = parked.errand;
             regard = parked.regard;
+            homes = parked.homes;
             handed = parked.handed;
             back = true;
         }
@@ -1251,6 +1265,7 @@ impl PlayServer {
                 lifts: None,
                 errand,
                 regard,
+                homes,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1350,6 +1365,7 @@ impl PlayServer {
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
                     regard: player.regard.clone(),
+                    homes: player.homes.clone(),
                     car: player.driving,
                     brought: None,
                     rode: None,
@@ -2708,6 +2724,7 @@ impl ServerModule for PlayServer {
         context.timed("play.traffic", |context| {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
+            self.step_houses(context);
         });
         context.timed("play.animals", |context| {
             self.step_thicket(context);
