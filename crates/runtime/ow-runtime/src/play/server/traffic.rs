@@ -20,7 +20,7 @@ use crate::car_mesh::drawn_size;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
-pub(super) use buses::{BusSeat, OpenBus};
+pub(super) use buses::{BusSeat, Carrier, OpenBus};
 pub(crate) use junctions::road_marks;
 use junctions::{
     Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,
@@ -193,6 +193,12 @@ const MOTORWAY_SPACING: f64 = 1.5;
 const APPEAR_HEADWAY_S: f64 = 2.0;
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
+/// The room a driver leaves before the middle of a track, in metres: half a
+/// tram's width and some to spare.
+const ROOM_FOR_TRAMS_M: f64 = 3.0;
+/// How near the middle of a track the front of a car is when it is on the
+/// track, in metres.
+const ON_TRACK_M: f64 = 1.9;
 /// The room a driver leaves around a person or a thing that is not a
 /// car in a lane, in metres.
 const ROOM_FOR_OTHERS_M: f64 = 1.0;
@@ -402,9 +408,22 @@ impl Way {
     }
 }
 
+/// Whether something in the road is track that cars keep off now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Track {
+    /// It is not track.
+    None,
+    /// A tram is there.
+    Taken,
+    /// A tram will be there soon: who is on it already drives on.
+    Closed,
+}
+
 /// Something in the road that is not a car in traffic.
 struct InTheWay {
     place: Geodetic,
+    /// Whether it is track that a tram is on or soon will be.
+    track: Track,
     /// Whether it is left standing with nobody in it.
     parked: bool,
     /// Whether someone is driving or riding it. It is given the room a
@@ -644,6 +663,14 @@ impl Traffic {
     }
 
     /// The bodies of its cars, for those near enough to have one.
+    /// Where the middle of every car is, which way it faces, in radians from
+    /// north, and half its length, in metres.
+    pub(super) fn places(&self) -> impl Iterator<Item = (u64, Geodetic, f64, f64)> + '_ {
+        self.cars
+            .iter()
+            .map(|car| (car.id, car.place, car.heading_rad, car.half_m.1))
+    }
+
     pub(super) fn bodies(&self) -> impl Iterator<Item = BodyId> {
         self.cars.iter().filter_map(|car| car.body)
     }
@@ -1163,11 +1190,12 @@ impl Traffic {
     ) {
         // What is in the way, and whether it is parked: left standing
         // with nobody in it, which a driver goes round without stopping.
-        let others: Vec<(DVec3, bool, bool, bool, Option<f64>, f64)> = in_the_way
+        let others: Vec<(DVec3, Track, bool, bool, bool, Option<f64>, f64)> = in_the_way
             .iter()
             .map(|thing| {
                 (
                     thing.place.to_ecef(),
+                    thing.track,
                     thing.parked,
                     thing.driven,
                     thing.moving,
@@ -1483,7 +1511,7 @@ impl Traffic {
                 }
             }
             let mut parked_ahead = false;
-            for (at, parked, driven, moving, heading, speed_m_s) in &others {
+            for (at, track, parked, driven, moving, heading, speed_m_s) in &others {
                 if passes {
                     let (along_m, aside) = from_car(*at);
                     let along = heading.map_or(1.0, |heading| (heading - own_heading).cos());
@@ -1509,10 +1537,17 @@ impl Traffic {
                 } else {
                     reach(*heading, of_a_car_m)
                 };
-                if let Some(distance) = seen_standing(*at, reach) {
+                let is_on =
+                    |distance: f64| *track == Track::Closed && distance < half_length + ON_TRACK_M;
+                if let Some(distance) = seen_standing(*at, reach).filter(|at_m| !is_on(*at_m)) {
+                    let room_m = if *track == Track::None {
+                        ROOM_FOR_OTHERS_M
+                    } else {
+                        ROOM_FOR_TRAMS_M
+                    };
                     nearer(
                         Ahead {
-                            gap_m: distance - half_length - ROOM_FOR_OTHERS_M,
+                            gap_m: distance - half_length - room_m,
                             speed_m_s: 0.0,
                         },
                         !*moving,
@@ -2033,6 +2068,7 @@ impl PlayServer {
             .filter(|player| player.bus.is_none())
             .map(|player| InTheWay {
                 place: player.place,
+                track: Track::None,
                 parked: false,
                 driven: false,
                 moving: false,
@@ -2046,6 +2082,7 @@ impl PlayServer {
                 .filter(|unit| !unit.gone)
                 .map(|unit| InTheWay {
                     place: unit.place,
+                    track: Track::None,
                     parked: unit.driver.is_none(),
                     driven: unit.driver.is_some(),
                     moving: unit.driver.is_some()
@@ -2056,6 +2093,7 @@ impl PlayServer {
         );
         in_the_way.extend(self.crafts.iter().map(|unit| InTheWay {
             place: unit.place,
+            track: Track::None,
             parked: unit.rider.is_none(),
             driven: unit.rider.is_some(),
             moving: unit.rider.is_some() && unit.craft.velocity().length() >= STANDING_M_S,
@@ -2070,6 +2108,7 @@ impl PlayServer {
                 .into_iter()
                 .map(|place| InTheWay {
                     place,
+                    track: Track::None,
                     parked: false,
                     driven: false,
                     moving: true,
@@ -2077,6 +2116,17 @@ impl PlayServer {
                     heading_rad: None,
                 }),
         );
+        // Where trams are and are about to be, which is how the crossings
+        // before one close.
+        in_the_way.extend(self.trams.closed().map(|(place, taken)| InTheWay {
+            place,
+            track: if taken { Track::Taken } else { Track::Closed },
+            parked: false,
+            driven: false,
+            moving: true,
+            speed_m_s: 0.0,
+            heading_rad: None,
+        }));
         // And what the neighbours show near the edge.
         in_the_way.extend(self.across_in_the_way().map(|held| {
             let place = Geodetic::from_ecef(held.transform.translation);
@@ -2084,6 +2134,7 @@ impl PlayServer {
                 .direction_to_local(held.transform.rotation.rotate(-Vec3::Z).as_dvec3());
             InTheWay {
                 place,
+                track: Track::None,
                 parked: false,
                 driven: held.is_car(),
                 moving: held.is_car() && held.speed_m_s >= STANDING_M_S,

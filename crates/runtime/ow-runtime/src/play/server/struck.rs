@@ -160,6 +160,7 @@ impl PlayServer {
         });
         cars.chain(crafts)
             .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
+            .chain(self.trams.oncoming(TRAFFIC_REACH_M))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()
     }

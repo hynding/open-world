@@ -54,6 +54,7 @@ pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
 mod trains;
+mod trams;
 pub(crate) use traffic::road_marks;
 mod trail;
 mod volley;
@@ -86,6 +87,7 @@ pub use town::{CompanyWatch, ConflictWatch, CrossingWatch, LawWatch, RiderWatch,
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use trains::TrainWatch;
+pub use trams::TramWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
@@ -644,6 +646,7 @@ pub struct PlayServer {
     gear: GearRules,
     town: Town,
     traffic: traffic::Traffic,
+    trams: trams::Trams,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
@@ -781,6 +784,7 @@ impl PlayServer {
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut tram_rules = ow_traffic::TramRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
         let mut ecology_rules = ow_ecology::EcologyRules::default();
@@ -818,6 +822,7 @@ impl PlayServer {
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
             .and_then(|()| ecology_rules.apply(&rules))
@@ -878,6 +883,7 @@ impl PlayServer {
                 },
             ),
             traffic: traffic::Traffic::new(traffic_rules),
+            trams: trams::Trams::new(tram_rules),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -945,6 +951,7 @@ impl PlayServer {
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
+            self.trams.rules.rule_set(),
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
             self.damage.fire_rules.rule_set(),
@@ -2747,6 +2754,7 @@ impl ServerModule for PlayServer {
             self.step_haul(&inputs, dt, context);
         });
         context.timed("play.traffic", |context| {
+            self.step_trams(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
         });

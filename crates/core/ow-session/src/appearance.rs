@@ -95,11 +95,15 @@ pub enum StandIn {
     /// A person sitting as on a bench, measured as they are standing. The
     /// origin is on the ground under their hips.
     Sitting,
+    /// Half of a tram's car, with the driver's end at -Z and the end that
+    /// joins the other half at +Z. The size is width, height and length; the
+    /// origin is on the rails under its middle.
+    Tram,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -123,6 +127,7 @@ impl StandIn {
         Self::Bus,
         Self::Rabbit,
         Self::Sitting,
+        Self::Tram,
     ];
 }
 

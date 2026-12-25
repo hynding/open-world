@@ -79,6 +79,7 @@ mod together;
 mod tow;
 mod town;
 mod train;
+mod tram;
 mod traversal;
 mod voice;
 mod volley;
@@ -143,6 +144,7 @@ pub use together::{TogetherReport, check_together};
 pub use tow::{TowReport, check_tow};
 pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
+pub use tram::{TramReport, check_tram};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -263,6 +265,15 @@ const BUS_ROAD_WIDTH_M: f32 = 14.0;
 /// How far north of the start its bus stops are, in metres.
 const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
 
+/// Where the tracks of the trams are, in metres from the start: how far north
+/// the one trams come by and the one they leave by are, how far east each
+/// begins and ends, where the crossover leaves the one and joins the other,
+/// and where trams stop on each.
+const TRACKS_NORTH_M: (f64, f64) = (40.0, 44.0);
+const TRACKS_EAST_M: (f64, f64) = (-500.0, 90.0);
+const CROSSOVER_EAST_M: (f64, f64) = (-60.0, -95.0);
+const TRAM_STOPS_EAST_M: [f64; 2] = [40.0, -250.0];
+
 /// What the scripted session measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayReport {
@@ -335,6 +346,8 @@ pub(super) struct Coast {
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
+    /// Whether trams run past the start, across the road with bus stops.
+    tram_tracks: bool,
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
@@ -405,6 +418,7 @@ impl Coast {
             fence_north_m: None,
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
+            tram_tracks: false,
             bus_road: false,
             bench_at_m: None,
             deck_north_m: None,
@@ -577,6 +591,45 @@ impl Coast {
             base_m: coast_height_m(north_m) as f32,
         });
         (road, stops)
+    }
+
+    /// Two tracks that come from the west to the end of the line, the
+    /// crossover before it, and a stop on each.
+    fn tram_tracks(&self) -> (Vec<Road>, [Standing; 2]) {
+        let point = |(east_m, north_m): (f64, f64)| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let track = |points: &[(f64, f64)], one_way: bool| Road {
+            points: points
+                .iter()
+                .map(|at| RoadPoint {
+                    point: point(*at),
+                    height_m: coast_height_m(TRACKS_NORTH_M.0) as f32,
+                })
+                .collect(),
+            width_m: 3.0,
+            kind: RoadKind::Rail,
+            one_way,
+            ..Road::default()
+        };
+        let (south, north) = TRACKS_NORTH_M;
+        let (from, to) = TRACKS_EAST_M;
+        let (crosses, across) = CROSSOVER_EAST_M;
+        let tracks = vec![
+            track(&[(from, south), (crosses, south)], true),
+            track(&[(crosses, south), (to, south)], true),
+            track(&[(to, north), (across, north)], true),
+            track(&[(across, north), (from, north)], true),
+            track(&[(crosses, south), (across, north)], false),
+        ];
+        let stops =
+            [(TRAM_STOPS_EAST_M[0], south), (TRAM_STOPS_EAST_M[1], north)].map(|at| Standing {
+                kind: FittingKind::TramStop,
+                point: point(at),
+                base_m: coast_height_m(south) as f32,
+            });
+        (tracks, stops)
     }
 
     /// A wall, a fence, a hedge or a guard rail across the car's way.
@@ -864,6 +917,14 @@ impl Coast {
             {
                 let (road, stops) = self.bus_road();
                 things.roads.push(road);
+                things.standing.extend(stops);
+            }
+            if self.tram_tracks
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (tracks, stops) = self.tram_tracks();
+                things.roads.extend(tracks);
                 things.standing.extend(stops);
             }
             if self.bridge
