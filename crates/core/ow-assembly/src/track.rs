@@ -9,7 +9,19 @@
 
 use crate::Piece;
 use ow_math::{Quat, Vec3};
+use ow_rules::rule_struct;
 use std::fmt;
+
+rule_struct! {
+    /// How trains take riders.
+    pub struct TrainRules under "train" {
+        /// 1 lets people on; 0 has the trains run empty.
+        enabled: 1.0,
+        /// How near the place beside a car where one gets on someone must
+        /// be, in metres.
+        reach_m: 1.6,
+    }
+}
 
 /// How far apart the places the track is measured at are, in metres.
 const SAMPLE_M: f32 = 0.5;
@@ -109,6 +121,8 @@ pub struct Track {
     /// How far apart the samples are, in metres.
     step_m: f32,
     lap_s: f32,
+    /// How long a train stands in the station, in seconds.
+    stands_s: f32,
 }
 
 /// The cars of a train and the track they are on.
@@ -121,6 +135,40 @@ pub struct Train {
     pub cars: Vec<Vec<Piece>>,
     /// How far each car is behind the one before it, in metres.
     pub spacing_m: f32,
+    /// Where in a car the feet of each of its riders are, in metres, by the
+    /// car's own axes. A train with none takes nobody.
+    pub seats: Vec<Vec3>,
+    /// Where beside a car someone stands to get on, and is put on getting
+    /// off, by the car's own axes, in metres.
+    pub door: Vec3,
+}
+
+/// A train as it runs, which stays in the station while there is no power.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrainRun {
+    waits: bool,
+    stands: bool,
+}
+
+impl TrainRun {
+    /// How far from the station the train is at a time, in metres. The time
+    /// is as in [`Track::distance_m`]. A train that is out when the power
+    /// goes comes in by its own weight and the lift's standby engine, and
+    /// then stays there until it is due out with the power back.
+    pub fn step(&mut self, track: &Track, seconds: f64, powered: bool) -> f32 {
+        let wanted_m = track.distance_m(seconds);
+        let due_in = wanted_m >= track.length_m() || wanted_m < 1e-3;
+        if due_in {
+            self.waits = !powered;
+        }
+        self.stands = due_in || self.waits;
+        if self.waits { 0.0 } else { wanted_m }
+    }
+
+    /// Whether it stood in the station when it was last stepped.
+    pub fn stands(&self) -> bool {
+        self.stands
+    }
 }
 
 impl Train {
@@ -224,6 +272,7 @@ impl Track {
             samples,
             step_m,
             lap_s: at_s + shape.stands_s,
+            stands_s: shape.stands_s,
         })
     }
 
@@ -236,6 +285,14 @@ impl Track {
     /// seconds.
     pub fn lap_s(&self) -> f32 {
         self.lap_s
+    }
+
+    /// How long until a train that is out is back in the station, in
+    /// seconds, and 0 while it stands there. The time is as in
+    /// [`Self::distance_m`].
+    pub fn back_in_s(&self, seconds: f64) -> f64 {
+        let lap = f64::from(self.lap_s);
+        (lap - f64::from(self.stands_s) - seconds.rem_euclid(lap)).max(0.0)
     }
 
     /// The fastest a train goes, in metres per second.
@@ -464,6 +521,23 @@ mod tests {
     }
 
     #[test]
+    fn a_train_with_no_power_comes_in_and_stays() {
+        let track = Track::new(&oval()).unwrap();
+        let lap = f64::from(track.lap_s());
+        let out_s = lap - 20.0;
+        assert!((track.back_in_s(4.0) - (out_s - 4.0)).abs() < 1e-3);
+        assert!(track.back_in_s(lap - 1.0) < 1e-6);
+        let mut run = TrainRun::default();
+        assert!(run.step(&track, 4.0, true) > 1.0 && !run.stands());
+        assert!(run.step(&track, 6.0, false) > run.step(&track, 4.0, false));
+        run.step(&track, lap - 1.0, false);
+        assert!(run.stands());
+        assert!(run.step(&track, lap + 8.0, true).abs() < 1e-6 && run.stands());
+        run.step(&track, lap * 2.0 - 1.0, true);
+        assert!(run.step(&track, lap * 2.0 + 8.0, true) > 1.0 && !run.stands());
+    }
+
+    #[test]
     fn it_leans_into_the_turns() {
         let track = Track::new(&oval()).unwrap();
         // The far turn goes round a middle at x 25, z 8.
@@ -502,6 +576,8 @@ mod tests {
             track: Track::new(&oval()).unwrap(),
             cars: vec![Vec::new(); 3],
             spacing_m: 2.5,
+            seats: Vec::new(),
+            door: Vec3::ZERO,
         };
         let cars: Vec<Bearing> = train.cars_at(1.0).collect();
         assert_eq!(cars.len(), 3);

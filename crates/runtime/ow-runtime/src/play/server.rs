@@ -43,6 +43,7 @@ mod swell;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+mod trains;
 pub(crate) use traffic::road_marks;
 mod trail;
 mod volley;
@@ -69,6 +70,7 @@ pub use surge::{Flood, SurgeWatch};
 pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
+pub use trains::TrainWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
@@ -300,6 +302,8 @@ struct Player {
     surf: Option<ow_ocean::Ride>,
     /// The car of a big wheel they are in, if they are in one.
     seat: Option<rides::Seat>,
+    /// The place on a train they are in, if they are in one.
+    berth: Option<trains::Berth>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The number of the last wave they caught: nobody catches the same
@@ -589,6 +593,7 @@ pub struct PlayServer {
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
+    trains: trains::Trains,
     courts: volley::Courts,
     power: power::Power,
     surges: surge::Surges,
@@ -709,6 +714,7 @@ impl PlayServer {
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
+        let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
@@ -738,6 +744,7 @@ impl PlayServer {
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
+            .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
@@ -754,6 +761,7 @@ impl PlayServer {
         let config_at_start = config.clone();
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks = landmarks::Landmarks::new(&config.landmarks);
+        let trains = trains::Trains::new(train_rules, &config.landmarks);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -789,6 +797,7 @@ impl PlayServer {
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
+            trains,
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
@@ -847,6 +856,7 @@ impl PlayServer {
             self.fishing.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
+            self.trains.rules.rule_set(),
             self.courts.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -935,6 +945,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
+        } else if player.berth.is_some() {
+            PlayerActivity::OnTrain
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {
@@ -1122,6 +1134,7 @@ impl PlayServer {
                 said: None,
                 surf: None,
                 seat: None,
+                berth: None,
                 bus: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
@@ -1604,13 +1617,20 @@ impl PlayServer {
             self.use_ride(peer);
             return;
         }
+        if self.leave_train(peer) {
+            return;
+        }
         if self.leave_court(peer, context) {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
-        if !in_a_car && !car_in_reach && !panel_open && self.use_ride(peer) {
+        if !in_a_car
+            && !car_in_reach
+            && !panel_open
+            && (self.use_ride(peer) || self.board_train(peer))
+        {
             return;
         }
         // A car within reach comes before a passer-by, as the prompt
@@ -1849,6 +1869,9 @@ impl PlayServer {
         if player.seat.is_some() {
             return self.ride_prompt(peer).unwrap_or_default();
         }
+        if player.berth.is_some() {
+            return self.train_prompt(player, seconds).unwrap_or_default();
+        }
         if let Some(prompt) = self.game_prompt(peer) {
             return prompt;
         }
@@ -1861,6 +1884,7 @@ impl PlayServer {
             "Press E to drive".to_owned()
         } else {
             self.ride_prompt(peer)
+                .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
@@ -2487,6 +2511,7 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
+        self.step_trains(dt, context);
         self.step_landmarks(context);
         self.step_bus_riders(&inputs, context);
         self.step_limp_players(dt, context);
