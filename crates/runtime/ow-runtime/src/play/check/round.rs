@@ -35,6 +35,11 @@ const PARKED_SECONDS: f64 = 120.0;
 /// How many cars must go round the parked car in that time.
 const PARKED_ROUNDED: u32 = 3;
 
+/// How near a car that is on the wrong side of the road, going round
+/// something, may come to one that comes the other way, in metres from
+/// middle to middle.
+const FACING_LEAST_M: f64 = 10.0;
+
 /// What the check of drivers going round measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RoundReport {
@@ -136,10 +141,10 @@ pub fn check_round(physics: Box<dyn PhysicsPort>) -> Result<RoundReport, String>
     })
 }
 
-/// Leaves the player's car in the nearer lane and counts the cars that
-/// go round it, and those of them that stood behind it first.
-fn parked(session: &mut Session) -> Result<(u32, u32), String> {
-    use PlayerActivity::{Driving, OnFoot};
+/// Walks the player to their car, which stands south of the street, and has
+/// them get in.
+pub(super) fn into_the_car(session: &mut Session) -> Result<(), String> {
+    use PlayerActivity::Driving;
     // The car stands 3.5 m east and 7 m north of the start.
     for _ in 0..(30.0 * super::RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
@@ -159,7 +164,16 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
         input.forward = 0.0;
         input.use_presses += 1;
     });
-    session.until("getting into the car", 2.0, |m| m.activity == Driving)?;
+    session
+        .until("getting into the car", 2.0, |m| m.activity == Driving)
+        .map(|_| ())
+}
+
+/// Leaves the player's car in the nearer lane and counts the cars that
+/// go round it, and those of them that stood behind it first.
+fn parked(session: &mut Session) -> Result<(u32, u32), String> {
+    use PlayerActivity::OnFoot;
+    into_the_car(session)?;
     // North into the lane, steering by the car's own course.
     let mut course = 0.0_f64;
     let mut in_lane = false;
@@ -222,6 +236,10 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
     })?;
     expect(after.struck == before.struck, || {
         format!("a car going round the parked car ran into it: {after:?}")
+    })?;
+    let facing_m = after.nearest_facing_m.unwrap_or(f64::INFINITY);
+    expect(facing_m >= FACING_LEAST_M, || {
+        format!("a car on the wrong side of the road met one {facing_m:.1} m ahead: {after:?}")
     })?;
     // A car coming the other way can still make a driver wait a moment.
     expect(waited < rounded, || {

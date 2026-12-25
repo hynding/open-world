@@ -19,6 +19,8 @@ pub struct TownReport {
     pub inside_m: f64,
     /// What a bottle of water cost, in cents.
     pub paid_cents: i64,
+    /// What bringing a parcel to the shop earned, in cents.
+    pub earned_cents: i64,
     /// The money left afterwards, in cents.
     pub money_left_cents: i64,
     /// Stamina before and after drinking the water, each 0 to 1.
@@ -49,13 +51,16 @@ pub(super) fn choose(session: &mut Session, choice: u8) -> Result<PlayerStatus, 
 }
 
 /// Plays a scripted session on `physics` in a made-up town: stop someone
-/// on the street and ask the way, walk in through a shop's door, buy a
-/// bottle of water at the counter, drink it, and walk out again. Then two
+/// on the street, ask the way and take a parcel along, walk in through a shop's door, buy a
+/// bottle of water at the counter where the parcel is paid for, drink it, and walk out again. Then two
 /// short sessions: one at night, when the shop is closed, and one without
 /// the starting gear, where the jetpack does not start.
 pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownReport, String> {
     use PlayerActivity::OnFoot;
-    let mut session = Session::start(physics(), Coast::with_town()?, |_| {})?;
+    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+        // An errand may be to a shop across the street.
+        let _ = config.rules.set("work.least_m", 0.0);
+    })?;
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town settling", 1.0)?;
     let start = session.status();
@@ -108,7 +113,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     session.run("stopping someone", 0.3)?;
     let greeted = session.status();
     expect(
-        greeted.panel.len() == 6 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
+        greeted.panel.len() == 7 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
         || format!("the person did not answer: {greeted:?}"),
     )?;
     let talked_to = greeted.panel[0].clone();
@@ -127,7 +132,12 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     expect(stayed, || {
         "the person walked off while being talked to".to_owned()
     })?;
-    let parted = choose(&mut session, choice_for(&asked, "Goodbye")?)?;
+    // They have a parcel to send to the shop.
+    let errand = choose(&mut session, choice_for(&asked, "any work")?)?;
+    expect(errand.panel[1].contains("take this parcel to"), || {
+        format!("there was no work to be had: {errand:?}")
+    })?;
+    let parted = choose(&mut session, choice_for(&errand, "Goodbye")?)?;
     expect(parted.panel.is_empty(), || {
         format!("saying goodbye did not end the talk: {parted:?}")
     })?;
@@ -186,7 +196,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
         format!("the directions {directions:?} do not name the shop {shop:?}")
     })?;
 
-    // Buy a bottle of water.
+    // Hand over the parcel by asking to be served, and buy some water.
     session.set(|input| input.use_presses += 1);
     session.run("asking to be served", 0.3)?;
     let shelves = session.status();
@@ -196,6 +206,11 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
             .first()
             .is_some_and(|line| line.starts_with(&shop)),
         || format!("the shop's shelves are not shown: {shelves:?}"),
+    )?;
+    let earned_cents = shelves.money_cents - at_counter.money_cents;
+    expect(
+        earned_cents >= 400 && shelves.panel[1].contains("parcel"),
+        || format!("bringing a parcel earned {earned_cents} cents: {shelves:?}"),
     )?;
     let bought = choose(&mut session, choice_for(&shelves, "Bottle of water")?)?;
     let paid_cents = shelves.money_cents - bought.money_cents;
@@ -285,6 +300,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
         shop,
         inside_m: inside.north_m - door_north_m,
         paid_cents,
+        earned_cents,
         money_left_cents: left.money_cents,
         stamina: (before, after),
         frames,
@@ -299,7 +315,10 @@ mod tests {
     #[test]
     fn a_player_asks_the_way_and_buys_water_on_the_null_adapter() {
         let report = check_town(|| Box::new(NullPhysics::new())).unwrap();
-        assert_eq!(report.money_left_cents, 25_000 - report.paid_cents);
+        assert_eq!(
+            report.money_left_cents,
+            25_000 + report.earned_cents - report.paid_cents
+        );
         assert!(report.inside_m > 1.0, "{report:?}");
     }
 }

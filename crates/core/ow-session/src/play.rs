@@ -2,6 +2,7 @@
 
 use crate::NetId;
 use ow_assembly::WheelState;
+use ow_ecology::Growth;
 use ow_math::Vec3;
 use ow_weather::{Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -434,6 +435,10 @@ pub struct PlayerStatus {
     /// The share of their usual speed on foot that sore legs or a raised
     /// guard cost the player, 0 to 1.
     pub slowed: f32,
+    /// How the land stands, for what grows on it.
+    pub growth: Growth,
+    /// How many wild plants there are against what is usual, 0 to 1.
+    pub plants: f32,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -552,6 +557,10 @@ impl PlayerStatus {
             w.u8(sore);
         }
         w.f32(self.slowed);
+        for share in self.growth.to_bytes() {
+            w.u8(share);
+        }
+        w.f32(self.plants);
         w.into_bytes()
     }
 
@@ -606,6 +615,8 @@ impl PlayerStatus {
             line: None,
             injuries: [0; 4],
             slowed: 0.0,
+            growth: Growth::SPRING,
+            plants: 1.0,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -687,6 +698,11 @@ impl PlayerStatus {
         let slowed = r.f32()?;
         if slowed.is_finite() {
             status.slowed = slowed.clamp(0.0, 1.0);
+        }
+        status.growth = Growth::from_bytes([r.u8()?, r.u8()?, r.u8()?, r.u8()?]);
+        let plants = r.f32()?;
+        if plants.is_finite() {
+            status.plants = plants.clamp(0.0, 1.0);
         }
         Ok(status)
     }
@@ -794,6 +810,13 @@ mod tests {
             }),
             injuries: [0, 128, 3, 255],
             slowed: 0.25,
+            growth: Growth {
+                topsoil: 0.2,
+                subsoil: 0.4,
+                grass: 0.0,
+                scrub: 1.0,
+            },
+            plants: 0.5,
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

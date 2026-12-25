@@ -31,6 +31,7 @@ mod equipment;
 mod fire;
 mod fishing;
 mod handover;
+mod haul;
 mod kerb;
 mod landmarks;
 mod noise;
@@ -46,6 +47,7 @@ mod struck;
 mod surf;
 mod surge;
 mod swell;
+mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
@@ -63,6 +65,7 @@ pub use damage::DamageWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
+pub use haul::HaulWatch;
 pub use kerb::KerbWatch;
 pub use noise::NoiseWatch;
 use ow_economy::EconomyRules;
@@ -76,6 +79,7 @@ pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
+pub use thicket::ThicketWatch;
 pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -283,6 +287,10 @@ struct Player {
     holds: Option<u64>,
     /// Whether they still ask to keep hold of them.
     keeps_hold: bool,
+    /// The loose thing they carry in both arms.
+    lifts: Option<haul::Load>,
+    /// The errand they are on.
+    errand: Option<town::Errand>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -345,14 +353,16 @@ struct Player {
 
 impl Player {
     /// The share of their usual speed they can move at, 0 to 1: taking
-    /// someone along slows a player as a raised guard does.
+    /// someone along slows a player as a raised guard does, and so does a
+    /// load.
     fn pace(&self, strike: &ow_bodies::StrikeRules) -> f64 {
         let grip = if self.holds.is_some() {
             strike.guard_pace.clamp(0.0, 1.0)
         } else {
             1.0
         };
-        self.fighter.pace(strike) * grip
+        let load = self.lifts.as_ref().map_or(1.0, |load| load.pace);
+        self.fighter.pace(strike) * grip * load
     }
 }
 
@@ -630,6 +640,7 @@ pub struct PlayServer {
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
+    haul: haul::Haul,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -684,6 +695,9 @@ pub struct PlayServer {
     /// time with its neighbours.
     clock_lead_s: f64,
     weather_model: WeatherModel,
+    /// The land through the year, and the wild plants near the players.
+    year: ow_ecology::YearModel,
+    thicket: thicket::Thicket,
     /// The weather of this tick where the first player is.
     weather: Weather,
     /// The kind of weather last written to the log.
@@ -743,10 +757,12 @@ impl PlayServer {
         };
         let mut gear = GearRules::preset(config.arcade);
         let mut economy = EconomyRules::default();
+        let mut work_rules = ow_economy::WorkRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
+        let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -755,6 +771,7 @@ impl PlayServer {
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
+        let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
@@ -774,10 +791,12 @@ impl PlayServer {
             .and_then(|()| car_rules.apply(&rules))
             .and_then(|()| gear.apply(&rules))
             .and_then(|()| economy.apply(&rules))
+            .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
+            .and_then(|()| ecology_rules.apply(&rules))
             .and_then(|()| destruction_rules.apply(&rules))
             .and_then(|()| fire_rules.apply(&rules))
             .and_then(|()| conflict_rules.apply(&rules))
@@ -786,6 +805,7 @@ impl PlayServer {
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
+            .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
@@ -823,6 +843,7 @@ impl PlayServer {
             gear,
             town: Town::new(
                 economy,
+                work_rules,
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -840,6 +861,7 @@ impl PlayServer {
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
+            haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -868,6 +890,8 @@ impl PlayServer {
             time_rules,
             clock_lead_s: 0.0,
             weather_model,
+            year: ow_ecology::YearModel::new(ecology_rules),
+            thicket: thicket::Thicket::default(),
             weather: Weather::fair(),
             weather_told: None,
             props: Vec::new(),
@@ -890,8 +914,10 @@ impl PlayServer {
             self.car_rules.rule_set(),
             self.gear.rule_set(),
             self.town.economy.rule_set(),
+            self.town.work.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
+            self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
@@ -902,6 +928,7 @@ impl PlayServer {
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
+            self.haul.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
@@ -1168,6 +1195,8 @@ impl PlayServer {
                 fighter,
                 holds: None,
                 keeps_hold: false,
+                lifts: None,
+                errand: None,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1719,6 +1748,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_kerb(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.untie_near(peer, context) {
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -1923,6 +1955,10 @@ impl PlayServer {
                 String::new()
             };
         }
+        // With full hands E sets the load down, whatever else is near.
+        if let Some(prompt) = Self::load_prompt(player) {
+            return prompt;
+        }
         if let Some(prompt) = self.bus_prompt(player) {
             return prompt;
         }
@@ -1957,7 +1993,9 @@ impl PlayServer {
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
                 .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
+                .or_else(|| Self::errand_prompt(player))
                 .unwrap_or_default()
         }
     }
@@ -2009,7 +2047,7 @@ impl PlayServer {
                 ));
                 // Breathing gear that is carried makes a breath last longer.
                 // and sore legs or a raised guard slow them.
-                let pace = player.pace(&strike);
+                let pace = player.pace(&strike) * self.thicket.pace_at(player.place);
                 let mut rules = self.character_rules.at_pace(pace);
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
                 // Someone with a board paddles faster than they swim.
@@ -2219,7 +2257,7 @@ impl PlayServer {
                 if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = if player.holds.is_some() {
+                    *kind = if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
                         player.fighter.figure(&strike)
@@ -2390,7 +2428,10 @@ impl PlayServer {
                 power_on: self.power.is_on(),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
-                slowed: (1.0 - player.pace(&self.town.strike)) as f32,
+                slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
+                    as f32,
+                growth: self.year.growth(),
+                plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)
@@ -2540,7 +2581,10 @@ impl ServerModule for PlayServer {
             };
             if presses != player.use_presses {
                 player.use_presses = presses;
-                self.use_pressed(peer, context);
+                let crouches = inputs.of(peer).is_some_and(|input| input.crouch);
+                if !self.use_load(peer, crouches, context) {
+                    self.use_pressed(peer, context);
+                }
             }
             let Some(input) = inputs.of(peer).copied() else {
                 continue;
@@ -2572,7 +2616,9 @@ impl ServerModule for PlayServer {
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
                 let guards = player.fighter.bout.is_guarding();
-                if !self.hit_ball(peer)
+                let free = player.lifts.is_none();
+                if free
+                    && !self.hit_ball(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -2583,7 +2629,8 @@ impl ServerModule for PlayServer {
             };
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
-                if !self.send_off(peer, &input, context) {
+                if !self.throw_load(peer, &input, context) && !self.send_off(peer, &input, context)
+                {
                     self.strike_pressed(peer, f64::from(input.heading_rad));
                 }
             }
@@ -2617,12 +2664,16 @@ impl ServerModule for PlayServer {
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
         context.timed("play.town", |context| self.step_town(dt, context));
-        context.timed("play.equipment", |context| self.step_equipment(dt, context));
+        context.timed("play.equipment", |context| {
+            self.step_equipment(dt, context);
+            self.step_haul(&inputs, dt, context);
+        });
         context.timed("play.traffic", |context| {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
         });
         context.timed("play.animals", |context| {
+            self.step_thicket(context);
             self.step_wildlife(dt, context);
             self.step_pets(dt, context);
             self.step_fishing(dt, context);

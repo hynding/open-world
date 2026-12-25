@@ -1,7 +1,7 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
-use ow_character::{Blocked, CameraRig, Ground, Surroundings};
+use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_platform::{InputEvent, Key};
@@ -24,6 +24,10 @@ const PLANE_DISTANCE: f64 = 4.0;
 /// How much further back the camera is behind a bus than behind a person,
 /// which has to clear all twelve metres of it.
 const BUS_DISTANCE: f64 = 3.6;
+/// Where the eyes of someone who rides a bus are, from its balance point: to
+/// the right, up and back, in metres. It is the front seat by the window
+/// behind the door.
+const BUS_EYE_M: Vec3 = Vec3::new(0.96, 0.98, -3.2);
 /// How far behind a person in the air the camera sits compared with one
 /// on the ground.
 const AIRBORNE_DISTANCE: f64 = 1.8;
@@ -120,8 +124,9 @@ struct Held {
 /// stands just in front, B is held to speak to those nearby, R strikes
 /// whoever is in front (at the legs while crouching), or throws or fires what
 /// is in the hand, X held keeps a guard up, X with Q takes hold of whoever is
-/// in front, the comma and the full stop turn the dial of a car's radio, and V
-/// switches between the camera behind and the view from the eyes.
+/// in front, C with E lifts something loose, the comma and the full stop turn
+/// the dial of a car's radio, and V switches between the camera behind and the
+/// view from the eyes.
 /// In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer
@@ -415,9 +420,17 @@ impl PlayControls {
         activity: PlayerActivity,
         ground_m: &dyn Fn(f64, f64) -> Option<f64>,
     ) -> (Geodetic, f64, f64) {
-        let mut at = Geodetic::from_ecef(followed.translation);
+        let in_seat = activity == PlayerActivity::OnBus && self.rig.kind == CameraKind::FirstPerson;
+        let seat = if in_seat {
+            (followed.rotation * BUS_EYE_M).as_dvec3()
+        } else {
+            DVec3::ZERO
+        };
+        let mut at = Geodetic::from_ecef(followed.translation + seat);
         let driving = activity.in_vehicle();
-        at.height_m += if driving {
+        at.height_m += if in_seat {
+            0.0
+        } else if driving {
             VEHICLE_FOCUS_M
         } else if activity.airborne() {
             // The figure's middle, not its head: it may be lying flat.
@@ -475,11 +488,29 @@ impl Surroundings for FollowGround<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_character::CameraKind;
     use ow_port_platform::PointerButton;
 
     fn key(key: Key, pressed: bool) -> InputEvent {
         InputEvent::Key { key, pressed }
+    }
+
+    #[test]
+    fn a_bus_rider_in_the_first_person_looks_out_from_their_seat() {
+        let mut controls = PlayControls::new(0.0);
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 20.0));
+        let bus =
+            Transform::from_translation(frame.origin).with_rotation(frame.orientation().as_quat());
+        let eye = |controls: &PlayControls| {
+            let (eye, _, _) = controls.view(&bus, PlayerActivity::OnBus, &|_, _| None);
+            frame.to_local(eye.to_ecef())
+        };
+        assert!(eye(&controls).length() > 6.0, "from outside at first");
+        controls.handle(&[key(Key::V, true)], 0.016);
+        let seated = eye(&controls);
+        assert!(
+            (seated - BUS_EYE_M.as_dvec3()).length() < 0.01,
+            "{seated:?}"
+        );
     }
 
     #[test]

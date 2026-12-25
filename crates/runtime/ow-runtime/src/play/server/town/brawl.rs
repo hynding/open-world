@@ -355,7 +355,10 @@ impl PlayServer {
             // Whoever has hold of someone has no hands for a guard.
             let holds = player.holds.is_some();
             player.keeps_hold = holds && ask.guard;
-            player.fighter.bout.set_guard(ask.guard && !holds, &rules);
+            player
+                .fighter
+                .bout
+                .set_guard(ask.guard && !holds && player.lifts.is_none(), &rules);
             if player.fighter.bout.is_guarding() || holds {
                 // A guard or a grip faces where its holder looks.
                 player.character.facing_rad = f64::from(ask.heading_rad);
