@@ -15,6 +15,7 @@ mod bridge;
 mod entrance;
 mod facade;
 mod fittings;
+mod interior;
 mod lights;
 mod mesh;
 mod pads;
@@ -30,7 +31,7 @@ pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
-pub use entrance::{HouseDoor, house_doors};
+pub use entrance::{HouseDoor, door_steps, house_doors};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{
@@ -38,9 +39,10 @@ pub use lights::{
     street_lights_meshes,
 };
 pub use mesh::{
-    Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, TreeLook,
-    WALL_SECTIONS, breach_of, buildings_look_as, buildings_mesh, buildings_mesh_as, door_of,
-    roads_mesh, trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
+    Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door, OPEN_DOOR, ROAD_LIFT_M,
+    ROOM_HEIGHT_M, TreeLook, WALL_SECTIONS, breach_of, buildings_look_as, buildings_mesh,
+    buildings_mesh_as, buildings_solid, door_of, roads_mesh, trees_look_as, trees_mesh,
+    trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};

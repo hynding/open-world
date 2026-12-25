@@ -204,6 +204,7 @@ mod tests {
                 damage: ow_destruction::DamageBook::new(),
                 car: None,
                 other_cars: Vec::new(),
+                crafts: Vec::new(),
             });
         }
     }

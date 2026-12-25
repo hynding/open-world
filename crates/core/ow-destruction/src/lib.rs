@@ -28,8 +28,8 @@ mod material;
 mod quake;
 
 pub use condition::{
-    Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, ObjectKey, ObjectKind,
-    TileDamage,
+    Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
+    LAMP_GLASS, MOST_DOOR_STEPS, ObjectKey, ObjectKind, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
 pub use fire::{BurnStep, FireRules, burn, catch_chance};

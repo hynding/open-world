@@ -101,6 +101,11 @@ impl StreetLight {
         self.site().world(east, north, f64::from(self.height_m))
     }
 
+    /// Where the lamp is from the foot of the post, in metres east and north.
+    pub fn lamp_from_foot(&self) -> (f64, f64) {
+        self.over_road(ARM_M)
+    }
+
     /// The place `out_m` metres along the arm, as metres east and north of
     /// the post.
     fn over_road(&self, out_m: f64) -> (f64, f64) {
@@ -398,11 +403,13 @@ fn add_post(mesh: &mut BuiltMesh, site: &Site, turn: f64, height_m: f64, color: 
 }
 
 /// The meshes of a tile's street `lights`. `stands` says whether the light
-/// with a number is still up; one that is down leaves a stub.
+/// with a number is still up; one that is down leaves a stub. `shines` says
+/// whether the lamp of one that is up is whole.
 pub fn street_lights_meshes(
     tile: &BuiltTile,
     lights: &[StreetLight],
     stands: &dyn Fn(u32) -> bool,
+    shines: &dyn Fn(u32) -> bool,
 ) -> StreetLightMeshes {
     let mut meshes = StreetLightMeshes {
         posts: BuiltMesh::new(tile),
@@ -427,6 +434,9 @@ pub fn street_lights_meshes(
             (ARM_M, thick, thick),
             paint,
         );
+        if !shines(light.number) {
+            continue;
+        }
         let hangs = (light.heading_rad, ARM_M, height_m - thick);
         add_box(&mut meshes.posts, &site, hangs, LAMP_M, glass);
         let (length, width, thickness) = LAMP_M;
@@ -572,8 +582,12 @@ pub(crate) mod tests {
     fn a_felled_light_leaves_a_stub_and_no_lamp() {
         let tile = street();
         let lights = street_lights(&tile);
-        let whole = street_lights_meshes(&tile, &lights, &|_| true);
-        let down = street_lights_meshes(&tile, &lights, &|number| number != 2);
+        let whole = street_lights_meshes(&tile, &lights, &|_| true, &|_| true);
+        let down = street_lights_meshes(&tile, &lights, &|number| number != 2, &|_| true);
+        let dark = street_lights_meshes(&tile, &lights, &|_| true, &|number| number != 2);
+        assert!(dark.lamps.positions.len() < whole.lamps.positions.len());
+        assert_eq!(dark.lamps.positions.len(), down.lamps.positions.len());
+        assert!(dark.posts.positions.len() > down.posts.positions.len());
         assert!(down.posts.triangle_count() < whole.posts.triangle_count());
         assert_eq!(down.lamps.triangle_count(), 4 * 12);
         assert_eq!(whole.lamps.triangle_count(), 5 * 12);

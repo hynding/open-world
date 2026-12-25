@@ -1446,7 +1446,7 @@ impl PlayServer {
         }
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
-            Panel::Closed => {}
+            Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),

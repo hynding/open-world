@@ -139,8 +139,10 @@ impl ClientContext<'_> {
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);
         let ridden = match dry.map(|status| status.activity) {
-            Some(PlayerActivity::Riding) => run_dry(input, false),
-            Some(PlayerActivity::Boating | PlayerActivity::JetSkiing) => run_dry(input, true),
+            Some(activity) if CraftLead::has_tank(activity) => {
+                self.craft_lead.cut_engine();
+                run_dry(input, activity)
+            }
             _ => *input,
         };
         self.craft_lead.sent(&ridden, self.elapsed_seconds);

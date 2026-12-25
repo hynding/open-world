@@ -132,7 +132,7 @@ pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
-pub use lamp::{LampReport, check_lamp, check_street_things};
+pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things};
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
 pub use pass::{PassReport, check_pass};

@@ -1,8 +1,9 @@
 //! Turning a built tile into triangles.
 
-use crate::entrance::{add_entrances, add_roof_machines};
+use crate::entrance::{add_entrances, add_roof_machines, open_doorways};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
 use crate::fittings::FittingKind;
+use crate::interior::furnish;
 use crate::pads::add_pads;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -32,7 +33,7 @@ const DOOR_MARGIN_M: f64 = 0.3;
 /// The narrowest a door is made to fit a short wall, in metres.
 const NARROWEST_DOOR_M: f64 = 0.8;
 /// How far the inside face of a wall stands in from the outside face, in metres.
-const WALL_THICKNESS_M: f64 = 0.12;
+pub(crate) const WALL_THICKNESS_M: f64 = 0.12;
 /// How far the floor of a room is drawn above the height at its door, in metres.
 const FLOOR_LIFT_M: f64 = 0.06;
 /// The colour of the inside of a wall, as sRGB.
@@ -45,6 +46,13 @@ const CEILING: [u8; 3] = [236, 236, 232];
 /// each is a thirty-second of the way round, counted from the first
 /// corner in the order the corners are stored.
 pub const WALL_SECTIONS: u32 = 32;
+/// The section of a building's record that says its front door stands open, so
+/// that people can walk in: the one after its sections of wall.
+pub const OPEN_DOOR: u32 = WALL_SECTIONS;
+/// How much higher an open front door is for each step that the three bits
+/// after [`OPEN_DOOR`] name, in metres: a house on a slope has its floor above
+/// the ground under it.
+pub const DOOR_STEP_M: f64 = 0.17;
 /// The width of the hole a knocked-out wall section leaves, in metres.
 const BREACH_WIDTH_M: f64 = 3.0;
 /// The height of the hole a knocked-out wall section leaves, in metres.
@@ -351,7 +359,7 @@ pub(crate) fn is_knocked_in(
     corners: &[(f64, f64)],
     wall_height: f64,
     edge: usize,
-    lost_walls: u32,
+    lost_walls: u64,
 ) -> bool {
     (0..WALL_SECTIONS)
         .filter(|section| lost_walls & (1 << section) != 0)
@@ -614,6 +622,10 @@ fn wall_pieces(
     pieces
 }
 
+/// A hole in a wall: where along the wall it starts and ends, and its foot and
+/// its top above the building's base, in metres.
+pub(crate) type Hole = (f64, f64, f64, f64);
+
 /// Adds what is under a deck: its underside and the piles it stands on,
 /// which go `deep_m` metres down. `corners` run counter-clockwise, in
 /// metres from the site, which is as high as the underside.
@@ -706,8 +718,9 @@ fn add_building(
     mesh: &mut BuiltMesh,
     building: &Building,
     places: &[&Place],
-    lost_walls: u32,
+    lost_walls: u64,
     near: Option<&BuiltTile>,
+    open: Option<(usize, Hole)>,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;
@@ -752,6 +765,7 @@ fn add_building(
                 ),
             ))
         })
+        .chain(open)
         .collect();
     // The holes of knocked-out wall sections, each with its wall as the
     // doorways have theirs.
@@ -949,6 +963,15 @@ fn add_building(
                 }
             }
         }
+        if let Some((wall, (start, end, ..))) = open {
+            let (from, to) = (corner(wall), corner(wall + 1));
+            let share = f64::midpoint(start, end) / (to.0 - from.0).hypot(to.1 - from.1);
+            let door = (
+                from.0 + (to.0 - from.0) * share,
+                from.1 + (to.1 - from.1) * share,
+            );
+            furnish(mesh, &site, &corners, door, (floor, WALL_THICKNESS_M));
+        }
     }
 
     let rise = f64::from(building.roof_height_m);
@@ -1037,7 +1060,13 @@ fn add_building(
 
 /// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    let mut mesh = buildings_only(tile, &|_| 0);
+    buildings_solid(tile, &|_| 0)
+}
+
+/// The mesh of every building in a tile, with nothing that only lies on it
+/// and with what `lost_walls` names as in [`buildings_mesh_as`].
+pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
+    let mut mesh = buildings_only(tile, lost_walls);
     mesh.bare_from_here();
     mesh
 }
@@ -1046,15 +1075,16 @@ pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// knocked out that `lost_walls` names, one bit a section, when asked
 /// with the building's place in the tile's list. The landing places on them
 /// and on the ground are drawn too.
-pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_only(tile, lost_walls);
     add_pads(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
 }
 
-fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
+    let mut open = open_doorways(&mut mesh, tile, lost_walls);
     for (index, building) in tile.buildings.iter().enumerate() {
         let places: Vec<&Place> = tile
             .places
@@ -1063,7 +1093,8 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMes
             .collect();
         let lost = lost_walls(index as u32);
         let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
-        add_building(&mut mesh, building, &places, lost, near);
+        let doorway = open.remove(&(index as u32));
+        add_building(&mut mesh, building, &places, lost, near, doorway);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
     mesh
@@ -1072,7 +1103,7 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMes
 /// The mesh of the buildings in a tile as they look to someone among them: as
 /// [`buildings_mesh_as`] makes them, with the doors and garages that nobody
 /// can go in by, which are too flat to run into.
-pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
     mesh.bare_from_here();

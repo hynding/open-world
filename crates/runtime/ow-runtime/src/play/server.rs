@@ -35,6 +35,7 @@ mod fishing;
 mod garage;
 mod handover;
 mod haul;
+mod kept;
 mod kerb;
 mod landmarks;
 mod noise;
@@ -751,6 +752,8 @@ pub struct PlayServer {
     /// The cars of the save the session was carried on from, besides the
     /// first, that wait for the ground they stand on.
     cars_due: Vec<ow_session::SavedCar>,
+    /// What there is to ride in the save that is not put out yet.
+    crafts_due: Vec<ow_session::KeptCraft>,
     /// How many ticks the car has waited for the deck it is to stand on.
     spawn_waited: u32,
     origin: Option<DVec3>,
@@ -810,6 +813,11 @@ impl PlayServer {
             .load
             .as_ref()
             .map(|save| save.other_cars.clone())
+            .unwrap_or_default();
+        let crafts_due = config
+            .load
+            .as_ref()
+            .map(|save| save.crafts.clone())
             .unwrap_or_default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
@@ -971,6 +979,7 @@ impl PlayServer {
             craft_watch: CraftWatch::default(),
             world_spawned: false,
             cars_due,
+            crafts_due,
             spawn_waited: 0,
             origin: None,
             rule_problem,
@@ -1579,10 +1588,12 @@ impl PlayServer {
         if let (Some(index), Some(car)) = (index, kept) {
             self.fit_car(index, car.fit);
         }
+        let starts_at_home = self.starts_at_home();
         let physics = context.ports.physics.as_mut();
 
-        // Loose objects need something to rest on.
-        if !physics.capabilities().collisions {
+        // Loose objects need something to rest on, and do not lie about
+        // where people live.
+        if !physics.capabilities().collisions || starts_at_home {
             return;
         }
         let crate_color = [0.55, 0.38, 0.2, 1.0];
@@ -2656,6 +2667,9 @@ impl ServerModule for PlayServer {
             self.spawn_world(context);
         } else if !self.cars_due.is_empty() {
             self.stand_cars_due(context);
+        }
+        if !self.crafts_due.is_empty() {
+            self.stand_crafts_due(context);
         }
         if self.craft_spawned.contains(&false) {
             self.spawn_crafts(context);

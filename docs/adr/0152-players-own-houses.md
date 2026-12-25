@@ -20,10 +20,11 @@ Date: 2026-12-25. Status: accepted.
 
 ## Consequences
 
-- Nobody goes inside: a house is used from its step.
+- Nobody went inside at first. They do since [0159](0159-players-walk-into-their-houses.md).
 - Someone who leaves a server for good, without a saved game, leaves their
   house with what they carried.
-- Only the first car of a session is saved, wherever others stand.
+- Only the first car of a session was saved, until
+  [0156](0156-people-sit-and-every-car-is-kept.md).
 - If the map's outlines change in newer tiles a house may lose its door. It is
   still in the save, but there is no step to use it from.
 - What the catalogue no longer knows stays in the house.

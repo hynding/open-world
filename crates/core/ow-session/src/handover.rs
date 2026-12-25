@@ -161,7 +161,7 @@ impl RideKind {
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
-    fn tag(self) -> u8 {
+    pub(crate) fn tag(self) -> u8 {
         match self {
             Self::Motorcycle => 1,
             Self::Bicycle => 2,
@@ -175,7 +175,7 @@ impl RideKind {
     }
 
     /// The kind a number in a handover stands for.
-    fn of_tag(tag: u8) -> Option<Self> {
+    pub(crate) fn of_tag(tag: u8) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.tag() == tag)
     }
 

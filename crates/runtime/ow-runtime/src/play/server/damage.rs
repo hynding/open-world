@@ -11,6 +11,7 @@
 //! the session's [`SaveGame`].
 
 mod by_hand;
+mod by_shot;
 
 use super::bench::Bench;
 use super::{PlayServer, road_marks};
@@ -137,6 +138,9 @@ pub struct DamageWatch {
     pub felled: u32,
     /// How many street lights have come down in this session.
     pub lights_down: u32,
+    /// How many street lamps have been broken by something thrown or fired in
+    /// this session.
+    pub lamps_broken: u32,
     /// How many benches, bins and other things along the streets have been
     /// knocked down in this session.
     pub fittings_down: u32,
@@ -169,8 +173,9 @@ fn is_wild(key: &StandingKey) -> bool {
 pub(in crate::play) enum Top {
     /// The crown of a tree, with its radius in metres.
     Crown(TreeKind, f64),
-    /// The lamp of a street light.
-    Lamp,
+    /// The lamp of a street light, at the end of its arm so many metres east
+    /// and north of the post.
+    Lamp((f64, f64)),
     /// Nothing: it is one of the things that stand along a street, facing a
     /// compass direction in radians.
     Fitting(FittingKind, f64),
@@ -251,7 +256,7 @@ impl Top {
     fn material(self) -> Material {
         match self {
             Top::Crown(..) => Material::Plant,
-            Top::Lamp | Top::Fitting(..) => Material::Aluminium,
+            Top::Lamp(_) | Top::Fitting(..) => Material::Aluminium,
             Top::Panel(side) => side.material(),
             Top::Wires => Material::Wood,
         }
@@ -261,7 +266,7 @@ impl Top {
     fn words(self) -> &'static str {
         match self {
             Top::Crown(..) => "tree",
-            Top::Lamp => "street light",
+            Top::Lamp(_) => "street light",
             Top::Fitting(kind, _) => kind.name(),
             Top::Panel(side) => side.words(),
             Top::Wires => "power pole",
@@ -281,7 +286,7 @@ pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             ObjectKey::new(ObjectKind::Prop, light.number),
             (light.point, light.base_m),
             (POST_RADIUS_M, height_m, height_m),
-            Top::Lamp,
+            Top::Lamp(light.lamp_from_foot()),
         )
     });
     let others = fittings(tile, &road_marks(tile)).into_iter().map(|thing| {
@@ -357,7 +362,7 @@ impl Trunk {
                     * self.height_m
                     * self.top.material().density_kg_m3()
             }
-            Top::Lamp => POST_FOOT_KG,
+            Top::Lamp(_) => POST_FOOT_KG,
             Top::Fitting(kind, _) => {
                 (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG)
             }
@@ -468,6 +473,8 @@ pub(super) struct Damage {
     felled: u32,
     /// How many street lights have come down in this session.
     lights_down: u32,
+    /// How many street lamps something thrown or fired has broken.
+    lamps_broken: u32,
     fittings_down: u32,
     panels_down: u32,
     poles_down: u32,
@@ -490,6 +497,7 @@ impl Damage {
             told: BTreeMap::new(),
             felled: 0,
             lights_down: 0,
+            lamps_broken: 0,
             fittings_down: 0,
             panels_down: 0,
             poles_down: 0,
@@ -775,7 +783,7 @@ impl Damage {
             self.fell_panel(trunk, side, seed, along, context);
             return;
         }
-        if trunk.top == Top::Lamp {
+        if matches!(trunk.top, Top::Lamp(_)) {
             let middle = frame.to_world(DVec3::new(0.0, trunk.bare_m * 0.5, 0.0));
             self.throw(
                 context,
@@ -1007,6 +1015,7 @@ impl PlayServer {
                 .find(|unit| !unit.gone)
                 .map(|unit| self.saved_car(unit)),
             other_cars: self.other_cars(player),
+            crafts: self.kept_crafts(player),
         })
     }
 
@@ -1305,6 +1314,7 @@ impl PlayServer {
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
                 lights_down: self.damage.lights_down,
+                lamps_broken: self.damage.lamps_broken,
                 fittings_down: self.damage.fittings_down,
                 panels_down: self.damage.panels_down,
                 poles_down: self.damage.poles_down,

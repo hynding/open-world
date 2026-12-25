@@ -17,8 +17,7 @@ Date: 2026-12-25. Status: accepted.
 
 ## Consequences
 
-- A motorcycle is not filled at the pump itself, for the key that would offer
-  it gets on.
-- Aeroplanes, helicopters and submersibles have no gauge and never run dry. Nor does
-  traffic.
-- Saved games do not hold motorcycles or boats, so they start full.
+- Motorcycles were filled only from cans, aircraft burned nothing, and saved
+  games held neither, until
+  [0157](0157-aircraft-burn-fuel-and-rides-are-kept.md).
+- Submersibles have no gauge and never run dry. Nor does traffic.
