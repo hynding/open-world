@@ -22,6 +22,8 @@ const CARRIES_M: f64 = 4.0;
 const BY_CRATE_M: (f64, f64) = (-2.5, 3.8);
 /// Where they stand to put it down behind the car, facing east.
 const BEHIND_CAR_M: (f64, f64) = (0.6, 4.2);
+/// Where they stand to tie the other end to the car.
+const BY_CAR_M: (f64, f64) = (0.9, 5.8);
 /// How far they drive with it in tow, in metres.
 const TOWS_M: f64 = 25.0;
 /// The farthest the crate may be from the car's middle on the way, in metres:
@@ -166,6 +168,7 @@ pub fn check_haul(physics: Box<dyn PhysicsPort>) -> Result<Option<HaulReport>, S
 
     // Tie one end to the crate and the other to the car, and drive.
     let first = from_bag(&mut session, "Coil of rope", false)?;
+    walk_to(&mut session, "walking to the car", BY_CAR_M, 0.3, 20.0)?;
     let second = from_bag(&mut session, "Coil of rope", false)?;
     let seen: HaulWatch = resource(&session);
     expect(seen.tied == 1, || {
