@@ -29,6 +29,8 @@ const CAMERA_ORBIT_RATE: f64 = 0.25;
 const CAMERA_DISTANCE_M: f64 = 14.0;
 /// How high the camera sits above the ground, in metres.
 const CAMERA_HEIGHT_M: f64 = 6.0;
+/// How far from the camera shadows are drawn, in metres.
+const SHADOWS_TO_M: f32 = 150.0;
 
 /// The server side of the test scene.
 #[derive(Default)]
@@ -156,7 +158,7 @@ impl ClientModule for TestSceneClient {
             color: [1.0, 0.96, 0.9],
             transform: Transform::from_translation(SCENE_CENTER + DVec3::new(30.0, 60.0, 20.0))
                 .looking_at(SCENE_CENTER, Vec3::Y),
-            casts_shadows: true,
+            shadows_to_m: SHADOWS_TO_M,
         };
         self.sun = context.ports.render.spawn_light(sun).ok();
     }

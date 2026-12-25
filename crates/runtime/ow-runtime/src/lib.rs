@@ -8,6 +8,7 @@
 //! client are the same code with different adapters.
 
 mod car_mesh;
+mod carried;
 mod client;
 pub mod earth;
 mod fairground;

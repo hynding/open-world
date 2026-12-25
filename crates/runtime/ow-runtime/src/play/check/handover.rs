@@ -960,6 +960,7 @@ pub fn check_handover(
         health: 1.0,
         money_cents: 99_999,
         belongings: Vec::new(),
+        in_use: Vec::new(),
         car: None,
         ride: None,
     };

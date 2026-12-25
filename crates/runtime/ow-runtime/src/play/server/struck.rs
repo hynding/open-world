@@ -212,9 +212,14 @@ impl PlayServer {
         let world = &mut *context.world;
         let conflict = self.town.conflict;
         let rules = self.ragdoll_rules;
-        let sea_m = self.config.ocean.level_m(context.clock.simulated_seconds());
+        let seconds = context.clock.simulated_seconds();
+        let sea_m = self.config.ocean.level_m(seconds);
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
+            let color = self
+                .players
+                .get(&peer)
+                .map_or(super::PERSON_COLOR, |player| self.color_of(player, seconds));
             let room = self.may_go_limp();
             let plan = self.person_plan();
             let Some(player) = self.players.get_mut(&peer) else {
@@ -225,7 +230,7 @@ impl PlayServer {
                 && player.ragdoll.is_none()
                 && player.composure.is_flat()
             {
-                Self::player_goes_limp(player, &fall, &plan, &rules, physics, world);
+                Self::player_goes_limp(player, &fall, (&plan, color), &rules, physics, world);
             }
             let Some(ragdoll) = player.ragdoll.as_mut().filter(|ragdoll| ragdoll.is_limp()) else {
                 continue;
@@ -265,7 +270,7 @@ impl PlayServer {
     fn player_goes_limp(
         player: &mut super::Player,
         fall: &Fall,
-        plan: &ow_bodies::BodyPlan,
+        (plan, color): (&ow_bodies::BodyPlan, [f32; 4]),
         rules: &ow_bodies::RagdollRules,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
@@ -273,7 +278,7 @@ impl PlayServer {
         let who = Falling {
             plan,
             entity: player.entity,
-            color: super::PERSON_COLOR,
+            color,
             person: true,
             feet: Self::person_transform(player.place, fall.facing_rad),
             velocity: fall.velocity,

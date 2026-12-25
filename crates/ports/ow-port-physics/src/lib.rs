@@ -11,10 +11,11 @@ mod shape;
 
 pub use body::{BodyDesc, BodyKind, BodyState, MassProperties};
 pub use joint::{JointDesc, JointKind};
-pub use shape::{ColliderDesc, Shape};
+pub use shape::{ColliderDesc, ReadyShape, Shape, ShapeMaker};
 
 use ow_math::{DVec3, Transform, Vec3};
 use std::fmt;
+use std::sync::Arc;
 
 /// A rigid body in the physics world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -123,6 +124,16 @@ pub trait PhysicsPort: Send {
     fn create_body(&mut self, desc: BodyDesc) -> Result<BodyId, PhysicsError>;
     /// Removes a body with its colliders and its joints.
     fn remove_body(&mut self, body: BodyId) -> Result<(), PhysicsError>;
+    /// How to work a shape out ahead of [`PhysicsPort::add_collider`], away
+    /// from the world and on any thread. A big triangle mesh takes
+    /// milliseconds to work out and next to nothing to add once it is.
+    ///
+    /// The maker gives back [`Shape::Ready`], or the shape as it was when
+    /// there is nothing to gain or something is wrong with it; adding that
+    /// says what. An adapter that works nothing out ahead leaves this alone.
+    fn shape_maker(&self) -> ShapeMaker {
+        Arc::new(|shape| shape)
+    }
     /// Attaches a collider to a body.
     fn add_collider(
         &mut self,

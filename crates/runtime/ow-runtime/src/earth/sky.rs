@@ -28,6 +28,11 @@ const WEATHER_CEILING_M: f64 = 3_000.0;
 /// 0 to 1: an eye opens under cloud, but an overcast day still looks
 /// duller than a clear one.
 const EYE_ADAPTS: f64 = 0.5;
+/// The dimmest sunlight that is drawn casting shadows, in lux.
+const SHADOWS_FROM_LUX: f32 = 400.0;
+/// The height of the eye above which no shadows are drawn, in metres above
+/// the ellipsoid. The region's hills reach some 700.
+const SHADOWS_BELOW_M: f64 = 1_500.0;
 
 /// The light under a weather: cloud takes most of the direct sun and some
 /// of the sky's light, greys the sky and the haze, and fog or rain brings
@@ -69,6 +74,7 @@ pub struct SkyLayer {
     seconds_per_second: f64,
     weather: Option<Weather>,
     sun: Option<LightHandle>,
+    shadows_to_m: f64,
     reported_failure: bool,
 }
 
@@ -86,6 +92,7 @@ impl SkyLayer {
             },
             weather: None,
             sun: None,
+            shadows_to_m: 0.0,
             reported_failure: false,
         }
     }
@@ -99,6 +106,23 @@ impl SkyLayer {
     /// The weather the sky is seen through, if any.
     pub fn weather(&self) -> Option<&Weather> {
         self.weather.as_ref()
+    }
+
+    /// Sets how far from the eye the sun's shadows are drawn, in metres.
+    /// Zero draws none.
+    pub fn set_shadows(&mut self, to_m: f64) {
+        self.shadows_to_m = to_m;
+    }
+
+    /// How far shadows are worth drawing for an eye at `eye`, in metres:
+    /// none in the dark, and none from so high that they are too small.
+    fn shadows_to_m(&self, eye: DVec3, light: &SkyLight) -> f32 {
+        let height_m = ow_geo::Geodetic::from_ecef(eye).height_m;
+        if light.sun_lux < SHADOWS_FROM_LUX || height_m > SHADOWS_BELOW_M {
+            0.0
+        } else {
+            self.shadows_to_m as f32
+        }
     }
 
     /// The current moment.
@@ -143,7 +167,7 @@ impl SkyLayer {
                 eye + rays * AIM_DISTANCE_M,
                 if up.is_finite() { up } else { Vec3::Y },
             ),
-            casts_shadows: false,
+            shadows_to_m: self.shadows_to_m(eye, &light),
         };
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),
@@ -188,6 +212,21 @@ mod tests {
         assert!(night.sun_lux < 1.0, "{}", night.sun_lux);
         assert!(night.exposure_ev100 < noon.exposure_ev100);
         assert_eq!(ports.render.stats().lights, 1);
+    }
+
+    #[test]
+    fn the_sun_casts_shadows_by_day_near_the_ground_when_asked_to() {
+        let time = WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0);
+        let near = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let high = Geodetic::from_degrees(34.0, -118.5, 20_000.0).to_ecef();
+        let mut sky = SkyLayer::new(time, 0.0);
+        let noon = sky_light(time, near);
+        assert_eq!(sky.shadows_to_m(near, &noon), 0.0);
+        sky.set_shadows(200.0);
+        assert_eq!(sky.shadows_to_m(near, &noon), 200.0);
+        assert_eq!(sky.shadows_to_m(high, &noon), 0.0);
+        let night = sky_light(time.plus_seconds(43_200.0), near);
+        assert_eq!(sky.shadows_to_m(near, &night), 0.0);
     }
 
     #[test]

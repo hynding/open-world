@@ -253,7 +253,7 @@ pub(crate) struct InTheWay {
 }
 
 /// The outline of a building on the plan.
-struct Footing {
+pub(crate) struct Footing {
     corners: Vec<Plan>,
     /// The least and the greatest of the corners, east and north.
     least: Plan,
@@ -261,7 +261,7 @@ struct Footing {
 }
 
 impl Footing {
-    fn new(corners: Vec<Plan>) -> Self {
+    pub(crate) fn new(corners: Vec<Plan>) -> Self {
         let (least, greatest) = box_around(&corners);
         Self {
             corners,
@@ -270,7 +270,7 @@ impl Footing {
         }
     }
 
-    fn holds(&self, at: Plan) -> bool {
+    pub(crate) fn holds(&self, at: Plan) -> bool {
         (self.least.0..=self.greatest.0).contains(&at.0)
             && (self.least.1..=self.greatest.1).contains(&at.1)
             && holds_point(&self.corners, at)
@@ -288,7 +288,8 @@ fn box_around(places: &[Plan]) -> (Plan, Plan) {
     })
 }
 
-fn square(at: Plan) -> (i64, i64) {
+/// The square of the plan that a place is in.
+pub(crate) fn square(at: Plan) -> (i64, i64) {
     (
         (at.0 / SQUARE_M).floor() as i64,
         (at.1 / SQUARE_M).floor() as i64,
@@ -297,7 +298,7 @@ fn square(at: Plan) -> (i64, i64) {
 
 /// The squares that the box around some places touches, `room_m` metres
 /// larger on every side.
-fn squares(places: &[Plan], room_m: f64) -> impl Iterator<Item = (i64, i64)> + use<> {
+pub(crate) fn squares(places: &[Plan], room_m: f64) -> impl Iterator<Item = (i64, i64)> + use<> {
     let (least, greatest) = box_around(places);
     let first = square((least.0 - room_m, least.1 - room_m));
     let last = square((greatest.0 + room_m, greatest.1 + room_m));

@@ -12,7 +12,7 @@ heights, a few colours, and little else.
 ## Decision
 
 - There are four kinds of front: boards, stucco, glass and brick. A low
-  building on little ground is a house of boards. A tower is of glass or
+  building on little ground is a house of boards or of stucco. A tower is of glass or
   stucco. A low building on much ground is more often of brick. The rest are
   mostly stucco. The choice comes from the building's size and place, so
   everybody who holds the tile sees the same, and nothing is added to it.

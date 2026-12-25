@@ -21,6 +21,7 @@
 mod ear;
 mod measure;
 mod noise;
+mod radio;
 mod recipe;
 mod synth;
 mod tape;
@@ -30,6 +31,7 @@ mod wave;
 pub use ear::{Ear, EarRules};
 pub use measure::{BANDS_HZ, Measured};
 pub use noise::{MOST_NOISES, NOISES_MAGIC, Noise, NoiseKind, Noises, Voicing};
+pub use radio::{OnAir, RADIO_HZ, Radio, Station};
 pub use recipe::{Nature, Recipe};
 pub use travel::{SPEED_OF_SOUND_M_S, clear_below_hz, delay_s, level_at_db, louder_together_db};
 pub use wave::{RATE_HZ, read_wav, wav, wav_of};

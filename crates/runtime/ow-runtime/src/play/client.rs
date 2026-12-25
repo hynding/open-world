@@ -118,8 +118,10 @@ struct Held {
 /// ground, the wingsuit and then the parachute in the air), G fires the
 /// grappling hook where the camera looks and lets it go, Q pushes whoever
 /// stands just in front, B is held to speak to those nearby, R strikes
-/// whoever is in front (at the legs while crouching) and X held keeps a guard
-/// up, and V switches between the camera behind and the view from the eyes.
+/// whoever is in front (at the legs while crouching), or throws or fires what
+/// is in the hand, X held keeps a guard up, X with Q takes hold of whoever is
+/// in front, the comma and the full stop turn the dial of a car's radio, and V
+/// switches between the camera behind and the view from the eyes.
 /// In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer
@@ -145,6 +147,8 @@ pub struct PlayControls {
     bag_presses: u32,
     push_presses: u32,
     strike_presses: u32,
+    /// How far the dial of a radio has been turned and not yet taken.
+    dial: i32,
     /// The name being typed into the search, while one is.
     typing: Option<String>,
     /// Whether what is being typed is to be said to the session, not
@@ -174,6 +178,7 @@ impl PlayControls {
             bag_presses: 0,
             push_presses: 0,
             strike_presses: 0,
+            dial: 0,
             typing: None,
             saying: false,
             asked: None,
@@ -218,6 +223,12 @@ impl PlayControls {
     /// was called.
     pub fn take_save(&mut self) -> bool {
         std::mem::take(&mut self.save_asked)
+    }
+
+    /// How many stations the player has turned a car's radio by since the
+    /// last time this was called.
+    pub fn take_dial(&mut self) -> i32 {
+        std::mem::take(&mut self.dial)
     }
 
     fn choose(&mut self, choice: u8) {
@@ -324,6 +335,8 @@ impl PlayControls {
                             self.strike_presses = self.strike_presses.wrapping_add(1);
                         }
                         Key::X => self.held.guard = pressed,
+                        Key::Period if pressed => self.dial += 1,
+                        Key::Comma if pressed => self.dial -= 1,
                         Key::Escape if pressed => self.choose(0),
                         Key::T | Key::Enter if pressed => {
                             // Nothing stays held while a name is typed.

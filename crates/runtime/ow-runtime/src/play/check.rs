@@ -43,6 +43,7 @@ mod damage;
 mod day;
 mod deck;
 mod drive_lead;
+mod equipment;
 mod fence;
 mod fire;
 mod fishing;
@@ -98,6 +99,7 @@ pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use equipment::{EquipmentReport, check_equipment};
 pub use fence::{FenceReport, check_fence, check_power_pole};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
@@ -284,7 +286,7 @@ fn coast_height_m(north_m: f64) -> f64 {
 }
 
 /// The made-up coast.
-struct Coast {
+pub(super) struct Coast {
     start: Geodetic,
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
@@ -390,13 +392,13 @@ impl Coast {
     }
 
     /// The place a distance east and north of the start, in metres.
-    fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
+    pub(super) fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
         let frame = LocalFrame::at(self.start);
         Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
     }
 
     /// The coast with a shop on it and a street with people.
-    fn with_town() -> Result<Self, String> {
+    pub(super) fn with_town() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.town = true;
         Ok(coast)
@@ -717,7 +719,7 @@ impl Coast {
         trees
     }
 
-    fn geodata(&self) -> NullGeodata {
+    pub(super) fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
         let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
         let mut geodata = NullGeodata::new();

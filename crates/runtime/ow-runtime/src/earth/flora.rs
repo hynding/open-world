@@ -9,7 +9,9 @@
 use crate::ClientPorts;
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{Building, Road};
-use ow_ecology::{CELL_LEVEL, Detail, EcologyRules, Growth, Season, YearModel, plants_mesh};
+use ow_ecology::{
+    CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
+};
 use ow_geo::{GeoRect, Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
@@ -63,8 +65,10 @@ pub(crate) trait Land {
 /// The counts of what is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FloraStats {
-    /// Meshes drawn.
+    /// Pieces of land with plants drawn on them.
     pub cells: usize,
+    /// Meshes drawn: up to two for each.
+    pub meshes: usize,
     /// Plants in them.
     pub plants: usize,
     /// Triangles in them.
@@ -82,8 +86,9 @@ struct Drawn {
     look: u64,
     /// How fine the ground was it was surveyed on.
     fineness: (u8, u8),
-    /// Nothing at all where nothing grows.
-    held: Option<(MeshHandle, InstanceHandle)>,
+    /// What casts shadows and what does not. Nothing at all where nothing
+    /// grows.
+    held: Vec<(MeshHandle, InstanceHandle)>,
     plants: usize,
     triangles: usize,
     bytes: u64,
@@ -195,8 +200,9 @@ impl FloraLayer {
             waiting: self.waiting,
             ..FloraStats::default()
         };
-        for drawn in self.drawn.values().filter(|drawn| drawn.held.is_some()) {
+        for drawn in self.drawn.values().filter(|drawn| !drawn.held.is_empty()) {
             stats.cells += 1;
+            stats.meshes += drawn.held.len();
             stats.plants += drawn.plants;
             stats.triangles += drawn.triangles;
             stats.bytes += drawn.bytes;
@@ -397,9 +403,9 @@ fn is_seen(a: &Season, b: &Season) -> bool {
 }
 
 fn release(render: &mut dyn RenderPort, drawn: &Drawn) {
-    if let Some((mesh, instance)) = drawn.held {
-        let _ = render.despawn_instance(instance);
-        let _ = render.destroy_mesh(mesh);
+    for (mesh, instance) in &drawn.held {
+        let _ = render.despawn_instance(*instance);
+        let _ = render.destroy_mesh(*mesh);
     }
 }
 
@@ -414,56 +420,79 @@ fn make(
     fineness: (u8, u8),
 ) -> Drawn {
     let plants = survey.plants(id, detail, density);
-    let mesh = plants_mesh(survey.frame(), &plants, detail, season);
     let mut drawn = Drawn {
         detail,
         look,
         fineness,
-        held: None,
+        held: Vec::new(),
         plants: plants.len(),
-        triangles: mesh.triangle_count(),
-        bytes: mesh.positions.len() as u64 * BYTES_PER_VERTEX + mesh.indices.len() as u64 * 4,
+        triangles: 0,
+        bytes: 0,
     };
-    if mesh.indices.is_empty() {
-        return drawn;
-    }
-    if material.is_none() {
-        *material = render
-            .create_material(MaterialDesc {
-                roughness: ROUGHNESS,
-                sway_m: SWAY_M,
-                ..MaterialDesc::default()
-            })
-            .ok();
-    }
-    let Some(material) = *material else {
-        return drawn;
-    };
-    let Ok(mesh) = render.create_mesh(MeshData {
-        positions: mesh.positions,
-        normals: mesh.normals,
-        uvs: Vec::new(),
-        colors: mesh.colors,
-        indices: mesh.indices,
-    }) else {
-        return drawn;
-    };
-    match render.spawn_instance(InstanceDesc {
-        mesh,
-        material,
-        transform: Transform {
-            translation: survey.frame().origin,
-            rotation: survey.frame().orientation().as_quat(),
-            ..Transform::default()
-        },
-        // Shadows of what is far off are too small to be made out.
-        casts_shadows: detail != Detail::Far,
-        visible: true,
-    }) {
-        Ok(instance) => drawn.held = Some((mesh, instance)),
-        Err(_) => {
-            let _ = render.destroy_mesh(mesh);
+    let (shading, low): (Vec<Plant>, Vec<Plant>) = plants
+        .into_iter()
+        .partition(|plant| casts_shadow(plant.kind.form(), detail));
+    for (plants, casts_shadows) in [(shading, true), (low, false)] {
+        let mesh = plants_mesh(survey.frame(), &plants, detail, season);
+        if mesh.indices.is_empty() {
+            continue;
+        }
+        if material.is_none() {
+            *material = render
+                .create_material(MaterialDesc {
+                    roughness: ROUGHNESS,
+                    sway_m: SWAY_M,
+                    ..MaterialDesc::default()
+                })
+                .ok();
+        }
+        let Some(material) = *material else {
+            return drawn;
+        };
+        let triangles = mesh.triangle_count();
+        let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX + mesh.indices.len() as u64 * 4;
+        let Ok(mesh) = render.create_mesh(MeshData {
+            positions: mesh.positions,
+            normals: mesh.normals,
+            uvs: Vec::new(),
+            colors: mesh.colors,
+            indices: mesh.indices,
+        }) else {
+            continue;
+        };
+        match render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform {
+                translation: survey.frame().origin,
+                rotation: survey.frame().orientation().as_quat(),
+                ..Transform::default()
+            },
+            casts_shadows,
+            visible: true,
+        }) {
+            Ok(instance) => {
+                drawn.held.push((mesh, instance));
+                drawn.triangles += triangles;
+                drawn.bytes += bytes;
+            }
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
+            }
         }
     }
     drawn
+}
+
+/// Whether a plant's shadow is worth drawing: grass has none to speak of, and
+/// farther off only the trees' are made out.
+fn casts_shadow(form: PlantForm, detail: Detail) -> bool {
+    match detail {
+        Detail::Near => matches!(
+            form,
+            PlantForm::Tree | PlantForm::Shrub | PlantForm::Rosette
+        ),
+        Detail::Middle => form == PlantForm::Tree,
+        Detail::Far => false,
+    }
 }

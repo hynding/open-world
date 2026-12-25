@@ -30,6 +30,12 @@ use std::collections::BTreeMap;
 
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
+/// Once detail is this many times coarser than the tier's own, because the
+/// device cannot keep up, the sun's shadows go too.
+const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
+/// How long the device has to keep up in full detail before they come back,
+/// in seconds.
+const SHADOWS_BACK_AFTER_S: f64 = 60.0;
 
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
@@ -213,6 +219,11 @@ pub struct EarthViewer {
     /// stand.
     turning: Vec<BigWheel>,
     governor: Governor,
+    /// How far the tier draws the sun's shadows, in metres.
+    shadows_to_m: f64,
+    /// Seconds until shadows are drawn, or zero while the device keeps up
+    /// with them.
+    no_shadows_s: f64,
     tier: QualityTier,
     touring: bool,
     tour_seconds: f64,
@@ -445,6 +456,8 @@ impl EarthViewer {
                 .map(|wheel| BigWheel::new(wheel.shape.clone()))
                 .collect(),
             governor: Governor::new(60.0),
+            shadows_to_m: 0.0,
+            no_shadows_s: 0.0,
             tier: config.tier.unwrap_or(QualityTier::Medium),
             touring,
             tour_seconds: 0.0,
@@ -1055,6 +1068,7 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        play.sound.turn_dial(play.controls.take_dial());
         play.sound.update(
             context.ports.audio.as_mut(),
             &SoundScene {
@@ -1214,6 +1228,7 @@ impl ClientModule for EarthViewer {
         let settings = self.tier.settings(platform.browser);
         self.governor = Governor::new(settings.target_frames_per_second);
         self.tile_memory_bytes = settings.tile_memory_bytes;
+        self.shadows_to_m = settings.shadows_to_m;
         self.terrain = Some(TerrainLayer::new(
             &self.config.layer,
             &self.config.state,
@@ -1348,6 +1363,19 @@ impl ClientModule for EarthViewer {
         } else {
             1.0
         };
+        // Detail far off goes first, then the shadows, which come back when
+        // there is time to spare again.
+        if error_scale > NO_SHADOWS_FROM_SCALE {
+            self.no_shadows_s = SHADOWS_BACK_AFTER_S;
+        } else if error_scale <= 1.0 {
+            self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);
+        }
+        let shadows_to_m = if self.no_shadows_s > 0.0 {
+            0.0
+        } else {
+            self.shadows_to_m
+        };
+        self.sky.set_shadows(shadows_to_m);
         let view = self.camera.view(context.viewport);
         self.step_season(context);
         self.inbox.collect(context.ports);
@@ -1463,7 +1491,7 @@ impl ClientModule for EarthViewer {
             },
         );
         if let Some(built) = self.built.as_mut() {
-            built.detail_near(context.ports.render.as_mut(), eye);
+            built.detail_near(context.ports, &mut self.inbox, eye);
         }
         self.lamps.update(
             context.ports,

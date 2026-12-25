@@ -74,6 +74,9 @@ const FITTING_FOOT_SHARE: f64 = 0.4;
 const FITTING_KEEP_SPEED: f32 = 1.2;
 const FITTING_LIFT_M_S: f32 = 2.5;
 const FITTING_AHEAD_M: f32 = 0.4;
+/// How fast it goes off to one side, as a share of the same speed. Without
+/// that a post stays before the car, which rides up on it.
+const FITTING_ASIDE_SHARE: f32 = 0.3;
 /// The most of it that has to, in kilograms: a bus shelter is mostly roof and
 /// glass on thin posts.
 const FITTING_FOOT_MOST_KG: f64 = 70.0;
@@ -139,7 +142,7 @@ type StandingKey = (TileId, ObjectKey);
 
 /// What stands on a trunk or a post.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Top {
+pub(in crate::play) enum Top {
     /// The crown of a tree, with its radius in metres.
     Crown(TreeKind, f64),
     /// The lamp of a street light.
@@ -154,7 +157,7 @@ enum Top {
 
 /// The shape of a panel of fence or hedge.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Side {
+pub(in crate::play) struct Side {
     kind: BarrierKind,
     /// From its middle to its end on the level, in metres east and north.
     half_m: (f64, f64),
@@ -207,10 +210,10 @@ impl Top {
 
 /// Something on a post: its key in its tile, where its foot is and how
 /// high that is, its radius, bare height and whole height, and what it is.
-type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
+pub(in crate::play) type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
 
 /// The street lights of a tile and the other things along its streets.
-fn posts_of(tile: &BuiltTile) -> Vec<Post> {
+pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
     let lights = street_lights(tile).into_iter().map(|light| {
         let height_m = f64::from(light.height_m);
         (
@@ -374,8 +377,6 @@ pub(super) struct Damage {
     /// log was last told.
     pub(super) fire_told: (usize, usize),
     trunks: BTreeMap<StandingKey, Trunk>,
-    /// The street lights of the tiles the session holds.
-    lights: BTreeMap<TileId, Vec<Post>>,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
@@ -404,7 +405,6 @@ impl Damage {
             fire_steps: 0,
             fire_told: (0, 0),
             trunks: BTreeMap::new(),
-            lights: BTreeMap::new(),
             pieces: VecDeque::new(),
             against: BTreeSet::new(),
             car_velocity: Vec::new(),
@@ -430,7 +430,7 @@ impl Damage {
     fn look(
         &mut self,
         places: &[Geodetic],
-        tiles: &[&BuiltTile],
+        tiles: &[(&BuiltTile, &[Post])],
         cars: &[(DVec3, Quat, (f64, f64))],
         physics: &mut dyn PhysicsPort,
     ) {
@@ -451,14 +451,7 @@ impl Damage {
         for key in far {
             self.drop_trunk(key, physics);
         }
-        self.lights
-            .retain(|tile, _| tiles.iter().any(|held| held.id == *tile));
-        for tile in tiles {
-            let lights = self
-                .lights
-                .entry(tile.id)
-                .or_insert_with(|| posts_of(tile))
-                .clone();
+        for (tile, posts) in tiles {
             // A tile none of whose corners or middle is in reach has no
             // tree in reach either; its trees are not looked at one by one.
             let bounds = tile.id.bounds();
@@ -479,7 +472,7 @@ impl Damage {
                     Top::Crown(tree.kind, f64::from(tree.crown_radius_m)),
                 ))
             });
-            let posts = lights.into_iter();
+            let posts = posts.iter().copied();
             for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
                 let key = (tile.id, object);
                 let foot =
@@ -643,11 +636,17 @@ impl Damage {
                 let value = f32::from(value) / 255.0;
                 value * value
             });
-            // Something light goes off ahead of the car that hit it rather
-            // than under it.
+            // Something light goes off ahead of the car that hit it, and to
+            // one side, rather than under it.
+            let aside = if ow_math::SeededRng::new(seed).range(0.0, 1.0) < 0.5 {
+                -FITTING_ASIDE_SHARE
+            } else {
+                FITTING_ASIDE_SHARE
+            };
             let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
             let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
-            let velocity = along * FITTING_KEEP_SPEED + up * FITTING_LIFT_M_S;
+            let velocity =
+                along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
             self.throw(
                 context,
                 Transform::from_translation(clear).with_rotation(rotation),
@@ -880,6 +879,7 @@ impl PlayServer {
                 .iter()
                 .map(|stack| (stack.item.clone(), stack.count))
                 .collect(),
+            in_use: player.inventory.in_use().map(str::to_owned).collect(),
             damage: self.damage.book.clone(),
             car: self
                 .cars
@@ -914,7 +914,11 @@ impl PlayServer {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
-            let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
+            let built: Vec<(&BuiltTile, &[Post])> = self
+                .ground
+                .built_worked()
+                .map(|(tile, worked)| (tile, worked.posts.as_slice()))
+                .collect();
             let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
             let standing: Vec<(DVec3, Quat, (f64, f64))> = self
                 .cars
@@ -929,6 +933,7 @@ impl PlayServer {
             self.damage
                 .look(&places, &built, &standing, context.ports.physics.as_mut());
             let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
+            let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
             self.damage.walls.look(&cars, &built);
         }
 

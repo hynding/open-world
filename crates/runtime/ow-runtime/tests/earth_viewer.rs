@@ -206,8 +206,8 @@ fn each_loaded_tile_holds_one_mesh_one_material_and_one_instance() {
     let wild = viewer.lock().unwrap().flora_stats();
     assert!(wild.cells > 0 && wild.plants > 0, "{wild:?}");
     assert_eq!(near.meshes, near.instances);
-    // Every cell of wild plants shares one material.
-    assert_eq!(near.materials, near.instances - wild.cells + 1);
+    // Every mesh of wild plants shares one material.
+    assert_eq!(near.materials, near.instances - wild.meshes + 1);
 }
 
 #[test]
@@ -376,7 +376,7 @@ fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
     assert_eq!(built.finest_level_shown, BUILT_LEVELS.1, "{built:?}");
     assert!(built.shown >= 1, "{built:?}");
     let render = client(&simulation).ports().render.stats();
-    let wild = viewer.lock().unwrap().flora_stats().cells;
+    let wild = viewer.lock().unwrap().flora_stats().meshes;
     // Each loaded built level holds the block once: an instance each for its
     // roads and trees and two for its buildings, with their windows dark and
     // lit, drawn with four materials shared by every tile.
@@ -578,7 +578,7 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     // its water, and all of them share one more material.
     // Wild plants stand on the dry, coarser land round about and share one
     // material.
-    let wild = viewer.lock().unwrap().flora_stats().cells;
+    let wild = viewer.lock().unwrap().flora_stats().meshes;
     assert_eq!(stats.meshes, loaded + 4 + wild, "{stats:?}");
     assert_eq!(stats.instances, loaded + 4 + wild, "{stats:?}");
     assert_eq!(stats.materials, loaded + 1 + 1, "{stats:?}");

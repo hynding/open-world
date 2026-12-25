@@ -58,7 +58,7 @@ fn room_light_at(lamp: DVec3) -> LightDesc {
         },
         color: ROOM_COLOR,
         transform: Transform::from_translation(lamp),
-        casts_shadows: false,
+        shadows_to_m: 0.0,
     }
 }
 
@@ -71,7 +71,7 @@ fn light_at(lamp: DVec3) -> LightDesc {
         },
         color: COLOR,
         transform: Transform::from_translation(lamp + down),
-        casts_shadows: false,
+        shadows_to_m: 0.0,
     }
 }
 

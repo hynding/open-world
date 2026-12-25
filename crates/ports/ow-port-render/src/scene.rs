@@ -67,8 +67,10 @@ pub struct LightDesc {
     pub color: [f32; 3],
     /// Position and direction, in world metres. Light shines along local -Z.
     pub transform: Transform,
-    /// Whether the light casts shadows.
-    pub casts_shadows: bool,
+    /// How far from the camera the shadows this light casts are drawn, in
+    /// metres. Zero, or anything that is not a positive number, is a light
+    /// without shadows.
+    pub shadows_to_m: f32,
 }
 
 /// How the camera maps the scene onto the screen.

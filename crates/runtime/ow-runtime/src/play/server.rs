@@ -1,6 +1,6 @@
 //! The server side of play.
 
-use super::GroundTiles;
+use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::car_mesh::drawn_size;
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
@@ -27,6 +27,7 @@ mod breach;
 mod course;
 pub(crate) mod craft;
 mod damage;
+mod equipment;
 mod fire;
 mod fishing;
 mod handover;
@@ -49,6 +50,7 @@ mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+pub(in crate::play) use damage::{Post, posts_of};
 mod trains;
 pub(crate) use traffic::road_marks;
 mod trail;
@@ -59,6 +61,7 @@ mod wildlife;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use kerb::KerbWatch;
@@ -176,6 +179,10 @@ pub struct PlayConfig {
     pub start_time: WorldTime,
     /// The climate the weather is drawn from.
     pub climate: Climate,
+    /// What players start with besides the usual: items, by what the
+    /// catalogue calls them, and how many of each. What can be held or worn
+    /// is in the hand or on them, the last named where two would be.
+    pub carries: Vec<(String, u32)>,
     /// The seed of the weather. Equal seeds give equal weather.
     pub weather_seed: u64,
     /// Wait each tick for the map tiles asked for so far, so that the
@@ -228,6 +235,7 @@ impl PlayConfig {
             deck_m: None,
             start_time: DEFAULT_START,
             climate: Climate::santa_monica(),
+            carries: Vec::new(),
             weather_seed: 0,
             lockstep: false,
             record: false,
@@ -273,6 +281,12 @@ struct Player {
     strike_presses: u32,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
+    /// Whom they have hold of, by the number the town knows them by.
+    holds: Option<u64>,
+    /// Whether they still ask to keep hold of them.
+    keeps_hold: bool,
+    /// Paint on them: its colour, and the second of play it comes off.
+    painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -329,6 +343,19 @@ struct Player {
     fall: Option<ragdoll::Fall>,
     /// Their parts while they lie limp or get up from it.
     ragdoll: Option<ragdoll::Ragdoll>,
+}
+
+impl Player {
+    /// The share of their usual speed they can move at, 0 to 1: taking
+    /// someone along slows a player as a raised guard does.
+    fn pace(&self, strike: &ow_bodies::StrikeRules) -> f64 {
+        let grip = if self.holds.is_some() {
+            strike.guard_pace.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.fighter.pace(strike) * grip
+    }
 }
 
 struct CarUnit {
@@ -604,6 +631,7 @@ pub struct PlayServer {
     quakes: quake::Quakes,
     pets: pet::Pets,
     fishing: fishing::Fishing,
+    equipment: equipment::Equipment,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -732,6 +760,7 @@ impl PlayServer {
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
+        let mut shot_rules = ow_flight::ShotRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
@@ -763,6 +792,7 @@ impl PlayServer {
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
+            .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
@@ -816,6 +846,7 @@ impl PlayServer {
             quakes: quake::Quakes::new(quake_rules),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
+            equipment: equipment::Equipment::new(shot_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -880,6 +911,7 @@ impl PlayServer {
             self.quakes.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
+            self.equipment.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
@@ -1068,6 +1100,7 @@ impl PlayServer {
                 // A thing the catalogue no longer lists is left behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
         }
         // Someone who left a short while ago is put back where they
         // were, with what they had.
@@ -1139,6 +1172,9 @@ impl PlayServer {
                 push_presses: 0,
                 strike_presses: 0,
                 fighter,
+                holds: None,
+                keeps_hold: false,
+                painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
                 panel: Panel::Closed,
@@ -1665,6 +1701,10 @@ impl PlayServer {
         {
             return;
         }
+        // What lies at their feet comes before who stands about.
+        if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -1916,12 +1956,14 @@ impl PlayServer {
             "Press E to drive".to_owned()
         } else {
             self.ride_prompt(peer)
+                .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
                 .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.hand_prompt(player))
                 .unwrap_or_default()
         }
     }
@@ -1973,7 +2015,7 @@ impl PlayServer {
                 ));
                 // Breathing gear that is carried makes a breath last longer.
                 // and sore legs or a raised guard slow them.
-                let pace = player.fighter.pace(&strike) * self.thicket.pace_at(player.place);
+                let pace = player.pace(&strike) * self.thicket.pace_at(player.place);
                 let mut rules = self.character_rules.at_pace(pace);
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
                 // Someone with a board paddles faster than they swim.
@@ -2180,10 +2222,15 @@ impl PlayServer {
                 Self::surfer_appearance()
             } else {
                 let mut look = self.person_appearance();
-                if let (Appearance::Figure { kind, .. }, Some(player)) =
+                if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = player.fighter.figure(&strike);
+                    *kind = if player.holds.is_some() {
+                        StandIn::Guarding
+                    } else {
+                        player.fighter.figure(&strike)
+                    };
+                    *color = self.color_of(player, seconds);
                 }
                 look
             };
@@ -2349,8 +2396,7 @@ impl PlayServer {
                 power_on: self.power.is_on(),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
-                slowed: (1.0
-                    - player.fighter.pace(&self.town.strike) * self.thicket.pace_at(player.place))
+                slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
                     as f32,
                 growth: self.year.growth(),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
@@ -2450,17 +2496,24 @@ impl ServerModule for PlayServer {
         if places.is_empty() {
             places.push(self.config.start);
         }
-        context.timed("play.ground", |context| {
+        let how = if self.config.lockstep || self.config.record {
+            context.ports.geodata.settle();
+            MakeTiles::AtOnce
+        } else {
+            MakeTiles::AsTheyCome
+        };
+        let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
-            if self.config.lockstep || self.config.record {
-                ports.geodata.settle();
-            }
             self.ground.update(
                 &places,
-                ports.geodata.as_mut(),
-                ports.physics.as_mut(),
-                ports.telemetry.as_mut(),
-            );
+                how,
+                GroundPorts {
+                    geodata: ports.geodata.as_mut(),
+                    physics: ports.physics.as_mut(),
+                    task: ports.task.as_mut(),
+                    telemetry: ports.telemetry.as_mut(),
+                },
+            )
         });
 
         // Gravity points at the middle of the Earth from where play is, and
@@ -2527,7 +2580,10 @@ impl ServerModule for PlayServer {
             };
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
-                if !self.hit_ball(peer) {
+                let guards = player.fighter.bout.is_guarding();
+                if !self.hit_ball(peer)
+                    && !(guards && self.take_hold(peer, input.seen_tick, context))
+                {
                     self.push_pressed(peer, input.seen_tick, context);
                 }
             }
@@ -2536,7 +2592,9 @@ impl ServerModule for PlayServer {
             };
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
-                self.strike_pressed(peer, f64::from(input.heading_rad));
+                if !self.send_off(peer, &input, context) {
+                    self.strike_pressed(peer, f64::from(input.heading_rad));
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -2554,7 +2612,7 @@ impl ServerModule for PlayServer {
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_trains(dt, context);
-            self.step_landmarks(context);
+            self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);
         });
         context.timed("play.walk", |context| {
@@ -2568,6 +2626,7 @@ impl ServerModule for PlayServer {
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
         context.timed("play.town", |context| self.step_town(dt, context));
+        context.timed("play.equipment", |context| self.step_equipment(dt, context));
         context.timed("play.traffic", |context| {
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);

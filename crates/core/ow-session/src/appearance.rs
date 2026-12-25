@@ -1,5 +1,6 @@
 //! How a replicated entity should look, described without any renderer types.
 
+use crate::NetId;
 use ow_math::Vec3;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
@@ -121,6 +122,26 @@ impl StandIn {
     ];
 }
 
+/// Where on a person something that goes with them is drawn. The client
+/// works out the place itself from how it draws the person, so that a thing
+/// stays in the hand however the hand moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CarriedAt {
+    /// In the right hand.
+    Hand,
+    /// On the head.
+    Head,
+    /// Round the shins, below the knees.
+    Legs,
+    /// Round all of them, as a net is.
+    Around,
+}
+
+impl CarriedAt {
+    /// Every place, in the order of their codes on the wire.
+    pub const ALL: [Self; 4] = [Self::Hand, Self::Head, Self::Legs, Self::Around];
+}
+
 /// What to draw for an entity.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Appearance {
@@ -146,11 +167,45 @@ pub enum Appearance {
         /// How far below the origin the figure reaches, in metres.
         ground_drop: f32,
     },
+    /// A solid that goes with a person: held, worn or wrapped round them.
+    /// It is drawn where it belongs on the figure of whoever has it, and
+    /// not at all while they are not drawn standing. The entity's own place
+    /// only says roughly where it is.
+    Carried {
+        /// Whoever has it.
+        by: NetId,
+        /// Where on them it is.
+        at: CarriedAt,
+        /// The solid to draw.
+        shape: PrimitiveShape,
+        /// Its size in metres: width, height and length forwards.
+        size: Vec3,
+        /// Its colour as linear red, green, blue and alpha, each 0 to 1.
+        color: [f32; 4],
+        /// How far it lights the way ahead, in metres; 0 when it does not.
+        lights_m: f32,
+    },
     /// A model from a content package, named by its asset path.
     Model {
         /// The asset path inside the package, for example `props/bench.glb`.
         asset: String,
     },
+}
+
+impl PrimitiveShape {
+    /// Every solid, in the order of their codes on the wire.
+    const ALL: [Self; 3] = [Self::Cuboid, Self::Sphere, Self::Plane];
+
+    fn code(self) -> u8 {
+        self as u8
+    }
+
+    fn of(code: u8) -> Result<Self, WireError> {
+        Self::ALL
+            .get(usize::from(code))
+            .copied()
+            .ok_or(WireError::UnknownTag(code))
+    }
 }
 
 impl Appearance {
@@ -159,11 +214,7 @@ impl Appearance {
             Self::Hidden => w.u8(0),
             Self::Primitive { shape, size, color } => {
                 w.u8(1);
-                w.u8(match shape {
-                    PrimitiveShape::Cuboid => 0,
-                    PrimitiveShape::Sphere => 1,
-                    PrimitiveShape::Plane => 2,
-                });
+                w.u8(shape.code());
                 for v in size.to_array().into_iter().chain(*color) {
                     w.f32(v);
                 }
@@ -188,6 +239,23 @@ impl Appearance {
                 }
                 w.f32(*ground_drop);
             }
+            Self::Carried {
+                by,
+                at,
+                shape,
+                size,
+                color,
+                lights_m,
+            } => {
+                w.u8(4);
+                w.varint(by.0);
+                w.u8(*at as u8);
+                w.u8(shape.code());
+                for v in size.to_array().into_iter().chain(*color) {
+                    w.f32(v);
+                }
+                w.f32(*lights_m);
+            }
         }
     }
 
@@ -195,12 +263,7 @@ impl Appearance {
         match r.u8()? {
             0 => Ok(Self::Hidden),
             1 => {
-                let shape = match r.u8()? {
-                    0 => PrimitiveShape::Cuboid,
-                    1 => PrimitiveShape::Sphere,
-                    2 => PrimitiveShape::Plane,
-                    other => return Err(WireError::UnknownTag(other)),
-                };
+                let shape = PrimitiveShape::of(r.u8()?)?;
                 let size = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
                 let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
                 Ok(Self::Primitive { shape, size, color })
@@ -222,7 +285,50 @@ impl Appearance {
                     ground_drop: r.f32()?,
                 })
             }
+            4 => {
+                let by = NetId(r.varint()?);
+                let code = r.u8()?;
+                let at = *CarriedAt::ALL
+                    .get(usize::from(code))
+                    .ok_or(WireError::UnknownTag(code))?;
+                Ok(Self::Carried {
+                    by,
+                    at,
+                    shape: PrimitiveShape::of(r.u8()?)?,
+                    size: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
+                    color: [r.f32()?, r.f32()?, r.f32()?, r.f32()?],
+                    lights_m: r.f32()?,
+                })
+            }
             other => Err(WireError::UnknownTag(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_carried_round_trips_wherever_it_is() {
+        for at in CarriedAt::ALL {
+            for shape in PrimitiveShape::ALL {
+                let carried = Appearance::Carried {
+                    by: NetId(700),
+                    at,
+                    shape,
+                    size: Vec3::new(0.05, 0.06, 0.8),
+                    color: [0.6, 0.4, 0.2, 1.0],
+                    lights_m: 40.0,
+                };
+                let mut w = ByteWriter::new();
+                carried.write(&mut w);
+                let bytes = w.into_bytes();
+                let mut r = ByteReader::new(&bytes);
+                assert_eq!(Appearance::read(&mut r), Ok(carried));
+                assert!(r.is_finished());
+                assert!(Appearance::read(&mut ByteReader::new(&bytes[..9])).is_err());
+            }
         }
     }
 }

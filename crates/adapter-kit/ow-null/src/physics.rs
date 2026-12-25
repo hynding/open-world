@@ -159,7 +159,7 @@ fn part_of(collider: &ColliderDesc) -> Option<Part> {
                 Vec3::new(across, r * r / 2.0, across),
             )
         }
-        Shape::TriangleMesh { .. } | Shape::HeightField { .. } => return None,
+        Shape::TriangleMesh { .. } | Shape::HeightField { .. } | Shape::Ready(_) => return None,
     };
     let mass_kg = volume_m3 * collider.density_kg_m3;
     if !mass_kg.is_finite() || mass_kg <= 0.0 {
