@@ -86,3 +86,8 @@ core crate, and any exception to the engineering standards.
 | [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
 | [0110](0110-timed-challenges.md) | Timed challenges |
 | [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |
+| [0140](0140-wild-plants-are-worked-out-from-the-land.md) | Wild plants are worked out from the land |
+| [0141](0141-rain-feeds-the-land.md) | Rain feeds the plants and the plants feed the animals |
+| [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
+| [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
+| [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |
