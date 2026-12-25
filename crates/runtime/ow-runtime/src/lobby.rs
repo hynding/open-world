@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The name of a player who gave none.
 const DEFAULT_NAME: &str = "Player";
+/// What a line that asks something of the server begins with.
+const COMMAND_MARK: char = '/';
+/// What a player is told who asks for something there is not.
+const COMMANDS: &str = "You can say /mute NAME and /unmute NAME.";
 /// The span over which talk is counted, in seconds.
 const CHAT_WINDOW_S: f64 = 10.0;
 
@@ -179,9 +183,30 @@ pub struct Handovers {
     pub clocks: BTreeMap<String, f64>,
 }
 
+/// Who someone is to those who will not hear them: their device where it
+/// has a number, so that another name does not help, or else this
+/// connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Who {
+    Device(u64),
+    Connection(PeerId),
+}
+
+impl Who {
+    fn of(peer: PeerId, member: &Member) -> Self {
+        if member.token == 0 {
+            Self::Connection(peer)
+        } else {
+            Self::Device(member.token)
+        }
+    }
+}
+
 /// The server's doorkeeper.
 #[derive(Default)]
 pub(crate) struct Lobby {
+    /// Whom each member does not hear, for as long as the server runs.
+    muted: BTreeMap<Who, BTreeSet<Who>>,
     /// When each member last spoke, in seconds.
     spoke: BTreeMap<PeerId, VecDeque<f64>>,
     /// When each token last left, in seconds.
@@ -236,6 +261,68 @@ impl Lobby {
         let bytes = chat.encode();
         for peer in members.members.keys() {
             send(net, telemetry, *peer, bytes.clone());
+        }
+    }
+
+    /// Passes on what a member says to everyone who hears them.
+    fn pass_on(
+        &self,
+        members: &Members,
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        speaker: PeerId,
+        said: &Chat,
+    ) {
+        let Some(from) = members.members.get(&speaker) else {
+            return;
+        };
+        let from = Who::of(speaker, from);
+        let bytes = said.encode();
+        for (peer, member) in &members.members {
+            let deaf = self
+                .muted
+                .get(&Who::of(*peer, member))
+                .is_some_and(|muted| muted.contains(&from));
+            if !deaf {
+                send(net, telemetry, *peer, bytes.clone());
+            }
+        }
+    }
+
+    /// Does what a member asked of the server in a line beginning with
+    /// [`COMMAND_MARK`], and returns the answer, which is theirs alone.
+    fn command(&mut self, members: &Members, asker: PeerId, line: &str) -> String {
+        let (word, name) = line.split_once(' ').unwrap_or((line, ""));
+        let name = name.trim();
+        let mute = match word.to_lowercase().as_str() {
+            "mute" => true,
+            "unmute" => false,
+            _ => return COMMANDS.to_owned(),
+        };
+        if name.is_empty() {
+            return COMMANDS.to_owned();
+        }
+        let Some(own) = members.members.get(&asker) else {
+            return String::new();
+        };
+        // Names are typed without capitals.
+        let found = members
+            .members
+            .iter()
+            .find(|(_, member)| member.name.to_lowercase() == name.to_lowercase());
+        let Some((peer, member)) = found else {
+            return format!("Nobody here is called {name}.");
+        };
+        if *peer == asker {
+            return "That is you.".to_owned();
+        }
+        let muted = self.muted.entry(Who::of(asker, own)).or_default();
+        if mute {
+            muted.insert(Who::of(*peer, member));
+            format!("You no longer hear {}.", member.name)
+        } else {
+            muted.remove(&Who::of(*peer, member));
+            format!("You hear {} again.", member.name)
         }
     }
 
@@ -561,11 +648,19 @@ impl Lobby {
                             continue;
                         }
                         spoke.push_back(seconds);
+                        if let Some(line) = text.strip_prefix(COMMAND_MARK) {
+                            let answer = Chat {
+                                from: String::new(),
+                                text: self.command(&members, *from, line),
+                            };
+                            send(net, telemetry, *from, answer.encode());
+                            continue;
+                        }
                         let said = Chat {
                             from: member.name.clone(),
                             text,
                         };
-                        Self::say_to_all(&members, net, telemetry, &said);
+                        self.pass_on(&members, net, telemetry, *from, &said);
                     }
                     _ => {}
                 },

@@ -34,6 +34,11 @@ name and a private token kept on the device.
   resource: kick, ban (by private number and by name), lift a ban, or
   say. The `Bans` resource is the list, which reads and writes as text,
   so the host can keep it in a file from one run to the next.
+- **A line beginning with `/` asks something of the server** and is
+  passed on to nobody. `/mute NAME` stops the server sending that
+  player's talk to whoever asked, `/unmute NAME` starts it again. It
+  holds by the speaker's device for as long as the server runs, so
+  coming back under another name does not undo it.
 - On the client, Enter opens a line to say, the last five things said
   are shown for ten seconds, and a refusal or a lost connection is
   shown in the middle of the screen.
@@ -46,8 +51,9 @@ name and a private token kept on the device.
 - Bans outlast the server process where the host keeps the list (since
   2026-12-25). It holds the private numbers of the banned devices, so the
   file is as private as they are. Neighbouring servers of one map each
-  keep their own list. Positioned voice, quick signals, mute and block, a server browser, invitations and roles are
-  owed.
+  keep their own list, of bans and of who is muted.
+- A muted player is still seen. Positioned voice, quick signals,
+  blocking, a server browser, invitations and roles are owed.
 - A player who left at the wheel of a car comes back at its wheel if
   nobody has taken it since (added after this record was first
   written; `check_session` covers it). Aircraft, boats and the rest are

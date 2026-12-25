@@ -28,6 +28,10 @@ const CAR_NEAR_M: f64 = 2.8;
 /// come back, in seconds.
 const ANSWER_S: f64 = 4.0 * DELAY_SECONDS + 1.0;
 
+/// How long it takes for ten lines said at once to be forgotten, in
+/// seconds: the span over which talk is counted, and a second.
+const CHAT_REST_S: f64 = 11.0;
+
 /// What the check of a session's door measured.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionReport {
@@ -213,6 +217,44 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
     let lines_passed_on = (table.seats[2].client.session().chat_count - heard_before - 1) as usize;
     expect(lines_passed_on == 5, || {
         format!("{lines_passed_on} of ten lines said at once were passed on")
+    })?;
+
+    // Bo will not hear Ada: the others still do, only he is told, and the
+    // line that asked for it is nobody's to read. Then he hears her again.
+    table.run(CHAT_REST_S);
+    let last_heard = |table: &Table, seat: usize| {
+        table.seats[seat]
+            .client
+            .session()
+            .chat
+            .last()
+            .map(|chat| (chat.from.clone(), chat.text.clone()))
+            .unwrap_or_default()
+    };
+    table.seats[2].say("/mute ada");
+    table.until("Bo being told Ada is muted", ANSWER_S, |table| {
+        last_heard(table, 2) == (String::new(), "You no longer hear Ada.".to_owned())
+    })?;
+    table.seats[0].say("Can you hear me?");
+    table.run(ANSWER_S);
+    expect(
+        last_heard(&table, 1).1 == "Can you hear me?"
+            && last_heard(&table, 0).1 == "Can you hear me?"
+            && last_heard(&table, 2).1 == "You no longer hear Ada.",
+        || {
+            format!(
+                "with Ada muted by Bo the three last heard {:?}, {:?} and {:?}",
+                last_heard(&table, 0),
+                last_heard(&table, 1),
+                last_heard(&table, 2)
+            )
+        },
+    )?;
+    table.seats[2].say("/unmute Ada");
+    table.run(ANSWER_S);
+    table.seats[0].say("And now?");
+    table.until("Bo hearing Ada again", ANSWER_S, |table| {
+        last_heard(table, 2) == ("Ada".to_owned(), "And now?".to_owned())
     })?;
 
     // Bo walks off, loses the connection, and comes back to where he was.

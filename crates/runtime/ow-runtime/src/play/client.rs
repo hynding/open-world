@@ -32,7 +32,7 @@ const MAX_SEARCH_CHARS: usize = 40;
 
 /// The character a key types into the search, if it types one.
 fn typed(key: Key) -> Option<char> {
-    const LETTERS: [(Key, char); 37] = [
+    const LETTERS: [(Key, char); 41] = [
         (Key::A, 'a'),
         (Key::B, 'b'),
         (Key::C, 'c'),
@@ -70,6 +70,10 @@ fn typed(key: Key) -> Option<char> {
         (Key::Digit8, '8'),
         (Key::Digit9, '9'),
         (Key::Space, ' '),
+        (Key::Minus, '-'),
+        (Key::Comma, ','),
+        (Key::Period, '.'),
+        (Key::Slash, '/'),
     ];
     LETTERS
         .iter()
