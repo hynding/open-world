@@ -315,7 +315,8 @@ impl<C: TileContent> TileLayer<C> {
 
     /// The finest level of any built tile.
     pub(crate) fn finest_level_held(&self) -> Option<u8> {
-        self.held.keys().map(|id| id.level).max()
+        // Addresses are in order of their level first.
+        self.held.last_key_value().map(|(id, _)| id.level)
     }
 
     fn address(&self, id: TileId) -> TileAddress {

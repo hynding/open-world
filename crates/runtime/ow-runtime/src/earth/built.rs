@@ -15,7 +15,7 @@ use ow_built::{
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{Geodetic, TileId};
+use ow_geo::{GeoRect, Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
@@ -143,6 +143,9 @@ pub(crate) struct DrawnBuilt {
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Vec<Road>,
+    /// The least rectangle that holds every point of those roads, when
+    /// there are any.
+    roads_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
 }
@@ -580,6 +583,29 @@ pub(crate) struct MadeBuilt {
     high_m: f64,
 }
 
+/// The least rectangle that holds every point of some roads.
+fn extent_of(roads: &[Road]) -> Option<GeoRect> {
+    roads
+        .iter()
+        .flat_map(|road| &road.points)
+        .map(|point| {
+            let latitude_rad = point.point.latitude_deg.to_radians();
+            let longitude_rad = point.point.longitude_deg.to_radians();
+            GeoRect {
+                west_rad: longitude_rad,
+                south_rad: latitude_rad,
+                east_rad: longitude_rad,
+                north_rad: latitude_rad,
+            }
+        })
+        .reduce(|all, one| GeoRect {
+            west_rad: all.west_rad.min(one.west_rad),
+            south_rad: all.south_rad.min(one.south_rad),
+            east_rad: all.east_rad.max(one.east_rad),
+            north_rad: all.north_rad.max(one.north_rad),
+        })
+}
+
 /// What was not as built in a tile when making it began.
 struct Damaged {
     felled: Vec<(u32, TreeLook)>,
@@ -660,6 +686,7 @@ fn make(
             },
             lights_down,
             labels: tile.labels,
+            roads_extent: extent_of(&tile.roads),
             roads: tile.roads,
             signs,
         },
@@ -926,6 +953,20 @@ impl BuiltLayer {
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.roads.iter())
+    }
+
+    /// The roads of those tiles being drawn that have a road within an area,
+    /// and perhaps some just outside it.
+    pub fn roads_around(&self, area: GeoRect) -> impl Iterator<Item = &Road> {
+        self.tiles
+            .held()
+            .filter(move |(_, drawn, shown)| {
+                *shown
+                    && drawn
+                        .roads_extent
+                        .is_some_and(|extent| extent.intersects(&area))
+            })
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 

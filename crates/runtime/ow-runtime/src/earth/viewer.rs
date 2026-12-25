@@ -787,8 +787,10 @@ impl EarthViewer {
         // coarse tile can be hundreds of metres out. A line that could not
         // say is written again when the ground arrives.
         let drawn = terrain.is_some_and(TerrainLayer::is_settled);
-        let above = ground_m(place.latitude_rad, place.longitude_rad)
-            .filter(|_| drawn)
+        let changed = play.activity != Some(status.activity);
+        let above = Some(place)
+            .filter(|_| drawn && (changed || !play.height_logged))
+            .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
             .map(|ground| {
                 // A pier's deck, or a flat roof, is ground to whoever is on it.
                 let top = self.built.as_ref().and_then(|built| {
@@ -796,7 +798,6 @@ impl EarthViewer {
                 });
                 place.height_m - top.map_or(ground, |top| top.max(ground))
             });
-        let changed = play.activity != Some(status.activity);
         if changed || (above.is_some() && !play.height_logged) {
             play.activity = Some(status.activity);
             play.height_logged = above.is_some();
@@ -922,7 +923,8 @@ impl EarthViewer {
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
-            let roads = self.built.iter().flat_map(BuiltLayer::roads);
+            let area = play.hud.map_mut().reach(place);
+            let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
             play.hud.map_mut().draw(
                 place,
