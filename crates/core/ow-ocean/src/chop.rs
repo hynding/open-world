@@ -36,6 +36,12 @@ pub struct Ripple {
     pub phase_rad: f64,
 }
 
+/// The mean square slope of the sea under a wind of `wind_m_s` metres per
+/// second.
+pub fn mean_square_slope(wind_m_s: f64) -> f64 {
+    STILL_SLOPE_SQUARED + SLOPE_SQUARED_PER_M_S * wind_m_s.max(0.0)
+}
+
 /// `count` trains of small waves for a patch of sea `east_m` by `north_m`
 /// metres, as a wind of `wind_m_s` metres per second blowing toward
 /// `toward_rad`, clockwise from north, makes them. The trains share the
@@ -49,7 +55,7 @@ pub fn ripples(
     seed: u64,
 ) -> Vec<Ripple> {
     let mut rng = SeededRng::new(seed);
-    let slope_squared = STILL_SLOPE_SQUARED + SLOPE_SQUARED_PER_M_S * wind_m_s.max(0.0);
+    let slope_squared = mean_square_slope(wind_m_s);
     // The mean square of a sine is half its greatest square.
     let steepness = (2.0 * slope_squared / count.max(1) as f64).sqrt();
     let steps = count.saturating_sub(1).max(1) as f64;

@@ -2,14 +2,15 @@
 
 use crate::ClientPorts;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
+use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use ow_geo::TileId;
 use ow_math::Transform;
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, Ripple, TextureHandle,
+    RenderError, RenderPort, Ripple, Swell, TextureHandle,
 };
 use ow_port_telemetry::Severity;
-use ow_terrain::{TerrainTile, build_mesh, build_water_mesh, skirt_height_m};
+use ow_terrain::{TerrainTile, WaterMesh, build_mesh, build_water_mesh, skirt_height_m};
 use ow_world::{QualitySettings, View};
 use std::collections::BTreeMap;
 
@@ -31,22 +32,31 @@ const WATER_REACH_M: f64 = 0.3;
 const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
 /// Water between the ripples is smooth enough to glint in the sun.
 const WATER_ROUGHNESS: f32 = 0.12;
-/// The level whose tiles hold the ripples once: the finest of terrain,
-/// about 600 m from south to north.
-const RIPPLE_LEVEL: u8 = 15;
+/// The coarsest level of tiles whose water moves with the swell. The
+/// vertices of coarser ones are too far apart to follow it.
+const SWELL_FROM_LEVEL: u8 = 14;
+/// How many terrain samples apart the vertices of water that moves are.
+const SWELL_CELL_SAMPLES: u16 = 1;
+/// How many terrain samples apart the vertices of other water are.
+const FLAT_CELL_SAMPLES: u16 = 4;
+/// How far from the eye the swell starts to be left out, and where it is
+/// gone, in metres. Past the first the tiles soon become coarse.
+const SWELL_FADES_M: [f32; 2] = [700.0, 1_400.0];
+/// The depth of water at which a vertex says there is all the room for
+/// waves that it can say, in metres.
+const SWELL_FULL_DEPTH_M: f64 = 12.0;
 /// The wind the ripples are drawn for, in metres per second: a light sea
 /// breeze.
-const SEA_BREEZE_M_S: f64 = 4.0;
+pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
 /// The way that wind blows, in radians clockwise from north: onshore at
 /// Santa Monica, toward the east-north-east.
 const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
-/// The latitude the ripples are the right length at, in radians: that of
-/// Los Angeles. Tiles narrow toward the poles, and the ripples with them.
-const RIPPLE_LATITUDE_RAD: f64 = 0.594;
 /// The seed of the ripples.
 const RIPPLE_SEED: u64 = 0x5EA;
 /// Bytes per mesh vertex: a position, a normal and a picture coordinate.
 const BYTES_PER_VERTEX: u64 = 32;
+/// Bytes per vertex colour.
+const BYTES_PER_COLOR: u64 = 16;
 
 /// One tile held by the renderer.
 pub(crate) struct DrawnTile {
@@ -63,18 +73,40 @@ pub(crate) struct DrawnTile {
 /// Counts describing what the terrain layer holds.
 pub type TerrainStats = LayerStats;
 
+/// How many patches of the sea's waves fit across a tile of a level.
+fn patches_across(level: u8) -> f64 {
+    2.0_f64.powi(i32::from(PATCH_LEVEL) - i32::from(level))
+}
+
+/// The larger waves on the water of the tiles of a level: the server's
+/// own, so that what floats lies on what is drawn.
+fn sea_swell(level: u8) -> Vec<Swell> {
+    if level < SWELL_FROM_LEVEL {
+        return Vec::new();
+    }
+    let across = patches_across(level);
+    swell_trains()
+        .into_iter()
+        .map(|train| Swell {
+            turns: [train.across_east, train.across_north]
+                .map(|turns| (f64::from(turns) * across) as f32),
+            share: train.share as f32,
+            period_s: train.wave.period_s() as f32,
+            phase_rad: train.wave.phase_rad as f32,
+        })
+        .collect()
+}
+
 /// The small waves on the water of the tiles of a level.
 ///
-/// They are made for a tile of [`RIPPLE_LEVEL`] and go round as many times
+/// They are made for a tile of [`PATCH_LEVEL`] and go round as many times
 /// in a larger one as such tiles fit across it, so the same waves run on
 /// over the edges between tiles of any size.
 fn sea_ripples(level: u8) -> Vec<Ripple> {
-    let across = 2.0_f64.powi(i32::from(RIPPLE_LEVEL) - i32::from(level));
-    let north_m = TileId::size_rad(RIPPLE_LEVEL) * ow_geo::MEAN_RADIUS_M;
-    let east_m = north_m * RIPPLE_LATITUDE_RAD.cos();
+    let across = patches_across(level);
     let sea = ow_ocean::ripples(
         MAX_RIPPLES,
-        (east_m, north_m),
+        patch_m(),
         SEA_BREEZE_M_S,
         SEA_BREEZE_TOWARD_RAD,
         RIPPLE_SEED,
@@ -112,8 +144,30 @@ impl TerrainContent {
         if f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M {
             return None;
         }
-        let water = build_water_mesh(tile, SEA_LEVEL_M, WATER_REACH_M)?;
         let level = tile.id().level;
+        let moves = level >= SWELL_FROM_LEVEL;
+        let cells = if moves {
+            SWELL_CELL_SAMPLES
+        } else {
+            FLAT_CELL_SAMPLES
+        };
+        let WaterMesh {
+            surface: water,
+            depths_m,
+        } = build_water_mesh(tile, SEA_LEVEL_M, WATER_REACH_M, cells)?;
+        // How much room for waves there is at each vertex, for a surface
+        // that has them.
+        let colors: Vec<[f32; 4]> = if moves {
+            depths_m
+                .iter()
+                .map(|depth_m| {
+                    let share = f64::from(*depth_m) / SWELL_FULL_DEPTH_M;
+                    [1.0, 1.0, 1.0, share.clamp(0.0, 1.0) as f32]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let material = match self.water_materials.get(&level) {
             Some(material) => *material,
             None => {
@@ -124,6 +178,9 @@ impl TerrainContent {
                         alpha_blend: true,
                         double_sided: true,
                         ripples: sea_ripples(level),
+                        swell: sea_swell(level),
+                        swell_room_m: ow_ocean::room_for_waves_m(SWELL_FULL_DEPTH_M) as f32,
+                        swell_fades_m: SWELL_FADES_M,
                         ..MaterialDesc::default()
                     })
                     .ok()?;
@@ -131,14 +188,15 @@ impl TerrainContent {
                 material
             }
         };
-        let bytes =
-            water.positions.len() as u64 * BYTES_PER_VERTEX + water.indices.len() as u64 * 4;
+        let bytes = water.positions.len() as u64 * BYTES_PER_VERTEX
+            + colors.len() as u64 * BYTES_PER_COLOR
+            + water.indices.len() as u64 * 4;
         let mesh = render
             .create_mesh(MeshData {
                 positions: water.positions,
                 normals: water.normals,
                 uvs: water.uvs,
-                colors: Vec::new(),
+                colors,
                 indices: water.indices,
             })
             .ok()?;
@@ -383,13 +441,13 @@ mod tests {
 
     #[test]
     fn the_same_waves_run_over_the_edge_of_any_tile() {
-        let ripples = sea_ripples(RIPPLE_LEVEL);
+        let ripples = sea_ripples(PATCH_LEVEL);
         assert_eq!(ripples.len(), MAX_RIPPLES);
         for ripple in &ripples {
             assert_eq!(ripple.turns.map(f32::fract), [0.0, 0.0]);
         }
         for coarser in 1..=2_u8 {
-            for (one, other) in ripples.iter().zip(sea_ripples(RIPPLE_LEVEL - coarser)) {
+            for (one, other) in ripples.iter().zip(sea_ripples(PATCH_LEVEL - coarser)) {
                 let times = f32::from(1_u16 << coarser);
                 assert_eq!(one.turns.map(|turns| turns * times), other.turns);
                 assert_eq!(one.period_s, other.period_s);

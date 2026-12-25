@@ -70,6 +70,8 @@ const WATER_IMPACT_SHARE: f64 = 0.4;
 const GRIP_HEIGHT_M: f64 = 1.3;
 /// The spacing of the points tried along a grappling line's flight, in metres.
 const RAY_STEP_M: f64 = 0.5;
+/// How much of the slope of the water under it a boat's hull takes on.
+const HULL_FOLLOWS: f64 = 0.8;
 /// Water deeper than this stops a motorcycle, in metres.
 const BIKE_WADE_M: f64 = 0.7;
 /// A slope steeper than this wrecks an aeroplane that meets it: the Y part
@@ -1125,7 +1127,22 @@ impl PlayServer {
                         .as_ref()
                         .map_or(BoatControls::default(), boat_controls);
                     boat.step(dt, &gear.boat, &controls, level, level - bottom);
-                    (boat.position, attitude(&frame, boat.heading_rad, 0.0, 0.0))
+                    // The hull lies on the water, which is steeper than a
+                    // hull that spans several metres of it.
+                    let (east, north) = crate::sea::sea_map(at);
+                    let (east, north) = self.config.ocean.slope_over(
+                        east,
+                        north,
+                        seconds,
+                        self.config.ocean.level_m(seconds) - bottom,
+                    );
+                    let (sin, cos) = boat.heading_rad.sin_cos();
+                    let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan();
+                    let bank = -(HULL_FOLLOWS * (east * cos - north * sin)).atan();
+                    (
+                        boat.position,
+                        attitude(&frame, boat.heading_rad, pitch, bank),
+                    )
                 }
                 Craft::Sub(sub) => {
                     sub.position = DVec3::new(0.0, height, 0.0);

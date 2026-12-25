@@ -14,7 +14,6 @@ use crate::play::{PlayConfig, PlayServer};
 use crate::{Client, ClientPorts, Server, ServerPorts};
 use ow_geo::LocalFrame;
 use ow_null::{LinkQuality, NetHub};
-use ow_ocean::Ocean;
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -306,7 +305,7 @@ pub(super) fn table_on(
     server_ports.net = Box::new(hub.server());
     let mut server = Server::new(server_ports, RATE_HZ);
     let mut config = PlayConfig::free_play(coast.start, 0.0);
-    config.ocean = Ocean::calm(0.0);
+    let _ = config.rules.set("sea.waves", 0.0);
     adjust(&mut config);
     server.add_module(Box::new(PlayServer::new(config)));
     hub.set_quality(LinkQuality {

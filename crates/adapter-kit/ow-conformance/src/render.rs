@@ -4,8 +4,8 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightKind, MAX_RIPPLES,
-    MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple, TextureData,
-    TextureFormat, TextureHandle,
+    MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple, SeaDesc,
+    Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -203,6 +203,43 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.create_material(rippled(still, 1)),
             "ripples that take no time to pass",
         )?;
+        let swell = Swell {
+            turns: [4.0, 1.0],
+            share: 0.2,
+            period_s: 8.0,
+            phase_rad: 1.0,
+        };
+        let swelling = |swell: Swell, trains: usize| MaterialDesc {
+            swell: vec![swell; trains],
+            swell_room_m: 5.0,
+            ..MaterialDesc::default()
+        };
+        let sea = must(
+            port.create_material(swelling(swell, MAX_SWELL)),
+            "a material with swell",
+        )?;
+        must(port.destroy_material(sea), "destroy_material")?;
+        ensure_err(
+            port.create_material(swelling(swell, MAX_SWELL + 1)),
+            "a material with too many trains of swell",
+        )?;
+        ensure_err(
+            port.create_material(swelling(
+                Swell {
+                    share: f32::NAN,
+                    ..swell
+                },
+                1,
+            )),
+            "swell of no height that can be",
+        )?;
+        ensure_err(
+            port.create_material(MaterialDesc {
+                swell_fades_m: [200.0, 100.0],
+                ..swelling(swell, 1)
+            }),
+            "swell that is gone before it fades",
+        )?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(
             port.create_material(MaterialDesc::default()),
@@ -243,6 +280,11 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
     report.check("camera, environment and origin are accepted", || {
         port.set_camera(CameraDesc::default());
         port.set_environment(EnvironmentDesc::default());
+        port.set_sea(SeaDesc {
+            seconds: 1.0e6,
+            swell_m: 2.0,
+            ripple_scale: 1.5,
+        });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
         Ok(())
     });

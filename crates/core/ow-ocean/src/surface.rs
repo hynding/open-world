@@ -42,6 +42,11 @@ impl Wave {
         (GRAVITY_M_S2 * self.wave_number()).sqrt()
     }
 
+    /// The time from one crest to the next, in seconds.
+    pub fn period_s(&self) -> f64 {
+        TAU / self.frequency()
+    }
+
     /// Where in its cycle the wave is at a place and time, in radians.
     fn angle(&self, east_m: f64, north_m: f64, seconds: f64) -> f64 {
         let along = east_m * self.toward_rad.sin() + north_m * self.toward_rad.cos();
@@ -119,6 +124,33 @@ impl Ocean {
             .map(|wave| wave.amplitude_m * wave.angle(east_m, north_m, seconds).sin())
             .sum();
         self.level_m(seconds) + waves
+    }
+
+    /// The share of their height the waves keep where the water is
+    /// `depth_m` metres deep, 0 to 1.
+    fn kept(&self, depth_m: f64) -> f64 {
+        let crest_m = self.highest_crest_m();
+        if crest_m <= 0.0 {
+            return 1.0;
+        }
+        (crate::room_for_waves_m(depth_m) / crest_m).min(1.0)
+    }
+
+    /// The height of the surface at a place and time where the water is
+    /// `depth_m` metres deep, in metres. Shallow water holds waves down.
+    pub fn height_over_m(&self, east_m: f64, north_m: f64, seconds: f64, depth_m: f64) -> f64 {
+        let level_m = self.level_m(seconds);
+        let waves = self.height_m(east_m, north_m, seconds) - level_m;
+        level_m + waves * self.kept(depth_m)
+    }
+
+    /// How steeply the surface rises toward the east and toward the north
+    /// at a place and time where the water is `depth_m` metres deep, as
+    /// metres of height for each metre of distance.
+    pub fn slope_over(&self, east_m: f64, north_m: f64, seconds: f64, depth_m: f64) -> (f64, f64) {
+        let (east, north) = self.slope(east_m, north_m, seconds);
+        let kept = self.kept(depth_m);
+        (east * kept, north * kept)
     }
 
     /// How steeply the surface rises toward the east and toward the north at

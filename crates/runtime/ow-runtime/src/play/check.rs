@@ -15,7 +15,6 @@ use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_null::NullGeodata;
-use ow_ocean::Ocean;
 use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
@@ -55,6 +54,7 @@ mod swim_lead;
 mod together;
 mod town;
 mod traversal;
+mod waves;
 mod wheel;
 
 pub use blackout::{BlackoutReport, check_blackout};
@@ -89,6 +89,7 @@ pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 
 /// The simulation and frame rate of the check, in hertz.
@@ -803,7 +804,7 @@ impl Session {
         let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
         let mut config = PlayConfig::free_play(coast.start, 0.0);
         // A flat sea, so heights in the water can be checked to the centimetre.
-        config.ocean = Ocean::calm(0.0);
+        let _ = config.rules.set("sea.waves", 0.0);
         adjust(&mut config);
         let shared = Arc::new(Mutex::new(Shared::default()));
         simulation

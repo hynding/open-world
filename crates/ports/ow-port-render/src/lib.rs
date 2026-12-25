@@ -11,8 +11,12 @@ mod scene;
 mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
-pub use scene::{CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, Projection};
-pub use surface::{MAX_RIPPLES, MaterialDesc, MeshData, Ripple, TextureData, TextureFormat};
+pub use scene::{
+    CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, Projection, SeaDesc,
+};
+pub use surface::{
+    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Ripple, Swell, TextureData, TextureFormat,
+};
 
 use ow_math::{DVec3, Transform};
 use std::fmt;
@@ -108,6 +112,8 @@ pub trait RenderPort: Send {
     fn set_camera(&mut self, camera: CameraDesc);
     /// Sets the background, ambient light and fog.
     fn set_environment(&mut self, environment: EnvironmentDesc);
+    /// Sets how the sea is, for materials with ripples or swell.
+    fn set_sea(&mut self, sea: SeaDesc);
     /// Sets the world position, in metres, that the renderer treats as its
     /// local zero. The core moves it to stay near the camera.
     fn set_origin(&mut self, origin: DVec3);

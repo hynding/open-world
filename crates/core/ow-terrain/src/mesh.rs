@@ -327,42 +327,56 @@ mod tests {
     }
 }
 
-/// How many height samples one cell of a water mesh spans along each side.
-const WATER_CELL_SAMPLES: i32 = 4;
+/// The water over a tile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterMesh {
+    /// The water's surface, flat, its picture coordinates running from 0
+    /// to 1 across the tile, east and north.
+    pub surface: TerrainMesh,
+    /// How deep the water is under each vertex, in metres; negative over
+    /// dry ground.
+    pub depths_m: Vec<f32>,
+}
 
 /// Builds the flat water surface over the parts of a tile that lie under
 /// water, or `None` when the whole tile is dry.
 ///
 /// The surface stands at `level_m` metres above the ellipsoid. It is made of
-/// square cells a few samples across, and a cell is included when any
+/// square cells `cell_samples` samples across, at least 1, and a cell is included when any
 /// ground in or around it is lower than `level_m + reach_m`, so the water
 /// runs a little way under the shore and the ground rising through it
 /// draws the water's edge. Picture coordinates are metres east and north
 /// of the tile's south-west corner, for anything that wants to move a
 /// pattern across the water.
-pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Option<TerrainMesh> {
+pub fn build_water_mesh(
+    tile: &TerrainTile,
+    level_m: f64,
+    reach_m: f64,
+    cell_samples: u16,
+) -> Option<WaterMesh> {
+    let cell_samples = i32::from(cell_samples.max(1));
     let samples = i32::from(tile.samples());
     let (low, _) = tile.height_range_m();
     if f64::from(low) >= level_m + reach_m {
         return None;
     }
     let bounds = tile.id().bounds();
-    let cells = ((samples - 1) / WATER_CELL_SAMPLES).max(1);
+    let cells = ((samples - 1) / cell_samples).max(1);
     let side = (cells + 1) as u32;
     // Which cells hold water: any sample in the cell, or one step outside
     // it, low enough.
     let wet = |cell_column: i32, cell_row: i32| {
-        let first_column = cell_column * WATER_CELL_SAMPLES;
-        let first_row = cell_row * WATER_CELL_SAMPLES;
+        let first_column = cell_column * cell_samples;
+        let first_row = cell_row * cell_samples;
         let last_column = if cell_column == cells - 1 {
             samples - 1
         } else {
-            first_column + WATER_CELL_SAMPLES
+            first_column + cell_samples
         };
         let last_row = if cell_row == cells - 1 {
             samples - 1
         } else {
-            first_row + WATER_CELL_SAMPLES
+            first_row + cell_samples
         };
         (first_row - 1..=last_row + 1).any(|row| {
             (first_column - 1..=last_column + 1)
@@ -380,15 +394,15 @@ pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Optio
         indices: Vec::new(),
         radius_m: 0.0,
     };
+    let mut depths_m = Vec::new();
     // Every corner is made, so cells share vertices; only wet cells get
     // triangles.
     for row in 0..=cells {
-        let v = f64::from((row * WATER_CELL_SAMPLES).min(samples - 1)) / f64::from(samples - 1);
+        let v = f64::from((row * cell_samples).min(samples - 1)) / f64::from(samples - 1);
         let v = if row == cells { 1.0 } else { v };
         let latitude = bounds.south_rad + bounds.height_rad() * v;
         for column in 0..=cells {
-            let u =
-                f64::from((column * WATER_CELL_SAMPLES).min(samples - 1)) / f64::from(samples - 1);
+            let u = f64::from((column * cell_samples).min(samples - 1)) / f64::from(samples - 1);
             let u = if column == cells { 1.0 } else { u };
             let longitude = bounds.west_rad + bounds.width_rad() * u;
             let position = Geodetic::new(latitude, longitude, level_m);
@@ -398,6 +412,15 @@ pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Optio
                 ow_geo::LocalFrame::at(position).up,
                 [u as f32, v as f32],
             );
+            let sample = |cell: i32| {
+                if cell == cells {
+                    samples - 1
+                } else {
+                    cell * cell_samples
+                }
+            };
+            let ground_m = f64::from(tile.height_m(sample(column), sample(row)));
+            depths_m.push((level_m - ground_m) as f32);
         }
     }
     for row in 0..cells {
@@ -410,7 +433,10 @@ pub fn build_water_mesh(tile: &TerrainTile, level_m: f64, reach_m: f64) -> Optio
             mesh.indices.extend([a, b, c, a, c, d]);
         }
     }
-    (!mesh.indices.is_empty()).then_some(mesh)
+    (!mesh.indices.is_empty()).then_some(WaterMesh {
+        surface: mesh,
+        depths_m,
+    })
 }
 
 #[cfg(test)]
@@ -432,13 +458,13 @@ mod water_tests {
 
     #[test]
     fn dry_land_has_no_water() {
-        assert!(build_water_mesh(&tile_with(|_, _| 12.0), 0.0, 0.3).is_none());
+        assert!(build_water_mesh(&tile_with(|_, _| 12.0), 0.0, 0.3, 4).is_none());
     }
 
     #[test]
     fn open_sea_is_covered_edge_to_edge_at_sea_level() {
         let tile = tile_with(|_, _| -8.0);
-        let water = build_water_mesh(&tile, 0.0, 0.3).unwrap();
+        let water = build_water_mesh(&tile, 0.0, 0.3, 4).unwrap().surface;
         // 33 samples make 8 cells a side.
         assert_eq!(water.indices.len(), 8 * 8 * 6);
         assert_eq!(water.positions.len(), 9 * 9);
@@ -480,12 +506,12 @@ mod water_tests {
     fn a_shore_gets_water_only_on_its_wet_side_and_a_little_under_the_beach() {
         // Sea in the west, rising steadily to land in the east.
         let tile = tile_with(|column, _| (column - 10) as f32);
-        let water = build_water_mesh(&tile, 0.0, 0.3).unwrap();
+        let water = build_water_mesh(&tile, 0.0, 0.3, 4).unwrap().surface;
         // Columns of samples 0..=10 are at or below sea level; cells are 4
         // samples wide, so cells 0, 1 and 2 are wet and the rest dry.
         assert_eq!(water.indices.len(), 3 * 8 * 6);
         // Raising the sea floods more.
-        let higher = build_water_mesh(&tile, 6.0, 0.3).unwrap();
+        let higher = build_water_mesh(&tile, 6.0, 0.3, 4).unwrap().surface;
         assert!(higher.indices.len() > water.indices.len());
     }
 }

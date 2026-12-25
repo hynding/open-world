@@ -116,6 +116,30 @@ impl Default for CameraDesc {
     }
 }
 
+/// How the sea is at the moment drawn: what the trains of waves on every
+/// material read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeaDesc {
+    /// The time the waves are drawn at, in seconds. It may start anywhere
+    /// and need not run evenly.
+    pub seconds: f64,
+    /// The height of the swell, trough to crest, in metres.
+    pub swell_m: f32,
+    /// How steep the ripples are against what their materials say: 1 for
+    /// the same.
+    pub ripple_scale: f32,
+}
+
+impl Default for SeaDesc {
+    fn default() -> Self {
+        Self {
+            seconds: 0.0,
+            swell_m: 0.0,
+            ripple_scale: 1.0,
+        }
+    }
+}
+
 /// Everything around the scene that is not an object.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EnvironmentDesc {

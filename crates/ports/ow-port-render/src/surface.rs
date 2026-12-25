@@ -136,6 +136,29 @@ pub struct Ripple {
     pub phase_rad: f32,
 }
 
+/// The most trains of swell one material may have.
+pub const MAX_SWELL: usize = 4;
+
+/// One train of waves that crosses a surface and moves it up and down, as
+/// far as [`crate::SeaDesc::swell_m`] says.
+///
+/// At texture coordinates (u, v) and `t` seconds the surface stands
+/// `share` times the sea's `swell_m` times the sine of `phase_rad` + 2 pi
+/// (`turns[0]` u + `turns[1]` v - t / `period_s`) over where it is made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Swell {
+    /// Waves in one unit of each texture coordinate. The train travels the
+    /// way these point. Whole numbers join up at the edges of a unit.
+    pub turns: [f32; 2],
+    /// The height of a crest, in metres for each metre of the sea's
+    /// `swell_m`, 0 to 1.
+    pub share: f32,
+    /// The time from one crest to the next, in seconds, above 0.
+    pub period_s: f32,
+    /// Where in its cycle the train is at (0, 0) at time zero, in radians.
+    pub phase_rad: f32,
+}
+
 /// A physically based surface, following the glTF material model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialDesc {
@@ -164,9 +187,22 @@ pub struct MaterialDesc {
     pub depth_bias_fraction: f32,
     /// Trains of waves that tilt the surface as they cross it, at most
     /// [`MAX_RIPPLES`]. Where they are too small to be made out they make
-    /// the surface rougher instead. Time runs with the frames drawn. A
+    /// the surface rougher instead. Time is [`crate::SeaDesc::seconds`]. A
     /// renderer that cannot do this leaves the surface flat.
     pub ripples: Vec<Ripple>,
+    /// Trains of waves that lift the surface along its normals as they
+    /// cross it, at most [`MAX_SWELL`]. A renderer that cannot do this
+    /// leaves the surface where it is made.
+    pub swell: Vec<Swell>,
+    /// The most the swell may lift the surface where a vertex colour's
+    /// alpha is 1, in metres, and in proportion where it is less: water
+    /// gets shallow toward the shore. On a material with swell, that alpha
+    /// says only this and the vertex colours are not drawn. A mesh without
+    /// colours has this much room everywhere.
+    pub swell_room_m: f32,
+    /// How far from the camera the swell starts to be left out, and where
+    /// it is gone, in metres.
+    pub swell_fades_m: [f32; 2],
 }
 
 impl Default for MaterialDesc {
@@ -182,6 +218,9 @@ impl Default for MaterialDesc {
             alpha_blend: false,
             depth_bias_fraction: 0.0,
             ripples: Vec::new(),
+            swell: Vec::new(),
+            swell_room_m: 0.0,
+            swell_fades_m: [1_000.0, 2_000.0],
         }
     }
 }
@@ -195,7 +234,7 @@ impl MaterialDesc {
         }
     }
 
-    /// Checks that the ripples are few enough and make sense.
+    /// Checks that the ripples and the swell are few enough and make sense.
     pub fn validate(&self) -> Result<(), RenderError> {
         if self.ripples.len() > MAX_RIPPLES {
             return Err(RenderError::InvalidData(format!(
@@ -210,13 +249,35 @@ impl MaterialDesc {
                 && ripple.period_s > 0.0
                 && ripple.phase_rad.is_finite()
         };
-        if self.ripples.iter().all(sound) {
-            Ok(())
-        } else {
-            Err(RenderError::InvalidData(
+        if !self.ripples.iter().all(sound) {
+            return Err(RenderError::InvalidData(
                 "a train of ripples has a number that cannot be".to_owned(),
-            ))
+            ));
         }
+        if self.swell.len() > MAX_SWELL {
+            return Err(RenderError::InvalidData(format!(
+                "a material has {} trains of swell and may have {MAX_SWELL}",
+                self.swell.len()
+            )));
+        }
+        let sound = |swell: &Swell| {
+            swell.turns.iter().all(|turns| turns.is_finite())
+                && (0.0..=1.0).contains(&swell.share)
+                && swell.period_s.is_finite()
+                && swell.period_s > 0.0
+                && swell.phase_rad.is_finite()
+        };
+        let [from, to] = self.swell_fades_m;
+        if !self.swell.iter().all(sound)
+            || !self.swell_room_m.is_finite()
+            || self.swell_room_m < 0.0
+            || !(from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
+        {
+            return Err(RenderError::InvalidData(
+                "the swell of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 

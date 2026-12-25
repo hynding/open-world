@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LayerStats, RainLayer, SkyLayer,
     TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels,
@@ -10,9 +11,10 @@ use crate::{ClientContext, ClientModule, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_geo::Geodetic;
 use ow_math::Transform;
+use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
@@ -51,6 +53,8 @@ const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
 const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
 /// The share of their full distance names are shown from at eye height.
 const GROUND_LABEL_REACH: f64 = 0.12;
+/// The height the wind over the sea is measured at, in metres.
+const WIND_AT_M: f64 = 10.0;
 /// Ground lower than this, in metres above the ellipsoid's sea level, is
 /// drawn as water on the small map.
 const MAP_WATER_BELOW_M: f64 = -0.02;
@@ -169,6 +173,9 @@ pub struct EarthViewer {
     /// The heading and pitch to return to when the map view closes.
     before_map: Option<(f64, f64)>,
     sky: SkyLayer,
+    /// The time the waves are drawn at when there is no server's to go
+    /// by, in seconds.
+    sea_seconds: f64,
     clouds: CloudLayer,
     rain: RainLayer,
     wheels: WheelLayer,
@@ -310,6 +317,7 @@ impl EarthViewer {
             tile_memory_bytes: 0,
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
+            sea_seconds: 0.0,
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wheels: WheelLayer::new(config.wheels.clone()),
@@ -866,6 +874,33 @@ impl EarthViewer {
         true
     }
 
+    /// How the sea is at the moment drawn: the server's when playing, and
+    /// that of a light breeze, on the viewer's own clock, when not.
+    fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
+        self.sea_seconds += context.elapsed_seconds;
+        let wind_m_s = self.sky.weather().map_or(SEA_BREEZE_M_S, |weather| {
+            let (east, north) = weather.wind_at_height_m_s(WIND_AT_M);
+            east.hypot(north)
+        });
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting)
+            .zip(context.play_seconds());
+        let (seconds, swell_m) = match told {
+            Some((status, seconds)) => (seconds, status.wave_height_m),
+            None => (
+                self.sea_seconds,
+                SeaRules::default().height_m(wind_m_s) as f32,
+            ),
+        };
+        let steeper = mean_square_slope(wind_m_s) / mean_square_slope(SEA_BREEZE_M_S);
+        SeaDesc {
+            seconds,
+            swell_m,
+            ripple_scale: steeper.sqrt() as f32,
+        }
+    }
+
     /// How each big wheel stands at the moment being drawn: as the server
     /// says when playing, and turning by itself otherwise.
     fn wheel_states(&mut self, context: &ClientContext<'_>) -> Vec<WheelState> {
@@ -1131,6 +1166,8 @@ impl ClientModule for EarthViewer {
         self.clouds
             .update(context.ports, eye, elapsed, weather, &light);
         self.rain.update(context.ports, eye, elapsed, weather);
+        let sea = self.sea(context);
+        context.ports.render.set_sea(sea);
         let wheels = self.wheel_states(context);
         self.wheels
             .update(context.ports, eye, &wheels, light.sun_elevation_rad);

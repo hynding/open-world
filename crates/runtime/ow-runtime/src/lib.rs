@@ -17,6 +17,7 @@ mod ports;
 mod presentation;
 mod primitives;
 mod saves;
+mod sea;
 mod server;
 mod simulation;
 pub mod test_scene;

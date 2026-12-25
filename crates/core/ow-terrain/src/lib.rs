@@ -10,5 +10,5 @@ mod mesh;
 mod tile;
 
 pub use error::{geometric_error_m, skirt_height_m};
-pub use mesh::{TerrainMesh, build_mesh, build_water_mesh};
+pub use mesh::{TerrainMesh, WaterMesh, build_mesh, build_water_mesh};
 pub use tile::{TERRAIN_TILE_FORMAT_VERSION, TerrainTile, TerrainTileError};

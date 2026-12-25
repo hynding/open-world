@@ -102,6 +102,7 @@ impl RenderPort for SharedRender {
         despawn_light(&mut self, l: ow_port_render::LightHandle) -> Result<(), ow_port_render::RenderError>;
         set_camera(&mut self, c: ow_port_render::CameraDesc) -> ();
         set_environment(&mut self, e: ow_port_render::EnvironmentDesc) -> ();
+        set_sea(&mut self, s: ow_port_render::SeaDesc) -> ();
         set_origin(&mut self, o: ow_math::DVec3) -> ();
     }
 }

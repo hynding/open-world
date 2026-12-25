@@ -167,7 +167,8 @@ enum Shadow {
         pack: Jetpack,
         heading_rad: f64,
     },
-    Boat(Boat),
+    /// A boat, and how the waves hold it: pitch and bank, in radians.
+    Boat(Boat, f64, f64),
     Sub(Sub),
     /// A motorcycle or a bicycle, which has no place of its own.
     Bike {
@@ -244,7 +245,7 @@ impl Shadow {
             PlayerActivity::Boating => {
                 let mut boat = Boat::new(position, heading_rad);
                 boat.speed_m_s = speed_m_s;
-                Self::Boat(boat)
+                Self::Boat(boat, pitch_rad, bank_rad)
             }
             PlayerActivity::Submerged => {
                 let mut sub = Sub::new(position, heading_rad);
@@ -274,7 +275,7 @@ impl Shadow {
             | (Self::Canopy(_), PlayerActivity::Parachute)
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
-            | (Self::Boat(_), PlayerActivity::Boating)
+            | (Self::Boat(..), PlayerActivity::Boating)
             | (Self::Sub(_), PlayerActivity::Submerged) => true,
             (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
             _ => false,
@@ -287,7 +288,7 @@ impl Shadow {
             Self::Canopy(canopy) => canopy.position,
             Self::Freefall { fall, .. } => fall.position,
             Self::Jetpack { pack, .. } => pack.position,
-            Self::Boat(boat) => boat.position,
+            Self::Boat(boat, ..) => boat.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } => *position,
         }
@@ -301,7 +302,7 @@ impl Shadow {
             Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
             Self::Freefall { turned, .. } => (turned.0, turned.1, 0.0),
             Self::Jetpack { heading_rad, .. } => (*heading_rad, 0.0, 0.0),
-            Self::Boat(boat) => (boat.heading_rad, 0.0, 0.0),
+            Self::Boat(boat, pitch_rad, bank_rad) => (boat.heading_rad, *pitch_rad, *bank_rad),
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
             Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
         }
@@ -332,9 +333,9 @@ impl Shadow {
                 pack.velocity += faster;
                 *heading_rad = to.0;
             }
-            Self::Boat(boat) => {
+            Self::Boat(boat, pitch_rad, bank_rad) => {
                 boat.position = at;
-                boat.heading_rad = to.0;
+                (boat.heading_rad, *pitch_rad, *bank_rad) = to;
                 boat.speed_m_s += along;
                 boat.drift_m_s += faster.dot(ahead(to.0 + std::f64::consts::FRAC_PI_2));
             }
@@ -393,7 +394,7 @@ impl Shadow {
                 }
                 *heading_rad = f64::from(input.heading_rad);
             }
-            Self::Boat(boat) => {
+            Self::Boat(boat, ..) => {
                 boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
             }
             Self::Sub(sub) => {

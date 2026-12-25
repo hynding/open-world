@@ -84,6 +84,12 @@ impl ClientContext<'_> {
             .map_or(0.0, |status| self.view.seconds_after(status.tick, own))
     }
 
+    /// The server's time at the moment this player is drawn at, in seconds
+    /// of play. `None` before the server has said anything of them.
+    pub fn play_seconds(&self) -> Option<f64> {
+        self.status.map(|_| self.view.seconds(true))
+    }
+
     /// Sends this player's controls to the server. A message that is lost
     /// is replaced by the next frame's. The server is told with them what
     /// moment of its world this player is being shown.

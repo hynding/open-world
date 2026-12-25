@@ -15,9 +15,11 @@ mod chop;
 mod surf;
 mod surface;
 mod surge;
+mod swell;
 
 pub use buoyancy::{SEA_WATER_DENSITY_KG_M3, float_acceleration_m_s2, submerged_fraction};
-pub use chop::{Ripple, ripples};
+pub use chop::{Ripple, mean_square_slope, ripples};
 pub use surf::{Ride, SurfRules};
 pub use surface::{GRAVITY_M_S2, Ocean, Wave};
 pub use surge::{Surge, SurgeRules};
+pub use swell::{SeaRules, SwellTrain, room_for_waves_m, swell};

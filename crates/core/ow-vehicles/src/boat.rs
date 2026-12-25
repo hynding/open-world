@@ -9,8 +9,9 @@ const AGROUND_DRAG_PER_S: f64 = 6.0;
 const RUDDER_SPEED_M_S: f64 = 4.0;
 /// How much of the turn rate the engine's own thrust gives at a standstill.
 const THRUST_STEER_SHARE: f64 = 0.35;
-/// How quickly the hull settles onto the water's surface, per second.
-const HEAVE_PER_S: f64 = 4.0;
+/// How quickly the hull takes up the height of the water, per second. A
+/// swell is long and slow, and a small hull lies on it within centimetres.
+const HEAVE_PER_S: f64 = 10.0;
 
 rule_struct! {
     /// One boat. The defaults are an open runabout with an outboard engine.

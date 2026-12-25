@@ -1,6 +1,7 @@
 //! The server side of play.
 
 use super::GroundTiles;
+use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
@@ -33,6 +34,7 @@ mod rides;
 mod script;
 mod surf;
 mod surge;
+mod swell;
 mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
@@ -190,8 +192,7 @@ impl PlayConfig {
             },
             rules: RuleSet::new(),
             arcade: false,
-            // Flat, like the water the viewer draws. Swell comes back when
-            // the drawn surface moves with it.
+            // The weather raises its waves, by the "sea" rules.
             ocean: Ocean::calm(0.0),
             aloft_m: None,
             deck_m: None,
@@ -451,14 +452,6 @@ fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
     Some((height, normal))
 }
 
-/// The sea's own flat map: metres east and north.
-fn sea_map(at: Geodetic) -> (f64, f64) {
-    (
-        at.longitude_rad * EARTH_RADIUS_M * at.latitude_rad.cos(),
-        at.latitude_rad * EARTH_RADIUS_M,
-    )
-}
-
 impl Surroundings for Around<'_> {
     fn ground(&self, east_m: f64, south_m: f64, below_m: f64) -> Option<Ground> {
         let at = self.geodetic(east_m, south_m);
@@ -492,11 +485,12 @@ impl Surroundings for Around<'_> {
         let at = self.geodetic(east_m, south_m);
         let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
         // Water stands wherever the ground is below the sea's own level.
-        if terrain >= self.ocean.level_m(self.seconds) - 0.02 {
+        let depth_m = self.ocean.level_m(self.seconds) - terrain;
+        if depth_m <= 0.02 {
             return None;
         }
         let (east, north) = sea_map(at);
-        Some(self.ocean.height_m(east, north, self.seconds))
+        Some(self.ocean.height_over_m(east, north, self.seconds, depth_m))
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
@@ -554,6 +548,8 @@ pub struct PlayServer {
     rides: rides::Rides,
     power: power::Power,
     surges: surge::Surges,
+    /// The sea's waves and what raises them.
+    swell: swell::Swell,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
     /// Who may join and how long a place is kept for someone who left.
@@ -667,6 +663,7 @@ impl PlayServer {
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
+        let mut sea_rules = ow_ocean::SeaRules::default();
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
         let mut rules = config.rules.clone();
@@ -691,6 +688,7 @@ impl PlayServer {
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
+            .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
             .err()
@@ -724,6 +722,7 @@ impl PlayServer {
             rides,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
+            swell: swell::Swell::new(sea_rules),
             view_rules,
             lobby_rules,
             parked: BTreeMap::new(),
@@ -778,6 +777,7 @@ impl PlayServer {
             self.rides.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
+            self.swell.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
         ] {
@@ -2129,6 +2129,7 @@ impl PlayServer {
                 shaking_m_s: self.quakes.shaking_m_s() as f32,
                 weather: self.weather,
                 wheels: self.rides.states(),
+                wave_height_m: self.wave_height_m() as f32,
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)
@@ -2202,6 +2203,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_weather(context);
+        self.step_swell(dt);
         self.step_script(context);
         self.step_power(context);
 
@@ -2363,7 +2365,7 @@ mod tests {
         }
     }
     #[test]
-    fn free_play_has_no_steps_and_a_calm_sea() {
+    fn free_play_has_no_steps_and_no_waves_until_the_weather_raises_them() {
         let config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
         assert!(config.scenario.steps.is_empty());
         assert!(config.ocean.waves.is_empty());

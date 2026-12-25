@@ -723,6 +723,13 @@ impl ClientView {
         (self.now_tick() - tick as f64) / self.tick_hz.max(1.0) - held_back
     }
 
+    /// The server's time at the moment being drawn, in seconds of play:
+    /// the moment the client's own player is drawn at with `own`, and
+    /// everyone else's without.
+    pub fn seconds(&self, own: bool) -> f64 {
+        self.seconds_after(0, own)
+    }
+
     /// The tick the server is taken to have reached when what arrives now
     /// was sent, from the newest update and the time since. If updates
     /// stop, the world stops rather than running on.

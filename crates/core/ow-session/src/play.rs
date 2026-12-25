@@ -375,6 +375,8 @@ pub struct PlayerStatus {
     /// Where each of the world's big wheels is in its turn at `tick`, in
     /// the order the world lists them. They travel as 32-bit numbers.
     pub wheels: Vec<WheelState>,
+    /// The height of the sea's waves at `tick`, trough to crest, in metres.
+    pub wave_height_m: f32,
 }
 
 /// A weather's numbers in the order they travel in.
@@ -470,6 +472,7 @@ impl PlayerStatus {
             w.f32(wheel.rate_rad_s as f32);
             w.u8(u8::from(wheel.powered));
         }
+        w.f32(self.wave_height_m);
         w.into_bytes()
     }
 
@@ -519,6 +522,7 @@ impl PlayerStatus {
             weather: Weather::fair(),
             input_sequence: 0,
             wheels: Vec::new(),
+            wave_height_m: 0.0,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -580,6 +584,10 @@ impl PlayerStatus {
                 rate_rad_s: finite(r.f32()?),
                 powered: r.u8()? != 0,
             });
+        }
+        let height_m = r.f32()?;
+        if height_m.is_finite() {
+            status.wave_height_m = height_m.max(0.0);
         }
         Ok(status)
     }
@@ -677,6 +685,7 @@ mod tests {
             ],
             world_seconds: 1_734_552_000.25,
             input_sequence: 4_000_000_000,
+            wave_height_m: 1.5,
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

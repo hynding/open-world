@@ -4,7 +4,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightHandle,
     MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderCapabilities, RenderError,
-    RenderPort, RenderStats, TextureData, TextureHandle,
+    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle,
 };
 use std::collections::BTreeMap;
 
@@ -20,6 +20,7 @@ pub struct NullRender {
     lights: BTreeMap<LightHandle, LightDesc>,
     camera: CameraDesc,
     environment: EnvironmentDesc,
+    sea: SeaDesc,
     origin: DVec3,
 }
 
@@ -52,6 +53,11 @@ impl NullRender {
     /// The camera most recently set.
     pub fn camera(&self) -> &CameraDesc {
         &self.camera
+    }
+
+    /// The sea most recently set.
+    pub fn sea(&self) -> &SeaDesc {
+        &self.sea
     }
 
     /// The environment most recently set.
@@ -190,6 +196,10 @@ impl RenderPort for NullRender {
 
     fn set_environment(&mut self, environment: EnvironmentDesc) {
         self.environment = environment;
+    }
+
+    fn set_sea(&mut self, sea: SeaDesc) {
+        self.sea = sea;
     }
 
     fn set_origin(&mut self, origin: DVec3) {
