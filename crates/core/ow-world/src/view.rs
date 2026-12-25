@@ -30,6 +30,11 @@ impl View {
 
     /// Whether a sphere is at least partly inside the picture.
     pub fn sees_sphere(&self, center: DVec3, radius_m: f64) -> bool {
+        self.frustum().sees_sphere(center, radius_m)
+    }
+
+    /// The space inside the picture.
+    pub(crate) fn frustum(&self) -> Frustum {
         let forward = self.forward.normalize_or(DVec3::X);
         let right = forward
             .cross(self.up)
@@ -39,17 +44,34 @@ impl View {
         let half_horizontal = (half_vertical.tan() * self.aspect_ratio).atan();
         let (sin_h, cos_h) = half_horizontal.sin_cos();
         let (sin_v, cos_v) = half_vertical.sin_cos();
-        let to_center = center - self.position;
-        // The inward-facing normals of the four side planes, then the plane
-        // through the eye facing forward.
-        let planes = [
-            right * cos_h + forward * sin_h,
-            right * -cos_h + forward * sin_h,
-            up * cos_v + forward * sin_v,
-            up * -cos_v + forward * sin_v,
-            forward,
-        ];
-        planes
+        Frustum {
+            eye: self.position,
+            planes: [
+                right * cos_h + forward * sin_h,
+                right * -cos_h + forward * sin_h,
+                up * cos_v + forward * sin_v,
+                up * -cos_v + forward * sin_v,
+                forward,
+            ],
+        }
+    }
+}
+
+/// The space inside the picture, for asking about many spheres.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Frustum {
+    /// The eye, in Earth-centred metres.
+    eye: DVec3,
+    /// The inward-facing normals of the four side planes, then the plane
+    /// through the eye facing forward.
+    planes: [DVec3; 5],
+}
+
+impl Frustum {
+    /// Whether a sphere is at least partly inside the picture.
+    pub(crate) fn sees_sphere(&self, center: DVec3, radius_m: f64) -> bool {
+        let to_center = center - self.eye;
+        self.planes
             .iter()
             .all(|normal| normal.dot(to_center) > -radius_m)
     }
