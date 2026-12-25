@@ -2,6 +2,7 @@
 
 use crate::NetId;
 use ow_assembly::WheelState;
+use ow_math::Vec3;
 use ow_weather::{Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
@@ -9,7 +10,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 16;
+pub const PLAY_FORMAT_VERSION: u32 = 17;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -385,6 +386,18 @@ pub struct PlayerStatus {
     pub wave_height_m: f32,
     /// Whether the power is on where the player is.
     pub power_on: bool,
+    /// The grappling line the player hangs on, if they do.
+    pub line: Option<HeldLine>,
+}
+
+/// A taut or slack line from a player to where its hook holds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HeldLine {
+    /// From the player's feet to the hook, along the Earth-centred axes,
+    /// in metres.
+    pub to_hook_m: Vec3,
+    /// How much line is out, in metres.
+    pub length_m: f32,
 }
 
 /// A weather's numbers in the order they travel in.
@@ -482,6 +495,13 @@ impl PlayerStatus {
         }
         w.f32(self.wave_height_m);
         w.u8(u8::from(self.power_on));
+        w.u8(u8::from(self.line.is_some()));
+        if let Some(line) = self.line {
+            w.f32(line.to_hook_m.x);
+            w.f32(line.to_hook_m.y);
+            w.f32(line.to_hook_m.z);
+            w.f32(line.length_m);
+        }
         w.into_bytes()
     }
 
@@ -533,6 +553,7 @@ impl PlayerStatus {
             wheels: Vec::new(),
             wave_height_m: 0.0,
             power_on: true,
+            line: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -600,6 +621,14 @@ impl PlayerStatus {
             status.wave_height_m = height_m.max(0.0);
         }
         status.power_on = r.u8()? != 0;
+        if r.u8()? != 0 {
+            let line = HeldLine {
+                to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
+                length_m: r.f32()?,
+            };
+            // A line that makes no sense is no line.
+            status.line = (line.to_hook_m.is_finite() && line.length_m.is_finite()).then_some(line);
+        }
         Ok(status)
     }
 }
@@ -698,6 +727,10 @@ mod tests {
             input_sequence: 4_000_000_000,
             wave_height_m: 1.5,
             power_on: false,
+            line: Some(HeldLine {
+                to_hook_m: Vec3::new(3.5, -12.0, 20.25),
+                length_m: 24.5,
+            }),
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

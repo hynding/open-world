@@ -749,7 +749,13 @@ impl EarthViewer {
         let drawn = terrain.is_some_and(TerrainLayer::is_settled);
         let above = ground_m(place.latitude_rad, place.longitude_rad)
             .filter(|_| drawn)
-            .map(|ground| place.height_m - ground);
+            .map(|ground| {
+                // A pier's deck, or a flat roof, is ground to whoever is on it.
+                let top = self.built.as_ref().and_then(|built| {
+                    built.flat_top_under(place.latitude_rad, place.longitude_rad, place.height_m)
+                });
+                place.height_m - top.map_or(ground, |top| top.max(ground))
+            });
         let changed = play.activity != Some(status.activity);
         if changed || (above.is_some() && !play.height_logged) {
             play.activity = Some(status.activity);

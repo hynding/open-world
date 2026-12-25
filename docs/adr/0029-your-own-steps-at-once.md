@@ -56,6 +56,15 @@ shapes, only the tiles it draws.
   shadow is put where the server has the craft, its speed is put right as
   a car's is, and the unanswered controls are acted on again. The server
   and the client read the keys with the same functions.
+- **Under water, on a wave and on a line** (2026-12-25). A diver's way
+  down or up is worked out from where the server has them and how fast it
+  has them rising, by the same motor. At the surface only going under is
+  led, since only the server knows how the water bobs. A swinger is a
+  shadow like any craft: the status now says where the hook holds, from
+  the player's feet, and how much line is out (play messages are version
+  17). A surfer is left on the wave as the server shows it, and only the
+  trimming along it and the turn of the board are led; leading the wave's
+  own way would draw the surfer metres in front of it.
 - **Only across a network.** A local session is not led.
 
 ## Consequences
@@ -88,5 +97,6 @@ shapes, only the tiles it draws.
   parachute are drawn within 0.5 m of where the server has them when those
   controls arrive, and the wingsuit, at some 60 m/s, within 1.2 m.
   Without the lead they were 2 to 19 m out on average.
-- Diving, surfing and swinging on a line are not led, and still answer
-  late over a poor link.
+- `check_body_lead` holds a diver and a swinger to within 2 m of where the
+  server has them when the controls arrive, as every craft is, and a
+  surfer's trim must show within 0.2 s.

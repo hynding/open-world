@@ -5,9 +5,11 @@ use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use crate::fairground::make_room;
+use crate::play::inside_footprint;
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, StreetLight, Tree, TreeLook,
-    buildings_mesh_as, door_of, roads_mesh, street_lights, street_lights_meshes, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Roof, StreetLight, Tree,
+    TreeLook, buildings_mesh_as, door_of, roads_mesh, street_lights, street_lights_meshes,
+    trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -113,6 +115,36 @@ pub(crate) struct BuiltContent {
     damage: DamageBook,
     /// The big wheels, drawn on their own in place of what the tiles have.
     wheels: Vec<PlacedWheel>,
+}
+
+/// How far into a flat top someone's feet may be and still stand on it, in
+/// metres.
+const FOOTING_M: f64 = 0.5;
+
+/// The highest flat top, such as a pier's deck, under feet at `feet_m`
+/// metres above the ellipsoid.
+fn flat_top_under(
+    buildings: &[Building],
+    latitude_rad: f64,
+    longitude_rad: f64,
+    feet_m: f64,
+) -> Option<f64> {
+    let at = (longitude_rad.to_degrees(), latitude_rad.to_degrees());
+    buildings
+        .iter()
+        .filter(|building| building.roof == Roof::Flat)
+        .map(|building| (f64::from(building.base_m + building.height_m), building))
+        .filter(|(top_m, _)| *top_m <= feet_m + FOOTING_M)
+        .filter(|(_, building)| {
+            let corners: Vec<(f64, f64)> = building
+                .footprint
+                .iter()
+                .map(|corner| (corner.longitude_deg, corner.latitude_deg))
+                .collect();
+            inside_footprint(&corners, at)
+        })
+        .map(|(top_m, _)| top_m)
+        .max_by(f64::total_cmp)
 }
 
 /// A tree more burnt than this, 0 to 1, when it lost the last of its
@@ -683,6 +715,24 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.labels.iter())
     }
 
+    /// The height of the highest flat top being drawn, such as a pier's
+    /// deck, under feet at `feet_m`. Heights are in metres above the
+    /// ellipsoid.
+    pub fn flat_top_under(
+        &self,
+        latitude_rad: f64,
+        longitude_rad: f64,
+        feet_m: f64,
+    ) -> Option<f64> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .filter_map(|(_, drawn, _)| {
+                flat_top_under(&drawn.buildings, latitude_rad, longitude_rad, feet_m)
+            })
+            .max_by(f64::total_cmp)
+    }
+
     /// The names of the shops in the tiles being drawn, over their doors.
     pub fn signs(&self) -> impl Iterator<Item = &ShopSign> {
         self.tiles
@@ -737,6 +787,34 @@ mod tests {
             });
         }
         tile
+    }
+
+    #[test]
+    fn a_deck_is_stood_on_and_a_roof_overhead_is_not() {
+        let deck = Building {
+            footprint: [(0.0, 0.0), (0.001, 0.0), (0.001, 0.001), (0.0, 0.001)]
+                .map(|(east, north)| GeoPoint::new(-118.5 + east, 34.0 + north))
+                .to_vec(),
+            base_m: -2.0,
+            height_m: 10.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [0; 3],
+            roof_color: [0; 3],
+        };
+        let under = |east: f64, feet_m: f64| {
+            flat_top_under(
+                std::slice::from_ref(&deck),
+                34.0005_f64.to_radians(),
+                (-118.5 + east).to_radians(),
+                feet_m,
+            )
+        };
+        assert_eq!(under(0.0005, 8.0), Some(8.0));
+        assert_eq!(under(0.0005, 30.0), Some(8.0));
+        // Below it, and beside it.
+        assert_eq!(under(0.0005, 2.0), None);
+        assert_eq!(under(0.002, 8.0), None);
     }
 
     #[test]

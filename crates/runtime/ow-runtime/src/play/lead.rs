@@ -26,8 +26,9 @@ pub(crate) use drive::{CarLead, car_controls};
 use ow_character::{Blocked, Character, CharacterRules, Ground, Intent, Mode, Surroundings};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Vec3};
+use ow_ocean::SurfRules;
 use ow_rules::{RuleError, RuleSet};
-use ow_session::PlayerInput;
+use ow_session::{PlayerActivity, PlayerInput};
 use std::collections::VecDeque;
 
 /// The longest run of unanswered controls that is led with, in seconds.
@@ -164,24 +165,57 @@ fn by_box(
 /// of reach, since the server says when they can stand.
 const SWUM_OVER_M: f64 = 100.0;
 
+/// How a client's own player moves, as far as their body carries them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Going {
+    /// On their feet.
+    OnFoot,
+    /// Swimming at the surface.
+    Afloat,
+    /// Swimming under water.
+    Under,
+    /// Carried by a breaking wave on a board.
+    Surfing,
+}
+
+impl Going {
+    /// How someone doing `activity` moves, if their body carries them.
+    pub(crate) fn of(activity: PlayerActivity) -> Option<Self> {
+        match activity {
+            PlayerActivity::OnFoot => Some(Self::OnFoot),
+            PlayerActivity::Swimming => Some(Self::Afloat),
+            PlayerActivity::Diving => Some(Self::Under),
+            PlayerActivity::Surfing => Some(Self::Surfing),
+            _ => None,
+        }
+    }
+}
+
 /// Level ground, or water too deep to stand in, with only what the client
 /// is shown standing on it.
 struct ShownGround<'a> {
     seen: &'a [Seen],
     rules: &'a CharacterRules,
-    afloat: bool,
+    going: Going,
 }
 
 impl Surroundings for ShownGround<'_> {
     fn ground(&self, _east_m: f64, _south_m: f64, _below_m: f64) -> Option<Ground> {
         Some(Ground {
-            height_m: if self.afloat { -SWUM_OVER_M } else { 0.0 },
+            height_m: match self.going {
+                Going::OnFoot => 0.0,
+                _ => -SWUM_OVER_M,
+            },
             normal: Vec3::Y,
         })
     }
 
     fn water_m(&self, _east_m: f64, _south_m: f64) -> Option<f64> {
-        self.afloat.then_some(self.rules.height_m)
+        match self.going {
+            Going::OnFoot => None,
+            Going::Afloat | Going::Surfing => Some(self.rules.height_m),
+            Going::Under => Some(SWUM_OVER_M),
+        }
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
@@ -209,6 +243,8 @@ struct Unanswered {
     step_m: DVec3,
     /// How long they were held, in seconds.
     seconds: f64,
+    /// What they asked for.
+    intent: Intent,
 }
 
 /// Whether sequence `a` is at or before `b`, allowing for wrap-around.
@@ -216,9 +252,20 @@ fn at_or_before(a: u32, b: u32) -> bool {
     b.wrapping_sub(a) < u32::MAX / 2
 }
 
-/// The lead of a client's own player on foot or swimming.
+/// The lead of a client's own player on foot, in the water or on a wave.
 pub(crate) struct OwnLead {
     rules: CharacterRules,
+    surf: SurfRules,
+    going: Going,
+    /// How fast the server last had the player rising, in metres per
+    /// second.
+    climb_m_s: f64,
+    /// How far along the wave the newest answered controls trimmed, -1 to
+    /// 1.
+    trimmed: f64,
+    /// How far a surfer is drawn from where the server's word has them, in
+    /// metres east, up and south.
+    aside: DVec3,
     /// Someone walking on open ground, or swimming in open water, under
     /// the same controls.
     shadow: Character,
@@ -241,6 +288,11 @@ impl OwnLead {
         Self {
             shadow: Character::new(DVec3::ZERO, 0.0, &rules),
             rules,
+            surf: SurfRules::default(),
+            going: Going::OnFoot,
+            climb_m_s: 0.0,
+            trimmed: 0.0,
+            aside: DVec3::ZERO,
             unanswered: VecDeque::new(),
             answered: None,
             asked_m: 0.0,
@@ -255,6 +307,9 @@ impl OwnLead {
     pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         let mut in_force = CharacterRules::realistic();
         in_force.apply(rules)?;
+        let mut surf = SurfRules::default();
+        surf.apply(rules)?;
+        self.surf = surf;
         self.shadow = Character::new(DVec3::ZERO, 0.0, &in_force);
         self.rules = in_force;
         Ok(())
@@ -267,50 +322,78 @@ impl OwnLead {
         self.asked_m = 0.0;
         self.moved_m = 0.0;
         self.shown = None;
+        self.climb_m_s = 0.0;
+        self.trimmed = 0.0;
+        self.aside = DVec3::ZERO;
         self.shadow.velocity = DVec3::ZERO;
+    }
+
+    /// Takes in how the player is going now. Someone who catches a wave or
+    /// comes off one is led afresh.
+    pub(crate) fn goes(&mut self, going: Going) {
+        if (self.going == Going::Surfing) != (going == Going::Surfing) {
+            self.rest();
+        }
+        self.going = going;
     }
 
     /// Notes controls as they are sent. `seconds` is how long they
     /// stand for and `stamina` the share of stamina the server last
-    /// said the player has, 0 to 1. `afloat` is whether the server last
-    /// had the player swimming. How deep a swimmer goes is left to the
-    /// server; only the way over the water is led.
+    /// said the player has, 0 to 1.
     pub(crate) fn sent(
         &mut self,
         input: &PlayerInput,
         seconds: f64,
         stamina: f64,
-        afloat: bool,
+        going: Going,
         seen: &[Seen],
     ) {
+        self.goes(going);
         let seconds = if seconds.is_finite() {
             seconds.clamp(0.0, 0.25)
         } else {
             0.0
         };
-        self.shadow.position = DVec3::ZERO;
-        self.shadow.velocity.y = 0.0;
-        self.shadow.mode = if afloat { Mode::Swimming } else { Mode::OnFoot };
-        self.shadow.stamina_s = stamina.clamp(0.0, 1.0) * self.rules.stamina_s;
         let intent = Intent {
             forward: input.forward,
             right: input.right,
             heading_rad: input.heading_rad,
             sprint: input.sprint,
-            jump: false,
-            dive: false,
+            jump: input.jump,
+            dive: input.crouch,
         };
-        let around = ShownGround {
-            seen,
-            rules: &self.rules,
-            afloat,
+        let step_m = if going == Going::Surfing {
+            self.trim(f64::from(input.right)) * seconds
+        } else {
+            self.shadow.position = DVec3::ZERO;
+            self.shadow.velocity.y = 0.0;
+            self.shadow.mode = if going == Going::OnFoot {
+                Mode::OnFoot
+            } else {
+                Mode::Swimming
+            };
+            self.shadow.stamina_s = stamina.clamp(0.0, 1.0) * self.rules.stamina_s;
+            let around = ShownGround {
+                seen,
+                rules: &self.rules,
+                going,
+            };
+            // Only the way over the ground or the water is taken from here:
+            // jumping is left to the server, and rising and sinking under
+            // water is worked out from where the server has the diver.
+            let level = Intent {
+                jump: false,
+                dive: false,
+                ..intent
+            };
+            self.shadow.step(seconds, &level, &self.rules, &around);
+            DVec3::new(self.shadow.position.x, 0.0, self.shadow.position.z)
         };
-        self.shadow.step(seconds, &intent, &self.rules, &around);
-        let step_m = DVec3::new(self.shadow.position.x, 0.0, self.shadow.position.z);
         self.unanswered.push_back(Unanswered {
             sequence: input.sequence,
             step_m,
             seconds,
+            intent,
         });
         let mut held: f64 = self.unanswered.iter().map(|one| one.seconds).sum();
         while held > LEAD_KEPT_S {
@@ -321,9 +404,77 @@ impl OwnLead {
         }
     }
 
+    /// How fast a surfer trimming by `steer`, -1 to 1, goes along the wave,
+    /// in metres per second east, up and south.
+    fn trim(&self, steer: f64) -> DVec3 {
+        let (east, north) = self.surf.place_m(0.0, 1.0);
+        DVec3::new(east, 0.0, -north) * (steer.clamp(-1.0, 1.0) * self.surf.trim_m_s.max(0.0))
+    }
+
+    /// How far a diver will have risen, in metres, once the server has
+    /// answered everything sent.
+    fn risen_m(&self) -> f64 {
+        let under = self.going == Going::Under;
+        let afloat = self.going == Going::Afloat;
+        let around = ShownGround {
+            seen: &[],
+            rules: &self.rules,
+            going: self.going,
+        };
+        let mut diver = Character::new(DVec3::ZERO, 0.0, &self.rules);
+        diver.mode = Mode::Swimming;
+        diver.velocity.y = self.climb_m_s;
+        for one in &self.unanswered {
+            // At the surface a swimmer bobs with the water, which only the
+            // server knows; there only going under is led.
+            if under || (afloat && one.intent.dive) {
+                let straight = Intent {
+                    forward: 0.0,
+                    right: 0.0,
+                    ..one.intent
+                };
+                diver.step(one.seconds, &straight, &self.rules, &around);
+            }
+        }
+        diver.position.y
+    }
+
+    /// How far from where the server's word alone would have a surfer to
+    /// draw them, in Earth-centred metres, given where that is and the
+    /// seconds since the last frame. The wave's own way is left to the
+    /// server, so that the surfer stays on the wave everyone is shown.
+    pub(crate) fn aside_m(&mut self, drawn_m: DVec3, seconds: f64) -> DVec3 {
+        let due = self
+            .unanswered
+            .iter()
+            .fold(DVec3::ZERO, |sum, one| sum + one.step_m);
+        let share = 1.0 - (-seconds.max(0.0) * CATCH_UP_PER_S).exp();
+        self.aside = self.aside + (due - self.aside) * share;
+        LocalFrame::at_ecef(drawn_m).to_world(self.aside) - drawn_m
+    }
+
+    /// How far to turn a surfer from the way the server has them, in
+    /// radians to the right, for controls it has not answered.
+    pub(crate) fn turn_rad(&self) -> f64 {
+        let Some(newest) = self
+            .unanswered
+            .back()
+            .filter(|_| self.going == Going::Surfing)
+        else {
+            return 0.0;
+        };
+        let turned = |steer: f64| {
+            (steer.clamp(-1.0, 1.0) * self.surf.trim_m_s.max(0.0))
+                .atan2(self.surf.speed_m_s.max(0.1))
+        };
+        turned(f64::from(newest.intent.right)) - turned(self.trimmed)
+    }
+
     /// Takes in what the server last said: the newest controls it had
-    /// acted on and where it had the player, in Earth-centred metres.
-    pub(crate) fn heard(&mut self, sequence: u32, place_m: DVec3) {
+    /// acted on, where it had the player, in Earth-centred metres, and how
+    /// fast it had them rising, in metres per second.
+    pub(crate) fn heard(&mut self, sequence: u32, place_m: DVec3, climb_m_s: f64) {
+        self.climb_m_s = climb_m_s;
         let Some((before, from_m)) = self.answered else {
             self.answered = Some((sequence, place_m));
             self.unanswered
@@ -346,7 +497,13 @@ impl OwnLead {
             }
             asked += first.step_m;
             seconds += first.seconds;
+            self.trimmed = f64::from(first.intent.right);
             self.unanswered.pop_front();
+        }
+        if self.going == Going::Surfing {
+            // The wave carries the surfer whatever they press.
+            self.answered = Some((sequence, place_m));
+            return;
         }
         let frame = LocalFrame::at_ecef(place_m);
         let moved = frame.direction_to_local(place_m - from_m);
@@ -375,7 +532,8 @@ impl OwnLead {
             .unanswered
             .iter()
             .fold(DVec3::ZERO, |sum, one| sum + one.step_m)
-            * self.trust();
+            * self.trust()
+            + DVec3::new(0.0, self.risen_m(), 0.0);
         let target = LocalFrame::at_ecef(server_m).to_world(ahead);
         let shown = match self.shown {
             Some(shown) if (target - shown).length() <= SNAP_M => {
@@ -519,7 +677,7 @@ mod tests {
                         other => other,
                     })
                     .collect();
-                lead.sent(&forward(sequence), DT, 1.0, false, &now);
+                lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &now);
                 gone_m + lead.unanswered.back().map_or(0.0, |last| -last.step_m.z)
             })
         };
@@ -541,9 +699,9 @@ mod tests {
     fn unanswered_steps_are_drawn_at_once() {
         let (frame, origin) = start();
         let mut lead = OwnLead::new();
-        lead.heard(0, origin);
+        lead.heard(0, origin, 0.0);
         for sequence in 1..=18 {
-            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &[]);
         }
         // A third of a second of walking north, none of it answered.
         let mut shown = origin;
@@ -558,15 +716,15 @@ mod tests {
     #[test]
     fn a_swimmer_is_led_at_a_swimmers_pace() {
         let start = Geodetic::from_degrees(34.0, -118.5, 0.0).to_ecef();
-        let ahead_m = |afloat: bool| {
+        let ahead_m = |going: Going| {
             let mut lead = OwnLead::new();
-            lead.heard(0, start);
+            lead.heard(0, start, 0.0);
             for sequence in 1..=48 {
-                lead.sent(&forward(sequence), DT, 1.0, afloat, &[]);
+                lead.sent(&forward(sequence), DT, 1.0, going, &[]);
             }
             (lead.place(10.0).unwrap() - start).length()
         };
-        let (swum, walked) = (ahead_m(true), ahead_m(false));
+        let (swum, walked) = (ahead_m(Going::Afloat), ahead_m(Going::OnFoot));
         assert!(swum > 0.2 && swum < walked * 0.8, "{swum} {walked}");
     }
 
@@ -579,7 +737,7 @@ mod tests {
                 lead.play_by(rules).unwrap();
             }
             for sequence in 1..=60 {
-                lead.sent(&forward(sequence), DT, 1.0, false, &[]);
+                lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &[]);
             }
             let last = lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
             last.length() / DT
@@ -602,14 +760,14 @@ mod tests {
     fn answered_steps_are_not_counted_twice() {
         let (frame, origin) = start();
         let mut lead = OwnLead::new();
-        lead.heard(0, origin);
+        lead.heard(0, origin, 0.0);
         let mut walked = DVec3::ZERO;
         for sequence in 1..=120 {
-            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &[]);
             walked += lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
         }
         // The server agrees with every step.
-        lead.heard(120, frame.to_world(walked));
+        lead.heard(120, frame.to_world(walked), 0.0);
         assert!(lead.unanswered.is_empty());
         let shown = lead.place(DT).unwrap();
         assert!((shown - frame.to_world(walked)).length() < 1e-6);
@@ -620,13 +778,13 @@ mod tests {
     fn a_wall_the_client_cannot_see_ends_the_lead() {
         let (_, origin) = start();
         let mut lead = OwnLead::new();
-        lead.heard(0, origin);
+        lead.heard(0, origin, 0.0);
         // Two seconds of pushing forward while the server holds the
         // player still, answering 18 frames late.
         for sequence in 1..=120u32 {
-            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &[]);
             if sequence > 18 {
-                lead.heard(sequence - 18, origin);
+                lead.heard(sequence - 18, origin, 0.0);
             }
             lead.place(DT);
         }
@@ -640,9 +798,9 @@ mod tests {
         let (_, origin) = start();
         let mut lead = OwnLead::new();
         assert!(lead.place(DT).is_none());
-        lead.heard(0, origin);
+        lead.heard(0, origin, 0.0);
         for sequence in 1..=600 {
-            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, Going::OnFoot, &[]);
         }
         let held: f64 = lead.unanswered.iter().map(|one| one.seconds).sum();
         assert!(held <= LEAD_KEPT_S + 1e-9, "{held}");
@@ -654,5 +812,62 @@ mod tests {
     fn sequences_compare_across_the_wrap() {
         assert!(at_or_before(5, 5) && at_or_before(5, 9) && !at_or_before(9, 5));
         assert!(at_or_before(u32::MAX, 2) && !at_or_before(2, u32::MAX));
+    }
+
+    #[test]
+    fn a_diver_goes_down_before_the_server_answers() {
+        let start = Geodetic::from_degrees(34.0, -118.5, 0.0).to_ecef();
+        let frame = LocalFrame::at_ecef(start);
+        let risen_m = |going: Going, dive: bool| {
+            let mut lead = OwnLead::new();
+            lead.goes(going);
+            lead.heard(0, start, 0.0);
+            for sequence in 1..=30 {
+                let input = PlayerInput {
+                    sequence,
+                    crouch: dive,
+                    ..PlayerInput::default()
+                };
+                lead.sent(&input, DT, 1.0, going, &[]);
+            }
+            frame.to_local(lead.place(10.0).unwrap()).y
+        };
+        assert!(risen_m(Going::Under, true) < -0.1);
+        assert!(risen_m(Going::Afloat, true) < -0.1);
+        // Left alone, a body under water floats up, and one at the
+        // surface is left to the server.
+        assert!(risen_m(Going::Under, false) > 0.0);
+        assert_eq!(risen_m(Going::Afloat, false), 0.0);
+        assert_eq!(risen_m(Going::OnFoot, true), 0.0);
+    }
+
+    #[test]
+    fn a_surfer_trims_and_turns_before_the_server_answers() {
+        let start = Geodetic::from_degrees(34.0, -118.5, 0.0).to_ecef();
+        let rules = SurfRules::default();
+        let mut lead = OwnLead::new();
+        lead.goes(Going::Surfing);
+        lead.heard(0, start, 0.0);
+        for sequence in 1..=30 {
+            let input = PlayerInput {
+                sequence,
+                right: 1.0,
+                ..PlayerInput::default()
+            };
+            lead.sent(&input, DT, 1.0, Going::Surfing, &[]);
+        }
+        let aside = LocalFrame::at_ecef(start).direction_to_local(lead.aside_m(start, 10.0));
+        assert!(
+            (aside.length() - 0.5 * rules.trim_m_s).abs() < 0.01,
+            "{aside:?}"
+        );
+        // To the right of the way the wave runs.
+        let (east, north) = rules.toward();
+        assert!(aside.x * north + aside.z * east > 0.0, "{aside:?}");
+        assert!(lead.turn_rad() > 0.0);
+        // Once the server has answered it all, nothing is left over.
+        lead.heard(30, start, 0.0);
+        assert!(lead.aside_m(start, 10.0).length() < 1e-6);
+        assert_eq!(lead.turn_rad(), 0.0);
     }
 }

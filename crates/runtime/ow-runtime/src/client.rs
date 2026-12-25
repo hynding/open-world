@@ -1,10 +1,10 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::{CarLead, CraftLead, CraftNews, OwnLead, Seen};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen};
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::Vec3;
+use ow_math::{Quat, Vec3};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -103,9 +103,7 @@ impl ClientContext<'_> {
             seen_tick: self.seen_tick,
             ..*input
         };
-        let activity = self.status.map(|status| status.activity);
-        let afloat = activity == Some(PlayerActivity::Swimming);
-        if afloat || activity == Some(PlayerActivity::OnFoot) {
+        if let Some(going) = self.status.and_then(|status| Going::of(status.activity)) {
             let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
             let seen = self
                 .status
@@ -113,7 +111,7 @@ impl ClientContext<'_> {
                 .map(|own| seen_around(self.snapshot, own))
                 .unwrap_or_default();
             self.lead
-                .sent(input, self.elapsed_seconds, stamina, afloat, &seen);
+                .sent(input, self.elapsed_seconds, stamina, going, &seen);
         }
         if let Some(status) = self
             .status
@@ -551,6 +549,7 @@ impl Client {
                 place_m,
                 rotation,
                 pedalled,
+                drawn_m: entity.transform.translation,
             });
         }
         if let Some((place_m, rotation)) = self.craft_lead.place(elapsed_seconds) {
@@ -559,45 +558,48 @@ impl Client {
         }
     }
 
-    /// Draws this client's own player, on foot or swimming over a slow
-    /// link, ahead of where the server last had them by the controls it
+    /// Draws this client's own player, on foot, in the water or on a wave
+    /// over a slow link, ahead of where the server last had them by the controls it
     /// has not yet answered.
     fn lead_own_player(&mut self, elapsed_seconds: f64) {
         let led = self
             .status
             .as_ref()
-            .filter(|status| {
-                matches!(
-                    status.activity,
-                    PlayerActivity::OnFoot | PlayerActivity::Swimming
-                )
-            })
             .filter(|_| self.view.delay_seconds() > 0.0)
             .and_then(|status| {
+                let going = Going::of(status.activity)?;
                 let own = status.follow?;
                 let place_m = self.view.newest_place(own)?;
-                Some((own, status.input_sequence, status.tick, place_m))
+                Some((own, going, status, place_m))
             });
-        let Some((own, sequence, tick, place_m)) = led else {
+        let Some((own, going, status, place_m)) = led else {
             self.lead.rest();
             return;
         };
+        let (sequence, tick) = (status.input_sequence, status.tick);
+        self.lead.goes(going);
         // What was answered and where the player was then are said in
         // two messages. They are taken in only as a pair from the same
         // tick; when one of the two is late or lost, the lead carries on
         // from the last pair.
         if tick == self.view.newest_tick() {
-            self.lead.heard(sequence, place_m);
+            self.lead
+                .heard(sequence, place_m, f64::from(status.climb_m_s));
         }
-        let Some(shown) = self.lead.place(elapsed_seconds) else {
-            return;
-        };
-        if let Some(entity) = self
+        let Some(entity) = self
             .snapshot
             .entities
             .iter_mut()
             .find(|entity| entity.id == own)
-        {
+        else {
+            return;
+        };
+        if going == Going::Surfing {
+            let drawn_m = entity.transform.translation;
+            entity.transform.translation = drawn_m + self.lead.aside_m(drawn_m, elapsed_seconds);
+            let turn = Quat::from_rotation_y(-self.lead.turn_rad() as f32);
+            entity.transform.rotation = (entity.transform.rotation * turn).normalize();
+        } else if let Some(shown) = self.lead.place(elapsed_seconds) {
             entity.transform.translation = shown;
         }
     }

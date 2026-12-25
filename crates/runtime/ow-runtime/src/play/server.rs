@@ -36,7 +36,7 @@ mod script;
 mod surf;
 mod surge;
 mod swell;
-mod town;
+pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod trail;
@@ -2149,6 +2149,7 @@ impl PlayServer {
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
                 power_on: self.power.is_on(),
+                line: Self::line(player),
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)

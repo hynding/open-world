@@ -67,16 +67,16 @@ fn both(table: &Table) -> Option<(DVec3, DVec3)> {
     Some((table.frame.to_local(own), table.frame.to_local(real)))
 }
 
-fn hold(table: &mut Table, change: impl FnOnce(&mut PlayerInput)) {
+pub(super) fn hold(table: &mut Table, change: impl FnOnce(&mut PlayerInput)) {
     change(&mut lock(&table.seats[0].shared).input);
 }
 
-fn let_go(input: &mut PlayerInput) {
+pub(super) fn let_go(input: &mut PlayerInput) {
     (input.forward, input.right) = (0.0, 0.0);
     (input.jump, input.crouch, input.sprint) = (false, false, false);
 }
 
-fn becomes(table: &mut Table, activity: PlayerActivity) -> Result<(), String> {
+pub(super) fn becomes(table: &mut Table, activity: PlayerActivity) -> Result<(), String> {
     table
         .until(&format!("{activity:?}"), 5.0, |table| {
             table.seats[0].activity() == Some(activity)
@@ -84,11 +84,17 @@ fn becomes(table: &mut Table, activity: PlayerActivity) -> Result<(), String> {
         .map(|_| ())
 }
 
-fn walk(table: &mut Table, to_m: (f64, f64)) {
+pub(super) fn walk(table: &mut Table, to_m: (f64, f64)) {
+    walk_within(table, to_m, NEAR_M);
+}
+
+/// Walks or swims to within `near_m` metres of a place, given in metres
+/// east and north of the start.
+pub(super) fn walk_within(table: &mut Table, to_m: (f64, f64), near_m: f64) {
     for _ in 0..(120.0 * RATE_HZ) as u32 {
         let at = table.seats[0].own(&table.frame).unwrap_or_default();
         let (east, north) = (to_m.0 - at.0, to_m.1 - at.1);
-        if east.hypot(north) < NEAR_M {
+        if east.hypot(north) < near_m {
             break;
         }
         hold(table, |input| {
@@ -102,7 +108,11 @@ fn walk(table: &mut Table, to_m: (f64, f64)) {
 }
 
 /// Steers through `parts` and measures how it looked.
-fn steer(table: &mut Table, activity: PlayerActivity, parts: &[Part]) -> Result<LedLeg, String> {
+pub(super) fn steer(
+    table: &mut Table,
+    activity: PlayerActivity,
+    parts: &[Part],
+) -> Result<LedLeg, String> {
     let mut seen = Vec::new();
     for (seconds, press) in parts {
         hold(table, |input| {
@@ -157,7 +167,7 @@ fn steer(table: &mut Table, activity: PlayerActivity, parts: &[Part]) -> Result<
     Ok(leg)
 }
 
-fn seated(mut table: Table) -> Result<Table, String> {
+pub(super) fn seated(mut table: Table) -> Result<Table, String> {
     table.sit();
     table.until("the player arriving", 30.0, |table| {
         table.seats[0]

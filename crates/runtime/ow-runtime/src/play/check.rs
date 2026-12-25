@@ -24,6 +24,7 @@ use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod blackout;
+mod body_lead;
 mod breach;
 mod collide;
 mod craft_lead;
@@ -58,10 +59,12 @@ mod swim_lead;
 mod together;
 mod town;
 mod traversal;
+mod walls;
 mod waves;
 mod wheel;
 
 pub use blackout::{BlackoutReport, check_blackout};
+pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use collide::{CollideReport, check_collide};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
@@ -96,6 +99,7 @@ pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use walls::{WallsReport, check_walls};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 
@@ -121,6 +125,8 @@ const SEA_FLOOR_M: f64 = -6.0;
 const HOUSE_EAST_M: f64 = -30.0;
 /// The middle of the made-up house, in metres north of the start.
 const HOUSE_NORTH_M: f64 = 25.0;
+/// The aeroplane's distance east of the start, in metres.
+const HANGAR_EAST_M: f64 = 30.0;
 /// Half the width of the house from west to east, in metres.
 const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 /// Half the depth of the house from south to north, in metres.
@@ -231,6 +237,9 @@ struct Coast {
     /// A timber cabin, the size of the house with a pitched roof, across
     /// the way north with its middle this many metres north of the start.
     cabin_north_m: Option<f64>,
+    /// A building like the house straight ahead of the aeroplane, with its
+    /// middle this many metres north of the start.
+    hangar_north_m: Option<f64>,
     /// A short road with one street light, which stands in the way of a
     /// car going north this many metres north of the start.
     lit_road_north_m: Option<f64>,
@@ -286,6 +295,7 @@ impl Coast {
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
+            hangar_north_m: None,
             crossroads: false,
             lit_road_north_m: None,
             deck_north_m: None,
@@ -536,6 +546,12 @@ impl Coast {
                 let at = self.place(0.0, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.buildings.push(self.wide_deck(north_m));
+                }
+            }
+            if let Some(north_m) = self.hangar_north_m {
+                let at = self.place(HANGAR_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.block(HANGAR_EAST_M, north_m));
                 }
             }
             if let Some(north_m) = self.cabin_north_m {

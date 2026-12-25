@@ -31,8 +31,8 @@ pub use lobby::{
 };
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
-    MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
-    PlayerStatus, message_kind,
+    HeldLine, MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity,
+    PlayerInput, PlayerStatus, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};

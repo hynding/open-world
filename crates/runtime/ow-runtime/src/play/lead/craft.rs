@@ -1,6 +1,7 @@
 //! Showing the pilot of anything but a car their own steering before the
 //! server has answered: aeroplanes, boats, motorcycles, bicycles, the
-//! submersible, and a body in the air under a wing, a canopy or a jet.
+//! submersible, and a body in the air under a wing, a canopy or a jet, or
+//! on a grappling line.
 //!
 //! The server moves each of these by arithmetic of its own that needs no
 //! physics adapter, so the client can do the same sum. It keeps a shadow
@@ -9,11 +10,12 @@
 //! speed is put right, and the controls the server has not answered are
 //! acted on again.
 
-use crate::play::server::craft::{GearRules, attitude, frame_under};
+use crate::play::server::craft::{GRIP_HEIGHT_M, GearRules, attitude, frame_under};
 use crate::play::server::weather::wind_of;
+use ow_character::Rope;
 use ow_flight::{
     Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Jetpack,
-    JetpackControls, air_density_kg_m3,
+    JetpackControls, air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat};
@@ -176,6 +178,23 @@ enum Shadow {
         position: DVec3,
         pedalled: bool,
     },
+    /// Someone hanging on a line, by their feet.
+    Swinging {
+        rope: Rope,
+        position: DVec3,
+        velocity: DVec3,
+        heading_rad: f64,
+    },
+}
+
+/// The line the server says a player at `position` in a local frame hangs
+/// on.
+fn rope_of(status: &PlayerStatus, frame: &LocalFrame, position: DVec3) -> Option<Rope> {
+    let line = status.line?;
+    Some(Rope {
+        anchor: position + frame.direction_to_local(line.to_hook_m.as_dvec3()),
+        length_m: f64::from(line.length_m),
+    })
 }
 
 /// How something is turned: heading, pitch and bank, in radians.
@@ -204,6 +223,13 @@ fn ahead(heading_rad: f64) -> DVec3 {
     DVec3::new(sin, 0.0, -cos)
 }
 
+/// How something heading as given moves by the server's word, in metres per
+/// second.
+fn moving(status: &PlayerStatus, heading_rad: f64) -> DVec3 {
+    ahead(heading_rad) * f64::from(status.speed_m_s)
+        + DVec3::new(0.0, f64::from(status.climb_m_s), 0.0)
+}
+
 impl Shadow {
     /// The shadow of what someone doing `activity` moves in, where and as
     /// the server has it. `None` for what is not led.
@@ -212,12 +238,12 @@ impl Shadow {
         pedalled: bool,
         position: DVec3,
         turned: Turned,
+        frame: &LocalFrame,
         rules: &GearRules,
     ) -> Option<Self> {
         let (heading_rad, pitch_rad, bank_rad) = turned;
         let speed_m_s = f64::from(status.speed_m_s);
-        let velocity =
-            ahead(heading_rad) * speed_m_s + DVec3::new(0.0, f64::from(status.climb_m_s), 0.0);
+        let velocity = moving(status, heading_rad);
         let flyer = Flyer {
             position,
             velocity,
@@ -263,6 +289,12 @@ impl Shadow {
                     pedalled,
                 }
             }
+            PlayerActivity::Swinging => Self::Swinging {
+                rope: rope_of(status, frame, position)?,
+                position,
+                velocity,
+                heading_rad,
+            },
             _ => return None,
         })
     }
@@ -276,7 +308,8 @@ impl Shadow {
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
             | (Self::Boat(..), PlayerActivity::Boating)
-            | (Self::Sub(_), PlayerActivity::Submerged) => true,
+            | (Self::Sub(_), PlayerActivity::Submerged)
+            | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
             (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
             _ => false,
         }
@@ -290,7 +323,7 @@ impl Shadow {
             Self::Jetpack { pack, .. } => pack.position,
             Self::Boat(boat, ..) => boat.position,
             Self::Sub(sub) => sub.position,
-            Self::Bike { position, .. } => *position,
+            Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
         }
     }
 
@@ -301,7 +334,9 @@ impl Shadow {
             }
             Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
             Self::Freefall { turned, .. } => (turned.0, turned.1, 0.0),
-            Self::Jetpack { heading_rad, .. } => (*heading_rad, 0.0, 0.0),
+            Self::Jetpack { heading_rad, .. } | Self::Swinging { heading_rad, .. } => {
+                (*heading_rad, 0.0, 0.0)
+            }
             Self::Boat(boat, pitch_rad, bank_rad) => (boat.heading_rad, *pitch_rad, *bank_rad),
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
             Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
@@ -350,6 +385,16 @@ impl Shadow {
                 bike.heading_rad = to.0;
                 bike.lean_rad = to.2;
                 bike.speed_m_s = (bike.speed_m_s + along).max(0.0);
+            }
+            Self::Swinging {
+                position,
+                velocity,
+                heading_rad,
+                ..
+            } => {
+                *position = at;
+                *velocity += faster;
+                *heading_rad = to.0;
             }
         }
     }
@@ -414,6 +459,19 @@ impl Shadow {
                 let (east, south) = bike.step(dt, &moving, &bike_controls(input), around.slope);
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
             }
+            Self::Swinging {
+                rope,
+                position,
+                velocity,
+                heading_rad,
+            } => {
+                let grip = DVec3::new(0.0, GRIP_HEIGHT_M, 0.0);
+                let mut hand = *position + grip;
+                let reel = key(input.jump) - key(input.crouch);
+                rope.swing(dt, &mut hand, velocity, reel, &rules.grapple);
+                *position = hand - grip;
+                *heading_rad = heading_of(*velocity).unwrap_or(f64::from(input.heading_rad));
+            }
         }
     }
 }
@@ -423,7 +481,9 @@ impl Shadow {
 struct Sent {
     input: PlayerInput,
     seconds: f64,
-    after: Shadow,
+    /// `None` for controls sent before the server said what the player
+    /// moves in.
+    after: Option<Shadow>,
 }
 
 /// What the server last said of the craft.
@@ -452,6 +512,8 @@ pub(crate) struct CraftNews<'a> {
     pub(crate) rotation: Quat,
     /// Whether it is a bicycle.
     pub(crate) pedalled: bool,
+    /// Where it was drawn until now, in Earth-centred metres.
+    pub(crate) drawn_m: DVec3,
 }
 
 /// The lead of whatever a client's own player moves in, other than a car.
@@ -502,6 +564,7 @@ impl CraftLead {
                 | PlayerActivity::Boating
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
+                | PlayerActivity::Swinging
         )
     }
 
@@ -522,9 +585,6 @@ impl CraftLead {
     /// Notes controls as they are sent. `seconds` is how long they stand
     /// for.
     pub(crate) fn sent(&mut self, input: &PlayerInput, seconds: f64) {
-        let (Some(shadow), Some(heard)) = (&mut self.now, &self.heard) else {
-            return;
-        };
         let seconds = if seconds.is_finite() {
             seconds.clamp(0.0, 0.25)
         } else {
@@ -532,13 +592,15 @@ impl CraftLead {
         };
         // A silent server is not run ahead of for longer than this.
         let ahead_s: f64 = self.unanswered.iter().map(|one| one.seconds).sum();
-        if ahead_s + seconds <= LEAD_KEPT_S {
+        if ahead_s + seconds <= LEAD_KEPT_S
+            && let (Some(shadow), Some(heard)) = (&mut self.now, &self.heard)
+        {
             shadow.step(input, seconds, &self.rules, &heard.around);
         }
         self.unanswered.push_back(Sent {
             input: *input,
             seconds,
-            after: *shadow,
+            after: self.now,
         });
         let mut held = ahead_s + seconds;
         while held > LEAD_KEPT_S {
@@ -556,7 +618,7 @@ impl CraftLead {
         }
         let status = news.status;
         let sequence = status.input_sequence;
-        let shown = self.place(0.0);
+        let shown = self.place(0.0).or(Some((news.drawn_m, news.rotation)));
         let at = Geodetic::from_ecef(news.place_m);
         let frame = frame_under(at);
         let position = DVec3::new(0.0, at.height_m, 0.0);
@@ -576,11 +638,11 @@ impl CraftLead {
                 break;
             }
             held_s += first.seconds;
-            answered = Some(first.after);
+            answered = first.after;
             self.unanswered.pop_front();
         }
         let shadow = match before {
-            None => Shadow::new(status, news.pedalled, position, turned, &self.rules),
+            None => Shadow::new(status, news.pedalled, position, turned, &frame, &self.rules),
             Some(before) => {
                 let mut shadow = answered.unwrap_or(before.shadow);
                 let took_s = news.at_s - before.at_s;
@@ -608,6 +670,14 @@ impl CraftLead {
         if let Shadow::Jetpack { pack, .. } = &mut shadow {
             pack.fuel_kg = f64::from(status.fuel) * self.rules.jetpack.fuel_kg;
         }
+        if let Shadow::Swinging { rope, velocity, .. } = &mut shadow
+            && let Some(told) = rope_of(status, &frame, position)
+        {
+            // A line pulls hard and turns a swinger fast, but they face the
+            // way they go, so the server's word says all of their motion.
+            *rope = told;
+            *velocity = moving(status, turned.0);
+        }
         let around = Self::around(status, position, before.as_ref(), news.place_m);
         self.heard = Some(Heard {
             sequence,
@@ -619,7 +689,7 @@ impl CraftLead {
         });
         for one in &mut self.unanswered {
             shadow.step(&one.input, one.seconds, &self.rules, &around);
-            one.after = shadow;
+            one.after = Some(shadow);
         }
         self.now = Some(shadow);
         // What was drawn stays where it was and settles from there.
@@ -745,6 +815,7 @@ mod tests {
             place_m,
             rotation: attitude(&frame, 1.0, 0.0, 0.0),
             pedalled: false,
+            drawn_m: place_m,
         });
         for sequence in 1..=18 {
             let input = PlayerInput {
@@ -775,6 +846,7 @@ mod tests {
             place_m,
             rotation: attitude(&frame, 0.0, 0.0, 0.0),
             pedalled: false,
+            drawn_m: place_m,
         });
         for sequence in 1..=1_200 {
             let input = PlayerInput {

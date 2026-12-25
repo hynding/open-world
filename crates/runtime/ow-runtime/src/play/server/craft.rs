@@ -27,7 +27,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
-use ow_session::{Appearance, NetId, PlayerActivity, PlayerInput, StandIn};
+use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, StandIn};
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls,
     SubRules,
@@ -67,7 +67,7 @@ const WINGSUIT_FROM_M: f64 = 60.0;
 /// How much of the speed at which a body hits water counts as hitting ground.
 const WATER_IMPACT_SHARE: f64 = 0.4;
 /// The height of the hand that holds the grappling line above the feet, in metres.
-const GRIP_HEIGHT_M: f64 = 1.3;
+pub(crate) const GRIP_HEIGHT_M: f64 = 1.3;
 /// The spacing of the points tried along a grappling line's flight, in metres.
 const RAY_STEP_M: f64 = 0.5;
 /// How much of the slope of the water under it a boat's hull takes on.
@@ -113,6 +113,59 @@ pub struct CraftWatch {
     /// How many times a motorcycle or bicycle has shoved a loose thing
     /// out of its way.
     pub shoved: u32,
+}
+
+/// How far short of something solid a body in the air or a hull stops, in
+/// metres, so that it is free to move along it.
+const WALL_SKIN_M: f64 = 0.02;
+/// A surface that faces up or down more than this, as the Y part of its
+/// unit normal, is a floor or a roof: it is landed on and not run into.
+const WALL_NORMAL_Y: f64 = 0.7;
+/// How many times its winch's speed someone on a grappling line can meet a
+/// wall at and take it with their legs. Being reeled in over the last few
+/// metres swings them in faster than the line comes in.
+const BRACED_TIMES: f64 = 1.5;
+/// An aeroplane that touches something solid slower than this only stops,
+/// in metres per second. Faster wrecks it.
+const PLANE_BUMP_M_S: f64 = 3.0;
+
+/// How a move that meets a wall comes out.
+#[derive(Debug, Clone, Copy)]
+struct Met {
+    /// How far it gets, along the wall once it is reached, in metres.
+    moved: DVec3,
+    /// The unit normal of the wall.
+    normal: DVec3,
+}
+
+/// Moves a person's body from `feet` by `motion` past whatever solid is in
+/// the way. `None` when nothing upright is.
+fn against_walls(around: &Around<'_>, feet: DVec3, motion: DVec3) -> Option<Met> {
+    let wall = |from: DVec3, motion: DVec3| {
+        around
+            .sweep_solid(from, motion)
+            .map(|hit| (hit.distance_m, hit.normal.as_dvec3()))
+            .filter(|(distance_m, normal)| {
+                *distance_m < motion.length()
+                    && normal.y.abs() < WALL_NORMAL_Y
+                    && motion.dot(*normal) < 0.0
+            })
+    };
+    let up_to = |motion: DVec3, distance_m: f64| {
+        motion.normalize_or(DVec3::ZERO) * (distance_m - WALL_SKIN_M).max(0.0)
+    };
+    let (distance_m, normal) = wall(feet, motion)?;
+    let reached = up_to(motion, distance_m);
+    let left = motion - reached;
+    let along = left - normal * left.dot(normal);
+    let slid = match wall(feet + reached, along) {
+        Some((distance_m, _)) => up_to(along, distance_m),
+        None => along,
+    };
+    Some(Met {
+        moved: reached + slid,
+        normal,
+    })
 }
 
 /// The rules for everything in this module.
@@ -221,6 +274,21 @@ impl Air {
             Self::Jetpack(_) => PlayerActivity::Jetpack,
             Self::Swinging { .. } => PlayerActivity::Swinging,
         }
+    }
+
+    /// Stops it going further into a wall that faces `normal`, and gives how
+    /// fast it was going into it, in metres per second.
+    fn stop_against(&mut self, normal: DVec3) -> f64 {
+        let velocity = match self {
+            Self::Freefall(fall) => &mut fall.velocity,
+            Self::Wingsuit(suit) => &mut suit.velocity,
+            Self::Parachute(canopy) => &mut canopy.velocity,
+            Self::Jetpack(pack) => &mut pack.velocity,
+            Self::Swinging { velocity, .. } => velocity,
+        };
+        let into_m_s = (-velocity.dot(normal)).max(0.0);
+        *velocity += normal * into_m_s;
+        into_m_s
     }
 
     fn velocity(&self) -> DVec3 {
@@ -391,6 +459,19 @@ impl PlayServer {
                 (pack.fuel_kg / self.gear.jetpack.fuel_kg.max(1e-6)).clamp(0.0, 1.0) as f32
             }
             _ => -1.0,
+        }
+    }
+
+    /// The grappling line a player hangs on, if they do.
+    pub(super) fn line(player: &Player) -> Option<HeldLine> {
+        match &player.air {
+            Some(Air::Swinging {
+                anchor, length_m, ..
+            }) => Some(HeldLine {
+                to_hook_m: (*anchor - player.place.to_ecef()).as_vec3(),
+                length_m: *length_m as f32,
+            }),
+            _ => None,
         }
     }
 
@@ -1092,7 +1173,22 @@ impl PlayServer {
                         rest,
                     );
                     *on_ground = report.on_ground;
-                    if report.on_ground && !*wrecked {
+                    // A person's body where the cabin is stands for the
+                    // whole aeroplane.
+                    let from = DVec3::new(0.0, height, 0.0);
+                    let feet = from - DVec3::new(0.0, gear.plane.gear_height_m, 0.0);
+                    if let Some(met) = against_walls(&around, feet, flyer.position - from) {
+                        flyer.position = from + met.moved;
+                        let speed = flyer.velocity.length();
+                        if speed > PLANE_BUMP_M_S && !*wrecked {
+                            *wrecked = true;
+                            told.push(format!("an aeroplane hit a wall at {speed:.0} m/s"));
+                            if let Some(peer) = unit.rider {
+                                thrown.push((peer, index, speed));
+                            }
+                        }
+                        flyer.velocity = DVec3::new(0.0, flyer.velocity.y.min(0.0), 0.0);
+                    } else if report.on_ground && !*wrecked {
                         let hard = report
                             .touchdown_m_s
                             .is_some_and(|sink| sink > gear.plane.safe_touchdown_m_s);
@@ -1424,8 +1520,32 @@ impl PlayServer {
                 }
             };
 
-            // Has it met the ground or the water?
+            // Has it met a wall? Whoever hits one hard is hurt by it and
+            // falls from there.
             let mut position = position;
+            let mut struck_m_s = 0.0;
+            if let Some(met) = against_walls(&around, here, position - here) {
+                position = here + met.moved;
+                struck_m_s = air.stop_against(met.normal);
+            }
+            // Someone reeling themselves in meets the wall feet first.
+            let braced_m_s = match air {
+                Air::Swinging { .. } => gear.grapple.reel_speed_m_s * BRACED_TIMES,
+                _ => 0.0,
+            };
+            let hard_m_s = struck_m_s - braced_m_s.max(self.character_rules.safe_landing_speed_m_s);
+            if hard_m_s > 0.0 {
+                player.character.health = (player.character.health
+                    - hard_m_s * self.character_rules.fall_damage_per_m_s)
+                    .max(0.0);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!("a player in the air hit a wall at {struck_m_s:.0} m/s"),
+                );
+            }
+
+            // Has it met the ground or the water?
             let mut velocity = air.velocity();
             let met = surface(&around, position.x, position.z, position.y + 2.0);
             let (floor, water) = met.unwrap_or((f64::MIN, None));
@@ -1479,6 +1599,10 @@ impl PlayServer {
                     velocity = DVec3::new(0.0, -1.0, 0.0);
                 }
                 player.place.height_m = position.y.max(floor);
+                player.character.velocity = velocity;
+                player.character.mode = Mode::Falling;
+                player.air = None;
+            } else if hard_m_s > 0.0 {
                 player.character.velocity = velocity;
                 player.character.mode = Mode::Falling;
                 player.air = None;

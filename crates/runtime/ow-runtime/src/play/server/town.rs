@@ -225,7 +225,7 @@ pub(super) struct Town {
 }
 
 /// True when a point is inside a footprint, both in metres east and north.
-fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
+pub(crate) fn inside(corners: &[(f64, f64)], point: (f64, f64)) -> bool {
     let mut within = false;
     let mut before = match corners.last() {
         Some(last) => *last,

@@ -52,3 +52,4 @@ core crate, and any exception to the engineering standards.
 | [0044](0044-parked-cars-are-worked-out-and-wake-when-wanted.md) | Parked cars are worked out from the roads and wake when wanted |
 | [0045](0045-moderators-are-known-by-their-device.md) | Moderators are known by their device |
 | [0046](0046-servers-say-what-they-are-to-whoever-asks.md) | Servers say what they are to whoever asks |
+| [0047](0047-walls-stop-whoever-is-off-the-ground.md) | Walls stop whoever is off the ground |
