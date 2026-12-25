@@ -432,6 +432,8 @@ impl PlayControls {
             PlayerActivity::Flying => PLANE_DISTANCE,
             PlayerActivity::Parachute => PARACHUTE_DISTANCE,
             PlayerActivity::OnBus => BUS_DISTANCE,
+            // Indoors, with other horses close behind.
+            PlayerActivity::OnCarousel => 1.0,
             _ if driving => VEHICLE_DISTANCE,
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,

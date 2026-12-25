@@ -1,6 +1,7 @@
 //! What stands around the player, as it matters to the ear: worked out now
 //! and then from the tiles held for drawing.
 
+use crate::PlacedLandmark;
 use crate::earth::BuiltLayer;
 use crate::earth::built::Standing;
 use crate::play::inside_footprint;
@@ -22,6 +23,9 @@ const BLOCKS_WITHIN_M: f64 = 140.0;
 /// metres, and what share of the ground they cover in the middle of one.
 const TOWN_WITHIN_M: f64 = 450.0;
 const TOWN_COVER: f64 = 0.28;
+/// How far off the middle of a landmark may be for its rooms to be minded,
+/// in metres.
+const HALLS_WITHIN_M: f64 = 200.0;
 /// How far off trees are listened to, in metres, and the most of them.
 const TREES_WITHIN_M: f64 = 60.0;
 const MOST_TREES: usize = 40;
@@ -257,6 +261,7 @@ impl Surroundings {
         place: Geodetic,
         activity: PlayerActivity,
         built: Option<&BuiltLayer>,
+        landmarks: &[PlacedLandmark],
         ground_m: GroundM<'_>,
     ) -> &Around {
         let world = place.to_ecef();
@@ -264,7 +269,7 @@ impl Surroundings {
             frames >= EVERY_FRAMES || before.distance(world) > SOONER_M
         });
         if is_stale {
-            self.work_out(place, built, ground_m);
+            self.work_out(place, built, landmarks, ground_m);
             self.last = Some((world, 0));
         } else if let Some((_, frames)) = &mut self.last {
             *frames += 1;
@@ -290,7 +295,13 @@ impl Surroundings {
         })
     }
 
-    fn work_out(&mut self, place: Geodetic, built: Option<&BuiltLayer>, ground_m: GroundM<'_>) {
+    fn work_out(
+        &mut self,
+        place: Geodetic,
+        built: Option<&BuiltLayer>,
+        landmarks: &[PlacedLandmark],
+        ground_m: GroundM<'_>,
+    ) {
         let flat = Flat::around(place);
         let frame = LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0));
         let ground = ground_m(place.latitude_rad, place.longitude_rad);
@@ -331,6 +342,19 @@ impl Surroundings {
             }
         }
         let world = place.to_ecef();
+        // The halls of landmarks stand where blocks of the map were left out.
+        let halls = landmarks
+            .iter()
+            .filter(|landmark| landmark.foot.to_ecef().distance(world) < HALLS_WITHIN_M)
+            .flat_map(PlacedLandmark::rooms);
+        for (floor, high_m) in halls {
+            let floor = floor.map(|corner| frame.to_local(corner));
+            let low_m = floor[0].y;
+            blocks.push(Block {
+                corners: floor.map(|corner| (corner.x, -corner.z)).to_vec(),
+                height_m: (low_m, low_m + high_m),
+            });
+        }
         let mut trees: Vec<(f64, DVec3)> = standing
             .trees
             .iter()
@@ -390,7 +414,7 @@ mod tests {
     fn the_sea_is_found_where_the_land_ends() {
         let place = Geodetic::from_degrees(34.0, -118.5, 3.0);
         let mut surroundings = Surroundings::default();
-        let around = surroundings.at(place, PlayerActivity::OnFoot, None, &beach);
+        let around = surroundings.at(place, PlayerActivity::OnFoot, None, &[], &beach);
         assert!((around.sea_m - 40.0).abs() < 2.0, "{}", around.sea_m);
         assert!(around.shore.len() >= 3, "{}", around.shore.len());
         for shore in &around.shore {
@@ -405,7 +429,9 @@ mod tests {
     fn far_from_the_sea_there_is_none_to_hear_and_the_ground_is_grass() {
         let place = Geodetic::from_degrees(34.0, -118.5, 101.0);
         let mut surroundings = Surroundings::default();
-        let around = surroundings.at(place, PlayerActivity::Driving, None, &|_, _| Some(100.0));
+        let around = surroundings.at(place, PlayerActivity::Driving, None, &[], &|_, _| {
+            Some(100.0)
+        });
         assert_eq!(around.sea_m, f64::INFINITY);
         assert!(around.shore.is_empty());
         assert_eq!(around.underfoot, Underfoot::Grass);

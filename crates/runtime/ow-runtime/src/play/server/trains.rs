@@ -1,22 +1,24 @@
-//! The trains that run on landmarks, and the players riding them.
+//! The rides that run on landmarks, and the players on them: trains on
+//! their tracks, and carousels.
 //!
-//! Where a train is follows from the time (`ow_assembly::TrainRun`), so
-//! the server only has to say who is on it. Whoever asks beside a train
-//! that stands in the station gets on, and is let off there again, when
-//! they ask then or when it is next in after they asked. Trains meet
-//! nobody: they pass through people on the rails.
+//! Where a ride is follows from the time (`ow_assembly::RideRun`), so the
+//! server only has to say who is on it. Whoever asks beside a train in the
+//! station, or a horse of a carousel that stands, gets on, and is let off
+//! there again, when they ask then or when it next stands after they asked.
+//! Trains meet nobody: they pass through people on the rails. The deck of a
+//! carousel carries round whoever stands on it.
 
 use super::PlayServer;
 use crate::play::server::Player;
 use crate::{PlacedLandmark, ServerContext};
-use ow_assembly::{Bearing, Train, TrainRules, TrainRun};
+use ow_assembly::{Bearing, Ride, RideRun, TrainRules};
 use ow_character::{Character, Mode};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 
-/// What the trains have done in a session, kept as a resource of the
+/// What the trains and carousels have done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrainWatch {
@@ -28,11 +30,11 @@ pub struct TrainWatch {
     pub aboard: usize,
 }
 
-/// A place on a train.
+/// A place on a train or a carousel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Berth {
-    /// Which train.
-    train: usize,
+    /// Which ride.
+    ride: usize,
     /// Which of its cars, and which seat in it.
     car: usize,
     seat: usize,
@@ -40,19 +42,21 @@ pub(super) struct Berth {
     leaving: bool,
 }
 
-/// One train being run.
+/// One ride being run.
 struct Running {
     placed: PlacedLandmark,
-    /// Which of the landmark's trains it is.
+    /// Which of the landmark's rides it is.
     index: usize,
-    run: TrainRun,
-    /// How far from the station it is, in metres.
-    at_m: f32,
+    run: RideRun,
+    /// How far it has gone, as `Ride::gone` has it.
+    gone: f32,
+    /// How far the deck of a carousel turned in the last tick, in radians.
+    turned_rad: f32,
 }
 
 impl Running {
-    fn train(&self) -> Option<&Train> {
-        self.placed.model.trains.get(self.index)
+    fn ride(&self) -> Option<&Ride> {
+        self.placed.model.rides.get(self.index)
     }
 
     /// Where a spot by a car is in the world, given in the car's own axes in
@@ -62,19 +66,21 @@ impl Running {
             .place(car.at + car.rotation.rotate(at), car.rotation)
     }
 
-    /// Each car, and where someone gets on it when the train stands in the
-    /// station.
+    /// Where on the ground a place by the landmark's axes is.
+    fn there(&self, at: Vec3) -> DVec3 {
+        self.placed.place(at, Quat::IDENTITY).translation
+    }
+
+    /// Each car, and where someone gets on it when the ride stands.
     fn doors(&self) -> impl Iterator<Item = (usize, DVec3)> {
-        self.train().into_iter().flat_map(move |train| {
-            train
-                .cars_at(0.0)
-                .enumerate()
-                .map(move |(car, bearing)| (car, self.spot(bearing, train.door).translation))
-        })
+        self.ride()
+            .into_iter()
+            .flat_map(|ride| ride.doors(0.0))
+            .map(|(car, door)| (car, self.there(door)))
     }
 }
 
-/// The trains of a session.
+/// The trains and carousels of a session.
 pub(super) struct Trains {
     pub(super) rules: TrainRules,
     running: Vec<Running>,
@@ -90,20 +96,18 @@ impl Trains {
             running: landmarks
                 .iter()
                 .flat_map(|placed| {
-                    let takes_people = |(index, train): (usize, &Train)| {
-                        (!train.seats.is_empty()).then_some(index)
-                    };
                     placed
                         .model
-                        .trains
+                        .rides
                         .iter()
                         .enumerate()
-                        .filter_map(takes_people)
-                        .map(|index| Running {
+                        .filter(|(_, ride)| ride.takes_people())
+                        .map(|(index, _)| Running {
                             placed: placed.clone(),
                             index,
-                            run: TrainRun::default(),
-                            at_m: 0.0,
+                            run: RideRun::default(),
+                            gone: 0.0,
+                            turned_rad: 0.0,
                         })
                 })
                 .collect(),
@@ -112,8 +116,16 @@ impl Trains {
         }
     }
 
-    /// The train whose cars someone at a place is beside when it stands in
-    /// the station, with its cars in reach, the nearest first.
+    /// Whether a place is on a carousel.
+    pub(super) fn is_carousel(&self, berth: Berth) -> bool {
+        matches!(
+            self.running.get(berth.ride).and_then(Running::ride),
+            Some(Ride::Carousel(_))
+        )
+    }
+
+    /// The ride whose cars someone at a place is beside when it stands, with
+    /// its cars in reach, the nearest first.
     fn in_reach(&self, here: DVec3) -> Option<(usize, Vec<usize>)> {
         if self.rules.enabled < 0.5 {
             return None;
@@ -145,21 +157,48 @@ fn may_board(player: &Player) -> bool {
         && !player.composure.is_down()
 }
 
+/// Takes someone who stands on the deck of a carousel round with it.
+fn carry_round(rides: &[Running], player: &mut Player) {
+    let turning = rides.iter().filter(|running| running.turned_rad > 0.0);
+    for running in turning {
+        let Some(Ride::Carousel(carousel)) = running.ride() else {
+            continue;
+        };
+        if !may_board(player) {
+            return;
+        }
+        let feet = running.placed.local(player.place.to_ecef());
+        if !carousel.carries(feet) {
+            continue;
+        }
+        let middle = carousel.shape().middle;
+        let turn = Quat::from_rotation_y(running.turned_rad);
+        let to = running.there(middle + turn.rotate(feet - middle));
+        player.place = Geodetic {
+            height_m: player.place.height_m,
+            ..Geodetic::from_ecef(to)
+        };
+        player.character.facing_rad =
+            wrap_angle(player.character.facing_rad - f64::from(running.turned_rad));
+        return;
+    }
+}
+
 impl PlayServer {
-    /// A free seat in one of these cars of a train, the first car first.
-    fn free_berth(&self, train: usize, cars: &[usize]) -> Option<Berth> {
-        let seats = self.trains.running.get(train)?.train()?.seats.len();
+    /// A free seat in one of these cars of a ride, the first car first.
+    fn free_berth(&self, ride: usize, cars: &[usize]) -> Option<Berth> {
+        let machine = self.trains.running.get(ride)?.ride()?;
         cars.iter()
-            .flat_map(|car| (0..seats).map(move |seat| (*car, seat)))
+            .flat_map(|car| (0..machine.seats(*car).len()).map(move |seat| (*car, seat)))
             .find(|(car, seat)| {
                 !self
                     .players
                     .values()
                     .filter_map(|player| player.berth)
-                    .any(|berth| (berth.train, berth.car, berth.seat) == (train, *car, *seat))
+                    .any(|berth| (berth.ride, berth.car, berth.seat) == (ride, *car, *seat))
             })
             .map(|(car, seat)| Berth {
-                train,
+                ride,
                 car,
                 seat,
                 leaving: false,
@@ -170,12 +209,15 @@ impl PlayServer {
     /// seconds of play.
     pub(super) fn train_prompt(&self, player: &Player, seconds: f64) -> Option<String> {
         if let Some(berth) = player.berth {
-            let stands = self.trains.running.get(berth.train)?.run.stands();
+            let stands = self.trains.running.get(berth.ride)?.run.stands();
+            let round = self.trains.is_carousel(berth);
             return Some(
-                match (stands, berth.leaving) {
-                    (true, _) => "Press E to get off",
-                    (false, false) => "Press E to get off when the train is back",
-                    (false, true) => "You get off when the train is back in the station",
+                match (stands, berth.leaving, round) {
+                    (true, _, _) => "Press E to get off",
+                    (false, false, false) => "Press E to get off when the train is back",
+                    (false, true, false) => "You get off when the train is back in the station",
+                    (false, false, true) => "Press E to get off when the carousel stops",
+                    (false, true, true) => "You get off when the carousel stops",
                 }
                 .to_owned(),
             );
@@ -185,14 +227,29 @@ impl PlayServer {
         }
         let (index, cars) = self.trains.in_reach(player.place.to_ecef())?;
         let running = self.trains.running.get(index)?;
-        let name = &running.placed.name;
+        let ride = running.ride()?;
+        let round = matches!(ride, Ride::Carousel(_));
+        let name = if round {
+            "carousel"
+        } else {
+            &running.placed.name
+        };
         Some(if !running.run.stands() {
-            let back_s = running.train()?.track.back_in_s(seconds).ceil();
-            format!("The train is back in {back_s:.0} s")
+            let back_s = ride.back_in_s(seconds).ceil();
+            if round {
+                format!("The carousel stops in {back_s:.0} s")
+            } else {
+                format!("The train is back in {back_s:.0} s")
+            }
         } else if !self.trains.powered {
             format!("The {name} has no power")
         } else if self.free_berth(index, &cars).is_none() {
-            "This car is full".to_owned()
+            if round {
+                "Someone is riding this one"
+            } else {
+                "This car is full"
+            }
+            .to_owned()
         } else {
             format!("Press E to ride the {name}")
         })
@@ -236,7 +293,7 @@ impl PlayServer {
         true
     }
 
-    /// One tick of the trains: runs them, carries whoever is aboard and
+    /// One tick of the rides: runs them, carries whoever is aboard and
     /// lets off those who asked.
     pub(super) fn step_trains(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         if self.trains.running.is_empty() {
@@ -246,20 +303,27 @@ impl PlayServer {
         let powered = self.power.is_on();
         self.trains.powered = powered;
         for running in &mut self.trains.running {
-            if let Some(train) = running.placed.model.trains.get(running.index) {
-                running.at_m = running.run.step(&train.track, seconds, powered);
+            if let Some(ride) = running.placed.model.rides.get(running.index) {
+                let before = running.gone;
+                running.gone = running.run.step(ride, seconds, powered);
+                // Setting off again it has gone less than before.
+                running.turned_rad = match ride {
+                    Ride::Carousel(_) => (running.gone - before).max(0.0),
+                    Ride::Train(_) => 0.0,
+                };
             }
         }
         for player in self.players.values_mut() {
             let Some(berth) = player.berth else {
+                carry_round(&self.trains.running, player);
                 continue;
             };
-            let aboard = self.trains.running.get(berth.train).and_then(|running| {
-                let train = running.train()?;
-                let car = train.cars_at(running.at_m).nth(berth.car)?;
-                Some((running, train, car, *train.seats.get(berth.seat)?))
+            let aboard = self.trains.running.get(berth.ride).and_then(|running| {
+                let ride = running.ride()?;
+                let car = ride.car_at(berth.car, running.gone)?;
+                Some((running, ride, car, *ride.seats(berth.car).get(berth.seat)?))
             });
-            let Some((running, train, car, seat)) = aboard else {
+            let Some((running, ride, car, seat)) = aboard else {
                 player.berth = None;
                 continue;
             };
@@ -268,7 +332,11 @@ impl PlayServer {
             let ahead = frame.direction_to_local(at.rotation.rotate(-Vec3::Z).as_dvec3());
             let facing_rad = ahead.x.atan2(-ahead.z);
             if (berth.leaving && running.run.stands()) || !player.character.is_alive() {
-                let off = running.spot(car, train.door).translation;
+                let off = ride
+                    .doors(running.gone)
+                    .into_iter()
+                    .find(|(car, _)| *car == berth.car)
+                    .map_or(at.translation, |(_, door)| running.there(door));
                 let (health, stamina_s) = (player.character.health, player.character.stamina_s);
                 player.character = Character::new(DVec3::ZERO, facing_rad, &self.character_rules);
                 player.character.health = health;
@@ -279,7 +347,10 @@ impl PlayServer {
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
-                    &format!("a player got off the {}", running.placed.name),
+                    &match ride {
+                        Ride::Train(_) => format!("a player got off the {}", running.placed.name),
+                        Ride::Carousel(_) => "a player got off the carousel".to_owned(),
+                    },
                 );
                 continue;
             }

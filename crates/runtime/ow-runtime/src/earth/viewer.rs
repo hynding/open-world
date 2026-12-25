@@ -556,8 +556,11 @@ impl EarthViewer {
         // An open list is read without names written across it.
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
+        // Nor are the names of the town seen through the walls of a hall.
+        let in_hall = !self.map_on && self.landmarks.indoors(self.camera.eye());
         if self.labels_on
             && !list_open
+            && !in_hall
             && let Some(built) = &self.built
         {
             // Names are not hidden by what stands in front of them, so
@@ -806,8 +809,12 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
-        // A train turns whoever is on it.
-        let carried = (status.activity == PlayerActivity::OnTrain).then(|| {
+        // A train or a carousel turns whoever is on it.
+        let turns = matches!(
+            status.activity,
+            PlayerActivity::OnTrain | PlayerActivity::OnCarousel
+        );
+        let carried = turns.then(|| {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
             let ahead = frame.direction_to_local(ahead);
@@ -1005,9 +1012,13 @@ impl EarthViewer {
             ..Transform::default()
         };
         context.ports.audio.set_listener(ear, velocity.as_vec3());
-        let around = play
-            .surroundings
-            .at(place, status.activity, self.built.as_ref(), &ground_m);
+        let around = play.surroundings.at(
+            place,
+            status.activity,
+            self.built.as_ref(),
+            &self.config.landmarks,
+            &ground_m,
+        );
         let turning = self.config.wheels.iter().zip(&status.wheels);
         let rides: Vec<Ride> = turning
             .map(|(wheel, state)| {
@@ -1385,10 +1396,13 @@ impl ClientModule for EarthViewer {
         self.lamps.update(
             context.ports,
             self.built.as_mut(),
+            &self.landmarks,
             eye,
-            light.sun_elevation_rad,
+            &light,
             power,
         );
-        context.set_camera(self.camera.camera_desc(ground, light.exposure_ev100));
+        let opened = self.lamps.eye_opens(&self.landmarks, eye, &light, elapsed);
+        let exposure_ev100 = light.exposure_ev100 - opened;
+        context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
     }
 }

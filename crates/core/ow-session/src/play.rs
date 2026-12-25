@@ -10,7 +10,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 21;
+pub const PLAY_FORMAT_VERSION: u32 = 23;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -271,11 +271,13 @@ pub enum PlayerActivity {
     OnBus,
     /// Riding a train of a roller coaster.
     OnTrain,
+    /// Riding a horse of a carousel.
+    OnCarousel,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -296,6 +298,7 @@ impl PlayerActivity {
         Self::OnWheel,
         Self::OnBus,
         Self::OnTrain,
+        Self::OnCarousel,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -321,6 +324,7 @@ impl PlayerActivity {
             Self::OnWheel => "riding the big wheel",
             Self::OnBus => "riding a bus",
             Self::OnTrain => "riding the roller coaster",
+            Self::OnCarousel => "riding the carousel",
         }
     }
 
@@ -335,6 +339,7 @@ impl PlayerActivity {
                 | Self::Submerged
                 | Self::OnBus
                 | Self::OnTrain
+                | Self::OnCarousel
         )
     }
 

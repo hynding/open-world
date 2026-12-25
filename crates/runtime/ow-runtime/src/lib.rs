@@ -30,7 +30,7 @@ mod voice_relay;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;
-pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark};
+pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
