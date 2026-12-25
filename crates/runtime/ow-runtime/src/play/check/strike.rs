@@ -1,10 +1,10 @@
 //! The headless check of blows, guards, injury and first aid.
 //!
 //! On a street where everyone is bold, a player strikes whoever is
-//! nearest, who must strike back. Behind a guard the player must be hurt
-//! less than without one. The player then strikes until someone goes down,
-//! gives them first aid, and must see them up well before they would have
-//! been. The law must have heard of it, and nobody may have gone or died.
+//! nearest, who must strike back, until someone goes down. The player gives
+//! them first aid and must see them up well before they would have been. In
+//! a second fight the player must be hurt less behind a guard than without
+//! one. The law must have heard of it, and nobody may have gone or died.
 //! In a second session everyone is timid, and whoever is struck runs. In a
 //! third striking is switched off, and nothing comes of it.
 
@@ -243,7 +243,35 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
     expect(struck && seen.fighting >= 1 && seen.hurt >= 1, || {
         format!("a blow at someone bold was not struck back at: {seen:?}")
     })?;
-    // First behind a guard, then without one.
+    // On until someone other than the player is on the ground.
+    let mut down = false;
+    for _ in 0..FALLS_AT_MOST {
+        let floored = resource::<StrikeWatch>(&session).floored;
+        strike_until(&mut session, FIGHT_SECONDS, |seen| seen.floored > floored)?;
+        down = session.status().activity == OnFoot && resource::<ConflictWatch>(&session).down > 0;
+        if down {
+            break;
+        }
+        // It was the player: they come round and go on.
+        session.until("coming round", 20.0, |m| m.activity == OnFoot)?;
+    }
+    let seen: StrikeWatch = resource(&session);
+    expect(down, || format!("nobody was put down by blows: {seen:?}"))?;
+    let (helped, up_after_s) = give_first_aid(&mut session)?;
+    expect(helped, || {
+        format!(
+            "nobody could be given first aid: {}",
+            session.status().prompt
+        )
+    })?;
+    expect(up_after_s < UP_WITHIN_S, || {
+        format!("someone given first aid was {up_after_s:.1} s getting up")
+    })?;
+    // Then someone else, first from behind a guard and then without one.
+    let landed = resource::<StrikeWatch>(&session).landed;
+    strike_until(&mut session, CHASE_SECONDS, |seen| {
+        seen.landed > landed && seen.fighting >= 1
+    })?;
     let (guarded_cost, guarding) = stand(&mut session, true)?;
     expect(guarding == Some(StandIn::Guarding), || {
         format!("a player with their guard up is drawn as {guarding:?}")
@@ -259,33 +287,8 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
         || "a player who was struck was not told what hurts".to_owned(),
     )?;
 
-    // On until someone other than the player is on the ground.
-    let mut down = false;
-    for _ in 0..FALLS_AT_MOST {
-        let floored = resource::<StrikeWatch>(&session).floored;
-        strike_until(&mut session, FIGHT_SECONDS, |seen| seen.floored > floored)?;
-        down = session.status().activity == OnFoot && resource::<ConflictWatch>(&session).down > 0;
-        if down {
-            break;
-        }
-        // It was the player: they come round and go on.
-        session.until("coming round", 20.0, |m| m.activity == OnFoot)?;
-    }
-    let seen: StrikeWatch = resource(&session);
-    expect(down, || format!("nobody was put down by blows: {seen:?}"))?;
-    let status = session.status();
-    let health_left = f64::from(status.health);
+    let health_left = f64::from(session.status().health);
     expect(health_left > 0.0, || "a player died of blows".to_owned())?;
-    let (helped, up_after_s) = give_first_aid(&mut session)?;
-    expect(helped, || {
-        format!(
-            "nobody could be given first aid: {}",
-            session.status().prompt
-        )
-    })?;
-    expect(up_after_s < UP_WITHIN_S, || {
-        format!("someone given first aid was {up_after_s:.1} s getting up")
-    })?;
     let seen: StrikeWatch = resource(&session);
     let law: LawWatch = resource(&session);
     let law_heard = law.warnings + law.searches;
