@@ -6,6 +6,7 @@
 //! held for a moment before they are played, put in order, and made up
 //! where one was lost.
 
+use super::echo::EchoPath;
 use crate::{ClientContext, VoiceRules};
 use ow_math::DVec3;
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, VoiceHandle};
@@ -310,6 +311,8 @@ pub struct VoiceChat {
     mode: VoiceMode,
     encoder: Option<Box<dyn VoiceEncoder>>,
     gate: Option<Gate>,
+    /// What goes to the loudspeakers and comes back in the microphone.
+    echo: EchoPath,
     /// Heard by the microphone and not yet sent.
     unsent: Vec<f32>,
     /// How many frames have been sent.
@@ -426,6 +429,7 @@ impl VoiceChat {
         match microphone.state() {
             MicrophoneState::Closed => {
                 self.talking_s = 0.0;
+                self.echo.stop(context.ports.audio.as_mut());
                 return;
             }
             MicrophoneState::Opening => {
@@ -451,11 +455,25 @@ impl VoiceChat {
         }
         if !may || (!self.is_talking() && self.idle_s > MICROPHONE_KEPT_S) {
             microphone.close();
+            self.echo.stop(context.ports.audio.as_mut());
             self.unsent.clear();
             self.talking_s = 0.0;
             return;
         }
-        self.unsent.extend(microphone.read());
+        let heard = microphone.read();
+        if microphone.hears_loudspeakers() {
+            let clean = self.echo.take(
+                context.ports.audio.as_mut(),
+                context.ports.echo.as_mut(),
+                heard,
+            );
+            match clean {
+                Ok(clean) => self.unsent.extend(clean),
+                Err(error) => self.problem = error.to_string(),
+            }
+        } else {
+            self.unsent.extend(heard);
+        }
         let over = self.unsent.len().saturating_sub(UNSENT_MOST);
         self.unsent.drain(..over);
         if talk {

@@ -21,6 +21,9 @@ const VEHICLE_FOCUS_M: f64 = 1.0;
 const VEHICLE_DISTANCE: f64 = 1.7;
 /// How far behind an aeroplane the camera sits compared with a person.
 const PLANE_DISTANCE: f64 = 4.0;
+/// How much further back the camera is behind a bus than behind a person,
+/// which has to clear all twelve metres of it.
+const BUS_DISTANCE: f64 = 3.6;
 /// How far behind a person in the air the camera sits compared with one
 /// on the ground.
 const AIRBORNE_DISTANCE: f64 = 1.8;
@@ -402,6 +405,7 @@ impl PlayControls {
         rig.distance_m *= match activity {
             PlayerActivity::Flying => PLANE_DISTANCE,
             PlayerActivity::Parachute => PARACHUTE_DISTANCE,
+            PlayerActivity::OnBus => BUS_DISTANCE,
             _ if driving => VEHICLE_DISTANCE,
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,

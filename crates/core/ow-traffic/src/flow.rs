@@ -55,6 +55,12 @@ rule_struct! {
         gap_wanted_s: 5.0,
         /// The fastest a car takes a square corner, in metres per second.
         corner_m_s: 5.0,
+        /// How many bus stops there are to each bus on the roads.
+        stops_per_bus: 3.0,
+        /// How long a bus stands at a stop, in seconds.
+        bus_stands_s: 12.0,
+        /// What a ride on a bus costs, in dollars.
+        bus_fare: 1.25,
     }
 }
 

@@ -3,6 +3,7 @@
 
 use ow_port_net::PeerId;
 use ow_rules::rule_struct;
+use ow_session::NetId;
 use std::collections::BTreeMap;
 
 /// The most frames of speech a second taken from one player. Speech is
@@ -33,13 +34,23 @@ struct Budget {
     at_s: f64,
 }
 
+/// Someone who speaks, as a listener's server knows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Speaker {
+    /// A member of this session.
+    Here(PeerId),
+    /// A player on a neighbouring server, by the entity they are shown as
+    /// on this one.
+    Across(NetId),
+}
+
 /// Keeps speech within bounds.
 #[derive(Debug, Default)]
 pub(crate) struct VoiceRelay {
     budgets: BTreeMap<PeerId, Budget>,
     /// Whom each listener is hearing: when they last spoke, in seconds, and
     /// how far off they were, in metres.
-    hearing: BTreeMap<PeerId, BTreeMap<PeerId, (f64, f64)>>,
+    hearing: BTreeMap<PeerId, BTreeMap<Speaker, (f64, f64)>>,
 }
 
 impl VoiceRelay {
@@ -65,7 +76,7 @@ impl VoiceRelay {
     pub(crate) fn hears(
         &mut self,
         listener: PeerId,
-        speaker: PeerId,
+        speaker: Speaker,
         distance_m: f64,
         most: usize,
         seconds: f64,
@@ -91,7 +102,7 @@ impl VoiceRelay {
         self.budgets.remove(&peer);
         self.hearing.remove(&peer);
         for hearing in self.hearing.values_mut() {
-            hearing.remove(&peer);
+            hearing.remove(&Speaker::Here(peer));
         }
     }
 }
@@ -118,8 +129,9 @@ mod tests {
     fn the_nearest_are_heard_when_too_many_speak() {
         let mut relay = VoiceRelay::default();
         let me = PeerId(0);
-        let mut hears =
-            |who: u64, far_m: f64, at_s: f64| relay.hears(me, PeerId(who), far_m, 2, at_s);
+        let mut hears = |who: u64, far_m: f64, at_s: f64| {
+            relay.hears(me, Speaker::Here(PeerId(who)), far_m, 2, at_s)
+        };
         assert!(hears(1, 10.0, 0.0) && hears(2, 20.0, 0.0));
         assert!(!hears(3, 30.0, 0.1), "farther than both");
         assert!(hears(3, 5.0, 0.2), "nearer, so the farthest gives way");

@@ -41,4 +41,6 @@ pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };
-pub use voice::{MAX_SPEECH_BYTES, SPEECH_MAGIC, Speech};
+pub use voice::{
+    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_MAGIC, Speech, SpeechAcross,
+};

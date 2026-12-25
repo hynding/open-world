@@ -2,7 +2,7 @@
 
 use ow_math::{Transform, Vec3};
 use ow_port_audio::{
-    AudioBus, AudioCapabilities, AudioError, AudioPort, PlayDesc, SoundHandle, VoiceHandle,
+    AudioBus, AudioCapabilities, AudioError, AudioPort, PlayDesc, Played, SoundHandle, VoiceHandle,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -124,6 +124,13 @@ impl AudioPort for NullAudio {
     fn set_listener(&mut self, _transform: Transform, _velocity: Vec3) {}
 
     fn set_bus_gain(&mut self, _bus: AudioBus, _gain: f32) {}
+
+    fn keep_played(&mut self, _keep: bool) {}
+
+    fn take_played(&mut self) -> Played {
+        // It plays nothing.
+        Played::default()
+    }
 
     fn active_voices(&self) -> usize {
         self.voices.len()

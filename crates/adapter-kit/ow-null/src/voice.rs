@@ -1,7 +1,7 @@
 //! Voice adapters with no device and no library.
 
 use ow_port_voice::{
-    MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES, VoiceCodecPort, VoiceDecoder,
+    EchoPort, MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES, VoiceCodecPort, VoiceDecoder,
     VoiceEncoder, VoiceError, VoiceFormat,
 };
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,12 +39,33 @@ impl MicrophonePort for NullMicrophone {
     fn read(&mut self) -> Vec<f32> {
         Vec::new()
     }
+    fn hears_loudspeakers(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]
 struct Said {
     open: bool,
     samples: Vec<f32>,
+}
+
+/// Takes no echo out: what was heard comes back as it was.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullEcho;
+
+impl EchoPort for NullEcho {
+    fn adapter_name(&self) -> String {
+        "null".to_owned()
+    }
+    fn clean(&mut self, played: &[f32], heard: &[f32]) -> Result<Vec<f32>, VoiceError> {
+        for frame in [played, heard] {
+            if frame.len() != VOICE_FRAME_SAMPLES {
+                return Err(VoiceError::WrongLength(frame.len()));
+            }
+        }
+        Ok(heard.to_vec())
+    }
 }
 
 /// A microphone that hears what it is given, for checks. Clones are the
@@ -97,6 +118,9 @@ impl MicrophonePort for FedMicrophone {
     }
     fn read(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.said().samples)
+    }
+    fn hears_loudspeakers(&self) -> bool {
+        false
     }
 }
 

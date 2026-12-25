@@ -2,8 +2,8 @@
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_port_voice::{
-    MAX_PACKED_BYTES, MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES, VOICE_RATE_HZ,
-    VoiceCodecPort,
+    EchoPort, MAX_PACKED_BYTES, MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES,
+    VOICE_RATE_HZ, VoiceCodecPort,
 };
 
 /// How many frames of a tone go through a codec: a second.
@@ -149,5 +149,122 @@ pub fn check_voice_codec(port: &dyn VoiceCodecPort) -> Report {
         }
         Ok(())
     });
+    report
+}
+
+/// How long the echo check listens, in frames: six seconds.
+const ECHO_FRAMES: usize = 300;
+/// How much later the echo is heard than it is played, in samples: 45 ms.
+const ECHO_LATER: usize = VOICE_RATE_HZ as usize * 45 / 1000;
+
+/// How loud a stretch of sound is, as the mean of its squares.
+fn power(sound: &[f32]) -> f32 {
+    sound.iter().map(|one| one * one).sum::<f32>() / sound.len().max(1) as f32
+}
+
+/// Something like speech: noise in syllables, a different one for each
+/// `voice`.
+fn babble(voice: u32, samples: usize) -> Vec<f32> {
+    let mut state = 0x9E37_79B9 ^ voice.wrapping_mul(0x85EB_CA6B);
+    let (mut low, mut lower) = (0.0, 0.0);
+    let syllables = 3.0 + voice as f32 * 0.7;
+    (0..samples)
+        .map(|at| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = state as f32 / u32::MAX as f32 - 0.5;
+            // Between about 200 and 1500 Hz.
+            low += (noise - low) * 0.33;
+            lower += (low - lower) * 0.05;
+            let t = at as f32 / VOICE_RATE_HZ as f32;
+            let swell = (std::f32::consts::TAU * syllables * t).sin().max(0.0);
+            (low - lower) * swell * 1.2
+        })
+        .collect()
+}
+
+/// How the loudspeakers sound in the microphone: later, quieter and with the
+/// room around them.
+fn echo_of(played: &[f32]) -> Vec<f32> {
+    let paths = [
+        (0, 0.35),
+        (31, -0.18),
+        (140, 0.12),
+        (410, 0.07),
+        (900, 0.03),
+    ];
+    (0..played.len())
+        .map(|at| {
+            paths
+                .iter()
+                .filter_map(|(more, gain)| {
+                    Some(played.get(at.checked_sub(ECHO_LATER + more)?)? * gain)
+                })
+                .sum()
+        })
+        .collect()
+}
+
+/// Runs the echo checks. An adapter that `takes_out` echo must make that of
+/// a loudspeaker a hundred times weaker once it has heard it for a few
+/// seconds, and leave the player's own voice over it.
+pub fn check_echo(mut port: impl FnMut() -> Box<dyn EchoPort>, takes_out: bool) -> Report {
+    let mut report = Report::new("echo");
+    let mut through = |played: &[f32], heard: &[f32]| -> Result<Vec<f32>, String> {
+        let mut port = port();
+        ensure(!port.adapter_name().is_empty(), || {
+            "adapter_name is empty".to_owned()
+        })?;
+        let mut clean = Vec::new();
+        for (played, heard) in played
+            .as_chunks::<VOICE_FRAME_SAMPLES>()
+            .0
+            .iter()
+            .zip(heard.as_chunks::<VOICE_FRAME_SAMPLES>().0)
+        {
+            let frame = must(port.clean(played, heard), "cleaning a frame")?;
+            ensure_eq(frame.len(), VOICE_FRAME_SAMPLES, "samples in a frame")?;
+            clean.extend(frame);
+        }
+        ensure_err(port.clean(&played[..7], &heard[..7]), "a short frame")?;
+        ensure(clean.iter().all(|sample| sample.is_finite()), || {
+            "a sample is not a number".to_owned()
+        })?;
+        Ok(clean)
+    };
+    let samples = ECHO_FRAMES * VOICE_FRAME_SAMPLES;
+    // What is judged is the second half, after it has had time to learn.
+    let half = samples / 2;
+    let silence = vec![0.0; samples];
+    let own = babble(1, samples);
+    let theirs = babble(2, samples);
+    let echo = echo_of(&theirs);
+    report.check("with nothing played, a voice comes through", || {
+        let clean = through(&silence, &own)?;
+        let kept = power(&clean[half..]) / power(&own[half..]);
+        ensure((0.5..=1.5).contains(&kept), || {
+            format!("{kept:.3} of the voice was left")
+        })
+    });
+    if takes_out {
+        report.check("what the loudspeakers play is taken out", || {
+            let clean = through(&theirs, &echo)?;
+            let left = power(&clean[half..]) / power(&echo[half..]);
+            ensure(left < 0.01, || format!("{left:.4} of the echo was left"))
+        });
+        report.check("a voice over the echo is still heard", || {
+            let both: Vec<f32> = own.iter().zip(&echo).map(|(a, b)| a + b).collect();
+            let clean = through(&theirs, &both)?;
+            // Filters may shift the parts of a voice against each other,
+            // which nobody hears, so it is held against the same voice from
+            // the same filters.
+            let alone = through(&silence, &own)?;
+            let like = likeness(&alone[half..], &clean[half..]);
+            ensure(like > 0.8, || {
+                format!("it is {like:.2} like the voice alone")
+            })
+        });
+    }
     report
 }

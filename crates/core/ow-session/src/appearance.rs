@@ -86,11 +86,14 @@ pub enum StandIn {
     Striking,
     /// A standing person with their arms up before their face.
     Guarding,
+    /// A city bus with its doors on the right. The size and the origin are as
+    /// for a car.
+    Bus,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -111,6 +114,7 @@ impl StandIn {
         Self::Coyote,
         Self::Striking,
         Self::Guarding,
+        Self::Bus,
     ];
 }
 

@@ -7,7 +7,7 @@
 //! runs the server can put someone out or keep them out, and the list
 //! of members is sent to all whenever it changes.
 
-use crate::voice_relay::VoiceRelay;
+use crate::voice_relay::{Speaker, VoiceRelay};
 use crate::{Eyes, VoiceRules};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
@@ -15,8 +15,8 @@ use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
     About, Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList,
-    PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, StartPlace, Welcome,
-    clean_chat, clean_name, message_kind,
+    PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, SpeechAcross,
+    StartPlace, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -198,7 +198,28 @@ pub struct Handovers {
     /// server anything, in seconds since the start of 1970, by the
     /// neighbour's name. The play session takes them as it reads them.
     pub clocks: BTreeMap<String, f64>,
+    /// Where each neighbour is reached, by the neighbour's name.
+    pub addresses: BTreeMap<String, String>,
+    /// Which entity each player a neighbour shows is on this server, by the
+    /// neighbour's name and its own identifier for them.
+    pub known_as: BTreeMap<(String, ow_session::NetId), ow_session::NetId>,
+    /// What players near an edge say aloud, for the host to carry to the
+    /// neighbour there. Every message is to be sent, unreliably where the
+    /// connection can: one that comes late is of no use.
+    pub speech: Vec<OutgoingHandover>,
 }
+
+/// How long after a neighbour was last heard from it still counts as being
+/// there, in seconds.
+const NEIGHBOUR_THERE_S: f64 = 1.0;
+/// How much farther than a voice carries a neighbour's player may be for the
+/// neighbour to be given it, in metres: where they are is a moment old, and
+/// the neighbour measures again.
+const ACROSS_SLACK_M: f64 = 5.0;
+/// The most frames of speech kept for a host that does not carry them.
+const SPEECH_WAITING_MOST: usize = 600;
+/// The most speakers on neighbouring servers kept to be muted by name.
+const HEARD_ACROSS_MOST: usize = 256;
 
 /// Who someone is to those who will not hear them: their device where it
 /// has a number, so that another name does not help, or else this
@@ -207,6 +228,9 @@ pub struct Handovers {
 enum Who {
     Device(u64),
     Connection(PeerId),
+    /// Someone on a neighbouring server whose device has no number, by the
+    /// entity they are shown as here.
+    Shown(ow_session::NetId),
 }
 
 impl Who {
@@ -217,6 +241,15 @@ impl Who {
             Self::Device(member.token)
         }
     }
+}
+
+/// One frame of what someone says aloud, and where they stand.
+struct Said {
+    by: Speaker,
+    who: Who,
+    /// Where they are, in metres in the Earth's frame.
+    at_m: ow_math::DVec3,
+    speech: Speech,
 }
 
 /// The server's doorkeeper.
@@ -233,6 +266,10 @@ pub(crate) struct Lobby {
     went: BTreeMap<u64, f64>,
     roster_sent: Roster,
     voices: VoiceRelay,
+    /// Who has been heard speaking from a neighbouring server, by name, so
+    /// that they can be muted and blocked by it: who they are, and when they
+    /// were last heard, in seconds.
+    heard_across: BTreeMap<String, (Who, f64)>,
 }
 
 fn send(net: &mut dyn NetPort, telemetry: &mut dyn TelemetryPort, to: PeerId, bytes: Vec<u8>) {
@@ -300,7 +337,7 @@ impl Lobby {
     fn carry_voice(
         &mut self,
         members: &Members,
-        world: &World,
+        world: &mut World,
         net: &mut dyn NetPort,
         speaker: PeerId,
         bytes: &[u8],
@@ -323,27 +360,183 @@ impl Lobby {
         let Ok(speech) = Speech::decode(bytes) else {
             return;
         };
-        let bytes = Speech {
-            speaker: figure,
-            ..speech
-        }
-        .encode();
-        let from = Who::of(speaker, member);
+        let said = Said {
+            by: Speaker::Here(speaker),
+            who: Who::of(speaker, member),
+            at_m: from_m,
+            speech: Speech {
+                speaker: figure,
+                ..speech
+            },
+        };
+        self.let_hear(members, eyes, rules, net, &said, seconds);
+        self.tell_neighbours(world, rules, said, seconds);
+    }
+
+    /// Sends what someone says to every member near enough to hear it.
+    fn let_hear(
+        &mut self,
+        members: &Members,
+        eyes: &Eyes,
+        rules: VoiceRules,
+        net: &mut dyn NetPort,
+        said: &Said,
+        seconds: f64,
+    ) {
+        let bytes = said.speech.encode();
         let most = rules.speakers_at_once.max(0.0) as usize;
         for (peer, member) in &members.members {
-            if *peer == speaker || !self.hears(Who::of(*peer, member), from) {
+            let own = Who::of(*peer, member);
+            if said.by == Speaker::Here(*peer) || !self.hears(own, said.who) {
                 continue;
             }
-            let Some(distance_m) = eyes.of(*peer).map(|at| (at - from_m).length()) else {
+            let Some(distance_m) = eyes.of(*peer).map(|at| (at - said.at_m).length()) else {
                 continue;
             };
             if distance_m <= rules.range_m
-                && self.voices.hears(*peer, speaker, distance_m, most, seconds)
+                && self.voices.hears(*peer, said.by, distance_m, most, seconds)
             {
                 // One lost is one lost: the next is 20 ms behind it.
                 let _ = net.send(*peer, Delivery::Unreliable, bytes.clone());
             }
         }
+    }
+
+    /// Gives what a member says to each neighbour with a player who may be
+    /// near enough to hear it.
+    fn tell_neighbours(&self, world: &mut World, rules: VoiceRules, said: Said, seconds: f64) {
+        let key = world.resource::<ServerKey>().map_or(0, |key| key.0);
+        if key == 0 {
+            return;
+        }
+        let name = world
+            .resource::<ServerName>()
+            .map(|name| name.0.clone())
+            .unwrap_or_default();
+        let Some(handovers) = world.resource_mut::<Handovers>() else {
+            return;
+        };
+        let reach_m = rules.range_m + ACROSS_SLACK_M;
+        let near: Vec<(String, String)> = handovers
+            .viewers
+            .iter()
+            .filter(|(to, viewers)| {
+                handovers
+                    .shown
+                    .get(*to)
+                    .is_some_and(|(since, _)| seconds - since <= NEIGHBOUR_THERE_S)
+                    && viewers
+                        .iter()
+                        .any(|at| (*at - said.at_m).length() <= reach_m)
+            })
+            .filter_map(|(to, _)| Some((to.clone(), handovers.addresses.get(to)?.clone())))
+            .collect();
+        if near.is_empty() || handovers.speech.len() + near.len() > SPEECH_WAITING_MOST {
+            return;
+        }
+        let blocked = self
+            .blocked
+            .get(&said.who)
+            .into_iter()
+            .flatten()
+            .filter_map(|who| match who {
+                Who::Device(token) => Some(*token),
+                _ => None,
+            })
+            .collect();
+        let bytes = SpeechAcross {
+            from: name,
+            token: match said.who {
+                Who::Device(token) => token,
+                _ => 0,
+            },
+            blocked,
+            at: said.at_m,
+            speech: said.speech,
+        }
+        .encode(key);
+        for (to, address) in near {
+            handovers.speech.push(OutgoingHandover {
+                to,
+                address,
+                bytes: bytes.clone(),
+            });
+        }
+    }
+
+    /// Passes on what a player on a neighbouring server says to those here
+    /// who are near enough to hear it. The neighbour has already kept it to
+    /// the pace of speech.
+    fn carry_voice_across(
+        &mut self,
+        members: &Members,
+        world: &World,
+        net: &mut dyn NetPort,
+        across: SpeechAcross,
+        seconds: f64,
+    ) {
+        let rules = world.resource::<VoiceRules>().copied().unwrap_or_default();
+        let (Some(eyes), Some(handovers)) =
+            (world.resource::<Eyes>(), world.resource::<Handovers>())
+        else {
+            return;
+        };
+        // Whoever is not shown here yet has nobody to be heard from.
+        let theirs = across.speech.speaker;
+        let Some(figure) = handovers
+            .known_as
+            .get(&(across.from.clone(), theirs))
+            .copied()
+        else {
+            return;
+        };
+        let from = if across.token == 0 {
+            Who::Shown(figure)
+        } else {
+            Who::Device(across.token)
+        };
+        let name = handovers
+            .names
+            .get(&across.from)
+            .and_then(|names| names.iter().find(|(id, _)| *id == theirs));
+        if let Some((_, name)) = name {
+            self.heard_across
+                .insert(name.to_lowercase(), (from, seconds));
+            if self.heard_across.len() > HEARD_ACROSS_MOST {
+                let oldest = self
+                    .heard_across
+                    .iter()
+                    .min_by(|one, other| one.1.1.total_cmp(&other.1.1))
+                    .map(|(name, _)| name.clone());
+                if let Some(oldest) = oldest {
+                    self.heard_across.remove(&oldest);
+                }
+            }
+        }
+        // Not to those the speaker has blocked, nor to the speaker, who may
+        // be on their way over.
+        let listeners = Members {
+            members: members
+                .members
+                .iter()
+                .filter(|(_, member)| {
+                    member.token == 0
+                        || (member.token != across.token && !across.blocked.contains(&member.token))
+                })
+                .map(|(peer, member)| (*peer, member.clone()))
+                .collect(),
+            ..Members::default()
+        };
+        let said = Said {
+            by: Speaker::Across(figure),
+            who: from,
+            at_m: across.at,
+            speech: Speech {
+                speaker: figure,
+                ..across.speech
+            },
+        };
+        self.let_hear(&listeners, eyes, rules, net, &said, seconds);
     }
 
     /// Passes on what a member says to everyone who hears them.
@@ -416,7 +609,16 @@ impl Lobby {
                 asked.push(AdminRequest::Ban(rest.to_owned()));
                 return format!("Nobody here is called {rest}. The name is banned.");
             }
-            return format!("Nobody here is called {rest}.");
+            // Someone heard over the edge, on a neighbouring server.
+            let across = self
+                .heard_across
+                .get(&rest.to_lowercase())
+                .filter(|_| word != "kick")
+                .map(|(who, _)| *who);
+            return match across {
+                Some(whom) => self.listen_or_not(&word, Who::of(asker, own), whom, rest),
+                None => format!("Nobody here is called {rest}."),
+            };
         };
         if *peer == asker {
             return "That is you.".to_owned();
@@ -424,6 +626,25 @@ impl Lobby {
         let (by, whom) = (Who::of(asker, own), Who::of(*peer, member));
         let name = &member.name;
         match word.as_str() {
+            "mute" | "unmute" | "block" | "unblock" => self.listen_or_not(&word, by, whom, name),
+            _ if moderators.holds(member.token) => {
+                format!("{name} is a moderator too. Ask whoever runs the server.")
+            }
+            "kick" => {
+                asked.push(AdminRequest::Kick(name.clone()));
+                format!("{name} is put out.")
+            }
+            _ => {
+                asked.push(AdminRequest::Ban(name.clone()));
+                format!("{name} is banned.")
+            }
+        }
+    }
+
+    /// Mutes, unmutes, blocks or unblocks one player for another, and says
+    /// so in words for them.
+    fn listen_or_not(&mut self, word: &str, by: Who, whom: Who, name: &str) -> String {
+        match word {
             "mute" => {
                 self.muted.entry(by).or_default().insert(whom);
                 format!("You no longer hear {name}.")
@@ -436,20 +657,9 @@ impl Lobby {
                 self.blocked.entry(by).or_default().insert(whom);
                 format!("You and {name} no longer hear each other.")
             }
-            "unblock" => {
+            _ => {
                 self.blocked.entry(by).or_default().remove(&whom);
                 format!("You no longer block {name}.")
-            }
-            _ if moderators.holds(member.token) => {
-                format!("{name} is a moderator too. Ask whoever runs the server.")
-            }
-            "kick" => {
-                asked.push(AdminRequest::Kick(name.clone()));
-                format!("{name} is put out.")
-            }
-            _ => {
-                asked.push(AdminRequest::Ban(name.clone()));
-                format!("{name} is banned.")
             }
         }
     }
@@ -803,6 +1013,19 @@ impl Lobby {
                     }
                     Some(MessageKind::Speech) => {
                         self.carry_voice(&members, world, net, *from, bytes, seconds);
+                    }
+                    Some(MessageKind::SpeechAcross) => {
+                        let key = world.resource::<ServerKey>().map_or(0, |key| key.0);
+                        match SpeechAcross::decode(bytes) {
+                            Ok((given, across)) if key != 0 && given == key => {
+                                self.carry_voice_across(&members, world, net, across, seconds);
+                            }
+                            _ => {
+                                if !members.members.contains_key(from) {
+                                    net.disconnect(*from);
+                                }
+                            }
+                        }
                     }
                     Some(MessageKind::Chat) => {
                         let Some(member) = members.members.get(from) else {
