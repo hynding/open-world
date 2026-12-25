@@ -175,6 +175,10 @@ fn the_player_hears_their_own_engine_climb() {
     listener.status.engine_rpm = 5_000.0;
     listener.run(0.5);
     assert!(listener.goes_on(Recipe::EngineHigh) && !listener.goes_on(Recipe::EngineLow));
+    // A wreck does not run.
+    listener.status.vehicle_damage = 1.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::EngineHigh));
 }
 
 #[test]

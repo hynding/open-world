@@ -14,6 +14,10 @@ use ow_sound::Recipe;
 /// it.
 const IN_CAR_DB: f32 = -8.0;
 const IN_PLANE_DB: f32 = -18.0;
+/// The slowest a car's engine turns, in turns a minute, and the share of its
+/// strength a car has lost when it does not turn any more.
+const IDLES_AT_RPM: f32 = 700.0;
+const WRECKED_FROM: f32 = 0.995;
 /// How much of a jetpack is left behind a helmet, in decibels.
 const HELMET_DB: f32 = -22.0;
 /// Someone who goes faster than this on foot runs, in metres per second, and
@@ -173,7 +177,10 @@ impl Own {
         let mut air_db = None;
         match status.activity {
             PlayerActivity::Driving => {
-                for (sounding, _) in engine(status.engine_rpm.max(700.0), None) {
+                let runs = status.vehicle_damage < WRECKED_FROM;
+                for (sounding, _) in
+                    engine(status.engine_rpm.max(IDLES_AT_RPM), None).filter(|_| runs)
+                {
                     hold("own engine", sounding.louder(IN_CAR_DB));
                 }
                 if let Some(tyres) = tyres(speed, status.weather.wetness) {
