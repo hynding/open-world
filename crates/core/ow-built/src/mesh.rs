@@ -6,6 +6,7 @@ use crate::paint::PAINT_FROM_LEVEL;
 use crate::polygon::{signed_area_m2, triangulate};
 use crate::roof::Wings;
 use crate::shopfront::add_shopfronts;
+use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
@@ -60,17 +61,17 @@ const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
 const TRUNK_SIDES: usize = 3;
 /// A trunk's radius at the foot as a share of the tree's height.
-const TRUNK_RADIUS_SHARE: f64 = 0.025;
+pub(crate) const TRUNK_RADIUS_SHARE: f64 = 0.025;
 /// The thinnest a trunk is drawn, as a radius in metres.
-const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
+pub(crate) const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
 /// How much of a felled tree's trunk is left standing, in metres.
 const STUMP_HEIGHT_M: f64 = 0.4;
 /// The colour of burnt wood.
-const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
+pub(crate) const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
 /// The colour of flame.
-const FLAME_COLOR: [u8; 3] = [255, 120, 20];
+pub(crate) const FLAME_COLOR: [u8; 3] = [255, 120, 20];
 /// How many times brighter than a sunlit white surface flame is drawn.
-const FLAME_GLOW: f32 = 6.0;
+pub(crate) const FLAME_GLOW: f32 = 6.0;
 
 /// Triangles for part of a built tile.
 ///
@@ -1137,6 +1138,7 @@ fn add_trunk_only(mesh: &mut BuiltMesh, tree: &Tree, charred: bool) {
     }
 }
 
+/// A tree as it looks from far off.
 fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
@@ -1205,10 +1207,15 @@ pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// asked with the tree's place in the tile's list.
 pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
+    let grow = if tile.id.level >= PAINT_FROM_LEVEL {
+        add_near_tree
+    } else {
+        add_tree
+    };
     for (index, tree) in tile.trees.iter().enumerate() {
         match look(index as u32) {
-            TreeLook::Standing => add_tree(&mut mesh, tree, false),
-            TreeLook::Burning => add_tree(&mut mesh, tree, true),
+            TreeLook::Standing => grow(&mut mesh, tree, false),
+            TreeLook::Burning => grow(&mut mesh, tree, true),
             TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
             TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
@@ -1407,8 +1414,10 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_stands_on_its_base_and_reaches_its_height() {
-        let tile = sample();
+    fn a_tree_far_off_stands_on_its_base_and_reaches_its_height() {
+        let mut tile = sample();
+        // Seen from near it has more to it: see `tree.rs`.
+        tile.id = tile.id.parent().unwrap();
         let mesh = trees_mesh(&tile);
         check_sound(&mesh);
         assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 2 + CROWN_SIDES * 2);

@@ -431,6 +431,8 @@ impl BuiltContent {
                 &mut self.trees,
                 MaterialDesc {
                     roughness: TREE_ROUGHNESS,
+                    // Fronds are seen from below as well.
+                    double_sided: true,
                     ..MaterialDesc::default()
                 },
             ),

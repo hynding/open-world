@@ -23,6 +23,7 @@ mod polygon;
 mod roof;
 mod shopfront;
 mod tile;
+mod tree;
 
 pub use barrier::{Panel, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles};
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
