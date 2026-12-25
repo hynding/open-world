@@ -15,6 +15,7 @@ mod grip;
 mod knock;
 mod law;
 mod onward;
+mod property;
 mod riders;
 mod shelves;
 mod work;
@@ -27,6 +28,8 @@ pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
 pub use law::LawWatch;
+pub use property::HouseWatch;
+pub(super) use property::{AtHome, House, Houses};
 pub use riders::RiderWatch;
 pub(super) use work::Errand;
 
@@ -69,6 +72,9 @@ const PANEL_REACH_M: f64 = 6.0;
 /// How far above or below a player someone may be and still be in reach,
 /// in metres: the next floor is out of reach.
 const REACH_HEIGHT_M: f64 = 2.5;
+/// How far above or below a filling station's door a car may stand and be
+/// filled up, in metres.
+const PUMP_HEIGHT_M: f64 = 6.0;
 /// How far inside the door the keeper stands, in metres, trying the
 /// deepest first so the counter fits in a shallow shop.
 const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
@@ -149,6 +155,12 @@ pub(super) enum Panel {
     Talk { person: u64, said: String },
     /// A damaged car being looked over.
     Car { car: usize },
+    /// The door of a house, what is being done there, and what came of it.
+    House {
+        house: House,
+        doing: AtHome,
+        said: String,
+    },
 }
 
 struct ShopUnit {
@@ -967,6 +979,15 @@ impl Town {
         }
     }
 
+    /// Whether a shop of a kind has its door within `reach_m` metres of a
+    /// place, open or not.
+    pub(super) fn has_shop_near(&self, kind: ShopKind, place: Geodetic, reach_m: f64) -> bool {
+        self.shops.iter().any(|unit| {
+            let (flat, up) = apart(place, unit.door);
+            unit.shop.kind == kind && flat <= reach_m && up.abs() <= PUMP_HEIGHT_M
+        })
+    }
+
     /// The open shop whose keeper is nearest a place and within reach.
     fn keeper_near(&self, place: Geodetic, reach_m: f64) -> Option<usize> {
         self.shops
@@ -1237,6 +1258,7 @@ impl PlayServer {
         for player in self.players.values_mut() {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } => true,
+                Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
                         && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
@@ -1374,7 +1396,7 @@ impl PlayServer {
             }
             return true;
         }
-        false
+        self.use_house(peer)
     }
 
     /// Opens and closes the list of what a player carries.
@@ -1407,6 +1429,9 @@ impl PlayServer {
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
+            Panel::House { house, doing, .. } => {
+                self.choose_at_house(peer, (house, doing), line, context);
+            }
         }
     }
 
@@ -1543,7 +1568,9 @@ impl PlayServer {
                 | Effect::Cut
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
-                | Effect::Paint { .. },
+                | Effect::Paint { .. }
+                | Effect::Petrol { .. }
+                | Effect::Tune(_),
             ) => {
                 format!("{name}: nothing to do with it here.")
             }
@@ -1639,6 +1666,7 @@ impl PlayServer {
         self.town
             .person_near(player.place, TALK_REACH_M)
             .map(|person| format!("Press E to talk to {}", given(&person.identity)))
+            .or_else(|| self.house_prompt(player))
     }
 
     /// The lines of the panel a player has open: a heading, what was last
@@ -1647,6 +1675,7 @@ impl PlayServer {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {
                 shop,
                 said,

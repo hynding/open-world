@@ -669,8 +669,16 @@ impl PlayServer {
         player.riding.and_then(|index| self.crafts.get(index))
     }
 
-    /// Fuel left in what the player flies, 0 to 1, or negative with no tank.
+    /// Fuel left in what the player flies or drives, 0 to 1, or negative with no tank.
     pub(super) fn fuel(&self, player: &Player) -> f32 {
+        let rules = &self.garage.fuel;
+        if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            return if rules.is_burnt() {
+                unit.tank_share(rules) as f32
+            } else {
+                -1.0
+            };
+        }
         match &player.air {
             Some(Air::Jetpack(pack)) => {
                 (pack.fuel_kg / self.gear.jetpack.fuel_kg.max(1e-6)).clamp(0.0, 1.0) as f32

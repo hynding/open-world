@@ -185,6 +185,14 @@ pub(super) fn rotor(rpm: f32) -> Tape {
         let after = (t * passes_hz).fract();
         (-after * 9.0).exp() * (1.0 - (-after * 60.0).exp())
     };
+    let beat = Tape::of(seconds, |t| {
+        (1..=30)
+            .map(|over| {
+                let over = over as f32;
+                (TAU * passes_hz * over * t + over * over * 0.4).sin() / over.powf(0.35)
+            })
+            .sum::<f32>()
+    });
     let thud = Tape::noise(seconds + 0.3, 145)
         .low(210.0)
         .seamless(0.3)
@@ -203,7 +211,10 @@ pub(super) fn rotor(rpm: f32) -> Tape {
             })
             .sum::<f32>()
     });
-    thud.with(&rush, 0.5).with(&engine, 0.22).driven(0.4)
+    beat.with(&thud, 0.9)
+        .with(&rush, 2.0)
+        .with(&engine, 0.3)
+        .driven(0.4)
 }
 
 pub(super) fn jet() -> Tape {

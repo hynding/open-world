@@ -12,6 +12,8 @@
 //! handover without it.
 
 use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::fit::CarFit;
+use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
@@ -119,6 +121,8 @@ pub struct HandedCar {
     pub health: f32,
     /// What colour it is.
     pub look: CarLook,
+    /// What is in its tank and what has been fitted to it.
+    pub fit: CarFit,
 }
 
 /// What a player may ride over an edge between servers.
@@ -237,6 +241,8 @@ pub struct Handover {
     /// What people think of them: the number each is known by, and from -1
     /// for the worst to 1.
     pub regard: Vec<(u64, f32)>,
+    /// The houses they own.
+    pub homes: Vec<KeptHome>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -267,6 +273,7 @@ impl Handover {
         }
         write_errand(&mut w, self.errand.as_ref());
         write_regard(&mut w, &self.regard);
+        write_homes(&mut w, &self.homes);
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -275,6 +282,7 @@ impl Handover {
                 w.f32(car.speed_m_s);
                 w.f32(car.health);
                 car.look.write(&mut w);
+                car.fit.write(&mut w);
             }
         }
         match &self.ride {
@@ -329,6 +337,7 @@ impl Handover {
         }
         let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -337,6 +346,7 @@ impl Handover {
                     speed_m_s: r.f32()?,
                     health: r.f32()?,
                     look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
+                    fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
@@ -399,6 +409,7 @@ impl Handover {
                 in_use,
                 errand,
                 regard,
+                homes,
                 car,
                 ride,
             },
@@ -556,6 +567,13 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            homes: vec![KeptHome {
+                latitude_rad: 0.59,
+                longitude_rad: -2.07,
+                height_m: 9.5,
+                paid_cents: 84_000,
+                stored: vec![("bat".to_owned(), 1)],
+            }],
             car: None,
             ride: None,
         }
@@ -613,6 +631,7 @@ mod tests {
                 speed_m_s: 0.0,
                 health: 1.0,
                 look: CarLook::as_made([0.3, 0.3, 0.3]),
+                fit: CarFit::default(),
             });
             assert!(Handover::decode(&both.encode(42)).is_err());
         }
@@ -629,6 +648,10 @@ mod tests {
                 made_rgb: [0.6, 0.1, 0.1],
                 now_rgb: [0.1, 0.2, 0.5],
             },
+            fit: CarFit {
+                fuel: 0.2,
+                stages: [0, 1, 2],
+            },
         });
         assert_eq!(
             Handover::decode(&driver.encode(42)).unwrap(),
@@ -637,6 +660,7 @@ mod tests {
         for spoil in [
             |car: &mut HandedCar| car.speed_m_s = 400.0,
             |car: &mut HandedCar| car.health = 1.5,
+            |car: &mut HandedCar| car.fit.fuel = -0.5,
             |car: &mut HandedCar| car.look.now_rgb[1] = 1.5,
             |car: &mut HandedCar| car.heading_rad = f64::NAN,
         ] {

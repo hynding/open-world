@@ -546,6 +546,7 @@ impl PlayServer {
                     errand: handover
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
+                    homes: handover.homes,
                     regard: ow_agents::Regard::kept(
                         handover
                             .regard
@@ -628,6 +629,7 @@ impl PlayServer {
             };
             self.arriving.remove(&peer);
             self.paint_car(index, car.look.now_rgb, context);
+            self.fit_car(index, car.fit);
             let mut going = Vec3::ZERO;
             if let Some(unit) = self.cars.get_mut(index) {
                 unit.car.speed_m_s = car.speed_m_s;
@@ -792,6 +794,7 @@ impl PlayServer {
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
+                homes: player.homes.clone(),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -800,6 +803,7 @@ impl PlayServer {
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
                         look: unit.look,
+                        fit: unit.fit(&self.garage.fuel),
                     }),
                 ride,
             };
@@ -1061,6 +1065,7 @@ mod tests {
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),
+                homes: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }

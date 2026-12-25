@@ -725,14 +725,14 @@ mod tests {
             Tyres,
             Bark,
             Horn,
-            Propeller,
             Rotor,
+            Propeller,
             Jet,
             ThunderNear,
         ];
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 69 + 22);
+        assert_eq!(Recipe::all().count(), 70 + 22);
     }
 }

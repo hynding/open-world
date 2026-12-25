@@ -89,6 +89,38 @@ pub enum Effect {
         /// The colour: red, green and blue, each 0 to 1.
         rgb: [f32; 3],
     },
+    /// Petrol for a car, used up when poured in.
+    Petrol {
+        /// How much there is, in litres.
+        litres: f64,
+    },
+    /// A better part for a car, used up when it is fitted.
+    Tune(CarPart),
+}
+
+/// A part of a car that can be swapped for a better one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarPart {
+    /// The engine: it pulls harder.
+    Engine,
+    /// The brakes: they bite harder.
+    Brakes,
+    /// The tyres: they hold better.
+    Tyres,
+}
+
+impl CarPart {
+    /// Every part, in the order their stages are kept in.
+    pub const ALL: [Self; 3] = [Self::Engine, Self::Brakes, Self::Tyres];
+
+    /// The word for the part in item definitions and in what is said.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Engine => "engine",
+            Self::Brakes => "brakes",
+            Self::Tyres => "tyres",
+        }
+    }
 }
 
 impl Effect {
@@ -96,7 +128,12 @@ impl Effect {
     pub fn is_used_up(&self) -> bool {
         matches!(
             self,
-            Self::Eat { .. } | Self::Fuel { .. } | Self::Mend { .. } | Self::Paint { .. }
+            Self::Eat { .. }
+                | Self::Fuel { .. }
+                | Self::Mend { .. }
+                | Self::Paint { .. }
+                | Self::Petrol { .. }
+                | Self::Tune(_)
         )
     }
 }
@@ -584,6 +621,34 @@ mass 1.5
 price 24.00
 effect paint 0.9 0.68 0.08
 sold-by hardware fuel
+
+item petrol-can
+name Can of petrol
+mass 8
+price 24.00
+effect petrol 10
+sold-by fuel hardware
+
+item engine-kit
+name Engine tuning kit
+mass 6
+price 420.00
+effect tune engine
+sold-by hardware fuel
+
+item brake-kit
+name Sport brakes
+mass 9
+price 260.00
+effect tune brakes
+sold-by hardware fuel
+
+item sport-tyres
+name Sport tyres
+mass 14
+price 340.00
+effect tune tyres
+sold-by hardware fuel
 ";
 
 /// A set of item definitions, by identifier.
@@ -755,6 +820,18 @@ fn effect(words: &str) -> Result<Effect, String> {
             }
             Effect::Paint { rgb }
         }
+        "petrol" => Effect::Petrol {
+            litres: number(words.next(), "the litres")?,
+        },
+        "tune" => {
+            let word = words.next().ok_or("the part is missing")?;
+            Effect::Tune(
+                CarPart::ALL
+                    .into_iter()
+                    .find(|part| part.word() == word)
+                    .ok_or_else(|| format!("unknown part {word:?}"))?,
+            )
+        }
         other => return Err(format!("unknown effect {other:?}")),
     };
     if words.next().is_some() {
@@ -777,7 +854,8 @@ impl Catalogue {
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
-    /// `light METRES`, `cut`, `mend SHARE` and `paint RED GREEN BLUE`.
+    /// `light METRES`, `cut`, `mend SHARE`, `paint RED GREEN
+    /// BLUE`, `petrol LITRES` and `tune engine|brakes|tyres`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
     /// `look box|round WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
@@ -953,7 +1031,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 42);
+        assert_eq!(catalogue.len(), 46);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1052,7 +1130,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 43);
+        assert_eq!(catalogue.len(), 47);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

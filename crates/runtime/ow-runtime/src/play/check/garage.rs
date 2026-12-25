@@ -1,0 +1,225 @@
+//! The headless check of a heavy bag, of fuel and of better parts.
+//!
+//! A player weighed down by parts for their car walks to it, drives until
+//! the tank is empty and rolls to a halt. They pour a can of petrol in and
+//! fit a better engine: the car goes again, and the player walks the
+//! lighter. The parts and the tank are in the game that is kept. In a second
+//! session the same car pulls away from the same place with its better
+//! engine, and must be faster. In a third it stands by a filling station and
+//! is filled up there for money.
+
+use super::equipment::from_bag;
+use super::strike::resource;
+use super::town::{choice_for, choose};
+use super::traversal::walk_to;
+use super::{Coast, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
+use ow_economy::ShopKind;
+use ow_port_physics::PhysicsPort;
+use ow_session::{CarFit, PlayerActivity, SaveGame, SavedCar};
+
+/// How long the car's pull is measured for, in seconds.
+const PULLS_FOR_S: f64 = 4.0;
+/// How full the tank of the car by the filling station is, as a share.
+const HALF_FULL: f32 = 0.5;
+
+/// What the check of a car's tank and parts measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GarageReport {
+    /// The share of their pace the heavy bag took from the player.
+    pub weighed: f64,
+    /// How fast the car went after a few seconds as it was made, in metres
+    /// per second.
+    pub made_m_s: f64,
+    /// How fast it went after as long with a better engine, in metres per
+    /// second.
+    pub tuned_m_s: f64,
+    /// What filling up half a tank cost, in cents.
+    pub filled_cents: i64,
+    /// How many frames the sessions took.
+    pub frames: u32,
+}
+
+/// The rules the car is driven by: a tank that is soon empty and that one
+/// can fills, and nobody in the way.
+const DRIVEN_BY: [(&str, f64); 5] = [
+    ("traffic.density", 0.0),
+    ("traffic.parked_share", 0.0),
+    ("time.fixed_hour", 3.5),
+    ("fuel.tank_l", 4.0),
+    ("fuel.burns", 100.0),
+];
+
+/// Gets into the car, puts the foot down for a while, and says how fast it
+/// went at the end.
+fn pull_away(session: &mut Session) -> Result<Moment, String> {
+    session.set(|input| input.use_presses += 1);
+    session.until("getting in", 3.0, |m| m.activity == PlayerActivity::Driving)?;
+    session.set(|input| input.forward = 1.0);
+    session.run("pulling away", PULLS_FOR_S)
+}
+
+/// Uses up a tank, a can of petrol and an engine kit on the adapter
+/// `physics` makes and reports what they did, or says what went wrong.
+pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<GarageReport, String> {
+    use PlayerActivity::OnFoot;
+    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+        config.carries = vec![("engine-kit".to_owned(), 3), ("petrol-can".to_owned(), 1)];
+        for (rule, value) in DRIVEN_BY {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.run("the car being put out", 2.0)?;
+    let parked: SaveGame = resource(&session);
+    let weighed = f64::from(session.status().slowed);
+    expect((0.1..0.4).contains(&weighed), || {
+        format!("a heavy bag takes {weighed:.2} of someone's pace")
+    })?;
+    walk_to(&mut session, "walking to the car", (2.0, 5.0), 0.5, 20.0)?;
+
+    let made = pull_away(&mut session)?;
+    expect((0.05..1.0).contains(&made.fuel), || {
+        format!("the tank is {:.2} full after a few seconds", made.fuel)
+    })?;
+    session.until("the tank running dry", 60.0, |m| m.fuel <= 0.0)?;
+    let halted = session.until("rolling to a halt", 90.0, |m| m.speed_m_s.abs() < 0.5)?;
+    let told = session.status().prompt;
+    expect(told.contains("tank is empty"), || {
+        format!("the driver is not told that the tank is empty: {told:?}, {halted:?}")
+    })?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+    });
+    session.until("getting out", 3.0, |m| m.activity == OnFoot)?;
+    session.run("standing by the car", 0.5)?;
+
+    let poured = from_bag(&mut session, "Can of petrol", false)?;
+    expect(
+        poured
+            .panel
+            .iter()
+            .any(|line| line.contains("The tank is 100% full")),
+        || format!("a can did not fill the tank: {:?}", poured.panel),
+    )?;
+    for stage in 1..=3 {
+        let fitted = from_bag(&mut session, "Engine tuning kit", false)?;
+        let says = format!("Stage {stage} of 3");
+        expect(fitted.panel.iter().any(|line| line.contains(&says)), || {
+            format!("the engine kit was not fitted: {:?}", fitted.panel)
+        })?;
+    }
+    session.run("the bag being weighed", 0.2)?;
+    let lighter = f64::from(session.status().slowed);
+    expect(lighter == 0.0, || {
+        format!("with the parts gone the bag still takes {lighter:.2} of their pace")
+    })?;
+    let again = pull_away(&mut session)?;
+    expect(again.speed_m_s > 5.0, || {
+        format!("with petrol in it the car still does not go: {again:?}")
+    })?;
+    session.run("the game being kept", 2.0)?;
+    let game: SaveGame = resource(&session);
+    let kept = game.car.map(|car| car.fit);
+    expect(
+        kept.is_some_and(|fit| fit.stages == [3, 0, 0] && (0.0..1.0).contains(&fit.fuel)),
+        || format!("the parts and the tank are not kept: {kept:?}"),
+    )?;
+    let mut frames = session.frames;
+    drop(session);
+
+    // From the same place with the better engine.
+    let mut better = parked;
+    let parts = kept.unwrap_or_default().stages;
+    if let Some(car) = &mut better.car {
+        car.fit = CarFit {
+            fuel: 1.0,
+            stages: parts,
+        };
+    }
+    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+        config.load = Some(better);
+        for (rule, value) in DRIVEN_BY {
+            let _ = config.rules.set(rule, value);
+        }
+        // It must not run dry on the way.
+        let _ = config.rules.set("fuel.burns", 1.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.run("the car being put out", 2.0)?;
+    walk_to(&mut session, "walking to the car", (2.0, 5.0), 0.5, 20.0)?;
+    let tuned = pull_away(&mut session)?;
+    expect(tuned.speed_m_s > made.speed_m_s * 1.05, || {
+        format!(
+            "a better engine reached {:.1} m/s and the old one {:.1}",
+            tuned.speed_m_s, made.speed_m_s
+        )
+    })?;
+    frames += session.frames;
+    drop(session);
+
+    // Beside a filling station.
+    let mut coast = Coast::with_town()?;
+    coast.shop_kind = ShopKind::Fuel;
+    let at = |east_m: f64| coast.place(SHOP_EAST_M + east_m, SHOP_NORTH_M - 12.0);
+    let (here, car) = (at(0.0), at(3.0));
+    let save = SaveGame {
+        latitude_rad: here.latitude_rad,
+        longitude_rad: here.longitude_rad,
+        health: 1.0,
+        money_cents: 10_000,
+        car: Some(SavedCar {
+            latitude_rad: car.latitude_rad,
+            longitude_rad: car.longitude_rad,
+            height_m: None,
+            heading_rad: 0.0,
+            health: 1.0,
+            look: None,
+            fit: CarFit {
+                fuel: HALF_FULL,
+                stages: [0, 1, 0],
+            },
+        }),
+        ..game
+    };
+    let mut pump = Session::start(physics(), coast, |config| config.load = Some(save))?;
+    pump.until("standing by the car", 20.0, |m| m.activity == OnFoot)?;
+    pump.run("the town settling", 1.0)?;
+    pump.set(|input| input.use_presses += 1);
+    pump.run("looking the car over", 0.3)?;
+    let before = pump.status();
+    let line = choice_for(&before, "Fill it up, it is 50% full")?;
+    let paid = choose(&mut pump, line)?;
+    let filled_cents = before.money_cents - paid.money_cents;
+    expect((1_000..10_000).contains(&filled_cents), || {
+        format!("filling up cost {filled_cents} cents: {:?}", paid.panel)
+    })?;
+    choose(&mut pump, 1)?;
+    let driving = pump.status();
+    expect(
+        driving.activity == PlayerActivity::Driving
+            && driving.fuel > 0.99
+            && driving.stages == [0, 1, 0],
+        || format!("the car that was filled up is not full: {driving:?}"),
+    )?;
+    frames += pump.frames;
+    Ok(GarageReport {
+        weighed,
+        made_m_s: made.speed_m_s,
+        tuned_m_s: tuned.speed_m_s,
+        filled_cents,
+        frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn a_car_runs_dry_is_filled_up_and_goes_better_with_better_parts() {
+        let report = check_garage(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(report.tuned_m_s > report.made_m_s, "{report:?}");
+    }
+}

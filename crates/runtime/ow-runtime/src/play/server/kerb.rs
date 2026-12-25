@@ -68,6 +68,9 @@ const TOLD_FOR_S: f64 = 6.0;
 /// Mixed into a tile's seed so that parked cars differ from traffic.
 const PARKED_SALT: u64 = 0x7061_726b_6564;
 
+/// Mixed into a place's seed for what is in the tank of the car there.
+const TANK_SALT: u64 = 0x7461_6e6b;
+
 /// How the parked cars stand, kept as a resource of the server's world for
 /// checks and tools to read.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -359,8 +362,9 @@ impl PlayServer {
                 (!unit.gone
                     && unit.net_id == awake.net_id
                     && unit.driver.is_none()
-                    && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M)
-                    .then_some(awake.index)
+                    && nearest(&watchers, unit.place.to_ecef()) > LEFT_BEYOND_M
+                    && !self.is_by_a_home(unit.place.to_ecef()))
+                .then_some(awake.index)
             })
             .collect();
         for index in left {
@@ -390,7 +394,12 @@ impl PlayServer {
         self.kerb.empty.insert(key);
         // Whatever the number stood for before has nothing to do with this.
         self.car_put_down_going(index, Vec3::ZERO);
-        if let Some(unit) = self.cars.get(index) {
+        let least = self.garage.fuel.found_least.clamp(0.0, 1.0);
+        if let Some(unit) = self.cars.get_mut(index) {
+            // Nobody leaves every car with a full tank.
+            let seed = tile_seed(key.0) ^ TANK_SALT ^ (u64::from(key.1) << 32);
+            let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
+            unit.fuel_l = self.garage.fuel.tank() * (least + (1.0 - least) * share);
             self.kerb.awake.push(Awake {
                 index,
                 net_id: unit.net_id,

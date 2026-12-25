@@ -18,6 +18,11 @@ rule_struct! {
         arms_n: 500.0,
         /// The share of their speed someone with the heaviest load keeps.
         loaded_pace: 0.5,
+        /// What a bag may weigh before it slows whoever carries it, in
+        /// kilograms.
+        bag_free_kg: 60.0,
+        /// The share of their speed someone with the fullest bag keeps.
+        bag_pace: 0.7,
         /// The energy a throw gives something, in joules.
         throw_j: 140.0,
         /// The fastest anything heavy is thrown, in metres per second.
@@ -53,6 +58,14 @@ impl HandlingRules {
     pub fn pace(&self, mass_kg: f64) -> f64 {
         let load = (mass_kg / self.lift_kg.max(1e-3)).clamp(0.0, 1.0);
         1.0 - load * (1.0 - self.loaded_pace.clamp(0.0, 1.0))
+    }
+
+    /// The share of their usual speed someone keeps whose bag weighs
+    /// `mass_kg`, when it may weigh `most_kg` at the most.
+    pub fn pace_with_bag(&self, mass_kg: f64, most_kg: f64) -> f64 {
+        let free_kg = self.bag_free_kg.max(0.0);
+        let over = ((mass_kg - free_kg) / (most_kg - free_kg).max(1e-3)).clamp(0.0, 1.0);
+        1.0 - over * (1.0 - self.bag_pace.clamp(0.0, 1.0))
     }
 
     /// How fast something of `mass_kg` is thrown, in metres per second.
@@ -119,6 +132,16 @@ mod tests {
         }
         assert!((at - hands).length() < 0.02, "{at:?}");
         assert!(velocity.length() < 0.05);
+    }
+
+    #[test]
+    fn a_bag_slows_only_once_it_is_heavy() {
+        let rules = HandlingRules::default();
+        assert_eq!(rules.pace_with_bag(56.0, 90.0), 1.0);
+        assert!((rules.pace_with_bag(75.0, 90.0) - 0.85).abs() < 1e-9);
+        assert!((rules.pace_with_bag(120.0, 90.0) - 0.7).abs() < 1e-9);
+        // A bag that may never weigh more than what is free slows nobody.
+        assert_eq!(rules.pace_with_bag(40.0, 40.0), 1.0);
     }
 
     #[test]

@@ -9,7 +9,9 @@ mod about;
 mod appearance;
 mod bans;
 mod errand;
+mod fit;
 mod handover;
+mod home;
 mod lobby;
 mod look;
 mod moderators;
@@ -25,10 +27,12 @@ pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
 pub use errand::KeptErrand;
+pub use fit::CarFit;
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
     MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
 };
+pub use home::KeptHome;
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,

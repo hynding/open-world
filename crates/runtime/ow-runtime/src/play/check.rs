@@ -50,9 +50,11 @@ mod equipment;
 mod fence;
 mod fire;
 mod fishing;
+mod garage;
 mod handover;
 mod haul;
 mod helicopter;
+mod home;
 mod junctions;
 mod kerb;
 mod knock;
@@ -117,9 +119,11 @@ pub use fence::{
 };
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use garage::{GarageReport, check_garage};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use helicopter::{HelicopterReport, check_helicopter};
+pub use home::{HomeReport, check_home};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
@@ -358,6 +362,8 @@ pub(super) struct Coast {
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
+    /// What the shop deals in.
+    shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
@@ -425,6 +431,7 @@ impl Coast {
             tram_tracks: false,
             bus_road: false,
             bench_at_m: None,
+            shop_kind: ShopKind::Grocery,
             deck_north_m: None,
         })
     }
@@ -456,7 +463,7 @@ impl Coast {
             edge: 0,
             along: 0.5,
             floor_m: block.base_m,
-            kind: ShopKind::Grocery.index(),
+            kind: self.shop_kind.index(),
             seed: 41,
         };
         (block, place)
