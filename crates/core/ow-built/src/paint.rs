@@ -966,7 +966,8 @@ mod tests {
 
     #[test]
     fn a_track_has_rails_that_lie_in_the_road_across_and_sleepers_that_do_not() {
-        let mut tile = street(RoadKind::Rail);
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Rail;
         let line: Vec<RoadPoint> = tile.roads[0].points.clone();
         let of = |tile: &BuiltTile, color: [u8; 3]| {
             let color = linear(color, 1.0);

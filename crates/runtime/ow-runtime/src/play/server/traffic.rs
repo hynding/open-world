@@ -1190,19 +1190,9 @@ impl Traffic {
     ) {
         // What is in the way, and whether it is parked: left standing
         // with nobody in it, which a driver goes round without stopping.
-        let others: Vec<(DVec3, Track, bool, bool, bool, Option<f64>, f64)> = in_the_way
+        let others: Vec<(DVec3, &InTheWay)> = in_the_way
             .iter()
-            .map(|thing| {
-                (
-                    thing.place.to_ecef(),
-                    thing.track,
-                    thing.parked,
-                    thing.driven,
-                    thing.moving,
-                    thing.heading_rad,
-                    thing.speed_m_s,
-                )
-            })
+            .map(|thing| (thing.place.to_ecef(), thing))
             .collect();
         let of_a_car_m = (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5);
         let places: Vec<Placed> = self
@@ -1511,7 +1501,16 @@ impl Traffic {
                 }
             }
             let mut parked_ahead = false;
-            for (at, track, parked, driven, moving, heading, speed_m_s) in &others {
+            for (at, thing) in &others {
+                let InTheWay {
+                    track,
+                    parked,
+                    driven,
+                    moving,
+                    speed_m_s,
+                    heading_rad: heading,
+                    ..
+                } = thing;
                 if passes {
                     let (along_m, aside) = from_car(*at);
                     let along = heading.map_or(1.0, |heading| (heading - own_heading).cos());
