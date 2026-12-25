@@ -9,6 +9,7 @@
 use crate::ClientPorts;
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{Building, Road};
+use ow_destruction::{DamageBook, ObjectKind};
 use ow_ecology::{
     CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
 };
@@ -108,6 +109,10 @@ pub struct FloraLayer {
     year: YearModel,
     /// The last cell looked at for changed ground.
     checked: Option<TileId>,
+    /// The numbers of the trees brought down in each cell, and the count of
+    /// damage records they were read from.
+    felled: BTreeMap<TileId, BTreeSet<u32>>,
+    damage_seen: Option<u64>,
     waiting: usize,
 }
 
@@ -143,6 +148,8 @@ impl FloraLayer {
             weather: WeatherModel::new(Climate::santa_monica(), 0, WeatherRules::default()),
             year: YearModel::new(EcologyRules::default()),
             checked: None,
+            felled: BTreeMap::new(),
+            damage_seen: None,
             waiting: 0,
         }
     }
@@ -187,6 +194,33 @@ impl FloraLayer {
             Some((_, number)) => self.season = Some((now, number + 1)),
             None => self.season = Some((now, 1)),
         }
+    }
+
+    /// Says which trees have been brought down, with a count that goes up
+    /// with each new record. Cells where that differs are drawn again.
+    pub fn show_damage(&mut self, (damage, count): (&DamageBook, u64)) {
+        if self.damage_seen == Some(count) {
+            return;
+        }
+        self.damage_seen = Some(count);
+        let felled: BTreeMap<TileId, BTreeSet<u32>> = damage
+            .tiles()
+            .filter(|(cell, _)| cell.level == CELL_LEVEL)
+            .map(|(cell, held)| {
+                let down = held.iter().filter(|(key, condition)| {
+                    key.kind == ObjectKind::Tree && condition.is_destroyed()
+                });
+                (cell, down.map(|(key, _)| key.index).collect())
+            })
+            .filter(|(_, down): &(TileId, BTreeSet<u32>)| !down.is_empty())
+            .collect();
+        for (id, drawn) in &mut self.drawn {
+            let cell = id.ancestor_at(CELL_LEVEL).unwrap_or(*id);
+            if felled.get(&cell) != self.felled.get(&cell) {
+                drawn.look = 0;
+            }
+        }
+        self.felled = felled;
     }
 
     /// How the land stands in the season drawn, once that has been said.
@@ -359,7 +393,7 @@ impl FloraLayer {
                 survey,
                 (*id, *detail),
                 (&season, look),
-                self.density,
+                (self.density, self.felled.get(&cell)),
                 fineness_under(land, &id.bounds()),
             );
             self.waiting -= 1;
@@ -416,10 +450,15 @@ fn make(
     survey: &LandSurvey,
     (id, detail): (TileId, Detail),
     (season, look): (&Season, u64),
-    density: f64,
+    (density, felled): (f64, Option<&BTreeSet<u32>>),
     fineness: (u8, u8),
 ) -> Drawn {
-    let plants = survey.plants(id, detail, density);
+    let mut plants = survey.plants(id, detail, density);
+    if let Some(felled) = felled {
+        for plant in &mut plants {
+            plant.felled = plant.kind.form() == PlantForm::Tree && felled.contains(&plant.number);
+        }
+    }
     let mut drawn = Drawn {
         detail,
         look,
@@ -494,5 +533,73 @@ fn casts_shadow(form: PlantForm, detail: Detail) -> bool {
         ),
         Detail::Middle => form == PlantForm::Tree,
         Detail::Far => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_destruction::{Condition, ObjectKey};
+
+    /// Land that rises gently to the north, all of it known, with a canyon
+    /// every few hundred metres.
+    struct Hills;
+
+    impl Land for Hills {
+        fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+            let north_m = (latitude_rad - 34.06_f64.to_radians()) * METRES_PER_RAD;
+            let east_m = (longitude_rad + 118.53_f64.to_radians()) * METRES_PER_RAD * 0.83;
+            Some(200.0 + 0.1 * north_m + 0.5 * (east_m.rem_euclid(300.0) - 150.0).abs())
+        }
+
+        fn fineness(&self, _: f64, _: f64) -> (u8, u8) {
+            (14, 16)
+        }
+
+        fn built_in(&self, _: &GeoRect, _: &mut dyn FnMut(&[Building], &[Road])) {}
+    }
+
+    #[test]
+    fn felled_trees_are_drawn_as_stumps_until_the_damage_is_mended() {
+        let mut ports = ClientPorts::null();
+        let mut flora = FloraLayer::new();
+        flora.set_season(WorldTime::from_unix_seconds(1.712e9), Some(Growth::SPRING));
+        let eye = Geodetic::from_degrees(34.06, -118.53, 280.0).to_ecef();
+        let mut settle = |flora: &mut FloraLayer| {
+            for _ in 0..500 {
+                flora.update(&mut ports, eye, &Hills);
+                if flora.waiting == 0 {
+                    break;
+                }
+            }
+            flora.stats()
+        };
+        let whole = settle(&mut flora);
+        assert!(whole.plants > 0, "{whole:?}");
+
+        // Bring down every tree there could be.
+        let cells: BTreeSet<TileId> = flora
+            .drawn
+            .keys()
+            .filter_map(|id| id.ancestor_at(CELL_LEVEL))
+            .collect();
+        let mut book = DamageBook::new();
+        for cell in cells {
+            for number in 0..2_000 {
+                let mut condition = Condition::default();
+                let _ = condition.hit(1.0);
+                book.set(cell, ObjectKey::new(ObjectKind::Tree, number), condition);
+            }
+        }
+        flora.show_damage((&book, 1));
+        let felled = settle(&mut flora);
+        assert_eq!(felled.plants, whole.plants);
+        assert!(
+            felled.triangles < whole.triangles,
+            "{felled:?} after {whole:?}"
+        );
+
+        flora.show_damage((&DamageBook::new(), 2));
+        assert_eq!(settle(&mut flora), whole);
     }
 }

@@ -44,6 +44,12 @@ pub struct Plant {
     pub radius_m: f64,
     /// Its own number, 0 to 1, for what differs between two of a kind.
     pub own: f64,
+    /// Its number in its cell, the same at every detail and whatever else
+    /// grows there.
+    pub number: u32,
+    /// Whether it has been brought down: a tree is then a stump, and
+    /// anything else is gone.
+    pub felled: bool,
 }
 
 /// The share of places in each layer that carry a plant, by community.
@@ -108,8 +114,11 @@ pub fn plants_in(
         Detail::Near => 3,
     };
     let mut plants = Vec::new();
+    let mut numbered = 0;
     for (layer, rows) in ROWS.into_iter().enumerate().take(layers) {
         let layer_seed = seed.fork(layer as u64);
+        let first = numbered;
+        numbered += rows * rows;
         for place in 0..rows * rows {
             let mut rng = layer_seed.fork(place as u64);
             let chance = rng.next_f64();
@@ -166,6 +175,8 @@ pub fn plants_in(
                 height_m,
                 radius_m,
                 own: rng.next_f64(),
+                number: (first + place) as u32,
+                felled: false,
             });
         }
     }

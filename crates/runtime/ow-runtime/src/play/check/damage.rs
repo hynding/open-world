@@ -8,7 +8,7 @@
 //! player.
 
 use super::{Coast, LEVEL, Session, expect, lock};
-use crate::play::DamageWatch;
+use crate::play::{DamageWatch, ThicketWatch};
 use ow_destruction::DamageBook;
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
@@ -22,6 +22,10 @@ const RINGS: u32 = 6;
 /// How far north of the start the row of young trees stands, in metres:
 /// outside the tiles kept around the start.
 const SAPLINGS_NORTH_M: f64 = 700.0;
+/// How fast the car goes on through the woods beyond, in metres per second,
+/// and how far to the side of a tree there it keeps its middle, in metres.
+const WOODS_M_S: f64 = 14.0;
+const CLEAR_OF_TREES_M: f64 = 3.0;
 
 /// What the damage check measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +65,28 @@ fn saved(session: &Session) -> Result<SaveGame, String> {
 
 fn told(session: &Session) -> DamageBook {
     lock(&session.shared).damage.clone()
+}
+
+/// How a driver steers to go on north between the wild trees, which are too
+/// stout to be driven through: -1 is hard left and 1 hard right.
+fn round_the_trees(session: &Session, moment: &super::Moment) -> f32 {
+    let frame = ow_geo::LocalFrame::at(session.coast.place(moment.east_m, moment.north_m));
+    let nearest = session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<ThicketWatch>())
+        .into_iter()
+        .flat_map(|seen| &seen.trees)
+        .map(|(place, _)| frame.to_local(place.to_ecef()))
+        .filter(|tree| tree.z < 1.0 && tree.x.abs() < CLEAR_OF_TREES_M)
+        .max_by(|a, b| a.z.total_cmp(&b.z));
+    // North, or to whichever side of the tree is nearer.
+    let way = nearest.map_or(0.0, |tree| {
+        let past = tree.x - CLEAR_OF_TREES_M.copysign(tree.x);
+        past.atan2((-tree.z).max(4.0))
+    });
+    let off = way - moment.course_rad.unwrap_or(0.0);
+    (off * 2.0).clamp(-1.0, 1.0) as f32
 }
 
 /// Fells a tree with a car on `physics`, drops and reads back its tile,
@@ -141,8 +167,16 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
     )?;
 
     // On north until the trees' tiles are two tiles behind, and wait for
-    // them to be dropped.
-    let tiles: Vec<TileId> = book.tiles().map(|(tile, _)| tile).collect();
+    // them to be dropped. A wild tree brought down beside them is kept under
+    // its cell, which is no tile of the map.
+    let tiles: Vec<TileId> = book
+        .tiles()
+        .map(|(tile, _)| tile)
+        .filter(|tile| tile.level == LEVEL)
+        .collect();
+    expect(!tiles.is_empty(), || {
+        format!("none of the grove's own trees is down: {book:?}")
+    })?;
     let far_row = tiles.iter().map(|tile| tile.y).max().unwrap_or(0) + 2;
     let row_of = |session: &Session, north_m: f64| {
         let at = session.coast.place(3.5, north_m);
@@ -155,10 +189,20 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
         }
         if let Some(moment) = session.step()? {
             north_m = moment.north_m;
+            let right = round_the_trees(&session, &moment);
+            session.set(|input| {
+                input.right = right;
+                input.forward = if moment.speed_m_s > WOODS_M_S {
+                    0.0
+                } else {
+                    1.0
+                };
+            });
         }
     }
     session.set(|input| {
         input.forward = 0.0;
+        input.right = 0.0;
         input.jump = true;
     });
     session.until("stopping the car", 30.0, |m| m.speed_m_s < 0.3)?;

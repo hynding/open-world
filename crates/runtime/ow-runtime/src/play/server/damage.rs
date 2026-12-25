@@ -13,7 +13,7 @@
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, TreeKind, fittings,
+    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, Tree, TreeKind, fittings,
     panels, street_lights, timber_poles, trunk_of,
 };
 use ow_destruction::{
@@ -139,6 +139,12 @@ pub struct DamageWatch {
 
 /// Something that stands: its tile and what it is there.
 type StandingKey = (TileId, ObjectKey);
+
+/// Whether it is a wild tree, which is kept under its cell: cells are finer
+/// than any tile of the map.
+fn is_wild(key: &StandingKey) -> bool {
+    key.0.level == ow_ecology::CELL_LEVEL
+}
 
 /// What stands on a trunk or a post.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -430,7 +436,7 @@ impl Damage {
     fn look(
         &mut self,
         places: &[Geodetic],
-        tiles: &[(&BuiltTile, &[Post])],
+        tiles: &[(TileId, &[Tree], &[Post])],
         cars: &[(DVec3, Quat, (f64, f64))],
         physics: &mut dyn PhysicsPort,
     ) {
@@ -445,16 +451,20 @@ impl Damage {
         let far: Vec<StandingKey> = self
             .trunks
             .iter()
-            .filter(|(_, trunk)| nearest(trunk.foot_ecef) > TRUNKS_DROP_BEYOND_M)
+            .filter(|(key, trunk)| {
+                nearest(trunk.foot_ecef) > TRUNKS_DROP_BEYOND_M
+                    // Wild plants can be switched off.
+                    || is_wild(key) && !tiles.iter().any(|(tile, ..)| *tile == key.0)
+            })
             .map(|(key, _)| *key)
             .collect();
         for key in far {
             self.drop_trunk(key, physics);
         }
-        for (tile, posts) in tiles {
+        for (tile, trees, posts) in tiles {
             // A tile none of whose corners or middle is in reach has no
             // tree in reach either; its trees are not looked at one by one.
-            let bounds = tile.id.bounds();
+            let bounds = tile.bounds();
             let reach_rad = (TRUNKS_WITHIN_M + 1.0) / super::EARTH_RADIUS_M;
             let wide = bounds.expanded(reach_rad / bounds.center().latitude_rad.cos().max(0.01));
             if !places
@@ -463,7 +473,7 @@ impl Damage {
             {
                 continue;
             }
-            let trees = tile.trees.iter().enumerate().filter_map(|(index, tree)| {
+            let trees = trees.iter().enumerate().filter_map(|(index, tree)| {
                 let (radius_m, bare_m) = trunk_of(tree)?;
                 Some((
                     Self::tree_key(index as u32),
@@ -474,13 +484,13 @@ impl Damage {
             });
             let posts = posts.iter().copied();
             for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
-                let key = (tile.id, object);
+                let key = (*tile, object);
                 let foot =
                     Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m.into());
                 let foot_ecef = foot.to_ecef();
                 if nearest(foot_ecef) > TRUNKS_WITHIN_M
                     || self.trunks.contains_key(&key)
-                    || self.book.condition(tile.id, object).is_destroyed()
+                    || self.book.condition(*tile, object).is_destroyed()
                 {
                     continue;
                 }
@@ -541,9 +551,20 @@ impl Damage {
         Some(trunk)
     }
 
-    /// How many trees near the players have trunks to run into.
+    /// How many of the map's trees and street things near the players can
+    /// be run into. Wild trees are not counted.
     pub(super) fn trunk_count(&self) -> usize {
-        self.trunks.len()
+        self.trunks.keys().filter(|key| !is_wild(key)).count()
+    }
+
+    /// The solid wild trees: each one's foot and its trunk's radius in
+    /// metres.
+    pub(super) fn wild_trunks(&self) -> Vec<(Geodetic, f64)> {
+        self.trunks
+            .iter()
+            .filter(|(key, trunk)| is_wild(key) && trunk.body.is_some())
+            .map(|(_, trunk)| (trunk.foot, trunk.radius_m))
+            .collect()
     }
 
     /// What each body of what stands or lies loose is made of.
@@ -914,10 +935,15 @@ impl PlayServer {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
-            let built: Vec<(&BuiltTile, &[Post])> = self
+            let wild = self
+                .thicket
+                .standing()
+                .map(|(id, trees)| (id, [].as_slice(), trees));
+            let built: Vec<(TileId, &[Tree], &[Post])> = self
                 .ground
                 .built_worked()
-                .map(|(tile, worked)| (tile, worked.posts.as_slice()))
+                .map(|(tile, worked)| (tile.id, tile.trees.as_slice(), worked.posts.as_slice()))
+                .chain(wild)
                 .collect();
             let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
             let standing: Vec<(DVec3, Quat, (f64, f64))> = self

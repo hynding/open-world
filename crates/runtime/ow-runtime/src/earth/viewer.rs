@@ -1117,6 +1117,7 @@ impl EarthViewer {
             terrain,
             built: self.built.as_ref(),
         };
+        self.flora.show_damage(context.damage);
         self.flora.update(context.ports, self.camera.eye(), &land);
         let stats = self.flora.stats();
         let telemetry = &mut context.ports.telemetry;
