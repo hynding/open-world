@@ -114,3 +114,4 @@ core crate, and any exception to the engineering standards.
 | [0152](0152-players-own-houses.md) | Players own houses |
 | [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
 | [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
+| [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |

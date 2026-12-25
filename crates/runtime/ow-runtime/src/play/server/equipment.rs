@@ -717,6 +717,29 @@ impl PlayServer {
         world.insert_resource(equipment.watch.clone());
     }
 
+    /// What is drawn on a player: what they hold and wear.
+    pub(super) fn drawn_on(&self, peer: PeerId) -> impl Iterator<Item = Entity> + '_ {
+        let shown = self.equipment.shown.get(&peer);
+        shown.into_iter().flatten().map(|thing| thing.entity)
+    }
+
+    /// The nets round people within `within_m` metres of any of `viewers`,
+    /// given in Earth-centred metres.
+    pub(super) fn nets_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+        within_m: f64,
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.equipment
+            .wrapped
+            .iter()
+            .filter(move |net| {
+                let at = net.place.to_ecef();
+                viewers.iter().any(|eye| eye.distance(at) <= within_m)
+            })
+            .map(|net| net.entity)
+    }
+
     /// Keeps what is drawn on each player in step with what they hold and
     /// wear. What is worn on the body is drawn as the figure's own colour.
     fn show_carried(&mut self, world: &mut World) {

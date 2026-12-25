@@ -546,9 +546,10 @@ impl PlayServer {
             } else if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
                 carriage.place = unit.place;
                 (carriage.within_m, carriage.room) = match unit.craft {
-                    Craft::Boat(_) | Craft::Sub(_) | Craft::Plane { .. } => {
-                        (GETS_ABOARD_WITHIN_M, usize::MAX)
-                    }
+                    Craft::Boat(_)
+                    | Craft::Sub(_)
+                    | Craft::Plane { .. }
+                    | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
                     // One sits behind whoever rides a motorcycle.
                     Craft::Bike(_) => (GETS_IN_WITHIN_M, 1),
                     Craft::Cycle(_) => return None,

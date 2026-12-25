@@ -11,7 +11,7 @@ use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
     bike_controls, boat_controls, canopy_controls, freefall_controls, freefall_pitch_rad,
-    helicopter_controls, jetpack_controls, plane_controls, stand_on_jets, sub_controls,
+    helicopter_controls, jetpack_controls, plane_controls, run_dry, stand_on_jets, sub_controls,
     wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
@@ -32,8 +32,8 @@ use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, StandIn};
 use ow_vehicles::{
-    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Sub, SubControls,
-    SubRules,
+    BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, FuelRules, Sub,
+    SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -561,9 +561,36 @@ pub(super) struct CraftUnit {
     pub(super) net_id: NetId,
     pub(super) rider: Option<PeerId>,
     pub(super) place: Geodetic,
+    /// How full its tank is, 0 to 1, if it has one.
+    pub(super) fuel: f64,
 }
 
 impl CraftUnit {
+    /// How much its tank holds, in litres. Nothing for what burns no petrol.
+    pub(super) fn tank_l(&self, rules: &FuelRules) -> Option<f64> {
+        let holds_l = match self.craft {
+            Craft::Bike(_) => rules.bike_tank_l,
+            Craft::Boat(_) => rules.boat_tank_l,
+            Craft::Cycle(_) | Craft::Plane { .. } | Craft::Helicopter { .. } | Craft::Sub(_) => {
+                return None;
+            }
+        };
+        rules.is_burnt().then_some(holds_l.max(1.0))
+    }
+
+    /// Whether it has a tank with nothing in it.
+    pub(super) fn is_dry(&self, rules: &FuelRules) -> bool {
+        self.fuel <= 0.0 && self.tank_l(rules).is_some()
+    }
+
+    /// Takes what an engine that gives `power_w` watts burnt in `dt` seconds
+    /// out of the tank.
+    fn burn(&mut self, power_w: f64, dt: f64, rules: &FuelRules) {
+        if let Some(holds_l) = self.tank_l(rules) {
+            self.fuel = (self.fuel - rules.burnt_l(power_w, dt) / holds_l).max(0.0);
+        }
+    }
+
     /// What a player in this vehicle would be doing.
     pub(super) fn craft_activity(&self) -> PlayerActivity {
         self.craft.activity()
@@ -686,6 +713,9 @@ impl PlayServer {
                 -1.0
             };
         }
+        if let Some(unit) = self.ridden(player) {
+            return unit.tank_l(rules).map_or(-1.0, |_| unit.fuel as f32);
+        }
         match &player.air {
             Some(Air::Jetpack(pack)) => {
                 (pack.fuel_kg / self.gear.jetpack.fuel_kg.max(1e-6)).clamp(0.0, 1.0) as f32
@@ -719,6 +749,12 @@ impl PlayServer {
                     "Press E to jump out".to_owned()
                 }
                 Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
+                Craft::Boat(_) if unit.is_dry(&self.garage.fuel) => {
+                    "The tank is empty, so you paddle".to_owned()
+                }
+                _ if slow && unit.is_dry(&self.garage.fuel) => {
+                    "The tank is empty. Press E to get out".to_owned()
+                }
                 _ if slow => "Press E to get out".to_owned(),
                 _ => String::new(),
             });
@@ -1057,6 +1093,7 @@ impl PlayServer {
             net_id,
             rider: None,
             place,
+            fuel: 1.0,
         });
         self.crafts.len() - 1
     }
@@ -1402,6 +1439,16 @@ impl PlayServer {
                 people: &[],
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
+            let dry = unit.is_dry(&self.garage.fuel);
+            let on_water = matches!(unit.craft, Craft::Boat(_));
+            let input = input.map(|input| {
+                if dry {
+                    run_dry(&input, on_water)
+                } else {
+                    input
+                }
+            });
+            let mut power_w = 0.0;
             let height = unit.place.height_m;
             let pedalled = matches!(unit.craft, Craft::Cycle(_));
             let (position, rotation) = match &mut unit.craft {
@@ -1613,6 +1660,9 @@ impl PlayServer {
                         .as_ref()
                         .map_or(BoatControls::default(), boat_controls);
                     let faced_rad = boat.heading_rad;
+                    if !dry {
+                        power_w = boat.power_w(&controls, &gear.boat);
+                    }
                     boat.step(dt, &gear.boat, &controls, level, level - bottom);
                     let hull = Hull {
                         length_m: gear.boat.length_m,
@@ -1728,6 +1778,9 @@ impl PlayServer {
                         },
                         bike_controls,
                     );
+                    if !pedalled {
+                        power_w = bike.power_w(&controls, &moving);
+                    }
                     let (east, south) = bike.step(dt, &moving, &controls, slope);
                     let mut motion = DVec3::new(east, 0.0, south);
                     let feet = DVec3::new(0.0, here, 0.0);
@@ -1777,6 +1830,9 @@ impl PlayServer {
                 }
             };
             unit.place = place_of(&frame, position);
+            if unit.rider.is_some() {
+                unit.burn(power_w, dt, &self.garage.fuel);
+            }
             if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
                 transform.translation = unit.place.to_ecef();
                 transform.rotation = rotation;

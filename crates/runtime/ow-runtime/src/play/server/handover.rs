@@ -80,6 +80,8 @@ pub(super) struct HeldAcross {
     car_size: Option<(Vec3, f32)>,
     /// Whether it is a person.
     person: bool,
+    /// Whether it is something a person has in the hand or on them.
+    carried: bool,
     /// Where it is and which way it faces.
     pub(super) transform: Transform,
     /// Where it was when it last moved, in Earth-centred metres, and
@@ -144,6 +146,11 @@ impl PlayServer {
                     names.push((player.net_id, member.name.clone()));
                 }
                 let mut theirs = vec![(player.entity, player.net_id)];
+                // What they hold and wear, which goes with them.
+                theirs.extend(self.drawn_on(*peer).filter_map(|thing| {
+                    let shown = context.world.get::<ow_session::Replicated>(thing)?;
+                    Some((thing, shown.id))
+                }));
                 // And their limbs, while they lie limp.
                 theirs.extend(player.ragdoll.iter().flat_map(|ragdoll| {
                     ragdoll.limbs().iter().filter_map(|limb| {
@@ -182,7 +189,8 @@ impl PlayServer {
                 .cloned()
                 .unwrap_or_default();
             let mut roaming = Vec::new();
-            for entity in self.roaming_near(&theirs) {
+            let nets = self.nets_near(&theirs, VIEW_OVER_M);
+            for entity in self.roaming_near(&theirs).into_iter().chain(nets) {
                 let (Some(transform), Some(appearance), Some(replicated)) = (
                     context.world.get::<Transform>(entity),
                     context.world.get::<Appearance>(entity),
@@ -353,7 +361,15 @@ impl PlayServer {
             .unwrap_or_default();
         let with_bodies = context.ports.physics.capabilities().collisions;
         let mut still = std::collections::BTreeSet::new();
-        for (from, roams, entity) in shown {
+        for (from, roams, mut entity) in shown {
+            if let Appearance::Carried { by, .. } = &mut entity.appearance {
+                // Whoever has it is known by another number here. They were
+                // put into the world before it, so theirs comes first.
+                let Some(holder) = self.across.get(&(from.clone(), by.0)) else {
+                    continue;
+                };
+                *by = holder.id;
+            }
             let key = (from, entity.id.0);
             let at = entity.transform.translation;
             if let Some(held) = self.across.get_mut(&key) {
@@ -400,6 +416,7 @@ impl PlayServer {
                         ..
                     }
                 );
+                let carried = matches!(&entity.appearance, Appearance::Carried { .. });
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
                         kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
@@ -431,6 +448,7 @@ impl PlayServer {
                         roams,
                         car_size,
                         person,
+                        carried,
                         transform: entity.transform,
                         at,
                         moved_s: seconds,
@@ -474,8 +492,11 @@ impl PlayServer {
         if context.world.resource::<crate::SeenAcross>() != Some(&seen) {
             context.world.insert_resource(seen);
         }
-        let roaming = self.across.values().filter(|held| held.roams).count();
-        let told = (self.across.len() - roaming, roaming);
+        let count = |roams: bool| {
+            let of = |held: &&HeldAcross| !held.carried && held.roams == roams;
+            self.across.values().filter(of).count()
+        };
+        let told = (count(false), count(true));
         if told.0 != self.across_told.0 {
             context.ports.telemetry.log(
                 Severity::Info,
@@ -502,11 +523,12 @@ impl PlayServer {
     }
 
     /// What the neighbours show that walkers and drivers here must not
-    /// walk or drive into: everything but their townspeople.
+    /// walk or drive into: everything but their townspeople and what anyone
+    /// carries.
     pub(super) fn across_in_the_way(&self) -> impl Iterator<Item = &HeldAcross> {
         self.across
             .values()
-            .filter(|held| !(held.person && held.roams))
+            .filter(|held| !held.carried && !(held.person && held.roams))
     }
 
     /// Gives a place to every player the neighbours have handed over
@@ -692,6 +714,9 @@ impl PlayServer {
             let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
             let craft = arriving_craft(&ride, height);
             let index = self.add_craft(context, craft, place, ride.heading_rad);
+            if let Some(unit) = self.crafts.get_mut(index) {
+                unit.fuel = f64::from(ride.fuel);
+            }
             self.mount(peer, index, context);
             context.ports.telemetry.log(
                 Severity::Info,
@@ -749,10 +774,12 @@ impl PlayServer {
             // so does whoever falls, glides or surfs.
             let ride = match player.riding.map(|index| self.crafts.get(index)) {
                 None => None,
-                Some(Some(unit)) => match handed_ride(&unit.craft, unit.place.height_m) {
-                    Some(ride) => Some(ride),
-                    None => continue,
-                },
+                Some(Some(unit)) => {
+                    match handed_ride(&unit.craft, unit.place.height_m, unit.fuel) {
+                        Some(ride) => Some(ride),
+                        None => continue,
+                    }
+                }
                 Some(None) => continue,
             };
             if player.air.is_some()
@@ -897,13 +924,16 @@ fn handed_flyer(
         climb_m_s: flyer.velocity.y as f32,
         throttle: throttle.clamp(0.0, 1.0) as f32,
         on_ground,
+        // It has no tank to run dry.
+        fuel: 1.0,
     }
 }
 
 /// What a vehicle at a height above the ellipsoid, in metres, is as its
-/// rider is passed on, or nothing when it stays behind: a wrecked
+/// rider is passed on, with its tank as full as `fuel` says from 0 to 1, or
+/// nothing when it stays behind: a wrecked
 /// aeroplane does.
-fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
+fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     let still = HandedRide {
         kind: RideKind::Motorcycle,
         heading_rad: 0.0,
@@ -912,6 +942,7 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
         climb_m_s: 0.0,
         throttle: 0.0,
         on_ground: false,
+        fuel: fuel as f32,
     };
     Some(match craft {
         Craft::Bike(bike) | Craft::Cycle(bike) => HandedRide {
@@ -1058,7 +1089,7 @@ mod tests {
                 wrecked: false,
             },
         ] {
-            let ride = handed_ride(&craft, 120.0).unwrap();
+            let ride = handed_ride(&craft, 120.0, 1.0).unwrap();
             let bytes = Handover {
                 token: 1,
                 name: "Ada".to_owned(),
@@ -1095,7 +1126,8 @@ mod tests {
                     on_ground: true,
                     wrecked: true,
                 },
-                3.0
+                3.0,
+                1.0
             )
             .is_none()
         );

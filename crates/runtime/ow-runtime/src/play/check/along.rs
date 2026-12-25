@@ -5,7 +5,7 @@
 //! player and the other is left standing; both go out in the boat, and come
 //! ashore with the player. Both take the bus with the player, who pays for
 //! three, and get off with them. Last, one crosses to a neighbouring server
-//! in the player's car, and the server they left has them no more.
+//! in the player's car, with what the player holds seen from there first, and the server they left has them no more.
 
 use super::handover::{CROSSER, EDGE_EAST_M, pair_on};
 use super::strike::resource;
@@ -14,7 +14,7 @@ use super::{BUS_ROAD_EAST_M, BUS_ROAD_WIDTH_M, BUS_STOPS_NORTH_M, Coast, Session
 use crate::play::CompanyWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Boating, OnBus, OnFoot, Riding};
-use ow_session::{KeptCompanion, SaveGame};
+use ow_session::{Appearance, KeptCompanion, Replicated, SaveGame};
 
 /// Who is along in the save: two numbers that nobody on the streets has.
 const IDS: [u64; 2] = [0x0A11_0A11, 0x0B0B_0B0B];
@@ -202,6 +202,8 @@ pub fn check_along(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<AlongRe
         }
         let mut save = save.clone();
         save.company.truncate(1);
+        save.belongings = vec![("bat".to_owned(), 1)];
+        save.in_use = vec!["bat".to_owned()];
         config.load = Some(save);
     })?;
     pair.servers[0].sit_as("Ada", CROSSER);
@@ -212,6 +214,28 @@ pub fn check_along(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<AlongRe
             .map_or((0, 0), |seen| (seen.along.len(), seen.in_cars))
     };
     pair.until("someone being along", 30.0, |pair| along(pair, 0) == (1, 0))?;
+    // The bat in the player's hand is seen from over the edge, in the hand of
+    // the figure that is the player there.
+    pair.until(
+        "what the player holds being seen over the edge",
+        5.0,
+        |pair| {
+            let world = pair.servers[1].server.world();
+            let holder = world
+                .iter::<Appearance>()
+                .find_map(|(_, looks)| match looks {
+                    Appearance::Carried { by, .. } => Some(*by),
+                    _ => None,
+                });
+            world.iter::<Replicated>().any(|(entity, known)| {
+                Some(known.id) == holder
+                    && matches!(
+                        world.get::<Appearance>(entity),
+                        Some(Appearance::Figure { .. })
+                    )
+            })
+        },
+    )?;
     pair.walk_to(CAR_AT_M, 2.0)?;
     pair.run(2.0);
     pair.get_in(0)?;

@@ -205,6 +205,8 @@ pub struct HandedRide {
     pub throttle: f32,
     /// True for an aeroplane or a helicopter that stands on the ground.
     pub on_ground: bool,
+    /// How full its tank is, from 0 to 1. Full for what has none.
+    pub fuel: f32,
 }
 
 /// The lowest a handed vehicle may be said to be, in metres.
@@ -299,6 +301,7 @@ impl Handover {
                 w.f32(ride.climb_m_s);
                 w.f32(ride.throttle);
                 w.u8(u8::from(ride.on_ground));
+                w.f32(ride.fuel);
             }
         }
         w.into_bytes()
@@ -381,6 +384,7 @@ impl Handover {
                         1 => true,
                         _ => return Err(HandoverError::OutOfRange),
                     },
+                    fuel: r.f32()?,
                 };
                 let slowest = if matches!(kind, RideKind::Boat | RideKind::Submersible) {
                     -MAX_HANDED_SPEED_M_S
@@ -392,6 +396,7 @@ impl Handover {
                     || !(MIN_HANDED_HEIGHT_M..=MAX_HANDED_HEIGHT_M).contains(&ride.height_m)
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
                     || !(0.0..=1.0).contains(&ride.throttle)
+                    || !(0.0..=1.0).contains(&ride.fuel)
                     || (ride.on_ground && !kind.flies())
                     || car.is_some()
                 {
@@ -601,6 +606,7 @@ mod tests {
                 climb_m_s: -2.0,
                 throttle: 0.75,
                 on_ground: kind.flies(),
+                fuel: 0.4,
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -608,6 +614,7 @@ mod tests {
             );
             for spoil in [
                 |ride: &mut HandedRide| ride.speed_m_s = 400.0,
+                |ride: &mut HandedRide| ride.fuel = 1.5,
                 |ride: &mut HandedRide| ride.speed_m_s = -400.0,
                 |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
                 |ride: &mut HandedRide| ride.height_m = f64::NAN,

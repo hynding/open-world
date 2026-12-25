@@ -5,7 +5,7 @@ Date: 2026-12-25. Status: accepted.
 ## Decision
 
 - **Whoever is hired gets into whatever the player is in that has room**: a
-  car, a boat, a submersible, an aeroplane, a bus, a tram or a train, and one
+  car, a boat, a submersible, an aeroplane, a helicopter, a bus, a tram or a train, and one
   behind the rider of a motorcycle. A bicycle, a jetpack, a wheel and a
   carousel have no room, and they wait.
 - **The player pays each one's fare.** Someone they cannot pay for is left at

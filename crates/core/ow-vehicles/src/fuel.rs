@@ -1,4 +1,4 @@
-//! What a car burns, and what it costs to fill up.
+//! What an engine burns, and what it costs to fill a car up.
 
 use ow_rules::rule_struct;
 
@@ -6,13 +6,17 @@ use ow_rules::rule_struct;
 const PETROL_J_PER_L: f64 = 34.2e6;
 
 rule_struct! {
-    /// How cars use fuel.
+    /// How cars, motorcycles and boats use fuel.
     pub struct FuelRules under "fuel" {
-        /// How many times faster than in life a car burns fuel: 1 is as in
-        /// life, 0 never burns any and no car needs filling up.
+        /// How many times faster than in life an engine burns fuel: 1 is as
+        /// in life, 0 never burns any and nothing needs filling up.
         burns: 8.0,
         /// How much a car's tank holds, in litres.
         tank_l: 50.0,
+        /// How much a motorcycle's tank holds, in litres.
+        bike_tank_l: 16.0,
+        /// How much a boat's tank holds, in litres.
+        boat_tank_l: 90.0,
         /// The share of the energy in petrol an engine turns into work, 0 to 1.
         engine_share: 0.25,
         /// What an engine burns standing still, in litres per hour.
@@ -29,7 +33,7 @@ rule_struct! {
 }
 
 impl FuelRules {
-    /// Whether cars burn fuel at all.
+    /// Whether anything burns fuel at all.
     pub fn is_burnt(&self) -> bool {
         self.burns > 0.0
     }

@@ -147,8 +147,57 @@ impl PlayServer {
         })
     }
 
-    /// Pours a can of petrol into the car a player stands by. Returns what
-    /// to say about it.
+    /// The motorcycle or boat a player rides, or the nearest one with a tank
+    /// that they stand by when no car is nearer.
+    fn tank_at_hand(&self, player: &Player) -> Option<usize> {
+        if player.riding.is_some() {
+            return player.riding;
+        }
+        let rules = &self.garage.fuel;
+        let here = player.place.to_ecef();
+        let (index, far) = self
+            .crafts
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| unit.rider.is_none() && unit.tank_l(rules).is_some())
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M && Self::has_hands_free(player))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let own = self.cars.iter().filter(|unit| !unit.gone);
+        let car_m = own
+            .map(|unit| unit.place.to_ecef().distance(here))
+            .chain(self.kerb.in_reach(here).map(|(_, far)| far))
+            .fold(f64::INFINITY, f64::min);
+        (far < car_m).then_some(index)
+    }
+
+    /// Pours a can of petrol into the motorcycle or boat with a number.
+    /// Returns what to say about it.
+    fn pour_into_craft(&mut self, peer: PeerId, index: usize, item: &Item, litres: f64) -> String {
+        let name = &item.name;
+        let rules = self.garage.fuel;
+        let unit = self.crafts.get(index);
+        let Some(holds_l) = unit.and_then(|unit| unit.tank_l(&rules)) else {
+            return format!("{name}: this burns no petrol.");
+        };
+        if unit.is_none_or(|unit| unit.fuel >= FULL_ENOUGH) {
+            return format!("{name}: the tank is full already.");
+        }
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        let Some(unit) = self.crafts.get_mut(index) else {
+            return String::new();
+        };
+        unit.fuel = (unit.fuel + litres.max(0.0) / holds_l).min(1.0);
+        format!(
+            "{name}: poured in. The tank is {:.0}% full.",
+            unit.fuel * 100.0
+        )
+    }
+
+    /// Pours a can of petrol into what a player rides, or the car, motorcycle
+    /// or boat they stand by. Returns what to say about it.
     pub(super) fn pour_by_hand(
         &mut self,
         peer: PeerId,
@@ -157,8 +206,14 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let name = &item.name;
+        let craft = self.players.get(&peer).and_then(|p| self.tank_at_hand(p));
+        if let Some(index) = craft {
+            return self.pour_into_craft(peer, index, item, litres);
+        }
         let Some(index) = self.car_at_hand(peer, context) else {
-            return format!("{name}: for a car. Stand by one with your hands free.");
+            return format!(
+                "{name}: for a car, a motorcycle or a boat. Stand by one with your hands free."
+            );
         };
         let rules = self.garage.fuel;
         if self
