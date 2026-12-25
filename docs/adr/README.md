@@ -59,6 +59,7 @@ core crate, and any exception to the engineering standards.
 | [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |
 | [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
 | [0053](0053-shops-have-fronts.md) | Shops have fronts |
+| [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |
 | [0070](0070-bodies-can-be-joined.md) | Bodies can be joined |
 | [0071](0071-what-living-bodies-are-made-of.md) | What living bodies are made of is a crate of its own |
 | [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |

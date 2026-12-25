@@ -10,6 +10,7 @@
 //! the tile, from the same ground the terrain tiles hold, so that nothing
 //! floats or sinks.
 
+mod bridge;
 mod facade;
 mod fittings;
 mod lights;
@@ -20,6 +21,7 @@ mod polygon;
 mod shopfront;
 mod tile;
 
+pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{

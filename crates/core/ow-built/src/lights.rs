@@ -501,6 +501,7 @@ pub(crate) mod tests {
             points: vec![at(0.0), at(100.0), at(300.0)],
             width_m: 9.0,
             kind: RoadKind::Residential,
+            ..Road::default()
         }];
         tile
     }
@@ -554,6 +555,7 @@ pub(crate) mod tests {
                 .to_vec(),
             width_m: 6.0,
             kind: RoadKind::Service,
+            ..Road::default()
         });
         let numbers: Vec<u32> = street_lights(&tile).iter().map(|l| l.number).collect();
         assert_eq!(numbers, [0, 2, 4]);

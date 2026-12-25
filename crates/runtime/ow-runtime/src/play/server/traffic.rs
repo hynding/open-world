@@ -31,7 +31,7 @@ use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Sha
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, ServerArea, StandIn};
 use ow_traffic::{
-    Ahead, Driver, RoadClass, TrafficRules, length_of, place_on, share_on_road,
+    Ahead, Driver, RoadClass, TrafficRules, height_on, length_of, place_on, share_on_road,
     weather_speed_factor,
 };
 use ow_weather::Weather;
@@ -53,6 +53,18 @@ const PARK_BEYOND_M: f64 = 90.0;
 const FILL_EVERY_TICKS: u64 = 30;
 /// The shortest lane cars are put on, in metres.
 const SHORTEST_LANE_M: f64 = 40.0;
+/// The shortest one-way lane cars are put on, in metres. The map has the
+/// sides of a divided road in many pieces.
+const SHORTEST_ONE_WAY_M: f64 = 6.0;
+/// How far above or below the line of the road ahead something is that is
+/// on another road, in metres, and how much more for each metre away.
+const LEVELS_APART_M: f64 = 3.0;
+const LEVELS_APART_SHARE: f64 = 0.06;
+/// How far along their lane a driver on a motorway looks, in metres.
+const LOOK_ALONG_M: f64 = 170.0;
+/// How near the end of a lane of a motorway cars that lead into the same
+/// one settle who goes first, in metres.
+const MERGES_AT_SPEED_M: f64 = 150.0;
 /// The narrowest road that has a lane in each direction, in metres.
 const TWO_WAY_FROM_M: f64 = 5.0;
 /// How near the start of another lane a lane's end must be for a car to
@@ -139,6 +151,15 @@ const MOVE_OVER_BEFORE_M: f64 = 45.0;
 /// into, in metres, and how many seconds of closing in on top of it.
 const MOVE_OVER_ROOM_M: f64 = 5.0;
 const MOVE_OVER_LOOK_S: f64 = 3.0;
+/// How many seconds behind the next car a driver wants to be once in the
+/// other lane, and to have the one behind them be.
+const MOVE_OVER_HEADWAY_S: f64 = 0.7;
+/// How much further apart the cars in a lane of a motorway are than those on
+/// a street, as a multiple.
+const MOTORWAY_SPACING: f64 = 1.5;
+/// The clear lane ahead and behind that a car put out on a motorway needs, in
+/// seconds at the speed there.
+const APPEAR_HEADWAY_S: f64 = 2.0;
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
 /// The room a driver leaves around a person or a thing that is not a
@@ -227,8 +248,8 @@ struct Lane {
     /// middle of the road, and how many there are.
     index: usize,
     of: usize,
-    /// The height of the road at its start, in metres.
-    height_m: f64,
+    /// The height of the road at each point of its line, in metres.
+    heights: Vec<f64>,
     class: RoadClass,
     /// True when the lane runs from the line's start to its end.
     forward: bool,
@@ -248,6 +269,30 @@ struct Lane {
 }
 
 impl Lane {
+    /// How high the road is a distance along its line, in metres.
+    fn height_m(&self, along_m: f64) -> f64 {
+        height_on(&self.line, &self.heights, along_m).unwrap_or(0.0)
+    }
+
+    /// How high the road is where cars leave the lane, and where they come
+    /// onto it, in metres.
+    fn exit_height_m(&self) -> f64 {
+        self.height_m(if self.forward { self.length_m } else { 0.0 })
+    }
+
+    fn entry_height_m(&self) -> f64 {
+        self.height_m(if self.forward { 0.0 } else { self.length_m })
+    }
+
+    /// How far a car has come from where the lane starts, in metres.
+    fn gone_m(&self, along_m: f64) -> f64 {
+        if self.forward {
+            along_m
+        } else {
+            self.length_m - along_m
+        }
+    }
+
     /// Whether another lane of the same tile is beside this one: of the
     /// same road and the same way.
     fn is_beside(&self, other: &Self) -> bool {
@@ -345,6 +390,22 @@ impl Merging {
     }
 }
 
+/// Where a car is in the line of cars along its lane.
+struct LinedUp {
+    id: u64,
+    lane: (TileId, usize),
+    next: Option<(TileId, usize)>,
+    /// Whether it is still on its way to the start of the lane.
+    turning: bool,
+    /// How far it has come along the lane and how far it has left, in
+    /// metres.
+    gone_m: f64,
+    left_m: f64,
+    speed_m_s: f64,
+    /// Whether it is going nowhere.
+    stays: bool,
+}
+
 /// One car in traffic.
 struct TrafficCar {
     id: u64,
@@ -394,6 +455,8 @@ struct TrafficCar {
     /// How far the car is turned to the right of the line of the road,
     /// in radians.
     lean_rad: f64,
+    /// How steeply the road rises ahead of it, in radians.
+    slope_rad: f64,
 }
 
 /// The traffic.
@@ -546,7 +609,7 @@ impl Traffic {
                 .collect();
             let length_m = length_of(&line);
             let width = f64::from(road.width_m);
-            let two_way = width >= TWO_WAY_FROM_M;
+            let two_way = width >= TWO_WAY_FROM_M && !road.goes_one_way();
             for forward in [true, false] {
                 if (forward || two_way)
                     && let Some(stop) = stops.get(&(number, forward))
@@ -554,18 +617,32 @@ impl Traffic {
                     lights.extend(light_for(stop, &frame, &line, length_m, forward, width));
                 }
             }
-            if length_m < SHORTEST_LANE_M {
+            let shortest_m = if road.goes_one_way() {
+                SHORTEST_ONE_WAY_M
+            } else {
+                SHORTEST_LANE_M
+            };
+            if length_m < shortest_m {
                 continue;
             }
-            let of = if two_way { road.lanes_each_way() } else { 1 };
-            let height_m = f64::from(first.height_m);
+            let of = if two_way || road.goes_one_way() {
+                road.lanes_each_way()
+            } else {
+                1
+            };
+            let heights: Vec<f64> = road
+                .points
+                .iter()
+                .map(|point| f64::from(point.height_m))
+                .collect();
             let directions: &[bool] = if two_way { &[true, false] } else { &[true] };
             let ways = directions.iter().enumerate();
             for ((way, &forward), index) in ways.flat_map(|way| (0..of).map(move |i| (way, i))) {
                 let side_m = if two_way {
                     width * 0.5 * (index as f64 + 0.5) / of as f64
                 } else {
-                    0.0
+                    // The lanes of a one-way road are counted from its left.
+                    width * ((index as f64 + 0.5) / of as f64 - 0.5)
                 };
                 let world = |along: f64| {
                     place_on(&line, along, forward, side_m)
@@ -591,8 +668,12 @@ impl Traffic {
                 if index > 0 {
                     rng = rng.fork(index as u64);
                 }
-                // A road has as many cars whether it has one lane or more.
-                let every = every * of as f64;
+                // A street has as many cars whether it has one lane or more.
+                // A motorway has them in every lane.
+                let every = match class {
+                    RoadClass::Motorway => every * MOTORWAY_SPACING,
+                    _ => every * of as f64,
+                };
                 let places = (length_m / every).floor() as usize;
                 let slots = (0..places)
                     .filter_map(|place| {
@@ -616,7 +697,7 @@ impl Traffic {
                     road: number,
                     index,
                     of,
-                    height_m,
+                    heights: heights.clone(),
                     class,
                     forward,
                     start,
@@ -722,11 +803,13 @@ impl Traffic {
         // The places cars may appear at are kept at height 0, so where the
         // cars are is set against them there: on high ground the height
         // alone would count as room enough.
-        let mut taken: Vec<DVec3> = self
+        // Each with the lane it is in.
+        let mut taken: Vec<(DVec3, (TileId, usize))> = self
             .cars
             .iter()
             .map(|car| {
-                Geodetic::new(car.place.latitude_rad, car.place.longitude_rad, 0.0).to_ecef()
+                let level = Geodetic::new(car.place.latitude_rad, car.place.longitude_rad, 0.0);
+                (level.to_ecef(), (car.tile, car.lane))
             })
             .collect();
         let room = f64::from(shape.size.z) * 2.0;
@@ -734,6 +817,10 @@ impl Traffic {
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
                 let wanted = share * lane.class.busyness();
+                let in_lane_m = match lane.class {
+                    RoadClass::Motorway => lane.class.speed_m_s() * APPEAR_HEADWAY_S,
+                    _ => room,
+                };
                 for place in 0..lane.slots.len() {
                     let Some(slot) = lane.slots.get(place) else {
                         continue;
@@ -743,14 +830,18 @@ impl Traffic {
                         || slot.off_below >= wanted
                         || away > APPEAR_WITHIN_M
                         || away < NOT_WITHIN_M
-                        || taken.iter().any(|other| other.distance(slot.home) < room)
+                        || taken.iter().any(|(other, in_lane)| {
+                            let away_m = other.distance(slot.home);
+                            away_m < room || (away_m < in_lane_m && *in_lane == (*tile, number))
+                        })
                         || PlayServer::is_ceded(ceded, slot.home)
                     {
                         continue;
                     }
                     let (id, along_m) = (slot.id, slot.along_m);
                     let home = slot.home;
-                    let Some((at, heading_rad)) = lane.place(along_m, lane.height_m) else {
+                    let Some((at, heading_rad)) = lane.place(along_m, lane.height_m(along_m))
+                    else {
                         continue;
                     };
                     let transform = car_transform(at, heading_rad, 0.0);
@@ -772,7 +863,7 @@ impl Traffic {
                     if let Some(slot) = lane.slots.get_mut(place) {
                         slot.out = true;
                     }
-                    taken.push(home);
+                    taken.push((home, (*tile, number)));
                     let mut rng = SeededRng::new(id);
                     self.cars.push(TrafficCar {
                         id,
@@ -806,6 +897,7 @@ impl Traffic {
                         round_side: 1.0,
                         aside_m: 0.0,
                         lean_rad: 0.0,
+                        slope_rad: 0.0,
                     });
                 }
             }
@@ -837,6 +929,7 @@ impl Traffic {
             for (number, other) in list.iter().enumerate() {
                 if (*tile, number) == (car.tile, car.lane)
                     || other.start.distance(lane.end) > JOIN_WITHIN_M
+                    || (other.entry_height_m() - lane.exit_height_m()).abs() > LEVELS_APART_M
                 {
                     continue;
                 }
@@ -877,16 +970,34 @@ impl Traffic {
         if onward.iter().any(|(_, _, way)| allowed(*way)) {
             onward.retain(|(_, _, way)| allowed(*way));
         }
+        // A ramp leaves a motorway from the lane by its edge.
+        if lane.class == RoadClass::Motorway
+            && lane.of > 1
+            && !outermost
+            && onward.iter().any(|(_, numbers, _)| numbers.len() > 1)
+        {
+            onward.retain(|(_, numbers, _)| numbers.len() > 1);
+        }
         let mut rng = SeededRng::new(car.id).fork(car.lanes_driven);
         let (tile, numbers, way) = onward.get(rng.index(onward.len()))?;
         let last = numbers.len() - 1;
         let which = match way {
+            _ if lane.of == 1 && lane.class == RoadClass::Motorway => last,
             _ if lane.of == 1 && *way == Way::On => rng.index(numbers.len()),
             Way::Left if lane.of == 1 => 0,
             _ if outermost => last,
             _ => lane.index.min(last),
         };
         numbers.get(which).map(|number| (*tile, *number))
+    }
+
+    /// How near the end of a lane its cars and those of another that leads
+    /// into the same one settle who goes first, in metres.
+    fn merges_within_m(&self, tile: TileId, lane: usize) -> f64 {
+        match self.lanes.get(&tile).and_then(|list| list.get(lane)) {
+            Some(lane) if lane.class == RoadClass::Motorway => MERGES_AT_SPEED_M,
+            _ => MERGES_WITHIN_M,
+        }
     }
 
     /// The cars that are about to go on into another lane or are on the way
@@ -903,7 +1014,7 @@ impl Traffic {
                     let lane = self.lanes.get(&car.tile)?.get(car.lane)?;
                     (here, car.next?, lane.left_m(car.driver.along_m))
                 };
-                (left_m < MERGES_WITHIN_M).then_some(Merging {
+                (left_m < self.merges_within_m(car.tile, car.lane)).then_some(Merging {
                     id: car.id,
                     from,
                     to,
@@ -955,6 +1066,24 @@ impl Traffic {
                     car.driver.speed_m_s,
                     car.wreck_s.is_some() || car.halted_s > 0.0,
                 )
+            })
+            .collect();
+        // And where it is in the line of cars along its lane.
+        let lined_up: Vec<LinedUp> = self
+            .cars
+            .iter()
+            .map(|car| {
+                let lane = self.lanes.get(&car.tile).and_then(|l| l.get(car.lane));
+                LinedUp {
+                    id: car.id,
+                    lane: (car.tile, car.lane),
+                    next: car.next,
+                    turning: car.turn.is_some(),
+                    gone_m: lane.map_or(0.0, |lane| lane.gone_m(car.driver.along_m)),
+                    left_m: lane.map_or(0.0, |lane| lane.left_m(car.driver.along_m)),
+                    speed_m_s: car.driver.speed_m_s,
+                    stays: car.wreck_s.is_some() || car.halted_s > 0.0,
+                }
             })
             .collect();
         let players: Vec<(DVec3, f64)> = in_the_way
@@ -1021,8 +1150,19 @@ impl Traffic {
             let frame = LocalFrame::at(car.place);
             let facing = (car.heading_rad.sin(), car.heading_rad.cos());
             // How far ahead of the car and how far to its right a place is.
+            // What is on a road above or below is nowhere near.
+            let rise = car.slope_rad.tan();
+            let same_road = |at: DVec3| {
+                let local = frame.to_local(at);
+                let ahead = local.x * facing.0 - local.z * facing.1;
+                let room_m = LEVELS_APART_M + local.x.hypot(local.z) * LEVELS_APART_SHARE;
+                (local.y - ahead * rise).abs() < room_m
+            };
             let from_car = |at: DVec3| {
                 let local = frame.to_local(at);
+                if !same_road(at) {
+                    return (f64::MIN, f64::MIN);
+                }
                 let (east, north) = (local.x, -local.z);
                 (
                     east * facing.0 + north * facing.1,
@@ -1032,7 +1172,7 @@ impl Traffic {
             let turn = car.turn;
             let seen = |at: DVec3| {
                 if let Some(turn) = turn {
-                    return turn.ahead_m(at);
+                    return same_road(at).then(|| turn.ahead_m(at)).flatten();
                 }
                 let (ahead, aside) = from_car(at);
                 (ahead > 0.0 && ahead < LOOK_AHEAD_M && aside.abs() < IN_THE_WAY_M).then_some(ahead)
@@ -1062,7 +1202,7 @@ impl Traffic {
             };
             let seen_standing = |at: DVec3, reach: f64| {
                 if let Some(turn) = turn {
-                    return turn.ahead_m(at);
+                    return same_road(at).then(|| turn.ahead_m(at)).flatten();
                 }
                 let (ahead, aside) = from_car(at);
                 let in_lane = aside + aside_now;
@@ -1135,6 +1275,38 @@ impl Traffic {
                     to_round(*at, reach(Some(*heading)));
                 }
             }
+            // At speed a driver looks along the lane and into the next one,
+            // further than the road is straight.
+            if lane.class == RoadClass::Motorway && turn.is_none() {
+                let left_m = lane.left_m(car.driver.along_m);
+                for (other, held) in lined_up.iter().enumerate() {
+                    if other == index {
+                        continue;
+                    }
+                    let along_m = if held.lane == (car.tile, car.lane) && !held.turning {
+                        left_m - held.left_m
+                    } else if Some(held.lane) == car.next {
+                        left_m + held.gone_m
+                    } else if held.next.is_some() && held.next == car.next {
+                        // From another road into the same lane: whoever is
+                        // nearer it goes first, and the other falls in
+                        // behind.
+                        left_m - held.left_m
+                    } else {
+                        continue;
+                    };
+                    let first = along_m > 0.0 || (along_m == 0.0 && held.id < car.id);
+                    if first && along_m < LOOK_ALONG_M {
+                        nearer(
+                            Ahead {
+                                gap_m: along_m - length,
+                                speed_m_s: held.speed_m_s,
+                            },
+                            held.stays,
+                        );
+                    }
+                }
+            }
             let mut parked_ahead = false;
             for (at, parked, driven, moving, heading) in &others {
                 // What someone is driving is given the room it always
@@ -1190,6 +1362,7 @@ impl Traffic {
             // Of two lanes that go on into one, a car from each in turn.
             let gives_way = turn.is_none()
                 && lane.of > 1
+                && lane.class != RoadClass::Motorway
                 && front_m < MERGES_WITHIN_M
                 && merging.iter().any(|other| {
                     let from = self.lanes.get(&other.from.0);
@@ -1227,8 +1400,10 @@ impl Traffic {
                         let clear = |at: DVec3, speed_m_s: f64| {
                             let (along, aside) = from_car(at);
                             let closing_m = (speed_m_s - car.driver.speed_m_s) * MOVE_OVER_LOOK_S;
-                            let behind_m = length + MOVE_OVER_ROOM_M + closing_m.max(0.0);
-                            let ahead_m = length + MOVE_OVER_ROOM_M + (-closing_m).max(0.0);
+                            let headway_m =
+                                length + MOVE_OVER_ROOM_M + speed_m_s * MOVE_OVER_HEADWAY_S;
+                            let behind_m = headway_m + closing_m.max(0.0);
+                            let ahead_m = headway_m + (-closing_m).max(0.0);
                             (aside - (over_m - car.aside_m)).abs() > IN_THE_WAY_M
                                 || along < -behind_m
                                 || along > ahead_m
@@ -1463,6 +1638,13 @@ impl Traffic {
         let Some((mut place, heading_rad)) = car.turn.map(|turn| turn.place()).or(on_lane) else {
             return 0.0;
         };
+        // A car on its lane is as high as the road there, near enough to
+        // tell a bridge from what is under it.
+        let near_m = if car.turn.is_some() {
+            car.place.height_m
+        } else {
+            lane.height_m(car.driver.along_m)
+        };
         let turning = car.turn.is_some().then(|| LocalFrame::at(place));
         let height_at = |along_m: f64| {
             let at = match turning {
@@ -1476,7 +1658,7 @@ impl Traffic {
                 }
                 None => lane.place(along_m, 0.0)?.0,
             };
-            ground.height_m(at.latitude_rad, at.longitude_rad)
+            ground.surface_m(at.latitude_rad, at.longitude_rad, near_m)
         };
         if car.aside_m != 0.0 {
             let (east, north) = (heading_rad.cos(), -heading_rad.sin());
@@ -1488,7 +1670,7 @@ impl Traffic {
             let moved = Geodetic::from_ecef(moved);
             place = Geodetic::new(moved.latitude_rad, moved.longitude_rad, place.height_m);
         }
-        if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+        if let Some(height) = ground.surface_m(place.latitude_rad, place.longitude_rad, near_m) {
             place.height_m = height;
         }
         let half = SLOPE_SPAN_M * 0.5 * way;
@@ -1503,6 +1685,7 @@ impl Traffic {
         let step = LocalFrame::at(place).to_local(car.place.to_ecef());
         let step_m = step.x.hypot(step.z);
         car.place = place;
+        car.slope_rad = pitch_rad;
         car.heading_rad = heading_rad;
         let transform = car_transform(place, heading_rad + car.lean_rad, pitch_rad);
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {

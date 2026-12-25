@@ -7,6 +7,21 @@ pub fn length_of(line: &[(f64, f64)]) -> f64 {
         .sum()
 }
 
+/// How high a line is `along_m` metres along it, given the height at each of
+/// its points in metres. Distances beyond either end are held at that end.
+/// `None` for a line with no points.
+pub fn height_on(line: &[(f64, f64)], heights: &[f64], along_m: f64) -> Option<f64> {
+    let mut left = along_m.max(0.0);
+    for (pair, ends) in line.windows(2).zip(heights.windows(2)) {
+        let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+        if left <= length && length > 0.0 {
+            return Some(ends[0] + (ends[1] - ends[0]) * left / length);
+        }
+        left -= length;
+    }
+    heights.last().copied()
+}
+
 /// The place `along_m` metres along a line given in metres east and
 /// north, moved `side_m` metres to the right of the direction of travel,
 /// with the compass direction faced in radians. `forward` is false for
@@ -55,6 +70,17 @@ pub fn place_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_height_along_a_line_runs_from_point_to_point() {
+        let line = [(0.0, 0.0), (10.0, 0.0), (10.0, 20.0)];
+        let heights = [5.0, 6.0, 6.0];
+        assert_eq!(height_on(&line, &heights, -3.0), Some(5.0));
+        assert_eq!(height_on(&line, &heights, 5.0), Some(5.5));
+        assert_eq!(height_on(&line, &heights, 25.0), Some(6.0));
+        assert_eq!(height_on(&line, &heights, 99.0), Some(6.0));
+        assert_eq!(height_on(&[], &[], 1.0), None);
+    }
 
     #[test]
     fn a_car_keeps_to_the_right_of_its_direction() {

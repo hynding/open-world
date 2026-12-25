@@ -7,7 +7,7 @@
 //! adapter can take one. Heights are answered from the tile data itself, so
 //! the ground is known even on an adapter with no collisions.
 
-use ow_built::{BuiltTile, buildings_mesh};
+use ow_built::{BuiltTile, GeoPoint, bridges_mesh, buildings_mesh, deck_height_m};
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
 use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
@@ -23,6 +23,14 @@ const BASE_STATE: &str = "base";
 const KEEP_TICKS: u64 = 600;
 /// How many problems one layer may write to the log.
 const MAX_LOGGED: u32 = 6;
+/// How far above someone the deck of a bridge may be for them to be on it,
+/// in metres.
+const STEP_ONTO_DECK_M: f64 = 1.5;
+/// How far from the middle of its road the deck of the widest bridge
+/// reaches, in metres.
+const WIDEST_HALF_DECK_M: f64 = 10.0;
+/// The earth's radius, to measure a few metres by, in metres.
+const EARTH_RADIUS_M: f64 = 6_371_009.0;
 /// The friction of the ground and of walls.
 const WORLD_FRICTION: f32 = 0.9;
 
@@ -51,7 +59,13 @@ impl Collidable for BuiltTile {
     }
 
     fn solid(&self) -> Option<(ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>)> {
-        let mesh = buildings_mesh(self);
+        let mut mesh = buildings_mesh(self);
+        // Bridges are measured from the same middle of the tile.
+        let bridges = bridges_mesh(self);
+        let first = u32::try_from(mesh.positions.len()).ok()?;
+        mesh.positions.extend(bridges.positions);
+        let corners = bridges.indices.iter();
+        mesh.indices.extend(corners.map(|index| index + first));
         (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
     }
 }
@@ -387,6 +401,34 @@ impl GroundTiles {
         let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
         let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
         Some(tile.sample_height_m(u, v))
+    }
+
+    /// The height of what there is to stand on at a place, in metres above
+    /// the ellipsoid, for whoever is `near_m` metres high: the deck of a
+    /// bridge if they are on it, or else the terrain. `None` while the
+    /// finest tile of terrain there has not arrived.
+    pub fn surface_m(&self, latitude_rad: f64, longitude_rad: f64, near_m: f64) -> Option<f64> {
+        let terrain_m = self.height_m(latitude_rad, longitude_rad)?;
+        let below_m = near_m + STEP_ONTO_DECK_M;
+        let at = GeoPoint::new(longitude_rad.to_degrees(), latitude_rad.to_degrees());
+        // A deck may reach over the edge of the tile its road is in.
+        let aside = WIDEST_HALF_DECK_M / EARTH_RADIUS_M;
+        let mut looked: Vec<TileId> = Vec::with_capacity(4);
+        let mut highest_m = terrain_m;
+        for (north, east) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let latitude = latitude_rad + north * aside;
+            let longitude = longitude_rad + east * aside / latitude_rad.cos().max(0.01);
+            let Ok(tile) = self.built.at(latitude, longitude) else {
+                continue;
+            };
+            if !looked.contains(&tile.id) {
+                looked.push(tile.id);
+                if let Some(deck_m) = deck_height_m(tile, at, below_m) {
+                    highest_m = highest_m.max(deck_m);
+                }
+            }
+        }
+        Some(highest_m)
     }
 
     /// True when everything solid around a place has arrived: the terrain,

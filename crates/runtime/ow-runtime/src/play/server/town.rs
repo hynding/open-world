@@ -101,6 +101,9 @@ const BESIDE_ROAD_M: f64 = 0.8;
 const BESIDE_PARKED_M: f64 = 2.6;
 /// How far around a walker others are looked for, in metres.
 const NOTICE_M: f64 = 30.0;
+/// How far above or below someone another may be and be noticed by them, in
+/// metres: people on a bridge are not in the way of those under it.
+const NOTICE_UP_DOWN_M: f64 = 3.0;
 /// The most lines of stock or belongings a panel lists: one for each
 /// digit from 1 to 9.
 const MAX_CHOICES: usize = 9;
@@ -146,6 +149,8 @@ struct Slot {
     along_m: f64,
     /// Where that is in the world, in metres.
     home: DVec3,
+    /// How high the road is there, in metres.
+    height_m: f64,
     /// They are out when the share of people outdoors is above this, 0 to 1.
     stays_in_below: f64,
     /// Whether they are out now.
@@ -158,11 +163,10 @@ struct Stretch {
     frame: LocalFrame,
     /// The road's centre line, in metres east and north.
     line: Vec<(f64, f64)>,
+    /// The height of the road at each point of the line, in metres.
+    heights: Vec<f64>,
     /// How far to the side of the line people walk, in metres.
     side_m: f64,
-    /// The height of the road where it starts, in metres, for where the
-    /// ground is not known.
-    height_m: f64,
     /// The junctions at the line's start and end, where there are any.
     stops: (Option<Stop>, Option<Stop>),
     slots: Vec<Slot>,
@@ -450,7 +454,11 @@ impl Town {
                 RoadKind::Residential => half_m + BESIDE_PARKED_M,
                 _ => half_m + BESIDE_ROAD_M,
             };
-            let height_m = f64::from(first.height_m);
+            let heights: Vec<f64> = road
+                .points
+                .iter()
+                .map(|point| f64::from(point.height_m))
+                .collect();
             let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);
             let places = (length / WALKER_EVERY_M).floor() as usize;
             let slots = (0..places)
@@ -466,10 +474,12 @@ impl Town {
                         speed_m_s: 0.0,
                     };
                     let ((east, north), _) = walker.place(&line)?;
+                    let height_m = ow_traffic::height_on(&line, &heights, along_m)?;
                     Some(Slot {
                         id,
                         along_m,
                         home: offset(&frame, east, north, height_m).to_ecef(),
+                        height_m,
                         stays_in_below,
                         out: false,
                     })
@@ -478,8 +488,8 @@ impl Town {
             stretches.push(Stretch {
                 frame,
                 line,
+                heights,
                 side_m,
-                height_m,
                 stops: (
                     stops.get(&(number, false)).copied(),
                     stops.get(&(number, true)).copied(),
@@ -554,7 +564,7 @@ impl Town {
                     let Some(((east, north), heading)) = walker.place(&stretch.line) else {
                         continue;
                     };
-                    let at = offset(&stretch.frame, east, north, stretch.height_m);
+                    let at = offset(&stretch.frame, east, north, slot.height_m);
                     let (entity, _) = spawn_replicated(
                         world,
                         PlayServer::person_transform(at, heading),
@@ -757,7 +767,10 @@ impl Town {
             let others: Vec<(f64, f64)> = in_the_way
                 .iter()
                 .filter(|_| !fleeing)
-                .filter(|other| apart(person.place, **other).0 < NOTICE_M)
+                .filter(|other| {
+                    let (away_m, up_m) = apart(person.place, **other);
+                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
+                })
                 .map(|other| {
                     let local = person.frame.to_local(other.to_ecef());
                     (local.x, -local.z)
@@ -793,7 +806,9 @@ impl Town {
                 (step.position, step.heading_rad)
             };
             let mut place = offset(&person.frame, position.0, position.1, person.place.height_m);
-            if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+            if let Some(height) =
+                ground.surface_m(place.latitude_rad, place.longitude_rad, before.height_m)
+            {
                 place.height_m = height;
             }
             watch.largest_step_m = watch.largest_step_m.max(apart(before, place).0);

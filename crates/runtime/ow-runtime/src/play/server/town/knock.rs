@@ -152,7 +152,11 @@ impl Person {
         limp: &mut Limp<'_>,
     ) -> Option<f64> {
         let ragdoll = self.ragdoll.as_mut()?;
-        let under = ground.height_m(self.place.latitude_rad, self.place.longitude_rad);
+        let under = ground.surface_m(
+            self.place.latitude_rad,
+            self.place.longitude_rad,
+            self.place.height_m,
+        );
         if self.composure.is_flat() {
             let water = under
                 .filter(|under| *under < limp.sea_m)
@@ -315,7 +319,11 @@ impl Town {
                 landed.extend(person.step_limp(dt, ground, world, rules, limp));
             } else if let Some(mut thrown) = person.thrown {
                 let under = ground
-                    .height_m(person.place.latitude_rad, person.place.longitude_rad)
+                    .surface_m(
+                        person.place.latitude_rad,
+                        person.place.longitude_rad,
+                        person.place.height_m,
+                    )
                     .unwrap_or(person.place.height_m);
                 let still = thrown.step(dt, under, rules);
                 person.place = offset(&person.frame, thrown.at.0, thrown.at.1, thrown.at.2);
@@ -342,7 +350,9 @@ impl Town {
                     let (east, north) =
                         (east + to_east / left * step, north + to_north / left * step);
                     let mut place = offset(&person.frame, east, north, person.place.height_m);
-                    if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+                    if let Some(height) =
+                        ground.surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+                    {
                         place.height_m = height;
                     }
                     person.place = place;

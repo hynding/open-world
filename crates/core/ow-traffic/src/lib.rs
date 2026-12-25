@@ -16,4 +16,4 @@ mod line;
 pub use driver::{Ahead, Driver, DriverStep};
 pub use flow::{RoadClass, TrafficRules, share_on_road, weather_speed_factor};
 pub use junction::{Arm, Control, Lamp, controls};
-pub use line::{length_of, place_on};
+pub use line::{height_on, length_of, place_on};

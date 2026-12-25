@@ -222,9 +222,11 @@ impl PlayServer {
             let Some(ragdoll) = player.ragdoll.as_mut().filter(|ragdoll| ragdoll.is_limp()) else {
                 continue;
             };
-            let under = self
-                .ground
-                .height_m(player.place.latitude_rad, player.place.longitude_rad);
+            let under = self.ground.surface_m(
+                player.place.latitude_rad,
+                player.place.longitude_rad,
+                player.place.height_m,
+            );
             let water = under.filter(|under| *under < sea_m).map(|_| sea_m);
             let before = player.place.to_ecef();
             ragdoll.step(dt, under, water, &rules, physics, world);

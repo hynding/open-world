@@ -160,9 +160,11 @@ impl Downed {
         if !(tumbles && self.composure.is_about_to_rise(dt)) {
             self.composure.pass(dt, &rules);
         }
-        let under = hurt
-            .ground
-            .height_m(self.place.latitude_rad, self.place.longitude_rad);
+        let under = hurt.ground.surface_m(
+            self.place.latitude_rad,
+            self.place.longitude_rad,
+            self.place.height_m,
+        );
         if self.composure.is_flat() {
             if let Some(ragdoll) = &mut self.ragdoll {
                 let water = under

@@ -709,6 +709,7 @@ mod tests {
                 .collect(),
             width_m: 8.0,
             kind,
+            ..Road::default()
         }
     }
 

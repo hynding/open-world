@@ -208,7 +208,9 @@ impl Person {
                 north / left * step,
                 self.place.height_m,
             );
-            if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
+            if let Some(height) =
+                ground.surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+            {
                 place.height_m = height;
             }
             self.place = place;

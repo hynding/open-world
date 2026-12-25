@@ -1631,7 +1631,7 @@ impl PlayServer {
             let mut place = Geodetic::from_ecef(beside);
             place.height_m = self
                 .ground
-                .height_m(place.latitude_rad, place.longitude_rad)
+                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
                 .unwrap_or(place.height_m);
             let facing = player.character.facing_rad;
             let (health, stamina_s) = (player.character.health, player.character.stamina_s);

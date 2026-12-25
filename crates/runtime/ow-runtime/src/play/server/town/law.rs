@@ -130,7 +130,8 @@ impl Town {
                 stretch
                     .line
                     .iter()
-                    .map(|point| offset(&stretch.frame, point.0, point.1, stretch.height_m))
+                    .zip(&stretch.heights)
+                    .map(|(point, height_m)| offset(&stretch.frame, point.0, point.1, *height_m))
             })
             .map(|place| (place, (apart(player, place).0 - from_m).abs()))
             .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -170,7 +171,7 @@ impl Town {
                 officer.place.height_m,
             );
             place.height_m = ground
-                .height_m(place.latitude_rad, place.longitude_rad)
+                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
                 .unwrap_or(target.height_m);
             officer.place = place;
             officer.heading_rad = east.atan2(north);
