@@ -10,9 +10,11 @@
 //! dropped and read again, and it is sent to every player and kept in
 //! the session's [`SaveGame`].
 
-use super::PlayServer;
+use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{BuiltTile, POST_RADIUS_M, StreetLight, TreeKind, street_lights, trunk_of};
+use ow_built::{
+    BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, TreeKind, fittings, street_lights, trunk_of,
+};
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
     ObjectKind, damage_from, impact_energy_j, lengths,
@@ -61,6 +63,12 @@ const POST_MASS_KG: f64 = 95.0;
 /// The part of a post that has to give way for it to come down, in
 /// kilograms: its foot is made to shear off when a car hits it at speed.
 const POST_FOOT_KG: f64 = 35.0;
+/// The part of a thing along the street that has to give way for it to come
+/// off its fixings, as a share of what it weighs.
+const FITTING_FOOT_SHARE: f64 = 0.4;
+/// The slimmest and the widest that a thing along the street is to run
+/// into, as a radius in metres.
+const FITTING_RADIUS_M: (f64, f64) = (0.06, 0.45);
 /// The colour of a street light's post, and of its lamp.
 const POST_COLOR: [f32; 4] = [0.107, 0.122, 0.127, 1.0];
 const LAMP_COLOR: [f32; 4] = [0.49, 0.515, 0.503, 1.0];
@@ -85,6 +93,9 @@ pub struct DamageWatch {
     pub felled: u32,
     /// How many street lights have come down in this session.
     pub lights_down: u32,
+    /// How many benches, bins and other things along the streets have been
+    /// knocked down in this session.
+    pub fittings_down: u32,
     /// How many holes have been knocked in walls in this session.
     pub breached: u32,
     /// How many things are on fire.
@@ -105,6 +116,8 @@ enum Top {
     Crown(TreeKind, f64),
     /// The lamp of a street light.
     Lamp,
+    /// Nothing: it is one of the things that stand along a street.
+    Fitting(FittingKind),
 }
 
 impl Top {
@@ -112,7 +125,7 @@ impl Top {
     fn material(self) -> Material {
         match self {
             Top::Crown(..) => Material::Plant,
-            Top::Lamp => Material::Aluminium,
+            Top::Lamp | Top::Fitting(_) => Material::Aluminium,
         }
     }
 
@@ -121,8 +134,37 @@ impl Top {
         match self {
             Top::Crown(..) => "tree",
             Top::Lamp => "street light",
+            Top::Fitting(kind) => kind.name(),
         }
     }
+}
+
+/// Something on a post: its key in its tile, where its foot is and how
+/// high that is, its radius, bare height and whole height, and what it is.
+type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
+
+/// The street lights of a tile and the other things along its streets.
+fn posts_of(tile: &BuiltTile) -> Vec<Post> {
+    let lights = street_lights(tile).into_iter().map(|light| {
+        let height_m = f64::from(light.height_m);
+        (
+            ObjectKey::new(ObjectKind::Prop, light.number),
+            (light.point, light.base_m),
+            (POST_RADIUS_M, height_m, height_m),
+            Top::Lamp,
+        )
+    });
+    let others = fittings(tile, &road_marks(tile)).into_iter().map(|thing| {
+        let (long, wide, high) = thing.kind.size_m();
+        let radius_m = (long.max(wide) * 0.5).clamp(FITTING_RADIUS_M.0, FITTING_RADIUS_M.1);
+        (
+            ObjectKey::new(ObjectKind::Prop, thing.number),
+            (thing.point, thing.base_m),
+            (radius_m, high, high),
+            Top::Fitting(thing.kind),
+        )
+    });
+    lights.chain(others).collect()
 }
 
 /// A standing tree or street light near enough to be run into.
@@ -154,6 +196,7 @@ impl Trunk {
                     * self.top.material().density_kg_m3()
             }
             Top::Lamp => POST_FOOT_KG,
+            Top::Fitting(kind) => kind.mass_kg() * FITTING_FOOT_SHARE,
         }
     }
 }
@@ -178,7 +221,7 @@ pub(super) struct Damage {
     pub(super) fire_told: (usize, usize),
     trunks: BTreeMap<StandingKey, Trunk>,
     /// The street lights of the tiles the session holds.
-    lights: BTreeMap<TileId, Vec<StreetLight>>,
+    lights: BTreeMap<TileId, Vec<Post>>,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
@@ -192,6 +235,7 @@ pub(super) struct Damage {
     felled: u32,
     /// How many street lights have come down in this session.
     lights_down: u32,
+    fittings_down: u32,
 }
 
 impl Damage {
@@ -212,6 +256,7 @@ impl Damage {
             told: BTreeMap::new(),
             felled: 0,
             lights_down: 0,
+            fittings_down: 0,
         }
     }
 
@@ -245,7 +290,7 @@ impl Damage {
             let lights = self
                 .lights
                 .entry(tile.id)
-                .or_insert_with(|| street_lights(tile))
+                .or_insert_with(|| posts_of(tile))
                 .clone();
             // A tile none of whose corners or middle is in reach has no
             // tree in reach either; its trees are not looked at one by one.
@@ -267,15 +312,7 @@ impl Damage {
                     Top::Crown(tree.kind, f64::from(tree.crown_radius_m)),
                 ))
             });
-            let posts = lights.iter().map(|light| {
-                let height_m = f64::from(light.height_m);
-                (
-                    ObjectKey::new(ObjectKind::Prop, light.number),
-                    (light.point, light.base_m),
-                    (POST_RADIUS_M, height_m, height_m),
-                    Top::Lamp,
-                )
-            });
+            let posts = lights.into_iter();
             for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
                 let key = (tile.id, object);
                 let foot =
@@ -417,6 +454,28 @@ impl Damage {
             ^ u64::from(key.1.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let across = (trunk.radius_m * 2.0) as f32;
         let whole = Vec3::new(across, trunk.bare_m as f32, across);
+        if let Top::Fitting(kind) = trunk.top {
+            let (long, wide, high) = kind.size_m();
+            let whole = Vec3::new(long as f32, high as f32, wide as f32);
+            let [red, green, blue] = kind.color().map(|value| {
+                let value = f32::from(value) / 255.0;
+                value * value
+            });
+            self.throw(
+                context,
+                Transform::from_translation(frame.to_world(DVec3::new(0.0, high * 0.5, 0.0)))
+                    .with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: whole * 0.5,
+                },
+                (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
+                (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                velocity,
+                spin,
+            );
+            self.fittings_down += 1;
+            return;
+        }
         let Top::Crown(kind, crown_m) = trunk.top else {
             let middle = frame.to_world(DVec3::new(0.0, trunk.bare_m * 0.5, 0.0));
             self.throw(
@@ -748,7 +807,9 @@ impl PlayServer {
                             "a car at {speed:.0} m/s brought down a {height_m:.0} m {}; \
                              {} down in this session",
                             top.words(),
-                            self.damage.felled + self.damage.lights_down
+                            self.damage.felled
+                                + self.damage.lights_down
+                                + self.damage.fittings_down
                         ),
                     );
                 } else {
@@ -853,6 +914,7 @@ impl PlayServer {
                 pieces: self.damage.piece_count(),
                 felled: self.damage.felled,
                 lights_down: self.damage.lights_down,
+                fittings_down: self.damage.fittings_down,
                 breached: self.damage.breached(),
                 burning: self.damage.fire_told.0,
                 burnt_out: self.damage.fire_told.1,

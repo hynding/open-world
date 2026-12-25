@@ -53,6 +53,16 @@ const FACADE_SEED: u64 = 0xFACA_DE00;
 /// everything that has no windows.
 pub const BARE_WALL_UV: [f32; 2] = [0.5 / FACADE_CELLS as f32, 0.02 / FACADE_CELLS as f32];
 
+/// The texture coordinates of the corners of a clear pane that is lit at
+/// night: left foot, right foot, right top, left top.
+pub(crate) fn clear_pane_uv() -> [[f32; 2]; 4] {
+    let side = (FACADE_CELLS * CELL_PX) as f32;
+    let (left, right) = (PANE_ACROSS_PX.0 + 1, PANE_ACROSS_PX.1 - 1);
+    let (top, foot) = (PANE_DOWN_PX.0 + 1, PANE_DOWN_PX.1 - 1);
+    [(left, foot), (right, foot), (right, top), (left, top)]
+        .map(|(x, y)| [x as f32 / side, y as f32 / side])
+}
+
 /// The pictures that make up a wall, four bytes a pixel, row by row from the
 /// top.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +87,7 @@ struct Window {
 /// Draws the pictures of walls.
 pub fn facade_pictures() -> FacadePictures {
     let mut rng = SeededRng::new(FACADE_SEED);
-    let windows: Vec<Window> = (0..FACADE_CELLS * FACADE_CELLS)
+    let mut windows: Vec<Window> = (0..FACADE_CELLS * FACADE_CELLS)
         .map(|_| Window {
             blind: if rng.range(0.0, 1.0) < BLINDS {
                 rng.range(0.15, 0.95)
@@ -92,6 +102,14 @@ pub fn facade_pictures() -> FacadePictures {
             },
         })
         .collect();
+    // The first is what shop windows are cut from.
+    if let Some(first) = windows.first_mut() {
+        *first = Window {
+            blind: 0.0,
+            bar: false,
+            lit: 1.0,
+        };
+    }
     let side_px = FACADE_CELLS * CELL_PX;
     let mut color = Vec::with_capacity((side_px * side_px * 4) as usize);
     let mut light = Vec::with_capacity((side_px * side_px * 4) as usize);
@@ -179,6 +197,11 @@ impl WallWindows {
             per_m: (bays / length_m, storeys / height_m),
             height_m,
         })
+    }
+
+    /// How wide a bay and how high a storey is on a wall, in metres.
+    pub(crate) fn cell_m(&self) -> (f64, f64) {
+        (1.0 / self.per_m.0, 1.0 / self.per_m.1)
     }
 
     /// The texture coordinates of a point a distance along the wall from its

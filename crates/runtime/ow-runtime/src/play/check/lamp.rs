@@ -105,6 +105,58 @@ pub fn check_lamp(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LampRepo
     Ok(report)
 }
 
+/// How many things along the street the car must knock down.
+const THINGS_LEAST: u32 = 2;
+
+/// Drives along a pavement on the adapter `physics` makes and reports how
+/// many of the things that stand there came down, or says what went wrong.
+pub fn check_street_things(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, String> {
+    use PlayerActivity::{Driving, OnFoot};
+    let mut coast = Coast::new()?;
+    coast.furnished_road = true;
+    let at = coast.place(super::FURNISHED_ROAD_M.0, super::FURNISHED_ROAD_M.1);
+    let tile = TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad);
+    let mut session = Session::start(physics(), coast, |config| {
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = (3.5_f64).atan2(7.0) as f32;
+    });
+    session.until("walking to the car", 8.0, |m| m.distance_m(&stood) >= 5.0)?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    session.set(|input| input.forward = 1.0);
+    let end_m = super::FURNISHED_ROAD_M.2 - 10.0;
+    let went = session.until("driving along the pavement", 90.0, |m| m.north_m >= end_m)?;
+    session.set(|input| input.forward = 0.0);
+    session.run("the last of it falling", 1.0)?;
+    let after = watch(&session);
+    expect(after.fittings_down >= THINGS_LEAST, || {
+        format!("too little came down: {after:?}")
+    })?;
+    expect(went.speed_m_s > 1.0, || {
+        format!("the car should carry on: {:.1} m/s", went.speed_m_s)
+    })?;
+    let told = lock(&session.shared)
+        .damage
+        .tile(tile)
+        .into_iter()
+        .flat_map(|damage| damage.iter())
+        .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
+        .count();
+    let down = (after.fittings_down + after.lights_down) as usize;
+    expect(told == down, || {
+        format!("{down} things are down and the player was told of {told}")
+    })?;
+    Ok(after.fittings_down)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +166,11 @@ mod tests {
     fn a_car_brings_a_street_light_down_and_drives_on() {
         let report = check_lamp(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.went_on_at_m_s > 1.0, "{report:?}");
+    }
+
+    #[test]
+    fn a_car_on_the_pavement_knocks_things_down() {
+        let down = check_street_things(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(down >= THINGS_LEAST, "{down}");
     }
 }

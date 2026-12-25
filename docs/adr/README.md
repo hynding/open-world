@@ -57,6 +57,8 @@ core crate, and any exception to the engineering standards.
 | [0049](0049-windows-are-one-picture-laid-over-every-wall.md) | Windows are one picture laid over every wall |
 | [0050](0050-streets-are-painted-from-their-kind.md) | Streets are painted from their kind |
 | [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |
+| [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
+| [0053](0053-shops-have-fronts.md) | Shops have fronts |
 | [0070](0070-bodies-can-be-joined.md) | Bodies can be joined |
 | [0071](0071-what-living-bodies-are-made-of.md) | What living bodies are made of is a crate of its own |
 | [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |
