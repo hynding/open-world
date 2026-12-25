@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
 const SHOWN_WITHIN_M: f64 = 12_000.0;
+/// How many models that have not been drawn yet are made in one frame.
+const MODELS_IN_FRAME: usize = 1;
 /// A landmark is drawn whole from nearer than this many times its own
 /// reach, and always from nearer than `WHOLE_LEAST_M` metres.
 const WHOLE_WITHIN_REACHES: f64 = 14.0;
@@ -118,8 +120,10 @@ impl LandmarkLayer {
         if self.failed {
             return;
         }
+        // All the models at once would hold up the first frame.
+        let most = self.meshes.len() + MODELS_IN_FRAME;
         for index in 0..self.landmarks.len() {
-            if let Err(error) = self.show(ports.render.as_mut(), index, moment) {
+            if let Err(error) = self.show(ports.render.as_mut(), index, most, moment) {
                 self.failed = true;
                 let name = self.landmarks.get(index).map_or("", |it| it.name.as_str());
                 ports.telemetry.log(
@@ -136,6 +140,7 @@ impl LandmarkLayer {
         &mut self,
         render: &mut dyn RenderPort,
         index: usize,
+        most: usize,
         moment: &Moment,
     ) -> Result<(), RenderError> {
         let Some((landmark, held)) = self.landmarks.get(index).zip(self.drawn.get_mut(index))
@@ -159,6 +164,8 @@ impl LandmarkLayer {
                     .position(|meshes| Arc::ptr_eq(&meshes.model, &landmark.model));
                 let meshes = match known {
                     Some(meshes) => meshes,
+                    // Its turn comes in a later frame.
+                    None if self.meshes.len() >= most => return Ok(()),
                     None => {
                         self.meshes.push(make_meshes(render, &landmark.model)?);
                         self.meshes.len() - 1
