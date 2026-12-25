@@ -7,7 +7,7 @@
 //! adapter can take one. Heights are answered from the tile data itself, so
 //! the ground is known even on an adapter with no collisions.
 
-use ow_built::{BuiltTile, GeoPoint, bridges_mesh, buildings_mesh, deck_height_m};
+use ow_built::{BuiltTile, GeoPoint, barriers_mesh, bridges_mesh, buildings_mesh, deck_height_m};
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
 use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
@@ -60,12 +60,13 @@ impl Collidable for BuiltTile {
 
     fn solid(&self) -> Option<(ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>)> {
         let mut mesh = buildings_mesh(self);
-        // Bridges are measured from the same middle of the tile.
-        let bridges = bridges_mesh(self);
-        let first = u32::try_from(mesh.positions.len()).ok()?;
-        mesh.positions.extend(bridges.positions);
-        let corners = bridges.indices.iter();
-        mesh.indices.extend(corners.map(|index| index + first));
+        // Each is measured from the same middle of the tile.
+        for more in [bridges_mesh(self), barriers_mesh(self)] {
+            let first = u32::try_from(mesh.positions.len()).ok()?;
+            mesh.positions.extend(more.positions);
+            let corners = more.indices.iter();
+            mesh.indices.extend(corners.map(|index| index + first));
+        }
         (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
     }
 }
