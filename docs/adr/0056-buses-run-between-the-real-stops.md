@@ -33,6 +33,11 @@ the operators' own feeds, which are a separate data source with its own licence.
   in the way of traffic, cannot be struck, and is let off if the bus is
   wrecked, taken away or leaves the server's area. The next server then takes
   them over on foot.
+- **Townspeople ride too.** One in three of those who walk past a stop waits
+  there, for up to five minutes. When a bus stands with its door near, they walk
+  to it, get on and are out of the world until it has stood one to three more
+  times. Then they step off and walk on along the nearest road. Someone who is
+  frightened or struck forgets about the bus.
 - **The bus has invented colours** and no operator's name, as with every
   vehicle and shop.
 
@@ -40,7 +45,6 @@ the operators' own feeds, which are a separate data source with its own licence.
 
 - Play messages are version 19: there is a new activity, riding a bus, and a new
   figure.
-- `check_bus` waits at a stop, rides to the next and gets off. Every physics
-  adapter runs it.
-- Passengers who are not players do not get on and off yet.
+- `check_bus` waits at a stop, rides to the next and gets off, and then watches
+  until townspeople have got on and off. Every physics adapter runs it.
 - The inside of a bus is not drawn: the camera follows from behind.

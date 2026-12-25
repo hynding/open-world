@@ -11,6 +11,7 @@ mod brawl;
 mod crossing;
 mod knock;
 mod law;
+mod riders;
 
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
@@ -18,6 +19,7 @@ pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
 pub use law::LawWatch;
+pub use riders::RiderWatch;
 
 use super::ragdoll::{Fall, Ragdoll};
 use super::traffic::{Stop, stops_of};
@@ -43,6 +45,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
+use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player must be to a shopkeeper to be served, in metres.
@@ -188,6 +191,11 @@ struct Person {
     stops: (Option<Stop>, Option<Stop>),
     /// The road they are crossing or waiting to cross.
     crossing: Option<Crossing>,
+    /// What they are doing about a bus.
+    at_stop: Option<AtStop>,
+    /// The bus stop they last had to do with, until they are well away from
+    /// it.
+    done_with: Option<Geodetic>,
     place: Geodetic,
     /// The compass direction they face, in radians.
     heading_rad: f64,
@@ -215,6 +223,14 @@ pub(super) struct Town {
     pub(super) economy: EconomyRules,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
+    /// The people on buses, who are out of the world until they get off.
+    riders: Vec<Rider>,
+    /// What people have done about buses in this session.
+    rider_watch: RiderWatch,
+    /// Where people wait for buses.
+    bus_stops: Vec<Geodetic>,
+    /// The size people are drawn with: width, height and depth in metres.
+    person_size: Vec3,
     /// How people come to harm and what follows.
     pub(super) conflict: ConflictRules,
     /// How the law answers harm done to people.
@@ -290,6 +306,24 @@ fn given(person: &Identity) -> &str {
     person.name.split(' ').next().unwrap_or(&person.name)
 }
 
+/// How someone on the street with a number looks, at a size in metres.
+fn on_the_street(id: u64, size: Vec3) -> Appearance {
+    Appearance::Figure {
+        kind: StandIn::Person,
+        size,
+        color: STREET_COLORS[(id % STREET_COLORS.len() as u64) as usize],
+        ground_drop: 0.0,
+    }
+}
+
+impl Stretch {
+    /// How far short of each end of the line people stop, in metres.
+    fn short_m(&self) -> (f64, f64) {
+        let short = |stop: Option<Stop>| stop.map_or(0.0, |stop| stop.crosswalk_m());
+        (short(self.stops.0), short(self.stops.1))
+    }
+}
+
 impl Town {
     pub(super) fn new(
         economy: EconomyRules,
@@ -302,6 +336,10 @@ impl Town {
             economy,
             shops: Vec::new(),
             people: Vec::new(),
+            riders: Vec::new(),
+            rider_watch: RiderWatch::default(),
+            bus_stops: Vec::new(),
+            person_size: Vec3::ONE,
             conflict,
             law,
             strike,
@@ -527,9 +565,12 @@ impl Town {
             let wanted_out = slot
                 .as_ref()
                 .is_some_and(|slot| slot.stays_in_below < share);
-            let stays = slot
+            // Whoever came by bus from out of sight has no place here to go
+            // back to, and is judged by where they are.
+            let home = slot
                 .as_ref()
-                .is_some_and(|slot| !PlayServer::is_ceded(ceded, slot.home))
+                .map_or(person.place.to_ecef(), |slot| slot.home);
+            let stays = !PlayServer::is_ceded(ceded, home)
                 && away <= VANISH_BEYOND_M
                 && (wanted_out || away <= INDOORS_BEYOND_M);
             if !stays {
@@ -542,6 +583,7 @@ impl Town {
         });
         for (tile, list) in stretches.iter_mut() {
             for (number, stretch) in list.iter_mut().enumerate() {
+                let short_m = stretch.short_m();
                 for (place, slot) in stretch.slots.iter_mut().enumerate() {
                     if slot.out
                         || slot.stays_in_below >= share
@@ -555,10 +597,7 @@ impl Town {
                         along_m: slot.along_m,
                         forward: slot.id.is_multiple_of(2),
                         side_m: stretch.side_m,
-                        short_m: (
-                            stretch.stops.0.map_or(0.0, |stop| stop.crosswalk_m()),
-                            stretch.stops.1.map_or(0.0, |stop| stop.crosswalk_m()),
-                        ),
+                        short_m,
                         speed_m_s: who.walking_m_s,
                     };
                     let Some(((east, north), heading)) = walker.place(&stretch.line) else {
@@ -568,12 +607,7 @@ impl Town {
                     let (entity, _) = spawn_replicated(
                         world,
                         PlayServer::person_transform(at, heading),
-                        Appearance::Figure {
-                            kind: StandIn::Person,
-                            size,
-                            color: STREET_COLORS[(slot.id % STREET_COLORS.len() as u64) as usize],
-                            ground_drop: 0.0,
-                        },
+                        on_the_street(slot.id, size),
                     );
                     slot.out = true;
                     self.people.push(Person {
@@ -587,6 +621,8 @@ impl Town {
                         walker,
                         stops: stretch.stops,
                         crossing: None,
+                        at_stop: None,
+                        done_with: None,
                         place: at,
                         heading_rad: heading,
                         composure: Composure::Calm,
@@ -756,6 +792,7 @@ impl Town {
                 person.crossing = None;
             }
             if talking.contains(&person.id)
+                || person.at_stop.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
                 || person.composure == Composure::Returning
@@ -987,6 +1024,8 @@ impl PlayServer {
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
+            self.town.person_size = size;
+            self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
             // More are out at the hours when more people are, and in
             // weather that keeps fewer of them in.
@@ -1054,6 +1093,18 @@ impl PlayServer {
                 cars: &cars,
             },
         );
+        let stops = std::mem::take(&mut self.town.bus_stops);
+        self.town.step_riders(
+            dt,
+            &stops,
+            &self.traffic.open_buses(),
+            |bus| self.traffic.is_running(bus),
+            &self.ground,
+            context.world,
+            context.ports.physics.as_mut(),
+        );
+        self.town.bus_stops = stops;
+        context.world.insert_resource(self.town.rider_watch);
         context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
 
