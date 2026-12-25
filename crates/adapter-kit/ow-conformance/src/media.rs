@@ -114,6 +114,20 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
         )
     });
 
+    report.check("what is played is kept only when asked for", || {
+        port.keep_played(true);
+        let played = port.take_played();
+        ensure(played.samples.iter().all(|one| one.is_finite()), || {
+            "a sample played is not a number".to_owned()
+        })?;
+        ensure(played.rate_hz > 0 || played.samples.is_empty(), || {
+            "samples were played at no rate".to_owned()
+        })?;
+        port.keep_played(false);
+        let _ = port.take_played();
+        ensure_eq(port.take_played().samples.len(), 0, "samples kept unasked")
+    });
+
     if port.capabilities().audible {
         report.check("bytes that are not audio are refused", || {
             ensure_err(port.load_sound(b"this is not audio"), "load_sound on text")
