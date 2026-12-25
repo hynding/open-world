@@ -1081,7 +1081,7 @@ impl PlayServer {
         };
         if player.riding.is_some()
             || player.driving.is_some()
-            || player.seat.is_some()
+            || player.is_carried()
             || !player.character.is_alive()
         {
             return;
@@ -1161,7 +1161,7 @@ impl PlayServer {
             || player.air.is_some()
             || player.riding.is_some()
             || player.driving.is_some()
-            || player.seat.is_some()
+            || player.is_carried()
             || !player.character.is_alive()
             || player.character.mode == Mode::Swimming
             || !player.world_known

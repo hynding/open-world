@@ -267,6 +267,85 @@ fn push_posed(
     );
 }
 
+/// A city bus: a long box with a band of windows, a low floor, two doors on
+/// its right and its number over the windscreen.
+fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
+    const TRIM: [f32; 4] = [0.82, 0.84, 0.84, 1.0];
+    const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
+    const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
+    const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
+    const SIGN: [f32; 4] = [0.95, 0.55, 0.08, 1.0];
+    let (w, h, l) = (size.x, size.y, size.z);
+    let radius = h * 0.16;
+    let sill = floor + h * 0.42;
+    let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, long: f32, color: [f32; 4]| {
+        push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, long), color);
+    };
+    let foot = floor + h * 0.1;
+    part(0.0, (foot + sill) * 0.5, 0.0, w, sill - foot, l, color);
+    // The windows stand a little in from the sides, with posts between them.
+    let glass_h = h * 0.36;
+    let glass_y = sill + glass_h * 0.5;
+    part(0.0, glass_y, 0.0, w * 0.97, glass_h, l * 0.99, GLASS);
+    for post in 0..7 {
+        let z = l * (post as f32 / 6.0 - 0.5) * 0.97;
+        if post != 0 {
+            part(0.0, glass_y, z, w * 0.99, glass_h, 0.12, color);
+        }
+    }
+    let top = floor + h;
+    let roof_low = sill + glass_h;
+    part(0.0, (roof_low + top) * 0.5, 0.0, w, top - roof_low, l, TRIM);
+    let sign_y = (roof_low + top) * 0.5;
+    part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, SIGN);
+    // The doors, front and middle, on the right.
+    for z in [-0.42, 0.06] {
+        let door_h = roof_low - foot - 0.1;
+        part(
+            w * 0.5,
+            foot + door_h * 0.5,
+            l * z,
+            0.05,
+            door_h,
+            1.2,
+            GLASS,
+        );
+    }
+    for side in [-1.0, 1.0] {
+        let lamp_y = foot + h * 0.12;
+        part(
+            side * w * 0.38,
+            lamp_y,
+            -l * 0.5,
+            w * 0.14,
+            h * 0.06,
+            0.05,
+            LAMP,
+        );
+        part(
+            side * w * 0.42,
+            lamp_y + h * 0.08,
+            l * 0.5,
+            w * 0.1,
+            h * 0.1,
+            0.05,
+            TAIL,
+        );
+    }
+    for side in [-1.0, 1.0] {
+        for end in [-0.27, 0.27] {
+            push_wheel(
+                mesh,
+                Vec3::new(side * (w * 0.5 - 0.12), floor + radius, l * end),
+                radius,
+                0.28,
+                DARK,
+            );
+        }
+    }
+}
+
 /// A figure built from a few solids at its real size, coloured per vertex,
 /// facing -Z. It stands in for a model until the model library has one.
 ///
@@ -333,6 +412,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 }
             }
         }
+        StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Plane => {
             let top = floor + h;
             let body_h = h * 0.45;
@@ -858,6 +938,7 @@ mod figure_tests {
         for (kind, size, drop, tall) in [
             (StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Car, Vec3::new(1.8, 1.45, 4.4), 0.52, 1.0),
+            (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 1.0),

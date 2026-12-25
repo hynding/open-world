@@ -391,7 +391,7 @@ impl PlayServer {
                 );
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
-                        kind: StandIn::Car,
+                        kind: StandIn::Car | StandIn::Bus,
                         size,
                         ground_drop,
                         ..
@@ -723,7 +723,7 @@ impl PlayServer {
             };
             if player.air.is_some()
                 || player.surf.is_some()
-                || player.seat.is_some()
+                || player.is_carried()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
             {
                 continue;

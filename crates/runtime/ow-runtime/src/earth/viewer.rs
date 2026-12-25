@@ -315,7 +315,7 @@ impl Play {
         let mut marks = Vec::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::Car,
+                kind: StandIn::Car | StandIn::Bus,
                 color,
                 ..
             } = entity.appearance

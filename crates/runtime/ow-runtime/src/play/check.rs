@@ -10,7 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Building, BuiltTile, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof, Tree, TreeKind,
+    Building, BuiltTile, FittingKind, GeoPoint, Place, Road, RoadKind, RoadPoint, Roof, Standing,
+    Tree, TreeKind,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -28,6 +29,7 @@ mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
+mod bus;
 mod collide;
 mod craft_lead;
 mod crossing;
@@ -74,6 +76,7 @@ pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
+pub use bus::{BusReport, check_bus};
 pub use collide::{CollideReport, check_collide};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -216,6 +219,14 @@ const FEET_SLACK_M: f64 = 0.35;
 /// How far a car's balance point may be under the ground, in metres.
 const CAR_SLACK_M: f64 = 0.05;
 
+/// Where the road with bus stops runs: how far east of the start, how far
+/// north its ends are and how wide it is, in metres.
+const BUS_ROAD_EAST_M: f64 = -20.0;
+const BUS_ROAD_ENDS_M: (f64, f64) = (-10.0, 220.0);
+const BUS_ROAD_WIDTH_M: f32 = 14.0;
+/// How far north of the start its bus stops are, in metres.
+const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
+
 /// What the scripted session measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayReport {
@@ -280,6 +291,9 @@ struct Coast {
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
+    /// Whether a main road with two bus stops on it runs north, west of the
+    /// start.
+    bus_road: bool,
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
@@ -341,6 +355,7 @@ impl Coast {
             bridge: false,
             lit_road_north_m: None,
             furnished_road: false,
+            bus_road: false,
             deck_north_m: None,
         })
     }
@@ -485,6 +500,32 @@ impl Coast {
             ..Road::default()
         };
         [street, motorway]
+    }
+
+    /// A main road running north, west of the start, and the bus stops on
+    /// the side of it towards the start.
+    fn bus_road(&self) -> (Road, [Standing; 2]) {
+        let point = |east_m: f64, north_m: f64| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let end = |north_m: f64| RoadPoint {
+            point: point(BUS_ROAD_EAST_M, north_m),
+            height_m: coast_height_m(north_m) as f32,
+        };
+        let road = Road {
+            points: vec![end(BUS_ROAD_ENDS_M.0), end(BUS_ROAD_ENDS_M.1)],
+            width_m: BUS_ROAD_WIDTH_M,
+            kind: RoadKind::Major,
+            ..Road::default()
+        };
+        let beside_m = BUS_ROAD_EAST_M + f64::from(BUS_ROAD_WIDTH_M) * 0.5 + 0.6;
+        let stops = BUS_STOPS_NORTH_M.map(|north_m| Standing {
+            kind: FittingKind::BusStop,
+            point: point(beside_m, north_m),
+            base_m: coast_height_m(north_m) as f32,
+        });
+        (road, stops)
     }
 
     /// A main road running north beside the car's way.
@@ -714,6 +755,14 @@ impl Coast {
             {
                 things.roads.extend(self.crossing_roads());
             }
+            if self.bus_road
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (road, stops) = self.bus_road();
+                things.roads.push(road);
+                things.standing.extend(stops);
+            }
             if self.bridge
                 && id
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
@@ -920,7 +969,7 @@ impl ClientModule for Scripted {
                     && matches!(
                         entity.appearance,
                         Appearance::Figure {
-                            kind: StandIn::Car,
+                            kind: StandIn::Car | StandIn::Bus,
                             color,
                             ..
                         } if color != super::server::CAR_COLOR

@@ -291,6 +291,8 @@ struct Player {
     surf: Option<ow_ocean::Ride>,
     /// The car of a big wheel they are in, if they are in one.
     seat: Option<rides::Seat>,
+    /// The bus they ride, if they ride one.
+    bus: Option<traffic::BusSeat>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -921,6 +923,8 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
+        } else if player.bus.is_some() {
+            PlayerActivity::OnBus
         } else if player.surf.is_some() {
             PlayerActivity::Surfing
         } else {
@@ -1106,6 +1110,7 @@ impl PlayServer {
                 said: None,
                 surf: None,
                 seat: None,
+                bus: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 fall: None,
@@ -1580,6 +1585,9 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.panel != Panel::Closed);
+        if self.use_bus(peer, context) {
+            return;
+        }
         if self.is_aboard(peer) {
             self.use_ride(peer);
             return;
@@ -1817,6 +1825,9 @@ impl PlayServer {
                 String::new()
             };
         }
+        if let Some(prompt) = self.bus_prompt(player) {
+            return prompt;
+        }
         if let Some(prompt) = self.craft_prompt(player) {
             return prompt;
         }
@@ -1882,8 +1893,8 @@ impl PlayServer {
                 player.place = unit.place;
                 player.world_known = true;
                 speed = f64::from(unit.car.speed_m_s.abs());
-            } else if player.seat.is_some() {
-                // Carried by the wheel already.
+            } else if player.is_carried() {
+                // Carried by the wheel or the bus already.
                 player.world_known = true;
                 speed = f64::from(player.speed_m_s);
             } else {
@@ -2079,7 +2090,10 @@ impl PlayServer {
                 );
             }
             // The body others collide with, and the figure clients see.
-            let standing = player.driving.is_none() && player.world_known && player.air.is_none();
+            let standing = player.driving.is_none()
+                && player.bus.is_none()
+                && player.world_known
+                && player.air.is_none();
             if standing && player.body.is_none() {
                 let place = player.place;
                 let body = {
@@ -2461,6 +2475,7 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
+        self.step_bus_riders(&inputs, context);
         self.step_limp_players(dt, context);
         self.walk(&inputs, dt, context);
         self.step_courts(&inputs, dt, context);
