@@ -40,6 +40,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod trail;
+mod volley;
 pub(crate) mod weather;
 mod wildlife;
 
@@ -63,6 +64,7 @@ pub use surge::{Flood, SurgeWatch};
 pub use town::{ConflictWatch, CrossingWatch, LawWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
+pub use volley::{PlacedCourt, VolleyWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
 
@@ -175,6 +177,8 @@ pub struct PlayConfig {
     pub neighbours: Vec<Neighbour>,
     /// The big wheels of the world, for players to ride.
     pub wheels: Vec<crate::PlacedWheel>,
+    /// The volleyball courts of the world, for people to play on.
+    pub courts: Vec<PlacedCourt>,
 }
 
 impl PlayConfig {
@@ -207,6 +211,7 @@ impl PlayConfig {
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
+            courts: Vec::new(),
         }
     }
 
@@ -549,6 +554,7 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     surf: surf::Surfing,
     rides: rides::Rides,
+    courts: volley::Courts,
     power: power::Power,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
@@ -664,6 +670,7 @@ impl PlayServer {
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
+        let mut volley_rules = ow_games::VolleyballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
@@ -689,6 +696,7 @@ impl PlayServer {
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
+            .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
@@ -700,6 +708,7 @@ impl PlayServer {
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
+        let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
                 let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
@@ -724,6 +733,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
+            courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
             swell: swell::Swell::new(sea_rules),
@@ -779,6 +789,7 @@ impl PlayServer {
             self.fishing.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
+            self.courts.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.swell.rules.rule_set(),
@@ -1516,6 +1527,9 @@ impl PlayServer {
             self.use_ride(peer);
             return;
         }
+        if self.leave_court(peer, context) {
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
@@ -1530,6 +1544,9 @@ impl PlayServer {
         }
         // The dog, when no car is nearer to hand.
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.join_court(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -1752,6 +1769,9 @@ impl PlayServer {
         if player.seat.is_some() {
             return self.ride_prompt(peer).unwrap_or_default();
         }
+        if let Some(prompt) = self.game_prompt(peer) {
+            return prompt;
+        }
         let here = player.place.to_ecef();
         if self.cars.iter().any(|unit| {
             !unit.gone
@@ -1763,6 +1783,7 @@ impl PlayServer {
             self.ride_prompt(peer)
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
+                .or_else(|| self.court_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
                 .or_else(|| self.kerb_prompt(here))
                 .unwrap_or_default()
@@ -2321,7 +2342,9 @@ impl ServerModule for PlayServer {
             };
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
-                self.push_pressed(peer, input.seen_tick, context);
+                if !self.hit_ball(peer) {
+                    self.push_pressed(peer, input.seen_tick, context);
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -2338,6 +2361,7 @@ impl ServerModule for PlayServer {
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
         self.walk(&inputs, dt, context);
+        self.step_courts(&inputs, dt, context);
         self.step_quake(context);
         self.step_surge(context);
         self.step_town(dt, context);

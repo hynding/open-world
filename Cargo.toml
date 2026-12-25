@@ -36,6 +36,7 @@ ow-routes = { path = "crates/core/ow-routes", version = "0.1.0" }
 ow-agents = { path = "crates/core/ow-agents", version = "0.1.0" }
 ow-weather = { path = "crates/core/ow-weather", version = "0.1.0" }
 ow-assembly = { path = "crates/core/ow-assembly", version = "0.1.0" }
+ow-games = { path = "crates/core/ow-games", version = "0.1.0" }
 ow-traffic = { path = "crates/core/ow-traffic", version = "0.1.0" }
 ow-wildlife = { path = "crates/core/ow-wildlife", version = "0.1.0" }
 ow-scenario = { path = "crates/core/ow-scenario", version = "0.1.0" }

@@ -1,0 +1,15 @@
+[package]
+name = "ow-games"
+description = "Games people play with a ball: the rules, the flight of the ball, and how someone who knows the game plays it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

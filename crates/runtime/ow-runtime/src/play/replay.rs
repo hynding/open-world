@@ -159,6 +159,7 @@ impl Recording {
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
+            courts: Vec::new(),
         })
     }
 

@@ -96,6 +96,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-games"
+version = "0.1.0"
+dependencies = [
+ "ow-math",
+ "ow-rules",
+]
+
+[[package]]
 name = "ow-geo"
 version = "0.1.0"
 dependencies = [
@@ -247,6 +255,7 @@ dependencies = [
  "ow-economy",
  "ow-entity",
  "ow-flight",
+ "ow-games",
  "ow-geo",
  "ow-inventory",
  "ow-math",
