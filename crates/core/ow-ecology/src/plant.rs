@@ -386,7 +386,7 @@ impl PlantKind {
                 sheds_in_winter([112, 142, 72], [184, 164, 76], 325.0, 365.0, 60.0)
             }
             PlantKind::PoisonOak => {
-                sheds_in_winter([92, 126, 50], [172, 54, 34], 215.0, 320.0, 70.0)
+                sheds_in_winter([92, 126, 50], [146, 70, 46], 215.0, 320.0, 70.0)
             }
             PlantKind::Cattail => {
                 sheds_in_winter([104, 136, 62], [170, 146, 96], 280.0, 364.0, 100.0)

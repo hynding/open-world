@@ -62,7 +62,7 @@ impl PlantMesh {
         let (sides, rings) = match detail {
             Detail::Far => (4, 1),
             Detail::Middle => (5, 1),
-            Detail::Near => (8, 3),
+            Detail::Near => (7, 2),
         };
         let middle = blob.middle;
         let turn = rng.range(0.0, TAU);
@@ -148,13 +148,13 @@ impl PlantMesh {
             let aside = out.cross(DVec3::Y).normalize_or(DVec3::X);
             // Along the mass rather than out of it, so that it is its outside
             // that is seen.
-            let way = (aside.cross(out) + out * rng.range(0.1, 0.8) + aside * rng.range(-0.8, 0.8))
+            let way = (aside.cross(out) + out * rng.range(0.3, 1.1) + aside * rng.range(-0.9, 0.9))
                 .normalize_or(DVec3::Y);
             let up =
                 ((foot.y - blob.foot_m) / (blob.top_m - blob.foot_m).max(0.01)).clamp(0.0, 1.0);
             let color = look.at(up, rng);
             let normal = out + DVec3::Y * 0.4;
-            let width = aside * (size_m * 0.45);
+            let width = aside * (size_m * 0.6);
             let a = self.vertex(foot - width, normal, color, blob.sway);
             let b = self.vertex(foot + width, normal, color, blob.sway);
             let c = self.vertex(
@@ -237,7 +237,7 @@ impl Paint {
     /// The colour at a share of the way up the plant.
     fn at(&self, up: f64, rng: &mut SeededRng) -> [f32; 3] {
         let shade = SHADE_AT_FOOT + (1.0 - SHADE_AT_FOOT) * up as f32;
-        let tone = self.tone * shade * rng.range(0.88, 1.12) as f32;
+        let tone = self.tone * shade * rng.range(0.8, 1.2) as f32;
         let mut color = self.leaf.map(|channel| channel * tone);
         // Flowers are at the ends of the shoots: on top, in the light.
         let share = self.speckle.1 * (0.3 + 0.7 * up) * rng.range(0.5, 1.5);
@@ -319,15 +319,15 @@ fn add_plant(
                 middle: foot + DVec3::Y * (height - half),
                 radius_m: radius * leaf,
                 half_m: half,
-                rough: 0.2,
+                rough: if near { 0.34 } else { 0.24 },
                 foot_m: foot.y,
                 top_m: foot.y + height,
                 sway: 0.12,
             };
             mesh.blob(&blob, detail, paint, rng);
             if near {
-                let leaves = (20.0 * look.leafiness + 4.0) as usize;
-                mesh.sprinkle(&blob, leaves, 0.12 + 0.16 * height.min(2.0), paint, rng);
+                let leaves = (46.0 * look.leafiness + 6.0) as usize;
+                mesh.sprinkle(&blob, leaves, 0.14 + 0.13 * height.min(2.4), paint, rng);
                 let blooms = (22.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.1 + 0.03 * height, &flowers, rng);
             }
@@ -371,7 +371,7 @@ fn add_plant(
                 } else {
                     0.2 * radius + 0.05
                 };
-                mesh.blade(root, tip, width, [low, high], near);
+                mesh.blade(root, tip, width, [low, high], near && reed);
                 // A flower head on every other stem.
                 if near && look.blooming > 0.15 && blade % 2 == 0 {
                     let head = Blob {
