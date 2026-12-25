@@ -33,7 +33,7 @@ pub use server::{
     EquipmentWatch, FishingWatch, Flood, HOST_FUNCTIONS, HaulWatch, HouseWatch, Ignite, KerbWatch,
     LawWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
     RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch, ThicketWatch, TimeRules, TrafficWatch,
-    TrainWatch, VolleyWatch, WheelWatch, WildlifeWatch,
+    TrainWatch, TramWatch, VolleyWatch, WheelWatch, WildlifeWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

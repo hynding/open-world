@@ -389,6 +389,7 @@ version = "0.1.0"
 name = "ow-traffic"
 version = "0.1.0"
 dependencies = [
+ "ow-math",
  "ow-rules",
 ]
 

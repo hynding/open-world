@@ -402,7 +402,7 @@ impl PlayServer {
                 );
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
-                        kind: StandIn::Car | StandIn::Bus,
+                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
                         size,
                         ground_drop,
                         ..

@@ -368,6 +368,17 @@ fn vehicle(
                 hold("tyres", tyres.louder(3.0));
             }
         }
+        // The hum of its motors, and its wheels on the rails.
+        StandIn::Tram if runs => {
+            let pitch = 0.6 + 0.8 * (speed / 16.0).min(1.0);
+            hold(
+                "engine",
+                Sounding::here(Recipe::Thrusters).louder(4.0).pitched(pitch),
+            );
+            if let Some(wheels) = tyres(speed, 0.0) {
+                hold("tyres", wheels.louder(6.0));
+            }
+        }
         StandIn::Bike if runs && size.x > MOTORCYCLE_FROM_M => {
             let recipe = Recipe::Motorcycle;
             hold(

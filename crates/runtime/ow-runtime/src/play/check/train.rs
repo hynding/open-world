@@ -12,7 +12,7 @@ use super::{Coast, HOUSE_EAST_M, HOUSE_NORTH_M, Session, coast_height_m, expect}
 use crate::play::server::TrainWatch;
 use crate::play::{Blackout, PlayConfig};
 use crate::{Cleared, LandmarkModel, PlacedLandmark};
-use ow_assembly::{Assembly, Track, TrackShape, Train};
+use ow_assembly::{Assembly, Ride, Track, TrackShape, Train};
 use ow_math::Vec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -74,13 +74,14 @@ fn coaster(coast: &Coast) -> Result<PlacedLandmark, String> {
         facing_rad: 0.0,
         model: Arc::new(LandmarkModel {
             assembly: Assembly::default(),
-            trains: vec![Train {
+            rides: vec![Ride::Train(Train {
                 track,
                 cars: vec![Vec::new(); 3],
                 spacing_m: 2.5,
                 seats: vec![Vec3::Y * FLOOR_M],
                 door: Vec3::new(DOOR_M, -STATION_M, 0.0),
-            }],
+            })],
+            rooms: Vec::new(),
         }),
         cleared: vec![Cleared::at(foot, HOUSE_MOST_M2)],
     })
