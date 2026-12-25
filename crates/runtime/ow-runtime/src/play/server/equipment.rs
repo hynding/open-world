@@ -890,7 +890,7 @@ impl PlayServer {
             .filter(|(far, _)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, unit)) = near.filter(|_| Self::has_hands_free(player)) else {
-            return format!("{name}: for a damaged car. Stand by one.");
+            return format!("{name}: for a damaged car or a broken fence. Stand by one.");
         };
         if player
             .inventory

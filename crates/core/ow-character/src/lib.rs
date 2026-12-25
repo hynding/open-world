@@ -11,11 +11,13 @@
 //! the Earth and keeps it near the character.
 
 mod camera;
+mod handling;
 mod motor;
 mod rope;
 mod tuning;
 
 pub use camera::{CameraKind, CameraRig, RigView};
+pub use handling::HandlingRules;
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };

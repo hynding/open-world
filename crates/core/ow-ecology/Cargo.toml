@@ -1,0 +1,18 @@
+[package]
+name = "ow-ecology"
+description = "Ecology: which wild plants grow where, how season, rain and drought change them, and how many animals the land feeds."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-geo.workspace = true
+ow-rules.workspace = true
+ow-sky.workspace = true
+ow-weather.workspace = true
+
+[lints]
+workspace = true
