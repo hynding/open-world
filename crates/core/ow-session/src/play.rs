@@ -10,7 +10,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 17;
+pub const PLAY_FORMAT_VERSION: u32 = 18;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -120,6 +120,11 @@ pub struct PlayerInput {
     /// How many times the push control has been pressed: on foot, it
     /// pushes whoever stands just in front.
     pub push_presses: u32,
+    /// How many times the strike control has been pressed: on foot, each
+    /// strikes whoever stands just in front; at the legs when crouching.
+    pub strike_presses: u32,
+    /// Hold a guard up against blows.
+    pub guard: bool,
     /// The server's tick that the player was shown the others at when
     /// this was sent, so that the server can judge by what they saw. 0
     /// when nothing has been shown, or nothing is held back.
@@ -139,7 +144,10 @@ impl PlayerInput {
         w.f32(self.right);
         w.f32(self.heading_rad);
         w.f32(self.looked_rad);
-        w.u8(u8::from(self.sprint) | u8::from(self.jump) << 1 | u8::from(self.crouch) << 2);
+        w.u8(u8::from(self.sprint)
+            | u8::from(self.jump) << 1
+            | u8::from(self.crouch) << 2
+            | u8::from(self.guard) << 3);
         w.f32(self.pitch_rad);
         w.varint(u64::from(self.use_presses));
         w.varint(u64::from(self.gear_presses));
@@ -148,6 +156,7 @@ impl PlayerInput {
         w.varint(u64::from(self.choice_presses));
         w.varint(u64::from(self.bag_presses));
         w.varint(u64::from(self.push_presses));
+        w.varint(u64::from(self.strike_presses));
         w.varint(self.seen_tick);
         w.into_bytes()
     }
@@ -184,6 +193,7 @@ impl PlayerInput {
         let choice_presses = presses()?;
         let bag_presses = presses()?;
         let push_presses = presses()?;
+        let strike_presses = presses()?;
         Ok(Self {
             sequence,
             forward,
@@ -201,6 +211,8 @@ impl PlayerInput {
             choice_presses,
             bag_presses,
             push_presses,
+            strike_presses,
+            guard: flags & 8 != 0,
             seen_tick: r.varint()?,
         })
     }
@@ -388,6 +400,12 @@ pub struct PlayerStatus {
     pub power_on: bool,
     /// The grappling line the player hangs on, if they do.
     pub line: Option<HeldLine>,
+    /// How sore the player's head, chest, arms and legs are, each from 0
+    /// for sound to 255.
+    pub injuries: [u8; 4],
+    /// The share of their usual speed on foot that sore legs or a raised
+    /// guard cost the player, 0 to 1.
+    pub slowed: f32,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -502,6 +520,10 @@ impl PlayerStatus {
             w.f32(line.to_hook_m.z);
             w.f32(line.length_m);
         }
+        for sore in self.injuries {
+            w.u8(sore);
+        }
+        w.f32(self.slowed);
         w.into_bytes()
     }
 
@@ -554,6 +576,8 @@ impl PlayerStatus {
             wave_height_m: 0.0,
             power_on: true,
             line: None,
+            injuries: [0; 4],
+            slowed: 0.0,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -629,6 +653,13 @@ impl PlayerStatus {
             // A line that makes no sense is no line.
             status.line = (line.to_hook_m.is_finite() && line.length_m.is_finite()).then_some(line);
         }
+        for sore in &mut status.injuries {
+            *sore = r.u8()?;
+        }
+        let slowed = r.f32()?;
+        if slowed.is_finite() {
+            status.slowed = slowed.clamp(0.0, 1.0);
+        }
         Ok(status)
     }
 }
@@ -657,6 +688,8 @@ mod tests {
             choice_presses: 6,
             bag_presses: 1,
             push_presses: 5,
+            strike_presses: 7,
+            guard: true,
             seen_tick: 7_200_123,
         };
         let bytes = input.encode();
@@ -731,6 +764,8 @@ mod tests {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),
                 length_m: 24.5,
             }),
+            injuries: [0, 128, 3, 255],
+            slowed: 0.25,
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

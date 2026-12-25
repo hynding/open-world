@@ -521,6 +521,7 @@ impl PlayServer {
                     deck_m: None,
                     facing_rad: handover.facing_rad,
                     health: f64::from(handover.health) * self.character_rules.health,
+                    injuries: ow_bodies::Injuries::default(),
                     inventory,
                     car: None,
                     brought: handover.car,

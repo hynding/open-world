@@ -100,6 +100,20 @@ impl CharacterRules {
         }
     }
 
+    /// The same person going at a share of their usual speed, 0 to 1, as
+    /// someone who limps does.
+    pub fn at_pace(&self, share: f64) -> Self {
+        let share = share.clamp(0.0, 1.0);
+        Self {
+            walk_speed_m_s: self.walk_speed_m_s * share,
+            run_speed_m_s: self.run_speed_m_s * share,
+            sprint_speed_m_s: self.sprint_speed_m_s * share,
+            swim_speed_m_s: self.swim_speed_m_s * share,
+            swim_sprint_speed_m_s: self.swim_sprint_speed_m_s * share,
+            ..*self
+        }
+    }
+
     /// The upward speed at the start of a jump, in metres per second.
     pub fn jump_speed_m_s(&self) -> f64 {
         (2.0 * self.gravity_m_s2 * self.jump_height_m.max(0.0)).sqrt()

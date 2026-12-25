@@ -82,6 +82,12 @@ pub enum Composure {
         /// The seconds of getting up left.
         left_s: f64,
     },
+    /// Standing up to whoever struck them, for this many more seconds
+    /// unless they are struck again.
+    Fighting {
+        /// The seconds of it left.
+        left_s: f64,
+    },
     /// On their feet and walking back to where they were going.
     Returning,
 }
@@ -116,6 +122,11 @@ impl Composure {
     /// True while they are running from something.
     pub fn is_fleeing(self) -> bool {
         matches!(self, Self::Fleeing { .. })
+    }
+
+    /// True while they stand up to whoever struck them.
+    pub fn is_fighting(self) -> bool {
+        matches!(self, Self::Fighting { .. })
     }
 
     /// True when they can be knocked down: anyone on their feet.
@@ -212,6 +223,10 @@ impl Composure {
                 left_s: left_s - dt,
             },
             Self::Fleeing { .. } => Self::Calm,
+            Self::Fighting { left_s } if left_s > dt => Self::Fighting {
+                left_s: left_s - dt,
+            },
+            Self::Fighting { .. } => Self::Returning,
             other => other,
         };
     }
@@ -290,6 +305,20 @@ impl Thrown {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn someone_who_strikes_back_cools_off_and_can_be_knocked_down() {
+        let rules = ConflictRules::default();
+        let mut person = Composure::Fighting { left_s: 1.0 };
+        assert!(person.is_fighting() && person.can_be_knocked());
+        assert!(!person.frighten(&rules), "someone bold does not run");
+        person.pass(0.6, &rules);
+        assert!(person.is_fighting());
+        person.pass(0.6, &rules);
+        assert_eq!(person, Composure::Returning);
+        let mut struck = Composure::Fighting { left_s: 1.0 };
+        assert!(struck.knock(8.0, &rules) && struck.is_flat());
+    }
 
     #[test]
     fn someone_struck_goes_down_gets_up_and_walks_back() {

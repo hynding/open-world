@@ -10,6 +10,7 @@ use super::craft::Craft;
 use super::ragdoll::{Fall, Falling, Ragdoll};
 use crate::ServerContext;
 use ow_agents::ConflictRules;
+use ow_bodies::Region;
 use ow_character::Mode;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
@@ -29,6 +30,10 @@ const FEET_WITHIN_M: f32 = 1.6;
 /// How much slower the head of someone struck by a vehicle is thrown than
 /// their legs, as a share of the throw.
 const STRUCK_LOW: f32 = -0.4;
+/// A vehicle this fast hurts someone as much as any does, in metres per
+/// second, and how sore it then leaves their legs, 0 to 1.
+pub(super) const HURTS_MOST_M_S: f64 = 15.0;
+pub(super) const HURTS_MOST: f64 = 0.7;
 /// How wide and long a motorcycle with its rider is where it strikes, in
 /// metres.
 const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
@@ -174,6 +179,14 @@ impl PlayServer {
             if !player.composure.knock(vehicle.speed_m_s(), &rules) {
                 continue;
             }
+            let hurt = (vehicle.speed_m_s() / HURTS_MOST_M_S).clamp(0.0, 1.0) * HURTS_MOST;
+            player.fighter.injuries.harm(Region::Legs, hurt);
+            player.fighter.injuries.harm(Region::Torso, hurt * 0.5);
+            // It costs health as a blow does, and never the last of it.
+            let full = self.character_rules.health;
+            let least = self.town.strike.health_least.clamp(0.0, 1.0) * full;
+            let left = (player.character.health - hurt * full * 0.5).max(least);
+            player.character.health = player.character.health.min(left);
             player.fall = Some(vehicle.throws(player.place, player.character.facing_rad, &rules));
             knocked.push(Knocked {
                 by: vehicle.by,

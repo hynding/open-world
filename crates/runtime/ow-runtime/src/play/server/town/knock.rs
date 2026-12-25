@@ -11,9 +11,9 @@ use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::{Fall, Falling, Ragdoll};
-use crate::play::server::struck::{Knocked, Oncoming};
+use crate::play::server::struck::{HURTS_MOST, HURTS_MOST_M_S, Knocked, Oncoming};
 use ow_agents::{Composure, ConflictRules, Thrown};
-use ow_bodies::{BodyPlan, RagdollRules};
+use ow_bodies::{BodyPlan, RagdollRules, Region};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
@@ -215,6 +215,8 @@ impl Town {
                     rules,
                 ));
                 person.fall = Some(vehicle.throws(person.place, person.heading_rad, rules));
+                let hurt = (speed_m_s / HURTS_MOST_M_S).clamp(0.0, 1.0) * HURTS_MOST;
+                person.fighter.injuries.harm(Region::Legs, hurt);
                 // They land facing the way they were thrown.
                 person.heading_rad = moving.x.atan2(-moving.z);
                 knocked.push(Knocked {
@@ -331,7 +333,8 @@ impl Town {
                 let (east, north) = person.local();
                 let (to_east, to_north) = (target.0 - east, target.1 - north);
                 let left = to_east.hypot(to_north);
-                let step = person.walker.speed_m_s.max(0.1) * dt;
+                let pace = person.fighter.pace(&self.strike);
+                let step = person.walker.speed_m_s.max(0.1) * pace * dt;
                 if left <= BACK_WITHIN_M.max(step) {
                     person.composure = Composure::Calm;
                     person.heading_rad = heading;

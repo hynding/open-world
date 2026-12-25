@@ -54,6 +54,7 @@ mod session;
 mod shared;
 mod shove;
 mod solid;
+mod strike;
 mod sub;
 mod surf;
 mod surge;
@@ -97,6 +98,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use solid::{SolidReport, check_solid};
+pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
@@ -746,7 +748,10 @@ impl ClientModule for Scripted {
                         entity.appearance,
                         // Someone lying limp is where their trunk is.
                         Appearance::Figure {
-                            kind: StandIn::Person | StandIn::Torso,
+                            kind: StandIn::Person
+                                | StandIn::Striking
+                                | StandIn::Guarding
+                                | StandIn::Torso,
                             ..
                         }
                     )

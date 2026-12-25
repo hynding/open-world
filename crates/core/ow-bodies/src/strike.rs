@@ -30,7 +30,7 @@ rule_struct! {
         /// raised guard, 0 to 1.
         guard_pace: 0.45,
         /// A head or a chest hurt this much puts someone down, 0 to 1.
-        floors_at: 0.75,
+        floors_at: 0.6,
         /// How long someone put down by blows lies, in seconds.
         out_seconds: 9.0,
         /// The speed the last blow sends them back at, in metres per second.
@@ -101,6 +101,16 @@ impl Bout {
     /// after it lands.
     pub fn is_striking(&self, rules: &StrikeRules) -> bool {
         self.begun && self.since_s < rules.lands_after_s * 2.0
+    }
+
+    /// How much of a wait of `every_s` seconds since the last blow is over,
+    /// 0 to 1; all of it before the first.
+    pub fn waited(&self, every_s: f64) -> f64 {
+        if self.begun {
+            (self.since_s / every_s.max(1e-6)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
     }
 
     /// Calls off a blow that is on its way.

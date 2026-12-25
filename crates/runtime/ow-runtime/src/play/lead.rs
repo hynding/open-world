@@ -255,6 +255,9 @@ fn at_or_before(a: u32, b: u32) -> bool {
 /// The lead of a client's own player on foot, in the water or on a wave.
 pub(crate) struct OwnLead {
     rules: CharacterRules,
+    /// The share of their usual speed the server last had the player at,
+    /// 0 to 1.
+    pace: f64,
     surf: SurfRules,
     going: Going,
     /// How fast the server last had the player rising, in metres per
@@ -288,6 +291,7 @@ impl OwnLead {
         Self {
             shadow: Character::new(DVec3::ZERO, 0.0, &rules),
             rules,
+            pace: 1.0,
             surf: SurfRules::default(),
             going: Going::OnFoot,
             climb_m_s: 0.0,
@@ -326,6 +330,12 @@ impl OwnLead {
         self.trimmed = 0.0;
         self.aside = DVec3::ZERO;
         self.shadow.velocity = DVec3::ZERO;
+    }
+
+    /// Takes in how much of their usual speed the player has lost, 0 to 1,
+    /// to sore legs or a raised guard.
+    pub(crate) fn slowed_by(&mut self, share: f64) {
+        self.pace = 1.0 - share.clamp(0.0, 1.0);
     }
 
     /// Takes in how the player is going now. Someone who catches a wave or
@@ -386,7 +396,8 @@ impl OwnLead {
                 dive: false,
                 ..intent
             };
-            self.shadow.step(seconds, &level, &self.rules, &around);
+            let rules = self.rules.at_pace(self.pace);
+            self.shadow.step(seconds, &level, &rules, &around);
             DVec3::new(self.shadow.position.x, 0.0, self.shadow.position.z)
         };
         self.unanswered.push_back(Unanswered {

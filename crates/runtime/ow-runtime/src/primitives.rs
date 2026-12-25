@@ -199,6 +199,20 @@ fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
 /// A standing person facing -Z with their feet at `floor`: shoulder width
 /// `w`, height `h` and depth `l`, all in metres.
 fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [f32; 4]) {
+    push_posed(mesh, w, h, l, floor, color, StandIn::Person);
+}
+
+/// A person with their arms as a figure of a person has them: at their
+/// sides, one out in a blow, or both up before the face.
+fn push_posed(
+    mesh: &mut MeshData,
+    w: f32,
+    h: f32,
+    l: f32,
+    floor: f32,
+    color: [f32; 4],
+    pose: StandIn,
+) {
     const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
     // Legs to 47 percent of the height, a torso to 82, then the head.
     let leg_h = h * 0.47;
@@ -212,12 +226,25 @@ fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [
             Vec3::new(w * 0.32, leg_h, l * 0.7),
             trousers,
         );
-        push_box(
-            mesh,
-            Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
-            Vec3::new(w * 0.2, torso_h * 0.9, l * 0.6),
-            color,
-        );
+        let thick = w * 0.2;
+        let shoulder = floor + leg_h + torso_h * 0.88;
+        let (middle, size) = match pose {
+            // The right arm, straight out from the shoulder.
+            StandIn::Striking if side > 0.0 => (
+                Vec3::new(w * 0.4, shoulder, -l * 0.5 - torso_h * 0.45),
+                Vec3::new(thick, thick, torso_h * 0.9),
+            ),
+            // Both forearms up, side by side, from the ribs to the brow.
+            StandIn::Guarding => (
+                Vec3::new(side * w * 0.17, shoulder + h * 0.02, -l * 0.5 - thick),
+                Vec3::new(thick, torso_h * 0.7, thick),
+            ),
+            _ => (
+                Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
+                Vec3::new(thick, torso_h * 0.9, l * 0.6),
+            ),
+        };
+        push_box(mesh, middle, size, color);
     }
     push_box(
         mesh,
@@ -255,7 +282,9 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
     match kind {
-        StandIn::Person => push_person(&mut mesh, w, h, l, floor, color),
+        StandIn::Person | StandIn::Striking | StandIn::Guarding => {
+            push_posed(&mut mesh, w, h, l, floor, color, kind);
+        }
         StandIn::Car => {
             let wheel_radius = (h * 0.215).min(ground_drop);
             let clearance = wheel_radius * 0.55;
@@ -842,6 +871,8 @@ mod figure_tests {
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
             (StandIn::Deer, Vec3::new(0.42, 1.45, 1.5), 0.0, 1.0),
             (StandIn::Coyote, Vec3::new(0.26, 0.66, 1.1), 0.0, 1.0),
+            (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {

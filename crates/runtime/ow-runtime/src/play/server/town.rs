@@ -7,10 +7,13 @@
 //! tiles. Both are put out when a tile arrives and taken away when it
 //! goes, while a shop's stock is remembered for the whole session.
 
+mod brawl;
 mod crossing;
 mod knock;
 mod law;
 
+pub(super) use brawl::Fighter;
+pub use brawl::StrikeWatch;
 pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
@@ -27,6 +30,7 @@ use ow_agents::{
     Composure, ConflictRules, Crossing, Identity, LawRules, Thrown, Topic, Walker, identity, say,
     share_outdoors,
 };
+use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
 use ow_economy::{EconomyRules, Shop, ShopKind, TradeError};
@@ -191,6 +195,10 @@ struct Person {
     fall: Option<Fall>,
     /// Their parts while they lie limp or get up from it.
     ragdoll: Option<Ragdoll>,
+    /// What hurts, and their blows and guard.
+    fighter: Fighter,
+    /// The player they strike back at.
+    foe: Option<PeerId>,
     /// Where they were at each of the last ticks, for judging what a
     /// player across a network saw.
     trail: Trail,
@@ -207,6 +215,12 @@ pub(super) struct Town {
     pub(super) conflict: ConflictRules,
     /// How the law answers harm done to people.
     pub(super) law: LawRules,
+    /// How people strike, block, are hurt and mend.
+    pub(super) strike: StrikeRules,
+    /// What has come of blows in this session.
+    strike_watch: StrikeWatch,
+    /// How many blows have landed or missed, for drawing where they land.
+    blows: u64,
     /// The officers out looking for players.
     officers: Vec<law::Officer>,
     /// What the law has done in this session.
@@ -273,7 +287,12 @@ fn given(person: &Identity) -> &str {
 }
 
 impl Town {
-    pub(super) fn new(economy: EconomyRules, conflict: ConflictRules, law: LawRules) -> Self {
+    pub(super) fn new(
+        economy: EconomyRules,
+        conflict: ConflictRules,
+        law: LawRules,
+        strike: StrikeRules,
+    ) -> Self {
         Self {
             catalogue: Catalogue::built_in(),
             economy,
@@ -281,6 +300,9 @@ impl Town {
             people: Vec::new(),
             conflict,
             law,
+            strike,
+            strike_watch: StrikeWatch::default(),
+            blows: 0,
             officers: Vec::new(),
             law_watch: LawWatch::default(),
             crossing_watch: CrossingWatch::default(),
@@ -561,6 +583,8 @@ impl Town {
                         thrown: None,
                         fall: None,
                         ragdoll: None,
+                        fighter: Fighter::default(),
+                        foe: None,
                         trail: Trail::default(),
                         entity,
                     });
@@ -715,11 +739,15 @@ impl Town {
         let watch = &mut self.crossing_watch;
         watch.waiting = 0;
         for person in &mut self.people {
-            if person.composure.is_down() || person.composure == Composure::Returning {
+            if person.composure.is_down()
+                || person.composure.is_fighting()
+                || person.composure == Composure::Returning
+            {
                 person.crossing = None;
             }
             if talking.contains(&person.id)
                 || person.composure.is_down()
+                || person.composure.is_fighting()
                 || person.composure == Composure::Returning
             {
                 continue;
@@ -740,6 +768,8 @@ impl Town {
             } else {
                 1.0
             };
+            // Whoever has sore legs limps.
+            let pace = pace * person.fighter.pace(&self.strike);
             let before = person.place;
             let (position, heading_rad) = if let Some(crossing) = person.crossing {
                 let speed_m_s = person.walker.speed_m_s * pace;
@@ -1090,6 +1120,7 @@ impl PlayServer {
             || player.riding.is_some()
             || player.air.is_some()
             || player.character.mode != Mode::OnFoot
+            || player.composure.is_down()
             || !player.character.is_alive()
         {
             return false;
@@ -1112,6 +1143,9 @@ impl PlayServer {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Shop { shop: index, said };
             }
+            return true;
+        }
+        if self.help_up(peer, context) {
             return true;
         }
         if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
@@ -1237,6 +1271,8 @@ impl PlayServer {
                     (player.character.health + health * rules.health).min(rules.health);
                 player.character.stamina_s =
                     (player.character.stamina_s + stamina_s).min(rules.stamina_s);
+                // What does someone good eases what hurts as well.
+                player.fighter.injuries.treat(health);
                 format!("{name}: gone, and you feel better for it.")
             }
             Ok(Effect::Fuel { share }) => {
@@ -1310,7 +1346,10 @@ impl PlayServer {
         if player.panel != Panel::Closed {
             return Some(String::new());
         }
-        if player.character.mode != Mode::OnFoot || player.air.is_some() {
+        if player.character.mode != Mode::OnFoot
+            || player.air.is_some()
+            || player.composure.is_down()
+        {
             return None;
         }
         if let Some(index) = self.town.keeper_near(player.place, KEEPER_REACH_M) {
@@ -1324,6 +1363,9 @@ impl PlayServer {
                     unit.shop.name
                 )
             });
+        }
+        if let Some(prompt) = self.help_prompt(player) {
+            return Some(prompt);
         }
         self.town
             .person_near(player.place, TALK_REACH_M)

@@ -82,11 +82,15 @@ pub enum StandIn {
     Deer,
     /// A coyote, measured as a deer is.
     Coyote,
+    /// A standing person with an arm out in a blow, measured as a person is.
+    Striking,
+    /// A standing person with their arms up before their face.
+    Guarding,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -105,6 +109,8 @@ impl StandIn {
         Self::Head,
         Self::Deer,
         Self::Coyote,
+        Self::Striking,
+        Self::Guarding,
     ];
 }
 
