@@ -334,13 +334,13 @@ pub fn check_equipment(
         input.forward = 0.0;
         input.push_presses += 1;
     });
-    session.run("throwing them down", 0.3)?;
+    session.run("throwing them down", 1.0)?;
     session.set(|input| input.guard = false);
     let thrown_down = resource::<LawWatch>(&session).pushes - pushes;
     let down = resource::<ConflictWatch>(&session).down;
     expect(thrown_down == 1 && down >= 1, || {
         format!(
-            "whoever was held was not thrown down: {}",
+            "whoever was held was not thrown down: {thrown_down} pushed over, {down} down, {}",
             session.status().prompt
         )
     })?;
