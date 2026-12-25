@@ -57,6 +57,23 @@ pub(crate) struct Pose {
     pub(crate) hips_up_m: Option<f32>,
 }
 
+/// How far a swimmer goes with one stroke of each arm, in metres.
+pub(crate) const STROKES_M: f32 = 1.9;
+/// How many times each leg kicks meanwhile.
+const KICKS: f32 = 3.0;
+/// Between these speeds a swimmer goes from upright to lying down, in metres
+/// per second.
+const LIES_FROM_M_S: (f32, f32) = (0.2, 0.8);
+/// How far a swimmer under way leans ahead and how far their legs trail, in
+/// radians.
+const LIES_RAD: f32 = 1.42;
+const LIES_LEGS_RAD: f32 = -1.4;
+/// How high the hips are over where the feet of someone afloat would hang,
+/// in metres: under way, and treading water with the face out. The water
+/// comes to 1.73 m.
+const LIES_UP_M: f32 = 1.62;
+const TREADS_UP_M: f32 = HIPS_UP_M + 0.18;
+
 /// How long a stride of two steps is at a speed, in metres.
 pub(crate) fn stride_m(speed_m_s: f32) -> f32 {
     let (least, grows, most) = STRIDE_M;
@@ -184,6 +201,7 @@ impl Pose {
                 pose
             }
             StandIn::Guarding => Self::guarding(stands),
+            StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
                 let mut pose = stands;
@@ -238,6 +256,51 @@ impl Pose {
             }
             _ => stands,
         }
+    }
+
+    /// Someone in the water who has gone `turns_rad` through a stroke of each
+    /// arm at a speed in metres per second: upright, treading water, while
+    /// they stay, and lying along the surface in a crawl under way.
+    pub(crate) fn swimming(speed_m_s: f32, turns_rad: f32) -> Self {
+        let tread = |hip_rad: f32| Side {
+            hip_rad,
+            knee_rad: hip_rad + 0.6,
+            foot_rad: -0.7,
+            shoulder_rad: 0.55,
+            out_rad: 0.75,
+            elbow_rad: 0.8,
+            in_rad: 0.0,
+        };
+        let treads = Self {
+            sides: [tread(0.6), tread(0.25)],
+            leans_rad: 0.1,
+            hips_up_m: Some(TREADS_UP_M),
+            ..Self::default()
+        };
+        let stroke = |turns: f32| {
+            // The arm goes round: down through the water from ahead to the
+            // hip, and over it with a bent elbow back to the front.
+            let shoulder_rad = PI - turns.rem_euclid(TAU);
+            let kick = (turns * KICKS).sin();
+            Side {
+                hip_rad: LIES_LEGS_RAD + 0.2 * kick,
+                knee_rad: 0.15 + 0.15 * kick,
+                foot_rad: -PI * 0.88,
+                shoulder_rad,
+                out_rad: 0.12,
+                elbow_rad: 0.25 + 0.9 * (-shoulder_rad.sin()).max(0.0),
+                in_rad: 0.0,
+            }
+        };
+        let crawls = Self {
+            sides: [stroke(turns_rad), stroke(turns_rad + PI)],
+            leans_rad: LIES_RAD,
+            twists_rad: 0.35 * turns_rad.sin(),
+            hips_up_m: Some(LIES_UP_M),
+        };
+        let (from, to) = LIES_FROM_M_S;
+        let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
+        treads.toward(&crawls, lies)
     }
 
     /// The same legs with both fists up before the face.
@@ -438,6 +501,28 @@ pub(crate) fn sits_lower_m(height_m: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swimmers_lie_along_the_water_and_tread_it_with_the_face_out() {
+        let water_m = 1.73;
+        let treads = Frames::of(&Pose::swimming(0.0, 1.0));
+        assert!(treads.neck.0.y > water_m - 0.1 && treads.hips.0.y < water_m - 0.5);
+        for turns_rad in [0.0, 1.0, 2.5, 4.0, 5.5] {
+            let under_way = Frames::of(&Pose::swimming(1.5, turns_rad));
+            for (at, _) in [
+                under_way.hips,
+                under_way.neck,
+                under_way.ankles[0],
+                under_way.ankles[1],
+            ] {
+                assert!((at.y - water_m).abs() < 0.45, "{at:?}");
+            }
+            assert!(under_way.neck.0.z < -0.4 && under_way.ankles[0].0.z > 0.6);
+        }
+        // An arm comes over the water and goes back under it.
+        let hand = |turns_rad| Frames::of(&Pose::swimming(1.5, turns_rad)).hand().y;
+        assert!(hand(1.6) > water_m + 0.1 && hand(4.7) < water_m - 0.3);
+    }
 
     fn soles(pose: &Pose) -> [Vec3; 2] {
         let frames = Frames::of(pose);

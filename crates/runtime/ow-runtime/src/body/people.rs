@@ -1,7 +1,7 @@
 //! The people near enough to see walk, drawn limb by limb.
 
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
-use super::pose::{Frames, Pose, stride_m};
+use super::pose::{Frames, Pose, STROKES_M, stride_m};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
 use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
@@ -212,6 +212,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Person if body.carries => walks.carrying(),
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
+        StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         kind => Pose::of(kind),
     }
 }
@@ -231,7 +232,12 @@ impl Drawn {
             let along_m = level.length() as f32 * if back { -1.0 } else { 1.0 };
             let share = (SPEED_FOLLOWS_PER_S * dt).min(1.0);
             self.speed_m_s += (along_m / dt - self.speed_m_s) * share;
-            let turns = along_m / stride_m(self.speed_m_s) * TAU;
+            let stride = if body.kind == StandIn::Swimming {
+                STROKES_M
+            } else {
+                stride_m(self.speed_m_s)
+            };
+            let turns = along_m / stride * TAU;
             self.turns_rad = (self.turns_rad + turns).rem_euclid(TAU);
         }
         let changes = body.kind != self.body.kind || body.carries != self.body.carries;

@@ -1121,6 +1121,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Riding
+                                | StandIn::Swimming
                                 | StandIn::Torso,
                             ..
                         }

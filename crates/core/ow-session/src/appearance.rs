@@ -115,11 +115,14 @@ pub enum StandIn {
     Riding,
     /// A jet ski, measured as a boat is.
     JetSki,
+    /// A person in the water, measured as one who stands there would be: the
+    /// origin is where their feet would hang. Under way they lie along it.
+    Swimming,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -149,6 +152,7 @@ impl StandIn {
         Self::Dinghy,
         Self::Riding,
         Self::JetSki,
+        Self::Swimming,
     ];
 }
 

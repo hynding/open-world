@@ -22,6 +22,8 @@ says what someone does and the client works out how it looks.
   and 3.2 m/s a walk becomes a run. Nothing of it is sent.
 - Whoever strikes, guards, sits, steers, surfs, falls, hangs under a parachute
   or flies a jetpack has a pose. Changes of pose take a seventh of a second.
+- The server says who is in the water with a figure of its own, `Swimming`.
+  They tread water with their face out, and do the crawl under way.
 - People within 45 m of the player, 48 at the most, are drawn part by part.
   Those further off are one mesh, standing, with the same looks.
 

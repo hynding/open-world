@@ -319,7 +319,8 @@ impl Presenter {
                     | StandIn::Striking
                     | StandIn::Guarding
                     | StandIn::Sitting
-                    | StandIn::Riding),
+                    | StandIn::Riding
+                    | StandIn::Swimming),
                 size,
                 color,
                 ground_drop,
@@ -469,6 +470,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Guarding
         | StandIn::Sitting
         | StandIn::Riding
+        | StandIn::Swimming
         | StandIn::Surfer
         | StandIn::Flier
         | StandIn::Parachutist

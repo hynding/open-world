@@ -512,7 +512,7 @@ pub(crate) fn body_mesh(
     let own = &mut mesh.positions[begins..];
     let low = own.iter().map(|at| at[1]).fold(f32::MAX, f32::min);
     for position in own {
-        position[1] += floor - low;
+        position[1] += (floor - low).max(0.0);
     }
 }
 

@@ -569,7 +569,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Striking
         | StandIn::Guarding
         | StandIn::Sitting
-        | StandIn::Riding => {
+        | StandIn::Riding
+        | StandIn::Swimming => {
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),

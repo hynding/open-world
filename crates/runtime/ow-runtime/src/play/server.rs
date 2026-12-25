@@ -2352,6 +2352,8 @@ impl PlayServer {
                 {
                     *kind = if player.sits.is_some() {
                         StandIn::Sitting
+                    } else if player.character.mode == Mode::Swimming {
+                        StandIn::Swimming
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
