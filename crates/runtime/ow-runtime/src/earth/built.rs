@@ -11,10 +11,11 @@ use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, GeoPoint, Label, Place,
-    ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree, TreeLook, add_fittings,
-    barriers_mesh_as, buildings_look_as, buildings_mesh_as, door_of, facade_pictures, fittings,
-    is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, GeoPoint, Label,
+    Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree, TreeLook, add_buildings_part,
+    add_entrances, add_fittings, barriers_mesh_as, buildings_look_as, buildings_mesh_as, door_of,
+    facade_pictures, fittings, is_of_a_line, street_lights, street_lights_meshes, streets_mesh,
+    trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -366,6 +367,24 @@ fn room_lamp(door: &Door) -> DVec3 {
     ))
 }
 
+/// What is needed of a tile to draw its buildings.
+fn tile_of_buildings(
+    id: TileId,
+    buildings: &[Building],
+    places: &[Place],
+    roads: &[Road],
+    standing: &[ow_built::Standing],
+) -> BuiltTile {
+    let mut tile = BuiltTile::empty(id);
+    // The doors of those without a place look on the roads.
+    tile.roads = roads.to_vec();
+    // The landing places lie on their roofs.
+    tile.standing = standing.to_vec();
+    tile.buildings = buildings.to_vec();
+    tile.places = places.to_vec();
+    tile
+}
+
 /// The mesh of a tile's buildings, with the holes that have been knocked
 /// in their walls.
 fn buildings_of(
@@ -377,13 +396,7 @@ fn buildings_of(
     breached: &[(u32, u32)],
     near: bool,
 ) -> BuiltMesh {
-    let mut tile = BuiltTile::empty(id);
-    // The doors of those without a place look on the roads.
-    tile.roads = roads.to_vec();
-    // The landing places lie on their roofs.
-    tile.standing = standing.to_vec();
-    tile.buildings = buildings.to_vec();
-    tile.places = places.to_vec();
+    let tile = tile_of_buildings(id, buildings, places, roads, standing);
     let lost = |index| lost_walls_of(breached, index);
     if near {
         buildings_look_as(&tile, &lost)
@@ -723,17 +736,35 @@ impl DrawnBuilt {
         let (felled, breached) = (self.felled.clone(), self.breached.clone());
         Box::new(move || {
             let trees = trees_of(id, &trees, &felled, near);
-            Step::more(move || {
-                Step::Done(MadeLook {
-                    near,
-                    trees,
-                    buildings: buildings_of(
-                        id, &buildings, &places, &roads, &standing, &breached, near,
-                    ),
-                    felled,
-                    breached,
-                })
-            })
+            let tile = tile_of_buildings(id, &buildings, &places, &roads, &standing);
+            let look = MadeLook {
+                near,
+                felled,
+                breached,
+                trees,
+                buildings: BuiltMesh::new(&tile),
+            };
+            look.build(tile, 0)
+        })
+    }
+}
+
+impl MadeLook {
+    /// Adds the buildings from part `part` on, a step each, and what is
+    /// drawn on them only from near by.
+    fn build(mut self, tile: BuiltTile, part: usize) -> Step<Self> {
+        if part > BUILDING_PARTS || (part == BUILDING_PARTS && !self.near) {
+            return Step::Done(self);
+        }
+        Step::more(move || {
+            let breached = &self.breached;
+            let lost = |index| lost_walls_of(breached, index);
+            if part < BUILDING_PARTS {
+                add_buildings_part(&mut self.buildings, &tile, part, &lost);
+            } else {
+                add_entrances(&mut self.buildings, &tile, &lost);
+            }
+            self.build(tile, part + 1)
         })
     }
 }
@@ -788,24 +819,34 @@ struct Making {
     lights: Vec<StreetLight>,
     marks: Vec<RoadMark>,
     things: Vec<Fitting>,
+    buildings: BuiltMesh,
     meshes: Vec<(Part, BuiltMesh)>,
     /// The size of the tile's file, in bytes.
     file_bytes: u64,
 }
 
+impl Making {
+    /// Adds one part of the buildings.
+    fn build<const PART: usize>(&mut self) {
+        const { assert!(PART < BUILDING_PARTS) };
+        let breached = &self.damaged.breached;
+        let lost = |index| lost_walls_of(breached, index);
+        add_buildings_part(&mut self.buildings, &self.tile, PART, &lost);
+    }
+}
+
 /// What takes time about a built tile, in the order it is done. Each should
 /// take a few milliseconds at most, since a page does one at a time.
-const MAKING: [Act<Making>; 6] = [
+const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
     |making| {
         making.lights = street_lights(&making.tile);
         making.marks = road_marks(&making.tile);
     },
     |making| making.things = fittings(&making.tile, &making.marks),
-    |making| {
-        let breached = &making.damaged.breached;
-        let mesh = buildings_mesh_as(&making.tile, &|index| lost_walls_of(breached, index));
-        making.meshes.push((Part::Buildings, mesh));
-    },
+    Making::build::<0>,
+    Making::build::<1>,
+    Making::build::<2>,
+    Making::build::<3>,
     |making| {
         let mesh = laid_flat(streets_mesh(&making.tile, &making.marks));
         making.meshes.push((Part::Roads, mesh));
@@ -838,6 +879,7 @@ fn make(
         return Err("the tile's own address does not match its file".to_owned());
     }
     make_room(&mut tile, cleared);
+    let buildings = BuiltMesh::new(&tile);
     let making = Making {
         id,
         tile,
@@ -845,6 +887,7 @@ fn make(
         lights: Vec::new(),
         marks: Vec::new(),
         things: Vec::new(),
+        buildings,
         meshes: Vec::new(),
         file_bytes: bytes.len() as u64,
     };
@@ -866,10 +909,13 @@ fn made_of(making: Making) -> MadeBuilt {
             },
         lights,
         things,
-        meshes,
+        buildings,
+        meshes: mut others,
         file_bytes,
         ..
     } = making;
+    let mut meshes = vec![(Part::Buildings, buildings)];
+    meshes.append(&mut others);
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     // A shop is called what the server calls it: the name comes from
     // the same kind and the same number.

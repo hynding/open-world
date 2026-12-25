@@ -12,6 +12,7 @@ use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, length_2d};
+use std::ops::Range;
 
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
@@ -116,7 +117,8 @@ pub struct BuiltMesh {
 }
 
 impl BuiltMesh {
-    pub(crate) fn new(tile: &BuiltTile) -> Self {
+    /// A mesh of a tile with nothing in it yet.
+    pub fn new(tile: &BuiltTile) -> Self {
         Self {
             center: tile.id.bounds().center().to_ecef(),
             positions: Vec::new(),
@@ -1040,7 +1042,8 @@ fn add_building(
 
 /// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    let mut mesh = buildings_only(tile, &|_| 0);
+    let mut mesh = BuiltMesh::new(tile);
+    add_buildings(&mut mesh, tile, 0..tile.buildings.len(), &|_| 0);
     mesh.bare_from_here();
     mesh
 }
@@ -1050,15 +1053,41 @@ pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// with the building's place in the tile's list. The landing places on them
 /// and on the ground are drawn too.
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
-    let mut mesh = buildings_only(tile, lost_walls);
-    add_pads(&mut mesh, tile);
-    mesh.bare_from_here();
+    let mut mesh = BuiltMesh::new(tile);
+    for part in 0..BUILDING_PARTS {
+        add_buildings_part(&mut mesh, tile, part, lost_walls);
+    }
     mesh
 }
 
-fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
-    let mut mesh = BuiltMesh::new(tile);
-    for (index, building) in tile.buildings.iter().enumerate() {
+/// How many parts [`add_buildings_part`] cuts the buildings of a tile into.
+pub const BUILDING_PARTS: usize = 4;
+
+/// Adds one part of what [`buildings_mesh_as`] makes to `mesh`, for a program
+/// that has other things to do in between. Adding part 0, 1 and so on up to
+/// [`BUILDING_PARTS`] to an empty mesh gives the same mesh as that does.
+pub fn add_buildings_part(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    part: usize,
+    lost_walls: &dyn Fn(u32) -> u32,
+) {
+    let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
+    add_buildings(mesh, tile, until(part)..until(part + 1), lost_walls);
+    if part + 1 == BUILDING_PARTS {
+        add_pads(mesh, tile);
+        mesh.bare_from_here();
+    }
+}
+
+fn add_buildings(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    which: Range<usize>,
+    lost_walls: &dyn Fn(u32) -> u32,
+) {
+    let buildings = tile.buildings.iter().enumerate();
+    for (index, building) in buildings.skip(which.start).take(which.len()) {
         let places: Vec<&Place> = tile
             .places
             .iter()
@@ -1066,10 +1095,9 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMes
             .collect();
         let lost = lost_walls(index as u32);
         let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
-        add_building(&mut mesh, building, &places, lost, near);
-        add_shopfronts(&mut mesh, building, &places, lost);
+        add_building(mesh, building, &places, lost, near);
+        add_shopfronts(mesh, building, &places, lost);
     }
-    mesh
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
@@ -1078,7 +1106,6 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMes
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
-    mesh.bare_from_here();
     mesh
 }
 

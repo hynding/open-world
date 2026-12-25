@@ -232,12 +232,10 @@ fn wall_on(
 
 /// Adds the doors and garages of all buildings of a tile that have no place
 /// of business in them and all their walls. `lost_walls` names the wall
-/// sections knocked out of a building, one bit each.
-pub(crate) fn add_entrances(
-    mesh: &mut BuiltMesh,
-    tile: &BuiltTile,
-    lost_walls: &dyn Fn(u32) -> u32,
-) {
+/// sections knocked out of a building, one bit each. With the buildings
+/// themselves already in `mesh` it gives what
+/// [`buildings_look_as`](crate::buildings_look_as) does.
+pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
@@ -255,6 +253,7 @@ pub(crate) fn add_entrances(
             add_entrance(mesh, &streets, building);
         }
     }
+    mesh.bare_from_here();
 }
 
 /// Where the doors of a building are.

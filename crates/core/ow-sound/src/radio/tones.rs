@@ -5,6 +5,7 @@
 
 use super::RADIO_HZ;
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 const RATE: f32 = RADIO_HZ as f32;
 /// The samples of one turn of a kept wave.
@@ -81,13 +82,22 @@ fn look_up(wave: &[f32], turns: f32) -> f32 {
 }
 
 impl Waves {
-    pub(super) fn new() -> Self {
+    /// The waves, which every radio looks up. They are worked out for the
+    /// first one that is tuned.
+    pub(super) fn shared() -> &'static Self {
+        static WAVES: OnceLock<Waves> = OnceLock::new();
+        WAVES.get_or_init(Self::new)
+    }
+
+    fn new() -> Self {
         let sum = |loud: &dyn Fn(u32) -> f32, many: u32| -> Vec<f32> {
+            let louds: Vec<(f32, f32)> = (1..=many).map(|over| (over as f32, loud(over))).collect();
             (0..TURN)
                 .map(|at| {
                     let turn = TAU * at as f32 / TURN as f32;
-                    (1..=many)
-                        .map(|over| loud(over) * (turn * over as f32).sin())
+                    louds
+                        .iter()
+                        .map(|(over, loud)| loud * (turn * over).sin())
                         .sum()
                 })
                 .collect()

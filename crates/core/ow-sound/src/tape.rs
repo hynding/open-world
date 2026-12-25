@@ -8,6 +8,9 @@ use std::f32::consts::{PI, TAU};
 /// Samples a second, as a number to reckon with.
 const RATE: f32 = RATE_HZ as f32;
 
+/// How many samples of a tone are made at a time.
+const LANES: usize = 8;
+
 /// How many samples some seconds take.
 fn count(seconds: f32) -> usize {
     (seconds.max(0.0) * RATE).round() as usize
@@ -90,17 +93,34 @@ impl Tape {
     /// shape is a sum of its overtones, each as loud as `overtones` says,
     /// the first being the tone itself.
     pub(crate) fn tone(seconds: f32, pitch: impl Fn(f32) -> f32, overtones: &[f32]) -> Self {
+        // Each overtone turns on from the last by the tone itself, which is as
+        // good as a sine for each, and several samples are made at a time.
+        let mut tape = Self::blank(seconds);
         let mut turns = 0.0_f32;
-        Self::of(seconds, |t| {
-            let hz = pitch(t);
-            turns = (turns + hz / RATE).fract();
-            overtones
-                .iter()
-                .enumerate()
-                .filter(|(over, _)| hz * (*over as f32 + 1.0) < RATE * 0.48)
-                .map(|(over, loud)| (TAU * turns * (over as f32 + 1.0)).sin() * loud)
-                .sum()
-        })
+        for (chunk, samples) in tape.0.chunks_mut(LANES).enumerate() {
+            let (mut hz, mut sin, mut cos) = ([0.0_f32; LANES], [0.0; LANES], [0.0; LANES]);
+            for lane in 0..samples.len() {
+                hz[lane] = pitch((chunk * LANES + lane) as f32 / RATE);
+                turns = (turns + hz[lane] / RATE).fract();
+                (sin[lane], cos[lane]) = (TAU * turns).sin_cos();
+            }
+            let (mut over_sin, mut over_cos) = (sin, cos);
+            let mut sum = [0.0_f32; LANES];
+            for (over, loud) in overtones.iter().enumerate() {
+                let over = over as f32 + 1.0;
+                for lane in 0..LANES {
+                    let fits = hz[lane] * over < RATE * 0.48;
+                    sum[lane] += if fits { over_sin[lane] * loud } else { 0.0 };
+                    let next_sin = over_sin[lane] * cos[lane] + over_cos[lane] * sin[lane];
+                    over_cos[lane] = over_cos[lane] * cos[lane] - over_sin[lane] * sin[lane];
+                    over_sin[lane] = next_sin;
+                }
+            }
+            for (sample, sum) in samples.iter_mut().zip(sum) {
+                *sample = sum;
+            }
+        }
+        tape
     }
 
     /// Something struck once: each of its pitches dying away.
