@@ -181,6 +181,11 @@ impl FloraLayer {
         }
     }
 
+    /// How the land stands in the season drawn, once that has been said.
+    pub(crate) fn growth(&self) -> Option<Growth> {
+        self.season.map(|(season, _)| season.growth)
+    }
+
     /// What is drawn.
     pub fn stats(&self) -> FloraStats {
         let mut stats = FloraStats {
@@ -423,7 +428,6 @@ fn make(
         *material = render
             .create_material(MaterialDesc {
                 roughness: ROUGHNESS,
-                double_sided: true,
                 ..MaterialDesc::default()
             })
             .ok();

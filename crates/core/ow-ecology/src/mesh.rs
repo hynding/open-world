@@ -99,8 +99,8 @@ impl PlantMesh {
                     let pick = |row: &[u32], i: usize| row.get(i).copied().unwrap_or(0);
                     let (a, b) = (pick(&below, side), pick(&below, next));
                     let (c, d) = (pick(&row, side), pick(&row, next));
-                    self.triangle(a, b, c);
-                    self.triangle(b, d, c);
+                    self.triangle(a, c, b);
+                    self.triangle(b, c, d);
                 }
             }
             below = row;
@@ -110,8 +110,15 @@ impl PlantMesh {
         let tip = self.vertex(top, DVec3::Y, color, blob.sway);
         for side in 0..sides {
             let pick = |i: usize| below.get(i).copied().unwrap_or(0);
-            self.triangle(pick(side), pick((side + 1) % sides), tip);
+            self.triangle(pick((side + 1) % sides), pick(side), tip);
         }
+    }
+
+    /// A triangle to be seen from both sides, lit the same on each: one made
+    /// by a renderer that turns the normal round would be dark behind.
+    fn both_sides(&mut self, a: u32, b: u32, c: u32) {
+        self.triangle(a, b, c);
+        self.triangle(a, c, b);
     }
 
     /// Loose leaves or flowers over a rounded mass: small triangles standing
@@ -139,7 +146,9 @@ impl PlantMesh {
                     out.z * blob.radius_m,
                 ) * rng.range(0.86, 1.02);
             let aside = out.cross(DVec3::Y).normalize_or(DVec3::X);
-            let way = (out + DVec3::Y * rng.range(0.0, 0.9) + aside * rng.range(-0.8, 0.8))
+            // Along the mass rather than out of it, so that it is its outside
+            // that is seen.
+            let way = (aside.cross(out) + out * rng.range(0.1, 0.8) + aside * rng.range(-0.8, 0.8))
                 .normalize_or(DVec3::Y);
             let up =
                 ((foot.y - blob.foot_m) / (blob.top_m - blob.foot_m).max(0.01)).clamp(0.0, 1.0);
@@ -154,7 +163,7 @@ impl PlantMesh {
                 color,
                 (blob.sway * 1.4).min(1.0),
             );
-            self.triangle(a, b, c);
+            self.triangle(b, a, c);
         }
     }
 
@@ -193,11 +202,11 @@ impl PlantMesh {
             let knee = foot + (tip - foot) * 0.6 + DVec3::Y * (tip.y - foot.y) * 0.18;
             let c = self.vertex(knee, normal, high, 0.5);
             let d = self.vertex(tip, normal, high, 1.0);
-            self.triangle(a, b, c);
-            self.triangle(b, d, c);
+            self.both_sides(a, b, c);
+            self.both_sides(b, d, c);
         } else {
             let c = self.vertex(tip, normal, high, 1.0);
-            self.triangle(a, b, c);
+            self.both_sides(a, b, c);
         }
     }
 }
@@ -555,6 +564,38 @@ mod tests {
     }
 
     const DETAILS: [Detail; 3] = [Detail::Far, Detail::Middle, Detail::Near];
+
+    #[test]
+    fn masses_of_leaf_and_trunks_face_outward() {
+        let mut mesh = PlantMesh::default();
+        let blob = Blob {
+            middle: DVec3::ZERO,
+            radius_m: 1.0,
+            half_m: 1.0,
+            rough: 0.1,
+            foot_m: -1.0,
+            top_m: 1.0,
+            sway: 0.0,
+        };
+        let paint = Paint {
+            leaf: [0.5; 3],
+            speckle: ([0.5; 3], 0.0),
+            tone: 1.0,
+        };
+        let mut rng = SeededRng::new(5);
+        mesh.blob(&blob, Detail::Near, &paint, &mut rng);
+        mesh.sprinkle(&blob, 50, 0.1, &paint, &mut rng);
+        mesh.limb(-DVec3::Y, DVec3::Y, (0.3, 0.2), [0.5; 3], 6);
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = [0, 1, 2].map(|corner| {
+                let at = mesh.positions[corners[corner] as usize];
+                DVec3::new(f64::from(at[0]), f64::from(at[1]), f64::from(at[2]))
+            });
+            let faces = (b - a).cross(c - a);
+            let out = a + b + c;
+            assert!(faces.dot(out) > 0.0, "{a:?} {b:?} {c:?} faces inward");
+        }
+    }
 
     #[test]
     fn every_plant_is_sound_all_year_and_about_its_size() {

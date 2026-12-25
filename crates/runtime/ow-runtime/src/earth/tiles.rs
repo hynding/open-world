@@ -74,7 +74,7 @@ impl TileInbox {
 
     /// Takes one finished job for which `wanted` gives something, with what
     /// it gives.
-    fn take_job<T>(
+    pub(crate) fn take_job<T>(
         &mut self,
         mut wanted: impl FnMut(TaskId) -> Option<T>,
     ) -> Option<(T, TaskOutput)> {

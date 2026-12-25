@@ -33,6 +33,15 @@ const SEA_BELOW_M: f64 = 0.3;
 const CLEARED_M: f64 = 30.0;
 /// How far from the edge of a road plants keep, in metres.
 const VERGE_M: f64 = 1.5;
+/// With this many buildings in or beside a cell its gentle ground is lawns,
+/// yards and parks, on which nothing wild is left to grow.
+const TOWN_BUILDINGS: usize = 3;
+/// How steep ground in town must be to be left wild, in radians.
+const TENDED_BELOW_RAD: f64 = 0.14;
+/// Beaches are not lawns, whatever stands behind them: ground this near the
+/// sea and this low, in metres.
+const BEACH_WITHIN_M: f64 = 260.0;
+const BEACH_BELOW_M: f64 = 7.0;
 /// The side of the squares barred ground is noted in, in metres.
 const BAR_M: f64 = 2.5;
 /// The metres in a radian of latitude, near enough to lay a grid by.
@@ -44,7 +53,10 @@ type Bar = (GeoPoint, GeoPoint, f64);
 
 /// What people have built near a cell, as far as it bars plants.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Bars(Vec<Bar>);
+pub(crate) struct Bars {
+    kept_clear: Vec<Bar>,
+    buildings: usize,
+}
 
 /// A cell's bounds with room around for what reaches in from outside.
 pub(crate) fn around(cell: TileId) -> GeoRect {
@@ -72,14 +84,16 @@ impl Bars {
         let area = around(cell);
         for building in buildings {
             let corners = &building.footprint;
+            let before = self.kept_clear.len();
             for (index, a) in corners.iter().enumerate() {
                 let Some(b) = corners.get((index + 1) % corners.len()) else {
                     continue;
                 };
                 if touches(&area, *a, *b) {
-                    self.0.push((*a, *b, CLEARED_M));
+                    self.kept_clear.push((*a, *b, CLEARED_M));
                 }
             }
+            self.buildings += usize::from(self.kept_clear.len() > before);
         }
         for road in roads {
             for pair in road.points.windows(2) {
@@ -87,7 +101,7 @@ impl Bars {
                 let (a, b) = (a.point, b.point);
                 if touches(&area, a, b) {
                     let half_m = f64::from(road.width_m) / 2.0;
-                    self.0.push((a, b, half_m + VERGE_M));
+                    self.kept_clear.push((a, b, half_m + VERGE_M));
                 }
             }
         }
@@ -110,6 +124,8 @@ pub(crate) struct LandSurvey {
     /// The squares nothing grows in.
     barred: Vec<bool>,
     barred_columns: usize,
+    /// True where people live, and mow what is level.
+    in_town: bool,
 }
 
 impl LandSurvey {
@@ -141,6 +157,7 @@ impl LandSurvey {
             coast_m: [0.0; 4],
             barred: Vec::new(),
             barred_columns: (2.0 * half_m.0 / BAR_M).ceil() as usize + 1,
+            in_town: bars.buildings >= TOWN_BUILDINGS,
         };
         let at = |east_m: f64, north_m: f64| {
             height_m(
@@ -193,7 +210,7 @@ impl LandSurvey {
             );
             (at.x + self.half_m.0, -at.z + self.half_m.1)
         };
-        for (a, b, reach_m) in &bars.0 {
+        for (a, b, reach_m) in &bars.kept_clear {
             let (a, b) = (local(*a), local(*b));
             let square = |value: f64, count: usize| {
                 ((value / BAR_M).floor().max(0.0) as usize).min(count.saturating_sub(1))
@@ -285,13 +302,19 @@ impl LandSurvey {
             .sum::<f64>()
             / 4.0;
         let [sw, se, nw, ne] = self.coast_m;
+        let coast_m = lerp(lerp(sw, se, u), lerp(nw, ne, u), v);
+        let slope_rad = steep.atan();
+        let is_beach = coast_m < BEACH_WITHIN_M && height_m < BEACH_BELOW_M;
+        if self.in_town && slope_rad < TENDED_BELOW_RAD && !is_beach {
+            return None;
+        }
         Some(Ground {
             height_m,
-            slope_rad: steep.atan(),
+            slope_rad,
             // Downhill is against the slope.
             north: if steep > 1e-6 { -slope.z / steep } else { 0.0 },
             hollow_m: beside - height_m,
-            coast_m: lerp(lerp(sw, se, u), lerp(nw, ne, u), v),
+            coast_m,
         })
     }
 
@@ -373,7 +396,7 @@ mod tests {
         ]);
         let mut bars = Bars::default();
         bars.add(cell(), &[house], &[]);
-        assert!(!bars.0.is_empty());
+        assert!(!bars.kept_clear.is_empty());
         let open = LandSurvey::of(cell(), &Bars::default(), &canyon).unwrap();
         let kept = LandSurvey::of(cell(), &bars, &canyon).unwrap();
         let near = |survey: &LandSurvey| {
@@ -402,6 +425,34 @@ mod tests {
             &[],
         );
         assert_eq!(far, Bars::default());
+    }
+
+    #[test]
+    fn level_ground_in_town_is_mown_and_its_steep_banks_are_wild() {
+        let mut bars = Bars {
+            buildings: TOWN_BUILDINGS,
+            ..Bars::default()
+        };
+        // Level to the west, a bank to the east.
+        let center = cell().bounds().center().longitude_rad;
+        let ground = |_: f64, longitude: f64| {
+            let east_m = (longitude - center) * METRES_PER_RAD * 0.83;
+            Some(60.0 + 0.4 * east_m.max(0.0))
+        };
+        let count = |bars: &Bars| {
+            let survey = LandSurvey::of(cell(), bars, &ground).unwrap();
+            let plants = survey.plants(cell(), Detail::Middle, 1.0);
+            let level = plants
+                .iter()
+                .filter(|plant| (plant.longitude_rad - center) * METRES_PER_RAD < -10.0)
+                .count();
+            (level, plants.len() - level)
+        };
+        let (level, bank) = count(&bars);
+        assert_eq!(level, 0);
+        assert!(bank > 50, "{bank}");
+        bars.buildings = 0;
+        assert!(count(&bars).0 > 20);
     }
 
     #[test]

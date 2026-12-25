@@ -1075,13 +1075,8 @@ impl EarthViewer {
         true
     }
 
-    /// Draws the wild plants near the camera as the season has them.
-    fn grow_plants(&mut self, context: &mut ClientContext<'_>) {
-        // A map shows the land, not what grows on it, and without a built
-        // layer there is no telling where the streets are.
-        let Some(terrain) = self.terrain.as_ref().filter(|_| self.config.built) else {
-            return;
-        };
+    /// Keeps the season that plants and ground are drawn in.
+    fn step_season(&mut self, context: &mut ClientContext<'_>) {
         // The server knows the rain there has been; without one it is
         // worked out for the date.
         let told = context
@@ -1092,6 +1087,18 @@ impl EarthViewer {
         let density = told.map_or(1.0, |status| f64::from(status.plants));
         self.flora
             .set_density(context.ports.render.as_mut(), density);
+        if let (Some(terrain), Some(growth)) = (&mut self.terrain, self.flora.growth()) {
+            terrain.set_growth(growth);
+        }
+    }
+
+    /// Draws the wild plants near the camera as the season has them.
+    fn grow_plants(&mut self, context: &mut ClientContext<'_>) {
+        // A map shows the land, not what grows on it, and without a built
+        // layer there is no telling where the streets are.
+        let Some(terrain) = self.terrain.as_ref().filter(|_| self.config.built) else {
+            return;
+        };
         let land = DrawnLand {
             terrain,
             built: self.built.as_ref(),
@@ -1336,6 +1343,7 @@ impl ClientModule for EarthViewer {
             1.0
         };
         let view = self.camera.view(context.viewport);
+        self.step_season(context);
         self.inbox.collect(context.ports);
         if let Some(terrain) = &mut self.terrain {
             context.ports.timed("client.terrain", |ports| {
