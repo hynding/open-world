@@ -6,6 +6,7 @@ use crate::earth::tiles::{
 };
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
+use ow_ecology::{Growth, color_ground};
 use ow_geo::TileId;
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
@@ -13,6 +14,7 @@ use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
     MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureHandle,
 };
+use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
 use ow_terrain::{TerrainTile, WaterMesh, build_mesh, build_water_mesh, skirt_height_m};
 use ow_world::{QualitySettings, View};
@@ -34,6 +36,12 @@ const GRAIN_DEPTH: f32 = 0.45;
 /// How far from the eye the pattern starts to be left out, and where it is
 /// gone, in metres.
 const GRAIN_FADES_M: [f32; 2] = [40.0, 140.0];
+/// The ground is coloured anew when the grass has become greener or drier by
+/// this much, as a share of all it can be.
+const GRASS_SEEN: f64 = 0.12;
+/// How soon the pictures of tiles already drawn are made anew, against the
+/// urgency of tiles that are still to come.
+const REPAINT_PRIORITY: f32 = 0.0;
 /// Heights are drawn at true scale.
 const TRUE_SCALE: f64 = 1.0;
 /// The level of the sea's surface, in metres above the ellipsoid.
@@ -64,7 +72,7 @@ const SWELL_FULL_DEPTH_M: f64 = 12.0;
 pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
 /// The way that wind blows, in radians clockwise from north: onshore at
 /// Santa Monica, toward the east-north-east.
-const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
+pub(crate) const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
 /// The seed of the ripples.
 const RIPPLE_SEED: u64 = 0x5EA;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
@@ -79,10 +87,21 @@ pub(crate) struct DrawnTile {
     texture: Option<TextureHandle>,
     material: MaterialHandle,
     instance: InstanceHandle,
+    /// The place the mesh is measured from, in Earth-centred metres.
+    center: DVec3,
     /// The water surface over the tile's sea, when it has any.
     water: Option<(MeshHandle, InstanceHandle)>,
-    /// The heights, kept for ground queries.
+    /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
+    /// The grass its picture was coloured for.
+    grass: f64,
+}
+
+impl DrawnTile {
+    /// Whether the ground now looks otherwise than it is drawn.
+    fn is_faded(&self, growth: Growth) -> bool {
+        self.texture.is_some() && (self.grass - growth.grass).abs() > f64::EPSILON
+    }
 }
 
 /// Counts describing what the terrain layer holds.
@@ -161,8 +180,24 @@ pub(crate) struct MadeTile {
     /// The tile's picture, or why it could not be read. `None` when it has
     /// none.
     picture: Option<Result<TextureData, String>>,
+    /// The grass that picture was coloured for.
+    grass: f64,
     /// The size of the tile's file, in bytes.
     file_bytes: u64,
+}
+
+/// The picture of a tile as the land looks with this growth, or why it could
+/// not be read.
+fn picture_of(
+    codec: &dyn CodecPort,
+    imagery: &[u8],
+    growth: Growth,
+) -> Result<TextureData, String> {
+    let mut picture = codec
+        .decode_image(imagery, MAX_PICTURE_SIZE_PX)
+        .map_err(|error| error.to_string())?;
+    color_ground(&mut picture.pixels, growth);
+    Ok(picture)
 }
 
 /// Reads a terrain tile and says how to make everything of it that takes any
@@ -171,6 +206,7 @@ fn make(
     codec: Arc<dyn CodecPort>,
     id: TileId,
     bytes: &[u8],
+    growth: Growth,
 ) -> Result<Step<Result<MadeTile, String>>, String> {
     let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id() != id {
@@ -180,11 +216,8 @@ fn make(
     let water = water_of(&tile);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
-        let picture = (!tile.imagery().is_empty()).then(|| {
-            codec
-                .decode_image(tile.imagery(), MAX_PICTURE_SIZE_PX)
-                .map_err(|error| error.to_string())
-        });
+        let picture = (!tile.imagery().is_empty())
+            .then(|| picture_of(codec.as_ref(), tile.imagery(), growth));
         Step::Done(Ok(MadeTile {
             ground: Placeable {
                 center: mesh.center,
@@ -198,6 +231,7 @@ fn make(
             },
             water,
             picture,
+            grass: growth.grass,
             tile,
             file_bytes,
         }))
@@ -253,6 +287,8 @@ pub(crate) struct TerrainContent {
     /// The material the water of every tile of a level shares, by level,
     /// made when first needed.
     water_materials: BTreeMap<u8, MaterialHandle>,
+    /// How the land stands, for the colour of the ground.
+    growth: Growth,
 }
 
 impl TerrainContent {
@@ -313,6 +349,55 @@ fn grain_of(id: TileId) -> Option<Grain> {
     })
 }
 
+/// The material of the ground of a tile with a picture, or without.
+fn ground_material(id: TileId, texture: Option<TextureHandle>) -> MaterialDesc {
+    MaterialDesc {
+        base_color: if texture.is_some() {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            BARE_GROUND_COLOR
+        },
+        base_color_texture: texture,
+        roughness: GROUND_ROUGHNESS,
+        grain: grain_of(id),
+        ..MaterialDesc::default()
+    }
+}
+
+/// Puts a new picture on a tile that is drawn. The tile stays as it was if
+/// the renderer refuses.
+fn repaint(
+    render: &mut dyn RenderPort,
+    id: TileId,
+    drawn: &mut DrawnTile,
+    is_shown: bool,
+    picture: TextureData,
+) {
+    let Ok(texture) = render.create_texture(picture) else {
+        return;
+    };
+    let Ok(material) = render.create_material(ground_material(id, Some(texture))) else {
+        let _ = render.destroy_texture(texture);
+        return;
+    };
+    let Ok(instance) = render.spawn_instance(InstanceDesc {
+        mesh: drawn.mesh,
+        material,
+        transform: Transform::from_translation(drawn.center),
+        casts_shadows: false,
+        visible: is_shown,
+    }) else {
+        let _ = render.destroy_material(material);
+        let _ = render.destroy_texture(texture);
+        return;
+    };
+    let _ = render.despawn_instance(std::mem::replace(&mut drawn.instance, instance));
+    let _ = render.destroy_material(std::mem::replace(&mut drawn.material, material));
+    if let Some(old) = drawn.texture.replace(texture) {
+        let _ = render.destroy_texture(old);
+    }
+}
+
 impl TileContent for TerrainContent {
     type Made = MadeTile;
     // Ground is quick to make; the number of tiles a frame is limit enough.
@@ -320,8 +405,10 @@ impl TileContent for TerrainContent {
     type Drawn = DrawnTile;
 
     fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
-        let codec = Arc::clone(&ports.codec);
-        Box::new(move |bytes| make(codec, id, bytes).unwrap_or_else(|why| Step::Done(Err(why))))
+        let (codec, growth) = (Arc::clone(&ports.codec), self.growth);
+        Box::new(move |bytes| {
+            make(codec, id, bytes, growth).unwrap_or_else(|why| Step::Done(Err(why)))
+        })
     }
 
     fn place(
@@ -336,6 +423,7 @@ impl TileContent for TerrainContent {
             ground,
             water,
             picture,
+            grass,
             file_bytes,
         } = made;
         let mut size = ground.bytes() + file_bytes;
@@ -374,17 +462,7 @@ impl TileContent for TerrainContent {
             }
             let _ = render.destroy_mesh(mesh_handle);
         };
-        let material = match render.create_material(MaterialDesc {
-            base_color: if texture.is_some() {
-                [1.0, 1.0, 1.0, 1.0]
-            } else {
-                BARE_GROUND_COLOR
-            },
-            base_color_texture: texture,
-            roughness: GROUND_ROUGHNESS,
-            grain: grain_of(id),
-            ..MaterialDesc::default()
-        }) {
+        let material = match render.create_material(ground_material(id, texture)) {
             Ok(handle) => handle,
             Err(error) => {
                 release(render);
@@ -417,8 +495,10 @@ impl TileContent for TerrainContent {
                 texture,
                 material,
                 instance,
+                center: ground.center,
                 water,
                 tile,
+                grass,
             },
             bytes: size,
             low_m: f64::from(low),
@@ -453,6 +533,9 @@ impl TileContent for TerrainContent {
 /// needs, builds them a few per frame, and frees them when memory runs short.
 pub struct TerrainLayer {
     tiles: TileLayer<TerrainContent>,
+    growth: Growth,
+    /// The tile whose picture is being made anew, and the grass it is for.
+    repainting: Option<(TaskId, TileId, f64)>,
 }
 
 impl TerrainLayer {
@@ -469,6 +552,56 @@ impl TerrainLayer {
                 settings,
                 TerrainContent::default(),
             ),
+            growth: Growth::default(),
+            repainting: None,
+        }
+    }
+
+    /// Says how the land stands, for the colour of the ground. The tiles
+    /// already drawn are coloured anew one after another.
+    pub(crate) fn set_growth(&mut self, growth: Growth) {
+        // Before there is anything drawn the first growth told is the one.
+        let is_new = self.tiles.finest_level_held().is_none();
+        if is_new || (growth.grass - self.growth.grass).abs() >= GRASS_SEEN {
+            self.growth = growth;
+            self.tiles.rework_content(|content| content.growth = growth);
+        }
+    }
+
+    /// Takes the picture that was being made and starts on the next: of the
+    /// tiles that are shown first.
+    fn repaint_faded(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
+        if let Some((job, painted, grass)) = self.repainting {
+            let Some((_, output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+                return;
+            };
+            self.repainting = None;
+            let picture = output.downcast::<Result<TextureData, String>>();
+            let mut picture = picture.ok().and_then(|picture| picture.ok());
+            self.tiles.rework(|_, id, drawn, is_shown| {
+                if id == painted {
+                    // One that failed is not tried again for this growth.
+                    drawn.grass = grass;
+                    if let Some(picture) = picture.take() {
+                        repaint(ports.render.as_mut(), id, drawn, is_shown, picture);
+                    }
+                }
+            });
+        }
+        let growth = self.growth;
+        let next = self
+            .tiles
+            .held()
+            .filter(|(_, drawn, _)| drawn.is_faded(growth))
+            .max_by_key(|(_, _, is_shown)| *is_shown)
+            .map(|(id, drawn, _)| (id, drawn.tile.imagery().to_vec()));
+        if let Some((id, imagery)) = next {
+            let codec = Arc::clone(&ports.codec);
+            let job = ports.task.spawn(
+                REPAINT_PRIORITY,
+                Box::new(move || Box::new(picture_of(codec.as_ref(), &imagery, growth))),
+            );
+            self.repainting = Some((job, id, growth.grass));
         }
     }
 
@@ -492,7 +625,7 @@ impl TerrainLayer {
     /// True once the index has arrived and nothing is being fetched or
     /// built: what is drawn is the best the tileset has for the view.
     pub fn is_settled(&self) -> bool {
-        !self.tiles.has_failed() && self.tiles.is_settled()
+        !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_none()
     }
 
     /// True when the tileset's index could not be read, so nothing will
@@ -515,6 +648,14 @@ impl TerrainLayer {
         })
     }
 
+    /// The level of the finest tile loaded at a place.
+    pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
+        (0..=self.tiles.finest_level_held()?).rev().find(|level| {
+            let id = TileId::containing(*level, latitude_rad, longitude_rad);
+            self.tiles.get(id).is_some()
+        })
+    }
+
     /// Runs one frame of streaming for `view`, taking this layer's answers
     /// from `inbox`. `error_scale` multiplies the allowed screen error; pass
     /// the governor's scale, or 1 for the tier's own detail.
@@ -526,6 +667,7 @@ impl TerrainLayer {
         error_scale: f64,
     ) {
         self.tiles.update(ports, inbox, view, error_scale);
+        self.repaint_faded(ports, inbox);
     }
 }
 

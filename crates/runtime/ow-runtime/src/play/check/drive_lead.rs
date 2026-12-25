@@ -80,7 +80,11 @@ fn both(table: &Table) -> Option<(DVec3, DVec3)> {
 pub fn check_drive_lead(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<DriveLeadReport, String> {
-    let mut table = table(physics(), |_| {})?;
+    // The hills the car ends on are bare: the lead is judged on open ground,
+    // and a wild tree stops the server's car alone.
+    let mut table = table(physics(), |config| {
+        let _ = config.rules.set("ecology.plants", 0.0);
+    })?;
     table.sit();
     table.until("the player standing by the car", 30.0, |table| {
         table.seats[0].activity() == Some(PlayerActivity::OnFoot)

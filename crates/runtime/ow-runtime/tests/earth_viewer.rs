@@ -211,8 +211,11 @@ fn each_loaded_tile_holds_one_mesh_one_material_and_one_instance() {
     let (mut simulation, viewer) = viewer(config(pier(300.0, -30.0)));
     run_until_settled(&mut simulation, &viewer);
     let near = client(&simulation).ports().render.stats();
+    let wild = viewer.lock().unwrap().flora_stats();
+    assert!(wild.cells > 0 && wild.plants > 0, "{wild:?}");
     assert_eq!(near.meshes, near.instances);
-    assert_eq!(near.materials, near.instances);
+    // Every mesh of wild plants shares one material.
+    assert_eq!(near.materials, near.instances - wild.meshes + 1);
 }
 
 #[test]
@@ -381,12 +384,13 @@ fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
     assert_eq!(built.finest_level_shown, BUILT_LEVELS.1, "{built:?}");
     assert!(built.shown >= 1, "{built:?}");
     let render = client(&simulation).ports().render.stats();
+    let wild = viewer.lock().unwrap().flora_stats().meshes;
     // Each loaded built level holds the block once: an instance each for its
     // roads and trees and two for its buildings, with their windows dark and
     // lit, drawn with four materials shared by every tile.
     let blocks = usize::from(BUILT_LEVELS.1 - BUILT_LEVELS.0) + 1;
-    assert_eq!(render.instances, terrain.loaded + 4 * blocks);
-    assert_eq!(render.materials, terrain.loaded + 4);
+    assert_eq!(render.instances, terrain.loaded + 4 * blocks + wild);
+    assert_eq!(render.materials, terrain.loaded + 4 + 1);
 }
 
 #[test]
@@ -580,9 +584,12 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     let loaded = viewer.lock().unwrap().terrain_stats().loaded;
     // Each of the four finest tiles holds a second mesh and instance for
     // its water, and all of them share one more material.
-    assert_eq!(stats.meshes, loaded + 4, "{stats:?}");
-    assert_eq!(stats.instances, loaded + 4, "{stats:?}");
-    assert_eq!(stats.materials, loaded + 1, "{stats:?}");
+    // Wild plants stand on the dry, coarser land round about and share one
+    // material.
+    let wild = viewer.lock().unwrap().flora_stats().meshes;
+    assert_eq!(stats.meshes, loaded + 4 + wild, "{stats:?}");
+    assert_eq!(stats.instances, loaded + 4 + wild, "{stats:?}");
+    assert_eq!(stats.materials, loaded + 1 + 1, "{stats:?}");
 }
 
 /// An interface that keeps what it was last given to draw.

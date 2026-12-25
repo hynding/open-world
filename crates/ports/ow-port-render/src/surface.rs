@@ -224,6 +224,13 @@ pub struct MaterialDesc {
     /// The fine pattern of ground seen from near. A renderer that cannot do
     /// this, or that has a material with waves as well, leaves it out.
     pub grain: Option<Grain>,
+    /// How far a strong wind moves the surface where a vertex colour's alpha
+    /// is 1, in metres, and in proportion where it is less: leaves sway and
+    /// the foot of a trunk does not. That alpha then says only this. The
+    /// wind is [`crate::SeaDesc::wind`]. 0 for what stands still. A renderer
+    /// that cannot do this, or that has a material with waves as well, leaves
+    /// the surface where it is made.
+    pub sway_m: f32,
 }
 
 impl Default for MaterialDesc {
@@ -244,6 +251,7 @@ impl Default for MaterialDesc {
             swell_room_m: 0.0,
             swell_fades_m: [1_000.0, 2_000.0],
             grain: None,
+            sway_m: 0.0,
         }
     }
 }
@@ -257,8 +265,8 @@ impl MaterialDesc {
         }
     }
 
-    /// Checks that the ripples and the swell are few enough, and that they
-    /// and the grain make sense.
+    /// Checks that the ripples and the swell are few enough, and that they,
+    /// the grain and the sway make sense.
     pub fn validate(&self) -> Result<(), RenderError> {
         if self.ripples.len() > MAX_RIPPLES {
             return Err(RenderError::InvalidData(format!(
@@ -313,6 +321,11 @@ impl MaterialDesc {
         if !is_sound {
             return Err(RenderError::InvalidData(
                 "the grain of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        if !self.sway_m.is_finite() || self.sway_m < 0.0 {
+            return Err(RenderError::InvalidData(
+                "a material sways by a distance that cannot be".to_owned(),
             ));
         }
         Ok(())

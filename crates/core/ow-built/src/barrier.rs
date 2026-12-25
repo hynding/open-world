@@ -13,13 +13,17 @@ use ow_math::{DVec3, length_2d};
 /// The number of a tile's first panel, and of its first timber pole: past
 /// those of everything else that stands in it.
 const FIRST_PANEL: u32 = 3 << 20;
+/// The number of a tile's first panel of wall or guard rail. They are counted
+/// by themselves, so that a saved game's fences keep their numbers.
+const FIRST_STRONG_PANEL: u32 = FIRST_PANEL + (1 << 19);
 const FIRST_POLE: u32 = 1 << 22;
-/// The longest a panel of fence or hedge is, in metres.
+/// The longest a panel of wall, fence or hedge is, in metres.
 const PANEL_M: f64 = 2.4;
 /// How far into the ground a barrier or a pole goes, in metres, so that none
 /// floats on a slope.
 const SUNK_M: f64 = 0.4;
-/// How far apart the posts of a guard rail stand, in metres.
+/// How far apart the posts of a guard rail stand, in metres: the longest a
+/// panel of it is.
 const POSTS_M: f64 = 3.8;
 /// How wide a post is, in metres.
 const POST_M: f64 = 0.1;
@@ -28,7 +32,7 @@ const POST_ABOVE_M: f64 = 0.06;
 /// How far above the ground the boards of a fence begin, in metres.
 const BOARDS_FROM_M: f64 = 0.06;
 /// How deep the rail of a guard rail is, in metres.
-const RAIL_M: f64 = 0.32;
+pub const RAIL_DEEP_M: f64 = 0.32;
 /// How thick the stone along the top of a wall is, and how far it stands out,
 /// in metres.
 const COPING_M: (f64, f64) = (0.07, 0.03);
@@ -78,7 +82,12 @@ impl BarrierKind {
 
     /// Whether a car that runs into it knocks it down.
     pub fn gives_way(self) -> bool {
-        matches!(self, Self::Fence | Self::Hedge)
+        self != Self::RetainingWall
+    }
+
+    /// Whether it takes a car at speed to bring it down.
+    fn is_strong(self) -> bool {
+        matches!(self, Self::Wall | Self::GuardRail)
     }
 
     /// How thick it is, in metres.
@@ -119,7 +128,7 @@ impl PoleKind {
     }
 }
 
-/// A length of fence or hedge that comes down by itself.
+/// A length of wall, fence, hedge or guard rail that comes down by itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Panel {
     /// Its number among what stands in its tile, whatever else is there.
@@ -132,14 +141,36 @@ pub struct Panel {
     pub height_m: f32,
 }
 
-/// The panels of a tile's fences and hedges, in the order of their numbers.
-/// Walls and guard rails have none: they stay up.
+/// Gives the panels of a tile their numbers, asked for in the order they
+/// stand in it.
+#[derive(Default)]
+struct PanelNumbers {
+    light: u32,
+    strong: u32,
+}
+
+impl PanelNumbers {
+    fn next(&mut self, kind: BarrierKind) -> u32 {
+        let (first, given) = if kind.is_strong() {
+            (FIRST_STRONG_PANEL, &mut self.strong)
+        } else {
+            (FIRST_PANEL, &mut self.light)
+        };
+        *given += 1;
+        first + *given - 1
+    }
+}
+
+/// The panels of a tile's barriers, in the order they stand in it. A wall
+/// that holds up the ground has none: it stays up.
 pub fn panels(tile: &BuiltTile) -> Vec<Panel> {
     let ground = Ground::of(tile);
+    let mut numbers = PanelNumbers::default();
     let mut found = Vec::new();
     for barrier in &tile.barriers {
         let laid = ground.laid(&barrier.points);
         for (from_m, to_m) in panels_along(barrier, &laid) {
+            let number = numbers.next(barrier.kind);
             let (Some(from), Some(to)) = (laid.at(from_m), laid.at(to_m)) else {
                 continue;
             };
@@ -148,7 +179,7 @@ pub fn panels(tile: &BuiltTile) -> Vec<Panel> {
                 height_m: laid.height_m as f32,
             };
             found.push(Panel {
-                number: FIRST_PANEL + found.len() as u32,
+                number,
                 kind: barrier.kind,
                 ends: (end(from), end(to)),
                 height_m: barrier.height_m,
@@ -179,7 +210,11 @@ fn panels_along(barrier: &Barrier, laid: &Laid) -> Vec<(f64, f64)> {
     if !barrier.kind.gives_way() || total_m < SHORTEST_M {
         return Vec::new();
     }
-    let many = (total_m / PANEL_M).ceil().max(1.0) as u32;
+    let longest_m = match barrier.kind {
+        BarrierKind::GuardRail => POSTS_M,
+        _ => PANEL_M,
+    };
+    let many = (total_m / longest_m).ceil().max(1.0) as u32;
     let at = |panel: u32| total_m * f64::from(panel) / f64::from(many);
     (0..many).map(|panel| (at(panel), at(panel + 1))).collect()
 }
@@ -236,49 +271,48 @@ fn middle_bar(thick_m: f64, low_m: f64, high_m: f64) -> Bar {
     }
 }
 
+/// Adds a barrier that nothing knocks down. The rest is drawn panel by
+/// panel, by [`add_panels`].
 fn add_barrier(mesh: &mut BuiltMesh, ground: &Ground, barrier: &Barrier) {
     let laid = ground.laid(&barrier.points);
-    let (Some(first), Some(last)) = (laid.points.first(), laid.points.last()) else {
-        return;
-    };
-    let total_m = last.along_m;
-    if total_m < SHORTEST_M || first.along_m != 0.0 {
+    let long_m = laid.points.last().map_or(0.0, |last| last.along_m);
+    if barrier.kind.gives_way() || long_m < SHORTEST_M {
         return;
     }
     let world = |at: Plan, height_m: f64| ground.world(at, height_m);
-    let high_m = f64::from(barrier.height_m);
-    let thick_m = barrier.kind.thick_m();
-    let along: &[LaidPoint] = &laid.points;
-    let mut bar = |low_m: f64, high_m: f64, thick_m: f64, color: [u8; 3]| {
-        let bar = middle_bar(thick_m, low_m, high_m);
-        add_bar(mesh, &world, along, &bar, linear(color, 1.0));
+    let bar = middle_bar(barrier.kind.thick_m(), -SUNK_M, f64::from(barrier.height_m));
+    add_bar(mesh, &world, &laid.points, &bar, linear(CONCRETE, 1.0));
+}
+
+/// What a panel is drawn as. Colours are sRGB.
+struct Made {
+    /// The bars it is made up of, each with its colour.
+    bars: Vec<(Bar, [u8; 3])>,
+    /// How high its posts stand in metres and their colour, if it has any.
+    posts: Option<(f64, [u8; 3])>,
+}
+
+/// What a panel so high is made of.
+fn made_of(kind: BarrierKind, high_m: f64) -> Made {
+    let thick_m = kind.thick_m();
+    let one = |low_m: f64, color: [u8; 3], posts: Option<(f64, [u8; 3])>| Made {
+        bars: vec![(middle_bar(thick_m, low_m, high_m), color)],
+        posts,
     };
-    let posts_m = match barrier.kind {
+    match kind {
         BarrierKind::Wall => {
-            bar(-SUNK_M, high_m - COPING_M.0, thick_m, STUCCO);
-            bar(
-                high_m - COPING_M.0,
-                high_m,
-                thick_m + COPING_M.1 * 2.0,
-                COPING,
-            );
-            return;
+            let stone_from_m = high_m - COPING_M.0;
+            let stone = middle_bar(thick_m + COPING_M.1 * 2.0, stone_from_m, high_m);
+            let wall = middle_bar(thick_m, -SUNK_M, stone_from_m);
+            Made {
+                bars: vec![(wall, STUCCO), (stone, COPING)],
+                posts: None,
+            }
         }
-        BarrierKind::RetainingWall => {
-            bar(-SUNK_M, high_m, thick_m, CONCRETE);
-            return;
-        }
-        // Drawn panel by panel.
-        BarrierKind::Hedge | BarrierKind::Fence => return,
-        BarrierKind::GuardRail => {
-            bar(high_m - RAIL_M, high_m, thick_m, ZINC);
-            POSTS_M
-        }
-    };
-    let gaps = (total_m / posts_m).ceil().max(1.0) as u32;
-    for post in 0..=gaps {
-        let at_m = total_m * f64::from(post) / f64::from(gaps);
-        add_post(mesh, ground, &laid, at_m, high_m, ZINC);
+        BarrierKind::RetainingWall => one(-SUNK_M, CONCRETE, None),
+        BarrierKind::Hedge => one(-SUNK_M, LEAVES, None),
+        BarrierKind::Fence => one(BOARDS_FROM_M, BOARDS, Some((high_m + POST_ABOVE_M, POSTS))),
+        BarrierKind::GuardRail => one(high_m - RAIL_DEEP_M, ZINC, Some((high_m, ZINC))),
     }
 }
 
@@ -299,8 +333,7 @@ fn add_post(
     add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
 }
 
-/// Adds the panels of the fences and hedges for whose numbers `stands` says
-/// so.
+/// Adds the panels for whose numbers `stands` says so.
 fn add_panels(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
@@ -308,28 +341,24 @@ fn add_panels(
     stands: &dyn Fn(u32) -> bool,
 ) {
     let world = |at: Plan, height_m: f64| ground.world(at, height_m);
-    let mut numbers = FIRST_PANEL..;
+    let mut numbers = PanelNumbers::default();
     for barrier in &tile.barriers {
         let laid = ground.laid(&barrier.points);
-        let high_m = f64::from(barrier.height_m);
-        let (low_m, color) = match barrier.kind {
-            BarrierKind::Fence => (BOARDS_FROM_M, BOARDS),
-            _ => (-SUNK_M, LEAVES),
-        };
-        let has_posts = barrier.kind == BarrierKind::Fence;
+        let Made { bars, posts } = made_of(barrier.kind, f64::from(barrier.height_m));
         // How far the post at the end of the last panel is along.
         let mut posted_m = f64::NEG_INFINITY;
         for (from_m, to_m) in panels_along(barrier, &laid) {
-            if !numbers.next().is_some_and(stands) {
+            if !stands(numbers.next(barrier.kind)) {
                 continue;
             }
-            let bar = middle_bar(barrier.kind.thick_m(), low_m, high_m);
             let along = between(&laid, from_m, to_m);
-            add_bar(mesh, &world, &along, &bar, linear(color, 1.0));
-            if has_posts {
+            for (bar, color) in &bars {
+                add_bar(mesh, &world, &along, bar, linear(*color, 1.0));
+            }
+            if let Some((high_m, color)) = posts {
                 for at_m in [from_m, to_m] {
                     if at_m > posted_m {
-                        add_post(mesh, ground, &laid, at_m, high_m + POST_ABOVE_M, POSTS);
+                        add_post(mesh, ground, &laid, at_m, high_m, color);
                         posted_m = at_m;
                     }
                 }
@@ -638,6 +667,43 @@ mod tests {
         assert_eq!(boxes(&gap), 12);
         let end = barriers_mesh_as(&tile, &|number| number != FIRST_PANEL);
         assert_eq!(boxes(&end), 11);
+    }
+
+    #[test]
+    fn walls_and_rails_are_numbered_apart_from_fences() {
+        let mut tile = BuiltTile::empty(sample_id());
+        for (kind, north_m) in [
+            (BarrierKind::Wall, 0.0),
+            (BarrierKind::Fence, 20.0),
+            (BarrierKind::GuardRail, 40.0),
+        ] {
+            tile.barriers.push(Barrier {
+                kind,
+                points: vec![point(0.0, north_m, 10.0), point(9.0, north_m, 10.0)],
+                height_m: 1.5,
+            });
+        }
+        let numbers = |wanted: BarrierKind| -> Vec<u32> {
+            panels(&tile)
+                .iter()
+                .filter(|panel| panel.kind == wanted)
+                .map(|panel| panel.number)
+                .collect()
+        };
+        let from = |first: u32, many: u32| (first..first + many).collect::<Vec<_>>();
+        assert_eq!(numbers(BarrierKind::Fence), from(FIRST_PANEL, 4));
+        assert_eq!(numbers(BarrierKind::Wall), from(FIRST_STRONG_PANEL, 4));
+        assert_eq!(
+            numbers(BarrierKind::GuardRail),
+            from(FIRST_STRONG_PANEL + 4, 3)
+        );
+        let boxes = |mesh: &BuiltMesh| mesh.indices.len() / 36;
+        // Wall and stone four times over, fence as before, three rails on
+        // four posts.
+        let all = barriers_mesh_as(&tile, &|_| true);
+        assert_eq!(boxes(&all), 8 + 9 + 7);
+        let gap = barriers_mesh_as(&tile, &|number| number != FIRST_STRONG_PANEL + 1);
+        assert_eq!(boxes(&gap), 6 + 9 + 7);
     }
 
     #[test]

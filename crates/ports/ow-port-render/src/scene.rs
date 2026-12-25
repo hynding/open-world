@@ -1,7 +1,7 @@
 //! Instances, lights, the camera and the environment.
 
 use crate::{MaterialHandle, MeshHandle};
-use ow_math::Transform;
+use ow_math::{Transform, Vec3};
 
 /// One placed copy of a mesh.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,8 +118,8 @@ impl Default for CameraDesc {
     }
 }
 
-/// How the sea is at the moment drawn: what the trains of waves on every
-/// material read.
+/// How the sea and the air over it are at the moment drawn: what the trains
+/// of waves on every material, and what sways, read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeaDesc {
     /// The time the waves are drawn at, in seconds. It may start anywhere
@@ -130,6 +130,9 @@ pub struct SeaDesc {
     /// How steep the ripples are against what their materials say: 1 for
     /// the same.
     pub ripple_scale: f32,
+    /// The way the wind blows over the land, along the world's axes, in
+    /// metres per second: what [`crate::MaterialDesc::sway_m`] goes by.
+    pub wind: Vec3,
 }
 
 impl Default for SeaDesc {
@@ -138,6 +141,7 @@ impl Default for SeaDesc {
             seconds: 0.0,
             swell_m: 0.0,
             ripple_scale: 1.0,
+            wind: Vec3::ZERO,
         }
     }
 }
