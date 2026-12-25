@@ -257,6 +257,7 @@ impl Own {
             PlayerActivity::Freefall
             | PlayerActivity::Falling
             | PlayerActivity::Swinging
+            | PlayerActivity::OnTrain
             | PlayerActivity::Down => air_db = Some(0.0),
             PlayerActivity::Swimming => {
                 hold("own wash", wash(speed).louder(-14.0));

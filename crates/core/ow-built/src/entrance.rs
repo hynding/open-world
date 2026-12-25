@@ -10,7 +10,7 @@ use crate::facade::is_house;
 use crate::mesh::{BuiltMesh, Site, linear, local_corners, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2};
-use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind};
+use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use ow_math::{DVec3, SeededRng};
 
 /// The farthest a street is from a wall that has its door on it, and an alley
@@ -245,7 +245,7 @@ pub(crate) fn add_entrances(
         }
     }
     for (index, (building, trades)) in tile.buildings.iter().zip(trades).enumerate() {
-        if !trades && lost_walls(index as u32) == 0 {
+        if !trades && lost_walls(index as u32) == 0 && building.roof != Roof::Deck {
             add_entrance(mesh, &streets, building);
         }
     }

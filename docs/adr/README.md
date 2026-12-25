@@ -75,6 +75,8 @@ core crate, and any exception to the engineering standards.
 | [0073](0073-animals-have-bodies.md) | Animals have bodies |
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
+| [0081](0081-riding-a-train-of-a-landmark.md) | Players ride the trains of landmarks |
+| [0082](0082-decks-stand-on-piles.md) | A deck is open underneath and stands on piles |
 | [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
 | [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |
 | [0092](0092-cars-of-four-kinds-and-trees-with-leaves.md) | Cars of four kinds, and trees that have clumps and fronds |

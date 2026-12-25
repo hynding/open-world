@@ -12,7 +12,7 @@ use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
 use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
 use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
@@ -793,6 +793,14 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
+        // A train turns whoever is on it.
+        let carried = (status.activity == PlayerActivity::OnTrain).then(|| {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
+            let ahead = frame.direction_to_local(ahead);
+            ahead.x.atan2(-ahead.z)
+        });
+        play.controls.turn_with(carried);
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &ground_m);
