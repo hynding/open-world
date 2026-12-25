@@ -109,7 +109,11 @@ struct Streets {
 
 impl Streets {
     fn of(tile: &BuiltTile) -> Option<Self> {
-        let middle = tile.buildings.first()?.footprint.first().copied()?;
+        // A building cleared away for a landmark has no outline left.
+        let middle = tile
+            .buildings
+            .iter()
+            .find_map(|building| building.footprint.first().copied())?;
         let east = METRES_PER_DEGREE * middle.latitude_deg.to_radians().cos();
         let mut streets = Self {
             middle,
@@ -767,6 +771,12 @@ mod tests {
         assert!(nearest < 0.7, "{nearest}");
         assert!(door.floor_m2 > 30.0);
         assert!(house_doors(&sample()).is_empty());
+        // One cleared away for a landmark does not take the others' doors.
+        let mut cleared = tile.clone();
+        let mut gone = tile.buildings[0].clone();
+        gone.footprint.clear();
+        cleared.buildings.insert(0, gone);
+        assert_eq!(house_doors(&cleared).len(), 1);
     }
 
     #[test]

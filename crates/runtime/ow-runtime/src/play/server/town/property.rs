@@ -10,7 +10,6 @@ use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
-use ow_built::house_doors;
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Inventory, money_text};
@@ -101,8 +100,8 @@ fn home_at(player: &Player, door: Geodetic) -> Option<&KeptHome> {
 }
 
 impl PlayServer {
-    /// Finds the doors of the houses in tiles that have come, a tile at a
-    /// time, and forgets those of tiles that have gone.
+    /// Takes up the doors of the houses in tiles that have come, and forgets
+    /// those of tiles that have gone.
     pub(in crate::play::server) fn step_houses(&mut self, context: &mut ServerContext<'_>) {
         self.houses.ticks += 1;
         if self.houses.rules.enabled < 0.5 || !self.houses.ticks.is_multiple_of(LOOK_EVERY_TICKS) {
@@ -111,24 +110,21 @@ impl PlayServer {
         let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
         let found = &mut self.houses.found;
         found.retain(|tile, _| held.contains(tile));
-        if let Some(tile) = self
-            .ground
-            .built_tiles()
-            .find(|tile| !found.contains_key(&tile.id))
-        {
-            let doors = house_doors(tile)
-                .into_iter()
-                .map(|door| House {
-                    door: Geodetic::from_degrees(
-                        door.point.latitude_deg,
-                        door.point.longitude_deg,
-                        door.step_m,
-                    ),
-                    outward_rad: door.outward_rad,
-                    floor_m2: door.floor_m2,
-                })
-                .collect();
-            found.insert(tile.id, doors);
+        for (tile, worked) in self.ground.built_worked() {
+            found.entry(tile.id).or_insert_with(|| {
+                let doors = worked.doors.iter();
+                doors
+                    .map(|door| House {
+                        door: Geodetic::from_degrees(
+                            door.point.latitude_deg,
+                            door.point.longitude_deg,
+                            door.step_m,
+                        ),
+                        outward_rad: door.outward_rad,
+                        floor_m2: door.floor_m2,
+                    })
+                    .collect()
+            });
         }
         context.world.insert_resource(HouseWatch {
             doors: found
