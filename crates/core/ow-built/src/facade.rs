@@ -49,7 +49,7 @@ const BARS: f64 = 0.5;
 /// The share of bays of a front of boards that have no window.
 const BLANKS: f64 = 0.45;
 /// How high a board is, and how wide and high a brick is, in pixels.
-const BOARD_PX: u32 = 5;
+const BOARD_PX: u32 = 4;
 const BRICK_PX: (u32, u32) = (8, 4);
 /// What the wall's colour is multiplied by where there is brick, and where
 /// there is the mortar between, of 255.
@@ -71,12 +71,13 @@ const TOWER_FROM_M: f64 = 22.0;
 /// A lower building on at least this much ground, in square metres, is a hall
 /// or a workshop.
 const HALL_FROM_M2: f64 = 1_200.0;
-/// The shares of towers with fronts of glass, of halls with fronts of brick,
-/// and of all others with each.
+/// The shares of houses with walls of boards, of towers with fronts of glass,
+/// of halls with fronts of brick, and of all others with each.
+const BOARD_HOUSES: f64 = 0.45;
 const GLASS_TOWERS: f64 = 0.55;
 const BRICK_HALLS: f64 = 0.6;
 const BRICK_OTHERS: f64 = 0.26;
-const GLASS_OTHERS: f64 = 0.12;
+const GLASS_OTHERS: f64 = 0.06;
 
 /// How many cells the whole picture is wide and high.
 const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
@@ -114,7 +115,11 @@ impl Front {
         // Another number than the one that says which rooms are lit.
         let draw = (draw * 4_093.0).fract();
         if is_house(height_m, area_m2) {
-            Self::Boards
+            if draw < BOARD_HOUSES {
+                Self::Boards
+            } else {
+                Self::Stucco
+            }
         } else if height_m >= TOWER_FROM_M {
             if draw < GLASS_TOWERS {
                 Self::Glass
@@ -272,10 +277,11 @@ fn boards(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
             return ([255; 3], [0; 3]);
         }
     }
-    let keeps = if y % BOARD_PX == BOARD_PX - 1 {
-        168
-    } else {
-        228
+    // The foot of each board stands out and shades the top of the next.
+    let keeps = match y % BOARD_PX {
+        0 => 196,
+        1 => 222,
+        _ => 230,
     };
     ([keeps; 3], [0; 3])
 }
@@ -525,16 +531,20 @@ mod tests {
     }
 
     #[test]
-    fn a_house_is_of_boards_and_towers_are_of_glass_or_stucco() {
+    fn a_house_is_of_boards_or_stucco_and_towers_are_of_glass_or_stucco() {
         let mut seen = std::collections::BTreeMap::<String, u32>::new();
+        let mut boards = 0;
         for step in 0..200 {
             let draw = f64::from(step) / 200.0 + 0.001;
-            assert_eq!(Front::of(6.0, 150.0, draw), Front::Boards);
+            let house = Front::of(6.0, 150.0, draw);
+            assert!(matches!(house, Front::Boards | Front::Stucco));
+            boards += u32::from(house == Front::Boards);
             let tower = Front::of(60.0, 900.0, draw);
             assert!(matches!(tower, Front::Glass | Front::Stucco));
             let block = Front::of(12.0, 500.0, draw);
             *seen.entry(format!("{block:?}")).or_default() += 1;
         }
+        assert!((60..120).contains(&boards), "{boards}");
         assert_eq!(seen.len(), 3, "{seen:?}");
         assert!(seen["Stucco"] > 80, "{seen:?}");
     }
