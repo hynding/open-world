@@ -421,8 +421,17 @@ impl Damage {
     }
 
     /// Gives trunks to the standing trees and street lights near `places` and takes away
-    /// the trunks that are near none of them.
-    fn look(&mut self, places: &[Geodetic], tiles: &[&BuiltTile], physics: &mut dyn PhysicsPort) {
+    /// the trunks that are near none of them. Nothing is put where one of
+    /// `cars` stands, which it would throw over: each is where its middle is,
+    /// the inverse of how it is turned, and half its width and length in
+    /// metres.
+    fn look(
+        &mut self,
+        places: &[Geodetic],
+        tiles: &[&BuiltTile],
+        cars: &[(DVec3, Quat, (f64, f64))],
+        physics: &mut dyn PhysicsPort,
+    ) {
         let solid = physics.capabilities().collisions;
         let spots: Vec<DVec3> = places.iter().map(Geodetic::to_ecef).collect();
         let nearest = |at: DVec3| {
@@ -489,6 +498,11 @@ impl Damage {
                     height_m,
                     top,
                 };
+                if cars.iter().any(|(middle, to_car, half_m)| {
+                    trunk.is_reached(*middle, *to_car, half_m.0, half_m.1)
+                }) {
+                    continue;
+                }
                 trunk.body = solid
                     .then(|| {
                         let frame = LocalFrame::at(Geodetic::new(
@@ -879,8 +893,19 @@ impl PlayServer {
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
             let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
+            let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
+            let standing: Vec<(DVec3, Quat, (f64, f64))> = self
+                .cars
+                .iter()
+                .filter(|unit| !unit.gone)
+                .filter_map(|unit| context.ports.physics.body_state(unit.body).ok())
+                .map(|state| {
+                    let turned = state.transform.rotation;
+                    (state.transform.translation, turned.inverse(), half_m)
+                })
+                .collect();
             self.damage
-                .look(&places, &built, context.ports.physics.as_mut());
+                .look(&places, &built, &standing, context.ports.physics.as_mut());
             let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
             self.damage.walls.look(&cars, &built);
         }
