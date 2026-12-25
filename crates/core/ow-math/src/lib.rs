@@ -17,6 +17,9 @@ pub use aabb::{Aabb, DAabb};
 pub use matrix::{DMat4, Mat4};
 pub use quat::{DQuat, Quat};
 pub use random::SeededRng;
-pub use scalar::{approx_eq, approx_eq_f32, clamp01, inverse_lerp, lerp, smoothstep, wrap_angle};
+pub use scalar::{
+    approx_eq, approx_eq_f32, clamp01, inverse_lerp, length_2d, lerp, shorter_2d, smoothstep,
+    wrap_angle,
+};
 pub use transform::Transform;
 pub use vector::{DVec2, DVec3, DVec4, Vec2, Vec3, Vec4};

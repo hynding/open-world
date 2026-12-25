@@ -9,7 +9,7 @@ use crate::shopfront::add_shopfronts;
 use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
 
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
@@ -395,7 +395,7 @@ fn breach_in_wall(corners: &[(f64, f64)], wall_height: f64, section: u32) -> Opt
     let wall = |index: usize| {
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
-        Some((from, to, (to.0 - from.0).hypot(to.1 - from.1)))
+        Some((from, to, length_2d(to.0 - from.0, to.1 - from.1)))
     };
     let around: f64 = (0..count)
         .filter_map(wall)
@@ -449,13 +449,16 @@ pub fn wall_section_near(building: &Building, point: GeoPoint) -> Option<(u32, f
     for index in 0..count {
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
-        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let length = length_2d(to.0 - from.0, to.1 - from.1);
         if length < 1e-6 {
             continue;
         }
         let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
         let run = ((east - from.0) * along.0 + (north - from.1) * along.1).clamp(0.0, length);
-        let away = (east - from.0 - along.0 * run).hypot(north - from.1 - along.1 * run);
+        let away = length_2d(
+            east - from.0 - along.0 * run,
+            north - from.1 - along.1 * run,
+        );
         if best.is_none_or(|(least, _)| away < least) {
             best = Some((away, around + run));
         }
@@ -516,7 +519,7 @@ pub(crate) fn door_in_wall(corners: &[(f64, f64)], place: &Place) -> Option<Door
     let count = corners.len();
     let from = *corners.get(usize::from(place.edge))?;
     let to = *corners.get((usize::from(place.edge) + 1) % count)?;
-    let length = (to.0 - from.0).hypot(to.1 - from.1);
+    let length = length_2d(to.0 - from.0, to.1 - from.1);
     let width = DOOR_WIDTH_M.min(length - 2.0 * DOOR_MARGIN_M);
     if width.is_nan() || width < NARROWEST_DOOR_M {
         return None;
@@ -637,7 +640,7 @@ fn add_underside(
             let from = corners.get(index)?;
             let to = corners.get((index + 1) % corners.len())?;
             let (east, north) = (to.0 - from.0, to.1 - from.1);
-            Some((east.hypot(north), east, north))
+            Some((length_2d(east, north), east, north))
         })
         .max_by(|a, b| a.0.total_cmp(&b.0));
     let Some((length, east, north)) = longest.filter(|(length, ..)| positive(*length)) else {
@@ -786,14 +789,14 @@ fn add_building(
     // The windows of a wall, if it has any.
     let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
-        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let length = length_2d(to.0 - from.0, to.1 - from.1);
         WallWindows::on(front, length, wall_height, draw, index)
     };
 
     if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             let at = |distance: f64, up: f64| {
                 let share = distance / length.max(1e-9);
                 let mix = |a: f64, b: f64| a + (b - a) * share;
@@ -808,7 +811,7 @@ fn add_building(
         let dark = linear(BREACH_DARK, 1.0);
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             if length < 1e-6 {
                 continue;
             }
@@ -886,7 +889,7 @@ fn add_building(
         let inside = linear(INSIDE_WALL, 1.0);
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             if length < 1e-6 {
                 continue;
             }
@@ -959,7 +962,7 @@ fn add_building(
     }
     match building.roof {
         Roof::Gabled | Roof::Hipped if shaped && count == 4 => {
-            let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+            let length = |a: (f64, f64), b: (f64, f64)| length_2d(b.0 - a.0, b.1 - a.1);
             // Start from the corner whose edge is one of the two long sides.
             let start = usize::from(length(corner(0), corner(1)) < length(corner(1), corner(2)));
             let c = |offset: usize| corner(start + offset);
@@ -1088,7 +1091,7 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
     let color = linear(road_color(road.kind), 1.0);
     let unit = |from: (f64, f64, f64), to: (f64, f64, f64)| {
         let (east, north) = (to.0 - from.0, to.1 - from.1);
-        let length = east.hypot(north);
+        let length = length_2d(east, north);
         (length > 1e-6).then(|| (east / length, north / length))
     };
     // The left and right edge at each point, widened at bends so the road
@@ -1104,7 +1107,7 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
         let (direction, widen) = match (before, after) {
             (Some(a), Some(b)) => {
                 let sum = (a.0 + b.0, a.1 + b.1);
-                let length = sum.0.hypot(sum.1);
+                let length = length_2d(sum.0, sum.1);
                 if length < 1e-6 {
                     (b, 1.0)
                 } else {
