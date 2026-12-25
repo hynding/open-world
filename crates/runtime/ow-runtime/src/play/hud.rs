@@ -687,7 +687,8 @@ impl Hud {
             PlayerActivity::Boating
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
-            | PlayerActivity::OnTrain => {
+            | PlayerActivity::OnTrain
+            | PlayerActivity::OnCarousel => {
                 format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
             }
             activity if activity == PlayerActivity::Flying || activity.airborne() => {

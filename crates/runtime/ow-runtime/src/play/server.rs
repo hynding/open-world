@@ -1053,8 +1053,12 @@ impl PlayServer {
             PlayerActivity::Down
         } else if player.seat.is_some() {
             PlayerActivity::OnWheel
-        } else if player.berth.is_some() {
-            PlayerActivity::OnTrain
+        } else if let Some(berth) = player.berth {
+            if self.trains.is_carousel(berth) {
+                PlayerActivity::OnCarousel
+            } else {
+                PlayerActivity::OnTrain
+            }
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {

@@ -2,11 +2,12 @@
 //!
 //! Each is drawn whole from near by, and without its small pieces from
 //! further off. Its lamps and windows are lit after dark while there is
-//! power, and its trains run by the clock everyone shares.
+//! power, and its trains and carousels run by the clock everyone shares.
+//! The rooms people can walk into are lit whenever there is power.
 
 use crate::pieces::pieces_mesh;
-use crate::{ClientPorts, LandmarkModel, PlacedLandmark};
-use ow_assembly::{Piece, TrainRun};
+use crate::{ClientPorts, LandmarkModel, PlacedLandmark, RoomLight};
+use ow_assembly::{Piece, Ride, RideRun};
 use ow_math::{DVec3, Quat, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
@@ -28,26 +29,34 @@ const WHOLE_SLACK: f64 = 1.1;
 /// From further off, pieces smaller than this share of its reach are left
 /// out.
 const PLAIN_LEAST_SHARE: f32 = 0.05;
-/// How far away trains are seen to run, in metres.
+/// How far away trains are seen to run, in metres, and carousels, which are
+/// indoors.
 const RUNS_WITHIN_M: f64 = 3_000.0;
+const TURNS_WITHIN_M: f64 = 250.0;
 /// The lamps are lit when the sun is lower than this, in radians.
 const LAMPS_BELOW_RAD: f64 = 0.05;
 /// How rough painted wood, plaster and steel are, 0 to 1.
 const ROUGHNESS: f32 = 0.7;
 
+/// Pieces that move or stand together: a mesh of what is never lit, if
+/// there is any, and one for each light the rest gives, with the material
+/// that gives it.
+#[derive(Clone)]
+struct Dressed {
+    paint: Option<MeshHandle>,
+    lamps: Vec<(MeshHandle, MaterialHandle)>,
+}
+
 /// The meshes of a model, shared by every landmark made to it.
 struct Meshes {
     model: Arc<LandmarkModel>,
     reach_m: f64,
-    /// What is never lit, whole.
-    whole: MeshHandle,
+    /// All of it that stands still.
+    whole: Dressed,
     /// Everything but the small pieces, for further off.
     plain: MeshHandle,
-    /// The lamps, one mesh for each light they give, with the material
-    /// that gives it.
-    lamps: Vec<(MeshHandle, MaterialHandle)>,
-    /// The cars of each train.
-    cars: Vec<Vec<MeshHandle>>,
+    /// The cars of each ride.
+    cars: Vec<Vec<Dressed>>,
 }
 
 /// How a landmark is drawn at the moment.
@@ -59,23 +68,50 @@ enum Look {
     Whole(bool),
 }
 
-/// A train as drawn.
+/// [`Dressed`] pieces as they stand in the world.
+struct Stood {
+    paint: Option<InstanceHandle>,
+    /// The lamps, dark and lit.
+    lamps: Vec<[InstanceHandle; 2]>,
+}
+
+impl Stood {
+    /// Shows it with its lamps lit or not, or hides it, for `None`.
+    fn show(&self, render: &mut dyn RenderPort, lit: Option<bool>) -> Result<(), RenderError> {
+        if let Some(paint) = self.paint {
+            render.set_instance_visible(paint, lit.is_some())?;
+        }
+        for [dark, bright] in &self.lamps {
+            render.set_instance_visible(*dark, lit == Some(false))?;
+            render.set_instance_visible(*bright, lit == Some(true))?;
+        }
+        Ok(())
+    }
+
+    fn all(&self) -> impl Iterator<Item = InstanceHandle> {
+        self.paint
+            .into_iter()
+            .chain(self.lamps.iter().flatten().copied())
+    }
+}
+
+/// A ride as drawn.
 struct Running {
-    cars: Vec<InstanceHandle>,
-    /// How far from the station it was last drawn, in metres.
-    at_m: Option<f32>,
-    run: TrainRun,
+    cars: Vec<Stood>,
+    /// How far it had gone when it was last drawn, as `Ride::gone` has it.
+    gone: Option<f32>,
+    /// Whether its lamps are lit, or `None` while it is hidden.
+    lit: Option<bool>,
+    run: RideRun,
 }
 
 /// One landmark as drawn.
 struct Drawn {
     /// Which of the meshes it is made of.
     meshes: usize,
-    whole: InstanceHandle,
+    whole: Stood,
     plain: InstanceHandle,
-    /// The lamps, dark and lit.
-    lamps: Vec<[InstanceHandle; 2]>,
-    trains: Vec<Running>,
+    rides: Vec<Running>,
     look: Look,
 }
 
@@ -122,14 +158,55 @@ impl LandmarkLayer {
             .zip(&self.drawn)
             .filter_map(|(landmark, drawn)| Some((landmark, drawn.as_ref()?)))
             .flat_map(|(landmark, drawn)| {
-                landmark.model.trains.iter().zip(&drawn.trains).filter_map(
-                    move |(train, running)| {
+                landmark
+                    .model
+                    .rides
+                    .iter()
+                    .zip(&drawn.rides)
+                    .filter_map(move |(ride, running)| {
+                        let Ride::Train(train) = ride else {
+                            return None;
+                        };
                         let middle = train.cars.len() / 2;
-                        let at = train.cars_at(running.at_m?).nth(middle)?.at;
+                        let at = train.cars_at(running.gone?).nth(middle)?.at;
                         Some(landmark.place(at, Quat::IDENTITY).translation)
-                    },
-                )
+                    })
             })
+    }
+
+    /// Whether a place in Earth-centred metres is in a room of a landmark.
+    pub(crate) fn indoors(&self, at: DVec3) -> bool {
+        self.landmarks
+            .iter()
+            .filter(|landmark| landmark.foot.to_ecef().distance(at) < SHOWN_WITHIN_M)
+            .any(|landmark| landmark.has_indoors(at))
+    }
+
+    /// The lights in rooms nearest `eye`, at most `most` of them and none
+    /// farther than `within_m` metres, nearest first, with where each is in
+    /// Earth-centred metres.
+    pub(crate) fn room_lights_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+        most: usize,
+    ) -> Vec<(DVec3, RoomLight)> {
+        let mut near: Vec<(f64, DVec3, RoomLight)> = self
+            .landmarks
+            .iter()
+            .filter(|landmark| landmark.foot.to_ecef().distance(eye) < SHOWN_WITHIN_M)
+            .flat_map(|landmark| {
+                let rooms = landmark.model.rooms.iter();
+                rooms.flat_map(|room| &room.lights).map(|light| {
+                    let at = landmark.place(light.at, Quat::IDENTITY).translation;
+                    (at.distance(eye), at, *light)
+                })
+            })
+            .filter(|(away_m, ..)| *away_m < within_m)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(most);
+        near.into_iter().map(|(_, at, light)| (at, light)).collect()
     }
 
     /// Shows the landmarks as they are at a moment.
@@ -215,32 +292,47 @@ impl LandmarkLayer {
             Look::Whole(moment.powered && moment.sun_rad < LAMPS_BELOW_RAD)
         };
         if look != drawn.look {
-            render.set_instance_visible(drawn.whole, matches!(look, Look::Whole(_)))?;
+            let lit = match look {
+                Look::Whole(lit) => Some(lit),
+                Look::Plain | Look::Hidden => None,
+            };
+            drawn.whole.show(render, lit)?;
             render.set_instance_visible(drawn.plain, look == Look::Plain)?;
-            for [dark, lit] in &drawn.lamps {
-                render.set_instance_visible(*dark, look == Look::Whole(false))?;
-                render.set_instance_visible(*lit, look == Look::Whole(true))?;
-            }
-            for car in drawn.trains.iter().flat_map(|train| &train.cars) {
-                render.set_instance_visible(*car, look != Look::Hidden)?;
-            }
             drawn.look = look;
         }
-        for (train, running) in landmark.model.trains.iter().zip(&mut drawn.trains) {
-            if running.at_m.is_some() && away > RUNS_WITHIN_M {
+        for (ride, running) in landmark.model.rides.iter().zip(&mut drawn.rides) {
+            // Trains are lit as the landmark is. A carousel is indoors, and
+            // its lamps are on whenever there is power.
+            let (within_m, lit) = match ride {
+                Ride::Train(_) => (RUNS_WITHIN_M, look == Look::Whole(true)),
+                Ride::Carousel(_) => (TURNS_WITHIN_M, moment.powered),
+            };
+            let indoors = matches!(ride, Ride::Carousel(_));
+            let hidden = look == Look::Hidden || (indoors && away > TURNS_WITHIN_M * slack);
+            let lit = (!hidden).then_some(lit);
+            if lit != running.lit {
+                for car in &running.cars {
+                    car.show(render, lit)?;
+                }
+                running.lit = lit;
+            }
+            if hidden || (running.gone.is_some() && away > within_m * slack) {
                 continue;
             }
-            let at_m = running
-                .run
-                .step(&train.track, moment.seconds, moment.powered);
-            if running.at_m == Some(at_m) {
+            let gone = running.run.step(ride, moment.seconds, moment.powered);
+            if running.gone == Some(gone) {
                 continue;
             }
-            for (car, bearing) in running.cars.iter().zip(train.cars_at(at_m)) {
-                render
-                    .set_instance_transform(*car, landmark.place(bearing.at, bearing.rotation))?;
+            for (index, car) in running.cars.iter().enumerate() {
+                let Some(bearing) = ride.car_at(index, gone) else {
+                    continue;
+                };
+                let place = landmark.place(bearing.at, bearing.rotation);
+                for part in car.all() {
+                    render.set_instance_transform(part, place)?;
+                }
             }
-            running.at_m = Some(at_m);
+            running.gone = Some(gone);
         }
         Ok(())
     }
@@ -261,16 +353,50 @@ fn make_meshes(
 ) -> Result<Meshes, RenderError> {
     let pieces = model.pieces();
     let reach_m = model.reach_m();
-    let whole = render.create_mesh(pieces_mesh(
-        pieces.iter().filter(|piece| piece.light.is_none()),
-    ))?;
+    let whole = dress(render, &pieces)?;
     let plain = render.create_mesh(pieces_mesh(plain_pieces(&pieces, reach_m)))?;
+    let mut cars = Vec::new();
+    for ride in &model.rides {
+        // Horses that are alike share their meshes.
+        let mut made: Vec<(&[Piece], Dressed)> = Vec::new();
+        let mut dressed = Vec::new();
+        for car in ride.cars() {
+            let known = made.iter().find(|(pieces, _)| *pieces == car);
+            let one = match known {
+                Some((_, one)) => one.clone(),
+                None => {
+                    let one = dress(render, car)?;
+                    made.push((car, one.clone()));
+                    one
+                }
+            };
+            dressed.push(one);
+        }
+        cars.push(dressed);
+    }
+    Ok(Meshes {
+        model: Arc::clone(model),
+        reach_m: f64::from(reach_m),
+        whole,
+        plain,
+        cars,
+    })
+}
+
+/// Makes the meshes of pieces that keep together.
+fn dress(render: &mut dyn RenderPort, pieces: &[Piece]) -> Result<Dressed, RenderError> {
     let mut lights: Vec<[f32; 3]> = Vec::new();
     for light in pieces.iter().filter_map(|piece| piece.light) {
         if !lights.contains(&light) {
             lights.push(light);
         }
     }
+    let paint = if pieces.iter().any(|piece| piece.light.is_none()) {
+        let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light.is_none()));
+        Some(render.create_mesh(mesh)?)
+    } else {
+        None
+    };
     let mut lamps = Vec::new();
     for light in lights {
         let mesh = pieces_mesh(pieces.iter().filter(|piece| piece.light == Some(light)));
@@ -283,23 +409,7 @@ fn make_meshes(
             })?,
         ));
     }
-    let mut cars = Vec::new();
-    for train in &model.trains {
-        let meshes: Result<Vec<MeshHandle>, RenderError> = train
-            .cars
-            .iter()
-            .map(|car| render.create_mesh(pieces_mesh(car)))
-            .collect();
-        cars.push(meshes?);
-    }
-    Ok(Meshes {
-        model: Arc::clone(model),
-        reach_m: f64::from(reach_m),
-        whole,
-        plain,
-        lamps,
-        cars,
-    })
+    Ok(Dressed { paint, lamps })
 }
 
 /// Puts a landmark up, hidden.
@@ -318,28 +428,37 @@ fn stand(
             ..InstanceDesc::new(mesh, material, here)
         })
     };
-    let whole = put(meshes.whole, paint, true)?;
-    let plain = put(meshes.plain, paint, true)?;
-    let mut lamps = Vec::new();
-    for (mesh, glow) in &meshes.lamps {
-        lamps.push([put(*mesh, paint, false)?, put(*mesh, *glow, false)?]);
-    }
-    let mut trains = Vec::new();
+    let mut stood = |pieces: &Dressed| -> Result<Stood, RenderError> {
+        let painted = pieces
+            .paint
+            .map(|mesh| put(mesh, paint, true))
+            .transpose()?;
+        let mut lamps = Vec::new();
+        for (mesh, glow) in &pieces.lamps {
+            lamps.push([put(*mesh, paint, false)?, put(*mesh, *glow, false)?]);
+        }
+        Ok(Stood {
+            paint: painted,
+            lamps,
+        })
+    };
+    let whole = stood(&meshes.whole)?;
+    let mut rides = Vec::new();
     for cars in &meshes.cars {
-        let cars: Result<Vec<InstanceHandle>, RenderError> =
-            cars.iter().map(|car| put(*car, paint, true)).collect();
-        trains.push(Running {
+        let cars: Result<Vec<Stood>, RenderError> = cars.iter().map(&mut stood).collect();
+        rides.push(Running {
             cars: cars?,
-            at_m: None,
-            run: TrainRun::default(),
+            gone: None,
+            lit: None,
+            run: RideRun::default(),
         });
     }
+    let plain = put(meshes.plain, paint, true)?;
     Ok(Drawn {
         meshes: index,
         whole,
         plain,
-        lamps,
-        trains,
+        rides,
         look: Look::Hidden,
     })
 }
@@ -347,7 +466,9 @@ fn stand(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_assembly::{Assembly, Connection, Part, Track, TrackShape, Train};
+    use ow_assembly::{
+        Assembly, Carousel, CarouselShape, Connection, Mount, Part, Track, TrackShape, Train,
+    };
     use ow_geo::Geodetic;
 
     fn model() -> Arc<LandmarkModel> {
@@ -376,13 +497,14 @@ mod tests {
                 pieces: vec![block(10.0), block(0.1), block(0.2).lit()],
             }])
             .unwrap(),
-            trains: vec![Train {
+            rides: vec![Ride::Train(Train {
                 track,
                 cars: vec![vec![block(1.0)]; 2],
                 spacing_m: 2.0,
                 seats: Vec::new(),
                 door: Vec3::ZERO,
-            }],
+            })],
+            rooms: Vec::new(),
         })
     }
 
@@ -452,7 +574,7 @@ mod tests {
     #[test]
     fn a_train_waits_in_the_station_for_the_power() {
         let model = model();
-        let track = model.trains[0].track.clone();
+        let ride = model.rides[0].clone();
         let place = placed(&model, 34.0);
         let mut layer = LandmarkLayer::new(vec![place.clone()]);
         let mut ports = ClientPorts::null();
@@ -464,9 +586,9 @@ mod tests {
                     ..moment(&place, 20.0, seconds)
                 },
             );
-            layer.drawn[0].as_ref().unwrap().trains[0].at_m.unwrap()
+            layer.drawn[0].as_ref().unwrap().rides[0].gone.unwrap()
         };
-        let lap = f64::from(track.lap_s());
+        let lap = f64::from(ride.lap_s());
         // The power goes while it is out: it comes in and stays.
         assert!(at_m(4.0, true) > 1.0);
         assert!(at_m(5.0, false) > at_m(4.0, false));
@@ -476,5 +598,76 @@ mod tests {
         assert_eq!(at_m(lap + 6.0, true), 0.0);
         at_m(lap * 2.0 - 2.0, true);
         assert!(at_m(lap * 2.0 + 5.0, true) > 1.0);
+    }
+
+    #[test]
+    fn horses_alike_share_a_mesh_and_the_room_is_lit() {
+        let horse = Mount {
+            pieces: vec![Piece::block(Vec3::Y, Vec3::ONE, [0.5, 0.5, 0.5, 1.0])],
+            out_m: 5.0,
+            seats: vec![Vec3::Y],
+            ..Mount::default()
+        };
+        let carousel = Carousel::new(CarouselShape {
+            deck: vec![Piece::block(Vec3::ZERO, Vec3::ONE, [1.0; 4]).lit()],
+            deck_m: (2.0, 7.0),
+            mounts: vec![horse; 6],
+            turns: 3,
+            turn_s: 10.0,
+            gathers_s: 5.0,
+            stands_s: 20.0,
+            ..CarouselShape::default()
+        })
+        .unwrap();
+        let light = RoomLight {
+            at: Vec3::Y * 4.0,
+            lumens: 4_000.0,
+            reach_m: 12.0,
+        };
+        let model = Arc::new(LandmarkModel {
+            rides: vec![Ride::Carousel(carousel)],
+            rooms: vec![crate::Room {
+                low: Vec3::new(-8.0, 0.0, -8.0),
+                high: Vec3::new(8.0, 6.0, 8.0),
+                lights: vec![light],
+            }],
+            ..(*model()).clone()
+        });
+        let place = placed(&model, 34.0);
+        let mut layer = LandmarkLayer::new(vec![place.clone()]);
+        let mut ports = ClientPorts::null();
+        layer.update(&mut ports, &moment(&place, 20.0, 12.0));
+        // The deck and the horses, of one mesh.
+        let cars = &layer.meshes[0].cars[0];
+        assert_eq!(cars.len(), 7);
+        assert!(cars[0].paint.is_none() && cars[0].lamps.len() == 1);
+        assert!(cars[1..].iter().all(|car| car.paint == cars[1].paint));
+        let running = |layer: &LandmarkLayer| {
+            let ride = &layer.drawn[0].as_ref().unwrap().rides[0];
+            (ride.lit, ride.gone.unwrap())
+        };
+        assert_eq!(running(&layer).0, Some(true));
+        assert!(running(&layer).1 > 1.0);
+        layer.update(&mut ports, &moment(&place, 1_000.0, 12.0));
+        assert_eq!(running(&layer).0, None);
+        let eye = place.place(Vec3::Y, Quat::IDENTITY).translation;
+        assert_eq!(layer.room_lights_near(eye, 10.0, 4).len(), 1);
+        assert!(layer.room_lights_near(eye, 2.0, 4).is_empty());
+        let outside = place.place(Vec3::new(0.0, 1.0, 9.0), Quat::IDENTITY);
+        assert!(layer.indoors(eye) && !layer.indoors(outside.translation));
+
+        // By day an eye that comes in from the street opens by degrees. At
+        // night it has nothing to get used to.
+        let sky = |ambient_lux: f32| ow_sky::SkyLight {
+            ambient_lux,
+            ..ow_sky::sky_light(ow_sky::WorldTime::from_utc(2024, 6, 20, 20, 0, 0.0), eye)
+        };
+        let (day, night) = (sky(20_000.0), sky(1.0));
+        let mut lamps = crate::earth::lamps::StreetLamps::default();
+        assert_eq!(lamps.eye_opens(&layer, outside.translation, &day, 0.1), 0.0);
+        let first = lamps.eye_opens(&layer, eye, &day, 0.1);
+        let later = lamps.eye_opens(&layer, eye, &day, 5.0);
+        assert!(0.0 < first && first < 1.0 && later > 2.0, "{first} {later}");
+        assert!(lamps.eye_opens(&layer, eye, &night, 60.0) < 0.01);
     }
 }

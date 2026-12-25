@@ -53,7 +53,8 @@ fn tower(coast: &Coast) -> PlacedLandmark {
                 pieces: vec![Piece::block(Vec3::ZERO, size, [0.8, 0.8, 0.8, 1.0])],
             }])
             .unwrap_or_default(),
-            trains: Vec::new(),
+            rides: Vec::new(),
+            rooms: Vec::new(),
         }),
         cleared: vec![Cleared::at(foot, HOUSE_MOST_M2)],
     }
