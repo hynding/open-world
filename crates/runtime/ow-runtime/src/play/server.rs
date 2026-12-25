@@ -304,6 +304,9 @@ struct Player {
     regard: ow_agents::Regard,
     /// The houses they own.
     homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -430,6 +433,9 @@ struct Parked {
     regard: ow_agents::Regard,
     /// The houses they own.
     homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -1177,13 +1183,14 @@ impl PlayServer {
         let mut errand = None;
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
+        let mut brings = Vec::new();
         let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
         if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
             character.health = f64::from(save.health) * self.character_rules.health;
-            // Whoever helped carry it does not come along, so it may be more
-            // than there is room for. Nothing of it is lost for that.
+            // It may be more than there is room for until whoever helps carry
+            // it is there. Nothing of it is lost for that.
             let room_kg = inventory.capacity_kg;
             inventory = Inventory::new(save.money_cents, f64::INFINITY);
             for (item, count) in &save.belongings {
@@ -1192,6 +1199,7 @@ impl PlayServer {
             }
             inventory.capacity_kg = room_kg;
             homes = save.homes.clone();
+            brings = save.company.clone();
             regard = ow_agents::Regard::kept(
                 save.regard
                     .iter()
@@ -1232,6 +1240,7 @@ impl PlayServer {
             errand = parked.errand;
             regard = parked.regard;
             homes = parked.homes;
+            brings = parked.brings;
             handed = parked.handed;
             back = true;
         }
@@ -1281,6 +1290,7 @@ impl PlayServer {
                 errand,
                 regard,
                 homes,
+                brings,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1381,6 +1391,7 @@ impl PlayServer {
                     errand: player.errand.clone(),
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
+                    brings: Vec::new(),
                     car: player.driving,
                     brought: None,
                     rode: None,

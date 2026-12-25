@@ -116,7 +116,7 @@ impl Person {
     }
 
     /// Puts their feet on the ground where they are.
-    fn stand_on(&mut self, ground: &GroundTiles) {
+    pub(super) fn stand_on(&mut self, ground: &GroundTiles) {
         let at = self.place;
         if let Some(height_m) = ground.surface_m(at.latitude_rad, at.longitude_rad, at.height_m) {
             self.place.height_m = height_m;
@@ -124,7 +124,7 @@ impl Person {
     }
 
     /// Shows them where they are.
-    fn show(&self, world: &mut World) {
+    pub(super) fn show(&self, world: &mut World) {
         if let Some(transform) = world.get_mut::<Transform>(self.entity) {
             *transform = PlayServer::person_transform(self.place, self.heading_rad);
         }
@@ -139,7 +139,7 @@ impl Person {
 
 /// The path beside a road nearest a place: which it is, and how far along it
 /// and which way to walk.
-fn nearest_path(
+pub(super) fn nearest_path(
     stretches: &BTreeMap<TileId, Vec<Stretch>>,
     at: DVec3,
 ) -> Option<(TileId, usize, f64, bool)> {
@@ -330,7 +330,12 @@ impl Town {
     }
 
     /// Takes someone away for good, and frees the place they came from.
-    fn goes_home(&mut self, person: &mut Person, world: &mut World, physics: &mut dyn PhysicsPort) {
+    pub(super) fn goes_home(
+        &mut self,
+        person: &mut Person,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
         person.vanish(physics, world);
         if let Some(slot) = self
             .stretches

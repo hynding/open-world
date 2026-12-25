@@ -686,6 +686,8 @@ impl Town {
                         || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
                         || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
+                        || self.people.iter().any(|person| person.id == slot.id)
+                        || self.passengers.iter().any(|along| along.is(slot.id))
                     {
                         continue;
                     }

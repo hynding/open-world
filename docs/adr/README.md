@@ -112,3 +112,5 @@ core crate, and any exception to the engineering standards.
 | [0150](0150-a-full-bag-slows-and-cars-burn-petrol.md) | A full bag slows people, and cars burn petrol |
 | [0151](0151-cars-take-better-parts.md) | Cars take better parts |
 | [0152](0152-players-own-houses.md) | Players own houses |
+| [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
+| [0154](0154-company-goes-where-you-go.md) | Company goes where you go |

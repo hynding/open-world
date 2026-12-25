@@ -523,13 +523,14 @@ impl PlayServer {
             if handover.token == 0 {
                 continue;
             }
-            let mut inventory =
-                Inventory::new(handover.money_cents, self.starting_inventory().capacity_kg);
+            // Whoever helps carry it arrives a moment later.
+            let mut inventory = Inventory::new(handover.money_cents, f64::INFINITY);
             for (item, count) in &handover.belongings {
                 // A thing this server's catalogue does not list is left
                 // behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.capacity_kg = self.starting_inventory().capacity_kg;
             inventory.take_up(
                 handover.in_use.iter().map(String::as_str),
                 &self.town.catalogue,
@@ -547,6 +548,7 @@ impl PlayServer {
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
                     homes: handover.homes,
+                    brings: handover.company,
                     regard: ow_agents::Regard::kept(
                         handover
                             .regard
@@ -795,6 +797,9 @@ impl PlayServer {
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
                 homes: player.homes.clone(),
+                // Those who are near enough go too, once it is settled that
+                // the player does.
+                company: Vec::new(),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -815,7 +820,8 @@ impl PlayServer {
                 player.riding,
             ));
         }
-        for (peer, neighbour, handover, driving, riding) in going {
+        for (peer, neighbour, mut handover, driving, riding) in going {
+            handover.company = self.send_company(peer, context);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -1066,6 +1072,7 @@ mod tests {
                 errand: None,
                 regard: Vec::new(),
                 homes: Vec::new(),
+                company: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }

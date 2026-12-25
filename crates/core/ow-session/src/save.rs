@@ -1,5 +1,6 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
 use crate::home::{KeptHome, read_homes, write_homes};
@@ -10,7 +11,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 6;
+pub const SAVE_FORMAT_VERSION: u32 = 7;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -80,6 +81,9 @@ pub struct SaveGame {
     pub regard: Vec<(u64, f32)>,
     /// The houses they own. Empty in a save from before that was kept.
     pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them. Empty in a save from
+    /// before that was kept.
+    pub company: Vec<KeptCompanion>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
@@ -171,6 +175,7 @@ impl SaveGame {
             car.fit.write(&mut to);
         }
         write_homes(&mut to, &self.homes);
+        write_company(&mut to, &self.company);
         to.into_bytes()
     }
 
@@ -279,6 +284,11 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let company = if version >= 7 {
+            read_company(&mut from)?.ok_or(SaveError::BadValue("company that cannot be"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -305,6 +315,7 @@ impl SaveGame {
             errand,
             regard,
             homes,
+            company,
             damage,
             car,
         })
@@ -376,6 +387,10 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
             homes: vec![KeptHome {
                 latitude_rad: 0.5936,
                 longitude_rad: -2.0684,
@@ -432,14 +447,27 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
+    /// The byte the count of nobody along takes, which came with version 7.
+    const COMPANY_BYTES: usize = 1;
     /// The bytes a car's tank and its parts take, and the count of no houses,
-    /// which came with version 6.
-    const FIT_BYTES: usize = 8;
+    /// which came with version 6, and all that has come since.
+    const FIT_BYTES: usize = 8 + COMPANY_BYTES;
+
+    #[test]
+    fn a_save_from_before_company_was_kept_still_reads() {
+        let mut save = sample();
+        save.company.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - COMPANY_BYTES);
+        bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
 
     #[test]
     fn a_save_from_before_tanks_were_kept_still_reads() {
         let mut save = sample();
         save.homes.clear();
+        save.company.clear();
         if let Some(car) = &mut save.car {
             car.fit = CarFit::default();
         }
@@ -460,6 +488,7 @@ mod tests {
     fn forget_the_rest(save: &mut SaveGame) {
         save.regard.clear();
         save.homes.clear();
+        save.company.clear();
         if let Some(car) = &mut save.car {
             car.look = None;
             car.fit = CarFit::default();
@@ -519,12 +548,12 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last six bytes,
+        // A version 1 save is a newer one without the last seven bytes,
         // which say whether there is a car, whether the height is known, what
-        // is in use, whether there is an errand, what people think and what
-        // houses there are.
+        // is in use, whether there is an errand, what people think, what
+        // houses there are and who is along.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 6);
+        bytes.truncate(bytes.len() - 7);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -545,6 +574,7 @@ mod tests {
             errand: None,
             regard: Vec::new(),
             homes: Vec::new(),
+            company: Vec::new(),
             ..sample()
         }
         .encode();

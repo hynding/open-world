@@ -11,6 +11,7 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
+use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
 use crate::home::{KeptHome, read_homes, write_homes};
@@ -243,6 +244,8 @@ pub struct Handover {
     pub regard: Vec<(u64, f32)>,
     /// The houses they own.
     pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them.
+    pub company: Vec<KeptCompanion>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -274,6 +277,7 @@ impl Handover {
         write_errand(&mut w, self.errand.as_ref());
         write_regard(&mut w, &self.regard);
         write_homes(&mut w, &self.homes);
+        write_company(&mut w, &self.company);
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -338,6 +342,7 @@ impl Handover {
         let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -410,6 +415,7 @@ impl Handover {
                 errand,
                 regard,
                 homes,
+                company,
                 car,
                 ride,
             },
@@ -567,6 +573,10 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
             homes: vec![KeptHome {
                 latitude_rad: 0.59,
                 longitude_rad: -2.07,

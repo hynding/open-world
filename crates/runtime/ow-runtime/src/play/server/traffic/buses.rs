@@ -87,6 +87,8 @@ pub(in crate::play::server) struct BusSeat {
     bus: u64,
     /// Whether the rider has asked to get off.
     leaving: bool,
+    /// What each one who rides with them pays, in cents.
+    pub(in crate::play::server) fare_cents: i64,
 }
 
 /// How full the roads have to be for every bus to be out, as a share of the
@@ -408,6 +410,7 @@ impl PlayServer {
             player.bus = Some(BusSeat {
                 bus: carrier.id,
                 leaving: false,
+                fare_cents: carrier.fare_cents(),
             });
             player.surf = None;
             if carrier.name == "tram" {
