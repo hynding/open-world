@@ -460,7 +460,7 @@ fn material_of(
     Ok(handle)
 }
 
-/// What an entity looks like if it is a person. A head by itself belongs to
+/// What an entity looks like if it is a person. A part by itself belongs to
 /// the nearest trunk: both are of someone lying limp, and the trunk is what
 /// was them.
 fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Option<Looks> {
@@ -475,7 +475,12 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Flier
         | StandIn::Parachutist
         | StandIn::Jetpacker => entity.id,
-        StandIn::Head => {
+        StandIn::Head
+        | StandIn::Hips
+        | StandIn::UpperArm
+        | StandIn::Forearm
+        | StandIn::Thigh
+        | StandIn::Shin => {
             let at = entity.transform.translation;
             let is_trunk = |other: &&ReplicatedEntity| {
                 matches!(

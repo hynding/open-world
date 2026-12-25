@@ -21,6 +21,8 @@ pub(crate) const SHIN_M: f32 = 0.43;
 pub(crate) const ANKLE_M: f32 = 0.07;
 pub(crate) const UPPER_ARM_M: f32 = 0.29;
 pub(crate) const FOREARM_M: f32 = 0.33;
+/// How much of that is the hand, in metres.
+const PALM_M: f32 = 0.05;
 
 const WHITE: [f32; 4] = [1.0; 4];
 /// What a sole, an eye and a nose are of the colour round them.
@@ -530,6 +532,30 @@ fn squared(way: Vec3) -> f32 {
     1.0 + (1.0 / widest - 1.0) * 0.55
 }
 
+/// A limb by itself, its joint `length_m` over the next one and the middle of
+/// the two at the origin. A shin has its shoe.
+pub(crate) fn limb_mesh(part: Part, length_m: f32, looks: Looks, shirt: [f32; 4]) -> MeshData {
+    let made_m = match part {
+        Part::UpperArm => UPPER_ARM_M,
+        Part::Forearm => FOREARM_M - PALM_M,
+        Part::Thigh => THIGH_M,
+        _ => SHIN_M + ANKLE_M,
+    };
+    let scale = length_m / made_m;
+    let from = Vec3::new(0.0, length_m * 0.5, 0.0);
+    let mut mesh = MeshData::default();
+    let mut hang = |part: Part, at: Vec3| {
+        let color = looks.color(part.cloth(), shirt);
+        let at = (at, Quat::IDENTITY);
+        add(&mut mesh, &part.mesh(), at, Vec3::splat(scale), color);
+    };
+    hang(part, from);
+    if part == Part::Shin {
+        hang(Part::Shoe, from - Vec3::new(0.0, SHIN_M * scale, 0.0));
+    }
+    mesh
+}
+
 /// A head by itself, `size` metres large round the origin.
 pub(crate) fn head_mesh(size: Vec3, looks: Looks, shirt: [f32; 4]) -> MeshData {
     let mut mesh = MeshData::default();
@@ -558,6 +584,24 @@ pub(crate) fn head_mesh(size: Vec3, looks: Looks, shirt: [f32; 4]) -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limb_by_itself_fills_the_length_between_its_joints() {
+        for (part, past_m) in [
+            (Part::UpperArm, 0.06),
+            (Part::Forearm, 0.19),
+            (Part::Thigh, 0.07),
+            (Part::Shin, 0.05),
+        ] {
+            let mesh = limb_mesh(part, 0.42, Looks::of(3), [0.2, 0.4, 0.8, 1.0]);
+            let up = mesh.positions.iter().map(|at| at[1]);
+            let (low, high) = up.fold((f32::MAX, f32::MIN), |(low, high), at| {
+                (low.min(at), high.max(at))
+            });
+            assert!((0.18..0.31).contains(&high), "{part:?} up to {high}");
+            assert!((low + 0.21).abs() < past_m, "{part:?} down to {low}");
+        }
+    }
 
     #[test]
     fn every_part_is_whole_and_faces_outwards() {

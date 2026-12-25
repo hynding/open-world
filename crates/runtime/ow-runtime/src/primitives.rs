@@ -1,6 +1,6 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
-use crate::body::{Looks, Pose, body_mesh, head_mesh, torso_mesh};
+use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::car_mesh::push_car;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
@@ -960,11 +960,22 @@ pub(crate) fn figure_mesh_of(
             let pose = Pose::of(kind);
             body_mesh(&mut mesh, h - board, floor + board, color, looks, &pose);
         }
-        StandIn::Torso | StandIn::Head => {
-            let part = if kind == StandIn::Torso {
-                torso_mesh(size, color)
-            } else {
-                head_mesh(size, looks, color)
+        StandIn::Torso
+        | StandIn::Head
+        | StandIn::Hips
+        | StandIn::UpperArm
+        | StandIn::Forearm
+        | StandIn::Thigh
+        | StandIn::Shin => {
+            let limb = |part| limb_mesh(part, h, looks, color);
+            let part = match kind {
+                StandIn::Head => head_mesh(size, looks, color),
+                StandIn::Hips => torso_mesh(size, looks.color(Cloth::Trousers, color)),
+                StandIn::UpperArm => limb(Part::UpperArm),
+                StandIn::Forearm => limb(Part::Forearm),
+                StandIn::Thigh => limb(Part::Thigh),
+                StandIn::Shin => limb(Part::Shin),
+                _ => torso_mesh(size, color),
             };
             let up = floor + h * 0.5;
             mesh = part;

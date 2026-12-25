@@ -118,11 +118,24 @@ pub enum StandIn {
     /// A person in the water, measured as one who stands there would be: the
     /// origin is where their feet would hang. Under way they lie along it.
     Swimming,
+    /// The hips of someone lying limp, in the clothes of the nearest trunk as
+    /// the parts after it are. The size is that of the solid it is to the
+    /// physics; the origin is its middle.
+    Hips,
+    /// An arm of someone lying limp, from the shoulder at the top of the
+    /// size to the elbow at the bottom.
+    UpperArm,
+    /// An arm from the elbow down. The hand is past the size's bottom.
+    Forearm,
+    /// A leg from the hip to the knee.
+    Thigh,
+    /// A leg from the knee down, with the foot.
+    Shin,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 35] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -153,6 +166,11 @@ impl StandIn {
         Self::Riding,
         Self::JetSki,
         Self::Swimming,
+        Self::Hips,
+        Self::UpperArm,
+        Self::Forearm,
+        Self::Thigh,
+        Self::Shin,
     ];
 }
 

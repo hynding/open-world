@@ -32,5 +32,6 @@ says what someone does and the client works out how it looks.
 - Nobody's clothes or face says who they are to the game: looks are only seen.
 - A person near costs fourteen instances in place of one. They share meshes
   and materials, which the renderers draw together.
-- Limbs of someone lying limp are still plain solids; the trunk and head match.
+- Someone lying limp has the same arms, legs and clothes: the server names each
+  part, and the client takes the looks of the nearest trunk.
 - When models arrive they take the place of the parts, and the poses stay.

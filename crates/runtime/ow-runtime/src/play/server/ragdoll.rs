@@ -96,13 +96,19 @@ fn looks(kind: LimbKind, size: Vec3, tone: Tone, color: [f32; 4], person: bool) 
     let figure = match kind {
         LimbKind::Head if person => Some(StandIn::Head),
         LimbKind::Trunk if person => Some(StandIn::Torso),
+        LimbKind::Hips => Some(StandIn::Hips),
+        LimbKind::UpperArm => Some(StandIn::UpperArm),
+        LimbKind::Forearm => Some(StandIn::Forearm),
+        LimbKind::Thigh => Some(StandIn::Thigh),
+        LimbKind::Shin => Some(StandIn::Shin),
         _ => None,
     };
     match figure {
+        // Which of it is cloth and which is skin is for the client to say.
         Some(kind) => Appearance::Figure {
             kind,
             size,
-            color,
+            color: own(1.0),
             ground_drop: size.y * 0.5,
         },
         None => Appearance::Primitive {
