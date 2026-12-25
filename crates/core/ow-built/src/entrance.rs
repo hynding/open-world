@@ -8,6 +8,7 @@
 
 use crate::facade::is_house;
 use crate::mesh::{BuiltMesh, Site, linear, local_corners, variation};
+use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
@@ -634,13 +635,14 @@ impl Hung<'_> {
 
 /// Adds what stands on a wide flat roof: machines, and on a high building the
 /// house over its stair. `corners` are the building's, counter-clockwise, and
-/// `roof_m` is how high the roof is above its base.
+/// `roof_m` is how high the roof is above its base. They keep clear of `pads`,
+/// where helicopters land.
 pub(crate) fn add_roof_machines(
     mesh: &mut BuiltMesh,
     site: &Site,
     corners: &[Plan],
-    roof_m: f64,
-    draw: f64,
+    pads: &[Plan],
+    (roof_m, draw): (f64, f64),
 ) {
     let area_m2 = signed_area_m2(corners);
     let (Some(first), Some(second)) = (corners.first(), corners.get(1)) else {
@@ -686,7 +688,13 @@ pub(crate) fn add_roof_machines(
         };
         let middle = (0..TRIES)
             .map(|_| (rng.range(least.0, most.0), rng.range(least.1, most.1)))
-            .find(|middle| around(*middle, FROM_EDGE_M).into_iter().all(is_on_roof));
+            .find(|middle| {
+                let is_clear = pads.iter().all(|pad| {
+                    let away_m = (pad.0 - middle.0).hypot(pad.1 - middle.1);
+                    away_m > PAD_RADIUS_M + half.0.hypot(half.1)
+                });
+                is_clear && around(*middle, FROM_EDGE_M).into_iter().all(is_on_roof)
+            });
         let Some(middle) = middle else {
             continue;
         };

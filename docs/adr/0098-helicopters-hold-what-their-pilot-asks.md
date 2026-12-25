@@ -29,6 +29,11 @@ movements of three controls at once, all the time.
 - The client flies its own shadow of it, as with the other craft. The rotor is
   drawn by the client and turns with the snapshot's tick. A second figure,
   `HelicopterRunning`, says that it turns.
+- Helipads are street furniture of the built tiles (`FittingKind::Helipad`):
+  a white disc of 6.5 m with a ring and an H, on the ground or on a flat roof,
+  whose machines keep clear of it. Four in ten have a helicopter waiting,
+  which anyone may take. A server puts them out within 450 m of a player,
+  at most eight, and takes back those left alone beyond 650 m.
 - Scenarios can put one out as `helicopter`, and it crosses between servers
   with its pilot. Its numbers are the rule set `helicopter`.
 
@@ -36,5 +41,6 @@ movements of three controls at once, all the time.
 
 - `check_helicopter` takes off, hovers with hands off, flies, turns on the
   spot, lands and gets out, and with solid walls breaks a rotor on a building.
+  It also counts the helicopters on a row of pads.
 - It carries only its pilot, uses no fuel, and nobody else flies one yet.
 - The wash of the rotor moves nothing.

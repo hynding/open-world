@@ -2,7 +2,7 @@
 //!
 //! A player walks to the helicopter, waits for its rotor, climbs, takes the
 //! hands off the controls, flies inland, comes to a hover, turns on the spot,
-//! lands and gets out. With solid walls, another flies at a building and
+//! lands and gets out. Others stand on some of the helipads near by. With solid walls, another flies at a building and
 //! breaks the rotor on it.
 
 use super::traversal::{drawn_as, walk_to};
@@ -15,12 +15,16 @@ use ow_session::{PlayerActivity, StandIn};
 const PARKED_AT_M: (f64, f64) = (32.0, -18.0);
 /// How high the hover is, in metres above the ground.
 const HOVER_AT_M: f64 = 25.0;
+/// How many helipads there are near by.
+const HELIPADS: u32 = 8;
 /// How far north of the start the building in the way stands, in metres.
 const HANGAR_NORTH_M: f64 = 60.0;
 
 /// What the check of the helicopter measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HelicopterReport {
+    /// How many of the helipads near by had a helicopter.
+    pub on_pads: usize,
     /// How long it took from getting in to being off the ground, in seconds.
     pub lifted_after_s: f64,
     /// How far it drifted in five seconds with hands off, in metres.
@@ -68,7 +72,13 @@ pub fn check_helicopter(
     let rules = HelicopterRules::realistic();
     let engine = physics();
     let has_walls = engine.capabilities().shape_casts;
-    let mut session = aboard(engine, Coast::new()?)?;
+    let mut coast = Coast::new()?;
+    coast.helipads = HELIPADS;
+    let mut session = aboard(engine, coast)?;
+    let on_pads = session.helicopters().saturating_sub(1);
+    expect((1..HELIPADS as usize).contains(&on_pads), || {
+        format!("{on_pads} of {HELIPADS} helipads have a helicopter")
+    })?;
     let mut lifted_after_s = 0.0;
     while session.run("running the rotor up", 0.25)?.above_m < 0.2 {
         lifted_after_s += 0.25;
@@ -136,6 +146,7 @@ pub fn check_helicopter(
         pilot_hurt = Some((1.0 - out.health) as f32);
     }
     Ok(HelicopterReport {
+        on_pads,
         lifted_after_s,
         drifted_m,
         speed_m_s: fast.speed_m_s,

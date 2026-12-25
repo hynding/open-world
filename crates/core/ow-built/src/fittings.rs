@@ -65,6 +65,9 @@ pub enum FittingKind {
     /// The place on a track where a tram stops. Nothing is drawn there and
     /// nothing stands in the way: it is for whoever runs the trams.
     TramStop,
+    /// A place marked for helicopters to land, on the ground or on a roof. It
+    /// lies flat and is drawn with the buildings.
+    Helipad,
 }
 
 impl FittingKind {
@@ -82,6 +85,7 @@ impl FittingKind {
             Self::Fountain => "drinking fountain",
             Self::BicycleStand => "bicycle stand",
             Self::TramStop => "tram stop",
+            Self::Helipad => "helipad",
         }
     }
 
@@ -107,7 +111,7 @@ impl FittingKind {
             Self::StopSign | Self::BicycleStand => 15.0,
             Self::BusStop => 25.0,
             Self::Fountain => 80.0,
-            Self::TramStop => 0.0,
+            Self::TramStop | Self::Helipad => 0.0,
         }
     }
 
@@ -126,7 +130,7 @@ impl FittingKind {
             Self::BusStop => (0.1, 0.1, 2.75),
             Self::Fountain => (0.45, 0.45, 0.95),
             Self::BicycleStand => (0.75, 0.06, 0.85),
-            Self::TramStop => (0.0, 0.0, 0.0),
+            Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
 
@@ -357,7 +361,7 @@ fn mapped(
 ) -> Vec<Fitting> {
     let mut found: Vec<Fitting> = Vec::new();
     for (thing, number) in tile.standing.iter().zip(FIRST_MAPPED_NUMBER..) {
-        if thing.kind == FittingKind::TramStop {
+        if matches!(thing.kind, FittingKind::TramStop | FittingKind::Helipad) {
             continue;
         }
         let at = local(thing.point);
@@ -506,7 +510,7 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-0.3, 1.0, 0.15), (0.06, 0.3, 0.6), IRON),
         ],
         FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
-        FittingKind::Hydrant | FittingKind::TramStop => &[],
+        FittingKind::Hydrant | FittingKind::TramStop | FittingKind::Helipad => &[],
         FittingKind::BusStop => &[
             ((0.0, 0.0, 1.3), (0.06, 0.06, 2.9), STEEL),
             ((0.0, -0.24, 2.4), (0.42, 0.03, 0.55), BLUE),

@@ -193,6 +193,8 @@ const HOUSE_HEIGHT_M: f32 = 6.0;
 /// The height of the block that stands in the sea, in metres from the
 /// bottom.
 const MOLE_HEIGHT_M: f32 = 9.0;
+/// How far north of the start the row of helipads is, in metres.
+const HELIPADS_NORTH_M: f64 = 15.0;
 /// The height of the top of the made-up deck, in metres.
 const DECK_M: f64 = 16.0;
 /// Half the length of each side of the made-up deck, in metres.
@@ -356,6 +358,8 @@ pub(super) struct Coast {
     furnished_road: bool,
     /// Whether trams run past the start, across the road with bus stops.
     tram_tracks: bool,
+    /// How many helipads lie in a row east of the start.
+    helipads: u32,
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
@@ -429,6 +433,7 @@ impl Coast {
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
             tram_tracks: false,
+            helipads: 0,
             bus_road: false,
             bench_at_m: None,
             shop_kind: ShopKind::Grocery,
@@ -641,6 +646,16 @@ impl Coast {
                 base_m: coast_height_m(south) as f32,
             });
         (tracks, stops)
+    }
+
+    /// The helipad so many along the row, 20 m from the last.
+    fn helipad(&self, number: u32) -> Standing {
+        let at = self.place(60.0 + 20.0 * f64::from(number), HELIPADS_NORTH_M);
+        Standing {
+            kind: FittingKind::Helipad,
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+        }
     }
 
     /// A wall, a fence, a hedge or a guard rail across the car's way.
@@ -930,6 +945,11 @@ impl Coast {
                 things.roads.push(road);
                 things.standing.extend(stops);
             }
+            if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
+                things
+                    .standing
+                    .extend((1..=self.helipads).map(|number| self.helipad(number)));
+            }
             if self.tram_tracks
                 && id
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
@@ -1011,6 +1031,8 @@ struct Shared {
     traffic: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
     animals: (usize, usize),
+    /// How many helicopters with a still rotor are drawn.
+    helicopters: usize,
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
@@ -1111,6 +1133,7 @@ impl ClientModule for Scripted {
                 })
                 .count()
         };
+        shared.helicopters = drawn_as(StandIn::Helicopter);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
         shared.dogs = context
             .snapshot
@@ -1295,6 +1318,11 @@ impl Session {
                 (local.x, -local.z)
             })
             .collect()
+    }
+
+    /// How many helicopters with a still rotor the client drew last.
+    fn helicopters(&self) -> usize {
+        lock(&self.shared).helicopters
     }
 
     /// How many birds and how many dolphins the client is shown.

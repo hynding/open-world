@@ -2,7 +2,9 @@
 
 use crate::entrance::{add_entrances, add_roof_machines};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
-use crate::paint::PAINT_FROM_LEVEL;
+use crate::fittings::FittingKind;
+use crate::pads::add_pads;
+use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
 use crate::roof::Wings;
 use crate::shopfront::add_shopfronts;
@@ -705,7 +707,7 @@ fn add_building(
     building: &Building,
     places: &[&Place],
     lost_walls: u32,
-    is_near: bool,
+    near: Option<&BuiltTile>,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;
@@ -1019,8 +1021,15 @@ fn add_building(
                 mesh.join([pick(a), pick(b), pick(c)]);
             }
             // Nothing stands on a deck but what people put there.
-            if is_near && building.roof != Roof::Deck {
-                add_roof_machines(mesh, &site, &corners, wall_height, draw);
+            if let Some(tile) = near.filter(|_| building.roof != Roof::Deck) {
+                let pads: Vec<Plan> = tile
+                    .standing
+                    .iter()
+                    .filter(|thing| thing.kind == FittingKind::Helipad)
+                    .map(|pad| site.local(pad.point, base))
+                    .map(|(east, north, _)| (east, north))
+                    .collect();
+                add_roof_machines(mesh, &site, &corners, &pads, (wall_height, draw));
             }
         }
     }
@@ -1043,8 +1052,8 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
-        let is_near = tile.id.level >= PAINT_FROM_LEVEL;
-        add_building(&mut mesh, building, &places, lost, is_near);
+        let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
+        add_building(&mut mesh, building, &places, lost, near);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
     mesh.bare_from_here();
@@ -1057,6 +1066,7 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
+    add_pads(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
 }

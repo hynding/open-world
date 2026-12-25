@@ -54,6 +54,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
+mod pads;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
@@ -660,6 +661,7 @@ pub struct PlayServer {
     town: Town,
     traffic: traffic::Traffic,
     trams: trams::Trams,
+    pads: pads::Pads,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
@@ -904,6 +906,7 @@ impl PlayServer {
             ),
             traffic: traffic::Traffic::new(traffic_rules),
             trams: trams::Trams::new(tram_rules),
+            pads: pads::Pads::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -2708,6 +2711,7 @@ impl ServerModule for PlayServer {
 
         context.timed("play.vehicles", |context| {
             self.drive(&inputs, dt as f32, context);
+            self.step_pads(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.step_surf(&inputs, context);

@@ -1483,6 +1483,15 @@ impl PlayServer {
                     on_ground,
                     wrecked,
                 } => {
+                    if unit.rider.is_none()
+                        && *on_ground
+                        && machine.rotor_share <= 0.0
+                        && machine.flyer.velocity == DVec3::ZERO
+                    {
+                        // It stands where it was left. The roof under it need
+                        // not be here to hold it.
+                        continue;
+                    }
                     let rules = gear.helicopter;
                     let from = DVec3::new(0.0, height, 0.0);
                     machine.flyer.position = from;
