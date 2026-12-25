@@ -1,9 +1,9 @@
 //! The sets of ports each half of the simulation uses.
 
 use ow_null::{
-    InlineTasks, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue, NullGeodata,
-    NullMicrophone, NullModels, NullNav, NullNet, NullPhysics, NullPlatform, NullRender,
-    NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
+    InlineTasks, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue, NullEcho,
+    NullGeodata, NullMicrophone, NullModels, NullNav, NullNet, NullPhysics, NullPlatform,
+    NullRender, NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
 };
 use ow_port_animation::AnimationPort;
 use ow_port_audio::AudioPort;
@@ -21,7 +21,7 @@ use ow_port_storage::StoragePort;
 use ow_port_task::TaskPort;
 use ow_port_telemetry::TelemetryPort;
 use ow_port_ui::UiPort;
-use ow_port_voice::{MicrophonePort, VoiceCodecPort};
+use ow_port_voice::{EchoPort, MicrophonePort, VoiceCodecPort};
 
 /// The adapters the server half uses. Each field is public so an app can
 /// start from [`ServerPorts::null`] and replace only what it has.
@@ -95,6 +95,8 @@ pub struct ClientPorts {
     pub geodata: Box<dyn GeodataPort>,
     /// What the player says.
     pub microphone: Box<dyn MicrophonePort>,
+    /// What takes the echo of the loudspeakers out of it.
+    pub echo: Box<dyn EchoPort>,
     /// Packing of speech.
     pub voice_codec: Box<dyn VoiceCodecPort>,
 }
@@ -116,6 +118,7 @@ impl ClientPorts {
             codec: Box::new(NullCodec),
             geodata: Box::new(NullGeodata::new()),
             microphone: Box::new(NullMicrophone::new()),
+            echo: Box::new(NullEcho),
             voice_codec: Box::new(PlainVoiceCodec),
         }
     }

@@ -44,7 +44,8 @@ the good manners of each client.
   same room is heard later through the game than through the air.
 - The play format is unchanged; a client from before leaves the new message
   alone.
-- A voice does not carry over the edge between two servers of one map, and is
+- A voice does not carry over the edge between two servers of one map (it does
+  since 0062), and is
   not muffled by walls.
 - Speech is not recorded, saved or logged. The log says who is speaking.
 - `/block` and moderators' `/kick` and `/ban` are the only tools against abuse

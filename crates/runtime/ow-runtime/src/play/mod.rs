@@ -9,6 +9,7 @@
 
 pub mod check;
 mod client;
+mod echo;
 mod ground;
 mod hud;
 pub(crate) mod lead;

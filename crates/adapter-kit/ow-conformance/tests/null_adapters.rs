@@ -114,6 +114,9 @@ fn null_voice() {
     conformance::check_microphone(&mut ow_null::FedMicrophone::new())
         .into_result()
         .unwrap();
+    conformance::check_echo(|| Box::new(ow_null::NullEcho), false)
+        .into_result()
+        .unwrap();
     conformance::check_voice_codec(&ow_null::PlainVoiceCodec)
         .into_result()
         .unwrap();

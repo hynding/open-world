@@ -64,6 +64,8 @@ core crate, and any exception to the engineering standards.
 | [0056](0056-buses-run-between-the-real-stops.md) | Buses run between the real stops |
 | [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
 | [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |
+| [0062](0062-voices-carry-over-the-edge-between-servers.md) | Voices carry over the edge between servers |
+| [0063](0063-echo-is-taken-out-by-a-port.md) | Echo is taken out by a port that is given both sides |
 | [0070](0070-bodies-can-be-joined.md) | Bodies can be joined |
 | [0071](0071-what-living-bodies-are-made-of.md) | What living bodies are made of is a crate of its own |
 | [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |

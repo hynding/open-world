@@ -1,4 +1,5 @@
-//! The voice ports: a microphone, and a codec that packs speech small.
+//! The voice ports: a microphone, what takes the echo of the loudspeakers
+//! out of what it hears, and a codec that packs speech small.
 //!
 //! The core decides when the player is heard, by whom and from where; a
 //! [`MicrophonePort`] gives it what the player says and a [`VoiceCodecPort`]
@@ -51,6 +52,24 @@ pub trait MicrophonePort: Send {
     fn state(&mut self) -> MicrophoneState;
     /// What was heard since the last call, at [`VOICE_RATE_HZ`].
     fn read(&mut self) -> Vec<f32>;
+    /// Whether it also hears what this computer plays, so that others would
+    /// hear themselves back. False where the system or the browser takes
+    /// that out already.
+    fn hears_loudspeakers(&self) -> bool;
+}
+
+/// What the core needs to take the echo of a player's loudspeakers out of
+/// what their microphone hears.
+pub trait EchoPort: Send {
+    /// A name for logs.
+    fn adapter_name(&self) -> String;
+    /// Takes one frame of what was heard and gives it back without what was
+    /// played. `played` is a frame of what the loudspeakers were given;
+    /// frames of both go in together and in order, each played no later than
+    /// its echo is heard, and by nearly the same time each. It learns how the
+    /// echo sounds as it goes. Both frames are [`VOICE_FRAME_SAMPLES`] long,
+    /// and so is what is given back, which may be a few milliseconds behind.
+    fn clean(&mut self, played: &[f32], heard: &[f32]) -> Result<Vec<f32>, VoiceError>;
 }
 
 /// Why speech could not be packed or unpacked.

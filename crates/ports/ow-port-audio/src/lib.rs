@@ -104,6 +104,15 @@ impl Default for PlayDesc {
     }
 }
 
+/// What went to the loudspeakers for a while.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Played {
+    /// Samples a second; 0 from an adapter that plays nothing.
+    pub rate_hz: u32,
+    /// Every sound together as one channel, in order.
+    pub samples: Vec<f32>,
+}
+
 /// What the core needs from an audio engine.
 pub trait AudioPort: Send {
     /// What this adapter can do.
@@ -136,6 +145,13 @@ pub trait AudioPort: Send {
     fn set_listener(&mut self, transform: Transform, velocity: Vec3);
     /// Sets the volume of one mixing group as a linear gain.
     fn set_bus_gain(&mut self, bus: AudioBus, gain: f32);
+    /// Starts or stops keeping what goes to the loudspeakers, for
+    /// [`AudioPort::take_played`].
+    fn keep_played(&mut self, keep: bool);
+    /// What went to the loudspeakers since the last call, while it was asked
+    /// to be kept. Silence counts: it has as many samples as were played. An
+    /// adapter keeps no more than about a second that is not taken.
+    fn take_played(&mut self) -> Played;
     /// The number of sounds playing now.
     fn active_voices(&self) -> usize;
 }
