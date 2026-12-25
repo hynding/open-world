@@ -357,3 +357,48 @@ fn for_one_ear_everything_is_in_the_middle_and_as_loud() {
     assert_eq!(both[0].gain, one[0].gain);
     assert!(both[0].position.is_some() && one[0].position.is_none());
 }
+
+#[test]
+fn a_driver_turns_the_dial_and_hears_what_everyone_else_does() {
+    let mut listener = Listener::new(PlayerActivity::Driving);
+    listener.around.shut = Shut::Vehicle;
+    let mut tuned = Vec::new();
+    for _ in 0..6 {
+        listener.sound.turn_dial(1);
+        listener.run(0.5);
+        let shown = listener.sound.captions();
+        assert!(shown[0].starts_with("Radio: "), "{shown:?}");
+        tuned.extend(listener.sound.mixer.stations());
+    }
+    // Every station once, and off once.
+    tuned.sort_by_key(|(_, station)| *station);
+    let stations: Vec<_> = tuned.iter().map(|(_, station)| *station).collect();
+    assert_eq!(stations, ow_sound::Station::ALL);
+    // It goes on with nothing shown, and stops when they get out.
+    listener.sound.turn_dial(1);
+    listener.run(6.0);
+    let shown = listener.sound.captions();
+    assert!(shown.iter().all(|line| !line.starts_with("Radio: ")));
+    listener.status.activity = PlayerActivity::OnFoot;
+    listener.run(0.2);
+    assert!(listener.sound.mixer.stations().is_empty());
+}
+
+#[test]
+fn a_radio_goes_by_with_its_car_and_not_with_a_parked_one() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let mut heard = 0;
+    for id in 10..30 {
+        listener.snapshot.entities.clear();
+        listener.put(id, StandIn::Car, CAR, aside(5.0));
+        listener.run(0.3);
+        assert!(listener.sound.mixer.stations().is_empty());
+        for step in 0..30 {
+            let along = f64::from(step) * 12.0 * FRAME_S;
+            listener.put(id, StandIn::Car, CAR, aside(5.0) + DVec3::Y * along);
+            listener.frame();
+        }
+        heard += listener.sound.mixer.stations().len();
+    }
+    assert!((6..20).contains(&heard), "{heard} of 20");
+}

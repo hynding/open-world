@@ -85,5 +85,6 @@ core crate, and any exception to the engineering standards.
 | [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
 | [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
 | [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
+| [0103](0103-radio-stations-are-written-as-they-play.md) | Radio stations compose their music and speech as they play; nothing is recorded or sent |
 | [0110](0110-timed-challenges.md) | Timed challenges |
 | [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |

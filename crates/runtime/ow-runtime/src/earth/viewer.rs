@@ -1017,6 +1017,7 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        play.sound.turn_dial(play.controls.take_dial());
         play.sound.update(
             context.ports.audio.as_mut(),
             &SoundScene {
