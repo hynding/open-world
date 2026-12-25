@@ -110,6 +110,14 @@ impl SurfRules {
         }
     }
 
+    /// How much of a breaker over water of a depth in metres has turned to
+    /// white water: none until it breaks, and all of it in half the depth it
+    /// broke in.
+    pub fn white_share(&self, depth_m: f64) -> f64 {
+        let breaks_at = (self.height_m.max(0.0) * BREAK_DEPTH_PER_HEIGHT).max(0.05);
+        ((breaks_at - depth_m) / (breaks_at * 0.5)).clamp(0.0, 1.0)
+    }
+
     /// The crest a surfer at a place catches at a time, if they do:
     /// one is within reach, the water is neither too deep nor too
     /// shallow, and they are paddling `heading_rad` (clockwise from
@@ -225,6 +233,9 @@ mod tests {
         assert_eq!(rules.face_m(20.0), 0.0);
         assert_eq!(rules.face_m(0.0), 0.0);
         assert_eq!(rules.face_m(-1.0), 0.0);
+        assert_eq!(rules.white_share(breaks_at), 0.0);
+        assert!((rules.white_share(breaks_at * 0.75) - 0.5).abs() < 1e-9);
+        assert_eq!(rules.white_share(0.1), 1.0);
         let off = SurfRules {
             enabled: 0.0,
             ..rules

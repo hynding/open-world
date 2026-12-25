@@ -8,6 +8,7 @@
 //! client are the same code with different adapters.
 
 mod body;
+mod breaker_mesh;
 mod car_mesh;
 mod carried;
 mod client;

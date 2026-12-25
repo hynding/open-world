@@ -4,6 +4,7 @@ use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
     LayerStats, Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
@@ -30,6 +31,8 @@ use std::collections::BTreeMap;
 
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
+/// How tall most of what shadows fall on is, in metres.
+const TALL_M: f64 = 40.0;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -212,6 +215,7 @@ pub struct EarthViewer {
     flora: FloraLayer,
     clouds: CloudLayer,
     rain: RainLayer,
+    wakes: WakeLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
@@ -454,6 +458,7 @@ impl EarthViewer {
             flora: FloraLayer::new(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
+            wakes: WakeLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
@@ -1419,7 +1424,11 @@ impl ClientModule for EarthViewer {
         } else if error_scale <= 1.0 {
             self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);
         }
-        let shadows_to_m = if self.no_shadows_s > 0.0 {
+        // From higher over the ground than they reach there is nothing for
+        // them to fall on.
+        let above_m = Geodetic::from_ecef(self.camera.eye()).height_m - ground.unwrap_or(0.0);
+        let out_of_reach = above_m > self.shadows_to_m + TALL_M;
+        let shadows_to_m = if self.no_shadows_s > 0.0 || out_of_reach {
             0.0
         } else {
             self.shadows_to_m
@@ -1524,6 +1533,8 @@ impl ClientModule for EarthViewer {
         self.rain.update(context.ports, eye, elapsed, weather);
         let sea = self.sea(context);
         context.ports.render.set_sea(sea);
+        self.wakes
+            .update(context.ports, context.snapshot, eye, &sea, elapsed);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

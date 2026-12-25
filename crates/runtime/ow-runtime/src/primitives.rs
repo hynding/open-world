@@ -1,6 +1,7 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
+use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::push_car;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
@@ -653,6 +654,13 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
+        StandIn::Breaker => {
+            mesh = breaker_mesh(color);
+            for position in &mut mesh.positions {
+                let [x, y, z] = *position;
+                *position = [x * w, y * h + floor + h * 0.5, z * l];
+            }
+        }
         StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
         StandIn::Boat => {
             // Hull, a narrower bow, the well inside, a screen and an engine.

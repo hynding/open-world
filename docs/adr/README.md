@@ -123,3 +123,4 @@ core crate, and any exception to the engineering standards.
 | [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |
 | [0161](0161-people-have-bodies-and-walk.md) | People are drawn with rounded bodies and their own looks, and walk and run |
 | [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |
+| [0162](0162-white-water.md) | Boats leave wakes of foam, and breakers are drawn as waves |
