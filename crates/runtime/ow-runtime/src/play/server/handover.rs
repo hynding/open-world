@@ -216,6 +216,9 @@ impl PlayServer {
         }
         if let Some(handovers) = context.world.resource_mut::<Handovers>() {
             for message in messages {
+                handovers
+                    .addresses
+                    .insert(message.to.clone(), message.address.clone());
                 handovers.across.retain(|waiting| waiting.to != message.to);
                 handovers.across.push(message);
             }
@@ -438,14 +441,19 @@ impl PlayServer {
         }
         // Who they are, for this server's own players to be told.
         let mut seen = Vec::new();
+        let mut known_as = std::collections::BTreeMap::new();
         if let Some(handovers) = context.world.resource::<Handovers>() {
             for (from, names) in &handovers.names {
                 for (theirs, name) in names {
                     if let Some(held) = self.across.get(&(from.clone(), theirs.0)) {
                         seen.push((name.clone(), from.clone(), held.id));
+                        known_as.insert((from.clone(), *theirs), held.id);
                     }
                 }
             }
+        }
+        if let Some(handovers) = context.world.resource_mut::<Handovers>() {
+            handovers.known_as = known_as;
         }
         let seen = crate::SeenAcross(seen);
         if context.world.resource::<crate::SeenAcross>() != Some(&seen) {

@@ -103,7 +103,7 @@ pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
-pub use voice::{VoiceReport, check_voice};
+pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use waves::{WavesReport, check_waves};

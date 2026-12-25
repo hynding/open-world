@@ -36,7 +36,7 @@ const HALF_REACH_RAD: f64 = 0.01;
 /// The key the two servers share.
 const KEY: u64 = 0x5EED_0FAC_0A57;
 /// The private number of the player who crosses.
-const CROSSER: u64 = 77;
+pub(super) const CROSSER: u64 = 77;
 /// The money of a player handed over in the last part of the check, in
 /// cents: not what anyone starts with.
 const CARRIED_CENTS: i64 = 12_345;
@@ -76,9 +76,9 @@ const FLY_TURN_AT_M: f32 = 80.0;
 /// air must arrive with, in metres.
 const FLOWN_ABOVE_LEAST_M: f32 = 40.0;
 /// The private number of the player who stays on the first server.
-const CY: u64 = 78;
+pub(super) const CY: u64 = 78;
 /// The private number of the player who stays on the second server.
-const BEN: u64 = 79;
+pub(super) const BEN: u64 = 79;
 /// How far ahead of the first server's clock the second's starts, in
 /// seconds.
 const CLOCKS_START_APART_S: f64 = 1_800.0;
@@ -204,12 +204,21 @@ impl Pair {
                 .resource_mut::<Handovers>()
                 .map(|handovers| std::mem::take(&mut handovers.across))
                 .unwrap_or_default();
+            let speech = self.servers[from]
+                .server
+                .world_mut()
+                .resource_mut::<Handovers>()
+                .map(|handovers| std::mem::take(&mut handovers.speech))
+                .unwrap_or_default();
             if !across.is_empty() && self.standing[to].is_none() {
                 self.standing[to] = Some(Box::new(self.servers[to].hub.join()));
             }
             if let Some(link) = &mut self.standing[to] {
                 for shown in across {
                     let _ = link.broadcast(Delivery::ReliableOrdered, shown.bytes);
+                }
+                for said in speech {
+                    let _ = link.broadcast(Delivery::Unreliable, said.bytes);
                 }
             }
             let told: Vec<usize> = self.servers[from]
@@ -269,7 +278,7 @@ impl Pair {
             .flatten()
     }
 
-    fn set_heading(&self, heading_rad: f32, forward: f32) {
+    pub(super) fn set_heading(&self, heading_rad: f32, forward: f32) {
         if let Some((_, seat)) = self.crosser() {
             let mut shared = lock(&seat.shared);
             shared.input.heading_rad = heading_rad;
@@ -648,7 +657,7 @@ impl Pair {
     /// Returns how long they were away, in seconds, how far the new
     /// server put them from where the old one had them, in metres, and
     /// how far east they were when handed over, in metres.
-    fn cross(&mut self, to: usize, heading_rad: f32) -> Result<(f64, f64, f64), String> {
+    pub(super) fn cross(&mut self, to: usize, heading_rad: f32) -> Result<(f64, f64, f64), String> {
         self.set_heading(heading_rad, 1.0);
         let mut last = None;
         let mut across_apart_m: f64 = 0.0;

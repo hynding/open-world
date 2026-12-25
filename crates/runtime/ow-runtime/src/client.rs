@@ -457,6 +457,7 @@ impl Client {
                     | MessageKind::Hello
                     | MessageKind::Handover
                     | MessageKind::Across
+                    | MessageKind::SpeechAcross
                     | MessageKind::Ask
                     | MessageKind::About,
                 )
