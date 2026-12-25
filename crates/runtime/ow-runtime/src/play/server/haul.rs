@@ -377,12 +377,13 @@ impl PlayServer {
     }
 
     /// What a player would tie a rope to, other than `first`: what is loose
-    /// before a car, and the nearest car.
+    /// before a car, and the nearest car, by its end nearer `toward`.
     fn post_near(
         &self,
         physics: &dyn PhysicsPort,
         player: &Player,
         first: Option<End>,
+        toward: DVec3,
     ) -> Option<Post> {
         let here = player.place.to_ecef();
         let is_other = |body| first.is_none_or(|first| first.body != body);
@@ -406,7 +407,7 @@ impl PlayServer {
         let parked = self.kerb.in_reach(here);
         match (car, parked) {
             (Some((_, far)), Some((key, parked_far))) if parked_far < far => Some(Post::Kerb(key)),
-            (Some((body, _)), _) => self.hook(body, here, physics).map(Post::End),
+            (Some((body, _)), _) => self.hook(body, toward, physics).map(Post::End),
             (None, parked) => parked.map(|(key, _)| Post::Kerb(key)),
         }
     }
@@ -424,7 +425,12 @@ impl PlayServer {
         }
         let here = player.place.to_ecef();
         let first = self.haul.begun.get(&peer).copied();
-        let post = self.post_near(context.ports.physics.as_ref(), player, first);
+        // The first end goes where the player stands, and the second to the
+        // end of a car that is nearer the first.
+        let toward = first
+            .and_then(|first| first.state(context.ports.physics.as_ref()))
+            .map_or(here, |(at, _)| at);
+        let post = self.post_near(context.ports.physics.as_ref(), player, first, toward);
         let mut law = "";
         let end = match post {
             Some(Post::End(end)) => Some(end),
@@ -435,7 +441,7 @@ impl PlayServer {
                     .and_then(|index| self.cars.get(index))
                     .map(|unit| unit.body);
                 law = self.offend(peer, self.town.law.take_car_heat, context);
-                body.and_then(|body| self.hook(body, here, context.ports.physics.as_ref()))
+                body.and_then(|body| self.hook(body, toward, context.ports.physics.as_ref()))
             }
             None => None,
         };
