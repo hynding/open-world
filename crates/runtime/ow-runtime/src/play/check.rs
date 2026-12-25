@@ -137,6 +137,9 @@ const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 const HOUSE_HALF_DEPTH_M: f64 = 5.0;
 /// The height of the house's walls, in metres.
 const HOUSE_HEIGHT_M: f32 = 6.0;
+/// The height of the block that stands in the sea, in metres from the
+/// bottom.
+const MOLE_HEIGHT_M: f32 = 9.0;
 /// The height of the top of the made-up deck, in metres.
 const DECK_M: f64 = 16.0;
 /// Half the length of each side of the made-up deck, in metres.
@@ -244,6 +247,9 @@ struct Coast {
     /// A building like the house straight ahead of the aeroplane, with its
     /// middle this many metres north of the start.
     hangar_north_m: Option<f64>,
+    /// A block that stands in the sea and out of it, with its middle this
+    /// many metres north of the start: less than none, for the sea is south.
+    mole_north_m: Option<f64>,
     /// A short road with one street light, which stands in the way of a
     /// car going north this many metres north of the start.
     lit_road_north_m: Option<f64>,
@@ -300,6 +306,7 @@ impl Coast {
             grove_north_m: None,
             cabin_north_m: None,
             hangar_north_m: None,
+            mole_north_m: None,
             crossroads: false,
             lit_road_north_m: None,
             deck_north_m: None,
@@ -556,6 +563,15 @@ impl Coast {
                 let at = self.place(HANGAR_EAST_M, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.buildings.push(self.block(HANGAR_EAST_M, north_m));
+                }
+            }
+            if let Some(north_m) = self.mole_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(Building {
+                        height_m: MOLE_HEIGHT_M,
+                        ..self.block(0.0, north_m)
+                    });
                 }
             }
             if let Some(north_m) = self.cabin_north_m {
