@@ -678,6 +678,19 @@ impl Client {
         if let Some(status) = &self.status {
             self.presenter.blow_from(status.weather.wind_from_rad());
         }
+        // The camera is never far from what it follows.
+        let eye = self
+            .status
+            .as_ref()
+            .and_then(|status| status.follow)
+            .and_then(|own| {
+                self.snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == own)
+            })
+            .map(|entity| entity.transform.translation);
+        self.presenter.look_from(eye, elapsed_seconds);
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())

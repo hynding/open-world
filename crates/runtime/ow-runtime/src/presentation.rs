@@ -1,18 +1,22 @@
 //! Turning snapshots into a drawn scene.
 
+use crate::body::{Body, Looks, People};
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
+use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
-use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
     RenderError, RenderPort,
 };
-use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
+use ow_session::{
+    Appearance, CarriedAt, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+};
 use ow_vehicles::boom_rad;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The number of divisions around a primitive sphere.
 const SPHERE_SEGMENTS: u32 = 32;
@@ -48,6 +52,8 @@ enum Shape {
         /// The bits of the size, colour and ground drop, so equal figures
         /// share one mesh.
         key: [u32; 8],
+        /// The looks of a person. Nothing else has any.
+        looks: Option<Looks>,
     },
     /// The rotor of a helicopter, by the bits of its width.
     Rotor(u32),
@@ -67,6 +73,8 @@ pub struct Presenter {
     materials: HashMap<[u32; 4], MaterialHandle>,
     /// Where the wind comes from, in radians clockwise from north.
     wind_from_rad: f64,
+    /// The people near enough to be drawn limb by limb.
+    people: People,
 }
 
 impl Presenter {
@@ -81,9 +89,16 @@ impl Presenter {
         self.wind_from_rad = wind_from_rad;
     }
 
+    /// Says where the scene is looked at from, and how many seconds after
+    /// the last time that is. The people near there are drawn limb by limb, and walk as
+    /// time goes on. Without a place everybody is drawn as from afar.
+    pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
+        self.people.look(eye, dt_seconds);
+    }
+
     /// The number of entities currently drawn.
     pub fn drawn_count(&self) -> usize {
-        self.drawn.len()
+        self.drawn.len() + self.people.count()
     }
 
     fn mesh(
@@ -97,14 +112,17 @@ impl Presenter {
         }
         let data = match (shape, appearance) {
             (
-                Shape::Figure { kind, .. },
+                Shape::Figure { kind, looks, .. },
                 Appearance::Figure {
                     size,
                     color,
                     ground_drop,
                     ..
                 },
-            ) => figure_mesh(kind, *size, *color, *ground_drop),
+            ) => {
+                let looks = looks.unwrap_or(Looks::of(0));
+                figure_mesh_of(kind, *size, *color, *ground_drop, looks)
+            }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
@@ -121,20 +139,14 @@ impl Presenter {
         color: [f32; 4],
         render: &mut dyn RenderPort,
     ) -> Result<MaterialHandle, RenderError> {
-        let key = color.map(f32::to_bits);
-        if let Some(handle) = self.materials.get(&key) {
-            return Ok(*handle);
-        }
-        let handle = render.create_material(MaterialDesc::colored(color))?;
-        self.materials.insert(key, handle);
-        Ok(handle)
+        material_of(&mut self.materials, color, render)
     }
 
     /// What to draw for an appearance: a shape, the scale to draw it at and
     /// its material colour. Models are drawn as a placeholder box until
     /// model loading arrives.
-    fn look(appearance: &Appearance) -> Option<(Shape, Vec3, [f32; 4])> {
-        match appearance {
+    fn look(entity: &ReplicatedEntity, snapshot: &Snapshot) -> Option<(Shape, Vec3, [f32; 4])> {
+        match &entity.appearance {
             Appearance::Hidden => None,
             Appearance::Primitive { shape, size, color }
             | Appearance::Carried {
@@ -158,7 +170,11 @@ impl Presenter {
                 ]
                 .map(f32::to_bits);
                 Some((
-                    Shape::Figure { kind: *kind, key },
+                    Shape::Figure {
+                        kind: *kind,
+                        key,
+                        looks: looks_of(entity, *kind, snapshot),
+                    },
                     Vec3::ONE,
                     FIGURE_MATERIAL,
                 ))
@@ -288,7 +304,50 @@ impl Presenter {
         Ok(())
     }
 
+    /// Draws someone near limb by limb, and says whether it did.
+    fn walks(
+        &mut self,
+        entity: &ReplicatedEntity,
+        carries: bool,
+        render: &mut dyn RenderPort,
+    ) -> Result<bool, RenderError> {
+        let id = entity.id;
+        let body = match &entity.appearance {
+            Appearance::Figure {
+                kind:
+                    kind @ (StandIn::Person
+                    | StandIn::Striking
+                    | StandIn::Guarding
+                    | StandIn::Sitting
+                    | StandIn::Riding),
+                size,
+                color,
+                ground_drop,
+            } if self.people.is_near(id, entity.transform.translation) => Body {
+                at: entity.transform,
+                kind: *kind,
+                height_m: size.y,
+                drop_m: *ground_drop,
+                shirt: *color,
+                carries,
+            },
+            _ => {
+                self.people.remove(id, render)?;
+                return Ok(false);
+            }
+        };
+        if self.drawn.contains_key(&id) {
+            self.remove(id, render)?;
+        }
+        let materials = &mut self.materials;
+        self.people.show(id, body, render, |color, render| {
+            material_of(materials, color, render)
+        })?;
+        Ok(true)
+    }
+
     fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        self.people.remove(id, render)?;
         match self.drawn.remove(&id) {
             Some(drawn) => {
                 if let Some(light) = drawn.light {
@@ -312,19 +371,36 @@ impl Presenter {
         let gone: Vec<NetId> = self
             .drawn
             .keys()
+            .copied()
+            .chain(self.people.ids())
             .filter(|id| {
                 snapshot
                     .entities
-                    .binary_search_by_key(*id, |entity| entity.id)
+                    .binary_search_by_key(id, |entity| entity.id)
                     .is_err()
             })
-            .copied()
             .collect();
         for id in gone {
             self.remove(id, render)?;
         }
+        // Whoever has something in their hand holds that arm still.
+        let holders: BTreeSet<NetId> = snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match &entity.appearance {
+                Appearance::Carried {
+                    by,
+                    at: CarriedAt::Hand,
+                    ..
+                } => Some(*by),
+                _ => None,
+            })
+            .collect();
         for entity in &snapshot.entities {
-            let Some((shape, size, color)) = Self::look(&entity.appearance) else {
+            if self.walks(entity, holders.contains(&entity.id), render)? {
+                continue;
+            }
+            let Some((shape, size, color)) = Self::look(entity, snapshot) else {
                 self.remove(entity.id, render)?;
                 continue;
             };
@@ -368,10 +444,62 @@ impl Presenter {
     }
 }
 
+/// The material of a colour, made when it is first asked for.
+fn material_of(
+    materials: &mut HashMap<[u32; 4], MaterialHandle>,
+    color: [f32; 4],
+    render: &mut dyn RenderPort,
+) -> Result<MaterialHandle, RenderError> {
+    let key = color.map(f32::to_bits);
+    if let Some(handle) = materials.get(&key) {
+        return Ok(*handle);
+    }
+    let handle = render.create_material(MaterialDesc::colored(color))?;
+    materials.insert(key, handle);
+    Ok(handle)
+}
+
+/// What an entity looks like if it is a person. A head by itself belongs to
+/// the nearest trunk: both are of someone lying limp, and the trunk is what
+/// was them.
+fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Option<Looks> {
+    let of = match kind {
+        StandIn::Person
+        | StandIn::Striking
+        | StandIn::Guarding
+        | StandIn::Sitting
+        | StandIn::Riding
+        | StandIn::Surfer
+        | StandIn::Flier
+        | StandIn::Parachutist
+        | StandIn::Jetpacker => entity.id,
+        StandIn::Head => {
+            let at = entity.transform.translation;
+            let is_trunk = |other: &&ReplicatedEntity| {
+                matches!(
+                    other.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Torso,
+                        ..
+                    }
+                )
+            };
+            let apart = |other: &ReplicatedEntity| other.transform.translation.distance(at);
+            snapshot
+                .entities
+                .iter()
+                .filter(is_trunk)
+                .min_by(|a, b| apart(a).total_cmp(&apart(b)))?
+                .id
+        }
+        _ => return None,
+    };
+    Some(Looks::of(of.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::DVec3;
     use ow_null::NullRender;
 
     fn entity(id: u64, x: f64, appearance: Appearance) -> ReplicatedEntity {

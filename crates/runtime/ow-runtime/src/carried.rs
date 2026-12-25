@@ -4,7 +4,7 @@
 //! it there, on the figure as it is drawn at that moment, so that it moves
 //! with the arm and never trails behind.
 
-use crate::primitives::sits_lower_m;
+use crate::body::{hand_of, sits_lower_m};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{LightDesc, LightKind};
 use ow_session::{Appearance, CarriedAt, NetId, ReplicatedEntity, Snapshot, StandIn};
@@ -28,7 +28,7 @@ const TORCH_COLOR: [f32; 3] = [1.0, 0.93, 0.8];
 /// figure's feet, and how it is turned. The shares of the height follow the
 /// figure's own build. `None` when a figure of this kind shows no such thing.
 fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(Vec3, Quat)> {
-    let (w, h, l) = (size.x, size.y, size.z);
+    let h = size.y;
     let hat = |top_m: f32| Vec3::new(0.0, top_m - h * 0.011 + 0.05 - thing.y * 0.5, 0.0);
     if !matches!(
         kind,
@@ -40,11 +40,12 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
     }
     Some(match at {
         CarriedAt::Hand => {
-            let (hand, up_rad) = match kind {
-                StandIn::Striking => (Vec3::new(w * 0.4, h * 0.778, -l * 0.5 - h * 0.315), 0.0),
-                StandIn::Guarding => (Vec3::new(w * 0.17, h * 0.92, -l * 0.5 - w * 0.2), FRAC_PI_2),
-                _ if thing.z > LONG_M => (Vec3::new(w * 0.58, h * 0.505, 0.0), HELD_UP_RAD),
-                _ => (Vec3::new(w * 0.58, h * 0.505, 0.0), 0.0),
+            let hand = hand_of(kind, h);
+            let up_rad = match kind {
+                StandIn::Striking => 0.0,
+                StandIn::Guarding => FRAC_PI_2,
+                _ if thing.z > LONG_M => HELD_UP_RAD,
+                _ => 0.0,
             };
             let turned = Quat::from_rotation_x(up_rad);
             let ahead = thing.z * 0.5 - (thing.z * 0.5).min(BEHIND_HAND_M);

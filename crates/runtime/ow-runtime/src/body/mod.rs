@@ -1,0 +1,11 @@
+//! People as they are drawn: a body of rounded parts, how its joints bend as
+//! it walks, runs, sits or strikes, and the ones near enough to be drawn
+//! limb by limb.
+
+mod mesh;
+mod people;
+mod pose;
+
+pub(crate) use mesh::{Looks, body_mesh, head_mesh, torso_mesh};
+pub(crate) use people::{Body, People};
+pub(crate) use pose::{Pose, hand_of, sits_lower_m};
