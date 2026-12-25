@@ -3,12 +3,15 @@
 //! Every lamp of the streets is drawn lit after dark, with the ground
 //! under it, as part of its tile. The few nearest the eye are given real
 //! lights as well, so that people, cars and walls that pass under them are
-//! lit. So are the rooms of the nearest shops.
+//! lit. So are the rooms of the nearest shops
+//! and landmarks.
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
+use crate::earth::landmarks::LandmarkLayer;
 use ow_math::{DVec3, Transform};
 use ow_port_render::{LightDesc, LightHandle, LightKind, RenderPort};
+use ow_sky::SkyLight;
 
 /// The lamps are lit when the sun is lower than this, in radians: a
 /// little before it sets.
@@ -21,6 +24,21 @@ const WITHIN_M: f64 = 90.0;
 /// the eye they may be, in metres.
 const ROOM_LIGHTS: usize = 2;
 const ROOMS_WITHIN_M: f64 = 30.0;
+/// The same for the rooms of landmarks, which are larger.
+const HALL_LIGHTS: usize = 3;
+const HALLS_WITHIN_M: f64 = 60.0;
+/// The rooms of landmarks have tall windows and open doors. What comes in
+/// through them under a bright sky is this many times the light of their
+/// lamps, in this colour, with the power on or off.
+const DAYLIGHT_TIMES: f32 = 100.0;
+const DAYLIGHT_COLOR: [f32; 3] = [1.0, 0.97, 0.92];
+/// The light of a bright sky, in lux.
+const BRIGHT_SKY_LUX: f32 = 20_000.0;
+/// How far an eye in such a room opens under a bright sky, in stops, for a
+/// room by day is far darker than the street; and how long it takes most
+/// of the way, in seconds.
+const EYE_OPENS_STOPS: f32 = 2.2;
+const EYE_OPENS_S: f32 = 0.6;
 /// How strong the light of a room is, in lumens, how far it reaches, in
 /// metres, and its colour, as linear red, green and blue.
 const ROOM_LUMENS: f32 = 2_500.0;
@@ -48,6 +66,14 @@ pub(crate) struct StreetLamps {
     looked_from: Option<DVec3>,
     frames: u32,
     on: bool,
+    power: bool,
+    /// How far the eye has opened indoors, in stops, once it has looked.
+    opened: Option<f32>,
+}
+
+/// How bright the sky is, from 0 to 1.
+fn bright(sky: &SkyLight) -> f32 {
+    (sky.ambient_lux / BRIGHT_SKY_LUX).clamp(0.0, 1.0)
 }
 
 fn room_light_at(lamp: DVec3) -> LightDesc {
@@ -77,18 +103,18 @@ fn light_at(lamp: DVec3) -> LightDesc {
 
 impl StreetLamps {
     /// Lights the streets of `built` for an eye at `eye`, in Earth-centred
-    /// metres, with the sun `sun_rad` radians above the horizon there and
-    /// the power on or not.
+    /// metres, in the light of `sky` there and with the power on or not.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         built: Option<&mut BuiltLayer>,
+        landmarks: &LandmarkLayer,
         eye: DVec3,
-        sun_rad: f64,
+        sky: &SkyLight,
         power: bool,
     ) {
         let render = ports.render.as_mut();
-        let on = power && sun_rad < LIT_BELOW_RAD;
+        let on = power && sky.sun_elevation_rad < LIT_BELOW_RAD;
         let Some(built) = built else {
             return self.place(render, &[]);
         };
@@ -97,10 +123,32 @@ impl StreetLamps {
         let moved = self
             .looked_from
             .is_none_or(|from| from.distance(eye) > LOOK_AGAIN_M);
-        if on == self.on && !moved && self.frames < LOOK_EVERY_FRAMES {
+        let same = (on, power) == (self.on, self.power);
+        if same && !moved && self.frames < LOOK_EVERY_FRAMES {
             return;
         }
-        (self.on, self.looked_from, self.frames) = (on, Some(eye), 0);
+        (self.on, self.power) = (on, power);
+        (self.looked_from, self.frames) = (Some(eye), 0);
+        // The lamps of a hall and the daylight in it come from the same
+        // places.
+        let daylight = DAYLIGHT_TIMES * bright(sky);
+        let lamp = if power { 1.0 } else { 0.0 };
+        let times = lamp + daylight;
+        let color = [0, 1, 2].map(|channel: usize| {
+            let both = ROOM_COLOR[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
+            both / times.max(f32::MIN_POSITIVE)
+        });
+        let halls = landmarks
+            .room_lights_near(eye, HALLS_WITHIN_M, HALL_LIGHTS)
+            .into_iter()
+            .map(|(at, light)| LightDesc {
+                kind: LightKind::Point {
+                    power_lumens: light.lumens * times,
+                    range_m: light.reach_m,
+                },
+                color,
+                ..room_light_at(at)
+            });
         // The rooms come first, so that one whose light the renderer has no
         // room for is that of a street lamp.
         let rooms = built.rooms_near(eye, ROOMS_WITHIN_M, ROOM_LIGHTS);
@@ -108,9 +156,32 @@ impl StreetLamps {
         let lights: Vec<LightDesc> = rooms
             .into_iter()
             .map(room_light_at)
+            .chain(halls)
             .chain(lamps.into_iter().map(light_at))
             .collect();
         self.place(render, &lights);
+    }
+
+    /// How far an eye at `eye` has opened after `seconds` more, in stops:
+    /// some way in a hall by day, and not at all out of doors.
+    pub(crate) fn eye_opens(
+        &mut self,
+        landmarks: &LandmarkLayer,
+        eye: DVec3,
+        sky: &SkyLight,
+        seconds: f64,
+    ) -> f32 {
+        let wanted = if landmarks.indoors(eye) {
+            EYE_OPENS_STOPS * bright(sky)
+        } else {
+            0.0
+        };
+        let still = (-(seconds.max(0.0) as f32) / EYE_OPENS_S).exp();
+        let opened = self
+            .opened
+            .map_or(wanted, |opened| wanted + (opened - wanted) * still);
+        self.opened = Some(opened);
+        opened
     }
 
     /// Has the lights of `lamps` and no others.

@@ -1,10 +1,11 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
+use crate::seats::{aboard, sits_on};
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::{Quat, Vec3};
+use ow_math::{Quat, Transform, Vec3};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -12,8 +13,8 @@ use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, Speech,
-    StandIn, Update, Welcome, message_kind,
+    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, ReplicatedEntity, Roster,
+    Snapshot, Speech, StandIn, Update, Welcome, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
@@ -125,11 +126,24 @@ impl ClientContext<'_> {
             .filter(|status| status.activity == PlayerActivity::Driving)
         {
             let health = 1.0 - f64::from(status.vehicle_damage);
-            let power = ow_destruction::power_left(health, self.breaking) as f32;
+            // With an empty tank it does not go. One that burns nothing
+            // says so with less than none.
+            let power = if status.fuel == 0.0 {
+                0.0
+            } else {
+                ow_destruction::power_left(health, self.breaking) as f32
+            };
             let grip = status.weather.grip() as f32;
+            self.car_lead.fitted_with(status.stages);
             self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
-        self.craft_lead.sent(input, self.elapsed_seconds);
+        let dry = self.status.filter(|status| status.fuel == 0.0);
+        let ridden = match dry.map(|status| status.activity) {
+            Some(PlayerActivity::Riding) => run_dry(input, false),
+            Some(PlayerActivity::Boating | PlayerActivity::JetSkiing) => run_dry(input, true),
+            _ => *input,
+        };
+        self.craft_lead.sent(&ridden, self.elapsed_seconds);
         let _ = self
             .ports
             .net
@@ -571,9 +585,33 @@ impl Client {
                 drawn_m: entity.transform.translation,
             });
         }
-        if let Some((place_m, rotation)) = self.craft_lead.place(elapsed_seconds) {
-            entity.transform.translation = place_m;
-            entity.transform.rotation = rotation;
+        let Some((place_m, rotation)) = self.craft_lead.place(elapsed_seconds) else {
+            return;
+        };
+        let drawn = entity.transform;
+        entity.transform.translation = place_m;
+        entity.transform.rotation = rotation;
+        let led = entity.transform;
+        // Whoever is on it goes with it.
+        if let Appearance::Figure {
+            kind,
+            size,
+            ground_drop,
+            ..
+        } = entity.appearance
+        {
+            for entity in &mut self.snapshot.entities {
+                if sits(entity) && sits_on(&entity.transform, &drawn, kind, size, ground_drop) {
+                    let back = drawn.rotation.inverse();
+                    let apart = (entity.transform.translation - drawn.translation).as_vec3();
+                    let on = Transform {
+                        translation: back.rotate(apart).as_dvec3(),
+                        rotation: back * entity.transform.rotation,
+                        ..entity.transform
+                    };
+                    entity.transform = aboard(&led, &on);
+                }
+            }
         }
     }
 
@@ -637,6 +675,9 @@ impl Client {
         }
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");
+        if let Some(status) = &self.status {
+            self.presenter.blow_from(status.weather.wind_from_rad());
+        }
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())
@@ -771,7 +812,7 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                     })
                 }
                 Appearance::Figure {
-                    kind: StandIn::Car | StandIn::Bus | StandIn::Bike,
+                    kind: StandIn::Car | StandIn::Bus | StandIn::Tram | StandIn::Bike,
                     size,
                     ground_drop,
                     ..
@@ -808,6 +849,17 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
             }
         })
         .collect()
+}
+
+/// Whether an entity is somebody who sits.
+fn sits(entity: &ReplicatedEntity) -> bool {
+    matches!(
+        entity.appearance,
+        Appearance::Figure {
+            kind: StandIn::Sitting | StandIn::Riding,
+            ..
+        }
+    )
 }
 
 #[cfg(test)]

@@ -13,17 +13,22 @@
 //!
 //! A [`Track`] is a closed run of rails that a [`Train`] goes round. How
 //! fast it goes at each place follows from the shape of the track, so where
-//! the train is depends on the time alone. [`lettering`] writes words in
+//! the train is depends on the time alone. A [`Carousel`] turns by the time
+//! alone too, and a [`Ride`] is either. [`lettering`] writes words in
 //! pieces, for signs.
 
 mod assembly;
+mod carousel;
 mod lettering;
 mod power;
+mod ride;
 mod track;
 mod wheel;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
+pub use carousel::{Carousel, CarouselError, CarouselShape, Mount};
 pub use lettering::{lettering, lettering_width_m};
 pub use power::{Mains, PowerRules};
-pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train, TrainRules, TrainRun};
+pub use ride::{Ride, RideRun, TrainRules};
+pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};

@@ -77,6 +77,7 @@ core crate, and any exception to the engineering standards.
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
 | [0081](0081-riding-a-train-of-a-landmark.md) | Players ride the trains of landmarks |
 | [0082](0082-decks-stand-on-piles.md) | A deck is open underneath and stands on piles |
+| [0083](0083-carousels-and-halls-people-walk-into.md) | Landmarks have carousels, and halls people walk into |
 | [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
 | [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |
 | [0092](0092-cars-of-four-kinds-and-trees-with-leaves.md) | Cars of four kinds, and trees that have clumps and fronds |
@@ -84,6 +85,9 @@ core crate, and any exception to the engineering standards.
 | [0094](0094-the-sun-casts-shadows.md) | The sun casts shadows where the device can draw them |
 | [0095](0095-walls-and-guard-rails-break.md) | Garden walls and guard rails break when hit hard enough |
 | [0096](0096-drivers-pass-on-the-other-side.md) | Drivers pass someone slow on the other side of the road |
+| [0097](0097-trams-run-on-the-tracks.md) | Trams run on the tracks, and cars wait for them |
+| [0098](0098-helicopters-hold-what-their-pilot-asks.md) | Helicopters hold what their pilot asks |
+| [0099](0099-the-crew-trims-the-sail.md) | A sailing dinghy goes by the wind there is; the crew trims the sail and the player steers |
 | [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
 | [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
 | [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
@@ -97,8 +101,20 @@ core crate, and any exception to the engineering standards.
 | [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |
 | [0134](0134-loose-things-are-carried-by-force.md) | Loose things are carried by force |
 | [0135](0135-people-give-errands.md) | People give errands |
+| [0136](0136-a-car-tows-another.md) | A car tows another |
+| [0137](0137-paint-and-prices.md) | Cars can be painted and prices move |
+| [0138](0138-people-remember-and-can-be-hired.md) | People remember, and can be hired |
+| [0139](0139-people-sit-on-benches.md) | Players sit down on benches |
 | [0140](0140-wild-plants-are-worked-out-from-the-land.md) | Wild plants are worked out from the land |
 | [0141](0141-rain-feeds-the-land.md) | Rain feeds the plants and the plants feed the animals |
 | [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
 | [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
 | [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |
+| [0150](0150-a-full-bag-slows-and-cars-burn-petrol.md) | A full bag slows people, and cars burn petrol |
+| [0151](0151-cars-take-better-parts.md) | Cars take better parts |
+| [0152](0152-players-own-houses.md) | Players own houses |
+| [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
+| [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
+| [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
+| [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |
+| [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |

@@ -17,6 +17,7 @@ mod facade;
 mod fittings;
 mod lights;
 mod mesh;
+mod pads;
 mod paint;
 mod parking;
 mod polygon;
@@ -29,6 +30,7 @@ pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
+pub use entrance::{HouseDoor, house_doors};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{
@@ -40,6 +42,7 @@ pub use mesh::{
     WALL_SECTIONS, breach_of, buildings_look_as, buildings_mesh, buildings_mesh_as, door_of,
     roads_mesh, trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
+pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};

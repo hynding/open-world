@@ -1,0 +1,224 @@
+//! Sitting down on the benches along the streets.
+//!
+//! Whoever sits gets their breath back sooner, wins back health and stops
+//! aching. Any move gets them up again, and so does the bench being knocked
+//! over.
+
+use super::damage::StandingKey;
+use super::{PlayServer, Player};
+use crate::{PlayerInputs, ServerContext};
+use ow_character::{Mode, RestRules};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
+use ow_port_net::PeerId;
+
+/// How far in front of a bench someone who gets up stands, in metres.
+pub(super) const STANDS_AHEAD_M: f64 = 0.8;
+/// Two people sit this far apart, in metres along the bench.
+const APART_M: f64 = 0.8;
+/// A stick pushed less than this is not a move.
+const MOVES_FROM: f32 = 0.3;
+
+/// A place on a bench.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Sits {
+    /// Which bench.
+    bench: StandingKey,
+    /// Which end of it: 0 or 1.
+    end: usize,
+    /// Where the feet are, on the ground.
+    place: Geodetic,
+    /// The compass direction the bench faces, in radians.
+    heading_rad: f64,
+}
+
+/// A bench near enough to sit down on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Bench {
+    pub(super) key: StandingKey,
+    /// Its foot.
+    pub(super) foot: Geodetic,
+    /// The compass direction it faces, in radians.
+    pub(super) heading_rad: f64,
+}
+
+/// Who sits, kept as a resource of the server's world for checks and tools
+/// to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BenchWatch {
+    /// The benches near the players: where each is and the compass direction
+    /// it faces, in radians.
+    pub benches: Vec<(Geodetic, f64)>,
+    /// How many players sit now.
+    pub sitting: usize,
+    /// How many of the people on the streets do.
+    pub townspeople: usize,
+}
+
+/// A place `ahead_m` metres in front of the middle of a bench and `along_m`
+/// metres along it.
+pub(super) fn by_bench(bench: &Bench, ahead_m: f64, along_m: f64) -> Geodetic {
+    let ahead = ow_character::heading_vector(bench.heading_rad);
+    let along = DVec3::new(-ahead.z, 0.0, ahead.x);
+    let at = LocalFrame::at(bench.foot).to_world(ahead * ahead_m + along * along_m);
+    let at = Geodetic::from_ecef(at);
+    Geodetic::new(at.latitude_rad, at.longitude_rad, bench.foot.height_m)
+}
+
+/// How far along a bench from its middle someone sits at an end of it, 0 or
+/// 1, in metres.
+pub(super) fn end_along_m(end: usize) -> f64 {
+    (end as f64 - 0.5) * APART_M
+}
+
+impl PlayServer {
+    /// The ends of benches players sit on.
+    pub(super) fn seats_taken(&self) -> Vec<(StandingKey, usize)> {
+        self.players
+            .values()
+            .filter_map(|player| player.sits)
+            .map(|sits| (sits.bench, sits.end))
+            .collect()
+    }
+
+    /// The bench a player may sit down on, and which end of it is free.
+    fn bench_near(&self, player: &Player) -> Option<(Bench, usize)> {
+        if self.rest_rules.enabled < 0.5
+            || !Self::has_hands_free(player)
+            || player.character.mode != Mode::OnFoot
+        {
+            return None;
+        }
+        let bench = self
+            .damage
+            .benches()
+            .map(|bench| (bench, bench.foot.to_ecef().distance(player.place.to_ecef())))
+            .filter(|(_, far)| *far <= self.rest_rules.reach_m)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(bench, _)| bench)?;
+        let taken = |end: usize| {
+            self.players
+                .values()
+                .filter_map(|other| other.sits)
+                .any(|sits| sits.bench == bench.key && sits.end == end)
+                || self.town.has_seat(bench.key, end)
+        };
+        (0..2).find(|end| !taken(*end)).map(|end| (bench, end))
+    }
+
+    /// What the use control would do with a bench.
+    pub(super) fn bench_prompt(&self, player: &Player) -> Option<String> {
+        if player.sits.is_some() {
+            return Some("Move to get up".to_owned());
+        }
+        self.bench_near(player)
+            .map(|_| "Press E to sit down".to_owned())
+    }
+
+    /// The use control by a bench. Returns whether the press was used up.
+    pub(super) fn use_bench(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        if player.sits.is_some() {
+            self.gets_up(peer);
+            return true;
+        }
+        let Some((bench, end)) = self.bench_near(player) else {
+            return false;
+        };
+        let place = by_bench(&bench, 0.0, end_along_m(end));
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.sits = Some(Sits {
+                bench: bench.key,
+                end,
+                place,
+                heading_rad: bench.heading_rad,
+            });
+            player.fighter.bout.call_off();
+        }
+        true
+    }
+
+    /// Stands a player up in front of the bench they sit on.
+    fn gets_up(&mut self, peer: PeerId) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(sits) = player.sits.take() else {
+            return;
+        };
+        let ahead = ow_character::heading_vector(sits.heading_rad);
+        let at = LocalFrame::at(sits.place).to_world(ahead * STANDS_AHEAD_M);
+        let at = Geodetic::from_ecef(at);
+        let height_m = self
+            .ground
+            .surface_m(at.latitude_rad, at.longitude_rad, sits.place.height_m)
+            .unwrap_or(sits.place.height_m);
+        player.place = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
+    }
+
+    /// One tick of the players who sit.
+    pub(super) fn step_benches(
+        &mut self,
+        inputs: &PlayerInputs,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let rules = self.rest_rules;
+        let full = self.character_rules;
+        let mut up = Vec::new();
+        let standing: Vec<StandingKey> = self.damage.benches().map(|bench| bench.key).collect();
+        for (peer, player) in &mut self.players {
+            let Some(sits) = player.sits else {
+                continue;
+            };
+            let input = inputs.of(*peer).copied().unwrap_or_default();
+            let moves = input.forward.abs() > MOVES_FROM
+                || input.right.abs() > MOVES_FROM
+                || input.jump
+                || player.composure.is_down()
+                || !player.character.is_alive();
+            if moves || !standing.contains(&sits.bench) {
+                up.push(*peer);
+                continue;
+            }
+            player.place = sits.place;
+            player.character.facing_rad = sits.heading_rad;
+            player.character.velocity = DVec3::ZERO;
+            player.speed_m_s = 0.0;
+            player.climb_m_s = 0.0;
+            player.above_m = 0.0;
+            rests(player, dt, &rules, &full);
+        }
+        for peer in up {
+            self.gets_up(peer);
+        }
+        let watch = BenchWatch {
+            benches: self
+                .damage
+                .benches()
+                .map(|bench| (bench.foot, bench.heading_rad))
+                .collect(),
+            sitting: self
+                .players
+                .values()
+                .filter(|player| player.sits.is_some())
+                .count(),
+            townspeople: self.town.sitting(),
+        };
+        context.world.insert_resource(watch);
+    }
+}
+
+/// What `dt` seconds of sitting do for a player.
+fn rests(player: &mut Player, dt: f64, rules: &RestRules, full: &ow_character::CharacterRules) {
+    let character = &mut player.character;
+    let breath_s = full.stamina_recovery * rules.stamina_times.max(0.0) * dt;
+    character.stamina_s = (character.stamina_s + breath_s).min(full.stamina_s);
+    let health = full.health * rules.health_per_minute.max(0.0) * dt / 60.0;
+    character.health = (character.health + health).min(full.health);
+    if rules.eases_in_s > 0.0 {
+        player.fighter.injuries.treat(dt / rules.eases_in_s);
+    }
+}

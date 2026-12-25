@@ -12,7 +12,7 @@ use super::craft::Craft;
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_entity::Entity;
-use ow_flight::Flyer;
+use ow_flight::{Flyer, Helicopter};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
 use ow_math::{DVec3, Transform, Vec3};
@@ -21,7 +21,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Sub};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -80,6 +80,8 @@ pub(super) struct HeldAcross {
     car_size: Option<(Vec3, f32)>,
     /// Whether it is a person.
     person: bool,
+    /// Whether it is something a person has in the hand or on them.
+    carried: bool,
     /// Where it is and which way it faces.
     pub(super) transform: Transform,
     /// Where it was when it last moved, in Earth-centred metres, and
@@ -94,6 +96,14 @@ pub(super) struct HeldAcross {
 /// is a moment old when it arrives, so two servers that agree each see
 /// the other a little behind.
 const CLOCK_SLACK_S: f64 = 1.0;
+
+/// What people think of a player, as it is kept.
+pub(super) fn kept_regard(regard: &ow_agents::Regard) -> Vec<(u64, f32)> {
+    regard
+        .all()
+        .map(|(id, thinks)| (id, thinks as f32))
+        .collect()
+}
 
 impl PlayServer {
     /// Shows each neighbour the players near the edge shared with it,
@@ -136,6 +146,11 @@ impl PlayServer {
                     names.push((player.net_id, member.name.clone()));
                 }
                 let mut theirs = vec![(player.entity, player.net_id)];
+                // What they hold and wear, which goes with them.
+                theirs.extend(self.drawn_on(*peer).filter_map(|thing| {
+                    let shown = context.world.get::<ow_session::Replicated>(thing)?;
+                    Some((thing, shown.id))
+                }));
                 // And their limbs, while they lie limp.
                 theirs.extend(player.ragdoll.iter().flat_map(|ragdoll| {
                     ragdoll.limbs().iter().filter_map(|limb| {
@@ -174,7 +189,8 @@ impl PlayServer {
                 .cloned()
                 .unwrap_or_default();
             let mut roaming = Vec::new();
-            for entity in self.roaming_near(&theirs) {
+            let nets = self.nets_near(&theirs, VIEW_OVER_M);
+            for entity in self.roaming_near(&theirs).into_iter().chain(nets) {
                 let (Some(transform), Some(appearance), Some(replicated)) = (
                     context.world.get::<Transform>(entity),
                     context.world.get::<Appearance>(entity),
@@ -345,7 +361,15 @@ impl PlayServer {
             .unwrap_or_default();
         let with_bodies = context.ports.physics.capabilities().collisions;
         let mut still = std::collections::BTreeSet::new();
-        for (from, roams, entity) in shown {
+        for (from, roams, mut entity) in shown {
+            if let Appearance::Carried { by, .. } = &mut entity.appearance {
+                // Whoever has it is known by another number here. They were
+                // put into the world before it, so theirs comes first.
+                let Some(holder) = self.across.get(&(from.clone(), by.0)) else {
+                    continue;
+                };
+                *by = holder.id;
+            }
             let key = (from, entity.id.0);
             let at = entity.transform.translation;
             if let Some(held) = self.across.get_mut(&key) {
@@ -392,9 +416,10 @@ impl PlayServer {
                         ..
                     }
                 );
+                let carried = matches!(&entity.appearance, Appearance::Carried { .. });
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
-                        kind: StandIn::Car | StandIn::Bus,
+                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
                         size,
                         ground_drop,
                         ..
@@ -423,6 +448,7 @@ impl PlayServer {
                         roams,
                         car_size,
                         person,
+                        carried,
                         transform: entity.transform,
                         at,
                         moved_s: seconds,
@@ -466,8 +492,11 @@ impl PlayServer {
         if context.world.resource::<crate::SeenAcross>() != Some(&seen) {
             context.world.insert_resource(seen);
         }
-        let roaming = self.across.values().filter(|held| held.roams).count();
-        let told = (self.across.len() - roaming, roaming);
+        let count = |roams: bool| {
+            let of = |held: &&HeldAcross| !held.carried && held.roams == roams;
+            self.across.values().filter(of).count()
+        };
+        let told = (count(false), count(true));
         if told.0 != self.across_told.0 {
             context.ports.telemetry.log(
                 Severity::Info,
@@ -494,11 +523,12 @@ impl PlayServer {
     }
 
     /// What the neighbours show that walkers and drivers here must not
-    /// walk or drive into: everything but their townspeople.
+    /// walk or drive into: everything but their townspeople and what anyone
+    /// carries.
     pub(super) fn across_in_the_way(&self) -> impl Iterator<Item = &HeldAcross> {
         self.across
             .values()
-            .filter(|held| !(held.person && held.roams))
+            .filter(|held| !held.carried && !(held.person && held.roams))
     }
 
     /// Gives a place to every player the neighbours have handed over
@@ -515,13 +545,14 @@ impl PlayServer {
             if handover.token == 0 {
                 continue;
             }
-            let mut inventory =
-                Inventory::new(handover.money_cents, self.starting_inventory().capacity_kg);
+            // Whoever helps carry it arrives a moment later.
+            let mut inventory = Inventory::new(handover.money_cents, f64::INFINITY);
             for (item, count) in &handover.belongings {
                 // A thing this server's catalogue does not list is left
                 // behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.capacity_kg = self.starting_inventory().capacity_kg;
             inventory.take_up(
                 handover.in_use.iter().map(String::as_str),
                 &self.town.catalogue,
@@ -535,6 +566,17 @@ impl PlayServer {
                     health: f64::from(handover.health) * self.character_rules.health,
                     injuries: ow_bodies::Injuries::default(),
                     inventory,
+                    errand: handover
+                        .errand
+                        .map(|kept| super::town::Errand::taken_up(kept, seconds)),
+                    homes: handover.homes,
+                    brings: handover.company,
+                    regard: ow_agents::Regard::kept(
+                        handover
+                            .regard
+                            .iter()
+                            .map(|(id, thinks)| (*id, f64::from(*thinks))),
+                    ),
                     car: None,
                     brought: handover.car,
                     rode: handover.ride,
@@ -604,12 +646,14 @@ impl PlayServer {
                 None,
                 car.heading_rad,
                 f64::from(car.health),
-                super::CAR_COLOR,
+                super::opaque(car.look.made_rgb),
                 context,
             ) else {
                 continue;
             };
             self.arriving.remove(&peer);
+            self.paint_car(index, car.look.now_rgb, context);
+            self.fit_car(index, car.fit);
             let mut going = Vec3::ZERO;
             if let Some(unit) = self.cars.get_mut(index) {
                 unit.car.speed_m_s = car.speed_m_s;
@@ -655,7 +699,7 @@ impl PlayServer {
             };
             // An aeroplane in the air flies on over whatever comes. All
             // else waits for the ground or the sea floor under it.
-            let flying = ride.kind == RideKind::Aeroplane && !ride.on_ground;
+            let flying = ride.kind.flies() && !ride.on_ground;
             let ground = self
                 .ground
                 .height_m(at.latitude_rad, at.longitude_rad)
@@ -670,6 +714,9 @@ impl PlayServer {
             let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height);
             let craft = arriving_craft(&ride, height);
             let index = self.add_craft(context, craft, place, ride.heading_rad);
+            if let Some(unit) = self.crafts.get_mut(index) {
+                unit.fuel = f64::from(ride.fuel);
+            }
             self.mount(peer, index, context);
             context.ports.telemetry.log(
                 Severity::Info,
@@ -727,10 +774,12 @@ impl PlayServer {
             // so does whoever falls, glides or surfs.
             let ride = match player.riding.map(|index| self.crafts.get(index)) {
                 None => None,
-                Some(Some(unit)) => match handed_ride(&unit.craft, unit.place.height_m) {
-                    Some(ride) => Some(ride),
-                    None => continue,
-                },
+                Some(Some(unit)) => {
+                    match handed_ride(&unit.craft, unit.place.height_m, unit.fuel) {
+                        Some(ride) => Some(ride),
+                        None => continue,
+                    }
+                }
                 Some(None) => continue,
             };
             if player.air.is_some()
@@ -772,6 +821,12 @@ impl PlayServer {
                     .map(|stack| (stack.item.clone(), stack.count))
                     .collect(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
+                errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
+                regard: kept_regard(&player.regard),
+                homes: player.homes.clone(),
+                // Those who are near enough go too, once it is settled that
+                // the player does.
+                company: Vec::new(),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -779,6 +834,8 @@ impl PlayServer {
                         heading_rad: unit.heading_rad,
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
+                        look: unit.look,
+                        fit: unit.fit(&self.garage.fuel),
                     }),
                 ride,
             };
@@ -790,7 +847,8 @@ impl PlayServer {
                 player.riding,
             ));
         }
-        for (peer, neighbour, handover, driving, riding) in going {
+        for (peer, neighbour, mut handover, driving, riding) in going {
+            handover.company = self.send_company(peer, context);
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
@@ -802,10 +860,13 @@ impl PlayServer {
                         " at the wheel"
                     } else {
                         match handover.ride.map(|ride| ride.kind) {
-                            Some(RideKind::Motorcycle | RideKind::Bicycle) => " riding",
-                            Some(RideKind::Boat) => " at the helm",
+                            Some(RideKind::Motorcycle | RideKind::Bicycle | RideKind::JetSki) => {
+                                " riding"
+                            }
+                            Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane) => " flying",
+                            Some(RideKind::Helicopter) => " flying a helicopter",
                             None => "",
                         }
                     }
@@ -849,10 +910,32 @@ impl PlayServer {
     }
 }
 
+/// What a flying craft is as its pilot is passed on.
+fn handed_flyer(
+    kind: RideKind,
+    flyer: &Flyer,
+    throttle: f64,
+    on_ground: bool,
+    height_m: f64,
+) -> HandedRide {
+    HandedRide {
+        kind,
+        heading_rad: flyer.heading_rad,
+        speed_m_s: flyer.velocity.x.hypot(flyer.velocity.z) as f32,
+        height_m,
+        climb_m_s: flyer.velocity.y as f32,
+        throttle: throttle.clamp(0.0, 1.0) as f32,
+        on_ground,
+        // It has no tank to run dry.
+        fuel: 1.0,
+    }
+}
+
 /// What a vehicle at a height above the ellipsoid, in metres, is as its
-/// rider is passed on, or nothing when it stays behind: a wrecked
+/// rider is passed on, with its tank as full as `fuel` says from 0 to 1, or
+/// nothing when it stays behind: a wrecked
 /// aeroplane does.
-fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
+fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     let still = HandedRide {
         kind: RideKind::Motorcycle,
         heading_rad: 0.0,
@@ -861,6 +944,7 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
         climb_m_s: 0.0,
         throttle: 0.0,
         on_ground: false,
+        fuel: fuel as f32,
     };
     Some(match craft {
         Craft::Bike(bike) | Craft::Cycle(bike) => HandedRide {
@@ -879,6 +963,18 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
             speed_m_s: boat.speed_m_s as f32,
             ..still
         },
+        Craft::JetSki(ski) => HandedRide {
+            kind: RideKind::JetSki,
+            heading_rad: ski.hull.heading_rad,
+            speed_m_s: ski.hull.speed_m_s as f32,
+            ..still
+        },
+        Craft::Dinghy(dinghy) => HandedRide {
+            kind: RideKind::Dinghy,
+            heading_rad: dinghy.hull.heading_rad,
+            speed_m_s: dinghy.hull.speed_m_s as f32,
+            ..still
+        },
         Craft::Sub(sub) => HandedRide {
             kind: RideKind::Submersible,
             heading_rad: sub.heading_rad,
@@ -895,15 +991,24 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
             if *wrecked {
                 return None;
             }
-            HandedRide {
-                kind: RideKind::Aeroplane,
-                heading_rad: flyer.heading_rad,
-                speed_m_s: flyer.velocity.x.hypot(flyer.velocity.z) as f32,
-                climb_m_s: flyer.velocity.y as f32,
-                throttle: throttle.clamp(0.0, 1.0) as f32,
-                on_ground: *on_ground,
-                ..still
+            handed_flyer(RideKind::Aeroplane, flyer, *throttle, *on_ground, height_m)
+        }
+        Craft::Helicopter {
+            machine,
+            on_ground,
+            wrecked,
+        } => {
+            if *wrecked {
+                return None;
             }
+            let share = machine.rotor_share;
+            handed_flyer(
+                RideKind::Helicopter,
+                &machine.flyer,
+                share,
+                *on_ground,
+                height_m,
+            )
         }
     })
 }
@@ -927,17 +1032,40 @@ fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             boat.speed_m_s = speed_m_s;
             Craft::Boat(boat)
         }
+        RideKind::JetSki => {
+            let mut ski = JetSki::new(at, ride.heading_rad);
+            ski.hull.speed_m_s = speed_m_s;
+            Craft::JetSki(ski)
+        }
+        RideKind::Dinghy => {
+            let mut dinghy = Dinghy::new(at, ride.heading_rad);
+            dinghy.hull.speed_m_s = speed_m_s;
+            Craft::Dinghy(dinghy)
+        }
         RideKind::Submersible => {
             let mut sub = Sub::new(at, ride.heading_rad);
             sub.speed_m_s = speed_m_s;
             sub.climb_m_s = f64::from(ride.climb_m_s);
             Craft::Sub(sub)
         }
-        RideKind::Aeroplane => {
+        RideKind::Aeroplane | RideKind::Helicopter => {
             let (sin, cos) = ride.heading_rad.sin_cos();
             let velocity = DVec3::new(sin * speed_m_s, f64::from(ride.climb_m_s), -cos * speed_m_s);
             let mut flyer = Flyer::new(at, velocity, ride.heading_rad);
             flyer.heading_rad = ride.heading_rad;
+            if ride.kind == RideKind::Helicopter {
+                // It flies level whichever way it climbs.
+                flyer.pitch_rad = 0.0;
+                return Craft::Helicopter {
+                    machine: Helicopter {
+                        flyer,
+                        rotor_share: f64::from(ride.throttle),
+                        turning_rad_s: 0.0,
+                    },
+                    on_ground: ride.on_ground,
+                    wrecked: false,
+                };
+            }
             Craft::Plane {
                 flyer,
                 throttle: f64::from(ride.throttle),
@@ -957,6 +1085,10 @@ mod tests {
         let at = DVec3::new(0.0, 120.0, 0.0);
         let mut boat = Boat::new(at, 0.4);
         boat.speed_m_s = -2.5;
+        let mut dinghy = Dinghy::new(at, 1.2);
+        dinghy.hull.speed_m_s = 2.0;
+        let mut ski = JetSki::new(at, 1.8);
+        ski.hull.speed_m_s = 19.0;
         let mut sub = Sub::new(at, 2.0);
         sub.speed_m_s = 1.5;
         sub.climb_m_s = -0.5;
@@ -966,6 +1098,8 @@ mod tests {
         flyer.bank_rad = 0.0;
         for craft in [
             Craft::Boat(boat),
+            Craft::Dinghy(dinghy),
+            Craft::JetSki(ski),
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),
@@ -975,8 +1109,17 @@ mod tests {
                 on_ground: false,
                 wrecked: false,
             },
+            Craft::Helicopter {
+                machine: Helicopter {
+                    flyer,
+                    rotor_share: 1.0,
+                    turning_rad_s: 0.0,
+                },
+                on_ground: false,
+                wrecked: false,
+            },
         ] {
-            let ride = handed_ride(&craft, 120.0).unwrap();
+            let ride = handed_ride(&craft, 120.0, 1.0).unwrap();
             let bytes = Handover {
                 token: 1,
                 name: "Ada".to_owned(),
@@ -987,6 +1130,10 @@ mod tests {
                 money_cents: 0,
                 belongings: Vec::new(),
                 in_use: Vec::new(),
+                errand: None,
+                regard: Vec::new(),
+                homes: Vec::new(),
+                company: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }
@@ -1009,7 +1156,8 @@ mod tests {
                     on_ground: true,
                     wrecked: true,
                 },
-                3.0
+                3.0,
+                1.0
             )
             .is_none()
         );

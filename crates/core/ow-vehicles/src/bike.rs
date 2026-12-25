@@ -44,6 +44,11 @@ rule_struct! {
 }
 
 impl BikeRules {
+    /// How hard its engine drives it at a speed, in newtons.
+    fn drive_at(&self, speed_m_s: f64) -> f64 {
+        self.drive_n.min(self.power_w / speed_m_s.max(1.0)).max(0.0)
+    }
+
     /// A middleweight road bike, in real units.
     pub fn realistic() -> Self {
         Self::default()
@@ -172,6 +177,12 @@ impl Bike {
         DVec3::new(sin, 0.0, -cos) * self.speed_m_s
     }
 
+    /// What its engine gives now under these controls, in watts.
+    pub fn power_w(&self, controls: &BikeControls, rules: &BikeRules) -> f64 {
+        let throttle = controls.throttle.clamp(0.0, 1.0);
+        rules.drive_at(self.speed_m_s) * self.speed_m_s * throttle
+    }
+
     /// Advances the bike by `dt_seconds` and returns how far it moved over
     /// the ground, in metres east and south.
     ///
@@ -212,7 +223,7 @@ impl Bike {
         let (mut east, mut south) = (0.0, 0.0);
         for _ in 0..count as u32 {
             let speed = self.speed_m_s;
-            let drive = rules.drive_n.min(rules.power_w / speed.max(1.0)).max(0.0) * throttle;
+            let drive = rules.drive_at(speed) * throttle;
             let air = 0.5 * AIR_DENSITY_KG_M3 * rules.drag_area_m2 * speed * speed;
             // Along a slope, gravity pulls back by its sine.
             let hill = mass * GRAVITY_M_S2 * slope / (1.0 + slope * slope).sqrt();

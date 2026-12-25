@@ -108,6 +108,12 @@ impl Weather {
             .rem_euclid(std::f64::consts::TAU)
     }
 
+    /// The nearest of the eight compass points to where the wind blows from,
+    /// in words.
+    pub fn wind_from(&self) -> &'static str {
+        compass(self.wind_from_rad())
+    }
+
     /// The velocity of the air at a height above the ground, as metres
     /// per second east and north. Wind is slower near the ground and
     /// faster aloft.

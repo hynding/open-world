@@ -15,15 +15,15 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 
 /// How many things a page lists.
-const PER_PAGE: usize = 7;
+pub(super) const PER_PAGE: usize = 7;
 /// The line, counted from 0, that turns the page.
-const NEXT_PAGE: usize = 7;
+pub(super) const NEXT_PAGE: usize = 7;
 /// The line, counted from 0, that turns the list to its other use.
-const OTHER_USE: usize = 8;
+pub(super) const OTHER_USE: usize = 8;
 
 /// The page after `page` of a list of `count` things, back to the first
 /// after the last.
-fn page_after(page: usize, count: usize) -> usize {
+pub(super) fn page_after(page: usize, count: usize) -> usize {
     if (page + 1) * PER_PAGE < count {
         page + 1
     } else {
@@ -33,7 +33,7 @@ fn page_after(page: usize, count: usize) -> usize {
 
 /// The page `page` of a list, each line with the digit that chooses it,
 /// and the line that turns the page when there is more than one.
-fn page_of(names: &[String], page: usize) -> Vec<String> {
+pub(super) fn page_of(names: &[String], page: usize) -> Vec<String> {
     let mut lines: Vec<String> = names
         .iter()
         .skip(page * PER_PAGE)
@@ -55,7 +55,7 @@ fn page_of(names: &[String], page: usize) -> Vec<String> {
 impl PlayServer {
     /// The name of an item, or its identifier when the catalogue does not
     /// know it.
-    fn name_of<'a>(&'a self, item: &'a str) -> &'a str {
+    pub(super) fn name_of<'a>(&'a self, item: &'a str) -> &'a str {
         self.town
             .catalogue
             .get(item)
@@ -318,6 +318,15 @@ impl PlayServer {
                 None => self.mend_by_hand(peer, &item, share),
             });
         }
+        if let Effect::Paint { rgb } = item.effect {
+            return Some(self.paint_by_hand(peer, &item, rgb, context));
+        }
+        if let Effect::Petrol { litres } = item.effect {
+            return Some(self.pour_by_hand(peer, &item, litres, context));
+        }
+        if let Effect::Tune(part) = item.effect {
+            return Some(self.tune_by_hand(peer, &item, part, context));
+        }
         if item.effect == Effect::Cut {
             return Some(self.cut_by_hand(peer, &item, context));
         }
@@ -397,6 +406,8 @@ impl PlayServer {
             ),
             if said.is_empty() && putting_down {
                 "What will you put down?".to_owned()
+            } else if said.is_empty() {
+                Self::way_home(player).unwrap_or_default()
             } else {
                 said.to_owned()
             },

@@ -14,14 +14,16 @@ use crate::play::server::craft::{GRIP_HEIGHT_M, GearRules, attitude, frame_under
 use crate::play::server::weather::wind_of;
 use ow_character::Rope;
 use ow_flight::{
-    Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Jetpack,
-    JetpackControls, air_density_kg_m3, heading_of,
+    Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
+    HelicopterControls, Jetpack, JetpackControls, air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
-use ow_vehicles::{Bike, BikeControls, Boat, BoatControls, Sub, SubControls};
+use ow_vehicles::{
+    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, JetSki, Sub, SubControls,
+};
 use std::collections::VecDeque;
 
 /// How far a key pulls or pushes the stick, as a share of its travel. Less
@@ -57,6 +59,10 @@ const SLOPE_TOLD_M: f64 = 0.1;
 /// The steepest slope believed, in metres up for each metre along.
 const SLOPE_MOST: f64 = 0.5;
 
+/// How hard a boat with an empty tank is paddled, as a share of its engine's
+/// thrust.
+const PADDLED_SHARE: f32 = 0.03;
+
 fn key(pressed: bool) -> f64 {
     f64::from(u8::from(pressed))
 }
@@ -70,6 +76,26 @@ pub(crate) fn plane_controls(input: &PlayerInput, throttle: &mut f64, dt: f64) -
         brake: key(input.forward < 0.0 && *throttle <= 0.0),
         pitch: KEY_PITCH * (key(input.jump) - key(input.crouch)),
         roll: f64::from(input.right),
+    }
+}
+
+/// What a sailor's keys ask of a dinghy: W hauls the sail in so that it draws
+/// and A and D steer. Let go, the sail flies loose.
+pub(crate) fn dinghy_controls(input: &PlayerInput) -> DinghyControls {
+    DinghyControls {
+        sheet: f64::from(input.forward).max(0.0),
+        helm: f64::from(input.right),
+    }
+}
+
+/// What a pilot's keys ask of a helicopter: W and S lean it, A and D turn
+/// it, and Space and C work the collective.
+pub(crate) fn helicopter_controls(input: &PlayerInput) -> HelicopterControls {
+    HelicopterControls {
+        forward: f64::from(input.forward),
+        turn: f64::from(input.right),
+        climb: key(input.jump) - key(input.crouch),
+        engine: true,
     }
 }
 
@@ -134,6 +160,19 @@ pub(crate) fn boat_controls(input: &PlayerInput) -> BoatControls {
     }
 }
 
+/// What is left of a rider's or a helmsman's keys once the tank is empty: a
+/// motorcycle only rolls and brakes, and a boat is paddled.
+pub(crate) fn run_dry(input: &PlayerInput, on_water: bool) -> PlayerInput {
+    PlayerInput {
+        forward: if on_water {
+            input.forward * PADDLED_SHARE
+        } else {
+            input.forward.min(0.0)
+        },
+        ..*input
+    }
+}
+
 /// What a pilot's keys ask of a submersible.
 pub(crate) fn sub_controls(input: &PlayerInput) -> SubControls {
     SubControls {
@@ -159,6 +198,7 @@ enum Shadow {
         flyer: Flyer,
         throttle: f64,
     },
+    Helicopter(Helicopter),
     Wingsuit(Flyer),
     Canopy(Canopy),
     Freefall {
@@ -171,6 +211,10 @@ enum Shadow {
     },
     /// A boat, and how the waves hold it: pitch and bank, in radians.
     Boat(Boat, f64, f64),
+    /// A dinghy, and how the waves and the wind hold it, as for a boat.
+    Dinghy(Dinghy, f64, f64),
+    /// A jet ski, and how the waves and its rider hold it, as for a boat.
+    JetSki(JetSki, f64, f64),
     Sub(Sub),
     /// A motorcycle or a bicycle, which has no place of its own.
     Bike {
@@ -256,6 +300,13 @@ impl Shadow {
                 flyer,
                 throttle: 0.0,
             },
+            PlayerActivity::Helicopter => Self::Helicopter(Helicopter {
+                flyer,
+                // Off the ground it turns at full speed. On the ground the
+                // server says when it is up.
+                rotor_share: if status.above_m > 0.0 { 1.0 } else { 0.0 },
+                turning_rad_s: 0.0,
+            }),
             PlayerActivity::Wingsuit => Self::Wingsuit(flyer),
             PlayerActivity::Parachute => {
                 Self::Canopy(Canopy::open(position, velocity, heading_rad))
@@ -272,6 +323,16 @@ impl Shadow {
                 let mut boat = Boat::new(position, heading_rad);
                 boat.speed_m_s = speed_m_s;
                 Self::Boat(boat, pitch_rad, bank_rad)
+            }
+            PlayerActivity::Sailing => {
+                let mut dinghy = Dinghy::new(position, heading_rad);
+                dinghy.hull.speed_m_s = speed_m_s;
+                Self::Dinghy(dinghy, pitch_rad, bank_rad)
+            }
+            PlayerActivity::JetSkiing => {
+                let mut ski = JetSki::new(position, heading_rad);
+                ski.hull.speed_m_s = speed_m_s;
+                Self::JetSki(ski, pitch_rad, bank_rad)
             }
             PlayerActivity::Submerged => {
                 let mut sub = Sub::new(position, heading_rad);
@@ -303,11 +364,14 @@ impl Shadow {
     fn is_for(&self, activity: PlayerActivity, now_pedalled: bool) -> bool {
         match (self, activity) {
             (Self::Plane { .. }, PlayerActivity::Flying)
+            | (Self::Helicopter(_), PlayerActivity::Helicopter)
             | (Self::Wingsuit(_), PlayerActivity::Wingsuit)
             | (Self::Canopy(_), PlayerActivity::Parachute)
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
             | (Self::Boat(..), PlayerActivity::Boating)
+            | (Self::Dinghy(..), PlayerActivity::Sailing)
+            | (Self::JetSki(..), PlayerActivity::JetSkiing)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
             (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
@@ -318,10 +382,13 @@ impl Shadow {
     fn position(&self) -> DVec3 {
         match self {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => flyer.position,
+            Self::Helicopter(craft) => craft.flyer.position,
             Self::Canopy(canopy) => canopy.position,
             Self::Freefall { fall, .. } => fall.position,
             Self::Jetpack { pack, .. } => pack.position,
             Self::Boat(boat, ..) => boat.position,
+            Self::Dinghy(dinghy, ..) => dinghy.hull.position,
+            Self::JetSki(ski, ..) => ski.hull.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
         }
@@ -332,12 +399,19 @@ impl Shadow {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
             }
+            Self::Helicopter(Helicopter { flyer, .. }) => {
+                (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
+            }
             Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
             Self::Freefall { turned, .. } => (turned.0, turned.1, 0.0),
             Self::Jetpack { heading_rad, .. } | Self::Swinging { heading_rad, .. } => {
                 (*heading_rad, 0.0, 0.0)
             }
-            Self::Boat(boat, pitch_rad, bank_rad) => (boat.heading_rad, *pitch_rad, *bank_rad),
+            Self::Boat(boat, pitch_rad, bank_rad)
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
+                (boat.heading_rad, *pitch_rad, *bank_rad)
+            }
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
             Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
         }
@@ -348,7 +422,9 @@ impl Shadow {
     fn put(&mut self, at: DVec3, to: Turned, faster: DVec3) {
         let along = faster.dot(ahead(to.0));
         match self {
-            Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
+            Self::Plane { flyer, .. }
+            | Self::Wingsuit(flyer)
+            | Self::Helicopter(Helicopter { flyer, .. }) => {
                 flyer.position = at;
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad) = to;
                 flyer.velocity += faster;
@@ -368,7 +444,9 @@ impl Shadow {
                 pack.velocity += faster;
                 *heading_rad = to.0;
             }
-            Self::Boat(boat, pitch_rad, bank_rad) => {
+            Self::Boat(boat, pitch_rad, bank_rad)
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
                 boat.position = at;
                 (boat.heading_rad, *pitch_rad, *bank_rad) = to;
                 boat.speed_m_s += along;
@@ -411,6 +489,13 @@ impl Shadow {
                 let wing = rules.plane.wing();
                 flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
             }
+            Self::Helicopter(craft) => {
+                let controls = helicopter_controls(input);
+                if around.rest_m.is_none() {
+                    craft.rotor_share = 1.0;
+                }
+                craft.step(dt, &rules.helicopter, &controls, wind, around.rest_m);
+            }
             Self::Wingsuit(suit) => {
                 let controls = wingsuit_controls(input);
                 suit.step(dt, &rules.wingsuit.wing(), &controls, wind, density, None);
@@ -441,6 +526,14 @@ impl Shadow {
             }
             Self::Boat(boat, ..) => {
                 boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
+            }
+            Self::JetSki(ski, ..) => {
+                let controls = boat_controls(input);
+                ski.step(dt, &rules.jet_ski, &controls, around.sea_m, DEEP_M);
+            }
+            Self::Dinghy(dinghy, ..) => {
+                let controls = dinghy_controls(input);
+                dinghy.step(dt, &rules.dinghy, &controls, wind, around.sea_m, DEEP_M);
             }
             Self::Sub(sub) => {
                 let floor_m = around.sea_m - rules.sub.rated_depth_m;
@@ -557,11 +650,14 @@ impl CraftLead {
         matches!(
             activity,
             PlayerActivity::Flying
+                | PlayerActivity::Helicopter
                 | PlayerActivity::Wingsuit
                 | PlayerActivity::Parachute
                 | PlayerActivity::Freefall
                 | PlayerActivity::Jetpack
                 | PlayerActivity::Boating
+                | PlayerActivity::Sailing
+                | PlayerActivity::JetSkiing
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
                 | PlayerActivity::Swinging

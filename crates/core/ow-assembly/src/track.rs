@@ -9,19 +9,7 @@
 
 use crate::Piece;
 use ow_math::{Quat, Vec3};
-use ow_rules::rule_struct;
 use std::fmt;
-
-rule_struct! {
-    /// How trains take riders.
-    pub struct TrainRules under "train" {
-        /// 1 lets people on; 0 has the trains run empty.
-        enabled: 1.0,
-        /// How near the place beside a car where one gets on someone must
-        /// be, in metres.
-        reach_m: 1.6,
-    }
-}
 
 /// How far apart the places the track is measured at are, in metres.
 const SAMPLE_M: f32 = 0.5;
@@ -141,34 +129,6 @@ pub struct Train {
     /// Where beside a car someone stands to get on, and is put on getting
     /// off, by the car's own axes, in metres.
     pub door: Vec3,
-}
-
-/// A train as it runs, which stays in the station while there is no power.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TrainRun {
-    waits: bool,
-    stands: bool,
-}
-
-impl TrainRun {
-    /// How far from the station the train is at a time, in metres. The time
-    /// is as in [`Track::distance_m`]. A train that is out when the power
-    /// goes comes in by its own weight and the lift's standby engine, and
-    /// then stays there until it is due out with the power back.
-    pub fn step(&mut self, track: &Track, seconds: f64, powered: bool) -> f32 {
-        let wanted_m = track.distance_m(seconds);
-        let due_in = wanted_m >= track.length_m() || wanted_m < 1e-3;
-        if due_in {
-            self.waits = !powered;
-        }
-        self.stands = due_in || self.waits;
-        if self.waits { 0.0 } else { wanted_m }
-    }
-
-    /// Whether it stood in the station when it was last stepped.
-    pub fn stands(&self) -> bool {
-        self.stands
-    }
 }
 
 impl Train {
@@ -464,12 +424,12 @@ fn ups(places: &[Vec3], step_m: f32, speeds: &[f32], most_rad: f32) -> Vec<Vec3>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// An oval with a hill: up the long side by the chain, over the top and
     /// back down round the other.
-    fn oval() -> TrackShape {
+    pub(crate) fn oval() -> TrackShape {
         TrackShape {
             through: vec![
                 Vec3::new(0.0, 1.0, 0.0),
@@ -518,23 +478,6 @@ mod tests {
         // Much later it is still in step.
         let (a, b) = (track.distance_m(7.0), track.distance_m(7.0 + lap * 1_000.0));
         assert!((a - b).abs() < 0.05, "{a} {b}");
-    }
-
-    #[test]
-    fn a_train_with_no_power_comes_in_and_stays() {
-        let track = Track::new(&oval()).unwrap();
-        let lap = f64::from(track.lap_s());
-        let out_s = lap - 20.0;
-        assert!((track.back_in_s(4.0) - (out_s - 4.0)).abs() < 1e-3);
-        assert!(track.back_in_s(lap - 1.0) < 1e-6);
-        let mut run = TrainRun::default();
-        assert!(run.step(&track, 4.0, true) > 1.0 && !run.stands());
-        assert!(run.step(&track, 6.0, false) > run.step(&track, 4.0, false));
-        run.step(&track, lap - 1.0, false);
-        assert!(run.stands());
-        assert!(run.step(&track, lap + 8.0, true).abs() < 1e-6 && run.stands());
-        run.step(&track, lap * 2.0 - 1.0, true);
-        assert!(run.step(&track, lap * 2.0 + 8.0, true) > 1.0 && !run.stands());
     }
 
     #[test]

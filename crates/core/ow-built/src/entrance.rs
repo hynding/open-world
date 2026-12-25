@@ -8,9 +8,11 @@
 
 use crate::facade::is_house;
 use crate::mesh::{BuiltMesh, Site, linear, local_corners, variation};
+use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
+use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng};
 
 /// The farthest a street is from a wall that has its door on it, and an alley
@@ -108,7 +110,11 @@ struct Streets {
 
 impl Streets {
     fn of(tile: &BuiltTile) -> Option<Self> {
-        let middle = tile.buildings.first()?.footprint.first().copied()?;
+        // A building cleared away for a landmark has no outline left.
+        let middle = tile
+            .buildings
+            .iter()
+            .find_map(|building| building.footprint.first().copied())?;
         let east = METRES_PER_DEGREE * middle.latitude_deg.to_radians().cos();
         let mut streets = Self {
             middle,
@@ -251,61 +257,58 @@ pub(crate) fn add_entrances(
     }
 }
 
-fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building) {
-    let Some(first) = building.footprint.first().copied() else {
-        return;
-    };
-    let site = Site::at(first, f64::from(building.base_m));
-    let mut corners = local_corners(building, &site);
-    if signed_area_m2(&corners) < 0.0 {
-        corners.reverse();
-    }
-    let area_m2 = signed_area_m2(&corners);
+/// Where the doors of a building are.
+struct Doors {
+    house: bool,
+    /// A garage on the alley, one beside the front door, and the front door,
+    /// each with its wall, where its middle is along that, and its size, in
+    /// metres.
+    alley: Option<DoorIn>,
+    garage: Option<DoorIn>,
+    front: Option<DoorIn>,
+    door_color: [u8; 3],
+    garage_color: [u8; 3],
+}
+
+type DoorIn = (Wall, f64, Plan);
+
+/// Works out where the doors of a building with the corners `corners`,
+/// counter-clockwise, are. `None` for one too small to have any.
+fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
+    let first = building.footprint.first().copied()?;
+    let area_m2 = signed_area_m2(corners);
     if area_m2.is_nan() || area_m2 < LEAST_AREA_M2 {
-        return;
+        return None;
     }
     let house = is_house(f64::from(building.height_m), area_m2);
     let mut rng = SeededRng::new((f64::from(variation(first)) * 1e9) as u64);
     let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
     let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;
-    let front = wall_on(streets, first, &corners, shortest_m, false);
+    let front = wall_on(streets, first, corners, shortest_m, false);
     let alley = house
-        .then(|| wall_on(streets, first, &corners, GARAGE_WALL_M, true))
+        .then(|| wall_on(streets, first, corners, GARAGE_WALL_M, true))
         .flatten();
-    let door_color = pick(&DOOR_COLORS, &mut rng);
-    let garage_color = pick(&GARAGE_COLORS, &mut rng);
-    let at_start = rng.range(0.0, 1.0) < 0.5;
-    let mut hang = |wall: &Wall, middle_m: f64, size_m: Plan, kind: Kind, color: [u8; 3]| {
-        Hung {
-            site: &site,
-            building,
-            wall,
-            middle_m,
-            size_m,
-        }
-        .add(mesh, kind, color);
+    let mut doors = Doors {
+        house,
+        alley: alley.map(|wall| (wall, wall.length_m / 2.0, GARAGE_M)),
+        garage: None,
+        front: None,
+        door_color: pick(&DOOR_COLORS, &mut rng),
+        garage_color: pick(&GARAGE_COLORS, &mut rng),
     };
-    if let Some(wall) = &alley {
-        hang(
-            wall,
-            wall.length_m / 2.0,
-            GARAGE_M,
-            Kind::Garage,
-            garage_color,
-        );
-    }
-    let Some(wall) = &front else {
-        return;
+    let at_start = rng.range(0.0, 1.0) < 0.5;
+    let Some(wall) = front else {
+        return Some(doors);
     };
     if !house {
-        hang(wall, wall.length_m / 2.0, door_m, Kind::Double, GLASS_COLOR);
-        return;
+        doors.front = Some((wall, wall.length_m / 2.0, door_m));
+        return Some(doors);
     }
     if alley.is_some() || wall.length_m < BOTH_WALL_M {
         let share = rng.range(0.35, 0.65);
         let middle_m = (wall.length_m * share).clamp(door_m.0, wall.length_m - door_m.0);
-        hang(wall, middle_m, door_m, Kind::Single, door_color);
-        return;
+        doors.front = Some((wall, middle_m, door_m));
+        return Some(doors);
     }
     let garage_m = if wall.length_m < WIDE_WALL_M {
         GARAGE_M
@@ -322,14 +325,115 @@ fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building) {
             wall.length_m - distance
         }
     };
-    hang(
-        wall,
-        from_start(garage_at),
-        garage_m,
-        Kind::Garage,
-        garage_color,
-    );
-    hang(wall, from_start(door_at), door_m, Kind::Single, door_color);
+    doors.garage = Some((wall, from_start(garage_at), garage_m));
+    doors.front = Some((wall, from_start(door_at), door_m));
+    Some(doors)
+}
+
+/// A building's corners in metres east and north of its site,
+/// counter-clockwise.
+fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
+    let mut corners = local_corners(building, site);
+    if signed_area_m2(&corners) < 0.0 {
+        corners.reverse();
+    }
+    corners
+}
+
+fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let site = Site::at(first, f64::from(building.base_m));
+    let Some(doors) = doors_of(streets, building, &corners_of(building, &site)) else {
+        return;
+    };
+    let mut hang = |door: &Option<DoorIn>, kind: Kind, color: [u8; 3]| {
+        if let Some((wall, middle_m, size_m)) = door {
+            Hung {
+                site: &site,
+                building,
+                wall,
+                middle_m: *middle_m,
+                size_m: *size_m,
+            }
+            .add(mesh, kind, color);
+        }
+    };
+    hang(&doors.alley, Kind::Garage, doors.garage_color);
+    hang(&doors.garage, Kind::Garage, doors.garage_color);
+    if doors.house {
+        hang(&doors.front, Kind::Single, doors.door_color);
+    } else {
+        hang(&doors.front, Kind::Double, GLASS_COLOR);
+    }
+}
+
+/// The front door of a house that nobody trades in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HouseDoor {
+    /// The number of the house among the buildings of its tile.
+    pub building: u32,
+    /// The middle of the doorway.
+    pub point: GeoPoint,
+    /// How high the step before it is, in metres above the ellipsoid.
+    pub step_m: f64,
+    /// The compass direction the door looks, in radians.
+    pub outward_rad: f64,
+    /// How much floor the house has on all its storeys, in square metres.
+    pub floor_m2: f64,
+}
+
+/// How high a storey of a house is, in metres.
+const STOREY_M: f64 = 3.0;
+
+/// The front doors of a tile's houses, as they are drawn: a tile too coarse
+/// to have its doors drawn has none.
+pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return Vec::new();
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return Vec::new();
+    };
+    let trades: Vec<u32> = tile.places.iter().map(|place| place.building).collect();
+    let mut found = Vec::new();
+    for (building, house) in (0_u32..).zip(&tile.buildings) {
+        if trades.contains(&building) || house.roof == Roof::Deck {
+            continue;
+        }
+        let Some(first) = house.footprint.first().copied() else {
+            continue;
+        };
+        let site = Site::at(first, f64::from(house.base_m));
+        let corners = corners_of(house, &site);
+        let Some(doors) = doors_of(&streets, house, &corners).filter(|doors| doors.house) else {
+            continue;
+        };
+        let Some((wall, middle_m, size_m)) = &doors.front else {
+            continue;
+        };
+        let hung = Hung {
+            site: &site,
+            building: house,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let Some(foot_m) = hung.foot_m(Kind::Single) else {
+            continue;
+        };
+        let at = Geodetic::from_ecef(hung.at(*middle_m, foot_m, 0.0));
+        let storeys = (f64::from(house.height_m) / STOREY_M).round().max(1.0);
+        found.push(HouseDoor {
+            building,
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            step_m: at.height_m,
+            outward_rad: wall.out.0.atan2(wall.out.1),
+            floor_m2: signed_area_m2(&corners) * storeys,
+        });
+    }
+    found
 }
 
 fn pick<const N: usize>(colors: &[[u8; 3]; N], rng: &mut SeededRng) -> [u8; 3] {
@@ -438,16 +542,24 @@ impl Hung<'_> {
         }
     }
 
-    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3]) {
+    /// How high the foot of the door is above the building's base, in
+    /// metres. `None` when the wall is too low for it.
+    fn foot_m(&self, kind: Kind) -> Option<f64> {
         // The ground slopes, and the building's base is its lowest corner:
         // the door is as high as the road before it if the wall allows.
         let base = f64::from(self.building.base_m);
         let highest = f64::from(self.building.height_m) - self.size_m.1 - STEP_M - CANOPY_M;
         if highest < 0.0 {
-            return;
+            return None;
         }
         let ground = (self.wall.road_m.1 - base).clamp(0.0, highest);
-        let foot = ground + if kind == Kind::Single { STEP_M } else { 0.0 };
+        Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
+    }
+
+    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3]) {
+        let Some(foot) = self.foot_m(kind) else {
+            return;
+        };
         let half = self.size_m.0 / 2.0;
         let (start, end) = (self.middle_m - half, self.middle_m + half);
         let top = foot + self.size_m.1;
@@ -523,13 +635,14 @@ impl Hung<'_> {
 
 /// Adds what stands on a wide flat roof: machines, and on a high building the
 /// house over its stair. `corners` are the building's, counter-clockwise, and
-/// `roof_m` is how high the roof is above its base.
+/// `roof_m` is how high the roof is above its base. They keep clear of `pads`,
+/// where helicopters land.
 pub(crate) fn add_roof_machines(
     mesh: &mut BuiltMesh,
     site: &Site,
     corners: &[Plan],
-    roof_m: f64,
-    draw: f64,
+    pads: &[Plan],
+    (roof_m, draw): (f64, f64),
 ) {
     let area_m2 = signed_area_m2(corners);
     let (Some(first), Some(second)) = (corners.first(), corners.get(1)) else {
@@ -575,7 +688,13 @@ pub(crate) fn add_roof_machines(
         };
         let middle = (0..TRIES)
             .map(|_| (rng.range(least.0, most.0), rng.range(least.1, most.1)))
-            .find(|middle| around(*middle, FROM_EDGE_M).into_iter().all(is_on_roof));
+            .find(|middle| {
+                let is_clear = pads.iter().all(|pad| {
+                    let away_m = (pad.0 - middle.0).hypot(pad.1 - middle.1);
+                    away_m > PAD_RADIUS_M + half.0.hypot(half.1)
+                });
+                is_clear && around(*middle, FROM_EDGE_M).into_iter().all(is_on_roof)
+            });
         let Some(middle) = middle else {
             continue;
         };
@@ -596,7 +715,6 @@ mod tests {
     use crate::mesh::{buildings_look_as, buildings_mesh};
     use crate::tile::Roof;
     use crate::tile::tests::sample;
-    use ow_geo::Geodetic;
     use ow_math::Vec3;
 
     /// The sample without its shop: a house 10 m north of a street.
@@ -636,6 +754,37 @@ mod tests {
         }
         let (low, high) = heights(&looks, from);
         assert!((11.9..12.6).contains(&low) && high < 15.0, "{low} {high}");
+    }
+
+    #[test]
+    fn a_house_says_where_its_door_is_and_a_shop_has_none() {
+        let tile = street();
+        let doors = house_doors(&tile);
+        assert_eq!(doors.len(), 1);
+        let door = doors[0];
+        // It looks south, on the street, and is where it is drawn.
+        assert!(door.outward_rad.cos() < -0.99, "{door:?}");
+        let at = Geodetic::from_degrees(
+            door.point.latitude_deg,
+            door.point.longitude_deg,
+            door.step_m,
+        )
+        .to_ecef();
+        let from = buildings_mesh(&tile).positions.len();
+        let looks = buildings_look_as(&tile, &|_| 0);
+        let nearest = looks.positions[from..]
+            .iter()
+            .map(|p| (looks.center + Vec3::from_array(*p).as_dvec3()).distance(at))
+            .fold(f64::INFINITY, f64::min);
+        assert!(nearest < 0.7, "{nearest}");
+        assert!(door.floor_m2 > 30.0);
+        assert!(house_doors(&sample()).is_empty());
+        // One cleared away for a landmark does not take the others' doors.
+        let mut cleared = tile.clone();
+        let mut gone = tile.buildings[0].clone();
+        gone.footprint.clear();
+        cleared.buildings.insert(0, gone);
+        assert_eq!(house_doors(&cleared).len(), 1);
     }
 
     #[test]

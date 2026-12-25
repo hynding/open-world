@@ -42,7 +42,7 @@ fn watch(session: &Session) -> KerbWatch {
 }
 
 /// Where the parked cars are, in metres east and north of the start.
-fn parked(session: &Session, start: ow_geo::Geodetic) -> Vec<(f64, f64)> {
+pub(super) fn parked(session: &Session, start: ow_geo::Geodetic) -> Vec<(f64, f64)> {
     let frame = ow_geo::LocalFrame::at(start);
     watch(session)
         .out

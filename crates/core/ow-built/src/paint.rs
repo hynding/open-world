@@ -6,7 +6,7 @@
 
 use crate::bridge::add_drawn_bridges;
 use crate::lights::within_of_stretch;
-use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
+use crate::mesh::{BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
 use crate::polygon::holds_point;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -61,6 +61,26 @@ const BARS_M: (f64, f64) = (0.6, 2.4);
 const BAR_M: (f64, f64) = (0.45, 1.0);
 /// The narrowest road whose cars go both ways, in metres.
 const TWO_WAY_FROM_M: f64 = 5.0;
+/// How far the middle of each rail is from the middle of a track, and how
+/// wide a rail is, in metres.
+const RAIL_M: (f64, f64) = (0.7525, 0.075);
+/// How far a sleeper reaches from the middle of a track, in metres.
+const SLEEPER_HALF_M: f64 = 1.25;
+/// The width of a sleeper, and of a sleeper with the gap after it, in
+/// metres.
+const SLEEPERS_M: (f64, f64) = (0.26, 0.76);
+/// How far the bed of a track is below a road that crosses it, and how far it
+/// goes on under the edge of one, in metres.
+const BED_UNDER_M: (f64, f64) = (0.03, 1.0);
+/// How far the top of a rail is above the bed of the track, in metres.
+const RAIL_TOP_M: f64 = 0.05;
+/// What a strip has for the distance it keeps from other roads when it goes
+/// on across them, in metres.
+const ACROSS_ROADS_M: f64 = f64::NEG_INFINITY;
+/// Steel that is run on, as sRGB.
+const RAIL_COLOR: [u8; 3] = [176, 178, 182];
+/// Concrete sleepers in ballast, as sRGB.
+const SLEEPER_COLOR: [u8; 3] = [136, 130, 122];
 /// Trodden earth and old concrete, as sRGB.
 const PATH_COLOR: [u8; 3] = [160, 153, 140];
 /// Concrete, as sRGB.
@@ -191,11 +211,34 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
             off_pavements: true,
             ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
         }),
-        RoadKind::Motorway
-        | RoadKind::Residential
-        | RoadKind::Service
-        | RoadKind::Rail
-        | RoadKind::Runway => {}
+        // The bed and the sleepers stop at a road that crosses and the rails
+        // lie in it.
+        RoadKind::Rail => {
+            strips.push(Strip {
+                clear_m: -BED_UNDER_M.1,
+                ..Strip::slab(-half_m, half_m, BED_UNDER_M.0, BALLAST_COLOR)
+            });
+            strips.push(Strip {
+                dashes: Some(SLEEPERS_M),
+                ..Strip::slab(
+                    -SLEEPER_HALF_M,
+                    SLEEPER_HALF_M,
+                    -PAINT_LIFT_M,
+                    SLEEPER_COLOR,
+                )
+            });
+            let rail = Strip {
+                clear_m: ACROSS_ROADS_M,
+                ..Strip::slab(
+                    RAIL_M.0 - RAIL_M.1 * 0.5,
+                    RAIL_M.0 + RAIL_M.1 * 0.5,
+                    -RAIL_TOP_M,
+                    RAIL_COLOR,
+                )
+            };
+            strips.extend([rail, rail.across()]);
+        }
+        RoadKind::Motorway | RoadKind::Residential | RoadKind::Service | RoadKind::Runway => {}
     }
     if let Some((wide_m, begins_m)) = pavement(kind) {
         let inner_m = half_m + begins_m;
@@ -545,7 +588,7 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
     let mut from_m = (stretch.0 / dash.1).floor() * dash.1;
     while from_m < stretch.1 {
         let cut = (from_m.max(stretch.0), (from_m + dash.0).min(stretch.1));
-        if cut.1 - cut.0 >= SHORTEST_M {
+        if cut.1 - cut.0 >= SHORTEST_M.min(dash.0 * 0.9) {
             dashes.push(cut);
         }
         from_m += dash.1;
@@ -927,5 +970,45 @@ mod tests {
         let mut tile = street();
         tile.id = tile.id.parent().unwrap();
         assert_eq!(streets_mesh(&tile, &[]), roads_mesh(&tile));
+    }
+
+    #[test]
+    fn a_track_has_rails_that_lie_in_the_road_across_and_sleepers_that_do_not() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Rail;
+        let line: Vec<RoadPoint> = tile.roads[0].points.clone();
+        let of = |tile: &BuiltTile, color: [u8; 3]| {
+            let color = linear(color, 1.0);
+            painted(tile, &[])
+                .into_iter()
+                .filter(|(_, c)| *c == color)
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>()
+        };
+        let rails = of(&tile, RAIL_COLOR);
+        let sleepers = of(&tile, SLEEPER_COLOR);
+        assert!(!rails.is_empty() && sleepers.len() > 100);
+        // A road over the middle of it takes sleepers away and no rail.
+        let mut road = tile.roads[0].clone();
+        road.kind = RoadKind::Service;
+        let middle = line[0].point;
+        let last = line[line.len() - 1].point;
+        let (longitude, latitude) = (
+            (middle.longitude_deg + last.longitude_deg) * 0.5,
+            (middle.latitude_deg + last.latitude_deg) * 0.5,
+        );
+        let turned = (
+            (last.latitude_deg - middle.latitude_deg) * 0.2 + 1e-4,
+            (last.longitude_deg - middle.longitude_deg) * 0.2 + 1e-4,
+        );
+        road.points = [-1.0, 1.0]
+            .map(|side| RoadPoint {
+                point: GeoPoint::new(longitude + turned.0 * side, latitude - turned.1 * side),
+                height_m: line[0].height_m,
+            })
+            .to_vec();
+        tile.roads.push(road);
+        assert_eq!(of(&tile, RAIL_COLOR).len(), rails.len());
+        assert!(of(&tile, SLEEPER_COLOR).len() < sleepers.len());
     }
 }

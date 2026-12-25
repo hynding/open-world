@@ -216,7 +216,10 @@ impl Others {
             };
             let at = entity.transform.translation;
             let away_m = at.distance(ear);
-            let is_loud = matches!(kind, StandIn::Plane | StandIn::Jetpacker);
+            let is_loud = matches!(
+                kind,
+                StandIn::Plane | StandIn::Jetpacker | StandIn::HelicopterRunning
+            );
             if entity.id == scene.own || away_m > if is_loud { FAR_M } else { NEAR_M } {
                 continue;
             }
@@ -368,6 +371,17 @@ fn vehicle(
                 hold("tyres", tyres.louder(3.0));
             }
         }
+        // The hum of its motors, and its wheels on the rails.
+        StandIn::Tram if runs => {
+            let pitch = 0.6 + 0.8 * (speed / 16.0).min(1.0);
+            hold(
+                "engine",
+                Sounding::here(Recipe::Thrusters).louder(4.0).pitched(pitch),
+            );
+            if let Some(wheels) = tyres(speed, 0.0) {
+                hold("tyres", wheels.louder(6.0));
+            }
+        }
         StandIn::Bike if runs && size.x > MOTORCYCLE_FROM_M => {
             let recipe = Recipe::Motorcycle;
             hold(
@@ -386,8 +400,14 @@ fn vehicle(
             let pitch = 0.75 + 0.35 * (speed / 50.0).min(1.0);
             hold("engine", Sounding::here(Recipe::Propeller).pitched(pitch));
         }
+        StandIn::HelicopterRunning => hold("engine", Sounding::here(Recipe::Rotor)),
         StandIn::Boat if runs => {
             let pitch = 0.45 + 0.75 * (speed / 14.0).min(1.0);
+            hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
+            hold("wash", wash(speed));
+        }
+        StandIn::JetSki if runs => {
+            let pitch = 0.6 + 1.0 * (speed / 25.0).min(1.0);
             hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
             hold("wash", wash(speed));
         }
@@ -395,7 +415,7 @@ fn vehicle(
         StandIn::Submersible if runs => hold("engine", Sounding::here(Recipe::Thrusters)),
         StandIn::Flier => hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0)),
         StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
-        StandIn::Surfer => hold("wash", wash(speed)),
+        StandIn::Surfer | StandIn::Dinghy => hold("wash", wash(speed)),
         _ => {}
     }
 }

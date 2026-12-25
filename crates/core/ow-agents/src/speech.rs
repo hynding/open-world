@@ -8,6 +8,13 @@ use crate::Identity;
 pub enum Topic<'a> {
     /// The first thing said to a stranger who walks up.
     Greeting,
+    /// The first thing said to someone who has done them harm.
+    WaryGreeting,
+    /// The first thing said to a friend.
+    FriendGreeting,
+    /// What someone who wants nothing to do with a player says to anything
+    /// they ask.
+    Refusal,
     /// An answer to "how are you?".
     HowAreYou,
     /// Where something is: what it is called, the compass direction to it
@@ -94,6 +101,27 @@ pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
                 pick(&["Yes?", "What is it?", "Hm?"])
             }
         }
+        Topic::WaryGreeting => {
+            if warm > 0.5 {
+                pick(&[
+                    "Oh. It's you. Please keep your distance.",
+                    "I remember you. Let's not do that again.",
+                ])
+            } else {
+                pick(&["You again. Stay back.", "Not you."])
+            }
+        }
+        Topic::FriendGreeting => {
+            if warm > 0.5 {
+                pick(&[
+                    "Hello again! I haven't forgotten what you did for me.",
+                    "There you are! Good to see you.",
+                ])
+            } else {
+                pick(&["Oh, it's you. Good.", "You again. That's all right."])
+            }
+        }
+        Topic::Refusal => pick(&["Not after last time.", "I'd rather not.", "Leave me be."]),
         Topic::HowAreYou => {
             if warm > 0.66 {
                 pick(&[

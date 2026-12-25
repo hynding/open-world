@@ -8,7 +8,7 @@
 //! physics adapter.
 //!
 //! The car is a body the physics adapter moves, steered by forces. The
-//! boat, the submersible and the motorcycle are moved by their own
+//! boats, the submersible and the motorcycle are moved by their own
 //! arithmetic along the water and the ground they are told about.
 //!
 //! A vehicle's own axes are X to the right, Y up and -Z forward, with the
@@ -17,9 +17,17 @@
 mod bike;
 mod boat;
 mod car;
+mod fuel;
+mod jet_ski;
+mod sail;
 mod sub;
+mod tune;
 
 pub use bike::{BicycleRules, Bike, BikeControls, BikeRules};
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
+pub use fuel::FuelRules;
+pub use jet_ski::{JetSki, JetSkiRules};
+pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
 pub use sub::{Sub, SubControls, SubRules};
+pub use tune::{TUNED_PARTS, TuneRules, TuneStages};

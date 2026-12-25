@@ -668,6 +668,12 @@ impl Hud {
                         (1.0 - status.vehicle_damage) * 100.0
                     ));
                 }
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
+                    ));
+                }
                 line
             }
             PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
@@ -684,19 +690,35 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
+            PlayerActivity::Sailing => sailing(status),
             PlayerActivity::Boating
+            | PlayerActivity::JetSkiing
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
-            | PlayerActivity::OnTrain => {
-                format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
+            | PlayerActivity::OnTrain
+            | PlayerActivity::OnCarousel => {
+                let mut line = format!("{:.0} km/h", status.speed_m_s.abs() * 3.6);
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
+                    ));
+                }
+                line
             }
-            activity if activity == PlayerActivity::Flying || activity.airborne() => {
+            activity
+                if matches!(
+                    activity,
+                    PlayerActivity::Flying | PlayerActivity::Helicopter
+                ) || activity.airborne() =>
+            {
                 // Speed along the path, height over the ground or sea, and
                 // the rate of climb or descent.
                 let mut line = format!(
                     "{}  {:.0} km/h   {:.0} m up   {:+.1} m/s",
                     match activity {
                         PlayerActivity::Flying => "Flying",
+                        PlayerActivity::Helicopter => "Helicopter",
                         PlayerActivity::Freefall => "Freefall",
                         PlayerActivity::Wingsuit => "Wingsuit",
                         PlayerActivity::Parachute => "Parachute",
@@ -731,6 +753,16 @@ impl Hud {
         });
         widgets
     }
+}
+
+/// How fast a dinghy goes and what wind it has to go by.
+fn sailing(status: &PlayerStatus) -> String {
+    format!(
+        "Sailing  {:.0} km/h   wind {:.0} km/h from the {}",
+        status.speed_m_s.abs() * 3.6,
+        status.weather.wind_speed_m_s() * 3.6,
+        status.weather.wind_from()
+    )
 }
 
 /// What to say of a body with these regions sore, each from 0 to 255 in the

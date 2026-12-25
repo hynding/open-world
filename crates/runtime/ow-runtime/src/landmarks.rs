@@ -7,10 +7,10 @@
 //! leave out of the tiles the blocks it stands in place of.
 
 use crate::PlacedWheel;
-use ow_assembly::{Assembly, Piece, Train};
+use ow_assembly::{Assembly, Piece, Ride};
 use ow_built::{BuiltTile, GeoPoint};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, Quat, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Quat, Transform, Vec3};
 use std::sync::Arc;
 
 /// A block of the map that something stands in place of.
@@ -53,6 +53,31 @@ pub(crate) fn cleared_by(wheels: &[PlacedWheel], landmarks: &[PlacedLandmark]) -
         .collect()
 }
 
+/// A room of a landmark that people can walk into: a box by the landmark's
+/// own axes, in metres. The model has its walls; this says what is indoors,
+/// for what is heard there, and lights it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Room {
+    /// The corner with the least of each of X, Y and Z.
+    pub low: Vec3,
+    /// The corner with the most of each.
+    pub high: Vec3,
+    /// The lights in it, on whenever there is power. By day the light of
+    /// the windows comes from the same places and is much stronger.
+    pub lights: Vec<RoomLight>,
+}
+
+/// A light in a room.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoomLight {
+    /// Where it hangs, by the landmark's own axes, in metres.
+    pub at: Vec3,
+    /// How strong it is, in lumens.
+    pub lumens: f32,
+    /// How far it reaches, in metres.
+    pub reach_m: f32,
+}
+
 /// What a landmark is made of. Its own axes have Y up from the ground, its
 /// front looks along -Z, and +X is on the right of someone looking out from
 /// the front.
@@ -60,8 +85,10 @@ pub(crate) fn cleared_by(wheels: &[PlacedWheel], landmarks: &[PlacedLandmark]) -
 pub struct LandmarkModel {
     /// What stands still.
     pub assembly: Assembly,
-    /// The trains that run on it.
-    pub trains: Vec<Train>,
+    /// The rides that run on it: trains and carousels.
+    pub rides: Vec<Ride>,
+    /// The rooms people can walk into.
+    pub rooms: Vec<Room>,
 }
 
 impl LandmarkModel {
@@ -112,6 +139,44 @@ impl PlacedLandmark {
         Transform::from_translation(frame.origin + turn.rotate(at.as_dvec3()))
             .with_rotation(turn.as_quat() * rotation)
     }
+
+    /// Where a place in Earth-centred metres is by the landmark's own axes,
+    /// in metres.
+    pub fn local(&self, world: DVec3) -> Vec3 {
+        let frame = LocalFrame::at(self.foot);
+        let turn = frame.orientation() * DQuat::from_rotation_y(-self.facing_rad);
+        turn.inverse().rotate(world - frame.origin).as_vec3()
+    }
+
+    /// Whether a place in Earth-centred metres is in one of its rooms.
+    pub(crate) fn has_indoors(&self, world: DVec3) -> bool {
+        let at = self.local(world);
+        self.model.rooms.iter().any(|room| {
+            let (low, high) = (room.low, room.high);
+            (low.x..high.x).contains(&at.x)
+                && (low.y..high.y).contains(&at.y)
+                && (low.z..high.z).contains(&at.z)
+        })
+    }
+
+    /// The corners of the floor of each room in turn, in Earth-centred
+    /// metres, and how high the room is over them, in metres.
+    pub(crate) fn rooms(&self) -> impl Iterator<Item = ([DVec3; 4], f64)> {
+        self.model.rooms.iter().map(|room| {
+            let (low, high) = (room.low, room.high);
+            let corners = [
+                (low.x, low.z),
+                (high.x, low.z),
+                (high.x, high.z),
+                (low.x, high.z),
+            ]
+            .map(|(x, z)| {
+                self.place(Vec3::new(x, low.y, z), Quat::IDENTITY)
+                    .translation
+            });
+            (corners, f64::from(high.y - low.y))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +207,12 @@ mod tests {
         let frame = LocalFrame::at(landmark.foot);
         let front = frame.to_local(landmark.place(-Vec3::Z * 5.0, Quat::IDENTITY).translation);
         assert!((front.x - 5.0).abs() < 1e-5, "{front:?}");
+        let back = landmark.local(
+            landmark
+                .place(Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY)
+                .translation,
+        );
+        assert!(back.distance(Vec3::new(1.0, 2.0, 3.0)) < 1e-3, "{back:?}");
         // Someone looking out east has the south on their right.
         let right = frame.to_local(landmark.place(Vec3::X * 5.0, Quat::IDENTITY).translation);
         assert!((right.z - 5.0).abs() < 1e-5, "{right:?}");
@@ -152,7 +223,8 @@ mod tests {
         let model = LandmarkModel {
             assembly: Assembly::new(vec![part(None, Vec3::X), part(Some(0), Vec3::X * 2.0)])
                 .unwrap(),
-            trains: Vec::new(),
+            rides: Vec::new(),
+            rooms: Vec::new(),
         };
         let pieces = model.pieces();
         assert_eq!(pieces[1].center, Vec3::new(3.0, 1.0, 0.0));

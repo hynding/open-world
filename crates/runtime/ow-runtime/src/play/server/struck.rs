@@ -39,8 +39,14 @@ pub(super) const HURTS_MOST: f64 = 0.7;
 const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
 /// The same for an aeroplane: its nose and body, not its wings.
 const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
+/// The same for a helicopter: its cabin, not its tail or rotor.
+const HELICOPTER_SIZE_M: (f32, f32) = (1.6, 4.0);
 /// The same for a boat.
 const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
+/// The same for a sailing dinghy.
+const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
+/// The same for a jet ski.
+const JET_SKI_SIZE_M: (f32, f32) = (1.2, 3.3);
 
 /// A moving vehicle as whoever is in its way meets it.
 pub(super) struct Oncoming {
@@ -65,6 +71,9 @@ pub(super) struct Oncoming {
 /// were going in metres per second.
 pub(super) struct Knocked {
     pub(super) by: Option<PeerId>,
+    /// The number of the person on the street who was struck, unless it was
+    /// a player.
+    pub(super) id: Option<u64>,
     /// What struck them, as a sentence names it.
     pub(super) name: &'static str,
     pub(super) at: Geodetic,
@@ -139,7 +148,10 @@ impl PlayServer {
                 Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
                 Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
+                Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
+                Craft::Dinghy(_) => ("a dinghy", DINGHY_SIZE_M),
+                Craft::JetSki(_) => ("a jet ski", JET_SKI_SIZE_M),
                 Craft::Sub(_) => return None,
             };
             let transform = Self::person_transform(unit.place, heading_rad);
@@ -157,6 +169,7 @@ impl PlayServer {
         });
         cars.chain(crafts)
             .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
+            .chain(self.trams.oncoming(TRAFFIC_REACH_M))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()
     }
@@ -196,6 +209,7 @@ impl PlayServer {
             player.character.health = player.character.health.min(left);
             player.fall = Some(vehicle.throws(player.place, player.character.facing_rad, &rules));
             knocked.push(Knocked {
+                id: None,
                 by: vehicle.by,
                 name: vehicle.name,
                 at: player.place,

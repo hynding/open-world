@@ -25,15 +25,19 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod along;
 mod animals;
 mod attempt;
+mod bench;
 mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
 mod bus;
+mod carousel;
 mod challenge;
 mod collide;
+mod company;
 mod course;
 mod craft_lead;
 mod crossing;
@@ -47,8 +51,12 @@ mod equipment;
 mod fence;
 mod fire;
 mod fishing;
+mod garage;
 mod handover;
 mod haul;
+mod helicopter;
+mod home;
+mod jet_ski;
 mod junctions;
 mod kerb;
 mod knock;
@@ -62,6 +70,7 @@ mod ragdoll;
 mod replay;
 mod rewind;
 mod round;
+mod sail;
 mod session;
 mod shared;
 mod shove;
@@ -74,8 +83,10 @@ mod surge;
 mod swim_lead;
 mod thicket;
 mod together;
+mod tow;
 mod town;
 mod train;
+mod tram;
 mod traversal;
 mod voice;
 mod volley;
@@ -83,15 +94,19 @@ mod walls;
 mod waves;
 mod wheel;
 
+pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
 pub use attempt::{Attempt, attempt_scenario};
+pub use bench::{BenchReport, check_bench};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
+pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
+pub use company::{CompanyReport, check_company};
 pub use course::{CourseReport, check_course};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -108,8 +123,12 @@ pub use fence::{
 };
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use garage::{GarageReport, check_garage};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
+pub use helicopter::{HelicopterReport, check_helicopter};
+pub use home::{HomeReport, check_home};
+pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
@@ -123,6 +142,7 @@ pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
 pub use round::{RoundReport, check_round};
+pub use sail::{SailReport, check_sail};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
@@ -135,8 +155,10 @@ pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use thicket::{ThicketReport, check_thicket};
 pub use together::{TogetherReport, check_together};
+pub use tow::{TowReport, check_tow};
 pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
+pub use tram::{TramReport, check_tram};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -177,6 +199,8 @@ const HOUSE_HEIGHT_M: f32 = 6.0;
 /// The height of the block that stands in the sea, in metres from the
 /// bottom.
 const MOLE_HEIGHT_M: f32 = 9.0;
+/// How far north of the start the row of helipads is, in metres.
+const HELIPADS_NORTH_M: f64 = 15.0;
 /// The height of the top of the made-up deck, in metres.
 const DECK_M: f64 = 16.0;
 /// Half the length of each side of the made-up deck, in metres.
@@ -257,6 +281,15 @@ const BUS_ROAD_WIDTH_M: f32 = 14.0;
 /// How far north of the start its bus stops are, in metres.
 const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
 
+/// Where the tracks of the trams are, in metres from the start: how far north
+/// the one trams come by and the one they leave by are, how far east each
+/// begins and ends, where the crossover leaves the one and joins the other,
+/// and where trams stop on each.
+const TRACKS_NORTH_M: (f64, f64) = (40.0, 44.0);
+const TRACKS_EAST_M: (f64, f64) = (-500.0, 90.0);
+const CROSSOVER_EAST_M: (f64, f64) = (-60.0, -95.0);
+const TRAM_STOPS_EAST_M: [f64; 2] = [40.0, -250.0];
+
 /// What the scripted session measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayReport {
@@ -329,9 +362,18 @@ pub(super) struct Coast {
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
+    /// Whether trams run past the start, across the road with bus stops.
+    tram_tracks: bool,
+    /// How many helipads lie in a row east of the start.
+    helipads: u32,
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
+    /// Where a bench stands, in metres east and north of the start, if one
+    /// does.
+    bench_at_m: Option<(f64, f64)>,
+    /// What the shop deals in.
+    shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
@@ -396,7 +438,11 @@ impl Coast {
             fence_north_m: None,
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
+            tram_tracks: false,
+            helipads: 0,
             bus_road: false,
+            bench_at_m: None,
+            shop_kind: ShopKind::Grocery,
             deck_north_m: None,
         })
     }
@@ -428,7 +474,7 @@ impl Coast {
             edge: 0,
             along: 0.5,
             floor_m: block.base_m,
-            kind: ShopKind::Grocery.index(),
+            kind: self.shop_kind.index(),
             seed: 41,
         };
         (block, place)
@@ -567,6 +613,55 @@ impl Coast {
             base_m: coast_height_m(north_m) as f32,
         });
         (road, stops)
+    }
+
+    /// Two tracks that come from the west to the end of the line, the
+    /// crossover before it, and a stop on each.
+    fn tram_tracks(&self) -> (Vec<Road>, [Standing; 2]) {
+        let point = |(east_m, north_m): (f64, f64)| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let track = |points: &[(f64, f64)], one_way: bool| Road {
+            points: points
+                .iter()
+                .map(|at| RoadPoint {
+                    point: point(*at),
+                    height_m: coast_height_m(TRACKS_NORTH_M.0) as f32,
+                })
+                .collect(),
+            width_m: 3.0,
+            kind: RoadKind::Rail,
+            one_way,
+            ..Road::default()
+        };
+        let (south, north) = TRACKS_NORTH_M;
+        let (from, to) = TRACKS_EAST_M;
+        let (crosses, across) = CROSSOVER_EAST_M;
+        let tracks = vec![
+            track(&[(from, south), (crosses, south)], true),
+            track(&[(crosses, south), (to, south)], true),
+            track(&[(to, north), (across, north)], true),
+            track(&[(across, north), (from, north)], true),
+            track(&[(crosses, south), (across, north)], false),
+        ];
+        let stops =
+            [(TRAM_STOPS_EAST_M[0], south), (TRAM_STOPS_EAST_M[1], north)].map(|at| Standing {
+                kind: FittingKind::TramStop,
+                point: point(at),
+                base_m: coast_height_m(south) as f32,
+            });
+        (tracks, stops)
+    }
+
+    /// The helipad so many along the row, 20 m from the last.
+    fn helipad(&self, number: u32) -> Standing {
+        let at = self.place(60.0 + 20.0 * f64::from(number), HELIPADS_NORTH_M);
+        Standing {
+            kind: FittingKind::Helipad,
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+        }
     }
 
     /// A wall, a fence, a hedge or a guard rail across the car's way.
@@ -835,12 +930,38 @@ impl Coast {
             {
                 things.roads.extend(self.crossing_roads());
             }
+            if let Some((east_m, north_m)) = self.bench_at_m {
+                let at = self.place(east_m, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.standing.push(Standing {
+                        kind: FittingKind::Bench,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                    });
+                }
+            }
             if self.bus_road
                 && id
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
             {
                 let (road, stops) = self.bus_road();
                 things.roads.push(road);
+                things.standing.extend(stops);
+            }
+            if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
+                things
+                    .standing
+                    .extend((1..=self.helipads).map(|number| self.helipad(number)));
+            }
+            if self.tram_tracks
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (tracks, stops) = self.tram_tracks();
+                things.roads.extend(tracks);
                 things.standing.extend(stops);
             }
             if self.bridge
@@ -908,6 +1029,8 @@ struct Shared {
     input: PlayerInput,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
+    /// The way the followed entity faces, in radians clockwise from north.
+    facing_rad: f64,
     /// The shape the followed entity is drawn as, when it is a figure.
     figure: Option<StandIn>,
     /// Where everyone else drawn as a person is.
@@ -916,6 +1039,10 @@ struct Shared {
     traffic: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
     animals: (usize, usize),
+    /// How many helicopters with a still rotor are drawn.
+    helicopters: usize,
+    /// How many people are drawn at the bars, the helm or the tiller.
+    riders: usize,
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
@@ -965,6 +1092,15 @@ impl ClientModule for Scripted {
                     .find(|entity| entity.id == id)
             });
         shared.followed = followed.map(|entity| Geodetic::from_ecef(entity.transform.translation));
+        if let (Some(entity), Some(at)) = (followed, shared.followed) {
+            let nose = entity
+                .transform
+                .rotation
+                .rotate(-ow_math::Vec3::Z)
+                .as_dvec3();
+            let local = LocalFrame::at(at).direction_to_local(nose);
+            shared.facing_rad = local.x.atan2(-local.z);
+        }
         shared.figure = followed.and_then(|entity| match entity.appearance {
             Appearance::Figure { kind, .. } => Some(kind),
             _ => None,
@@ -983,6 +1119,8 @@ impl ClientModule for Scripted {
                             kind: StandIn::Person
                                 | StandIn::Striking
                                 | StandIn::Guarding
+                                | StandIn::Sitting
+                                | StandIn::Riding
                                 | StandIn::Torso,
                             ..
                         }
@@ -1015,6 +1153,8 @@ impl ClientModule for Scripted {
                 })
                 .count()
         };
+        shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
         shared.dogs = context
             .snapshot
@@ -1199,6 +1339,22 @@ impl Session {
                 (local.x, -local.z)
             })
             .collect()
+    }
+
+    /// The way whatever the player is or sits in faces, in radians clockwise
+    /// from north.
+    fn facing_rad(&self) -> f64 {
+        lock(&self.shared).facing_rad
+    }
+
+    /// How many people the client drew at the bars, the helm or the tiller.
+    fn riders(&self) -> usize {
+        lock(&self.shared).riders
+    }
+
+    /// How many helicopters with a still rotor the client drew last.
+    fn helicopters(&self) -> usize {
+        lock(&self.shared).helicopters
     }
 
     /// How many birds and how many dolphins the client is shown.

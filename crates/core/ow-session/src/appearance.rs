@@ -32,7 +32,8 @@ pub enum StandIn {
     /// An open boat. The size is width, height and length; the origin is
     /// at the waterline amidships, with the keel `ground_drop` below it.
     Boat,
-    /// A motorcycle with its rider. The size is width, height and length;
+    /// A motorcycle or bicycle, whose rider is a figure of their own. The size
+    /// is width, height with a rider, and length;
     /// the origin is on the ground between the wheels.
     Bike,
     /// A person lying flat in the air, arms and legs spread, as in freefall
@@ -92,11 +93,33 @@ pub enum StandIn {
     Bus,
     /// A rabbit sitting on the ground, measured as a deer is.
     Rabbit,
+    /// A person sitting as on a bench, measured as they are standing. The
+    /// origin is on the ground under their hips.
+    Sitting,
+    /// Half of a tram's car, with the driver's end at -Z and the end that
+    /// joins the other half at +Z. The size is width, height and length; the
+    /// origin is on the rails under its middle.
+    Tram,
+    /// A helicopter without its main rotor. The size is the rotor's width,
+    /// the height from the skids to the rotor and the length; the origin is
+    /// at the balance point, with the skids reaching `ground_drop` below it.
+    /// The client adds the rotor, standing still.
+    Helicopter,
+    /// A helicopter whose rotor turns, measured as one that stands still is.
+    HelicopterRunning,
+    /// A sailing dinghy without its mast and sail, measured as a boat is. The
+    /// client adds them, turned by the wind there is.
+    Dinghy,
+    /// A person sitting with both hands ahead of them, on a wheel or bars,
+    /// measured as one who sits is.
+    Riding,
+    /// A jet ski, measured as a boat is.
+    JetSki,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 29] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -119,6 +142,13 @@ impl StandIn {
         Self::Guarding,
         Self::Bus,
         Self::Rabbit,
+        Self::Sitting,
+        Self::Tram,
+        Self::Helicopter,
+        Self::HelicopterRunning,
+        Self::Dinghy,
+        Self::Riding,
+        Self::JetSki,
     ];
 }
 

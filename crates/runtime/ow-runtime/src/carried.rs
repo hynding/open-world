@@ -4,6 +4,7 @@
 //! it there, on the figure as it is drawn at that moment, so that it moves
 //! with the arm and never trails behind.
 
+use crate::primitives::sits_lower_m;
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{LightDesc, LightKind};
 use ow_session::{Appearance, CarriedAt, NetId, ReplicatedEntity, Snapshot, StandIn};
@@ -28,11 +29,14 @@ const TORCH_COLOR: [f32; 3] = [1.0, 0.93, 0.8];
 /// figure's own build. `None` when a figure of this kind shows no such thing.
 fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(Vec3, Quat)> {
     let (w, h, l) = (size.x, size.y, size.z);
+    let hat = |top_m: f32| Vec3::new(0.0, top_m - h * 0.011 + 0.05 - thing.y * 0.5, 0.0);
     if !matches!(
         kind,
         StandIn::Person | StandIn::Striking | StandIn::Guarding
     ) {
-        return None;
+        // Whoever sits still has their hat on, but nothing in hand.
+        let sits = matches!(kind, StandIn::Sitting | StandIn::Riding);
+        return (sits && at == CarriedAt::Head).then(|| (hat(h - sits_lower_m(h)), Quat::IDENTITY));
     }
     Some(match at {
         CarriedAt::Hand => {
@@ -46,10 +50,7 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
             let ahead = thing.z * 0.5 - (thing.z * 0.5).min(BEHIND_HAND_M);
             (hand + turned.rotate(Vec3::new(0.0, 0.0, -ahead)), turned)
         }
-        CarriedAt::Head => (
-            Vec3::new(0.0, h * 0.989 + 0.05 - thing.y * 0.5, 0.0),
-            Quat::IDENTITY,
-        ),
+        CarriedAt::Head => (hat(h), Quat::IDENTITY),
         CarriedAt::Legs => (Vec3::new(0.0, h * 0.26, 0.0), Quat::IDENTITY),
         CarriedAt::Around => (Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY),
     })

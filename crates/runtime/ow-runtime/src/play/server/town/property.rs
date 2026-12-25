@@ -1,0 +1,524 @@
+//! Houses that players buy, and what they keep in them.
+//!
+//! Any house whose front door is drawn is for sale. Whoever owns one rests
+//! there, puts away what they carry and takes it out again, and finds a car
+//! they left outside where they left it. A house is known by where its door
+//! is, so that it is the same one in a save and on a neighbouring server.
+
+use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
+use super::{Panel, REACH_HEIGHT_M, apart};
+use crate::ServerContext;
+use crate::play::server::{PlayServer, Player};
+use ow_agents::compass_words;
+use ow_economy::PropertyRules;
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_inventory::{Inventory, money_text};
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use ow_session::KeptHome;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How often tiles that have come are looked through for doors, in ticks.
+const LOOK_EVERY_TICKS: u64 = 20;
+/// Two doors nearer than this are the same one, in metres.
+const SAME_DOOR_M: f64 = 1.0;
+
+/// A house as it stands on the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct House {
+    /// The step before its front door.
+    door: Geodetic,
+    /// The compass direction the door looks, in radians.
+    outward_rad: f64,
+    /// How much floor it has, in square metres.
+    floor_m2: f64,
+}
+
+/// What a player is doing at the door of a house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::play::server) enum AtHome {
+    /// Looking the house over.
+    Door,
+    /// Putting things away, on this page of what they carry.
+    PutAway(usize),
+    /// Taking things out, on this page of what is kept there.
+    TakeOut(usize),
+}
+
+/// The houses near the players and who owns one, kept as a resource of the
+/// server's world for checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HouseWatch {
+    /// The front doors in the tiles that are held: where each is and the
+    /// compass direction it looks, in radians.
+    pub doors: Vec<(Geodetic, f64)>,
+    /// How many houses the players here own.
+    pub owned: usize,
+}
+
+/// The houses of the tiles the session holds.
+pub(in crate::play::server) struct Houses {
+    pub(in crate::play::server) rules: PropertyRules,
+    found: BTreeMap<TileId, Vec<House>>,
+    ticks: u64,
+}
+
+impl Houses {
+    pub(in crate::play::server) fn new(rules: PropertyRules) -> Self {
+        Self {
+            rules,
+            found: BTreeMap::new(),
+            ticks: 0,
+        }
+    }
+
+    /// The house whose front door is nearest a place and in reach.
+    fn near(&self, place: Geodetic) -> Option<House> {
+        if self.rules.enabled < 0.5 {
+            return None;
+        }
+        self.found
+            .values()
+            .flatten()
+            .map(|house| (house, apart(place, house.door)))
+            .filter(|(_, (flat, up))| *flat <= self.rules.reach_m && up.abs() <= REACH_HEIGHT_M)
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(house, _)| *house)
+    }
+}
+
+fn door_of_home(home: &KeptHome) -> Geodetic {
+    Geodetic::new(home.latitude_rad, home.longitude_rad, home.height_m)
+}
+
+fn is_at(home: &KeptHome, door: Geodetic) -> bool {
+    apart(door_of_home(home), door).0 < SAME_DOOR_M
+}
+
+fn home_at(player: &Player, door: Geodetic) -> Option<&KeptHome> {
+    player.homes.iter().find(|home| is_at(home, door))
+}
+
+impl PlayServer {
+    /// Takes up the doors of the houses in tiles that have come, and forgets
+    /// those of tiles that have gone.
+    pub(in crate::play::server) fn step_houses(&mut self, context: &mut ServerContext<'_>) {
+        self.houses.ticks += 1;
+        if self.houses.rules.enabled < 0.5 || !self.houses.ticks.is_multiple_of(LOOK_EVERY_TICKS) {
+            return;
+        }
+        let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
+        let found = &mut self.houses.found;
+        found.retain(|tile, _| held.contains(tile));
+        for (tile, worked) in self.ground.built_worked() {
+            found.entry(tile.id).or_insert_with(|| {
+                let doors = worked.doors.iter();
+                doors
+                    .map(|door| House {
+                        door: Geodetic::from_degrees(
+                            door.point.latitude_deg,
+                            door.point.longitude_deg,
+                            door.step_m,
+                        ),
+                        outward_rad: door.outward_rad,
+                        floor_m2: door.floor_m2,
+                    })
+                    .collect()
+            });
+        }
+        context.world.insert_resource(HouseWatch {
+            doors: found
+                .values()
+                .flatten()
+                .map(|house| (house.door, house.outward_rad))
+                .collect(),
+            owned: self.players.values().map(|player| player.homes.len()).sum(),
+        });
+    }
+
+    /// Whether a place, in Earth-centred metres, is by the house of someone
+    /// who plays here or will be back soon.
+    pub(in crate::play::server) fn is_by_a_home(&self, at: ow_math::DVec3) -> bool {
+        let within_m = self.houses.rules.keeps_cars_m;
+        self.players
+            .values()
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .any(|home| door_of_home(home).to_ecef().distance(at) <= within_m)
+    }
+
+    /// Whether anyone but this player owns the house with this door.
+    fn is_someone_elses(&self, peer: PeerId, door: Geodetic) -> bool {
+        self.players
+            .iter()
+            .filter(|(other, _)| **other != peer)
+            .flat_map(|(_, player)| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .any(|home| is_at(home, door))
+    }
+
+    /// What the use control would do at the door of a house.
+    pub(super) fn house_prompt(&self, player: &Player) -> Option<String> {
+        let house = self.houses.near(player.place)?;
+        Some(if home_at(player, house.door).is_some() {
+            "Press E to go in at home".to_owned()
+        } else {
+            "Press E to look this house over".to_owned()
+        })
+    }
+
+    /// The use control at the door of a house. Returns whether the press was
+    /// used up.
+    pub(super) fn use_house(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let Some(house) = self.houses.near(player.place) else {
+            return false;
+        };
+        player.panel = Panel::House {
+            house,
+            doing: AtHome::Door,
+            said: String::new(),
+        };
+        true
+    }
+
+    /// Whether a player still stands where they can use a house.
+    pub(super) fn is_at_house(player: &Player, house: &House, rules: &PropertyRules) -> bool {
+        apart(player.place, house.door).0 <= rules.reach_m + 1.0
+    }
+
+    /// The lines a player sees at the door of a house.
+    pub(super) fn house_lines(
+        &self,
+        player: &Player,
+        house: &House,
+        doing: AtHome,
+        said: &str,
+    ) -> Vec<String> {
+        let rules = &self.houses.rules;
+        let money = money_text(player.inventory.money_cents);
+        let floor = format!("{:.0} square metres", house.floor_m2);
+        let Some(home) = home_at(player, house.door) else {
+            let price = rules.price_cents(house.floor_m2);
+            let mut lines = vec![format!("A house of {floor}. You have {money}.")];
+            if !said.is_empty() {
+                lines.push(said.to_owned());
+            }
+            let cannot = if player.inventory.money_cents < price {
+                " (you cannot pay)"
+            } else {
+                ""
+            };
+            lines.push(format!("1 Buy it: {}{cannot}", money_text(price)));
+            lines.push("0 Leave".to_owned());
+            return lines;
+        };
+        let names = |stacks: Vec<(&str, u32)>| -> Vec<String> {
+            stacks
+                .into_iter()
+                .map(|(item, count)| {
+                    let name = self.name_of(item);
+                    if count > 1 {
+                        format!("{name}, {count} of them")
+                    } else {
+                        name.to_owned()
+                    }
+                })
+                .collect()
+        };
+        let stored_kg = self.store_of(home).mass_kg(&self.town.catalogue);
+        let holds = format!("It holds {stored_kg:.1} of {:.0} kg.", rules.stores_kg);
+        let carried = || {
+            names(
+                player
+                    .inventory
+                    .stacks()
+                    .iter()
+                    .map(|stack| (stack.item.as_str(), stack.count))
+                    .collect(),
+            )
+        };
+        let kept = || {
+            names(
+                home.stored
+                    .iter()
+                    .map(|(item, count)| (item.as_str(), *count))
+                    .collect(),
+            )
+        };
+        let (heading, listed, other) = match doing {
+            AtHome::Door => {
+                return vec![
+                    format!("Your house, {floor}. You have {money}."),
+                    if said.is_empty() {
+                        holds
+                    } else {
+                        said.to_owned()
+                    },
+                    "1 Rest".to_owned(),
+                    "2 Put something away".to_owned(),
+                    "3 Take something out".to_owned(),
+                    format!(
+                        "4 Sell the house: {}",
+                        money_text(rules.sells_for_cents(home.paid_cents))
+                    ),
+                    "0 Leave".to_owned(),
+                ];
+            }
+            AtHome::PutAway(page) => (
+                "What will you put away?",
+                page_of(&carried(), page),
+                "9 Take something out",
+            ),
+            AtHome::TakeOut(page) => (
+                "What will you take out?",
+                page_of(&kept(), page),
+                "9 Put something away",
+            ),
+        };
+        let mut lines = vec![
+            holds,
+            if said.is_empty() {
+                heading.to_owned()
+            } else {
+                said.to_owned()
+            },
+        ];
+        lines.extend(listed);
+        lines.push(other.to_owned());
+        lines.push("0 Leave".to_owned());
+        lines
+    }
+
+    /// What is kept in a house, as something that can be weighed. What the
+    /// catalogue does not know stays in the house and weighs nothing.
+    fn store_of(&self, home: &KeptHome) -> Inventory {
+        let mut store = Inventory::new(0, f64::INFINITY);
+        for (item, count) in &home.stored {
+            let _ = store.add(item, *count, &self.town.catalogue);
+        }
+        store
+    }
+
+    /// Acts on a line chosen at the door of a house.
+    pub(super) fn choose_at_house(
+        &mut self,
+        peer: PeerId,
+        (house, doing): (House, AtHome),
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(player) = self.players.get(&peer) else {
+            return;
+        };
+        let home = home_at(player, house.door);
+        let listed = match doing {
+            AtHome::Door => 0,
+            AtHome::PutAway(_) => player.inventory.stacks().len(),
+            AtHome::TakeOut(_) => home.map_or(0, |home| home.stored.len()),
+        };
+        let owned = home.is_some();
+        let (doing, said) = match (doing, line) {
+            (AtHome::Door, 0) if !owned => (doing, self.buy_house(peer, &house, context)),
+            _ if !owned => return,
+            (AtHome::Door, 0) => (doing, self.rest_at_home(peer)),
+            (AtHome::Door, 1) => (AtHome::PutAway(0), String::new()),
+            (AtHome::Door, 2) => (AtHome::TakeOut(0), String::new()),
+            (AtHome::Door, 3) => (doing, self.sell_house(peer, &house, context)),
+            (AtHome::PutAway(page), NEXT_PAGE) if listed > PER_PAGE => {
+                (AtHome::PutAway(page_after(page, listed)), String::new())
+            }
+            (AtHome::TakeOut(page), NEXT_PAGE) if listed > PER_PAGE => {
+                (AtHome::TakeOut(page_after(page, listed)), String::new())
+            }
+            (AtHome::PutAway(_), OTHER_USE) => (AtHome::TakeOut(0), String::new()),
+            (AtHome::TakeOut(_), OTHER_USE) => (AtHome::PutAway(0), String::new()),
+            // The last of a page leaves a shorter list.
+            (AtHome::PutAway(page), line) if line < PER_PAGE => {
+                let chosen = page * PER_PAGE + line;
+                let said = self.put_away(peer, house.door, chosen);
+                let page = if chosen + 1 < listed || line > 0 {
+                    page
+                } else {
+                    0
+                };
+                (AtHome::PutAway(page), said)
+            }
+            (AtHome::TakeOut(page), line) if line < PER_PAGE => {
+                let chosen = page * PER_PAGE + line;
+                let said = self.take_back(peer, house.door, chosen);
+                let page = if chosen + 1 < listed || line > 0 {
+                    page
+                } else {
+                    0
+                };
+                (AtHome::TakeOut(page), said)
+            }
+            _ => return,
+        };
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.panel = Panel::House { house, doing, said };
+        }
+    }
+
+    fn buy_house(
+        &mut self,
+        peer: PeerId,
+        house: &House,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        if self.is_someone_elses(peer, house.door) {
+            return "It is somebody's home already.".to_owned();
+        }
+        let rules = self.houses.rules;
+        let price = rules.price_cents(house.floor_m2);
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        if player.homes.len() as f64 >= rules.most {
+            return "You own as many houses as anyone may.".to_owned();
+        }
+        if player.inventory.pay(price).is_err() {
+            return "You cannot pay for it yet.".to_owned();
+        }
+        player.homes.push(KeptHome {
+            latitude_rad: house.door.latitude_rad,
+            longitude_rad: house.door.longitude_rad,
+            height_m: house.door.height_m,
+            paid_cents: price,
+            stored: Vec::new(),
+        });
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!("a player bought a house for {}", money_text(price)),
+        );
+        "It is yours. Welcome home.".to_owned()
+    }
+
+    fn sell_house(
+        &mut self,
+        peer: PeerId,
+        house: &House,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let rules = self.houses.rules;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        let Some(index) = player.homes.iter().position(|home| is_at(home, house.door)) else {
+            return String::new();
+        };
+        if !player.homes[index].stored.is_empty() {
+            return "Take your things out first.".to_owned();
+        }
+        let home = player.homes.remove(index);
+        let back = rules.sells_for_cents(home.paid_cents);
+        player.inventory.money_cents = player.inventory.money_cents.saturating_add(back);
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!("a player sold a house for {}", money_text(back)),
+        );
+        format!("Sold for {}.", money_text(back))
+    }
+
+    /// A rest at home puts right whatever hurts.
+    fn rest_at_home(&mut self, peer: PeerId) -> String {
+        let rules = self.character_rules;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.character.health = rules.health;
+            player.character.stamina_s = rules.stamina_s;
+            player.fighter.injuries = ow_bodies::Injuries::default();
+        }
+        "You sit down for a while, and feel as good as new.".to_owned()
+    }
+
+    /// Puts all of one kind of thing away.
+    fn put_away(&mut self, peer: PeerId, door: Geodetic, chosen: usize) -> String {
+        let Some(player) = self.players.get(&peer) else {
+            return String::new();
+        };
+        let (Some(home), Some(stack)) = (
+            home_at(player, door),
+            player.inventory.stacks().get(chosen).cloned(),
+        ) else {
+            return String::new();
+        };
+        let name = self.name_of(&stack.item).to_owned();
+        let mut store = self.store_of(home);
+        store.capacity_kg = self.houses.rules.stores_kg;
+        if store
+            .add(&stack.item, stack.count, &self.town.catalogue)
+            .is_err()
+        {
+            return format!("{name}: there is no room for that.");
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        if player.inventory.remove(&stack.item, stack.count).is_err() {
+            return String::new();
+        }
+        if let Some(home) = player.homes.iter_mut().find(|home| is_at(home, door)) {
+            match home.stored.iter_mut().find(|(item, _)| *item == stack.item) {
+                Some((_, count)) => *count = count.saturating_add(stack.count),
+                None => home.stored.push((stack.item, stack.count)),
+            }
+        }
+        format!("{name}: put away.")
+    }
+
+    /// Takes all of one kind of thing out.
+    fn take_back(&mut self, peer: PeerId, door: Geodetic, chosen: usize) -> String {
+        let taken = self
+            .players
+            .get(&peer)
+            .and_then(|player| home_at(player, door))
+            .and_then(|home| home.stored.get(chosen).cloned());
+        let Some((item, count)) = taken else {
+            return String::new();
+        };
+        let name = self.name_of(&item).to_owned();
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        if player
+            .inventory
+            .add(&item, count, &self.town.catalogue)
+            .is_err()
+        {
+            return format!("{name}: you cannot carry that as well.");
+        }
+        if let Some(home) = player.homes.iter_mut().find(|home| is_at(home, door)) {
+            home.stored.retain(|(other, _)| *other != item);
+        }
+        format!("{name}: you have it with you.")
+    }
+
+    /// Where the nearest of a player's houses is, in words, if they own one.
+    pub(super) fn way_home(player: &Player) -> Option<String> {
+        let frame = LocalFrame::at(player.place);
+        player
+            .homes
+            .iter()
+            .map(|home| {
+                let local = frame.to_local(door_of_home(home).to_ecef());
+                (local.x.hypot(local.z), local.x.atan2(-local.z))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(far_m, bearing_rad)| {
+                let far = if far_m < 1_000.0 {
+                    format!("{:.0} m", (far_m / 10.0).round() * 10.0)
+                } else {
+                    format!("{:.1} km", far_m / 1_000.0)
+                };
+                format!(
+                    "Your house is {far} {} of here.",
+                    compass_words(bearing_rad)
+                )
+            })
+    }
+}

@@ -37,6 +37,11 @@ const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
 /// in seconds.
 const SHADOWS_BACK_AFTER_S: f64 = 60.0;
 
+/// How far a player goes before the log says again where they are, in
+/// metres.
+const TOLD_EVERY_M: f64 = 50.0;
+/// The least time between two such lines, in seconds.
+const TOLD_EVERY_S: f64 = 2.0;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -289,6 +294,9 @@ struct Play {
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
     followed: Option<Geodetic>,
+    /// Where the player was when the log last said so, in Earth-centred
+    /// metres, and how many seconds ago that was.
+    told_at: Option<(DVec3, f64)>,
     /// What the player was last seen doing, so a change can be logged.
     activity: Option<PlayerActivity>,
     /// Whether the last line logged for `activity` could say how high the
@@ -382,7 +390,7 @@ impl Play {
         let mut marks = Vec::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::Car | StandIn::Bus,
+                kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
                 color,
                 ..
             } = entity.appearance
@@ -416,6 +424,7 @@ impl EarthViewer {
                 speaking_told: Vec::new(),
                 cars_seen: BTreeMap::new(),
                 followed: None,
+                told_at: None,
                 activity: None,
                 height_logged: false,
                 guide: None,
@@ -607,8 +616,11 @@ impl EarthViewer {
         // An open list is read without names written across it.
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
+        // Nor are the names of the town seen through the walls of a hall.
+        let in_hall = !self.map_on && self.landmarks.indoors(self.camera.eye());
         if self.labels_on
             && !list_open
+            && !in_hall
             && let Some(built) = &self.built
         {
             // Names are not hidden by what stands in front of them, so
@@ -857,8 +869,12 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
-        // A train turns whoever is on it.
-        let carried = (status.activity == PlayerActivity::OnTrain).then(|| {
+        // A train or a carousel turns whoever is on it.
+        let turns = matches!(
+            status.activity,
+            PlayerActivity::OnTrain | PlayerActivity::OnCarousel
+        );
+        let carried = turns.then(|| {
             let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
             let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
             let ahead = frame.direction_to_local(ahead);
@@ -912,6 +928,28 @@ impl EarthViewer {
                     place.longitude_rad.to_degrees(),
                 ),
             );
+        }
+        // So is how far they have come, every so often, for whoever reads
+        // the log of a run to see where it went.
+        let here = followed.transform.translation;
+        let since_s = play.told_at.map_or(0.0, |told| told.1) + context.elapsed_seconds;
+        let went_m = play.told_at.map_or(0.0, |told| told.0.distance(here));
+        if changed || play.told_at.is_none() {
+            play.told_at = Some((here, 0.0));
+        } else if went_m >= TOLD_EVERY_M && since_s >= TOLD_EVERY_S {
+            play.told_at = Some((here, 0.0));
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: still {} at {:.5}, {:.5}, {went_m:.0} m further on",
+                    status.activity.words(),
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees(),
+                ),
+            );
+        } else if let Some(told) = &mut play.told_at {
+            told.1 = since_s;
         }
         // Money changing hands is logged, as is what the player has open.
         if play
@@ -1056,9 +1094,13 @@ impl EarthViewer {
             ..Transform::default()
         };
         context.ports.audio.set_listener(ear, velocity.as_vec3());
-        let around = play
-            .surroundings
-            .at(place, status.activity, self.built.as_ref(), &ground_m);
+        let around = play.surroundings.at(
+            place,
+            status.activity,
+            self.built.as_ref(),
+            &self.config.landmarks,
+            &ground_m,
+        );
         let turning = self.config.wheels.iter().zip(&status.wheels);
         let rides: Vec<Ride> = turning
             .map(|(wheel, state)| {
@@ -1497,10 +1539,13 @@ impl ClientModule for EarthViewer {
         self.lamps.update(
             context.ports,
             self.built.as_mut(),
+            &self.landmarks,
             eye,
-            light.sun_elevation_rad,
+            &light,
             power,
         );
-        context.set_camera(self.camera.camera_desc(ground, light.exposure_ev100));
+        let opened = self.lamps.eye_opens(&self.landmarks, eye, &light, elapsed);
+        let exposure_ev100 = light.exposure_ev100 - opened;
+        context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
     }
 }

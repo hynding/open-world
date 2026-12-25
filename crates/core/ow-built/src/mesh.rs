@@ -2,7 +2,9 @@
 
 use crate::entrance::{add_entrances, add_roof_machines};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
-use crate::paint::PAINT_FROM_LEVEL;
+use crate::fittings::FittingKind;
+use crate::pads::add_pads;
+use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
 use crate::roof::Wings;
 use crate::shopfront::add_shopfronts;
@@ -14,6 +16,8 @@ use ow_math::DVec3;
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
 pub const ROAD_LIFT_M: f64 = 0.08;
+/// The stones a track lies in, as sRGB.
+pub(crate) const BALLAST_COLOR: [u8; 3] = [96, 84, 76];
 /// The sharpest a road corner is widened to keep its width, as a multiple
 /// of the half width. Sharper corners are cut off instead of spiking.
 const MAX_MITER: f64 = 2.5;
@@ -60,8 +64,9 @@ const BREACH_DARK: [u8; 3] = [34, 31, 28];
 const PILES_APART_M: f64 = 6.0;
 /// The most piles one deck has. A larger one has them further apart.
 const MOST_PILES: f64 = 1_200.0;
-/// How thick a pile is, in metres.
-const PILE_M: f64 = 0.45;
+/// How thick a pile is at most, in metres, and as a share of its length:
+/// short ones, such as the posts under a roof, are slimmer.
+const PILE_M: (f64, f64) = (0.45, 0.07);
 /// How far in from the edge of the deck the piles are at least, in metres.
 const PILE_INSET_M: f64 = 0.6;
 /// The colour of piles, as sRGB: old wood, dark with water.
@@ -667,7 +672,7 @@ fn add_underside(
         holds_origin(&around)
     };
     let wood = linear(PILE_COLOR, 1.0);
-    let half = PILE_M / 2.0;
+    let half = PILE_M.0.min(deep_m * PILE_M.1) / 2.0;
     for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
         let x = from_x + PILE_INSET_M + i as f64 * apart;
         let y = from_y + PILE_INSET_M + j as f64 * apart;
@@ -702,7 +707,7 @@ fn add_building(
     building: &Building,
     places: &[&Place],
     lost_walls: u32,
-    is_near: bool,
+    near: Option<&BuiltTile>,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;
@@ -1016,22 +1021,39 @@ fn add_building(
                 mesh.join([pick(a), pick(b), pick(c)]);
             }
             // Nothing stands on a deck but what people put there.
-            if is_near && building.roof != Roof::Deck {
-                add_roof_machines(mesh, &site, &corners, wall_height, draw);
+            if let Some(tile) = near.filter(|_| building.roof != Roof::Deck) {
+                let pads: Vec<Plan> = tile
+                    .standing
+                    .iter()
+                    .filter(|thing| thing.kind == FittingKind::Helipad)
+                    .map(|pad| site.local(pad.point, base))
+                    .map(|(east, north, _)| (east, north))
+                    .collect();
+                add_roof_machines(mesh, &site, &corners, &pads, (wall_height, draw));
             }
         }
     }
 }
 
-/// The mesh of every building in a tile.
+/// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    buildings_mesh_as(tile, &|_| 0)
+    let mut mesh = buildings_only(tile, &|_| 0);
+    mesh.bare_from_here();
+    mesh
 }
 
 /// The mesh of the buildings in a tile, each with the wall sections
 /// knocked out that `lost_walls` names, one bit a section, when asked
-/// with the building's place in the tile's list.
+/// with the building's place in the tile's list. The landing places on them
+/// and on the ground are drawn too.
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+    let mut mesh = buildings_only(tile, lost_walls);
+    add_pads(&mut mesh, tile);
+    mesh.bare_from_here();
+    mesh
+}
+
+fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, building) in tile.buildings.iter().enumerate() {
         let places: Vec<&Place> = tile
@@ -1040,11 +1062,10 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
-        let is_near = tile.id.level >= PAINT_FROM_LEVEL;
-        add_building(&mut mesh, building, &places, lost, is_near);
+        let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
+        add_building(&mut mesh, building, &places, lost, near);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
-    mesh.bare_from_here();
     mesh
 }
 
@@ -1066,7 +1087,7 @@ fn road_color(kind: RoadKind) -> [u8; 3] {
         RoadKind::Residential => [116, 116, 116],
         RoadKind::Service => [128, 126, 122],
         RoadKind::Path => [176, 164, 140],
-        RoadKind::Rail => [96, 84, 76],
+        RoadKind::Rail => BALLAST_COLOR,
         RoadKind::Runway => [84, 84, 88],
     }
 }
@@ -1134,12 +1155,12 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
 }
 
 /// The mesh of every road in a tile. In a tile fine enough for painted lines
-/// the footpaths are left to [`streets_mesh`](crate::streets_mesh), which
-/// knows where they meet a road.
+/// the footpaths and railways are left to
+/// [`streets_mesh`](crate::streets_mesh), which knows where they meet a road.
 pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     let is_painted = tile.id.level >= PAINT_FROM_LEVEL;
-    let kept = |road: &&Road| !(is_painted && road.kind == RoadKind::Path);
+    let kept = |road: &&Road| !(is_painted && matches!(road.kind, RoadKind::Path | RoadKind::Rail));
     for road in tile.roads.iter().filter(kept) {
         add_road(&mut mesh, road);
     }

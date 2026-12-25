@@ -15,7 +15,9 @@ These are starting defaults. All are rebindable, and each mode shows its own pro
 | Car and truck | W and S throttle and brake, A and D steer, Space handbrake, C camera, H horn, L lights | Triggers throttle and brake, left stick steer, A handbrake | Tilt or on-screen wheel, pedals |
 | Two-wheeler | As car, plus Shift and Ctrl to lean forward and back | As car, plus left stick up and down to lean | As car |
 | Boat | As car, with trim on R and V | As car | As car |
-| Helicopter | W and S collective, mouse or arrows cyclic, A and D pedals | Left stick collective and pedals, right stick cyclic | Two on-screen sticks |
+| Helicopter | W and S lean, A and D turn, Space climb, C descend, hands off hover | Left stick collective and pedals, right stick cyclic | Two on-screen sticks |
+| Sailing dinghy | W hauls the sail in, let go it flies, A and D steer | Right trigger sheet, left stick rudder | One on-screen stick |
+| Jet ski | W and S throttle, A and D bars | Triggers throttle, left stick bars | One on-screen stick |
 | Plane | W and S throttle, mouse or arrows pitch and roll, A and D rudder, G gear, V flaps | Triggers throttle, left stick pitch and roll, bumpers rudder | Tilt, throttle slider |
 | Parachute and wingsuit | W and S pitch, A and D turn, Space deploy or flare | Left stick, A deploy or flare | Tilt, one button |
 | Jetpack | Space thrust, Ctrl descend, WASD direction | Right trigger thrust, left stick direction | Thrust button and pad |

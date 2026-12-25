@@ -211,6 +211,7 @@ impl PlayServer {
         };
         made_of.extend(self.cars.iter().map(|unit| (unit.body, Material::Steel)));
         made_of.extend(self.traffic.bodies().map(|body| (body, Material::Steel)));
+        made_of.extend(self.trams.bodies().map(|body| (body, Material::Steel)));
         let people = self.players.values().filter_map(|player| player.body);
         made_of.extend(people.map(|body| (body, Material::Fabric)));
         for contact in &contacts {

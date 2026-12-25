@@ -18,6 +18,11 @@ rule_struct! {
         arms_n: 500.0,
         /// The share of their speed someone with the heaviest load keeps.
         loaded_pace: 0.5,
+        /// What a bag may weigh before it slows whoever carries it, in
+        /// kilograms.
+        bag_free_kg: 60.0,
+        /// The share of their speed someone with the fullest bag keeps.
+        bag_pace: 0.7,
         /// The energy a throw gives something, in joules.
         throw_j: 140.0,
         /// The fastest anything heavy is thrown, in metres per second.
@@ -25,7 +30,7 @@ rule_struct! {
         /// How long a tow rope is, in metres.
         rope_m: 4.0,
         /// The pull that parts a tow rope, in newtons.
-        rope_breaks_n: 9000.0,
+        rope_breaks_n: 20000.0,
     }
 }
 
@@ -37,6 +42,8 @@ const PUT_RIGHT: f64 = 0.4;
 /// How stiff a rope is, as the turns per second, in radians, of what hangs
 /// on it.
 const ROPE_RAD_S: f64 = 12.0;
+/// The most force a rope takes to stretch by a metre, in newtons.
+const ROPE_STIFF_N_M: f64 = 12_000.0;
 /// How much of a rope's swing in and out is taken away: 1 is all of it.
 const ROPE_DAMPS: f64 = 0.8;
 
@@ -51,6 +58,14 @@ impl HandlingRules {
     pub fn pace(&self, mass_kg: f64) -> f64 {
         let load = (mass_kg / self.lift_kg.max(1e-3)).clamp(0.0, 1.0);
         1.0 - load * (1.0 - self.loaded_pace.clamp(0.0, 1.0))
+    }
+
+    /// The share of their usual speed someone keeps whose bag weighs
+    /// `mass_kg`, when it may weigh `most_kg` at the most.
+    pub fn pace_with_bag(&self, mass_kg: f64, most_kg: f64) -> f64 {
+        let free_kg = self.bag_free_kg.max(0.0);
+        let over = ((mass_kg - free_kg) / (most_kg - free_kg).max(1e-3)).clamp(0.0, 1.0);
+        1.0 - over * (1.0 - self.bag_pace.clamp(0.0, 1.0))
     }
 
     /// How fast something of `mass_kg` is thrown, in metres per second.
@@ -89,8 +104,10 @@ impl HandlingRules {
         }
         let (a, b) = masses_kg;
         let shared_kg = a * b / (a + b).max(1e-6);
-        let spring = ROPE_RAD_S * ROPE_RAD_S * past_m;
-        let damping = 2.0 * ROPE_DAMPS * ROPE_RAD_S * parting_m_s;
+        // A rope gives the more, the heavier what hangs on it.
+        let rad_s = ROPE_RAD_S.min((ROPE_STIFF_N_M / shared_kg.max(1e-6)).sqrt());
+        let spring = rad_s * rad_s * past_m;
+        let damping = 2.0 * ROPE_DAMPS * rad_s * parting_m_s;
         // A rope only ever pulls.
         (shared_kg * (spring + damping)).max(0.0)
     }
@@ -115,6 +132,16 @@ mod tests {
         }
         assert!((at - hands).length() < 0.02, "{at:?}");
         assert!(velocity.length() < 0.05);
+    }
+
+    #[test]
+    fn a_bag_slows_only_once_it_is_heavy() {
+        let rules = HandlingRules::default();
+        assert_eq!(rules.pace_with_bag(56.0, 90.0), 1.0);
+        assert!((rules.pace_with_bag(75.0, 90.0) - 0.85).abs() < 1e-9);
+        assert!((rules.pace_with_bag(120.0, 90.0) - 0.7).abs() < 1e-9);
+        // A bag that may never weigh more than what is free slows nobody.
+        assert_eq!(rules.pace_with_bag(40.0, 40.0), 1.0);
     }
 
     #[test]
