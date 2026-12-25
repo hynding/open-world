@@ -13,7 +13,7 @@ use ow_math::DVec3;
 
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
-pub const ROAD_LIFT_M: f64 = 0.25;
+pub const ROAD_LIFT_M: f64 = 0.08;
 /// The sharpest a road corner is widened to keep its width, as a multiple
 /// of the half width. Sharper corners are cut off instead of spiking.
 const MAX_MITER: f64 = 2.5;
@@ -1031,10 +1031,14 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
     }
 }
 
-/// The mesh of every road in a tile.
+/// The mesh of every road in a tile. In a tile fine enough for painted lines
+/// the footpaths are left to [`streets_mesh`](crate::streets_mesh), which
+/// knows where they meet a road.
 pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    for road in &tile.roads {
+    let is_painted = tile.id.level >= PAINT_FROM_LEVEL;
+    let kept = |road: &&Road| !(is_painted && road.kind == RoadKind::Path);
+    for road in tile.roads.iter().filter(kept) {
         add_road(&mut mesh, road);
     }
     mesh
