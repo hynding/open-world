@@ -27,6 +27,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, SaveGame};
+use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How often the trees around the players are looked over, in ticks.
@@ -356,6 +357,7 @@ impl Trunk {
 /// A loose piece of something broken.
 struct PieceUnit {
     body: Option<BodyId>,
+    material: Material,
     entity: Entity,
     life: Debris,
 }
@@ -541,12 +543,25 @@ impl Damage {
         self.trunks.len()
     }
 
+    /// What each body of what stands or lies loose is made of.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
+        let trunks = self.trunks.values();
+        trunks
+            .filter_map(|trunk| Some((trunk.body?, trunk.top.material())))
+            .chain(
+                self.pieces
+                    .iter()
+                    .filter_map(|piece| Some((piece.body?, piece.material))),
+            )
+    }
+
     /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()
     }
 
-    /// Puts one loose piece into the world.
+    /// Puts one loose piece into the world, made of a material and as heavy
+    /// for its size as said, in kilograms per cubic metre.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn throw(
         &mut self,
@@ -554,7 +569,7 @@ impl Damage {
         transform: Transform,
         shape: Shape,
         look: (PrimitiveShape, Vec3, [f32; 4]),
-        density_kg_m3: f32,
+        (material, density_kg_m3): (Material, f32),
         velocity: Vec3,
         spin: Vec3,
     ) {
@@ -583,6 +598,7 @@ impl Damage {
         );
         self.pieces.push_back(PieceUnit {
             body,
+            material,
             entity,
             life: Debris::new(),
         });
@@ -629,7 +645,10 @@ impl Damage {
                     half_extents_m: whole * 0.5,
                 },
                 (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
-                (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                (
+                    trunk.top.material(),
+                    (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                ),
                 velocity,
                 spin,
             );
@@ -649,7 +668,10 @@ impl Damage {
                     half_extents_m: whole * 0.5,
                 },
                 (PrimitiveShape::Cuboid, whole, POST_COLOR),
-                POST_MASS_KG as f32 / (whole.x * whole.y * whole.z).max(1e-3),
+                (
+                    Material::Aluminium,
+                    POST_MASS_KG as f32 / (whole.x * whole.y * whole.z).max(1e-3),
+                ),
                 velocity,
                 spin,
             );
@@ -661,7 +683,7 @@ impl Damage {
                     half_extents_m: LAMP_SIZE_M * 0.5,
                 },
                 (PrimitiveShape::Cuboid, LAMP_SIZE_M, LAMP_COLOR),
-                LAMP_DENSITY_KG_M3,
+                (Material::Glass, LAMP_DENSITY_KG_M3),
                 velocity,
                 spin,
             );
@@ -681,7 +703,7 @@ impl Damage {
                     half_extents_m: log.size * 0.5,
                 },
                 (PrimitiveShape::Cuboid, log.size, BARK_COLOR),
-                Material::Plant.density_kg_m3() as f32,
+                (Material::Wood, Material::Plant.density_kg_m3() as f32),
                 velocity,
                 spin,
             );
@@ -706,7 +728,7 @@ impl Damage {
                     Vec3::splat(crown_m * 2.0),
                     LEAF_COLOR,
                 ),
-                CROWN_DENSITY_KG_M3,
+                (Material::Plant, CROWN_DENSITY_KG_M3),
                 velocity,
                 Vec3::ZERO,
             );
@@ -753,7 +775,7 @@ impl Damage {
                     half_extents_m: size * 0.5,
                 },
                 (PrimitiveShape::Cuboid, size, color),
-                density_kg_m3,
+                (trunk.top.material(), density_kg_m3),
                 along * FITTING_KEEP_SPEED + up * PIECES_LIFT_M_S,
                 up.cross(way) * TOPPLE_RAD_S,
             );
@@ -1025,6 +1047,11 @@ impl PlayServer {
                     struck_at *= keeps;
                     if let Some(trunk) = self.damage.drop_trunk(key, context.ports.physics.as_mut())
                     {
+                        self.noise.make(
+                            NoiseKind::Broke(top.material()),
+                            trunk.foot_ecef,
+                            to_fell_j,
+                        );
                         self.damage.fell(key, &trunk, struck_at, context);
                     }
                     context.ports.telemetry.log(
@@ -1070,6 +1097,11 @@ impl PlayServer {
             if share <= 0.0 {
                 continue;
             }
+            self.noise.make(
+                NoiseKind::Broke(Material::Steel),
+                unit.place.to_ecef(),
+                impact_energy_j(car_mass_kg, lost_m_s),
+            );
             let was = unit.health;
             unit.health = (unit.health - share).max(0.0);
             unit.mending = false;
@@ -1113,11 +1145,6 @@ impl PlayServer {
         {
             self.step_fire(dt * super::fire::FIRE_EVERY_TICKS as f64, context);
         }
-        // Blows are counted above from where things are, the same on every
-        // adapter. Nothing reads the adapter's own list of contacts yet;
-        // taking it each tick keeps it from growing for ever.
-        let _ = context.ports.physics.drain_contacts();
-
         // Tell each player what is not as built, whole, whenever it has
         // changed and once when they join.
         let change = self.damage.book.revision();

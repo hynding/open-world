@@ -61,6 +61,8 @@ const BARS_M: (f64, f64) = (0.6, 2.4);
 const BAR_M: (f64, f64) = (0.45, 1.0);
 /// The narrowest road whose cars go both ways, in metres.
 const TWO_WAY_FROM_M: f64 = 5.0;
+/// Trodden earth and old concrete, as sRGB.
+const PATH_COLOR: [u8; 3] = [160, 153, 140];
 /// Concrete, as sRGB.
 const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
 /// The edge of the concrete, as sRGB.
@@ -99,6 +101,8 @@ struct Strip {
     dashes: Option<(f64, f64)>,
     /// How far it keeps from the edge of every other road, in metres.
     clear_m: f64,
+    /// Whether it keeps off the pavements beside other roads as well.
+    off_pavements: bool,
     /// Whether its outer side is drawn down to the ground.
     skirt: bool,
 }
@@ -112,6 +116,7 @@ impl Strip {
             color,
             dashes,
             clear_m: LINE_STOPS_M,
+            off_pavements: false,
             skirt: false,
         }
     }
@@ -124,6 +129,7 @@ impl Strip {
             color,
             dashes: None,
             clear_m: 0.0,
+            off_pavements: false,
             skirt: false,
         }
     }
@@ -179,10 +185,15 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
                 strips.extend([line, line.across()]);
             }
         }
+        // A footpath stops at a pavement, which is walked on from there, and
+        // does not lie across a road.
+        RoadKind::Path => strips.push(Strip {
+            off_pavements: true,
+            ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
+        }),
         RoadKind::Motorway
         | RoadKind::Residential
         | RoadKind::Service
-        | RoadKind::Path
         | RoadKind::Rail
         | RoadKind::Runway => {}
     }
@@ -213,9 +224,24 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
 /// A place on the plan of a tile, in metres east and north of its middle.
 pub(crate) type Plan = (f64, f64);
 
-/// A straight stretch of road: the road's number, the ends, and half the
-/// width in metres, and how high it is, in metres.
-type Stretch = (usize, Plan, Plan, f64, f64);
+/// A straight stretch of road.
+struct Stretch {
+    /// The number of its road.
+    road: usize,
+    from: Plan,
+    to: Plan,
+    /// Half its width, in metres.
+    half_m: f64,
+    /// How far beyond its edge the pavement ends, in metres, or none.
+    beside_m: f64,
+    height_m: f64,
+}
+
+impl Stretch {
+    fn is_near(&self, at: Plan, clear_m: f64) -> bool {
+        within_of_stretch(at, self.from, self.to, self.half_m + clear_m)
+    }
+}
 
 /// What is in the way of a strip, by the squares of the plan it touches.
 #[derive(Default)]
@@ -291,14 +317,22 @@ impl InTheWay {
                 continue;
             }
             let half_m = f64::from(road.width_m) * 0.5;
+            let beside_m = pavement(road.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
             for (pair, points) in line.windows(2).zip(road.points.windows(2)) {
                 let ([a, b], [from, to]) = (pair, points) else {
                     continue;
                 };
                 let height_m = f64::from(from.height_m + to.height_m) * 0.5;
-                for square in squares(pair, half_m + LINE_STOPS_M) {
+                for square in squares(pair, half_m + LINE_STOPS_M.max(beside_m)) {
                     let here = found.roads.entry(square).or_default();
-                    here.push((number, *a, *b, half_m, height_m));
+                    here.push(Stretch {
+                        road: number,
+                        from: *a,
+                        to: *b,
+                        half_m,
+                        beside_m,
+                        height_m,
+                    });
                 }
             }
         }
@@ -319,13 +353,23 @@ impl InTheWay {
     /// Whether a place beside or on the road `own`, `height_m` metres high,
     /// is outdoors and at least `clear_m` metres from the edge of every
     /// other road that is not above or below it.
-    pub(crate) fn clear(&self, (at, height_m): (Plan, f64), own: usize, clear_m: f64) -> bool {
+    pub(crate) fn clear(&self, at: (Plan, f64), own: usize, clear_m: f64) -> bool {
+        self.clear_of(at, own, &|_| clear_m)
+    }
+
+    /// The same with the distance to keep given for each road.
+    fn clear_of(
+        &self,
+        (at, height_m): (Plan, f64),
+        own: usize,
+        clear_m: &dyn Fn(&Stretch) -> f64,
+    ) -> bool {
         let here = square(at);
         let crossed = self.roads.get(&here).is_some_and(|roads| {
-            roads.iter().any(|(number, a, b, half_m, other_m)| {
-                *number != own
-                    && (other_m - height_m).abs() < OVER_OR_UNDER_M
-                    && within_of_stretch(at, *a, *b, half_m + clear_m)
+            roads.iter().any(|other| {
+                other.road != own
+                    && (other.height_m - height_m).abs() < OVER_OR_UNDER_M
+                    && other.is_near(at, clear_m(other))
             })
         });
         let indoors = || {
@@ -345,9 +389,9 @@ impl InTheWay {
     /// road but `own`, however high.
     pub(crate) fn clear_below(&self, at: Plan, own: usize, clear_m: f64) -> bool {
         !self.roads.get(&square(at)).is_some_and(|roads| {
-            roads.iter().any(|(number, a, b, half_m, _)| {
-                *number != own && within_of_stretch(at, *a, *b, half_m + clear_m)
-            })
+            roads
+                .iter()
+                .any(|other| other.road != own && other.is_near(at, clear_m))
         })
     }
 }
@@ -467,7 +511,13 @@ impl Laid {
                         point.at.0 + point.left.0 * out_m,
                         point.at.1 + point.left.1 * out_m,
                     );
-                    way.clear((at, point.height_m), own, strip.clear_m)
+                    way.clear_of((at, point.height_m), own, &|other| {
+                        if strip.off_pavements {
+                            strip.clear_m.max(other.beside_m)
+                        } else {
+                            strip.clear_m
+                        }
+                    })
                 })
             });
             match (clear, began) {
@@ -816,6 +866,28 @@ mod tests {
             of(PAVEMENT_COLOR, &painted(&tile, &[])).iter().find(inside),
             None
         );
+    }
+
+    #[test]
+    fn a_footpath_stops_at_the_pavement_on_each_side_of_a_road() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Major;
+        let half_m = f64::from(tile.roads[0].width_m) * 0.5;
+        let mut path = tile.roads[0].clone();
+        path.points = [-30.0, 30.0]
+            .map(|north_m| RoadPoint {
+                point: GeoPoint::new(-118.4986 + 20.0 / 92_300.0, 34.0086 + north_m / 110_900.0),
+                height_m: 12.0,
+            })
+            .to_vec();
+        path.width_m = 2.0;
+        path.kind = RoadKind::Path;
+        tile.roads.push(path);
+        let path = of(PATH_COLOR, &painted(&tile, &[]));
+        assert!(path.iter().any(|at| at.1 > 0.0) && path.iter().any(|at| at.1 < 0.0));
+        for at in &path {
+            assert!(at.1.abs() > half_m + 2.6, "{at:?}");
+        }
     }
 
     #[test]

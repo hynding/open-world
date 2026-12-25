@@ -1,7 +1,7 @@
 //! The fronts of shops: a wide window on each side of the door, with an
 //! awning over them.
 
-use crate::facade::{WallWindows, clear_pane_uv};
+use crate::facade::{Front as FacadeFront, WallWindows, clear_pane_uv};
 use crate::mesh::{
     BuiltMesh, DoorInWall, Site, door_in_wall, is_knocked_in, linear, local_corners, tone_of,
 };
@@ -135,7 +135,8 @@ pub(crate) fn add_shopfronts(
         // of the bays the front reaches into.
         let plain = linear(building.wall_color, tone_of(first));
         let (bay_m, storey_m) =
-            WallWindows::on(door.length, wall_height, 0.0, 0).map_or((1.0, 0.0), |w| w.cell_m());
+            WallWindows::on(FacadeFront::Stucco, door.length, wall_height, 0.0, 0)
+                .map_or((1.0, 0.0), |w| w.cell_m());
         let plain_top_m = (AWNING_M.0).max(storey_m - floor_m);
         let inner = door.width * 0.5 + FROM_DOOR_M;
         let mut reach = (door.width * 0.5, door.width * 0.5);

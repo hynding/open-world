@@ -5,10 +5,14 @@
 //! digest of the world every so often. A server that plays a recording
 //! back takes its players and their controls from it and not from the
 //! network, takes the same digests, and keeps a [`ReplayOutcome`] as a
-//! resource saying whether they matched.
+//! resource saying whether they matched. Where the replay strays, as it
+//! may on another build, it is held to the recording's marks.
 
 use super::PlayServer;
-use crate::play::replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
+use crate::play::course::{MARK_EVERY_TICKS, Mark};
+use crate::play::replay::{
+    DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs,
+};
 use crate::{PlayerInputs, ServerContext};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
@@ -18,6 +22,8 @@ use ow_port_telemetry::Severity;
 pub(super) struct Playback {
     ticks: Vec<TickInputs>,
     digests: Vec<(u64, u64)>,
+    marks: Vec<Mark>,
+    recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
 }
@@ -27,9 +33,10 @@ impl PlayServer {
     /// session did and takes its players and their controls from the
     /// recording. `wheels` are the big wheels of the world, `courts` its
     /// volleyball courts and `landmarks` its landmarks, none of which a
-    /// recording holds.
+    /// recording holds, and `build` is what [`crate::play::PlayConfig::build`] is here.
     pub fn replaying(
         recording: &Recording,
+        build: &str,
         wheels: Vec<crate::PlacedWheel>,
         courts: Vec<super::PlacedCourt>,
         landmarks: Vec<crate::PlacedLandmark>,
@@ -38,10 +45,13 @@ impl PlayServer {
         config.wheels = wheels;
         config.courts = courts;
         config.landmarks = landmarks;
+        config.build = build.to_owned();
         let mut server = Self::new(config);
         server.playback = Some(Playback {
             ticks: recording.ticks.clone(),
             digests: recording.digests.clone(),
+            marks: recording.marks.clone(),
+            recorded_with: recording.maker.clone(),
             at: 0,
         });
         Ok(server)
@@ -149,9 +159,9 @@ impl PlayServer {
         if self.config.record {
             if context.world.resource::<Recording>().is_none() {
                 let rate = 1.0 / context.clock.step_seconds().max(1e-9);
-                context
-                    .world
-                    .insert_resource(Recording::of(&self.config_at_start, rate));
+                let mut recording = Recording::of(&self.config_at_start, rate);
+                recording.maker.physics = context.ports.physics.capabilities().adapter_name;
+                context.world.insert_resource(recording);
             }
             let ticks = context
                 .world
@@ -161,7 +171,11 @@ impl PlayServer {
             let digest = ticks
                 .is_multiple_of(DIGEST_EVERY_TICKS)
                 .then(|| self.digest(seconds));
+            let mark = ticks
+                .is_multiple_of(MARK_EVERY_TICKS)
+                .then(|| self.mark(ticks, context));
             if let Some(recording) = context.world.resource_mut::<Recording>() {
+                recording.marks.extend(mark);
                 recording.ticks.push(
                     peers
                         .iter()
@@ -185,9 +199,27 @@ impl PlayServer {
             .iter()
             .find(|(tick, _)| *tick == ticks)
             .map(|(_, digest)| *digest);
+        // Marks come in the order of their ticks.
+        let mark = playback
+            .marks
+            .binary_search_by_key(&ticks, |mark| mark.tick)
+            .ok()
+            .and_then(|index| playback.marks.get(index))
+            .cloned();
+        let recorded_with = playback.recorded_with.clone();
         let mine = recorded.map(|_| self.digest(seconds));
+        // Only once the world has been compared as it came out.
+        let held = mark.map(|mark| self.hold_to(&mark, context));
         if context.world.resource::<ReplayOutcome>().is_none() {
-            context.world.insert_resource(ReplayOutcome::default());
+            let played_with = Maker {
+                build: self.config.build.clone(),
+                physics: context.ports.physics.capabilities().adapter_name,
+            };
+            context.world.insert_resource(ReplayOutcome {
+                recorded_with,
+                played_with,
+                ..ReplayOutcome::default()
+            });
         }
         let Some(outcome) = context.world.resource_mut::<ReplayOutcome>() else {
             return;
@@ -196,6 +228,12 @@ impl PlayServer {
             return;
         }
         outcome.ticks = ticks;
+        if let Some(held) = held {
+            outcome.marks += 1;
+            outcome.strayed_m = outcome.strayed_m.max(held.strayed_m);
+            outcome.put_back += held.put_back;
+            outcome.astray += held.astray;
+        }
         let mut line = None;
         if let (Some(recorded), Some(mine)) = (recorded, mine) {
             outcome.compared += 1;
@@ -220,6 +258,23 @@ impl PlayServer {
                         "the replay matched the recording: {ticks} ticks ({seconds:.1} s) \
                          and {} digests of the world, all the same",
                         outcome.compared
+                    ),
+                ));
+            } else {
+                line = Some((
+                    Severity::Info,
+                    format!(
+                        "the replay {} the recorded course: {} marks passed, never more than \
+                         {:.2} m off, put back {} times, astray at {}",
+                        if outcome.kept_course() {
+                            "kept to"
+                        } else {
+                            "left"
+                        },
+                        outcome.marks,
+                        outcome.strayed_m,
+                        outcome.put_back,
+                        outcome.astray
                     ),
                 ));
             }

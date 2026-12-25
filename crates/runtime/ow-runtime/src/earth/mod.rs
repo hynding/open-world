@@ -11,6 +11,7 @@ mod built;
 mod camera;
 mod clouds;
 mod guide;
+mod hearing;
 mod labels;
 mod lamps;
 mod landmarks;

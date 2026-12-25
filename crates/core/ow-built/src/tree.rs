@@ -1,0 +1,435 @@
+//! Trees as they look from the street: crowns of several clumps of leaves,
+//! cones in tiers, and palms with fronds. From further off `mesh.rs` draws each
+//! as a plain solid.
+
+use crate::mesh::{
+    BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
+    TRUNK_RADIUS_SHARE, linear, variation,
+};
+use crate::tile::{Tree, TreeKind};
+use ow_math::SeededRng;
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+/// How many sides a trunk has, and how many pieces one above another.
+const TRUNK_SIDES: usize = 5;
+const TRUNK_PIECES: usize = 2;
+/// How far the top of a trunk is from over its foot, of its height, at most.
+const LEAN: f64 = 0.03;
+/// How many clumps of leaves a crown has.
+const CLUMPS: usize = 4;
+/// How many sides a clump has, and how many rings of them between its poles.
+const CLUMP_SIDES: usize = 6;
+const CLUMP_RINGS: usize = 2;
+/// How much a clump is lumpy: the most a corner is moved in or out, as a share
+/// of the clump's radius.
+const LUMPY: f64 = 0.2;
+/// How many tiers a conifer has, and sides each.
+const TIERS: usize = 4;
+const TIER_SIDES: usize = 7;
+/// How many fronds a palm has.
+const FRONDS: usize = 12;
+/// How much darker the underside and the heart of a crown are.
+const SHADED: f64 = 0.5;
+
+/// Colours of leaves and needles, as sRGB: every tree takes one of its kind's.
+const LEAVES: [[u8; 3]; 5] = [
+    [66, 98, 46],
+    [84, 110, 52],
+    [52, 84, 48],
+    [96, 108, 62],
+    [74, 92, 40],
+];
+const NEEDLES: [[u8; 3]; 2] = [[42, 74, 48], [52, 78, 44]];
+const FRONDS_COLOR: [[u8; 3]; 2] = [[82, 112, 54], [70, 104, 52]];
+/// The dead fronds that hang under a palm's crown.
+const SKIRT_COLOR: [u8; 3] = [128, 104, 70];
+const BARK: [u8; 3] = [92, 72, 54];
+const PALM_BARK: [u8; 3] = [122, 104, 84];
+
+/// A tree in the making.
+struct Growing<'a> {
+    mesh: &'a mut BuiltMesh,
+    site: Site,
+    rng: SeededRng,
+    height: f64,
+    radius: f64,
+    /// Whether it is on fire: then its colour is the flames'.
+    burning: bool,
+}
+
+/// Adds a tree as it looks from near.
+pub(crate) fn add_near_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
+    let height = f64::from(tree.height_m);
+    let radius = f64::from(tree.crown_radius_m);
+    if !(height.is_finite() && height > 0.0 && radius.is_finite() && radius > 0.0) {
+        return;
+    }
+    let mut growing = Growing {
+        mesh,
+        site: Site::at(tree.point, f64::from(tree.base_m)),
+        rng: SeededRng::new((f64::from(variation(tree.point)) * 1e9) as u64),
+        height,
+        radius,
+        burning,
+    };
+    match tree.kind {
+        TreeKind::Broadleaf => growing.broadleaf(),
+        TreeKind::Conifer => growing.conifer(),
+        TreeKind::Palm => growing.palm(),
+    }
+}
+
+impl Growing<'_> {
+    /// A leaf colour, so much brighter or darker.
+    fn leaf(&self, color: [u8; 3], tone: f64) -> [f32; 4] {
+        if self.burning {
+            // Brighter than anything the sun lights, so it glows at night.
+            let [r, g, b, a] = linear(FLAME_COLOR, tone.clamp(0.7, 1.2) as f32);
+            return [r * FLAME_GLOW, g * FLAME_GLOW, b * FLAME_GLOW, a];
+        }
+        linear(color, tone as f32)
+    }
+
+    fn one_of<const N: usize>(&mut self, colors: &[[u8; 3]; N]) -> [u8; 3] {
+        let index = (self.rng.range(0.0, 1.0) * N as f64) as usize;
+        colors.get(index).copied().unwrap_or(BARK)
+    }
+
+    fn vertex(
+        &mut self,
+        (east, north, up): (f64, f64, f64),
+        normal: (f64, f64, f64),
+        color: [f32; 4],
+    ) -> Option<u32> {
+        let at = self.site.world(east, north, up);
+        let normal = self
+            .site
+            .world(east + normal.0, north + normal.1, up + normal.2)
+            - at;
+        self.mesh.vertex(at, normal, color)
+    }
+
+    /// The trunk up to a height, in metres. Gives where its top is, in metres
+    /// east and north of its foot.
+    fn trunk(&mut self, top_m: f64, taper: f64, color: [u8; 3]) -> (f64, f64) {
+        let color = if self.burning { CHARRED_COLOR } else { color };
+        let color = linear(color, self.rng.range(0.85, 1.15) as f32);
+        let radius = (self.height * TRUNK_RADIUS_SHARE).max(LEAST_TRUNK_RADIUS_M);
+        let way = self.rng.range(0.0, TAU);
+        let far = self.rng.range(0.0, LEAN) * self.height;
+        let mut below: Option<Vec<Option<u32>>> = None;
+        for piece in 0..=TRUNK_PIECES {
+            let share = piece as f64 / TRUNK_PIECES as f64;
+            // It leans more the higher it is.
+            let off = far * share * share;
+            let wide = radius * (1.0 - (1.0 - taper) * share);
+            let ring: Vec<Option<u32>> = (0..TRUNK_SIDES)
+                .map(|side| {
+                    let (sin, cos) = (way + TAU * side as f64 / TRUNK_SIDES as f64).sin_cos();
+                    self.vertex(
+                        (
+                            way.cos() * off + cos * wide,
+                            way.sin() * off + sin * wide,
+                            top_m * share,
+                        ),
+                        (cos, sin, 0.0),
+                        color,
+                    )
+                })
+                .collect();
+            if let Some(below) = &below {
+                self.sew(below, &ring);
+            }
+            below = Some(ring);
+        }
+        (way.cos() * far, way.sin() * far)
+    }
+
+    /// Joins two rings of as many vertices, the second above the first.
+    fn sew(&mut self, low: &[Option<u32>], high: &[Option<u32>]) {
+        let count = low.len().min(high.len());
+        let pick = |ring: &[Option<u32>], index: usize| ring.get(index % count).copied().flatten();
+        for index in 0..count {
+            let (a, b) = (pick(low, index), pick(low, index + 1));
+            let (c, d) = (pick(high, index + 1), pick(high, index));
+            self.mesh.join([a, b, c]);
+            self.mesh.join([a, c, d]);
+        }
+    }
+
+    /// A lumpy ball of leaves. `middle` is the crown's, from which its light
+    /// and dark are measured; nothing of it is higher than the tree.
+    fn clump(
+        &mut self,
+        at: (f64, f64, f64),
+        (wide, high): (f64, f64),
+        color: [u8; 3],
+        crown_m: (f64, f64),
+    ) {
+        let turn = self.rng.range(0.0, TAU);
+        let tone = self.rng.range(0.85, 1.15);
+        let top_m = self.height;
+        let place = |growing: &mut Self, out: f64, up: f64, angle: f64| {
+            let bump = 1.0 + growing.rng.range(-LUMPY, LUMPY);
+            let (sin, cos) = angle.sin_cos();
+            let normal = (cos * out, sin * out, up);
+            let height = (at.2 + up * high * bump).min(top_m);
+            let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
+            let color = growing.leaf(color, tone * (SHADED + (1.15 - SHADED) * lit));
+            growing.vertex(
+                (
+                    at.0 + cos * out * wide * bump,
+                    at.1 + sin * out * wide * bump,
+                    height,
+                ),
+                normal,
+                color,
+            )
+        };
+        let foot = place(self, 0.0, -1.0, 0.0);
+        let rings: Vec<Vec<Option<u32>>> = (1..=CLUMP_RINGS)
+            .map(|ring| {
+                let tilt = FRAC_PI_2 * (2.0 * ring as f64 / (CLUMP_RINGS + 1) as f64 - 1.0);
+                (0..CLUMP_SIDES)
+                    .map(|side| {
+                        let half = ring as f64 * 0.5;
+                        let angle = turn + TAU * (side as f64 + half) / CLUMP_SIDES as f64;
+                        place(self, tilt.cos(), tilt.sin(), angle)
+                    })
+                    .collect()
+            })
+            .collect();
+        let top = place(self, 0.0, 1.0, 0.0);
+        for pair in rings.windows(2) {
+            if let [low, high] = pair {
+                self.sew(low, high);
+            }
+        }
+        for side in 0..CLUMP_SIDES {
+            let next = (side + 1) % CLUMP_SIDES;
+            let pick = |ring: Option<&Vec<Option<u32>>>, index: usize| {
+                ring.and_then(|ring| ring.get(index)).copied().flatten()
+            };
+            self.mesh
+                .join([pick(rings.first(), next), pick(rings.first(), side), foot]);
+            self.mesh
+                .join([pick(rings.last(), side), pick(rings.last(), next), top]);
+        }
+    }
+
+    fn broadleaf(&mut self) {
+        let (height, radius) = (self.height, self.radius);
+        let color = self.one_of(&LEAVES);
+        let top = self.trunk(height * 0.5, 0.6, BARK);
+        // The crown is from a third of the way up to the top.
+        let crown = (height * 0.32, height);
+        let thick = (crown.1 - crown.0) * 0.5;
+        let turn = self.rng.range(0.0, TAU);
+        self.clump(
+            (top.0, top.1, crown.1 - thick * 0.72),
+            (radius * 0.72, thick * 0.72),
+            color,
+            crown,
+        );
+        for clump in 1..CLUMPS {
+            let angle = turn + TAU * clump as f64 / (CLUMPS - 1) as f64;
+            let share = self.rng.range(0.5, 0.64);
+            let out = radius * (1.0 - share);
+            let up = crown.0 + thick * self.rng.range(0.6, 1.0);
+            self.clump(
+                (top.0 + angle.cos() * out, top.1 + angle.sin() * out, up),
+                (radius * share, thick * share),
+                color,
+                crown,
+            );
+        }
+    }
+
+    fn conifer(&mut self) {
+        let (height, radius) = (self.height, self.radius);
+        let color = self.one_of(&NEEDLES);
+        let turn = self.rng.range(0.0, TAU);
+        self.trunk(height * 0.4, 0.7, BARK);
+        for tier in 0..TIERS {
+            let share = tier as f64 / TIERS as f64;
+            let low = height * (0.16 + 0.8 * share);
+            let high = (low + height * 0.42 * (1.0 - share * 0.4)).min(height);
+            let tip_m = if tier + 1 == TIERS { height } else { high };
+            let wide = radius * (1.0 - share * 0.82);
+            let edge = self.leaf(color, 0.62 + 0.3 * share);
+            let heart = self.leaf(color, 1.0 + 0.2 * share);
+            let under = self.leaf(color, 0.35);
+            let mut rim = Vec::new();
+            for side in 0..TIER_SIDES {
+                let angle = turn + share * 5.0 + TAU * side as f64 / TIER_SIDES as f64;
+                let (sin, cos) = angle.sin_cos();
+                let out = wide * self.rng.range(0.82, 1.0);
+                let droop = low - wide * self.rng.range(0.0, 0.16);
+                rim.push(self.vertex((cos * out, sin * out, droop), (cos, sin, 0.5), edge));
+            }
+            let tip = self.vertex((0.0, 0.0, tip_m), (0.0, 0.0, 1.0), heart);
+            let foot = self.vertex((0.0, 0.0, low + wide * 0.2), (0.0, 0.0, -1.0), under);
+            for side in 0..TIER_SIDES {
+                let pick = |index: usize| rim.get(index % TIER_SIDES).copied().flatten();
+                self.mesh.join([pick(side), pick(side + 1), tip]);
+                self.mesh.join([pick(side + 1), pick(side), foot]);
+            }
+        }
+    }
+
+    fn palm(&mut self) {
+        let (height, radius) = (self.height, self.radius);
+        let color = self.one_of(&FRONDS_COLOR);
+        // Room for the fronds that stand up, of the crown's own size.
+        let rise = (radius * 0.55).min(height * 0.3);
+        let heart = height - rise;
+        let top = self.trunk(heart, 0.62, PALM_BARK);
+        // Dead fronds hang round the top of the trunk.
+        let skirt = self.leaf(SKIRT_COLOR, 0.9);
+        let dark = self.leaf(SKIRT_COLOR, 0.6);
+        let (wide, long) = (radius * 0.3, (radius * 0.9).min(heart * 0.4));
+        let ring = |growing: &mut Self, out: f64, up: f64, color: [f32; 4]| -> Vec<Option<u32>> {
+            (0..CLUMP_SIDES)
+                .map(|side| {
+                    let (sin, cos) = (TAU * side as f64 / CLUMP_SIDES as f64).sin_cos();
+                    growing.vertex(
+                        (top.0 + cos * out, top.1 + sin * out, up),
+                        (cos, sin, 0.2),
+                        color,
+                    )
+                })
+                .collect()
+        };
+        let low = ring(self, wide, heart - long, dark);
+        let high = ring(self, wide * 0.6, heart, skirt);
+        self.sew(&low, &high);
+        let turn = self.rng.range(0.0, TAU);
+        for frond in 0..FRONDS {
+            // From one that stands up to those that hang.
+            let share = frond as f64 / (FRONDS - 1) as f64;
+            let angle = turn + frond as f64 * 2.4;
+            let steep = 1.1 - 1.5 * share;
+            let tone = self.rng.range(0.85, 1.15) * (1.1 - 0.35 * share);
+            self.frond(
+                (top.0, top.1, heart),
+                angle,
+                steep,
+                (radius, rise),
+                (color, tone),
+            );
+        }
+    }
+
+    /// One frond: a strip folded along its middle that bends down to its tip.
+    /// `steep` is how it starts out, in radians above the level.
+    fn frond(
+        &mut self,
+        from: (f64, f64, f64),
+        angle: f64,
+        steep: f64,
+        (length, rise): (f64, f64),
+        (color, tone): ([u8; 3], f64),
+    ) {
+        let (sin, cos) = angle.sin_cos();
+        let wide = length * 0.17;
+        let top_m = self.height;
+        let at = |out: f64, up: f64, aside: f64| {
+            (
+                from.0 + cos * out - sin * aside,
+                from.1 + sin * out + cos * aside,
+                (from.2 + up).min(top_m),
+            )
+        };
+        // How far out and up the bend and the tip are.
+        let bend = (
+            length * 0.55 * steep.cos(),
+            (length * 0.55 * steep.sin()).min(rise),
+        );
+        let tip = (
+            (bend.0 + length * 0.42).min(length),
+            bend.1 - length * (0.42 - 0.12 * steep),
+        );
+        let normal = (-cos * steep.sin(), -sin * steep.sin(), steep.cos().max(0.3));
+        let bright = self.leaf(color, tone);
+        let dull = self.leaf(color, tone * 0.72);
+        let root = self.vertex(from, normal, dull);
+        let spine = self.vertex(at(bend.0, bend.1, 0.0), normal, bright);
+        let left = self.vertex(at(bend.0, bend.1 - wide * 0.5, wide), normal, dull);
+        let right = self.vertex(at(bend.0, bend.1 - wide * 0.5, -wide), normal, dull);
+        let end = self.vertex(at(tip.0, tip.1, 0.0), normal, bright);
+        for corners in [
+            [root, spine, left],
+            [root, right, spine],
+            [left, spine, end],
+            [spine, right, end],
+        ] {
+            self.mesh.join(corners);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::tests::sample;
+    use crate::{TreeLook, trees_look_as};
+    use ow_geo::Geodetic;
+    use ow_math::{DVec3, Vec3};
+
+    #[test]
+    fn each_kind_stands_on_its_base_and_ends_at_its_height_within_its_crown() {
+        for kind in [TreeKind::Broadleaf, TreeKind::Conifer, TreeKind::Palm] {
+            for (height, radius) in [(14.0_f32, 1.8_f32), (4.0, 2.4), (22.0, 6.0)] {
+                let mut tile = sample();
+                let tree = &mut tile.trees[0];
+                (tree.kind, tree.height_m, tree.crown_radius_m) = (kind, height, radius);
+                let tree = *tree;
+                let mesh = trees_look_as(&tile, &|_| TreeLook::Standing);
+                assert!(mesh.positions.len() < 160, "{}", mesh.positions.len());
+                let site = Site::at(tree.point, f64::from(tree.base_m));
+                let foot = site.world(0.0, 0.0, 0.0);
+                let up = (site.world(0.0, 0.0, 1.0) - foot).normalize_or(DVec3::Y);
+                let (mut low, mut high, mut wide) = (f64::MAX, f64::MIN, 0.0_f64);
+                for at in &mesh.positions {
+                    let at = mesh.center + Vec3::from_array(*at).as_dvec3() - foot;
+                    let above = at.dot(up);
+                    (low, high) = (low.min(above), high.max(above));
+                    wide = wide.max((at - up * above).length());
+                }
+                let (height, radius) = (f64::from(height), f64::from(radius));
+                assert!(low.abs() < 0.02, "{kind:?} starts at {low}");
+                assert!(
+                    high <= height + 0.02 && high > height * 0.9 - 0.1,
+                    "{kind:?} of {height} ends at {high}"
+                );
+                assert!(
+                    wide < radius * 1.25 + height * LEAN && wide > radius * 0.6,
+                    "{kind:?} of {radius} is {wide} wide"
+                );
+                let place = Geodetic::from_ecef(foot);
+                assert!((place.height_m - f64::from(tree.base_m)).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn a_crown_faces_outward_and_burns_in_the_same_shape() {
+        let mut tile = sample();
+        tile.trees[0].kind = TreeKind::Broadleaf;
+        let whole = trees_look_as(&tile, &|_| TreeLook::Standing);
+        for triangle in whole.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| {
+                let index = triangle[i] as usize;
+                (
+                    Vec3::from_array(whole.positions[index]),
+                    Vec3::from_array(whole.normals[index]),
+                )
+            });
+            let face = (b.0 - a.0).cross(c.0 - a.0);
+            assert!(face.dot(a.1 + b.1 + c.1) > 0.0);
+        }
+        let alight = trees_look_as(&tile, &|_| TreeLook::Burning);
+        assert_eq!(alight.positions, whole.positions);
+        assert!(alight.colors.iter().any(|color| color[0] > 1.0));
+    }
+}

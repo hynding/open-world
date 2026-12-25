@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
@@ -7,11 +8,12 @@ use crate::earth::{
     RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find,
     flat_distance_m, place_labels, place_names, place_signs, plan,
 };
-use crate::play::{Hud, PlayControls, PlaySounds, VoiceChat, VoiceMode};
+use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
+use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
 use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
-use ow_geo::Geodetic;
-use ow_math::{DVec3, Transform, Vec3};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -60,8 +62,11 @@ const WIND_AT_M: f64 = 10.0;
 /// Ground lower than this, in metres above the ellipsoid's sea level, is
 /// drawn as water on the small map.
 const MAP_WATER_BELOW_M: f64 = -0.02;
-/// Standing on ground this high or higher, in metres, the surf is not heard.
-const SURF_HEARD_BELOW_M: f64 = 12.0;
+/// How quickly the speed the player is heard to move at follows them, in
+/// seconds, and the most it can be, in metres per second: more is being
+/// put somewhere.
+const EAR_STEADIES_S: f64 = 0.15;
+const EAR_MOST_M_S: f64 = 150.0;
 /// How often the way to a place is worked out again as the player moves,
 /// in frames.
 const GUIDE_REFRESH_FRAMES: u32 = 90;
@@ -117,6 +122,10 @@ pub struct EarthViewerConfig {
     pub play: bool,
     /// When the player is heard by those nearby, in a session with others.
     pub voice: VoiceMode,
+    /// How the player hears the world.
+    pub hearing: Hearing,
+    /// What stands somewhere and plays by itself.
+    pub fixed_sounds: Vec<FixedSound>,
     /// The big wheels of the world. When playing, the server must be
     /// given the same ones.
     pub wheels: Vec<PlacedWheel>,
@@ -144,6 +153,8 @@ impl EarthViewerConfig {
             map: false,
             play: false,
             voice: VoiceMode::default(),
+            hearing: Hearing::default(),
+            fixed_sounds: Vec::new(),
             wheels: Vec::new(),
             landmarks: Vec::new(),
         }
@@ -193,6 +204,8 @@ pub struct EarthViewer {
     /// there is no server to share one.
     viewed_seconds: f64,
     lamps: StreetLamps,
+    /// How high the sun was last drawn, in radians.
+    sun_rad: f64,
     /// The wheels turning by themselves, while no server says how they
     /// stand.
     turning: Vec<BigWheel>,
@@ -222,7 +235,11 @@ fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> 
 struct Play {
     controls: PlayControls,
     hud: Hud,
-    sounds: PlaySounds,
+    sound: WorldSound,
+    surroundings: Surroundings,
+    /// Where the player was last heard from, in Earth-centred metres, and
+    /// how fast they move, in metres per second.
+    heard_from: Option<(DVec3, DVec3)>,
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
@@ -350,7 +367,9 @@ impl EarthViewer {
             play: config.play.then(|| Play {
                 controls: PlayControls::new(config.start.heading_rad),
                 hud: Hud::new(),
-                sounds: PlaySounds::new(),
+                sound: WorldSound::new(config.hearing),
+                surroundings: Surroundings::default(),
+                heard_from: None,
                 voice: VoiceChat::new(config.voice),
                 speaking_told: Vec::new(),
                 cars_seen: BTreeMap::new(),
@@ -387,6 +406,7 @@ impl EarthViewer {
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
+            sun_rad: 0.0,
             turning: config
                 .wheels
                 .iter()
@@ -607,6 +627,7 @@ impl EarthViewer {
                     |place| place.longitude_rad.to_degrees(),
                 );
                 widgets.push(Hud::sky_line(status, longitude_deg));
+                widgets.extend(Hud::captions(&play.sound.captions()));
             }
         }
         UiFrame { widgets }
@@ -624,6 +645,10 @@ impl EarthViewer {
         let Some(play) = &mut self.play else {
             return false;
         };
+        if play.followed.is_none() {
+            play.sound
+                .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
+        }
         let input = play.controls.handle(context.input, context.elapsed_seconds);
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
@@ -768,6 +793,14 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
+        // A train turns whoever is on it.
+        let carried = (status.activity == PlayerActivity::OnTrain).then(|| {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
+            let ahead = frame.direction_to_local(ahead);
+            ahead.x.atan2(-ahead.z)
+        });
+        play.controls.turn_with(carried);
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &ground_m);
@@ -937,27 +970,56 @@ impl EarthViewer {
                 },
             );
         }
-        let near_sea = if status.activity == PlayerActivity::Swimming {
-            1.0
-        } else {
-            ground_m(place.latitude_rad, place.longitude_rad).map_or(0.0, |height| {
-                1.0 - (height / SURF_HEARD_BELOW_M).clamp(0.0, 1.0)
-            })
-        };
         // The player hears from where they stand, turned as they look.
-        context.ports.audio.set_listener(
-            Transform {
-                translation: followed.transform.translation,
-                rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
-                ..Transform::default()
-            },
-            Vec3::ZERO,
-        );
-        play.sounds.update(
+        let world = followed.transform.translation;
+        let elapsed_s = context.elapsed_seconds;
+        let velocity = match play.heard_from {
+            Some((before, velocity)) if elapsed_s > 1e-6 => {
+                let went = (world - before) / elapsed_s;
+                if went.length() < EAR_MOST_M_S {
+                    velocity + (went - velocity) * (1.0 - (-elapsed_s / EAR_STEADIES_S).exp())
+                } else {
+                    DVec3::ZERO
+                }
+            }
+            Some((_, velocity)) => velocity,
+            None => DVec3::ZERO,
+        };
+        play.heard_from = Some((world, velocity));
+        let ear = Transform {
+            translation: world,
+            rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
+            ..Transform::default()
+        };
+        context.ports.audio.set_listener(ear, velocity.as_vec3());
+        let around = play
+            .surroundings
+            .at(place, status.activity, self.built.as_ref(), &ground_m);
+        let turning = self.config.wheels.iter().zip(&status.wheels);
+        let rides: Vec<Ride> = turning
+            .map(|(wheel, state)| {
+                let hub = wheel.place(Vec3::Y * wheel.shape.hub_m, Quat::IDENTITY);
+                Ride::Wheel(hub.translation, state.rate_rad_s)
+            })
+            .chain(self.landmarks.trains().map(Ride::Train))
+            .collect();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        play.sound.update(
             context.ports.audio.as_mut(),
-            status,
-            near_sea as f32,
-            context.elapsed_seconds as f32,
+            &SoundScene {
+                snapshot: context.snapshot,
+                status,
+                own: followed.id,
+                ear,
+                seconds,
+                elapsed_s,
+                noises: context.noises,
+                around,
+                rides: &rides,
+                fixed: &self.config.fixed_sounds,
+                sun_rad: self.sun_rad,
+                hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+            },
         );
         true
     }
@@ -1259,6 +1321,7 @@ impl ClientModule for EarthViewer {
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
+        self.sun_rad = light.sun_elevation_rad;
         // Nothing of the sky is seen from under the water.
         let under = context.status.is_some_and(|status| {
             matches!(
@@ -1288,6 +1351,9 @@ impl ClientModule for EarthViewer {
                 powered: power,
             },
         );
+        if let Some(built) = self.built.as_mut() {
+            built.detail_near(context.ports.render.as_mut(), eye);
+        }
         self.lamps.update(
             context.ports,
             self.built.as_mut(),
