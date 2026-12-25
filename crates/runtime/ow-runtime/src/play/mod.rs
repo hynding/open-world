@@ -9,6 +9,7 @@
 
 pub mod check;
 mod client;
+mod course;
 mod echo;
 mod ground;
 mod hud;
@@ -21,9 +22,10 @@ mod voice;
 
 pub use client::PlayControls;
 pub(crate) use client::digit;
+pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
-pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
+pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
