@@ -46,6 +46,8 @@ const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
 pub(super) struct Oncoming {
     /// The player at its controls, if there is one.
     pub(super) by: Option<PeerId>,
+    /// What it is, as a sentence names it.
+    pub(super) name: &'static str,
     /// Whether it is a car in traffic.
     pub(super) in_traffic: bool,
     /// Where its middle is, in Earth-centred metres.
@@ -63,6 +65,8 @@ pub(super) struct Oncoming {
 /// were going in metres per second.
 pub(super) struct Knocked {
     pub(super) by: Option<PeerId>,
+    /// What struck them, as a sentence names it.
+    pub(super) name: &'static str,
     pub(super) at: Geodetic,
     pub(super) speed_m_s: f64,
 }
@@ -119,6 +123,7 @@ impl PlayServer {
                 let state = physics.body_state(unit.body).ok()?;
                 Some(Oncoming {
                     by: unit.driver,
+                    name: "a car",
                     in_traffic: false,
                     middle: state.transform.translation,
                     rotation: state.transform.rotation,
@@ -130,15 +135,17 @@ impl PlayServer {
             let velocity = unit.craft.velocity();
             // Under way they face the way they go.
             let heading_rad = velocity.x.atan2(-velocity.z);
-            let size = match &unit.craft {
-                Craft::Bike(_) | Craft::Cycle(_) => BIKE_SIZE_M,
-                Craft::Plane { .. } => PLANE_SIZE_M,
-                Craft::Boat(_) => BOAT_SIZE_M,
+            let (name, size) = match &unit.craft {
+                Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
+                Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
+                Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
+                Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
                 Craft::Sub(_) => return None,
             };
             let transform = Self::person_transform(unit.place, heading_rad);
             Some(Oncoming {
                 by: unit.rider,
+                name,
                 in_traffic: false,
                 middle: transform.translation,
                 rotation: transform.rotation,
@@ -190,6 +197,7 @@ impl PlayServer {
             player.fall = Some(vehicle.throws(player.place, player.character.facing_rad, &rules));
             knocked.push(Knocked {
                 by: vehicle.by,
+                name: vehicle.name,
                 at: player.place,
                 speed_m_s: vehicle.speed_m_s(),
             });
