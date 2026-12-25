@@ -49,11 +49,13 @@ pub enum Species {
     Deer,
     /// A coyote: one or two, mostly at dusk and dawn.
     Coyote,
+    /// A brush rabbit: a few together, never far from the scrub.
+    Rabbit,
 }
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 7] = [
+    pub const ALL: [Species; 8] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -61,6 +63,7 @@ impl Species {
         Species::Dolphin,
         Species::Deer,
         Species::Coyote,
+        Species::Rabbit,
     ];
 
     /// The species' name.
@@ -73,6 +76,7 @@ impl Species {
             Species::Dolphin => "dolphin",
             Species::Deer => "deer",
             Species::Coyote => "coyote",
+            Species::Rabbit => "rabbit",
         }
     }
 
@@ -82,7 +86,7 @@ impl Species {
             Species::Gull => Habitat::Shore,
             Species::Pelican | Species::Dolphin => Habitat::Sea,
             Species::Crow => Habitat::Town,
-            Species::Hawk | Species::Deer | Species::Coyote => Habitat::Hills,
+            Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit => Habitat::Hills,
         }
     }
 
@@ -94,7 +98,7 @@ impl Species {
     /// True for an animal that goes on its feet. One that neither swims
     /// nor walks flies.
     pub fn walks(self) -> bool {
-        matches!(self, Species::Deer | Species::Coyote)
+        matches!(self, Species::Deer | Species::Coyote | Species::Rabbit)
     }
 
     /// True for a bird.
@@ -107,6 +111,7 @@ impl Species {
         match self {
             Species::Deer => 13.0,
             Species::Coyote => 11.0,
+            Species::Rabbit => 9.0,
             other => other.cruise_m_s() * 1.3,
         }
     }
@@ -117,6 +122,7 @@ impl Species {
         match self {
             Species::Deer => 24.0,
             Species::Coyote => 16.0,
+            Species::Rabbit => 9.0,
             _ => 0.0,
         }
     }
@@ -131,6 +137,7 @@ impl Species {
             Species::Dolphin => 200.0,
             Species::Deer => 60.0,
             Species::Coyote => 14.0,
+            Species::Rabbit => 0.8,
         }
     }
 
@@ -144,6 +151,7 @@ impl Species {
             Species::Dolphin => (3, 8),
             Species::Deer => (2, 6),
             Species::Coyote => (1, 2),
+            Species::Rabbit => (2, 4),
         }
     }
 
@@ -157,6 +165,7 @@ impl Species {
             Species::Dolphin => 3.5,
             Species::Deer => 1.2,
             Species::Coyote => 1.7,
+            Species::Rabbit => 0.5,
         }
     }
 
@@ -169,7 +178,7 @@ impl Species {
             Species::Crow => (8.0, 30.0),
             Species::Hawk => (60.0, 160.0),
             Species::Dolphin => (-3.0, -0.3),
-            Species::Deer | Species::Coyote => (0.0, 0.1),
+            Species::Deer | Species::Coyote | Species::Rabbit => (0.0, 0.1),
         }
     }
 
@@ -184,6 +193,7 @@ impl Species {
             Species::Dolphin => (0.6, 0.6, 2.8),
             Species::Deer => (0.42, 1.45, 1.5),
             Species::Coyote => (0.26, 0.66, 1.1),
+            Species::Rabbit => (0.13, 0.24, 0.34),
         }
     }
 
@@ -197,6 +207,7 @@ impl Species {
             Species::Dolphin => [0.33, 0.37, 0.42, 1.0],
             Species::Deer => [0.36, 0.25, 0.16, 1.0],
             Species::Coyote => [0.38, 0.31, 0.22, 1.0],
+            Species::Rabbit => [0.27, 0.2, 0.13, 1.0],
         }
     }
 
@@ -211,6 +222,7 @@ impl Species {
             Species::Dolphin => 150.0,
             Species::Deer => 70.0,
             Species::Coyote => 110.0,
+            Species::Rabbit => 22.0,
         }
     }
 
@@ -238,6 +250,8 @@ impl Species {
             Species::Dolphin => 0.35 + 0.45 * (bump(8.0, 2.5) + bump(17.0, 2.5)).min(1.0),
             Species::Deer => (0.4 * day + 0.6 * (bump(6.5, 1.8) + bump(18.5, 1.8))).min(1.0),
             Species::Coyote => (0.2 + 0.6 * (bump(5.5, 2.0) + bump(20.0, 2.5))).min(1.0),
+            // Out to feed at both ends of the day, and under a bush at noon.
+            Species::Rabbit => (0.3 + 0.7 * (bump(7.0, 2.0) + bump(18.0, 2.2))).min(1.0),
         };
         let by_weather = if self.swims() {
             1.0
@@ -247,6 +261,12 @@ impl Species {
             rain * gale
         };
         (by_hour * by_weather).clamp(0.0, 1.0)
+    }
+
+    /// True for a small animal that keeps to a patch of its own, so that
+    /// there may be some wherever larger ones live too.
+    pub fn is_underfoot(self) -> bool {
+        self == Species::Rabbit
     }
 
     /// The species that live in a habitat.

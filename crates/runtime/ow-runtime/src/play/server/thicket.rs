@@ -166,6 +166,7 @@ impl PlayServer {
             Species::Deer => Creature::Deer,
             Species::Coyote => Creature::Coyote,
             Species::Hawk => Creature::Hawk,
+            Species::Rabbit => Creature::Rabbit,
             // The sea and the town feed their own.
             _ => return 1.0,
         };

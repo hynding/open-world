@@ -169,4 +169,29 @@ mod tests {
         let report = check_thicket(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.slowed > 0.1, "{report:?}");
     }
+    #[test]
+    fn rabbits_come_out_at_the_ends_of_the_day_and_leave_room_for_the_rest() {
+        let coast = Coast::new().unwrap();
+        let start = coast.place(HILLS_AT_M.0, HILLS_AT_M.1);
+        let mut session = Session::start(Box::new(NullPhysics::new()), coast, |config| {
+            config.start = start;
+            config.rules.set("time.fixed_hour", 7.0).unwrap();
+            config.rules.set("wildlife.density", 50.0).unwrap();
+        })
+        .unwrap();
+        session.run("the animals being put out", 4.0).unwrap();
+        let animals = session
+            .simulation
+            .server()
+            .and_then(|server| server.world().resource::<crate::play::WildlifeWatch>())
+            .cloned()
+            .unwrap()
+            .animals;
+        let rabbits = animals
+            .iter()
+            .filter(|(species, _, _, _)| species.is_underfoot())
+            .count();
+        assert!((2..=16).contains(&rabbits), "{animals:?}");
+        assert!(animals.len() > rabbits, "{animals:?}");
+    }
 }

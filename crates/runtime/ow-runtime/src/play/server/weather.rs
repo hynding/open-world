@@ -104,10 +104,11 @@ impl PlayServer {
             "play",
             &format!(
                 "the land: water in the soil {}%, grass {}% green, scrub {}% in leaf; \
-                 against a usual year, deer {}%, coyotes {}%",
+                 against a usual year, rabbits {}%, deer {}%, coyotes {}%",
                 percent(0.3 * growth.topsoil + 0.7 * growth.subsoil),
                 percent(growth.grass),
                 percent(growth.scrub),
+                percent(numbers.of(Creature::Rabbit)),
                 percent(numbers.of(Creature::Deer)),
                 percent(numbers.of(Creature::Coyote)),
             ),
