@@ -14,12 +14,12 @@ use std::collections::BTreeMap;
 
 /// The coarsest tile level whose streets are painted. In coarser tiles the
 /// lines would be thinner than a pixel.
-const PAINT_FROM_LEVEL: u8 = 15;
+pub(crate) const PAINT_FROM_LEVEL: u8 = 15;
 /// How high paint is drawn above the road's surface, in metres.
 const PAINT_LIFT_M: f64 = 0.025;
 /// How far below the road's surface a pavement is drawn, in metres. Its
 /// kerb stands out by its colour.
-const PAVEMENT_DROP_M: f64 = 0.02;
+pub(crate) const PAVEMENT_DROP_M: f64 = 0.02;
 /// How far below the road's surface the strip to park on is drawn, in
 /// metres, so that a pavement that crosses its end covers it.
 const PARKING_DROP_M: f64 = 0.04;
@@ -139,7 +139,7 @@ impl Strip {
 
 /// How wide the pavement of a kind of road is and how far from the road's
 /// edge it begins, in metres. `None` for a road without one.
-fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
+pub(crate) fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
     match kind {
         RoadKind::Major => Some((2.6, 0.0)),
         RoadKind::Minor => Some((2.2, 0.0)),

@@ -82,7 +82,7 @@ pub use handover::{HandoverReport, check_handover};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
-pub use lamp::{LampReport, check_lamp};
+pub use lamp::{LampReport, check_lamp, check_street_things};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
@@ -166,6 +166,10 @@ const SAPLINGS_EAST_M: f64 = 3.5;
 const LIT_ROAD_EAST_M: f64 = -1.5;
 /// Half the length of that road, in metres: room for one light.
 const LIT_ROAD_HALF_M: f64 = 27.6;
+/// How far east of the start the furnished road runs, and how far north it
+/// begins and ends, in metres. What stands on its pavement is in the car's
+/// way.
+const FURNISHED_ROAD_M: (f64, f64, f64) = (-4.4, 110.0, 230.0);
 /// How tall the young trees are, in metres.
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How many trees the grove has along each side.
@@ -251,6 +255,9 @@ struct Coast {
     /// A short road with one street light, which stands in the way of a
     /// car going north this many metres north of the start.
     lit_road_north_m: Option<f64>,
+    /// Whether a main road runs north with what stands on its pavement in
+    /// the car's way.
+    furnished_road: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
@@ -307,6 +314,7 @@ impl Coast {
             mole_north_m: None,
             crossroads: false,
             lit_road_north_m: None,
+            furnished_road: false,
             deck_north_m: None,
         })
     }
@@ -408,6 +416,22 @@ impl Coast {
             ],
             width_m: STREET_WIDTH_M,
             kind: RoadKind::Residential,
+        }
+    }
+
+    /// A main road running north beside the car's way.
+    fn furnished_road(&self) -> Road {
+        let end = |north_m: f64| {
+            let at = self.place(FURNISHED_ROAD_M.0, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: vec![end(FURNISHED_ROAD_M.1), end(FURNISHED_ROAD_M.2)],
+            width_m: 12.0,
+            kind: RoadKind::Major,
         }
     }
 
@@ -601,6 +625,12 @@ impl Coast {
                             tree.point.longitude_deg.to_radians(),
                         )
                     }));
+            }
+            if self.furnished_road {
+                let at = self.place(FURNISHED_ROAD_M.0, FURNISHED_ROAD_M.1);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.roads.push(self.furnished_road());
+                }
             }
             if let Some(north_m) = self.lit_road_north_m {
                 let at = self.place(LIT_ROAD_EAST_M, north_m);

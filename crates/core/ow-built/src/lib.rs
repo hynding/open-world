@@ -11,6 +11,7 @@
 //! floats or sinks.
 
 mod facade;
+mod fittings;
 mod lights;
 mod mesh;
 mod paint;
@@ -19,6 +20,7 @@ mod polygon;
 mod tile;
 
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
+pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_meshes,
