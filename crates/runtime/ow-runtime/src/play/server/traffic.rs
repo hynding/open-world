@@ -1883,6 +1883,7 @@ impl Traffic {
             let transform = car_transform(car.place, car.heading_rad, 0.0);
             Oncoming {
                 by: None,
+                name: "a car",
                 in_traffic: true,
                 middle: transform.translation,
                 rotation: transform.rotation,

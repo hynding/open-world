@@ -225,6 +225,7 @@ impl Town {
                 person.heading_rad = moving.x.atan2(-moving.z);
                 knocked.push(Knocked {
                     by: vehicle.by,
+                    name: vehicle.name,
                     at: person.place,
                     speed_m_s,
                 });
@@ -438,9 +439,9 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "a vehicle at {:.0} m/s knocked someone down; {ran} people ran{fined}; \
+                    "{} at {:.0} m/s knocked someone down; {ran} people ran{fined}; \
                      {} knocked down in this session",
-                    blow.speed_m_s, self.town.knocked
+                    blow.name, blow.speed_m_s, self.town.knocked
                 ),
             );
         }
