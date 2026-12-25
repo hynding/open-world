@@ -1,0 +1,564 @@
+//! An automatic player that attempts a scenario.
+//!
+//! It proves that a scenario written for a real place can be finished
+//! there, and says how long each step took, which is what the medals are
+//! set by. It plays as a plain player would who follows the marker: it
+//! heads straight for the next place on foot, in the water, in or on any
+//! vehicle and in the air, gets into the vehicle the scenario put out and
+//! out again when told to, and buys the first thing on the list at a
+//! counter. It knows nothing of walls, so the scenario's own places must
+//! lead it round them.
+
+use super::{RATE_HZ, Scripted, Shared, lock};
+use crate::play::{PlayConfig, PlayServer};
+use crate::{ClientPorts, ServerPorts, Simulation};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_scenario::{Goal, Scenario};
+use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
+use std::f64::consts::PI;
+use std::sync::{Arc, Mutex};
+
+/// The longest a player waits for the world to arrive, in seconds.
+const ARRIVES_WITHIN_S: f64 = 60.0;
+/// How often a control that is pressed again and again is pressed, in
+/// frames.
+const PRESS_EVERY_FRAMES: u32 = 45;
+/// Slower than this, a vehicle that is meant to move is taken to be stuck,
+/// in metres per second.
+const STUCK_BELOW_M_S: f64 = 0.4;
+/// How long anyone is stuck before they try another way, and how long
+/// they go that way, in seconds.
+const STUCK_FOR_S: f64 = 2.0;
+/// How long another way is tried for, in seconds.
+const ANOTHER_WAY_FOR_S: f64 = 1.5;
+/// The fastest the automatic player drives anything, in metres per second.
+const DRIVES_AT_MOST_M_S: f64 = 12.0;
+/// How hard it brakes for a place it is to turn at, in metres per second
+/// squared.
+const SLOWS_BY_M_S2: f64 = 2.5;
+/// How fast it takes a sharp corner, in metres per second.
+const CORNERS_AT_M_S: f64 = 4.5;
+/// A turn of this much is a sharp corner, in radians. A lesser one is
+/// taken faster in proportion.
+const SHARP_RAD: f64 = 1.0;
+/// How far behind a car ahead it stays: metres, and seconds of its speed.
+const FOLLOWS_AT_M: f64 = 7.0;
+/// The seconds of its speed it stays behind a car ahead.
+const FOLLOWS_AT_S: f64 = 1.2;
+/// How far to the side a car is still in the way, in metres.
+const LANE_HALF_M: f64 = 2.2;
+/// How far along its line it steers for: metres.
+const LOOKS_AHEAD_M: f64 = 8.0;
+/// And as many seconds of its speed.
+const LOOKS_AHEAD_S: f64 = 0.8;
+/// Slow enough to get out, in metres per second.
+const STANDS_BELOW_M_S: f64 = 0.8;
+/// How high above the ground the parachute is opened, in metres.
+const OPENS_AT_M: f64 = 260.0;
+/// The share of what is newly seen in how fast the way is turning.
+const SMOOTHS_BY: f64 = 0.1;
+/// The fastest a wingsuit is turned, in radians per second.
+const TURNS_AT_MOST_RAD_S: f64 = 0.15;
+/// How near its place the player opens the parachute however high they
+/// still are, in metres.
+const OPENS_WITHIN_M: f64 = 100.0;
+
+/// How an attempt at a scenario went.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attempt {
+    /// When each step was finished, in seconds since the player stood in
+    /// the world, with its text.
+    pub steps: Vec<(f64, String)>,
+    /// What the player was told at the end: for a timed scenario the
+    /// medal and the time. `None` when the end was not reached.
+    pub finished: Option<String>,
+    /// The seconds from the end of the first step to the end of the last,
+    /// which is what a timed scenario counts.
+    pub seconds: Option<f64>,
+    /// What the player was told each time an attempt failed.
+    pub failures: Vec<String>,
+    /// Where the player was last: latitude and longitude in degrees and
+    /// what they were doing.
+    pub last_seen: (f64, f64, PlayerActivity),
+}
+
+/// The automatic player.
+struct Autopilot {
+    scenario: Scenario,
+    /// The way it last moved, in radians clockwise from north.
+    track_rad: f64,
+    /// How fast that way turns, in radians per second, smoothed.
+    turning_rad_s: f64,
+    before: Option<Geodetic>,
+    /// How long it has not got anywhere, and how long it still tries
+    /// another way, in seconds.
+    stuck_s: f64,
+    another_way_s: f64,
+    /// Which side it tries next.
+    side: f32,
+    frames: u32,
+}
+
+/// Metres east and north from one place to another.
+fn towards(from: Geodetic, (latitude_deg, longitude_deg): (f64, f64)) -> (f64, f64) {
+    let to = Geodetic::from_degrees(latitude_deg, longitude_deg, from.height_m);
+    let local = LocalFrame::at(from).to_local(to.to_ecef());
+    (local.x, -local.z)
+}
+
+/// An angle brought to between minus and plus half a turn.
+fn wrapped(angle_rad: f64) -> f64 {
+    (angle_rad + PI).rem_euclid(2.0 * PI) - PI
+}
+
+impl Autopilot {
+    /// The place to head for on a step: its own, or that of the next step
+    /// that has one.
+    fn heads_for(&self, step: usize, from: Geodetic) -> Option<(f64, f64)> {
+        if self.scenario.steps.get(step).map(|step| step.goal) == Some(Goal::Enter) {
+            return self
+                .scenario
+                .props
+                .iter()
+                .map(|prop| (prop.latitude_deg, prop.longitude_deg))
+                .min_by(|a, b| {
+                    let away = |at: (f64, f64)| {
+                        let (east, north) = towards(from, at);
+                        east.hypot(north)
+                    };
+                    away(*a).total_cmp(&away(*b))
+                });
+        }
+        self.scenario
+            .steps
+            .iter()
+            .skip(step)
+            .find_map(|step| match step.goal {
+                Goal::Reach {
+                    latitude_deg,
+                    longitude_deg,
+                    ..
+                } => Some((latitude_deg, longitude_deg)),
+                _ => None,
+            })
+    }
+
+    /// How sharp the turn at a step's place is, in radians: that between
+    /// the way there and the way to the next. It stops where there is none.
+    fn corner_after(&self, step: usize, at: Geodetic) -> f64 {
+        let here = self.heads_for(step, at).map(|place| towards(at, place));
+        let next = self.heads_for(step + 1, at).map(|place| towards(at, place));
+        let (Some(here), Some(next)) = (here, next) else {
+            return PI;
+        };
+        let from = here.0.atan2(here.1);
+        let onward = (next.0 - here.0).atan2(next.1 - here.1);
+        wrapped(onward - from)
+    }
+
+    /// The way to steer to keep to the line from the place of the step
+    /// before to the one headed for, or straight there where there is no
+    /// step before that has a place.
+    fn along_the_line(&self, step: usize, at: Geodetic, speed: f64) -> Option<f64> {
+        let place = |step: usize| match self.scenario.steps.get(step)?.goal {
+            Goal::Reach {
+                latitude_deg,
+                longitude_deg,
+                ..
+            } => Some(towards(at, (latitude_deg, longitude_deg))),
+            _ => None,
+        };
+        let (from, to) = (place(step.checked_sub(1)?)?, place(step)?);
+        let (east, north) = (to.0 - from.0, to.1 - from.1);
+        let long = east.hypot(north).max(1.0);
+        let done = (-from.0 * east - from.1 * north) / long;
+        let aim = (done + LOOKS_AHEAD_M + speed * LOOKS_AHEAD_S).min(long) / long;
+        Some((from.0 + east * aim).atan2(from.1 + north * aim))
+    }
+
+    /// True on this frame if a control that is pressed over and over is
+    /// to be pressed.
+    fn presses(&self) -> bool {
+        self.frames.is_multiple_of(PRESS_EVERY_FRAMES)
+    }
+
+    /// Sets the controls for the next frame.
+    fn decide(
+        &mut self,
+        status: &PlayerStatus,
+        at: Geodetic,
+        traffic: &[Geodetic],
+        input: &mut PlayerInput,
+    ) {
+        self.frames = self.frames.wrapping_add(1);
+        let dt = 1.0 / RATE_HZ;
+        let speed = f64::from(status.speed_m_s);
+        if let Some(before) = self.before {
+            let (east, north) = towards(
+                before,
+                (at.latitude_rad.to_degrees(), at.longitude_rad.to_degrees()),
+            );
+            if east.hypot(north) > 0.02 {
+                let track_rad = east.atan2(north);
+                let turning = wrapped(track_rad - self.track_rad) / dt;
+                self.turning_rad_s += (turning - self.turning_rad_s) * SMOOTHS_BY;
+                self.track_rad = track_rad;
+            }
+        }
+        self.before = Some(at);
+        input.forward = 0.0;
+        input.right = 0.0;
+        input.jump = false;
+        input.crouch = false;
+        input.sprint = false;
+        let Some(step) = (status.scenario_step.0 as usize).checked_sub(1) else {
+            return;
+        };
+        let goal = self.scenario.steps.get(step).map(|step| step.goal);
+        let activity = status.activity;
+        let there = self.heads_for(step, at).map(|place| towards(at, place));
+        let away_m = there.map_or(f64::INFINITY, |(east, north)| east.hypot(north));
+        let bearing = there.map_or(self.track_rad, |(east, north)| east.atan2(north));
+
+        // Standing at a counter, and whatever else a script waits for.
+        if goal == Some(Goal::Script) && activity == PlayerActivity::OnFoot {
+            if self.presses() {
+                if status.panel.is_empty() {
+                    input.use_presses += u32::from(!status.prompt.is_empty());
+                } else {
+                    input.choice = 1;
+                    input.choice_presses += 1;
+                }
+            }
+            return;
+        }
+        if matches!(goal, Some(Goal::Wait(_))) {
+            return;
+        }
+        if activity.airborne() {
+            self.fly(status, away_m, bearing, input);
+            return;
+        }
+        let in_vehicle = activity.in_vehicle();
+        if goal == Some(Goal::Exit) && in_vehicle {
+            input.jump = true;
+            input.use_presses += u32::from(speed < STANDS_BELOW_M_S && self.presses());
+            return;
+        }
+        if goal == Some(Goal::Enter) && !in_vehicle && away_m < 2.0 && self.presses() {
+            input.use_presses += 1;
+        }
+        let mut blocked = false;
+        if in_vehicle {
+            let bearing = self.along_the_line(step, at, speed).unwrap_or(bearing);
+            self.drive(speed, away_m, bearing, self.corner_after(step, at), input);
+            // Hold back behind whoever is on the road ahead.
+            blocked = speed < STUCK_BELOW_M_S;
+            if self.follows(at, speed, traffic) {
+                input.forward = if speed > STUCK_BELOW_M_S { -1.0 } else { 0.0 };
+            }
+        } else {
+            input.heading_rad = bearing as f32;
+            input.sprint = true;
+            input.forward = if goal == Some(Goal::Enter) && away_m < 1.0 {
+                0.0
+            } else {
+                1.0
+            };
+        }
+
+        // Where something is in the way, back off and go round it.
+        if blocked || input.forward > 0.0 && speed < STUCK_BELOW_M_S {
+            self.stuck_s += dt;
+        } else {
+            self.stuck_s = 0.0;
+        }
+        if self.stuck_s > STUCK_FOR_S {
+            self.stuck_s = 0.0;
+            self.another_way_s = ANOTHER_WAY_FOR_S;
+            self.side = -self.side;
+        }
+        if self.another_way_s > 0.0 {
+            self.another_way_s -= dt;
+            input.right = self.side;
+            if in_vehicle {
+                input.forward = -1.0;
+                input.jump = false;
+            } else {
+                input.jump = self.frames.is_multiple_of(20);
+            }
+        }
+    }
+
+    /// True when a car in traffic is just ahead, in the way.
+    fn follows(&self, at: Geodetic, speed: f64, traffic: &[Geodetic]) -> bool {
+        let (sin, cos) = self.track_rad.sin_cos();
+        traffic.iter().any(|car| {
+            let (east, north) = towards(
+                at,
+                (
+                    car.latitude_rad.to_degrees(),
+                    car.longitude_rad.to_degrees(),
+                ),
+            );
+            let ahead = east * sin + north * cos;
+            let aside = east * cos - north * sin;
+            // Nearer than a car's length is the car driven.
+            (2.0..FOLLOWS_AT_M + speed * FOLLOWS_AT_S).contains(&ahead) && aside.abs() < LANE_HALF_M
+        })
+    }
+
+    /// Steers a vehicle by the way it is going, as a driver does by eye, and
+    /// slows down for the turn at the end of its line, `corner_rad`.
+    fn drive(
+        &self,
+        speed: f64,
+        away_m: f64,
+        bearing: f64,
+        corner_rad: f64,
+        input: &mut PlayerInput,
+    ) {
+        input.heading_rad = bearing as f32;
+        let off = wrapped(bearing - self.track_rad);
+        input.right = (off * 1.5).clamp(-1.0, 1.0) as f32;
+        let sharp = (corner_rad.abs() / SHARP_RAD).min(1.0);
+        let through = DRIVES_AT_MOST_M_S + (CORNERS_AT_M_S - DRIVES_AT_MOST_M_S) * sharp;
+        let corner = (through * through + 2.0 * SLOWS_BY_M_S2 * away_m).sqrt();
+        let turning = if off.abs() > 0.5 {
+            CORNERS_AT_M_S
+        } else {
+            DRIVES_AT_MOST_M_S
+        };
+        let wanted = corner.min(turning);
+        input.forward = if speed < wanted {
+            1.0
+        } else if speed > wanted * 1.25 {
+            -1.0
+        } else {
+            0.0
+        };
+    }
+
+    /// Glides towards the place while it is far and comes down on it under
+    /// the parachute.
+    fn fly(&self, status: &PlayerStatus, away_m: f64, bearing: f64, input: &mut PlayerInput) {
+        let above = f64::from(status.above_m);
+        input.heading_rad = bearing as f32;
+        let off = wrapped(bearing - self.track_rad);
+        input.right = match status.activity {
+            // The suit banks for as long as it is steered, so it is steered
+            // by how fast it already turns.
+            PlayerActivity::Wingsuit => {
+                let wanted = (off * 0.3).clamp(-TURNS_AT_MOST_RAD_S, TURNS_AT_MOST_RAD_S);
+                ((wanted - self.turning_rad_s) * 3.0).clamp(-1.0, 1.0) as f32
+            }
+            PlayerActivity::Parachute => off.clamp(-1.0, 1.0) as f32,
+            _ => 0.0,
+        };
+        let open_now = match status.activity {
+            // The first press opens the wingsuit.
+            PlayerActivity::Freefall => true,
+            PlayerActivity::Wingsuit => above < OPENS_AT_M || away_m < OPENS_WITHIN_M,
+            _ => false,
+        };
+        input.gear_presses += u32::from(open_now && self.presses());
+    }
+}
+
+/// Has the automatic player attempt the scenario of `config` on a set of
+/// server adapters, for at most `most_s` seconds of play. The session is
+/// recorded when the configuration says so, and what was recorded is
+/// returned with how it went.
+pub fn attempt_scenario(
+    server_ports: ServerPorts,
+    mut config: PlayConfig,
+    most_s: f64,
+) -> Result<(Attempt, Option<crate::play::Recording>), String> {
+    if config.scenario.steps.is_empty() {
+        return Err("the scenario has no steps to attempt".to_owned());
+    }
+    config.lockstep = true;
+    let mut pilot = Autopilot {
+        scenario: config.scenario.clone(),
+        track_rad: config.heading_rad,
+        turning_rad_s: 0.0,
+        before: None,
+        stuck_s: 0.0,
+        another_way_s: 0.0,
+        side: -1.0,
+        frames: 0,
+    };
+    let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    simulation
+        .server_mut()
+        .ok_or("no server half")?
+        .add_module(Box::new(PlayServer::new(config)));
+    simulation
+        .client_mut()
+        .ok_or("no client half")?
+        .add_module(Box::new(Scripted(shared.clone())));
+
+    let mut seen = Attempt {
+        steps: Vec::new(),
+        finished: None,
+        seconds: None,
+        failures: Vec::new(),
+        last_seen: (0.0, 0.0, PlayerActivity::Waiting),
+    };
+    let mut waited = 0;
+    let mut played = 0_u32;
+    let mut step = 1;
+    while f64::from(played) < most_s * RATE_HZ {
+        simulation.advance(1.0 / RATE_HZ);
+        let mut shared = lock(&shared);
+        let (Some(status), Some(at)) = (shared.status.clone(), shared.followed) else {
+            waited += 1;
+            if f64::from(waited) > ARRIVES_WITHIN_S * RATE_HZ {
+                return Err("the world never arrived".to_owned());
+            }
+            continue;
+        };
+        if status.activity == PlayerActivity::Waiting {
+            waited += 1;
+            if f64::from(waited) > ARRIVES_WITHIN_S * RATE_HZ {
+                return Err("the ground at the start never arrived".to_owned());
+            }
+            continue;
+        }
+        played += 1;
+        seen.last_seen = (
+            at.latitude_rad.to_degrees(),
+            at.longitude_rad.to_degrees(),
+            status.activity,
+        );
+        let now = u32::from(status.scenario_step.0);
+        let time = f64::from(played) / RATE_HZ;
+        if now == 0 || now > step {
+            let last = if now == 0 {
+                pilot.scenario.steps.len()
+            } else {
+                now as usize - 1
+            };
+            for done in step as usize - 1..last {
+                let text = pilot.scenario.steps.get(done).map(|step| step.text.clone());
+                seen.steps.push((time, text.unwrap_or_default()));
+            }
+            step = now;
+        } else if now < step {
+            seen.failures.push(status.scenario_text.clone());
+            seen.steps.clear();
+            step = now;
+        }
+        if now == 0 {
+            seen.finished = Some(status.scenario_text.clone());
+            seen.seconds = seen.steps.first().map(|(first, _)| time - first);
+            break;
+        }
+        let traffic = std::mem::take(&mut shared.traffic);
+        pilot.decide(&status, at, &traffic, &mut shared.input);
+    }
+    let recording = simulation
+        .server()
+        .and_then(|server| server.world().resource::<crate::play::Recording>())
+        .cloned();
+    Ok((seen, recording))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Coast;
+    use super::*;
+    use ow_null::NullPhysics;
+
+    /// Attempts a scenario on the made-up coast, with `{A}`, `{B}` and so
+    /// on in it standing for places.
+    fn attempted(text: &str, places: &[(f64, f64)]) -> Attempt {
+        let coast = Coast::new().unwrap();
+        let mut text = text.to_owned();
+        for (name, (east_m, north_m)) in ('A'..).zip(places) {
+            let at = coast.place(*east_m, *north_m);
+            let degrees = format!(
+                "{} {}",
+                at.latitude_rad.to_degrees(),
+                at.longitude_rad.to_degrees()
+            );
+            text = text.replace(&format!("{{{name}}}"), &degrees);
+        }
+        let mut ports = ServerPorts::null();
+        ports.physics = Box::new(NullPhysics::new());
+        ports.geodata = Box::new(coast.geodata());
+        let mut config = PlayConfig::free_play(coast.start, 0.0);
+        config.scenario = Scenario::parse(&text).unwrap();
+        config.record = true;
+        let (seen, recording) = attempt_scenario(ports, config, 120.0).unwrap();
+        assert!(recording.is_some());
+        seen
+    }
+
+    #[test]
+    fn it_runs_rides_and_gets_off_to_finish() {
+        let seen = attempted(
+            "scenario dash\ntitle Dash\nlimit 60\nmedal gold 50\nplace bicycle {A} 0\n\
+             step reach {A} 3 | Go to the start.\nstep enter | Get on.\n\
+             step reach {B} 5 | Ride north.\nstep exit | Get off.\n\
+             step reach {C} 3 | Run to the finish.\n",
+            &[(14.0, -8.0), (14.0, 60.0), (30.0, 65.0)],
+        );
+        assert_eq!(seen.steps.len(), 5, "{seen:?}");
+        assert!(seen.failures.is_empty(), "{seen:?}");
+        assert!(seen.finished.unwrap().starts_with("Gold!"));
+        assert!(seen.seconds.unwrap() > 8.0);
+    }
+
+    #[test]
+    fn a_scenario_from_the_sky_begins_again_in_the_sky() {
+        // Time runs out while the player still falls, again and again.
+        let text = "scenario drop\ntitle Drop\nlimit 6\nstep reach {A} 900 | Jump.\n\
+                    step reach {B} 3 | Land.\n";
+        let coast = Coast::new().unwrap();
+        let degrees = |at: Geodetic| {
+            format!(
+                "{} {}",
+                at.latitude_rad.to_degrees(),
+                at.longitude_rad.to_degrees()
+            )
+        };
+        let text = text
+            .replace("{A}", &degrees(coast.start))
+            .replace("{B}", &degrees(coast.place(0.0, 150.0)));
+        let mut ports = ServerPorts::null();
+        ports.physics = Box::new(NullPhysics::new());
+        ports.geodata = Box::new(coast.geodata());
+        let mut config = PlayConfig::free_play(coast.start, 0.0);
+        config.scenario = Scenario::parse(&text).unwrap();
+        config.aloft_m = Some(400.0);
+        config.record = true;
+        let (seen, recording) = attempt_scenario(ports, config, 20.0).unwrap();
+        assert!(seen.last_seen.2.airborne(), "{seen:?}");
+        // The next attempt begins at the same height as the first.
+        let recording = recording.unwrap();
+        let highest = recording
+            .marks
+            .iter()
+            .filter(|mark| mark.tick > 8 * 60)
+            .filter_map(|mark| mark.players.first())
+            .map(|player| player.place.height_m)
+            .fold(0.0, f64::max);
+        assert!(highest > 395.0, "{highest}");
+    }
+
+    #[test]
+    fn it_says_when_a_scenario_cannot_be_finished_in_time() {
+        let seen = attempted(
+            "scenario far\ntitle Far\nlimit 5\nstep reach {A} 3 | Go to the start.\n\
+             step reach {B} 3 | Run.\n",
+            &[(0.0, 6.0), (0.0, 90.0)],
+        );
+        assert!(
+            seen.finished.is_none() && seen.failures.len() >= 2,
+            "{seen:?}"
+        );
+        assert!(seen.failures[0].starts_with("Out of time."));
+    }
+}

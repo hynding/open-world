@@ -196,9 +196,14 @@ impl FloraLayer {
         stats
     }
 
-    /// True once nothing more will change for the current view.
-    pub fn is_settled(&self) -> bool {
+    /// True once nothing more will change for the current view on land that
+    /// has all been loaded.
+    pub(crate) fn is_settled_on(&self, land: &dyn Land) -> bool {
         self.waiting == 0
+            && self
+                .drawn
+                .iter()
+                .all(|(id, drawn)| drawn.fineness == fineness_under(land, &id.bounds()))
     }
 
     /// Takes every plant away.
@@ -329,6 +334,8 @@ impl FloraLayer {
                 survey = Some((cell, LandSurvey::of(cell, &bars, &height)));
             }
             let Some((_, Some(survey))) = &survey else {
+                // Nothing to stand on yet, which is the land's to wait for.
+                self.waiting -= 1;
                 continue;
             };
             spent += cost;

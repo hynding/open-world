@@ -84,6 +84,7 @@ identically on the headless server".
 ## Consequences
 
 - A replay is exact only on the same build and the same physics adapter.
+  (0111 holds a replay elsewhere to its course.)
   Rapier makes no promise across processors without its cross-platform
   mode, which is not turned on.
 - The coast is not yet known to the server, so the weather is the

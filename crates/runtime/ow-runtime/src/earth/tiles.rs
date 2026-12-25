@@ -10,6 +10,7 @@ use crate::ClientPorts;
 use ow_geo::TileId;
 use ow_port_geodata::{GeodataError, IndexResponse, TileAddress, TileRequestId, TileResponse};
 use ow_port_render::RenderPort;
+use ow_port_task::{TaskId, TaskOutput};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_world::{QualitySettings, TileStreamer, TilesetIndex, View};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -18,15 +19,29 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 /// cannot flood it.
 const MAX_LOGGED_PROBLEMS: u32 = 8;
 
-/// The tile answers that arrived this frame, shared by every layer.
+/// The tile answers and finished jobs that arrived this frame, shared by
+/// every layer.
 ///
-/// The geodata port hands each answer out once, so the layers cannot each
-/// ask it. The viewer collects once per frame and every layer takes the
-/// answers to its own requests.
+/// The geodata and task ports hand each answer out once, so the layers
+/// cannot each ask them. The viewer collects once per frame and every layer
+/// takes the answers to its own requests.
 #[derive(Debug, Default)]
 pub struct TileInbox {
     tiles: Vec<TileResponse>,
     indexes: Vec<IndexResponse>,
+    /// Finished jobs, each with whether every layer has had its chance to
+    /// take it.
+    jobs: Vec<(TaskId, TaskOutput, bool)>,
+}
+
+/// How many bytes an index takes in a mesh of so many vertices, as a renderer
+/// packs it.
+pub(crate) fn index_bytes(vertices: usize) -> u64 {
+    if vertices <= usize::from(u16::MAX) {
+        2
+    } else {
+        4
+    }
 }
 
 impl TileInbox {
@@ -40,6 +55,36 @@ impl TileInbox {
     pub fn collect(&mut self, ports: &mut ClientPorts) {
         self.tiles = ports.geodata.poll();
         self.indexes = ports.geodata.poll_indexes();
+        // A job nobody took is one whose tile is no longer wanted. One that
+        // finished while the layers were being updated is given a frame
+        // more, since its layer may have had its turn already.
+        self.jobs.retain(|(_, _, offered)| !offered);
+        for (_, _, offered) in &mut self.jobs {
+            *offered = true;
+        }
+        self.collect_jobs(ports);
+    }
+
+    /// Collects the jobs that have finished since the last time.
+    fn collect_jobs(&mut self, ports: &mut ClientPorts) {
+        let finished = ports.task.poll().into_iter();
+        self.jobs
+            .extend(finished.map(|(id, output)| (id, output, false)));
+    }
+
+    /// Takes one finished job for which `wanted` gives something, with what
+    /// it gives.
+    fn take_job<T>(
+        &mut self,
+        mut wanted: impl FnMut(TaskId) -> Option<T>,
+    ) -> Option<(T, TaskOutput)> {
+        let (at, found) = self
+            .jobs
+            .iter()
+            .enumerate()
+            .find_map(|(at, (id, _, _))| Some((at, wanted(*id)?)))?;
+        let (_, output, _) = self.jobs.remove(at);
+        Some((found, output))
     }
 
     fn take_index(&mut self, request: TileRequestId) -> Option<IndexResponse> {
@@ -88,17 +133,32 @@ pub(crate) struct Built<D> {
     pub high_m: f64,
 }
 
+/// Turns the bytes of one tile into what is needed to draw it. It is run
+/// wherever the task port runs jobs, so it holds its own copy of everything
+/// it goes by.
+pub(crate) type Maker<M> = Box<dyn FnOnce(&[u8]) -> Result<M, String> + Send>;
+
 /// How one kind of tile is built, shown and freed.
+///
+/// A tile is built in two steps. Making it, which is nearly all of the work,
+/// touches nothing but the tile's own bytes and can be done beside the frame.
+/// Placing it hands what was made to the renderer, within the frame.
 pub(crate) trait TileContent {
+    /// What a tile's bytes are made into.
+    type Made: Send + 'static;
     /// What the layer keeps for each built tile.
     type Drawn;
 
-    /// Turns a tile's bytes into hidden render objects.
-    fn build(
+    /// How to make the tile with an address, as the world stands now.
+    fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<Self::Made>;
+
+    /// Turns what was made of a tile into hidden render objects, as the
+    /// world stands now.
+    fn place(
         &mut self,
         ports: &mut ClientPorts,
         id: TileId,
-        bytes: &[u8],
+        made: Self::Made,
         problems: &mut ProblemLog,
     ) -> Result<Built<Self::Drawn>, String>;
 
@@ -153,8 +213,15 @@ pub(crate) struct TileLayer<C: TileContent> {
     index_failed: bool,
     streamer: Option<TileStreamer>,
     in_flight: HashMap<TileRequestId, TileId>,
-    request_of: HashMap<TileId, TileRequestId>,
-    arrived: VecDeque<(TileId, Vec<u8>)>,
+    request_of: HashMap<TileId, (TileRequestId, f32)>,
+    /// Tiles whose bytes have come and are not being made yet, each with
+    /// its priority.
+    arrived: VecDeque<(TileId, f32, Vec<u8>)>,
+    /// The jobs that are making tiles.
+    making: HashMap<TaskId, TileId>,
+    /// Tiles that have been made, or could not be, in the order they were
+    /// finished.
+    made: VecDeque<(TileId, Result<C::Made, String>)>,
     held: BTreeMap<TileId, Held<C::Drawn>>,
     stats: LayerStats,
     problems: ProblemLog,
@@ -186,6 +253,8 @@ impl<C: TileContent> TileLayer<C> {
             in_flight: HashMap::new(),
             request_of: HashMap::new(),
             arrived: VecDeque::new(),
+            making: HashMap::new(),
+            made: VecDeque::new(),
             held: BTreeMap::new(),
             stats: LayerStats::default(),
             problems: ProblemLog::new(layer),
@@ -256,7 +325,8 @@ impl<C: TileContent> TileLayer<C> {
 
     /// The finest level of any built tile.
     pub(crate) fn finest_level_held(&self) -> Option<u8> {
-        self.held.keys().map(|id| id.level).max()
+        // Addresses are in order of their level first.
+        self.held.last_key_value().map(|(id, _)| id.level)
     }
 
     fn address(&self, id: TileId) -> TileAddress {
@@ -336,9 +406,12 @@ impl<C: TileContent> TileLayer<C> {
                 continue;
             };
             let response = inbox.tiles.swap_remove(index);
-            self.request_of.remove(&id);
+            let priority = self
+                .request_of
+                .remove(&id)
+                .map_or(0.0, |(_, priority)| priority);
             match response.result {
-                Ok(bytes) => self.arrived.push_back((id, bytes)),
+                Ok(bytes) => self.arrived.push_back((id, priority, bytes)),
                 Err(GeodataError::Cancelled) => {}
                 Err(error) => {
                     if let Some(streamer) = &mut self.streamer {
@@ -353,13 +426,48 @@ impl<C: TileContent> TileLayer<C> {
         }
     }
 
-    /// Builds as many arrived tiles as the settings allow in one frame.
-    fn build_arrived(&mut self, ports: &mut ClientPorts) {
-        for _ in 0..self.settings.max_tile_builds_per_frame.max(1) {
-            let Some((id, bytes)) = self.arrived.pop_front() else {
+    /// Has arrived tiles made: all of them when that happens beside the
+    /// frame, and otherwise as many as the settings allow in one.
+    fn make_arrived(&mut self, ports: &mut ClientPorts) {
+        let most = if ports.task.capabilities().runs_inline {
+            self.settings.max_tile_builds_per_frame.max(1)
+        } else {
+            usize::MAX
+        };
+        for _ in 0..most {
+            let Some((id, priority, bytes)) = self.arrived.pop_front() else {
                 break;
             };
-            match self.content.build(ports, id, &bytes, &mut self.problems) {
+            let make = self.content.maker(ports, id);
+            let job = ports
+                .task
+                .spawn(priority, Box::new(move || Box::new(make(&bytes))));
+            self.making.insert(job, id);
+        }
+    }
+
+    /// Takes the finished jobs that are this layer's.
+    fn take_made(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
+        inbox.collect_jobs(ports);
+        while let Some((id, output)) = inbox.take_job(|job| self.making.remove(&job)) {
+            let made = match output.downcast::<Result<C::Made, String>>() {
+                Ok(made) => *made,
+                Err(_) => Err("the job that was making it failed".to_owned()),
+            };
+            self.made.push_back((id, made));
+        }
+    }
+
+    /// Hands as many made tiles to the renderer as the settings allow in one
+    /// frame.
+    fn place_made(&mut self, ports: &mut ClientPorts) {
+        for _ in 0..self.settings.max_tile_builds_per_frame.max(1) {
+            let Some((id, made)) = self.made.pop_front() else {
+                break;
+            };
+            let placed =
+                made.and_then(|made| self.content.place(ports, id, made, &mut self.problems));
+            match placed {
                 Ok(built) => {
                     let held = Held {
                         drawn: built.drawn,
@@ -397,7 +505,9 @@ impl<C: TileContent> TileLayer<C> {
             self.load_index(ports, inbox);
         }
         self.receive(ports, inbox);
-        self.build_arrived(ports);
+        self.make_arrived(ports);
+        self.take_made(ports, inbox);
+        self.place_made(ports);
         let Some(streamer) = &mut self.streamer else {
             return;
         };
@@ -406,16 +516,18 @@ impl<C: TileContent> TileLayer<C> {
         let coarsened_percent = (streamer.memory_pressure() * 100.0).round() as u32;
 
         for id in &update.cancellations {
-            if let Some(request) = self.request_of.remove(id) {
+            if let Some((request, _)) = self.request_of.remove(id) {
                 self.in_flight.remove(&request);
                 ports.geodata.cancel(request);
             }
-            self.arrived.retain(|(arrived, _)| arrived != id);
+            self.arrived.retain(|(arrived, _, _)| arrived != id);
+            self.making.retain(|_, making| making != id);
+            self.made.retain(|(made, _)| made != id);
         }
         for (id, priority) in &update.requests {
             let request = ports.geodata.request(self.address(*id), *priority);
             self.in_flight.insert(request, *id);
-            self.request_of.insert(*id, request);
+            self.request_of.insert(*id, (request, *priority));
         }
         for id in &update.evictions {
             if let Some(held) = self.held.remove(id) {
@@ -434,7 +546,10 @@ impl<C: TileContent> TileLayer<C> {
         self.stats = LayerStats {
             shown: self.held.values().filter(|held| held.shown).count(),
             loaded: self.held.len(),
-            waiting: self.in_flight.len() + self.arrived.len(),
+            waiting: self.in_flight.len()
+                + self.arrived.len()
+                + self.making.len()
+                + self.made.len(),
             finest_level_shown: self
                 .held
                 .iter()

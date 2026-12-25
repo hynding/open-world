@@ -12,6 +12,7 @@ mod camera;
 mod clouds;
 mod flora;
 mod guide;
+mod hearing;
 mod labels;
 mod lamps;
 mod landmarks;

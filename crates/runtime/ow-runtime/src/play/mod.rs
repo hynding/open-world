@@ -9,6 +9,7 @@
 
 pub mod check;
 mod client;
+mod course;
 mod echo;
 mod ground;
 mod hud;
@@ -16,21 +17,22 @@ pub(crate) mod lead;
 mod replay;
 mod server;
 pub(crate) use server::road_marks;
-mod sounds;
+pub mod sound;
 mod voice;
 
 pub use client::PlayControls;
 pub(crate) use client::digit;
+pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
-pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
+pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
-    HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer,
-    PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch, ThicketWatch,
-    TimeRules, TrafficWatch, VolleyWatch, WheelWatch, WildlifeWatch,
+    HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig,
+    PlayServer, PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch,
+    ThicketWatch, TimeRules, TrafficWatch, TrainWatch, VolleyWatch, WheelWatch, WildlifeWatch,
 };
-pub use sounds::{PlaySounds, SoundKind, synthesize};
+pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

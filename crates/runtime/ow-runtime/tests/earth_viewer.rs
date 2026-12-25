@@ -10,11 +10,13 @@ use ow_geo::{Geodetic, TileId};
 use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
 use ow_port_platform::FrameControl;
+use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
 use ow_runtime::earth::{CameraPose, EarthViewer, EarthViewerConfig, Tour, TourStop};
 use ow_runtime::{Client, ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_sky::WorldTime;
 use ow_terrain::TerrainTile;
 use ow_world::{QualityTier, TilesetIndex};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -138,13 +140,74 @@ fn near_the_ground_the_finest_tiles_are_drawn_and_the_camera_stands_on_them() {
     );
 }
 
+/// Jobs that are finished some polls after they are asked for, and not in
+/// the order they were asked for, as on threads.
+#[derive(Default)]
+struct SlowTasks {
+    next: u64,
+    waiting: VecDeque<(u32, TaskId, Job)>,
+}
+
+impl TaskPort for SlowTasks {
+    fn capabilities(&self) -> TaskCapabilities {
+        TaskCapabilities {
+            adapter_name: "slow".to_owned(),
+            parallelism: 4,
+            runs_inline: false,
+        }
+    }
+
+    fn spawn(&mut self, _priority: f32, job: Job) -> TaskId {
+        self.next += 1;
+        let polls = 1 + (self.next % 3) as u32 * 4;
+        self.waiting.push_back((polls, TaskId(self.next), job));
+        TaskId(self.next)
+    }
+
+    fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
+        let (done, waiting) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .map(|(polls, id, job)| (polls - 1, id, job))
+            .partition(|(polls, _, _)| *polls == 0);
+        self.waiting = waiting;
+        let done: VecDeque<(u32, TaskId, Job)> = done;
+        done.into_iter().map(|(_, id, job)| (id, job())).collect()
+    }
+
+    fn pending(&self) -> usize {
+        self.waiting.len()
+    }
+}
+
+#[test]
+fn tiles_made_beside_the_frame_come_to_the_same_picture() {
+    let (mut simulation, at_once) =
+        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+    run_until_settled(&mut simulation, &at_once);
+    let inline = client(&simulation).ports().render.stats();
+
+    let (mut simulation, beside) =
+        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+    simulation.client_mut().unwrap().ports_mut().task = Box::new(SlowTasks::default());
+    run_until_settled(&mut simulation, &beside);
+    assert_eq!(client(&simulation).ports().render.stats(), inline);
+    let shown = |viewer: &Arc<Mutex<EarthViewer>>| {
+        let viewer = viewer.lock().unwrap();
+        (viewer.terrain_stats(), viewer.built_stats())
+    };
+    assert_eq!(shown(&beside), shown(&at_once));
+}
+
 #[test]
 fn each_loaded_tile_holds_one_mesh_one_material_and_one_instance() {
     let (mut simulation, viewer) = viewer(config(pier(300.0, -30.0)));
     run_until_settled(&mut simulation, &viewer);
     let near = client(&simulation).ports().render.stats();
+    let wild = viewer.lock().unwrap().flora_stats();
+    assert!(wild.cells > 0 && wild.plants > 0, "{wild:?}");
     assert_eq!(near.meshes, near.instances);
-    assert_eq!(near.materials, near.instances);
+    // Every cell of wild plants shares one material.
+    assert_eq!(near.materials, near.instances - wild.cells + 1);
 }
 
 #[test]
@@ -313,12 +376,13 @@ fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
     assert_eq!(built.finest_level_shown, BUILT_LEVELS.1, "{built:?}");
     assert!(built.shown >= 1, "{built:?}");
     let render = client(&simulation).ports().render.stats();
+    let wild = viewer.lock().unwrap().flora_stats().cells;
     // Each loaded built level holds the block once: an instance each for its
     // roads and trees and two for its buildings, with their windows dark and
     // lit, drawn with four materials shared by every tile.
     let blocks = usize::from(BUILT_LEVELS.1 - BUILT_LEVELS.0) + 1;
-    assert_eq!(render.instances, terrain.loaded + 4 * blocks);
-    assert_eq!(render.materials, terrain.loaded + 4);
+    assert_eq!(render.instances, terrain.loaded + 4 * blocks + wild);
+    assert_eq!(render.materials, terrain.loaded + 4 + 1);
 }
 
 #[test]
@@ -512,9 +576,12 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     let loaded = viewer.lock().unwrap().terrain_stats().loaded;
     // Each of the four finest tiles holds a second mesh and instance for
     // its water, and all of them share one more material.
-    assert_eq!(stats.meshes, loaded + 4, "{stats:?}");
-    assert_eq!(stats.instances, loaded + 4, "{stats:?}");
-    assert_eq!(stats.materials, loaded + 1, "{stats:?}");
+    // Wild plants stand on the dry, coarser land round about and share one
+    // material.
+    let wild = viewer.lock().unwrap().flora_stats().cells;
+    assert_eq!(stats.meshes, loaded + 4 + wild, "{stats:?}");
+    assert_eq!(stats.instances, loaded + 4 + wild, "{stats:?}");
+    assert_eq!(stats.materials, loaded + 1 + 1, "{stats:?}");
 }
 
 /// An interface that keeps what it was last given to draw.

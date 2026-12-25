@@ -1,9 +1,11 @@
 //! Which tiles to draw, ask for and drop.
 
+use crate::region::{Eye, TileShape};
+use crate::view::Frustum;
 use crate::{QualitySettings, TileRegion, TilesetIndex, View};
 use ow_geo::TileId;
 use ow_terrain::geometric_error_m;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Tiles outside the picture are still fetched, so that turning the camera
 /// does not fall back to a coarser tile, but at this fraction of the priority.
@@ -71,6 +73,9 @@ pub struct TileStreamer {
     index: TilesetIndex,
     settings: QualitySettings,
     tiles: BTreeMap<TileId, TileState>,
+    /// The shapes of the tiles looked at lately, each with the last frame it
+    /// was asked for.
+    shapes: HashMap<TileId, (TileShape, u64)>,
     frame: u64,
     /// How much coarser than asked the streamer is drawing, because the
     /// tiles in use did not fit the memory budget. 1 when they fit.
@@ -78,6 +83,17 @@ pub struct TileStreamer {
     /// True while the pressure is still rising to fit the budget.
     squeezing: bool,
 }
+
+/// The camera of one frame, with what every tile is measured against worked
+/// out once.
+struct Look<'a> {
+    view: &'a View,
+    eye: Eye,
+    frustum: Frustum,
+}
+
+/// Shapes not asked for in this many frames are forgotten.
+const KEEP_SHAPES_FRAMES: u64 = 120;
 
 /// How much the allowed screen error grows each frame the tiles in use
 /// exceed the memory budget.
@@ -95,6 +111,7 @@ impl TileStreamer {
             index,
             settings,
             tiles: BTreeMap::new(),
+            shapes: HashMap::new(),
             frame: 0,
             pressure: 1.0,
             squeezing: false,
@@ -173,9 +190,24 @@ impl TileStreamer {
     }
 
     /// How many pixels off a tile's surface would be if it were drawn.
-    fn screen_error_px(&self, id: TileId, view: &View) -> f64 {
-        let distance = self.region(id).distance_m(view.position);
-        view.screen_space_error_px(geometric_error_m(id.level, self.index.samples), distance)
+    fn screen_error_px(&self, id: TileId, look: &Look<'_>) -> f64 {
+        let distance = self.region(id).distance_from_m(&look.eye);
+        look.view
+            .screen_space_error_px(geometric_error_m(id.level, self.index.samples), distance)
+    }
+
+    /// Whether any of a tile could appear in the picture.
+    fn is_visible(&mut self, id: TileId, look: &Look<'_>) -> bool {
+        let region = self.region(id);
+        let (shape, used) = self
+            .shapes
+            .entry(id)
+            .or_insert_with(|| (TileShape::new(region), 0));
+        if shape.region != region {
+            *shape = TileShape::new(region);
+        }
+        *used = self.frame;
+        shape.is_visible(&look.eye, &look.frustum)
     }
 
     fn touch(&mut self, id: TileId) {
@@ -189,13 +221,13 @@ impl TileStreamer {
     fn visit(
         &mut self,
         id: TileId,
-        view: &View,
+        look: &Look<'_>,
         max_error_px: f64,
         update: &mut StreamUpdate,
         wanted: &mut BTreeMap<TileId, f32>,
     ) {
         self.touch(id);
-        let error = self.screen_error_px(id, view);
+        let error = self.screen_error_px(id, look);
         let children = if error > max_error_px && self.index.has_children(id) {
             id.children()
         } else {
@@ -208,7 +240,7 @@ impl TileStreamer {
         let mut all_ready = true;
         let mut in_view = [false; 4];
         for (child, seen) in children.iter().zip(in_view.iter_mut()) {
-            *seen = self.region(*child).is_visible(view);
+            *seen = self.is_visible(*child, look);
             match self.tiles.get(child) {
                 Some(TileState::Ready { .. }) => self.touch(*child),
                 Some(TileState::Failed) => all_ready &= !*seen,
@@ -229,7 +261,7 @@ impl TileStreamer {
         }
         for (child, seen) in children.iter().zip(in_view) {
             if seen {
-                self.visit(*child, view, max_error_px, update, wanted);
+                self.visit(*child, look, max_error_px, update, wanted);
             }
         }
     }
@@ -244,6 +276,11 @@ impl TileStreamer {
         let max_error_px = self.settings.max_screen_error_px * error_scale.max(1.0) * self.pressure;
         let mut update = StreamUpdate::default();
         let mut wanted = BTreeMap::new();
+        let look = Look {
+            view,
+            eye: Eye::new(view.position),
+            frustum: view.frustum(),
+        };
         // A tileset that covers the globe always has its hemispheres
         // loaded. One that covers a region starts from that region's
         // coarsest tiles, and only where they are in view and near enough
@@ -252,15 +289,15 @@ impl TileStreamer {
         for root in self.index.roots() {
             let mut priority = ROOT_PRIORITY;
             if regional {
-                let error = self.screen_error_px(root, view);
-                if error * 2.0 <= max_error_px || !self.region(root).is_visible(view) {
+                let error = self.screen_error_px(root, &look);
+                if error * 2.0 <= max_error_px || !self.is_visible(root, &look) {
                     continue;
                 }
                 priority = error as f32;
             }
             match self.tiles.get(&root) {
                 Some(TileState::Ready { .. }) => {
-                    self.visit(root, view, max_error_px, &mut update, &mut wanted)
+                    self.visit(root, &look, max_error_px, &mut update, &mut wanted)
                 }
                 Some(TileState::Failed) => {}
                 Some(TileState::Requested) | None => {
@@ -271,6 +308,10 @@ impl TileStreamer {
         self.plan_requests(&wanted, &mut update);
         self.plan_evictions(&mut update);
         self.feel_pressure();
+        if self.frame.is_multiple_of(KEEP_SHAPES_FRAMES) {
+            let oldest = self.frame - KEEP_SHAPES_FRAMES;
+            self.shapes.retain(|_, (_, used)| *used > oldest);
+        }
         update
     }
 

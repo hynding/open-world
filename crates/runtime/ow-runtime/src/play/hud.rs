@@ -2,7 +2,7 @@
 //! health and stamina, speed, a prompt and a small map.
 
 use ow_built::{Road, RoadKind};
-use ow_geo::Geodetic;
+use ow_geo::{GeoRect, Geodetic};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::{PlayerActivity, PlayerStatus};
 use std::sync::Arc;
@@ -110,8 +110,24 @@ impl Minimap {
         }
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let length_squared = dx * dx + dy * dy;
+        // How far along a row the line can reach from its middle there, with
+        // a pixel to spare. A line that hardly climbs may fill the row.
+        let across = |py: f32| {
+            let reach_px = (width * 0.5 * length_squared.sqrt() / dy.abs()) + 1.0;
+            let middle = a.0 + py * dx / dy;
+            (middle - reach_px, middle + reach_px)
+        };
         for y in y0.max(0.0) as i32..=y1.min(side - 1.0) as i32 {
-            for x in x0.max(0.0) as i32..=x1.min(side - 1.0) as i32 {
+            let (from, to) = if dy.abs() > 0.5 {
+                let (from, to) = across(y as f32 + 0.5 - a.1);
+                (x0.max(from), x1.min(to))
+            } else {
+                (x0, x1)
+            };
+            if to < 0.0 {
+                continue;
+            }
+            for x in from.max(0.0) as i32..=to.min(side - 1.0) as i32 {
                 let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
                 let along = if length_squared > 0.0 {
                     ((px * dx + py * dy) / length_squared).clamp(0.0, 1.0)
@@ -124,6 +140,25 @@ impl Minimap {
                 }
             }
         }
+    }
+
+    /// Everywhere that may be on the map when it is drawn around `center`,
+    /// whichever way it is turned. Roads that lie wholly outside it need not
+    /// be given to [`Minimap::draw`].
+    pub fn reach(&self, center: Geodetic) -> GeoRect {
+        let north_rad = self.reach_rad();
+        let east_rad = north_rad / center.latitude_rad.cos().max(0.01);
+        GeoRect {
+            west_rad: center.longitude_rad - east_rad,
+            south_rad: center.latitude_rad - north_rad,
+            east_rad: center.longitude_rad + east_rad,
+            north_rad: center.latitude_rad + north_rad,
+        }
+    }
+
+    /// How far from its middle the map looks for roads, in radians.
+    fn reach_rad(&self) -> f64 {
+        self.range_m * 1.5 / EARTH_RADIUS_M
     }
 
     /// Redraws the map around `center` with `heading_rad` at the top.
@@ -184,14 +219,14 @@ impl Minimap {
         }
 
         // Roads, the lesser ones first so main roads lie on top.
-        let reach_rad = self.range_m * 1.5 / EARTH_RADIUS_M;
+        let reach = self.reach(center);
         let mut near: Vec<&Road> = roads
             .filter(|road| {
                 road.points.iter().any(|p| {
-                    (p.point.latitude_deg.to_radians() - center.latitude_rad).abs() < reach_rad
-                        && (p.point.longitude_deg.to_radians() - center.longitude_rad).abs()
-                            * center.latitude_rad.cos()
-                            < reach_rad
+                    reach.contains(
+                        p.point.latitude_deg.to_radians(),
+                        p.point.longitude_deg.to_radians(),
+                    )
                 })
             })
             .collect();
@@ -326,7 +361,7 @@ impl Hud {
     /// "14:05  rain, 14 C". The degree sign is left out: the text ports'
     /// fonts need not have it.
     pub fn sky_line(status: &PlayerStatus, longitude_deg: f64) -> PlacedWidget {
-        let hour = (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0);
+        let hour = Self::hour(status, longitude_deg);
         let minutes = (hour * 60.0).floor() as u32;
         PlacedWidget {
             anchor: Anchor::TopRight,
@@ -343,6 +378,30 @@ impl Hud {
                 color: SOFT,
             },
         }
+    }
+
+    /// The hour of the day by the sun at a longitude in degrees, 0 to 24.
+    pub fn hour(status: &PlayerStatus, longitude_deg: f64) -> f64 {
+        (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0)
+    }
+
+    /// Lines for what a player who cannot hear it would have heard, such as
+    /// "[a car horn, to the left]", under the time of day.
+    pub fn captions(lines: &[String]) -> Vec<PlacedWidget> {
+        let first_px = MARGIN_PX + 2.0 * (TEXT_PX + 10.0) + 8.0;
+        lines
+            .iter()
+            .enumerate()
+            .map(|(below, line)| PlacedWidget {
+                anchor: Anchor::TopRight,
+                offset_px: [-MARGIN_PX, first_px + below as f32 * (TEXT_PX + 6.0)],
+                widget: Widget::Text {
+                    text: line.clone(),
+                    size_px: TEXT_PX,
+                    color: WHITE,
+                },
+            })
+            .collect()
     }
 
     /// An interface that has drawn nothing yet.
@@ -625,7 +684,10 @@ impl Hud {
                 (-status.above_m).max(0.0),
                 status.climb_m_s
             ),
-            PlayerActivity::Boating | PlayerActivity::Riding | PlayerActivity::OnBus => {
+            PlayerActivity::Boating
+            | PlayerActivity::Riding
+            | PlayerActivity::OnBus
+            | PlayerActivity::OnTrain => {
                 format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
             }
             activity if activity == PlayerActivity::Flying || activity.airborne() => {
@@ -743,6 +805,38 @@ mod tests {
     fn what_hurts_is_said_worst_first() {
         assert_eq!(sore_words(&[0, 5, 0, 0]), "");
         assert_eq!(sore_words(&[0, 60, 0, 200]), "Hurt: legs (badly), chest");
+    }
+
+    #[test]
+    fn a_line_on_the_map_is_every_pixel_whose_middle_is_within_it() {
+        let ends = [
+            ((10.0, 12.0), (50.3, 47.9)),
+            ((-40.0, 30.0), (120.0, 31.0)),
+            ((30.0, -9.0), (30.4, 80.0)),
+            ((20.0, 60.0), (55.5, 20.1)),
+            ((30.0, 30.0), (30.0, 30.0)),
+            ((12.0, 40.2), (52.0, 40.9)),
+        ];
+        for (a, b) in ends {
+            for width in [1.0_f32, 2.2, 7.5] {
+                let mut map = Minimap::new(64, 200.0);
+                map.line(a, b, width, ROAD);
+                let mut plain = Minimap::new(64, 200.0);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                for y in 0..64 {
+                    for x in 0..64 {
+                        let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+                        let along =
+                            ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                        let (ex, ey) = (px - dx * along, py - dy * along);
+                        if ex * ex + ey * ey <= width * width * 0.25 {
+                            plain.put(x, y, ROAD);
+                        }
+                    }
+                }
+                assert!(map.pixels == plain.pixels, "{a:?} {b:?} {width}");
+            }
+        }
     }
 
     #[test]

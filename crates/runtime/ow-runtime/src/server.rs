@@ -139,6 +139,17 @@ pub struct ServerContext<'a> {
     pub ports: &'a mut ServerPorts,
 }
 
+impl ServerContext<'_> {
+    /// Does `work` inside a timing span, so a profiler can tell one part
+    /// of a module from another.
+    pub fn timed<T>(&mut self, name: &str, work: impl FnOnce(&mut Self) -> T) -> T {
+        let span = self.ports.telemetry.begin_span(name);
+        let done = work(self);
+        self.ports.telemetry.end_span(span);
+        done
+    }
+}
+
 /// One system of the server, such as traffic or weather. Modules run in the
 /// order they were added.
 pub trait ServerModule: Send {
@@ -265,7 +276,9 @@ impl Server {
             });
             ports.telemetry.end_span(span);
         }
+        let span = ports.telemetry.begin_span("physics");
         ports.physics.step(clock.scaled_step_seconds() as f32);
+        ports.telemetry.end_span(span);
         let peers = ports.net.peers();
         views.retain(|peer, _| peers.contains(peer));
         let capabilities = ports.net.capabilities();
@@ -278,6 +291,7 @@ impl Server {
             ViewRules::local(tick_hz)
         };
         if !peers.is_empty() && tick.0.is_multiple_of(rules.send_every_ticks(tick_hz)) {
+            let span = ports.telemetry.begin_span("views");
             let snapshot = build_snapshot(world, tick.0);
             let mut sent_bytes = 0;
             for peer in peers {
@@ -305,6 +319,7 @@ impl Server {
                     }
                 }
             }
+            ports.telemetry.end_span(span);
             ports
                 .telemetry
                 .gauge("server.update_bytes", sent_bytes as f64);

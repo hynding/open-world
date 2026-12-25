@@ -15,12 +15,24 @@ pub fn signed_area_m2(corners: &[(f64, f64)]) -> f64 {
 /// Whether a polygon has the origin inside it, from corners given in
 /// metres east and north, either way round.
 pub fn holds_origin(corners: &[(f64, f64)]) -> bool {
+    holds_point(corners, (0.0, 0.0))
+}
+
+/// Whether a polygon has a point inside it, all in metres east and north,
+/// either way round.
+pub(crate) fn holds_point(corners: &[(f64, f64)], at: (f64, f64)) -> bool {
+    let from = |corner: &(f64, f64)| (corner.0 - at.0, corner.1 - at.1);
+    let Some(last) = corners.last() else {
+        return false;
+    };
     let mut holds = false;
-    for (index, a) in corners.iter().enumerate() {
-        let b = corners.get((index + 1) % corners.len()).unwrap_or(a);
+    let mut a = from(last);
+    for corner in corners {
+        let b = from(corner);
         if (a.1 > 0.0) != (b.1 > 0.0) && a.0 - a.1 * (b.0 - a.0) / (b.1 - a.1) > 0.0 {
             holds = !holds;
         }
+        a = b;
     }
     holds
 }

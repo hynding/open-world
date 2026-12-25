@@ -31,6 +31,7 @@ ow-ecology.workspace = true
 ow-traffic.workspace = true
 ow-wildlife.workspace = true
 ow-destruction.workspace = true
+ow-sound.workspace = true
 ow-bodies.workspace = true
 ow-games.workspace = true
 ow-entity.workspace = true

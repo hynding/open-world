@@ -20,6 +20,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_physics::Shape;
 use ow_port_telemetry::Severity;
 use ow_session::PrimitiveShape;
+use ow_sound::NoiseKind;
 use std::collections::BTreeSet;
 
 /// Buildings whose first corner is this near a car are watched for a
@@ -285,6 +286,13 @@ impl PlayServer {
             f64::from(hole.base_m),
         );
         let wall_frame = LocalFrame::at(foot);
+        // What it falls with, from half its height.
+        let mass_kg = hole.width_m * hole.height_m * thickness_m * material.density_kg_m3();
+        self.noise.make(
+            NoiseKind::Broke(material),
+            wall_frame.origin,
+            mass_kg * super::GRAVITY_M_S2 * hole.height_m * 0.5,
+        );
         // Turned so that the pieces' width runs along the wall.
         let turn = Quat::from_rotation_y(-hole.inward_rad as f32);
         let rotation = wall_frame.orientation().as_quat() * turn;
@@ -317,7 +325,7 @@ impl PlayServer {
                     half_extents_m: piece.size * 0.5,
                 },
                 (PrimitiveShape::Cuboid, piece.size, color),
-                material.density_kg_m3() as f32,
+                (material, material.density_kg_m3() as f32),
                 throw,
                 Vec3::ZERO,
             );

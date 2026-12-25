@@ -1,19 +1,21 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::flora::Land;
+use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
-    BuiltLayer, CameraPose, CloudLayer, FloraLayer, FlyCamera, Guide, LandmarkLayer, LayerStats,
-    Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find,
-    flat_distance_m, place_labels, place_names, place_signs, plan,
+    BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
+    LayerStats, Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
+    WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
-use crate::play::{Hud, PlayControls, PlaySounds, VoiceChat, VoiceMode};
+use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
+use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
 use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, Road};
-use ow_geo::{GeoRect, Geodetic};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_geo::{GeoRect, Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -62,8 +64,11 @@ const WIND_AT_M: f64 = 10.0;
 /// Ground lower than this, in metres above the ellipsoid's sea level, is
 /// drawn as water on the small map.
 const MAP_WATER_BELOW_M: f64 = -0.02;
-/// Standing on ground this high or higher, in metres, the surf is not heard.
-const SURF_HEARD_BELOW_M: f64 = 12.0;
+/// How quickly the speed the player is heard to move at follows them, in
+/// seconds, and the most it can be, in metres per second: more is being
+/// put somewhere.
+const EAR_STEADIES_S: f64 = 0.15;
+const EAR_MOST_M_S: f64 = 150.0;
 /// How often the way to a place is worked out again as the player moves,
 /// in frames.
 const GUIDE_REFRESH_FRAMES: u32 = 90;
@@ -119,6 +124,10 @@ pub struct EarthViewerConfig {
     pub play: bool,
     /// When the player is heard by those nearby, in a session with others.
     pub voice: VoiceMode,
+    /// How the player hears the world.
+    pub hearing: Hearing,
+    /// What stands somewhere and plays by itself.
+    pub fixed_sounds: Vec<FixedSound>,
     /// The big wheels of the world. When playing, the server must be
     /// given the same ones.
     pub wheels: Vec<PlacedWheel>,
@@ -146,6 +155,8 @@ impl EarthViewerConfig {
             map: false,
             play: false,
             voice: VoiceMode::default(),
+            hearing: Hearing::default(),
+            fixed_sounds: Vec::new(),
             wheels: Vec::new(),
             landmarks: Vec::new(),
         }
@@ -196,6 +207,8 @@ pub struct EarthViewer {
     /// there is no server to share one.
     viewed_seconds: f64,
     lamps: StreetLamps,
+    /// How high the sun was last drawn, in radians.
+    sun_rad: f64,
     /// The wheels turning by themselves, while no server says how they
     /// stand.
     turning: Vec<BigWheel>,
@@ -253,7 +266,11 @@ impl Land for DrawnLand<'_> {
 struct Play {
     controls: PlayControls,
     hud: Hud,
-    sounds: PlaySounds,
+    sound: WorldSound,
+    surroundings: Surroundings,
+    /// Where the player was last heard from, in Earth-centred metres, and
+    /// how fast they move, in metres per second.
+    heard_from: Option<(DVec3, DVec3)>,
     voice: VoiceChat,
     /// Who the log was last told is speaking.
     speaking_told: Vec<String>,
@@ -381,7 +398,9 @@ impl EarthViewer {
             play: config.play.then(|| Play {
                 controls: PlayControls::new(config.start.heading_rad),
                 hud: Hud::new(),
-                sounds: PlaySounds::new(),
+                sound: WorldSound::new(config.hearing),
+                surroundings: Surroundings::default(),
+                heard_from: None,
                 voice: VoiceChat::new(config.voice),
                 speaking_told: Vec::new(),
                 cars_seen: BTreeMap::new(),
@@ -419,6 +438,7 @@ impl EarthViewer {
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
+            sun_rad: 0.0,
             turning: config
                 .wheels
                 .iter()
@@ -446,6 +466,11 @@ impl EarthViewer {
         self.tier
     }
 
+    /// What the layer of wild plants holds.
+    pub fn flora_stats(&self) -> FloraStats {
+        self.flora.stats()
+    }
+
     /// What the terrain layer holds.
     pub fn terrain_stats(&self) -> TerrainStats {
         self.terrain
@@ -464,8 +489,21 @@ impl EarthViewer {
 
     /// True once everything for the current view is fully loaded.
     pub fn is_settled(&self) -> bool {
+        self.is_land_settled() && self.are_plants_settled()
+    }
+
+    fn is_land_settled(&self) -> bool {
         self.terrain.as_ref().is_some_and(TerrainLayer::is_settled)
             && self.built.as_ref().is_none_or(BuiltLayer::is_settled)
+    }
+
+    fn are_plants_settled(&self) -> bool {
+        self.terrain.as_ref().is_some_and(|terrain| {
+            self.flora.is_settled_on(&DrawnLand {
+                terrain,
+                built: self.built.as_ref(),
+            })
+        })
     }
 
     /// True while the map view is open.
@@ -640,6 +678,7 @@ impl EarthViewer {
                     |place| place.longitude_rad.to_degrees(),
                 );
                 widgets.push(Hud::sky_line(status, longitude_deg));
+                widgets.extend(Hud::captions(&play.sound.captions()));
             }
         }
         UiFrame { widgets }
@@ -657,6 +696,10 @@ impl EarthViewer {
         let Some(play) = &mut self.play else {
             return false;
         };
+        if play.followed.is_none() {
+            play.sound
+                .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
+        }
         let input = play.controls.handle(context.input, context.elapsed_seconds);
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
@@ -801,6 +844,14 @@ impl EarthViewer {
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
         };
+        // A train turns whoever is on it.
+        let carried = (status.activity == PlayerActivity::OnTrain).then(|| {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
+            let ahead = frame.direction_to_local(ahead);
+            ahead.x.atan2(-ahead.z)
+        });
+        play.controls.turn_with(carried);
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &ground_m);
@@ -820,8 +871,10 @@ impl EarthViewer {
         // coarse tile can be hundreds of metres out. A line that could not
         // say is written again when the ground arrives.
         let drawn = terrain.is_some_and(TerrainLayer::is_settled);
-        let above = ground_m(place.latitude_rad, place.longitude_rad)
-            .filter(|_| drawn)
+        let changed = play.activity != Some(status.activity);
+        let above = (drawn && (changed || !play.height_logged))
+            .then_some(place)
+            .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
             .map(|ground| {
                 // A pier's deck, or a flat roof, is ground to whoever is on it.
                 let top = self.built.as_ref().and_then(|built| {
@@ -829,7 +882,6 @@ impl EarthViewer {
                 });
                 place.height_m - top.map_or(ground, |top| top.max(ground))
             });
-        let changed = play.activity != Some(status.activity);
         if changed || (above.is_some() && !play.height_logged) {
             play.activity = Some(status.activity);
             play.height_logged = above.is_some();
@@ -955,7 +1007,8 @@ impl EarthViewer {
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
-            let roads = self.built.iter().flat_map(BuiltLayer::roads);
+            let area = play.hud.map_mut().reach(place);
+            let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
             play.hud.map_mut().draw(
                 place,
@@ -968,27 +1021,56 @@ impl EarthViewer {
                 },
             );
         }
-        let near_sea = if status.activity == PlayerActivity::Swimming {
-            1.0
-        } else {
-            ground_m(place.latitude_rad, place.longitude_rad).map_or(0.0, |height| {
-                1.0 - (height / SURF_HEARD_BELOW_M).clamp(0.0, 1.0)
-            })
-        };
         // The player hears from where they stand, turned as they look.
-        context.ports.audio.set_listener(
-            Transform {
-                translation: followed.transform.translation,
-                rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
-                ..Transform::default()
-            },
-            Vec3::ZERO,
-        );
-        play.sounds.update(
+        let world = followed.transform.translation;
+        let elapsed_s = context.elapsed_seconds;
+        let velocity = match play.heard_from {
+            Some((before, velocity)) if elapsed_s > 1e-6 => {
+                let went = (world - before) / elapsed_s;
+                if went.length() < EAR_MOST_M_S {
+                    velocity + (went - velocity) * (1.0 - (-elapsed_s / EAR_STEADIES_S).exp())
+                } else {
+                    DVec3::ZERO
+                }
+            }
+            Some((_, velocity)) => velocity,
+            None => DVec3::ZERO,
+        };
+        play.heard_from = Some((world, velocity));
+        let ear = Transform {
+            translation: world,
+            rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
+            ..Transform::default()
+        };
+        context.ports.audio.set_listener(ear, velocity.as_vec3());
+        let around = play
+            .surroundings
+            .at(place, status.activity, self.built.as_ref(), &ground_m);
+        let turning = self.config.wheels.iter().zip(&status.wheels);
+        let rides: Vec<Ride> = turning
+            .map(|(wheel, state)| {
+                let hub = wheel.place(Vec3::Y * wheel.shape.hub_m, Quat::IDENTITY);
+                Ride::Wheel(hub.translation, state.rate_rad_s)
+            })
+            .chain(self.landmarks.trains().map(Ride::Train))
+            .collect();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        play.sound.update(
             context.ports.audio.as_mut(),
-            status,
-            near_sea as f32,
-            context.elapsed_seconds as f32,
+            &SoundScene {
+                snapshot: context.snapshot,
+                status,
+                own: followed.id,
+                ear,
+                seconds,
+                elapsed_s,
+                noises: context.noises,
+                around,
+                rides: &rides,
+                fixed: &self.config.fixed_sounds,
+                sun_rad: self.sun_rad,
+                hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+            },
         );
         true
     }
@@ -1020,7 +1102,7 @@ impl EarthViewer {
         telemetry.gauge("flora.plants", stats.plants as f64);
         telemetry.gauge("flora.triangles", stats.triangles as f64);
         telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
-        if self.settled_at.is_some() && self.flora.is_settled() && !self.flora_told {
+        if !self.flora_told && self.settled_at.is_some() && self.are_plants_settled() {
             self.flora_told = true;
             telemetry.log(
                 Severity::Info,
@@ -1256,7 +1338,9 @@ impl ClientModule for EarthViewer {
         let view = self.camera.view(context.viewport);
         self.inbox.collect(context.ports);
         if let Some(terrain) = &mut self.terrain {
-            terrain.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.terrain", |ports| {
+                terrain.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = terrain.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
@@ -1278,7 +1362,9 @@ impl ClientModule for EarthViewer {
                     );
                 }
             }
-            built.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.built", |ports| {
+                built.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = built.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("built.tiles_shown", stats.shown as f64);
@@ -1318,6 +1404,7 @@ impl ClientModule for EarthViewer {
         }
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
+        let span = context.ports.telemetry.begin_span("client.interface");
         let _ = context.ports.ui.submit(self.interface(
             &view,
             context.viewport,
@@ -1326,9 +1413,11 @@ impl ClientModule for EarthViewer {
             context.session,
             context.snapshot,
         ));
+        context.ports.telemetry.end_span(span);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
+        self.sun_rad = light.sun_elevation_rad;
         // Nothing of the sky is seen from under the water.
         let under = context.status.is_some_and(|status| {
             matches!(
@@ -1359,6 +1448,9 @@ impl ClientModule for EarthViewer {
                 powered: power,
             },
         );
+        if let Some(built) = self.built.as_mut() {
+            built.detail_near(context.ports.render.as_mut(), eye);
+        }
         self.lamps.update(
             context.ports,
             self.built.as_mut(),
