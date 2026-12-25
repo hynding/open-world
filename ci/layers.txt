@@ -20,6 +20,7 @@ ow-economy
 ow-routes
 ow-agents
 ow-weather
+ow-ecology
 ow-traffic
 ow-wildlife
 ow-destruction

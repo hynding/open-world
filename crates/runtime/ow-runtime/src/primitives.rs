@@ -724,6 +724,36 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 tail_color,
             );
         }
+        StandIn::Rabbit => {
+            // A round back, a head held low, long ears laid back and a white
+            // scut.
+            const SCUT: [f32; 4] = [0.82, 0.8, 0.76, 1.0];
+            for (at, size, tint) in [
+                ((0.0, 0.34, 0.12), (1.0, 0.6, 0.56), 1.0),
+                ((0.0, 0.3, -0.16), (0.8, 0.46, 0.36), 0.92),
+                ((0.0, 0.52, -0.37), (0.62, 0.32, 0.26), 1.0),
+                ((0.0, 0.46, -0.48), (0.36, 0.16, 0.04), 0.6),
+                ((-0.18, 0.82, -0.28), (0.16, 0.36, 0.06), 0.8),
+                ((0.18, 0.82, -0.28), (0.16, 0.36, 0.06), 0.8),
+                ((-0.32, 0.05, 0.16), (0.24, 0.1, 0.4), 0.7),
+                ((0.32, 0.05, 0.16), (0.24, 0.1, 0.4), 0.7),
+                ((-0.2, 0.06, -0.26), (0.18, 0.12, 0.14), 0.7),
+                ((0.2, 0.06, -0.26), (0.18, 0.12, 0.14), 0.7),
+            ] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * at.0, floor + h * at.1, l * at.2),
+                    Vec3::new(w * size.0, h * size.1, l * size.2),
+                    shade(color, tint),
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.36, l * 0.44),
+                Vec3::new(w * 0.4, h * 0.24, l * 0.12),
+                SCUT,
+            );
+        }
         StandIn::Surfer => {
             // A board, pale, and someone standing on it.
             const BOARD: [f32; 4] = [0.93, 0.9, 0.8, 1.0];
@@ -915,6 +945,7 @@ mod figure_tests {
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
             (StandIn::Deer, Vec3::new(0.42, 1.45, 1.5), 0.0, 1.0),
             (StandIn::Coyote, Vec3::new(0.26, 0.66, 1.1), 0.0, 1.0),
+            (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),

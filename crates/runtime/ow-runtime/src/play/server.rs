@@ -46,6 +46,7 @@ mod struck;
 mod surf;
 mod surge;
 mod swell;
+mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
@@ -76,6 +77,7 @@ pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
+pub use thicket::ThicketWatch;
 pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -684,6 +686,9 @@ pub struct PlayServer {
     /// time with its neighbours.
     clock_lead_s: f64,
     weather_model: WeatherModel,
+    /// The land through the year, and the wild plants near the players.
+    year: ow_ecology::YearModel,
+    thicket: thicket::Thicket,
     /// The weather of this tick where the first player is.
     weather: Weather,
     /// The kind of weather last written to the log.
@@ -747,6 +752,7 @@ impl PlayServer {
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
         let mut weather_rules = WeatherRules::default();
+        let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -778,6 +784,7 @@ impl PlayServer {
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
+            .and_then(|()| ecology_rules.apply(&rules))
             .and_then(|()| destruction_rules.apply(&rules))
             .and_then(|()| fire_rules.apply(&rules))
             .and_then(|()| conflict_rules.apply(&rules))
@@ -868,6 +875,8 @@ impl PlayServer {
             time_rules,
             clock_lead_s: 0.0,
             weather_model,
+            year: ow_ecology::YearModel::new(ecology_rules),
+            thicket: thicket::Thicket::default(),
             weather: Weather::fair(),
             weather_told: None,
             props: Vec::new(),
@@ -892,6 +901,7 @@ impl PlayServer {
             self.town.economy.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
+            self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
             self.wildlife.rules.rule_set(),
             self.damage.rules.rule_set(),
@@ -2005,7 +2015,7 @@ impl PlayServer {
                 ));
                 // Breathing gear that is carried makes a breath last longer.
                 // and sore legs or a raised guard slow them.
-                let pace = player.pace(&strike);
+                let pace = player.pace(&strike) * self.thicket.pace_at(player.place);
                 let mut rules = self.character_rules.at_pace(pace);
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
                 // Someone with a board paddles faster than they swim.
@@ -2386,7 +2396,10 @@ impl PlayServer {
                 power_on: self.power.is_on(),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
-                slowed: (1.0 - player.pace(&self.town.strike)) as f32,
+                slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
+                    as f32,
+                growth: self.year.growth(),
+                plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)
@@ -2619,6 +2632,7 @@ impl ServerModule for PlayServer {
             self.step_kerb(dt, context);
         });
         context.timed("play.animals", |context| {
+            self.step_thicket(context);
             self.step_wildlife(dt, context);
             self.step_pets(dt, context);
             self.step_fishing(dt, context);

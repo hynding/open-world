@@ -93,3 +93,8 @@ core crate, and any exception to the engineering standards.
 | [0131](0131-what-someone-holds-is-placed-by-whoever-draws-it.md) | What someone holds is placed by whoever draws it |
 | [0132](0132-shots-are-points-that-the-core-flies.md) | Shots are points that the core flies |
 | [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |
+| [0140](0140-wild-plants-are-worked-out-from-the-land.md) | Wild plants are worked out from the land |
+| [0141](0141-rain-feeds-the-land.md) | Rain feeds the plants and the plants feed the animals |
+| [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
+| [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
+| [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |

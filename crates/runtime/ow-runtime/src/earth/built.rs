@@ -1205,6 +1205,27 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.signs.iter())
     }
 
+    /// The level of the tile being drawn at a place.
+    pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
+        self.tiles
+            .held()
+            .filter(|(id, _, shown)| {
+                *shown && TileId::containing(id.level, latitude_rad, longitude_rad) == *id
+            })
+            .map(|(id, _, _)| id.level)
+            .max()
+    }
+
+    /// Gives `take` the buildings and roads of the tiles being drawn that
+    /// touch an area.
+    pub(crate) fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road])) {
+        for (id, drawn, shown) in self.tiles.held() {
+            if shown && id.bounds().intersects(area) {
+                take(&drawn.buildings, &drawn.roads);
+            }
+        }
+    }
+
     /// What stands within some metres of the middle of `flat`, or has its
     /// first corner or a point of its line there.
     pub(crate) fn standing_near(&self, flat: &Flat, within_m: f64) -> Standing<'_> {

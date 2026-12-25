@@ -65,10 +65,22 @@ const LEGS_SHARE: f32 = 0.48;
 const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into a cell's number to seed what lives there.
 const WILDLIFE_SALT: u64 = 0x0077_696c_646c_6966;
+/// Mixed in as well for the small animals of a cell.
+const UNDERFOOT_SALT: u64 = 0x7761_7272_656e;
+/// The most of the animals out that may be small ones, so that they leave
+/// room for the rest.
+const UNDERFOOT_SHARE: f64 = 0.35;
+/// How many patches small animals may have in a cell.
+const PATCHES: u8 = 3;
+
+/// Where a group lives: a cell by its row and column, and which of the
+/// groups there it is. The first is of any animal, and the others are of the
+/// small ones underfoot.
+type Haunt = (i64, i64, u8);
 
 /// A group that is out.
 struct GroupUnit {
-    cell: (i64, i64),
+    cell: Haunt,
     group: Group,
     /// The frame at the group's spot, at the height of the ground or
     /// the sea there.
@@ -136,6 +148,7 @@ fn figure_of(species: Species) -> StandIn {
         Species::Dolphin => StandIn::Dolphin,
         Species::Deer => StandIn::Deer,
         Species::Coyote => StandIn::Coyote,
+        Species::Rabbit => StandIn::Rabbit,
         _ => StandIn::Bird,
     }
 }
@@ -246,13 +259,13 @@ fn cell_of(place: Geodetic) -> (i64, i64) {
 }
 
 /// A cell's own generator.
-fn cell_rng(cell: (i64, i64)) -> SeededRng {
-    SeededRng::new(WILDLIFE_SALT ^ (cell.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
-        .fork(cell.1 as u64)
+fn cell_rng((row, column, place): Haunt) -> SeededRng {
+    let salt = WILDLIFE_SALT ^ UNDERFOOT_SALT.wrapping_mul(u64::from(place));
+    SeededRng::new(salt ^ (row as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).fork(column as u64)
 }
 
 /// The spot in a cell where its group gathers, at height 0.
-fn spot_of(cell: (i64, i64), rng: &mut SeededRng) -> Geodetic {
+fn spot_of(cell: Haunt, rng: &mut SeededRng) -> Geodetic {
     let latitude = (cell.0 as f64 + rng.range(0.15, 0.85)) / CELLS_PER_DEGREE;
     let across = (cell.1 as f64 + rng.range(0.15, 0.85)) / CELLS_PER_DEGREE;
     let longitude = across / latitude.to_radians().cos().max(0.01);
@@ -340,8 +353,13 @@ impl PlayServer {
                 .map(|player| player.to_ecef().distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        let plenty: BTreeMap<Species, f64> = Species::ALL
+            .into_iter()
+            .map(|species| (species, self.plenty_of(species)))
+            .collect();
         let out = |species: Species, share: f64| {
-            share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * density
+            let there_are = density * plenty.get(&species).copied().unwrap_or(1.0);
+            share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * there_are
         };
 
         // Take away the groups that are far off or whose time is over.
@@ -359,19 +377,22 @@ impl PlayServer {
             stays
         });
 
-        let mut cells: Vec<(i64, i64)> = Vec::new();
+        let mut cells: Vec<Haunt> = Vec::new();
         for player in &players {
             let (row, column) = cell_of(*player);
             for d_row in -CELLS_AROUND..=CELLS_AROUND {
                 for d_column in -CELLS_AROUND..=CELLS_AROUND {
-                    let cell = (row + d_row, column + d_column);
-                    if !cells.contains(&cell) {
-                        cells.push(cell);
+                    for place in 0..=PATCHES {
+                        let cell = (row + d_row, column + d_column, place);
+                        if !cells.contains(&cell) {
+                            cells.push(cell);
+                        }
                     }
                 }
             }
         }
-        cells.sort_unstable();
+        // The larger animals have the first of the room there is.
+        cells.sort_unstable_by_key(|(row, column, place)| (*place, *row, *column));
         for cell in cells {
             if self.wildlife.groups.iter().any(|unit| unit.cell == cell) {
                 continue;
@@ -385,7 +406,10 @@ impl PlayServer {
             let Some((habitat, surface_m)) = habitat_at(&self.ground, spot, sea_m) else {
                 continue;
             };
-            let living: Vec<Species> = Species::living_in(habitat).collect();
+            let underfoot = cell.2 > 0;
+            let living: Vec<Species> = Species::living_in(habitat)
+                .filter(|species| species.is_underfoot() == underfoot)
+                .collect();
             let Some(&species) = living.get(rng.index(living.len().max(1))) else {
                 continue;
             };
@@ -393,13 +417,17 @@ impl PlayServer {
                 continue;
             }
             let mut group = Group::new(species, rng.next_u64());
-            let animals: usize = self
-                .wildlife
-                .groups
-                .iter()
-                .map(|unit| unit.group.animals.len())
-                .sum();
-            if animals + group.animals.len() > most {
+            let count = |only_small: bool| -> usize {
+                let groups = self.wildlife.groups.iter().map(|unit| &unit.group);
+                groups
+                    .filter(|group| !only_small || group.species.is_underfoot())
+                    .map(|group| group.animals.len())
+                    .sum()
+            };
+            let most_small = (most as f64 * UNDERFOOT_SHARE) as usize;
+            if count(false) + group.animals.len() > most
+                || (underfoot && count(true) + group.animals.len() > most_small)
+            {
                 continue;
             }
             let home = Geodetic::new(spot.latitude_rad, spot.longitude_rad, surface_m);
