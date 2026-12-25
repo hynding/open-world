@@ -176,6 +176,10 @@ pub struct PlayConfig {
     pub start_time: WorldTime,
     /// The climate the weather is drawn from.
     pub climate: Climate,
+    /// What players start with besides the usual: items, by what the
+    /// catalogue calls them, and how many of each. What can be held or worn
+    /// is in the hand or on them, the last named where two would be.
+    pub carries: Vec<(String, u32)>,
     /// The seed of the weather. Equal seeds give equal weather.
     pub weather_seed: u64,
     /// Wait each tick for the map tiles asked for so far, so that the
@@ -228,6 +232,7 @@ impl PlayConfig {
             deck_m: None,
             start_time: DEFAULT_START,
             climate: Climate::santa_monica(),
+            carries: Vec::new(),
             weather_seed: 0,
             lockstep: false,
             record: false,

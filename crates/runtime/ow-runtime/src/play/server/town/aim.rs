@@ -17,6 +17,7 @@ use ow_geo::LocalFrame;
 use ow_inventory::Strike;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, Replicated};
 use ow_sound::NoiseKind;
 
@@ -245,6 +246,10 @@ impl PlayServer {
                         now + TOLD_FOR_S,
                     ));
                 }
+                context
+                    .ports
+                    .telemetry
+                    .log(Severity::Info, "play", "a net caught someone");
                 let net_id = context.world.get::<Replicated>(entity)?.id;
                 Some((id, entity, net_id))
             }

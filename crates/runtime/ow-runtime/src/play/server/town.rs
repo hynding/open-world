@@ -1068,6 +1068,14 @@ impl PlayServer {
                 let _ = inventory.add(&id, 1, &self.town.catalogue);
             }
         }
+        for (item, count) in &self.config.carries {
+            // Nor is what is not in the catalogue, or too heavy with the rest.
+            let _ = inventory.add(item, *count, &self.town.catalogue);
+        }
+        inventory.take_up(
+            self.config.carries.iter().map(|(item, _)| item.as_str()),
+            &self.town.catalogue,
+        );
         inventory
     }
 
