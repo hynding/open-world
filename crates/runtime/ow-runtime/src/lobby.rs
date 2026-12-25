@@ -13,8 +13,8 @@ use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    Across, Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason,
-    Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name, message_kind,
+    Across, Ban, BanList, Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal,
+    RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -86,8 +86,11 @@ impl Members {
 pub enum AdminRequest {
     /// Put the member of this name out. They may come back.
     Kick(String),
-    /// Put the member of this name out and keep them out.
+    /// Put the member of this name out and keep them out. Someone who is
+    /// not here is kept out by name alone.
     Ban(String),
+    /// Let whoever was banned under this name come back.
+    Unban(String),
     /// Say something to everyone as the server.
     Say(String),
 }
@@ -117,6 +120,11 @@ pub struct Greeting {
     /// Every rule in force, as the text of a rule file.
     pub rules: String,
 }
+
+/// Who may not come in, as a resource of the server's world. The host puts
+/// in what it has kept from before, and keeps what it finds changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bans(pub BanList);
 
 /// The key the servers of one map share, as a resource of the server's
 /// world. A server with none, or with 0, takes no handovers.
@@ -174,8 +182,6 @@ pub struct Handovers {
 /// The server's doorkeeper.
 #[derive(Default)]
 pub(crate) struct Lobby {
-    banned_tokens: BTreeSet<u64>,
-    banned_names: BTreeSet<String>,
     /// When each member last spoke, in seconds.
     spoke: BTreeMap<PeerId, VecDeque<f64>>,
     /// When each token last left, in seconds.
@@ -239,7 +245,7 @@ impl Lobby {
         net: &mut dyn NetPort,
         telemetry: &mut dyn TelemetryPort,
         name: &str,
-        ban: bool,
+        bans: Option<&mut BanList>,
     ) {
         let Some((peer, member)) = members
             .members
@@ -247,18 +253,20 @@ impl Lobby {
             .find(|(_, member)| member.name == name)
             .map(|(peer, member)| (*peer, member.clone()))
         else {
-            telemetry.log(
-                Severity::Info,
-                "lobby",
-                &format!("nobody here is called {name}"),
-            );
+            let mut words = format!("nobody here is called {name}");
+            if let (Some(bans), Some(name)) = (bans, clean_name(name)) {
+                words.push_str("; the name is banned");
+                bans.add(Ban { name, token: 0 });
+            }
+            telemetry.log(Severity::Info, "lobby", &words);
             return;
         };
-        let (reason, words) = if ban {
-            if member.token != 0 {
-                self.banned_tokens.insert(member.token);
-            }
-            self.banned_names.insert(member.name.clone());
+        let ban = bans.is_some();
+        let (reason, words) = if let Some(bans) = bans {
+            bans.add(Ban {
+                name: member.name.clone(),
+                token: member.token,
+            });
             (
                 RefusalReason::Banned,
                 "You have been banned from this server.",
@@ -307,6 +315,10 @@ impl Lobby {
         let server_name = world
             .resource::<ServerName>()
             .map(|name| name.0.clone())
+            .unwrap_or_default();
+        let mut bans = world
+            .remove_resource::<Bans>()
+            .map(|bans| bans.0)
             .unwrap_or_default();
         let greeting = world.resource::<Greeting>().cloned().unwrap_or_default();
         let remote = net.capabilities().remote;
@@ -390,9 +402,7 @@ impl Lobby {
                             );
                             continue;
                         }
-                        if self.banned_tokens.contains(&hello.token)
-                            || self.banned_names.contains(&wanted)
-                        {
+                        if bans.holds(&wanted, hello.token) {
                             Self::refuse(
                                 net,
                                 telemetry,
@@ -569,9 +579,19 @@ impl Lobby {
         for request in asked {
             match request {
                 AdminRequest::Kick(name) => {
-                    self.put_out(&mut members, net, telemetry, &name, false);
+                    self.put_out(&mut members, net, telemetry, &name, None);
                 }
-                AdminRequest::Ban(name) => self.put_out(&mut members, net, telemetry, &name, true),
+                AdminRequest::Ban(name) => {
+                    self.put_out(&mut members, net, telemetry, &name, Some(&mut bans));
+                }
+                AdminRequest::Unban(name) => {
+                    let words = if bans.lift(&name) > 0 {
+                        format!("{name} may come back")
+                    } else {
+                        format!("nobody is banned under the name {name}")
+                    };
+                    telemetry.log(Severity::Info, "lobby", &words);
+                }
                 AdminRequest::Say(text) => {
                     if let Some(text) = clean_chat(&text) {
                         let said = Chat {
@@ -610,5 +630,6 @@ impl Lobby {
             self.roster_sent = roster;
         }
         world.insert_resource(members);
+        world.insert_resource(Bans(bans));
     }
 }

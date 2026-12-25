@@ -11,10 +11,10 @@
 
 use super::together::{DELAY_SECONDS, Table, table};
 use super::{expect, lock};
-use crate::{AdminRequest, AdminRequests, ServerName};
+use crate::{AdminRequest, AdminRequests, Bans, ServerName};
 use ow_port_net::Delivery;
 use ow_port_physics::PhysicsPort;
-use ow_session::{Hello, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason};
+use ow_session::{BanList, Hello, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason};
 
 /// How many players the session of this check holds.
 const HOLDS: usize = 3;
@@ -290,6 +290,36 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         refused(&table, 2).is_some_and(|(reason, _)| reason == RefusalReason::Banned),
         || format!("a banned device was answered {:?}", refused(&table, 2)),
     )?;
+    table.seats.remove(2);
+    // The list written out and read back, as a server that starts again
+    // does, keeps them out still; lifting the ban lets them in.
+    let kept = table
+        .server
+        .world()
+        .resource::<Bans>()
+        .map(|bans| bans.0.to_text())
+        .ok_or("the server keeps no list of bans")?;
+    let read = BanList::parse(&kept).map_err(|error| format!("the kept bans: {error}"))?;
+    table.server.world_mut().insert_resource(Bans(read));
+    table.sit_as("Someone else", 12);
+    table.until(
+        "the device being refused by the kept list",
+        ANSWER_S,
+        |table| refused(table, 2).is_some_and(|(reason, _)| reason == RefusalReason::Banned),
+    )?;
+    table.seats.remove(2);
+    ask(&mut table, AdminRequest::Unban("Ada 2".to_owned()));
+    table.run(ANSWER_S);
+    table.sit_as("Someone else", 12);
+    table.until(
+        "the device coming in once the ban is lifted",
+        ANSWER_S,
+        |table| welcomed(table, 2).is_some(),
+    )?;
+    ask(&mut table, AdminRequest::Kick("Someone else".to_owned()));
+    table.until("them being put out", ANSWER_S, |table| {
+        refused(table, 2).is_some()
+    })?;
     table.seats.remove(2);
     ask(&mut table, AdminRequest::Say("Closing soon.".to_owned()));
     table.until("the server being heard", ANSWER_S, |table| {

@@ -6,6 +6,7 @@
 //! crate holds that shared vocabulary and its wire format.
 
 mod appearance;
+mod bans;
 mod handover;
 mod lobby;
 mod play;
@@ -15,6 +16,7 @@ mod snapshot;
 mod view;
 
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
+pub use bans::{Ban, BanError, BanList};
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
     MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,

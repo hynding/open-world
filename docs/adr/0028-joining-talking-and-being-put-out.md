@@ -31,8 +31,9 @@ name and a private token kept on the device.
   `session.rejoin_seconds`, and is put back with them on returning
   with the same number. Someone put out is not.
 - **Whoever runs the server** asks through the `AdminRequests`
-  resource: kick, ban (by private number and by name, for as long as
-  the server runs) or say.
+  resource: kick, ban (by private number and by name), lift a ban, or
+  say. The `Bans` resource is the list, which reads and writes as text,
+  so the host can keep it in a file from one run to the next.
 - On the client, Enter opens a line to say, the last five things said
   are shown for ten seconds, and a refusal or a lost connection is
   shown in the middle of the screen.
@@ -42,8 +43,10 @@ name and a private token kept on the device.
 - The private number is a secret only by being unguessable, and is
   sent in the clear unless the transport encrypts. It identifies a
   device, not a person. Accounts are a later port.
-- Bans do not outlast the server process. Positioned voice, quick
-  signals, mute and block, a server browser, invitations and roles are
+- Bans outlast the server process where the host keeps the list (since
+  2026-12-25). It holds the private numbers of the banned devices, so the
+  file is as private as they are. Neighbouring servers of one map each
+  keep their own list. Positioned voice, quick signals, mute and block, a server browser, invitations and roles are
   owed.
 - A player who left at the wheel of a car comes back at its wheel if
   nobody has taken it since (added after this record was first
