@@ -31,6 +31,8 @@ use std::collections::BTreeMap;
 
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
+/// How tall most of what shadows fall on is, in metres.
+const TALL_M: f64 = 40.0;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
@@ -1422,7 +1424,11 @@ impl ClientModule for EarthViewer {
         } else if error_scale <= 1.0 {
             self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);
         }
-        let shadows_to_m = if self.no_shadows_s > 0.0 {
+        // From higher over the ground than they reach there is nothing for
+        // them to fall on.
+        let above_m = Geodetic::from_ecef(self.camera.eye()).height_m - ground.unwrap_or(0.0);
+        let out_of_reach = above_m > self.shadows_to_m + TALL_M;
+        let shadows_to_m = if self.no_shadows_s > 0.0 || out_of_reach {
             0.0
         } else {
             self.shadows_to_m

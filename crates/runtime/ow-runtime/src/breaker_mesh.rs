@@ -5,15 +5,26 @@ use ow_math::{SeededRng, Vec3};
 use ow_port_render::MeshData;
 
 /// How many lengths a ridge is made of from end to end.
-const LENGTHS: usize = 56;
+const LENGTHS: usize = 160;
 /// The colours of foam and of the thin water near the crest that light
 /// shines through, as linear red, green, blue and alpha.
-const FOAM: [f32; 4] = [0.82, 0.88, 0.9, 1.0];
+const FOAM: [f32; 4] = [0.95, 0.98, 0.99, 1.0];
 const THIN: [f32; 4] = [0.1, 0.34, 0.33, 1.0];
 /// How much of its length a ridge takes to rise at each end.
 const RISES: f32 = 0.22;
 /// How uneven the crest is, as a share of its height.
 const UNEVEN: f32 = 0.16;
+/// How uneven the foam is, as a share of it, and how much of the crest foams
+/// before the wave has broken.
+const PATCHY: f32 = 0.4;
+const CAPPED: f32 = 0.9;
+/// How bright the red of water is that has all turned white.
+const WHITE_WATER_RED: f32 = 0.6;
+/// The colour of the sea that shows between the foam of white water, as
+/// linear red, green, blue and alpha.
+const BETWEEN: [f32; 4] = [0.05, 0.16, 0.18, 1.0];
+/// How many rows there are from one place of the profile to the next.
+const ROWS_BETWEEN: usize = 3;
 /// The seed of the unevenness, which is the same for every wave.
 const SEED: u64 = 0xB4EA;
 
@@ -37,12 +48,35 @@ fn mix(from: [f32; 4], to: [f32; 4], share: f32) -> [f32; 4] {
     [0, 1, 2, 3].map(|channel: usize| from[channel] + (to[channel] - from[channel]) * share)
 }
 
+/// The profile with rows between its places.
+fn finer() -> Vec<(f32, f32, f32, f32)> {
+    let mut rows = Vec::with_capacity(PROFILE.len() * ROWS_BETWEEN);
+    for pair in PROFILE.windows(2) {
+        let &[a, b] = pair else { continue };
+        for step in 0..ROWS_BETWEEN {
+            let share = step as f32 / ROWS_BETWEEN as f32;
+            let part = |from: f32, to: f32| from + (to - from) * share;
+            rows.push((
+                part(a.0, b.0),
+                part(a.1, b.1),
+                part(a.2, b.2),
+                part(a.3, b.3),
+            ));
+        }
+    }
+    rows.extend(PROFILE.last());
+    rows
+}
+
 /// A wave one metre long, high and thick round the origin that comes
 /// toward -Z, its water of a colour.
 pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
     let mut rng = SeededRng::new(SEED);
     let mut mesh = MeshData::default();
-    let row = PROFILE.len();
+    let profile = finer();
+    let row = profile.len();
+    let broken = (water[0] / WHITE_WATER_RED).clamp(0.0, 1.0);
+    let foaming = CAPPED + (1.0 - CAPPED) * broken;
     let mut last = 0.0;
     for step in 0..=LENGTHS {
         let along = step as f32 / LENGTHS as f32;
@@ -52,12 +86,20 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
         last = last * 0.6 + rng.next_f64() as f32 * 0.4;
         let high = rises * (1.0 - UNEVEN * last);
         let foams = 0.55 + 0.9 * last;
-        for (out, up, thin, foam) in PROFILE {
+        for &(out, up, thin, foam) in &profile {
             // The front runs ahead where the wave is highest.
             let z = out * (0.55 + 0.45 * rises) + if up == 0.0 { 0.0 } else { 0.05 * (last - 0.5) };
-            mesh.positions.push([along - 0.5, up * high - 0.5, z]);
-            let color = mix(water, THIN, thin * rises);
-            mesh.colors.push(mix(color, FOAM, (foam * foams).min(1.0)));
+            // Nothing is white at its foot until it has broken.
+            let foaming = if up < 0.2 { broken } else { foaming };
+            let patch = 1.0 - PATCHY * rng.next_f64() as f32;
+            // White water is all lumps.
+            let lump = up * (1.0 - 0.25 * broken * (1.0 - patch));
+            mesh.positions.push([along - 0.5, lump * high - 0.5, z]);
+            // White water is foam with the sea between.
+            let own = mix(water, BETWEEN, broken * rng.next_f64() as f32);
+            let color = mix(own, THIN, thin * rises * (1.0 - broken));
+            mesh.colors
+                .push(mix(color, FOAM, (foam * foams * foaming * patch).min(1.0)));
         }
     }
     for step in 0..LENGTHS {
@@ -102,7 +144,7 @@ mod tests {
         assert!(highest[1] > 0.3 && highest[2] < 0.0, "{highest:?}");
         // The ends run out into the sea.
         assert!(
-            mesh.positions[..PROFILE.len()]
+            mesh.positions[..finer().len()]
                 .iter()
                 .all(|at| at[1] == -0.5)
         );

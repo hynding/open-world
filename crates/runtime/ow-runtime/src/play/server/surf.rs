@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const RIDGE_LONG_M: f32 = 70.0;
 /// How thick a ridge is from back to front, in metres, and how much of its
 /// height it is thicker by.
-const RIDGE_THICK_M: f32 = 3.0;
-const RIDGE_THICKER: f32 = 3.0;
+const RIDGE_THICK_M: f32 = 5.0;
+const RIDGE_THICKER: f32 = 5.0;
 /// The lowest face worth drawing, in metres.
 const RIDGE_FROM_M: f64 = 0.12;
 /// How many crests ahead of and behind a player are looked at.

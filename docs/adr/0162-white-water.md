@@ -23,5 +23,5 @@ harbour wall. Boats crossed the sea without leaving a mark on it.
 ## Consequences
 
 - Nothing of a wake is sent, and nobody can be hidden or found by one.
-- Up to eight boats leave wakes at a time, of at most 420 flecks each.
+- Up to eight boats leave wakes at a time, of at most 1,600 flecks each.
 - A wake does not rock other boats.

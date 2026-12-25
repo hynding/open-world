@@ -31,17 +31,21 @@ const AFLOAT_WITHIN_M: f64 = 6.0;
 const WHITE_FROM_M_S: (f32, f32) = (1.2, 8.0);
 /// A boat that moves farther than this in a frame was put there, in metres.
 const PUT_THERE_M: f64 = 25.0;
-/// How far a boat goes between one set of flecks and the next, in metres.
+/// How far a boat goes between one set of flecks and the next, in metres
+/// and in seconds, whichever is farther.
 const APART_M: f64 = 0.4;
+const APART_S: f64 = 0.045;
+/// How many flecks a set has behind the stern.
+const BEHIND: usize = 28;
 /// The most flecks one boat has, and the most sets it leaves in one frame.
-const FLECKS: usize = 420;
+const FLECKS: usize = 1_600;
 const SETS_IN_FRAME: usize = 40;
 /// How long a fleck of the trail and one of the lines from the bow last, in
 /// seconds.
 const TRAIL_S: f32 = 6.0;
 const LINE_S: f32 = 4.0;
 /// How large a fleck gets, from its middle to its edge, in metres.
-const FLECK_M: (f32, f32) = (0.14, 0.4);
+const FLECK_M: (f32, f32) = (0.05, 0.22);
 /// How fast the lines from the bow run outward, as a share of the boat's
 /// speed, and how long it takes most of that to be lost, in seconds.
 const OUTWARD: f32 = 0.3;
@@ -51,9 +55,9 @@ const OUTWARD_S: f32 = 1.6;
 const OVER_M: f64 = 0.03;
 const BIAS_FRACTION: f32 = 0.004;
 /// The colour of foam, as linear red, green, blue and alpha.
-const FOAM: [f32; 4] = [0.78, 0.84, 0.86, 1.0];
+const FOAM: [f32; 4] = [0.93, 0.96, 0.97, 1.0];
 /// How many corners a fleck has.
-const CORNERS: u32 = 6;
+const CORNERS: u32 = 8;
 
 /// A patch of foam.
 #[derive(Debug, Clone, Copy)]
@@ -76,7 +80,7 @@ impl Fleck {
     /// How far its edge is from its middle by now, in metres.
     fn radius_m(&self) -> f32 {
         let share = (self.age_s / self.lasts_s).clamp(0.0, 1.0);
-        self.size_m * (0.45 + self.age_s * 1.5).min(1.0) * (1.0 - share * share)
+        self.size_m * (0.7 + self.age_s).min(1.0) * (1.0 - share * share)
     }
 }
 
@@ -172,27 +176,31 @@ impl Wake {
         if speed < least {
             return;
         }
+        let apart_m = APART_M.max(f64::from(speed) * APART_S);
         let white = ((speed - least) / (whitest - least)).clamp(0.0, 1.0);
         let ahead = hull.at.rotation.rotate(-Vec3::Z);
         let right = hull.at.rotation.rotate(Vec3::X);
         let half_m = hull.size * 0.5;
         let mut left_m = self.came_m + went_m;
         for _ in 0..SETS_IN_FRAME {
-            if left_m < APART_M {
+            if left_m < apart_m {
                 break;
             }
-            left_m -= APART_M;
+            left_m -= apart_m;
             // Each set where the boat was when it was due.
             let share = 1.0 - (left_m / went_m).clamp(0.0, 1.0);
             let middle = from + went * share;
             let already_s = dt * (1.0 - share as f32);
             let stern = middle - (ahead * half_m.z).as_dvec3();
-            for _ in 0..2 {
-                let aside = right * ((self.share() - 0.5) * half_m.x * 1.3);
+            for _ in 0..BEHIND {
+                let aside = right * ((self.share() - 0.5) * half_m.x * 1.5)
+                    - ahead * (self.share() * apart_m as f32);
+                // Most of the churn is gone soon.
+                let lasts = self.share();
                 self.throw(
                     stern + aside.as_dvec3(),
                     Vec3::ZERO,
-                    TRAIL_S,
+                    TRAIL_S * (0.05 + 0.95 * lasts.powi(4)),
                     white,
                     already_s,
                 );
@@ -203,7 +211,7 @@ impl Wake {
                 self.throw(bow, out * (speed * OUTWARD), LINE_S, white, already_s);
             }
         }
-        self.came_m = left_m.min(APART_M);
+        self.came_m = left_m.min(apart_m);
     }
 
     /// A random share, 0 to 1.
@@ -407,7 +415,7 @@ mod tests {
         }
         let wake = &layer.wakes[&NetId(7)];
         assert!(wake.drawn.is_some());
-        assert!((200..=FLECKS).contains(&wake.flecks.len()));
+        assert!((300..=FLECKS).contains(&wake.flecks.len()));
         // All of it is behind the bow, and the lines have run outward.
         let start = LocalFrame::at(Geodetic::from_degrees(34.0, -118.52, 0.0));
         let middle = LocalFrame::at(Geodetic::from_ecef(start.origin));
