@@ -11,6 +11,7 @@ ow-sky
 ow-rules
 ow-ocean
 ow-assembly
+ow-bodies
 ow-character
 ow-vehicles
 ow-flight

@@ -61,5 +61,5 @@ bystanders.
 - Witnesses are not modelled. Attention is drawn whether or not anyone
   saw.
 - Breaking a wall or felling a tree draws no attention.
-- Grapples, strikes, blocks, ranged equipment, explosives, injury by
-  body region and first aid from the plan's table do not exist.
+- Grapples, ranged equipment and explosives from the plan's table do not
+  exist. Strikes, blocks, injury and first aid came with 0074.

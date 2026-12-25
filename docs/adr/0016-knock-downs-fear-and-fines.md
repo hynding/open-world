@@ -54,13 +54,14 @@ people on the street as if they were not there.
 
 ## Not yet done
 
-- Pushes and a first law response came with decision 0017. Grapples,
-  strikes, blocks, ranged equipment, explosives, injury by body region
-  and first aid in the plan's table do not exist.
+- Pushes and a first law response came with decision 0017, and strikes,
+  blocks, injury by body region and first aid with 0074. Grapples, ranged
+  equipment and explosives in the plan's table do not exist.
 - Only the player's car knocks people down. Traffic does not, and nor
   do the motorcycle, the boat or the aeroplane.
 - A player is knocked down only by a fall, not by a vehicle or a blow.
 - Someone down is drawn as the same stiff figure on its back: there is
-  no jointed body, so this is not yet the ragdoll of the plan.
+  no jointed body, so this is not yet the ragdoll of the plan (done since:
+  0072).
 - People run along their road only; they do not leave it, hide or call
   for help, and their traits do not change what they do.

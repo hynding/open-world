@@ -9,7 +9,7 @@ pub enum Occupation {
     Office,
     /// Works in a shop, a cafe or a restaurant.
     ShopStaff,
-    /// At school or college.
+    /// At college.
     Student,
     /// No longer working.
     Retired,
@@ -112,7 +112,7 @@ pub fn identity(seed: u64) -> Identity {
     } else if roll < 0.50 {
         (Occupation::ShopStaff, 18.0, 60.0)
     } else if roll < 0.62 {
-        (Occupation::Student, 16.0, 26.0)
+        (Occupation::Student, 18.0, 28.0)
     } else if roll < 0.78 {
         (Occupation::Retired, 65.0, 88.0)
     } else if roll < 0.92 {
@@ -149,7 +149,7 @@ mod tests {
         let names: BTreeSet<&str> = people.iter().map(|p| p.name.as_str()).collect();
         assert!(names.len() > 380, "{} names in 500", names.len());
         for person in &people {
-            assert!((16..=88).contains(&person.age), "{person:?}");
+            assert!((18..=88).contains(&person.age), "{person:?}");
             assert!((0.75..=1.55).contains(&person.walking_m_s), "{person:?}");
             if person.occupation == Occupation::Retired {
                 assert!(person.age >= 65);

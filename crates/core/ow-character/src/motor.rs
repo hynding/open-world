@@ -4,6 +4,10 @@ use crate::CharacterRules;
 use ow_math::{DVec3, Vec3};
 use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 
+/// How far under a wave a swimmer who does not mean to dive swims back up out
+/// of it, and how near the surface they begin to, both in metres from the eyes
+/// to the surface.
+const KEEPS_UP_M: (f64, f64) = (1.0, 0.04);
 /// The gap kept between the character and anything it walks into, in metres.
 const SKIN_M: f64 = 0.02;
 /// The stick deflection below which the character walks rather than runs.
@@ -605,6 +609,11 @@ impl Character {
             Some(-rules.dive_speed_m_s)
         } else if intent.jump && under >= 1.0 {
             Some(rules.dive_speed_m_s)
+        } else if (-KEEPS_UP_M.1..KEEPS_UP_M.0)
+            .contains(&(surface - self.position.y - rules.eye_height_m))
+        {
+            // A wave comes over: up with it, to keep the face out.
+            Some(rules.dive_speed_m_s)
         } else {
             None
         };
@@ -1002,6 +1011,36 @@ mod tests {
         assert!(!person.head_under, "{:?}", person.position);
         run(&mut person, 30.0, Intent::default(), &rules, &world);
         assert_eq!(person.air_s, rules.breath_s);
+    }
+
+    #[test]
+    fn a_swimmer_rides_the_waves_with_their_head_out() {
+        /// Deep water whose surface is as high as it is set.
+        struct Swell(std::cell::Cell<f64>);
+        impl Surroundings for Swell {
+            fn ground(&self, _: f64, _: f64, _: f64) -> Option<Ground> {
+                Beach::plain().ground(0.0, 80.0, 0.0)
+            }
+            fn water_m(&self, _: f64, _: f64) -> Option<f64> {
+                Some(self.0.get())
+            }
+            fn sweep(&self, _: DVec3, _: DVec3) -> Option<Blocked> {
+                None
+            }
+        }
+        let rules = CharacterRules::realistic();
+        let sea = Swell(std::cell::Cell::new(0.0));
+        let mut person = Character::new(DVec3::new(0.0, -1.6, 80.0), 0.0, &rules);
+        person.mode = Mode::Swimming;
+        let (mut under, ticks) = (0, 60 * 60);
+        for tick in 0..ticks {
+            // Waves a metre from trough to crest, one every six seconds.
+            let phase = f64::from(tick) / 60.0 * std::f64::consts::TAU / 6.0;
+            sea.0.set(0.5 * phase.sin());
+            person.step(1.0 / 60.0, &Intent::default(), &rules, &sea);
+            under += i32::from(person.head_under);
+        }
+        assert!(under * 50 < ticks, "under for {under} of {ticks} ticks");
     }
 
     #[test]

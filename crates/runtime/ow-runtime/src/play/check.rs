@@ -23,6 +23,7 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod animals;
 mod blackout;
 mod body_lead;
 mod breach;
@@ -46,6 +47,7 @@ mod lamp;
 mod law;
 mod pet;
 mod quake;
+mod ragdoll;
 mod replay;
 mod rewind;
 mod round;
@@ -53,6 +55,7 @@ mod session;
 mod shared;
 mod shove;
 mod solid;
+mod strike;
 mod sub;
 mod surf;
 mod surge;
@@ -66,6 +69,7 @@ mod walls;
 mod waves;
 mod wheel;
 
+pub use animals::{AnimalsReport, check_animals};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
@@ -89,6 +93,7 @@ pub use lamp::{LampReport, check_lamp, check_street_things};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
+pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
 pub use round::{RoundReport, check_round};
@@ -96,6 +101,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use solid::{SolidReport, check_solid};
+pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
@@ -783,6 +789,8 @@ struct Shared {
     animals: (usize, usize),
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
+    /// The trunks and heads drawn by themselves, of people lying limp.
+    parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
     keepers: usize,
     /// What the server has said is not as built.
@@ -838,8 +846,12 @@ impl ClientModule for Scripted {
                 Some(entity.id) != me
                     && matches!(
                         entity.appearance,
+                        // Someone lying limp is where their trunk is.
                         Appearance::Figure {
-                            kind: StandIn::Person,
+                            kind: StandIn::Person
+                                | StandIn::Striking
+                                | StandIn::Guarding
+                                | StandIn::Torso,
                             ..
                         }
                     )
@@ -886,6 +898,18 @@ impl ClientModule for Scripted {
                 )
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.parts = context
+            .snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.appearance {
+                Appearance::Figure {
+                    kind: kind @ (StandIn::Torso | StandIn::Head),
+                    ..
+                } => Some((kind, Geodetic::from_ecef(entity.transform.translation))),
+                _ => None,
+            })
             .collect();
         shared.traffic = context
             .snapshot

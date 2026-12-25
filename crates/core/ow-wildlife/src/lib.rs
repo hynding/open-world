@@ -13,6 +13,7 @@
 mod dog;
 mod fishing;
 mod group;
+mod herd;
 mod species;
 
 pub use dog::{Dog, DogMood, DogRules, DogSees};
