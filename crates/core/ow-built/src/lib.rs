@@ -23,6 +23,7 @@ mod paint;
 mod parking;
 mod polygon;
 mod roof;
+mod room;
 mod shopfront;
 mod tile;
 mod tree;
@@ -48,6 +49,7 @@ pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
+pub use room::room_places;
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,

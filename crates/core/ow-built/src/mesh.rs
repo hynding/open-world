@@ -1,6 +1,6 @@
 //! Turning a built tile into triangles.
 
-use crate::entrance::{add_entrances, add_roof_machines, open_doorways};
+use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
 use crate::fittings::FittingKind;
 use crate::interior::furnish;
@@ -8,6 +8,7 @@ use crate::pads::add_pads;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
 use crate::roof::Wings;
+use crate::room::Behind;
 use crate::shopfront::add_shopfronts;
 use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
@@ -49,6 +50,11 @@ pub const WALL_SECTIONS: u32 = 32;
 /// The section of a building's record that says its front door stands open, so
 /// that people can walk in: the one after its sections of wall.
 pub const OPEN_DOOR: u32 = WALL_SECTIONS;
+/// The most steps down from the door of a shop, and how far under its floor
+/// the highest is, so that it is not seen where the ground is level, in
+/// metres.
+const MOST_SHOP_STEPS: u32 = 8;
+const STEPS_UNDER_FLOOR_M: f64 = 0.02;
 /// How much higher an open front door is for each step that the three bits
 /// after [`OPEN_DOOR`] name, in metres: a house on a slope has its floor above
 /// the ground under it.
@@ -963,14 +969,35 @@ fn add_building(
                 }
             }
         }
-        if let Some((wall, (start, end, ..))) = open {
+        // The room is a box behind the one door, with partitions where the
+        // building goes on.
+        if let [(wall, (start, end, ..))] = doorways[..] {
             let (from, to) = (corner(wall), corner(wall + 1));
-            let share = f64::midpoint(start, end) / (to.0 - from.0).hypot(to.1 - from.1);
-            let door = (
-                from.0 + (to.0 - from.0) * share,
-                from.1 + (to.1 - from.1) * share,
-            );
-            furnish(mesh, &site, &corners, door, (floor, WALL_THICKNESS_M));
+            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
+            let middle = f64::midpoint(start, end);
+            let behind = Behind {
+                door: (from.0 + along.0 * middle, from.1 + along.1 * middle),
+                inward: (-along.1, along.0),
+            };
+            for (from, to) in behind.partitions(&corners) {
+                let at = |end: (f64, f64), up: f64| site.world(end.0, end.1, up);
+                for (left, right) in [(from, to), (to, from)] {
+                    mesh.quad(
+                        [
+                            at(left, floor),
+                            at(right, floor),
+                            at(right, ceiling),
+                            at(left, ceiling),
+                        ],
+                        inside,
+                    );
+                }
+            }
+            if open.is_some() {
+                let room = behind.outline(&corners);
+                furnish(mesh, &site, &room, behind.door, (floor, WALL_THICKNESS_M));
+            }
         }
     }
 
@@ -1082,6 +1109,44 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> B
     mesh
 }
 
+/// Adds the steps up to the door of a shop, as far down as the ground can be.
+/// Where it is level they lie under it.
+fn add_shop_steps(mesh: &mut BuiltMesh, building: &Building, place: &Place) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let base = f64::from(building.base_m);
+    let site = Site::at(first, base);
+    let corners = local_corners(building, &site);
+    let Some(door) = door_in_wall(&corners, place) else {
+        return;
+    };
+    let floor = f64::from(place.floor_m) - base;
+    if floor.is_nan() || floor <= 0.0 || floor > f64::from(building.height_m) {
+        return;
+    }
+    // The steps are drawn along the wall from left to right as seen from
+    // outside, whichever way its corners run.
+    let turn = if signed_area_m2(&corners) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let out = (door.along.1 * turn, -door.along.0 * turn);
+    let at = |along: f64, up: f64, off: f64| {
+        let along = door.middle + along * turn;
+        site.world(
+            door.from.0 + door.along.0 * along + out.0 * off,
+            door.from.1 + door.along.1 * along + out.1 * off,
+            up,
+        )
+    };
+    let half = door.width / 2.0;
+    let count = (floor / DOOR_STEP_M).ceil() as u32;
+    let foot = floor - STEPS_UNDER_FLOOR_M;
+    add_steps(mesh, &at, (-half, half), foot, count.min(MOST_SHOP_STEPS));
+}
+
 fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     let mut open = open_doorways(&mut mesh, tile, lost_walls);
@@ -1095,6 +1160,9 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMes
         let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
         let doorway = open.remove(&(index as u32));
         add_building(&mut mesh, building, &places, lost, near, doorway);
+        for place in &places {
+            add_shop_steps(&mut mesh, building, place);
+        }
         add_shopfronts(&mut mesh, building, &places, lost);
     }
     mesh
