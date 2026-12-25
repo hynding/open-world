@@ -1023,6 +1023,8 @@ struct Shared {
     input: PlayerInput,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
+    /// The way the followed entity faces, in radians clockwise from north.
+    facing_rad: f64,
     /// The shape the followed entity is drawn as, when it is a figure.
     figure: Option<StandIn>,
     /// Where everyone else drawn as a person is.
@@ -1082,6 +1084,15 @@ impl ClientModule for Scripted {
                     .find(|entity| entity.id == id)
             });
         shared.followed = followed.map(|entity| Geodetic::from_ecef(entity.transform.translation));
+        if let (Some(entity), Some(at)) = (followed, shared.followed) {
+            let nose = entity
+                .transform
+                .rotation
+                .rotate(-ow_math::Vec3::Z)
+                .as_dvec3();
+            let local = LocalFrame::at(at).direction_to_local(nose);
+            shared.facing_rad = local.x.atan2(-local.z);
+        }
         shared.figure = followed.and_then(|entity| match entity.appearance {
             Appearance::Figure { kind, .. } => Some(kind),
             _ => None,
