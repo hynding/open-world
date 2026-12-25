@@ -543,7 +543,10 @@ impl BuiltContent {
                 mesh: handle,
                 material,
                 transform: Transform::from_translation(mesh.center),
-                casts_shadows: matches!(part, Part::Buildings | Part::Barriers),
+                casts_shadows: matches!(
+                    part,
+                    Part::Buildings | Part::Barriers | Part::Trees | Part::Posts
+                ),
                 visible: false,
             })
         };

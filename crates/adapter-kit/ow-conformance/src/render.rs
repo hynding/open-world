@@ -24,7 +24,7 @@ fn sun() -> LightDesc {
         },
         color: [1.0, 1.0, 1.0],
         transform: Transform::IDENTITY,
-        casts_shadows: true,
+        shadows_to_m: 100.0,
     }
 }
 
@@ -301,12 +301,19 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.update_light(
                 light,
                 LightDesc {
-                    casts_shadows: false,
+                    shadows_to_m: 0.0,
                     ..sun()
                 },
             ),
             "update_light",
         )?;
+        for shadows_to_m in [0.0, 1.0, 5_000.0, -1.0, f32::NAN] {
+            let changed = LightDesc {
+                shadows_to_m,
+                ..sun()
+            };
+            must(port.update_light(light, changed), "changing the shadows")?;
+        }
         must(port.despawn_light(light), "despawn_light")?;
         ensure_err(port.despawn_light(light), "despawning the same light twice")?;
         ensure_eq(port.stats().lights, 0, "lights after removal")

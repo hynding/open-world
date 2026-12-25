@@ -43,6 +43,9 @@ pub struct QualitySettings {
     pub max_requests_in_flight: usize,
     /// How many arrived tiles may be turned into meshes in one frame.
     pub max_tile_builds_per_frame: usize,
+    /// How far from the eye the sun's shadows are drawn, in metres. Zero
+    /// draws none.
+    pub shadows_to_m: f64,
     /// The frame rate to hold, in frames per second.
     pub target_frames_per_second: f64,
 }
@@ -110,19 +113,21 @@ impl QualityTier {
             memory_mebibytes,
             max_requests_in_flight,
             max_tile_builds_per_frame,
+            shadows_to_m,
         ) = match self {
             // A tile's geometric error is about one pixel of its picture, so
             // the allowed error is also how many screen pixels one picture
             // pixel may cover: 1 is as sharp as the data, 3 is soft.
-            Self::Low => (3.0, 192, 8, 3),
-            Self::Medium => (2.0, 384, 12, 4),
-            Self::High => (1.5, 768, 16, 6),
-            Self::Ultra => (1.0, 1536, 24, 8),
+            Self::Low => (3.0, 192, 8, 3, 0.0),
+            Self::Medium => (2.0, 384, 12, 4, 120.0),
+            Self::High => (1.5, 768, 16, 6, 250.0),
+            Self::Ultra => (1.0, 1536, 24, 8, 500.0),
         };
         QualitySettings {
             max_screen_error_px,
             tile_memory_bytes: memory_mebibytes * MEBIBYTE / if browser { 2 } else { 1 },
             max_requests_in_flight,
+            shadows_to_m,
             max_tile_builds_per_frame,
             target_frames_per_second: if browser { 30.0 } else { 60.0 },
         }
