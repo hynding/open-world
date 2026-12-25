@@ -44,6 +44,9 @@ pub enum Station {
     Halogen,
     /// A jazz trio.
     LampRoom,
+    /// One person with a guitar on a street corner. Nobody speaks before
+    /// their songs, and no dial has it.
+    Street,
 }
 
 /// What a station can speak of besides itself.
@@ -56,7 +59,7 @@ pub struct OnAir {
 }
 
 impl Station {
-    /// Every station, in the order of the dial.
+    /// Every station on the dial, in its order.
     pub const ALL: [Self; 5] = [
         Self::Undertow,
         Self::Porchlight,
@@ -73,6 +76,7 @@ impl Station {
             Self::DosMareas => "Dos Mareas",
             Self::Halogen => "Halogen",
             Self::LampRoom => "The Lamp Room",
+            Self::Street => "Someone with a guitar",
         }
     }
 
@@ -84,6 +88,7 @@ impl Station {
             Self::DosMareas => "cumbia",
             Self::Halogen => "dance",
             Self::LampRoom => "jazz",
+            Self::Street => "guitar by itself",
         }
     }
 
@@ -95,6 +100,7 @@ impl Station {
             Self::DosMareas => 0.44,
             Self::Halogen => 0.45,
             Self::LampRoom => 0.39,
+            Self::Street => 0.3,
         }
     }
 }
@@ -169,6 +175,11 @@ impl Radio {
         self.song = Song::new(self.station, slot);
         self.notes.clear();
         self.next_bar = 0;
+        if self.station == Station::Street {
+            self.said.clear();
+            self.speaker = None;
+            return;
+        }
         self.said = lines::said(self.station, slot, air);
         let sounds = lines::sounds(&self.said);
         self.speaker = Some(Speaker::new(lines::voice(self.station), &sounds, slot));
@@ -295,6 +306,24 @@ mod tests {
             let talk = heard(station, slot_s(station, 5) + 0.3, 5.0, 2_000);
             let db = level_db(&talk);
             assert!((-24.0..-14.0).contains(&db), "{station:?} talks at {db}");
+        }
+    }
+
+    #[test]
+    fn a_guitar_on_the_street_is_as_loud_and_waits_between_its_songs() {
+        let station = Station::Street;
+        assert!(!Station::ALL.contains(&station));
+        for number in 5..9 {
+            let begins_s = slot_s(station, number);
+            let waits = heard(station, begins_s, 9.9, 2_000);
+            assert!(waits.iter().all(|sample| *sample == 0.0));
+            let song = heard(station, begins_s + 10.0, 82.0, 2_000);
+            let db = level_db(&song);
+            assert!((-18.5..-14.5).contains(&db), "{number}: {db}");
+            for (second, part) in song.chunks(RADIO_HZ as usize * 2).enumerate() {
+                let db = level_db(part);
+                assert!(db > -32.0, "{number} at {}: {db}", second * 2);
+            }
         }
     }
 

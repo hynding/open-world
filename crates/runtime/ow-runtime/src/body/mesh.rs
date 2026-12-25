@@ -6,6 +6,7 @@
 //! white where the material gives the colour, so that people share them.
 
 use super::pose::{Frames, Joint, Pose};
+use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use std::f32::consts::{PI, TAU};
@@ -81,6 +82,7 @@ pub(crate) struct Looks {
     trousers: u8,
     long_hair: bool,
     helmet: bool,
+    guitar: bool,
 }
 
 impl Looks {
@@ -109,12 +111,18 @@ impl Looks {
             trousers: pick(TROUSERS.len() as u64) as u8,
             long_hair: pick(5) < 2,
             helmet: false,
+            guitar: false,
         }
     }
 
     /// The same person with a helmet on, or without.
     pub(crate) fn in_helmet(self, helmet: bool) -> Self {
         Self { helmet, ..self }
+    }
+
+    /// The same person with a guitar, or without.
+    pub(crate) fn with_guitar(self, guitar: bool) -> Self {
+        Self { guitar, ..self }
     }
 
     /// The colour of a kind of cloth, or of what is not covered by any, for
@@ -126,6 +134,7 @@ impl Looks {
         };
         match cloth {
             Cloth::Shirt => shirt,
+            Cloth::Own => WHITE,
             Cloth::Skin => of(&SKINS, self.skin),
             Cloth::Hair => of(&HAIRS, self.hair),
             Cloth::Helmet => of(&HELMETS, (self.hair + self.trousers) % HELMETS.len() as u8),
@@ -150,6 +159,8 @@ pub(crate) enum Cloth {
     Skin,
     Hair,
     Helmet,
+    /// Nothing of theirs: it has colours of its own.
+    Own,
 }
 
 /// One part of a body.
@@ -166,6 +177,7 @@ pub(crate) enum Part {
     Thigh,
     Shin,
     Shoe,
+    Guitar,
 }
 
 impl Part {
@@ -177,11 +189,12 @@ impl Part {
             Self::Head | Self::Forearm => Cloth::Skin,
             Self::Hair | Self::LongHair => Cloth::Hair,
             Self::Helmet => Cloth::Helmet,
+            Self::Guitar => Cloth::Own,
         }
     }
 
     /// What someone is made of: each part and the joint it hangs on.
-    pub(crate) fn all(looks: Looks) -> [(Self, Joint); 14] {
+    pub(crate) fn all(looks: Looks) -> impl Iterator<Item = (Self, Joint)> {
         let hair = if looks.helmet {
             Self::Helmet
         } else if looks.long_hair {
@@ -205,6 +218,8 @@ impl Part {
             (Self::Shoe, Joint::Ankle(0)),
             (Self::Shoe, Joint::Ankle(1)),
         ]
+        .into_iter()
+        .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
     }
 
     /// The part itself, white where the material colours it.
@@ -339,6 +354,7 @@ impl Part {
                 WHITE,
             ),
             Self::Shoe => push_shoe(&mut mesh),
+            Self::Guitar => push_guitar(&mut mesh),
             Self::Shin => {
                 push_tube(
                     &mut mesh,
@@ -364,6 +380,73 @@ const SKULL_M: Vec3 = Vec3::new(0.075, 0.105, 0.096);
 /// the face is.
 const HAIR_OUT: f32 = 1.09;
 const HAIR_UNDER: f32 = 0.9;
+
+/// The colours of a guitar: its sides, its top, its neck and its hole.
+const WOOD: [f32; 4] = [0.2, 0.075, 0.025, 1.0];
+const TOP: [f32; 4] = [0.62, 0.32, 0.1, 1.0];
+const NECK: [f32; 4] = [0.07, 0.035, 0.02, 1.0];
+/// Where the middle of a guitar is on whoever plays it, from between the hips,
+/// in metres, and how far its neck points up and ahead, in radians.
+const GUITAR_AT: Vec3 = Vec3::new(0.08, 0.2, -0.195);
+const GUITAR_UP_RAD: f32 = 0.284;
+const GUITAR_AHEAD_RAD: f32 = 0.165;
+/// How many corners the halves of its box have.
+const DISC_SIDES: usize = 14;
+
+/// Adds a flat round box that lies across Z: its middle, half its size, and
+/// the colours of its rim and of its two faces.
+fn push_disc(mesh: &mut MeshData, middle: Vec3, half: Vec3, rim: [f32; 4], face: [f32; 4]) {
+    let around = |corner: usize| {
+        let (sin, cos) = (corner as f32 / DISC_SIDES as f32 * TAU).sin_cos();
+        Vec3::new(cos, sin, 0.0)
+    };
+    let mut put = |at: Vec3, normal: Vec3, color: [f32; 4]| {
+        mesh.positions.push(at.to_array());
+        mesh.normals.push(normal.normalize_or(Vec3::Z).to_array());
+        mesh.uvs.push([0.0, 0.0]);
+        mesh.colors.push(color);
+        mesh.positions.len() as u32 - 1
+    };
+    let mut indices = Vec::new();
+    for corner in 0..DISC_SIDES {
+        let ways = [around(corner), around(corner + 1)];
+        let [a, b] = ways.map(|way| middle + way.mul_elements(half));
+        let deep = Vec3::new(0.0, 0.0, half.z);
+        for (normal, [one, other]) in [(Vec3::Z, [a, b]), (-Vec3::Z, [b, a])] {
+            let out = normal * half.z;
+            let corners = [middle, one, other].map(|at| put(at + out, normal, face));
+            indices.extend(corners);
+        }
+        let [n, m] = ways.map(|way| Vec3::new(way.x / half.x, way.y / half.y, 0.0));
+        let [low_a, low_b] = [(a, n), (b, m)].map(|(at, normal)| put(at - deep, normal, rim));
+        let [high_a, high_b] = [(a, n), (b, m)].map(|(at, normal)| put(at + deep, normal, rim));
+        indices.extend([low_a, low_b, high_b, low_a, high_b, high_a]);
+    }
+    mesh.indices.extend(indices);
+}
+
+/// A guitar with its neck to the left and its strings ahead.
+fn push_guitar(mesh: &mut MeshData) {
+    let mut own = MeshData::default();
+    // The larger and the smaller half of its box, and the hole.
+    for (along_m, half_m) in [(0.1, 0.185), (-0.12, 0.14)] {
+        let half = Vec3::new(half_m * 0.92, half_m, 0.045);
+        push_disc(&mut own, Vec3::new(along_m, 0.0, 0.0), half, WOOD, TOP);
+    }
+    let hole = Vec3::new(-0.05, 0.0, -0.046);
+    push_disc(&mut own, hole, Vec3::new(0.045, 0.045, 0.002), NECK, NECK);
+    // The bridge, the neck and the head.
+    for (at, size) in [
+        (Vec3::new(0.12, 0.0, -0.049), Vec3::new(0.025, 0.13, 0.01)),
+        (Vec3::new(-0.37, 0.0, -0.05), Vec3::new(0.56, 0.052, 0.022)),
+        (Vec3::new(-0.71, 0.0, -0.044), Vec3::new(0.14, 0.075, 0.018)),
+    ] {
+        push_box(&mut own, at, size, NECK);
+    }
+    own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    let turned = Quat::from_rotation_y(-GUITAR_AHEAD_RAD) * Quat::from_rotation_z(-GUITAR_UP_RAD);
+    add(mesh, &own, (GUITAR_AT, turned), Vec3::ONE, WHITE);
+}
 
 /// How much a helmet stands out from the skull.
 const HELMET_OUT: f32 = 1.3;
@@ -637,8 +720,7 @@ mod tests {
 
     #[test]
     fn every_part_is_whole_and_faces_outwards() {
-        for (part, _) in Part::all(Looks::of(1))
-            .into_iter()
+        for (part, _) in Part::all(Looks::of(1).with_guitar(true))
             .chain([(Part::Hair, Joint::Neck), (Part::LongHair, Joint::Neck)])
         {
             let mesh = part.mesh();

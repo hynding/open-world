@@ -239,6 +239,47 @@ const fn style(station: Station) -> Style {
             tune: (Tone::Vibes, 0.34, 9),
             busy: 0.52,
         },
+        Station::Street => Style {
+            beats_a_minute: (88.0, 116.0),
+            swing: 0.54,
+            scale: &[0, 2, 4, 7, 9],
+            verses: &[
+                [
+                    Chord(0, MAJOR),
+                    Chord(7, MAJOR),
+                    Chord(9, MINOR),
+                    Chord(5, MAJOR),
+                ],
+                [
+                    Chord(0, MAJOR),
+                    Chord(5, MAJOR),
+                    Chord(0, MAJOR),
+                    Chord(7, MAJOR),
+                ],
+                [
+                    Chord(9, MINOR),
+                    Chord(5, MAJOR),
+                    Chord(0, MAJOR),
+                    Chord(7, MAJOR),
+                ],
+            ],
+            choruses: &[
+                [
+                    Chord(5, MAJOR),
+                    Chord(7, MAJOR),
+                    Chord(0, MAJOR),
+                    Chord(9, MINOR),
+                ],
+                [
+                    Chord(5, MAJOR),
+                    Chord(0, MAJOR),
+                    Chord(5, MAJOR),
+                    Chord(7, SEVENTH),
+                ],
+            ],
+            tune: (Tone::Gut, 0.42, 5),
+            busy: 0.55,
+        },
     }
 }
 
@@ -451,6 +492,7 @@ impl Song {
             Station::DosMareas => self.cumbia(&mut page, chord, part),
             Station::Halogen => self.dance(&mut page, chord, part, fills),
             Station::LampRoom => self.jazz(&mut page, chord, next, part),
+            Station::Street => self.fingers(&mut page, chord, part),
         }
         if part != Part::Intro {
             self.sing(&mut page, tune, in_round as u32, part);
@@ -487,10 +529,14 @@ impl Song {
             Station::DosMareas => (Tone::Bass, Tone::Reeds),
             Station::Halogen => (Tone::Bass, Tone::Pad),
             Station::LampRoom => (Tone::Upright, Tone::Keys),
+            Station::Street => (Tone::Gut, Tone::Gut),
         };
         page.put(bass, 0.0, 3.0, root - 24, 0.6);
         for note in chord.1 {
             page.put(chords, 0.0, 3.0, root + note, 0.2);
+        }
+        if self.station == Station::Street {
+            return;
         }
         page.hit(Tone::Kick, 0.0, 0.6);
         page.hit(Tone::Ride, 0.0, 0.4);
@@ -544,6 +590,29 @@ impl Song {
                     low(root, -12) + note,
                     loud,
                 );
+            }
+        }
+    }
+
+    /// The thumb on the low strings and the fingers on the high ones, and all
+    /// of them at once in a chorus.
+    fn fingers(&self, page: &mut Page, chord: Chord, part: Part) {
+        let root = self.key + chord.0;
+        let bass = low(root, -22);
+        for (beat, above) in [(0.0, 0), (1.0, 7), (2.0, 0), (3.0, 7)] {
+            page.put(Tone::Gut, beat, 1.0, bass + above, 0.42);
+        }
+        for half in 0..8_usize {
+            let beat = half as f32 * 0.5;
+            if part == Part::Chorus && matches!(half, 0 | 3 | 4 | 6) {
+                for note in chord.1 {
+                    page.put(Tone::Gut, beat, 0.7, low(root, -9) + note, 0.2);
+                }
+            }
+            // Up and down over the chord.
+            let string = [0, 1, 2, 1][half % 4];
+            if let Some(note) = chord.1.get(string) {
+                page.put(Tone::Gut, beat, 0.8, low(root, -9) + note, 0.24);
             }
         }
     }

@@ -226,9 +226,24 @@ impl Town {
             }
             return;
         }
-        // They walk on along the nearest road once they are let go, or to and
-        // fro where there is none.
-        let near = nearest_path(&self.stretches, beside.to_ecef());
+        let mut person = self.someone_at(id, beside, facing_rad, world);
+        person.hired = Some(hired);
+        person.stand_on(ground);
+        person.show(world);
+        self.people.push(person);
+    }
+
+    /// Someone who belongs to no place on the streets, put out at a place.
+    /// They walk on from there along the nearest road, or to and fro where
+    /// there is none.
+    pub(super) fn someone_at(
+        &self,
+        id: u64,
+        at: Geodetic,
+        facing_rad: f64,
+        world: &mut World,
+    ) -> Person {
+        let near = nearest_path(&self.stretches, at.to_ecef());
         let path = near.and_then(|(tile, number, along_m, forward)| {
             let stretch = self.stretches.get(&tile)?.get(number)?;
             Some((tile, number, along_m, forward, stretch))
@@ -245,7 +260,7 @@ impl Town {
             // No tile that holds roads is as large, so none takes them away.
             TileId::containing(0, at.latitude_rad, at.longitude_rad),
             usize::MAX,
-            LocalFrame::at(beside),
+            LocalFrame::at(at),
             vec![(0.0, 0.0), (0.0, PACES_M)],
             (None, None),
         );
@@ -265,10 +280,10 @@ impl Town {
         let (tile, stretch, frame, line, stops) = way;
         let (entity, _) = spawn_replicated(
             world,
-            PlayServer::person_transform(beside, facing_rad),
+            PlayServer::person_transform(at, facing_rad),
             on_the_street(id, self.person_size),
         );
-        let mut person = Person {
+        Person {
             id,
             identity: who,
             tile,
@@ -286,8 +301,10 @@ impl Town {
             at_stop: None,
             rest: None,
             rested_at: None,
+            music: None,
+            heard: None,
             done_with: None,
-            place: beside,
+            place: at,
             heading_rad: facing_rad,
             composure: Composure::Calm,
             thrown: None,
@@ -295,13 +312,10 @@ impl Town {
             ragdoll: None,
             fighter: Fighter::default(),
             foe: None,
-            hired: Some(hired),
+            hired: None,
             trail: super::Trail::default(),
             entity,
-        };
-        person.stand_on(ground);
-        person.show(world);
-        self.people.push(person);
+        }
     }
 }
 
@@ -369,6 +383,7 @@ impl PlayServer {
         }
         player.inventory.money_cents -= wage_cents;
         person.at_stop = None;
+        person.music = None;
         person.hired = Some(Hired {
             by: peer,
             until_s: context.clock.simulated_seconds() + rules.minutes.max(0.0) * 60.0,

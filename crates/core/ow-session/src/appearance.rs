@@ -135,11 +135,13 @@ pub enum StandIn {
     /// and how thick it is, and the origin its middle; the colour is that of
     /// its water, and the client adds the foam.
     Breaker,
+    /// A person standing with a guitar, playing it, measured as a person is.
+    Strumming,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -176,6 +178,7 @@ impl StandIn {
         Self::Thigh,
         Self::Shin,
         Self::Breaker,
+        Self::Strumming,
     ];
 }
 

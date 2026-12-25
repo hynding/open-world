@@ -116,7 +116,8 @@ pub(super) fn voice(station: Station) -> Voice {
         Station::Porchlight => (182.0, 1.14, 0.92, 0.9),
         Station::DosMareas => (196.0, 1.16, 1.02, 0.6),
         Station::Halogen => (128.0, 1.03, 1.1, 1.4),
-        Station::LampRoom => (92.0, 0.96, 0.98, 2.2),
+        // The one on the street does not speak.
+        Station::LampRoom | Station::Street => (92.0, 0.96, 0.98, 2.2),
     };
     Voice {
         pitch_hz,

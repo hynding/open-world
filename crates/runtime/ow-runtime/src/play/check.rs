@@ -34,6 +34,7 @@ mod body_lead;
 mod breach;
 mod bridge;
 mod bus;
+mod buskers;
 mod carousel;
 mod challenge;
 mod collide;
@@ -104,6 +105,7 @@ pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
+pub use buskers::{BuskerReport, check_buskers};
 pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
@@ -215,6 +217,10 @@ const SHOP_EAST_M: f64 = 40.0;
 const SHOP_NORTH_M: f64 = 30.0;
 /// The made-up street runs east and west this many metres north of the start.
 const STREET_NORTH_M: f64 = 14.0;
+/// The footpath before the made-up shop: how far north of the start it runs,
+/// and its width, in metres.
+const FOOTPATH_NORTH_M: f64 = 21.0;
+const FOOTPATH_WIDTH_M: f32 = 3.0;
 /// How far the made-up street reaches east and west of the start, in metres.
 const STREET_REACH_M: f64 = 120.0;
 /// The width of the made-up street, in metres.
@@ -333,6 +339,8 @@ pub(super) struct Coast {
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
+    /// Whether a footpath runs before the shop, along its side of the street.
+    footpath: bool,
     /// A row of trees across the way north: how many metres north of the
     /// start it stands, how tall its trees are in metres, and how far
     /// apart they stand in metres.
@@ -428,6 +436,7 @@ impl Coast {
             start,
             tiles,
             town: false,
+            footpath: false,
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
@@ -702,23 +711,28 @@ impl Coast {
 
     /// The made-up street: straight, east to west, north of the start.
     fn street(&self) -> Road {
+        self.street_like(STREET_NORTH_M, STREET_WIDTH_M, RoadKind::Residential)
+    }
+
+    /// A road from east to west past the start, so far north of it.
+    fn street_like(&self, north_m: f64, width_m: f32, kind: RoadKind) -> Road {
         let points = [-STREET_REACH_M, 0.0, STREET_REACH_M]
             .into_iter()
             .map(|east_m| {
-                let at = self.place(east_m, STREET_NORTH_M);
+                let at = self.place(east_m, north_m);
                 RoadPoint {
                     point: GeoPoint::new(
                         at.longitude_rad.to_degrees(),
                         at.latitude_rad.to_degrees(),
                     ),
-                    height_m: coast_height_m(STREET_NORTH_M) as f32,
+                    height_m: coast_height_m(north_m) as f32,
                 }
             })
             .collect();
         Road {
             points,
-            width_m: STREET_WIDTH_M,
-            kind: RoadKind::Residential,
+            width_m,
+            kind,
             ..Road::default()
         }
     }
@@ -984,6 +998,13 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
                 {
                     things.roads.push(self.street());
+                    if self.footpath {
+                        things.roads.push(self.street_like(
+                            FOOTPATH_NORTH_M,
+                            FOOTPATH_WIDTH_M,
+                            RoadKind::Path,
+                        ));
+                    }
                 }
             }
             geodata.insert_tile(
@@ -1048,6 +1069,8 @@ struct Shared {
     riders: usize,
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
+    /// Where everyone who plays the guitar is.
+    guitars: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
     parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
@@ -1124,6 +1147,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Riding
+                                | StandIn::Strumming
                                 | StandIn::Swimming
                                 | StandIn::Torso,
                             ..
@@ -1169,6 +1193,21 @@ impl ClientModule for Scripted {
                     entity.appearance,
                     Appearance::Figure {
                         kind: StandIn::Dog,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.guitars = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Strumming,
                         ..
                     }
                 )

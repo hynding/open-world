@@ -47,6 +47,31 @@ pub(crate) struct Side {
     pub(crate) in_rad: f32,
 }
 
+impl Side {
+    /// Part of the way from here to another.
+    fn toward(&self, to: &Self, share: f32) -> Self {
+        Self {
+            hip_rad: mix(self.hip_rad, to.hip_rad, share),
+            knee_rad: mix(self.knee_rad, to.knee_rad, share),
+            spread_rad: mix(self.spread_rad, to.spread_rad, share),
+            foot_rad: mix(self.foot_rad, to.foot_rad, share),
+            shoulder_rad: mix(self.shoulder_rad, to.shoulder_rad, share),
+            out_rad: mix(self.out_rad, to.out_rad, share),
+            elbow_rad: mix(self.elbow_rad, to.elbow_rad, share),
+            in_rad: mix(self.in_rad, to.in_rad, share),
+        }
+    }
+}
+
+/// How an arm is held: how far forward and how far out the upper arm is, how
+/// far the elbow bends and how far the forearm turns in, in radians.
+type Arm = (f32, f32, f32, f32);
+
+/// The left arm of someone with a guitar, and the right arm at the top and at
+/// the bottom of a stroke.
+const ON_THE_FRETS: Arm = (-0.127, 0.474, 1.801, -0.37);
+const OVER_THE_STRINGS: (Arm, Arm) = ((0.286, 0.827, 1.978, 0.836), (0.072, 0.581, 1.549, 0.844));
+
 /// How a whole body is held: the left side first, then the right.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Pose {
@@ -308,6 +333,7 @@ impl Pose {
                 pose
             }
             StandIn::Guarding => Self::guarding(stands),
+            StandIn::Strumming => stands.strumming(0.0),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -424,6 +450,25 @@ impl Pose {
         self
     }
 
+    /// The same with a guitar before the chest: the left hand on its neck, and
+    /// the right hand `turns_rad` through a stroke down and up over its strings.
+    pub(crate) fn strumming(mut self, turns_rad: f32) -> Self {
+        let arm = |side: &Side, (shoulder_rad, out_rad, elbow_rad, in_rad)| Side {
+            shoulder_rad,
+            out_rad,
+            elbow_rad,
+            in_rad,
+            ..*side
+        };
+        let [left, right] = &mut self.sides;
+        *left = arm(left, ON_THE_FRETS);
+        let down = 0.5 - 0.5 * turns_rad.cos();
+        *right = arm(right, OVER_THE_STRINGS.0).toward(&arm(right, OVER_THE_STRINGS.1), down);
+        self.leans_rad = 0.04;
+        self.twists_rad = 0.0;
+        self
+    }
+
     /// The same with the right arm hanging still, for what is in its hand.
     pub(crate) fn carrying(mut self) -> Self {
         let still = Self::standing().sides[1];
@@ -438,21 +483,11 @@ impl Pose {
 
     /// Part of the way from this pose to another.
     pub(crate) fn toward(&self, to: &Self, share: f32) -> Self {
-        let side = |a: &Side, b: &Side| Side {
-            hip_rad: mix(a.hip_rad, b.hip_rad, share),
-            knee_rad: mix(a.knee_rad, b.knee_rad, share),
-            spread_rad: mix(a.spread_rad, b.spread_rad, share),
-            foot_rad: mix(a.foot_rad, b.foot_rad, share),
-            shoulder_rad: mix(a.shoulder_rad, b.shoulder_rad, share),
-            out_rad: mix(a.out_rad, b.out_rad, share),
-            elbow_rad: mix(a.elbow_rad, b.elbow_rad, share),
-            in_rad: mix(a.in_rad, b.in_rad, share),
-        };
         let hips = (self.hips_up_m, to.hips_up_m);
         Self {
             sides: [
-                side(&self.sides[0], &to.sides[0]),
-                side(&self.sides[1], &to.sides[1]),
+                self.sides[0].toward(&to.sides[0], share),
+                self.sides[1].toward(&to.sides[1], share),
             ],
             leans_rad: mix(self.leans_rad, to.leans_rad, share),
             twists_rad: mix(self.twists_rad, to.twists_rad, share),
@@ -635,6 +670,31 @@ mod tests {
         // An arm comes over the water and goes back under it.
         let hand = |turns_rad| Frames::of(&Pose::swimming(1.5, turns_rad)).hand().y;
         assert!(hand(1.6) > water_m + 0.1 && hand(4.7) < water_m - 0.3);
+    }
+
+    #[test]
+    fn who_plays_a_guitar_has_both_hands_at_it() {
+        let hands = |turns_rad| {
+            let pose = Pose::standing().strumming(turns_rad);
+            let frames = Frames::of(&pose);
+            let (hips, trunk) = frames.at(Joint::Chest);
+            [0, 1].map(|side| {
+                let (elbow, turned) = frames.at(Joint::Elbow(side));
+                let hand = elbow + turned.rotate(Vec3::new(0.0, -FOREARM_M, 0.0));
+                trunk.inverse().rotate(hand - hips)
+            })
+        };
+        let ([frets, up], [still, down]) = (hands(0.0), hands(PI));
+        assert_eq!(frets, still);
+        // The neck runs up and away to the left.
+        assert!(
+            (frets - Vec3::new(-0.4, 0.33, -0.27)).length() < 0.02,
+            "{frets:?}"
+        );
+        assert!((up.y - down.y - 0.14).abs() < 0.02, "{up:?} {down:?}");
+        for hand in [up, down] {
+            assert!((0.05..0.2).contains(&hand.x) && (-0.27..-0.2).contains(&hand.z));
+        }
     }
 
     fn soles(pose: &Pose) -> [Vec3; 2] {
