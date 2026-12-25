@@ -172,6 +172,9 @@ pub struct MaterialDesc {
     pub roughness: f32,
     /// Light the surface gives off, as linear red, green and blue.
     pub emissive: [f32; 3],
+    /// An image multiplied into the light given off, at the same texture
+    /// coordinates as the base colour's.
+    pub emissive_texture: Option<TextureHandle>,
     /// Draw at full brightness, ignoring lights.
     pub unlit: bool,
     /// Draw both faces of each triangle.
@@ -213,6 +216,7 @@ impl Default for MaterialDesc {
             metallic: 0.0,
             roughness: 0.8,
             emissive: [0.0, 0.0, 0.0],
+            emissive_texture: None,
             unlit: false,
             double_sided: false,
             alpha_blend: false,

@@ -106,10 +106,11 @@ impl RenderPort for NullRender {
 
     fn create_material(&mut self, material: MaterialDesc) -> Result<MaterialHandle, RenderError> {
         material.validate()?;
-        if let Some(texture) = material.base_color_texture
-            && !self.textures.contains_key(&texture)
-        {
-            return Err(RenderError::UnknownHandle(texture.0));
+        let pictures = [material.base_color_texture, material.emissive_texture];
+        for texture in pictures.into_iter().flatten() {
+            if !self.textures.contains_key(&texture) {
+                return Err(RenderError::UnknownHandle(texture.0));
+            }
         }
         let handle = MaterialHandle(self.allocate());
         self.materials.insert(handle, material);

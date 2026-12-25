@@ -8,8 +8,8 @@ use crate::fairground::make_room;
 use crate::play::inside_footprint;
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Roof, StreetLight, Tree,
-    TreeLook, buildings_mesh_as, door_of, roads_mesh, street_lights, street_lights_meshes,
-    trees_mesh_as,
+    TreeLook, buildings_mesh_as, door_of, facade_pictures, street_lights, street_lights_meshes,
+    streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -17,7 +17,7 @@ use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort,
+    RenderPort, TextureData, TextureFormat, TextureHandle,
 };
 use ow_world::{QualitySettings, View};
 
@@ -37,11 +37,16 @@ const ROAD_DEPTH_BIAS_FRACTION: f32 = 0.003;
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
 /// Bytes per mesh vertex: a position, a normal and a colour.
 const BYTES_PER_VERTEX: u64 = 40;
+/// Bytes more for a vertex of a wall, for its texture coordinates.
+const BYTES_PER_UV: u64 = 8;
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
 const MEMORY_SHARE: f64 = 0.5;
 /// Painted posts are a little smooth.
 const POST_ROUGHNESS: f32 = 0.6;
+/// How brightly the brightest window shines at night, in candela per square
+/// metre.
+const WINDOW_CD_M2: [f32; 3] = [11.0, 11.0, 11.0];
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
@@ -72,9 +77,43 @@ impl Part {
     }
 }
 
+/// One part of a built tile held by the renderer.
+#[derive(Debug, Clone, Copy)]
+struct DrawnPart {
+    part: Part,
+    mesh: MeshHandle,
+    instance: InstanceHandle,
+    /// The same mesh with its windows lit, which takes the other's place
+    /// while the lights are on.
+    lit: Option<InstanceHandle>,
+}
+
+impl DrawnPart {
+    /// Shows or hides it, by whether its tile is to be seen and whether the
+    /// lights are on.
+    fn show(&self, render: &mut dyn RenderPort, visible: bool, lights_on: bool) {
+        let plain = if self.lit.is_some() {
+            !lights_on
+        } else {
+            lights_on || !self.part.needs_power()
+        };
+        let _ = render.set_instance_visible(self.instance, visible && plain);
+        if let Some(lit) = self.lit {
+            let _ = render.set_instance_visible(lit, visible && lights_on);
+        }
+    }
+
+    fn release(&self, render: &mut dyn RenderPort) {
+        for instance in std::iter::once(self.instance).chain(self.lit) {
+            let _ = render.despawn_instance(instance);
+        }
+        let _ = render.destroy_mesh(self.mesh);
+    }
+}
+
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
-    parts: Vec<(Part, MeshHandle, InstanceHandle)>,
+    parts: Vec<DrawnPart>,
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
     trees: Vec<Tree>,
@@ -104,6 +143,9 @@ pub(crate) struct DrawnBuilt {
 #[derive(Default)]
 pub(crate) struct BuiltContent {
     buildings: Option<MaterialHandle>,
+    /// The same with the windows lit, and the pictures of both.
+    lit_buildings: Option<MaterialHandle>,
+    facade: Option<(TextureHandle, TextureHandle)>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
     posts: Option<MaterialHandle>,
@@ -253,15 +295,60 @@ fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)]) -> BuiltMesh
 }
 
 impl BuiltContent {
+    /// The pictures of walls: their colour, and the light of their windows.
+    fn facade(
+        &mut self,
+        render: &mut dyn RenderPort,
+    ) -> Result<(TextureHandle, TextureHandle), RenderError> {
+        if let Some(handles) = self.facade {
+            return Ok(handles);
+        }
+        let pictures = facade_pictures();
+        let mut upload = |pixels: Vec<u8>| {
+            render.create_texture(TextureData {
+                width: pictures.side_px,
+                height: pictures.side_px,
+                format: TextureFormat::Rgba8Srgb,
+                pixels,
+                repeat: true,
+            })
+        };
+        let handles = (upload(pictures.color)?, upload(pictures.light)?);
+        self.facade = Some(handles);
+        Ok(handles)
+    }
+
+    /// The material of buildings whose windows are lit.
+    fn lit_material(&mut self, render: &mut dyn RenderPort) -> Result<MaterialHandle, RenderError> {
+        if let Some(handle) = self.lit_buildings {
+            return Ok(handle);
+        }
+        let (color, light) = self.facade(render)?;
+        let handle = render.create_material(MaterialDesc {
+            base_color_texture: Some(color),
+            roughness: BUILDING_ROUGHNESS,
+            emissive: WINDOW_CD_M2,
+            emissive_texture: Some(light),
+            ..MaterialDesc::default()
+        })?;
+        self.lit_buildings = Some(handle);
+        Ok(handle)
+    }
+
     fn material(
         &mut self,
         render: &mut dyn RenderPort,
         part: Part,
     ) -> Result<MaterialHandle, RenderError> {
+        let walls = match part {
+            Part::Buildings => Some(self.facade(render)?.0),
+            _ => None,
+        };
         let (slot, desc) = match part {
             Part::Buildings => (
                 &mut self.buildings,
                 MaterialDesc {
+                    base_color_texture: walls,
                     roughness: BUILDING_ROUGHNESS,
                     ..MaterialDesc::default()
                 },
@@ -325,29 +412,45 @@ impl BuiltContent {
         if mesh.is_empty() {
             return Ok(0);
         }
-        let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX + mesh.indices.len() as u64 * 4;
+        let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX
+            + mesh.uvs.len() as u64 * BYTES_PER_UV
+            + mesh.indices.len() as u64 * 4;
+        let lit_material = match part {
+            Part::Buildings => Some(self.lit_material(render)?),
+            _ => None,
+        };
         let material = self.material(render, part)?;
         let handle = render.create_mesh(MeshData {
             positions: mesh.positions,
             normals: mesh.normals,
-            uvs: Vec::new(),
+            uvs: mesh.uvs,
             colors: mesh.colors,
             indices: mesh.indices,
         })?;
-        let instance = match render.spawn_instance(InstanceDesc {
-            mesh: handle,
-            material,
-            transform: Transform::from_translation(mesh.center),
-            casts_shadows: part == Part::Buildings,
-            visible: false,
-        }) {
+        let mut place = |material: MaterialHandle| {
+            render.spawn_instance(InstanceDesc {
+                mesh: handle,
+                material,
+                transform: Transform::from_translation(mesh.center),
+                casts_shadows: part == Part::Buildings,
+                visible: false,
+            })
+        };
+        let instance = match place(material) {
             Ok(instance) => instance,
             Err(error) => {
                 let _ = render.destroy_mesh(handle);
                 return Err(error);
             }
         };
-        drawn.parts.push((part, handle, instance));
+        // Without the second one the building only stays dark at night.
+        let lit = lit_material.and_then(|material| place(material).ok());
+        drawn.parts.push(DrawnPart {
+            part,
+            mesh: handle,
+            instance,
+            lit,
+        });
         Ok(bytes)
     }
 
@@ -361,38 +464,24 @@ impl BuiltContent {
         drawn: &mut DrawnBuilt,
         shown: bool,
     ) -> Result<(), RenderError> {
-        let old: Vec<(MeshHandle, InstanceHandle)> = drawn
-            .parts
-            .iter()
-            .filter(|(part, _, _)| *part == which)
-            .map(|(_, mesh, instance)| (*mesh, *instance))
-            .collect();
-        drawn.parts.retain(|(part, _, _)| *part != which);
+        let (old, kept): (Vec<DrawnPart>, Vec<DrawnPart>) = std::mem::take(&mut drawn.parts)
+            .into_iter()
+            .partition(|drawn| drawn.part == which);
+        drawn.parts = kept;
         let made = self.add_part(render, which, mesh, drawn);
         if let Err(error) = made {
-            drawn.parts.extend(
-                old.into_iter()
-                    .map(|(mesh, instance)| (which, mesh, instance)),
-            );
+            drawn.parts.extend(old);
             return Err(error);
         }
-        for (mesh, instance) in old {
-            let _ = render.despawn_instance(instance);
-            let _ = render.destroy_mesh(mesh);
+        for part in old {
+            part.release(render);
         }
         if shown {
-            for (part, _, instance) in &drawn.parts {
-                if *part == which {
-                    let _ = render.set_instance_visible(*instance, self.shows(*part));
-                }
+            for part in drawn.parts.iter().filter(|drawn| drawn.part == which) {
+                part.show(render, true, self.lit);
             }
         }
         Ok(())
-    }
-
-    /// Whether a part of a tile that is shown is itself to be seen.
-    fn shows(&self, part: Part) -> bool {
-        self.lit || !part.needs_power()
     }
 
     /// Draws a tile's street lights again after one has come down or been
@@ -494,7 +583,7 @@ impl TileContent for BuiltContent {
                 Part::Buildings,
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
-            (Part::Roads, roads_mesh(&tile)),
+            (Part::Roads, streets_mesh(&tile)),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
@@ -542,17 +631,16 @@ impl TileContent for BuiltContent {
     }
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
-        for (part, _, instance) in &drawn.parts {
-            let _ = render.set_instance_visible(*instance, visible && self.shows(*part));
+        for part in &drawn.parts {
+            part.show(render, visible, self.lit);
         }
     }
 
     fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt) {
         // Each handle was created by this layer and is released once, so a
         // failure here could only mean the renderer already dropped it.
-        for (_, mesh, instance) in &drawn.parts {
-            let _ = render.despawn_instance(*instance);
-            let _ = render.destroy_mesh(*mesh);
+        for part in &drawn.parts {
+            part.release(render);
         }
     }
 }
@@ -657,7 +745,7 @@ impl BuiltLayer {
         redrawn
     }
 
-    /// Turns the street lights on or off, in the tiles held now and in
+    /// Turns the street lights and the windows on or off, in the tiles held now and in
     /// those built later.
     pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
         let mut changed = false;
@@ -669,9 +757,9 @@ impl BuiltLayer {
             return;
         }
         self.tiles.rework(|content, _, drawn, shown| {
-            for (part, _, instance) in &drawn.parts {
-                if part.needs_power() {
-                    let _ = render.set_instance_visible(*instance, shown && content.shows(*part));
+            for part in &drawn.parts {
+                if part.part.needs_power() || part.lit.is_some() {
+                    part.show(render, shown, content.lit);
                 }
             }
         });
@@ -833,8 +921,8 @@ mod tests {
         let trees_before: Vec<_> = drawn
             .parts
             .iter()
-            .filter(|(part, _, _)| *part == Part::Trees)
-            .map(|(_, mesh, _)| *mesh)
+            .filter(|drawn| drawn.part == Part::Trees)
+            .map(|drawn| drawn.mesh)
             .collect();
         assert_eq!(trees_before.len(), 1);
 
@@ -845,7 +933,7 @@ mod tests {
             drawn
                 .parts
                 .iter()
-                .filter(|(part, _, _)| *part == Part::Trees)
+                .filter(|drawn| drawn.part == Part::Trees)
                 .count(),
             1
         );
@@ -867,8 +955,8 @@ mod tests {
         let trees_after: Vec<_> = drawn
             .parts
             .iter()
-            .filter(|(part, _, _)| *part == Part::Trees)
-            .map(|(_, mesh, _)| *mesh)
+            .filter(|drawn| drawn.part == Part::Trees)
+            .map(|drawn| drawn.mesh)
             .collect();
         assert_eq!(trees_after.len(), 1);
         assert_ne!(trees_after, trees_before);
@@ -943,8 +1031,8 @@ mod tests {
             drawn
                 .parts
                 .iter()
-                .filter(|(part, _, _)| *part == Part::Buildings)
-                .map(|(_, mesh, _)| *mesh)
+                .filter(|drawn| drawn.part == Part::Buildings)
+                .map(|drawn| drawn.mesh)
                 .collect()
         };
         let before = walls(&drawn);

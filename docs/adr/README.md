@@ -54,3 +54,5 @@ core crate, and any exception to the engineering standards.
 | [0046](0046-servers-say-what-they-are-to-whoever-asks.md) | Servers say what they are to whoever asks |
 | [0047](0047-walls-stop-whoever-is-off-the-ground.md) | Walls stop whoever is off the ground |
 | [0048](0048-games-are-rules-of-their-own-that-know-only-their-court.md) | Games are rules of their own that know only their court |
+| [0049](0049-windows-are-one-picture-laid-over-every-wall.md) | Windows are one picture laid over every wall |
+| [0050](0050-streets-are-painted-from-their-kind.md) | Streets are painted from their kind |

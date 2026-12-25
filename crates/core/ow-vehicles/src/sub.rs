@@ -131,6 +131,18 @@ impl Sub {
         DVec3::new(sin * self.speed_m_s, self.climb_m_s, -cos * self.speed_m_s)
     }
 
+    /// Slows it to the part of its speed that does not run into something
+    /// with this level unit normal: its thrusters push only ahead and
+    /// astern.
+    pub fn stop_against(&mut self, normal: DVec3) {
+        let (sin, cos) = self.heading_rad.sin_cos();
+        let into = (DVec3::new(sin, 0.0, -cos) * self.speed_m_s).dot(normal);
+        if into < 0.0 {
+            let square_on = DVec3::new(sin, 0.0, -cos).dot(normal);
+            self.speed_m_s *= 1.0 - square_on * square_on;
+        }
+    }
+
     /// How deep the middle of the hull is under a surface at `surface_m`,
     /// in metres.
     pub fn depth_m(&self, surface_m: f64) -> f64 {
