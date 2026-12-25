@@ -76,3 +76,4 @@ core crate, and any exception to the engineering standards.
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
 | [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
+| [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |

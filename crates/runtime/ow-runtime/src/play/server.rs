@@ -1,6 +1,7 @@
 //! The server side of play.
 
 use super::GroundTiles;
+use crate::car_mesh::drawn_size;
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
@@ -1273,7 +1274,7 @@ impl PlayServer {
             transform,
             Appearance::Figure {
                 kind: StandIn::Car,
-                size: Vec3::new(w, rules.height_m as f32, l),
+                size: drawn_size(Vec3::new(w, rules.height_m as f32, l), color),
                 color,
                 ground_drop: car.rest_height_m(),
             },

@@ -15,6 +15,7 @@ mod junctions;
 use super::PlayServer;
 use super::struck::Oncoming;
 use super::weather::clock_text;
+use crate::car_mesh::drawn_size;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
@@ -221,7 +222,7 @@ const ACROSS_LEAN_RAD: f64 = 0.3;
 /// between, in metres.
 const SLOPE_SPAN_M: f64 = 3.0;
 /// The colours traffic is painted.
-pub(super) const COLORS: [[f32; 4]; 8] = [
+const COLORS: [[f32; 4]; 8] = [
     [0.75, 0.75, 0.76, 1.0],
     [0.08, 0.08, 0.09, 1.0],
     [0.9, 0.9, 0.9, 1.0],
@@ -230,6 +231,15 @@ pub(super) const COLORS: [[f32; 4]; 8] = [
     [0.45, 0.07, 0.07, 1.0],
     [0.14, 0.3, 0.2, 1.0],
     [0.62, 0.55, 0.4, 1.0],
+];
+
+/// How much more red and more blue there is in the paint of some cars.
+const TINTS: [[f32; 2]; 5] = [
+    [1.0, 1.0],
+    [1.07, 0.93],
+    [0.93, 1.06],
+    [1.03, 0.88],
+    [0.96, 1.1],
 ];
 
 /// A place on a lane where a car may appear.
@@ -526,11 +536,15 @@ pub(super) struct CarShape {
 
 /// The paint of the car or bus made from a number.
 fn paint_of(id: u64, is_bus: bool) -> [f32; 4] {
-    if is_bus {
-        BUS_PAINT
-    } else {
-        COLORS[(id % COLORS.len() as u64) as usize]
-    }
+    if is_bus { BUS_PAINT } else { car_paint(id) }
+}
+
+/// The paint of the car made from a number.
+pub(super) fn car_paint(id: u64) -> [f32; 4] {
+    let [r, g, b, a] = COLORS[(id % COLORS.len() as u64) as usize];
+    // No two makers mix the same grey.
+    let [warm, cool] = TINTS[(id / COLORS.len() as u64 % TINTS.len() as u64) as usize];
+    [(r * warm).min(1.0), g, (b * cool).min(1.0), a]
 }
 
 /// The solid body of a car in traffic of the given size in metres: moved
@@ -909,7 +923,11 @@ impl Traffic {
                         transform,
                         Appearance::Figure {
                             kind: if is_bus { StandIn::Bus } else { StandIn::Car },
-                            size: shape.size,
+                            size: if is_bus {
+                                shape.size
+                            } else {
+                                drawn_size(shape.size, paint_of(id, is_bus))
+                            },
                             color: paint_of(id, is_bus),
                             ground_drop: shape.ground_drop,
                         },

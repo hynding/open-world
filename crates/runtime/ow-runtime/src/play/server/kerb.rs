@@ -7,8 +7,9 @@
 //! whose car has gone stays empty for the session, and a car left far from
 //! everyone is taken away.
 
-use super::traffic::{COLORS, car_body, car_transform, tile_seed};
+use super::traffic::{car_body, car_paint, car_transform, tile_seed};
 use super::{CAR_REACH_M, Panel, PlayServer};
+use crate::car_mesh::drawn_size;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
 use ow_entity::Entity;
@@ -213,7 +214,7 @@ impl PlayServer {
                     let mut rng = draw(place.number);
                     // The first number drawn said that there is a car.
                     let _ = rng.next_f64();
-                    let color = COLORS[(rng.next_u64() % COLORS.len() as u64) as usize];
+                    let color = car_paint(rng.next_u64());
                     let at = Geodetic::from_degrees(
                         place.point.latitude_deg,
                         place.point.longitude_deg,
@@ -309,7 +310,7 @@ impl PlayServer {
                 transform,
                 Appearance::Figure {
                     kind: StandIn::Car,
-                    size,
+                    size: drawn_size(size, kept.color),
                     color: kept.color,
                     ground_drop,
                 },

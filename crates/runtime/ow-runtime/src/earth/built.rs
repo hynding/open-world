@@ -15,10 +15,10 @@ use ow_built::{
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort, TextureData, TextureFormat, TextureHandle,
+    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
+    RenderError, RenderPort, TextureData, TextureFormat, TextureHandle,
 };
 use ow_world::{QualitySettings, View};
 
@@ -34,6 +34,14 @@ const TREE_ROUGHNESS: f32 = 1.0;
 /// are, so that they stay on top of ground drawn with less detail than the
 /// heights they were laid on.
 const ROAD_DEPTH_BIAS_FRACTION: f32 = 0.003;
+/// The grain of asphalt and concrete: how much darker or lighter it makes
+/// them, as a share, and how far from the eye it starts to be left out and is
+/// gone, in metres.
+const ROAD_GRAIN: Grain = Grain {
+    metres_per_uv: [1.0, 1.0],
+    depth: 0.2,
+    fades_m: [15.0, 60.0],
+};
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
 /// Bytes per mesh vertex: a position, a normal and a colour.
@@ -285,6 +293,23 @@ fn lost_walls_of(breached: &[(u32, u32)], index: u32) -> u32 {
         .map_or(0, |(_, lost)| *lost)
 }
 
+/// Gives a mesh of streets texture coordinates in metres east and north of
+/// its middle, for the grain of the surface.
+fn laid_flat(mut mesh: BuiltMesh) -> BuiltMesh {
+    let frame = LocalFrame::at_ecef(mesh.center);
+    let east = frame.direction_to_world(DVec3::X).as_vec3();
+    let north = frame.direction_to_world(-DVec3::Z).as_vec3();
+    mesh.uvs = mesh
+        .positions
+        .iter()
+        .map(|position| {
+            let position = Vec3::from_array(*position);
+            [position.dot(east), position.dot(north)]
+        })
+        .collect();
+    mesh
+}
+
 /// Where the lamp of the room behind a door is, in Earth-centred metres:
 /// under the ceiling, a little way in.
 fn room_lamp(door: &Door) -> DVec3 {
@@ -397,6 +422,7 @@ impl BuiltContent {
                 &mut self.roads,
                 MaterialDesc {
                     roughness: ROAD_ROUGHNESS,
+                    grain: Some(ROAD_GRAIN),
                     depth_bias_fraction: ROAD_DEPTH_BIAS_FRACTION,
                     ..MaterialDesc::default()
                 },
@@ -641,7 +667,7 @@ impl TileContent for BuiltContent {
                 Part::Buildings,
                 buildings_look_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
-            (Part::Roads, streets_mesh(&tile, &marks)),
+            (Part::Roads, laid_flat(streets_mesh(&tile, &marks))),
             (
                 Part::Barriers,
                 barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),

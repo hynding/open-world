@@ -6,8 +6,8 @@ use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use ow_geo::TileId;
 use ow_math::Transform;
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, Ripple, Swell, TextureHandle,
+    Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
+    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureHandle,
 };
 use ow_port_telemetry::Severity;
 use ow_terrain::{TerrainTile, WaterMesh, build_mesh, build_water_mesh, skirt_height_m};
@@ -20,6 +20,15 @@ const MAX_PICTURE_SIZE_PX: u32 = 2_048;
 const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
 /// Ground is rough: it has no mirror-like shine.
 const GROUND_ROUGHNESS: f32 = 1.0;
+/// The coarsest level of tiles with a fine pattern on the ground. Coarser
+/// ones are not drawn as near as it is seen.
+const GRAIN_FROM_LEVEL: u8 = 14;
+/// How much darker or lighter the pattern makes the ground at the most, as a
+/// share of its colour.
+const GRAIN_DEPTH: f32 = 0.45;
+/// How far from the eye the pattern starts to be left out, and where it is
+/// gone, in metres.
+const GRAIN_FADES_M: [f32; 2] = [40.0, 140.0];
 /// Heights are drawn at true scale.
 const TRUE_SCALE: f64 = 1.0;
 /// The level of the sea's surface, in metres above the ellipsoid.
@@ -216,6 +225,17 @@ impl TerrainContent {
     }
 }
 
+/// The fine pattern of the ground of a tile, if it is seen from near.
+fn grain_of(id: TileId) -> Option<Grain> {
+    let north_m = TileId::size_rad(id.level) * ow_geo::MEAN_RADIUS_M;
+    let east_m = north_m * id.bounds().center().latitude_rad.cos();
+    (id.level >= GRAIN_FROM_LEVEL && east_m > 0.0).then_some(Grain {
+        metres_per_uv: [east_m as f32, north_m as f32],
+        depth: GRAIN_DEPTH,
+        fades_m: GRAIN_FADES_M,
+    })
+}
+
 impl TileContent for TerrainContent {
     type Drawn = DrawnTile;
 
@@ -291,6 +311,7 @@ impl TileContent for TerrainContent {
             },
             base_color_texture: texture,
             roughness: GROUND_ROUGHNESS,
+            grain: grain_of(id),
             ..MaterialDesc::default()
         }) {
             Ok(handle) => handle,
