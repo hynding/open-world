@@ -79,7 +79,10 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
         ));
         Ok(coast)
     };
-    let mut session = Session::start(physics(), coast()?, |_| {})?;
+    // Only the trees of this check stand in the car's way over the hills.
+    let mut session = Session::start(physics(), coast()?, |config| {
+        let _ = config.rules.set("ecology.plants", 0.0);
+    })?;
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
 
     // To the car and north, flat out.
@@ -224,7 +227,10 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
         (local.x, -local.z)
     };
     drop(session);
-    let mut again = Session::start(physics(), coast()?, |config| config.load = Some(read))?;
+    let mut again = Session::start(physics(), coast()?, |config| {
+        config.load = Some(read);
+        let _ = config.rules.set("ecology.plants", 0.0);
+    })?;
     let woke = again.until("standing where the game was saved", 30.0, |m| {
         m.activity == OnFoot
     })?;
