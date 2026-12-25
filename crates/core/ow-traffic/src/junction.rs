@@ -45,7 +45,8 @@ pub fn controls(arms: &[Arm]) -> Option<Vec<Control>> {
     let size = |arm: &Arm| match arm.class {
         RoadClass::Major => 2,
         RoadClass::Minor => 1,
-        RoadClass::Street => 0,
+        // Only a ramp ends at a junction, and it is what gives way.
+        RoadClass::Motorway | RoadClass::Street => 0,
     };
     let big = arms.iter().filter(|arm| size(arm) > 0).count();
     let largest = arms.iter().map(size).max().unwrap_or(0);

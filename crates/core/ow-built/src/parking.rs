@@ -277,6 +277,7 @@ mod tests {
             points: vec![at(0.0), at(80.0)],
             width_m: 6.0,
             kind: RoadKind::Service,
+            ..Road::default()
         });
         let left = places_of(&tile);
         assert!(left.len() < whole.len() && left.iter().all(|place| whole.contains(place)));

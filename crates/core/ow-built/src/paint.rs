@@ -4,6 +4,7 @@
 //! The map gives a road a line and a width. The rest is put where a street
 //! of its kind would have it, and left out wherever another road crosses.
 
+use crate::bridge::add_drawn_bridges;
 use crate::lights::from_stretch_m;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
 use crate::polygon::holds_origin;
@@ -37,12 +38,12 @@ const LINE_M: f64 = 0.13;
 const PAIR_M: f64 = 0.15;
 /// The length of a dash and of a dash with the gap after it, in metres.
 const DASH_M: (f64, f64) = (3.0, 9.0);
-/// The width of a lane of a motorway, in metres.
-const LANE_M: f64 = 3.4;
-/// How far a line on a motorway is from its edge, in metres.
+/// How far a line along the edge of a one-way road is from it, in metres.
 const EDGE_LINE_M: f64 = 0.4;
 /// How far lines stop before the edge of a road that crosses, in metres.
 const LINE_STOPS_M: f64 = 2.5;
+/// Roads further apart than this in height do not meet, in metres.
+const OVER_OR_UNDER_M: f64 = 2.5;
 /// How often along a road it is asked whether anything is in the way, in
 /// metres.
 const STEP_M: f64 = 1.0;
@@ -154,18 +155,15 @@ pub(crate) fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
 
 /// Everything along a road of a kind, `half_m` metres from its line to its
 /// edge, with `lanes` lanes for each way.
-fn strips(kind: RoadKind, half_m: f64, lanes: usize) -> Vec<Strip> {
+fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip> {
     let mut strips = Vec::new();
     match kind {
-        RoadKind::Motorway => {
+        RoadKind::Motorway | RoadKind::Major | RoadKind::Minor if one_way => {
             strips.push(Strip::line(half_m - EDGE_LINE_M, YELLOW, None));
             strips.push(Strip::line(EDGE_LINE_M - half_m, WHITE, None));
-            let lanes = (half_m * 2.0 / LANE_M).floor().max(1.0);
-            let mut lane = 1.0;
-            while lane < lanes {
-                let at_m = half_m * (2.0 * lane / lanes - 1.0);
+            for lane in 1..lanes {
+                let at_m = half_m * (2.0 * lane as f64 / lanes as f64 - 1.0);
                 strips.push(Strip::line(at_m, WHITE, Some(DASH_M)));
-                lane += 1.0;
             }
         }
         RoadKind::Major | RoadKind::Minor => {
@@ -181,7 +179,8 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize) -> Vec<Strip> {
                 strips.extend([line, line.across()]);
             }
         }
-        RoadKind::Residential
+        RoadKind::Motorway
+        | RoadKind::Residential
         | RoadKind::Service
         | RoadKind::Path
         | RoadKind::Rail
@@ -212,15 +211,15 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize) -> Vec<Strip> {
 }
 
 /// A place on the plan of a tile, in metres east and north of its middle.
-type Plan = (f64, f64);
+pub(crate) type Plan = (f64, f64);
 
 /// A straight stretch of road: the road's number, the ends, and half the
-/// width in metres.
-type Stretch = (usize, Plan, Plan, f64);
+/// width in metres, and how high it is, in metres.
+type Stretch = (usize, Plan, Plan, f64, f64);
 
 /// What is in the way of a strip, by the squares of the plan it touches.
 #[derive(Default)]
-struct InTheWay {
+pub(crate) struct InTheWay {
     roads: BTreeMap<(i64, i64), Vec<Stretch>>,
     /// The numbers of buildings.
     buildings: BTreeMap<(i64, i64), Vec<usize>>,
@@ -250,18 +249,25 @@ fn squares(places: &[Plan], room_m: f64) -> impl Iterator<Item = (i64, i64)> + u
 }
 
 impl InTheWay {
-    fn new(tile: &BuiltTile, lines: &[Vec<Plan>], local: &dyn Fn(GeoPoint) -> Plan) -> Self {
+    pub(crate) fn new(
+        tile: &BuiltTile,
+        lines: &[Vec<Plan>],
+        local: &dyn Fn(GeoPoint) -> Plan,
+    ) -> Self {
         let mut found = Self::default();
         for (number, (road, line)) in tile.roads.iter().zip(lines).enumerate() {
             if road.kind == RoadKind::Path {
                 continue;
             }
             let half_m = f64::from(road.width_m) * 0.5;
-            for pair in line.windows(2) {
-                let [a, b] = pair else { continue };
+            for (pair, points) in line.windows(2).zip(road.points.windows(2)) {
+                let ([a, b], [from, to]) = (pair, points) else {
+                    continue;
+                };
+                let height_m = f64::from(from.height_m + to.height_m) * 0.5;
                 for square in squares(pair, half_m + LINE_STOPS_M) {
                     let here = found.roads.entry(square).or_default();
-                    here.push((number, *a, *b, half_m));
+                    here.push((number, *a, *b, half_m, height_m));
                 }
             }
         }
@@ -279,13 +285,16 @@ impl InTheWay {
         found
     }
 
-    /// Whether a place beside or on the road `own` is outdoors and at least
-    /// `clear_m` metres from the edge of every other road.
-    fn clear(&self, at: Plan, own: usize, clear_m: f64) -> bool {
+    /// Whether a place beside or on the road `own`, `height_m` metres high,
+    /// is outdoors and at least `clear_m` metres from the edge of every
+    /// other road that is not above or below it.
+    pub(crate) fn clear(&self, (at, height_m): (Plan, f64), own: usize, clear_m: f64) -> bool {
         let here = square(at);
         let crossed = self.roads.get(&here).is_some_and(|roads| {
-            roads.iter().any(|(number, a, b, half_m)| {
-                *number != own && from_stretch_m(at, *a, *b) < half_m + clear_m
+            roads.iter().any(|(number, a, b, half_m, other_m)| {
+                *number != own
+                    && (other_m - height_m).abs() < OVER_OR_UNDER_M
+                    && from_stretch_m(at, *a, *b) < half_m + clear_m
             })
         });
         let indoors = || {
@@ -306,39 +315,56 @@ impl InTheWay {
     }
 }
 
+impl InTheWay {
+    /// Whether a place is at least `clear_m` metres from the edge of every
+    /// road but `own`, however high.
+    pub(crate) fn clear_below(&self, at: Plan, own: usize, clear_m: f64) -> bool {
+        !self.roads.get(&square(at)).is_some_and(|roads| {
+            roads.iter().any(|(number, a, b, half_m, _)| {
+                *number != own && from_stretch_m(at, *a, *b) < half_m + clear_m
+            })
+        })
+    }
+}
+
 /// A road laid out on the plan: at each of its points, how far along it is,
 /// where it is, which way is left there, and how high the surface is.
-struct Laid {
-    points: Vec<LaidPoint>,
+pub(crate) struct Laid {
+    pub(crate) points: Vec<LaidPoint>,
+    /// How far along it each point of the road is, in metres.
+    alongs: Vec<f64>,
 }
 
 #[derive(Clone, Copy)]
-struct LaidPoint {
-    along_m: f64,
-    at: Plan,
+pub(crate) struct LaidPoint {
+    pub(crate) along_m: f64,
+    pub(crate) at: Plan,
     /// One metre to the left of the road, longer at a bend so that a strip
     /// keeps its width.
-    left: Plan,
-    height_m: f64,
+    pub(crate) left: Plan,
+    pub(crate) height_m: f64,
 }
 
 /// The sharpest a strip is widened at a bend, as a multiple of its width.
 const SHARPEST: f64 = 2.5;
 
 impl Laid {
-    fn new(road: &Road, line: &[Plan]) -> Self {
+    pub(crate) fn new(road: &Road, line: &[Plan]) -> Self {
+        let mut alongs = Vec::with_capacity(line.len());
         let mut points: Vec<LaidPoint> = Vec::with_capacity(line.len());
         for (at, point) in line.iter().zip(&road.points) {
             let along_m = match points.last() {
                 Some(last) => {
                     let step_m = (at.0 - last.at.0).hypot(at.1 - last.at.1);
                     if step_m < 1e-3 {
+                        alongs.push(last.along_m);
                         continue;
                     }
                     last.along_m + step_m
                 }
                 None => 0.0,
             };
+            alongs.push(along_m);
             points.push(LaidPoint {
                 along_m,
                 at: *at,
@@ -370,7 +396,12 @@ impl Laid {
             };
             point.left = (-way.1 * widen, way.0 * widen);
         }
-        Self { points }
+        Self { points, alongs }
+    }
+
+    /// How far along the road one of its points is, in metres.
+    pub(crate) fn along_m(&self, point: usize) -> Option<f64> {
+        self.alongs.get(point).copied()
     }
 
     fn length_m(&self) -> f64 {
@@ -378,7 +409,7 @@ impl Laid {
     }
 
     /// The road a way along it, between its points if need be.
-    fn at(&self, along_m: f64) -> Option<LaidPoint> {
+    pub(crate) fn at(&self, along_m: f64) -> Option<LaidPoint> {
         let next = self
             .points
             .partition_point(|point| point.along_m <= along_m)
@@ -411,7 +442,7 @@ impl Laid {
                         point.at.0 + point.left.0 * out_m,
                         point.at.1 + point.left.1 * out_m,
                     );
-                    way.clear(at, own, strip.clear_m)
+                    way.clear((at, point.height_m), own, strip.clear_m)
                 })
             });
             match (clear, began) {
@@ -455,6 +486,7 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
 /// which those are: whoever runs the traffic does.
 pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     let mut mesh = roads_mesh(tile);
+    add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
     mesh
 }
@@ -491,7 +523,12 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
             continue;
         }
         let half_m = f64::from(road.width_m) * 0.5;
-        for strip in strips(road.kind, half_m, road.lanes_each_way()) {
+        for strip in strips(
+            road.kind,
+            half_m,
+            road.lanes_each_way(),
+            road.goes_one_way(),
+        ) {
             for stretch in laid.clear_stretches(&strip, own, &way) {
                 let pieces = match strip.dashes {
                     Some(dash) => dashes_in(stretch, dash),
@@ -503,13 +540,14 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
             }
         }
         for mark in marks.iter().filter(|mark| mark.road == own) {
-            for (strip, piece) in at_junction(mark, half_m, laid.length_m()) {
+            for (strip, piece) in at_junction(mark, road.goes_one_way(), half_m, laid.length_m()) {
                 let middle = laid.at((piece.0 + piece.1) * 0.5).map(|point| {
                     let out_m = (strip.from_m + strip.to_m) * 0.5;
-                    (
+                    let at = (
                         point.at.0 + point.left.0 * out_m,
                         point.at.1 + point.left.1 * out_m,
-                    )
+                    );
+                    (at, point.height_m)
                 });
                 if middle.is_some_and(|at| way.clear(at, own, strip.clear_m)) {
                     lay(&strip, &laid, piece);
@@ -522,7 +560,12 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
 /// The bars and the line at one end of a road `length_m` metres long and
 /// `half_m` metres from its line to its edge, each with the stretch of the
 /// road it lies along.
-fn at_junction(mark: &RoadMark, half_m: f64, length_m: f64) -> Vec<(Strip, (f64, f64))> {
+fn at_junction(
+    mark: &RoadMark,
+    one_way: bool,
+    half_m: f64,
+    length_m: f64,
+) -> Vec<(Strip, (f64, f64))> {
     if mark.back_m <= BARS_M.1 || mark.back_m * 2.0 > length_m {
         return Vec::new();
     }
@@ -537,7 +580,7 @@ fn at_junction(mark: &RoadMark, half_m: f64, length_m: f64) -> Vec<(Strip, (f64,
     // Cars keep right: they come to the end of a road on its right, and to
     // its start on its left.
     let side = if mark.at_end { -1.0 } else { 1.0 };
-    let (near_m, far_m) = if half_m * 2.0 < TWO_WAY_FROM_M {
+    let (near_m, far_m) = if one_way || half_m * 2.0 < TWO_WAY_FROM_M {
         (-half_m * side, half_m * side)
     } else {
         (PAIR_M * side, half_m * side)
@@ -550,10 +593,14 @@ fn at_junction(mark: &RoadMark, half_m: f64, length_m: f64) -> Vec<(Strip, (f64,
             ..Strip::line(0.0, WHITE, None)
         }
     };
-    let mut found = vec![(
-        painted(near_m, far_m),
-        along(mark.back_m - STOP_LINE_M, mark.back_m),
-    )];
+    let mut found = Vec::new();
+    // Nobody comes to the start of a one-way road.
+    if !one_way || mark.at_end {
+        found.push((
+            painted(near_m, far_m),
+            along(mark.back_m - STOP_LINE_M, mark.back_m),
+        ));
+    }
     if mark.crossing {
         let bars = (half_m * 2.0 / BAR_M.1).floor();
         let band = along(mark.back_m - BARS_M.1, mark.back_m - BARS_M.0);

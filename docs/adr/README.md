@@ -59,3 +59,4 @@ core crate, and any exception to the engineering standards.
 | [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |
 | [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
 | [0053](0053-shops-have-fronts.md) | Shops have fronts |
+| [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |

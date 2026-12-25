@@ -4,7 +4,7 @@
 //! coast. It must come down in pieces, the player must be told so by the
 //! light's number in its tile, and the car must carry on more slowly.
 
-use super::{Coast, LEVEL, Session, expect, lock};
+use super::{Coast, LEVEL, RATE_HZ, Session, expect, lock};
 use crate::play::DamageWatch;
 use ow_destruction::ObjectKind;
 use ow_geo::TileId;
@@ -131,9 +131,23 @@ pub fn check_street_things(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result
         input.heading_rad = 0.0;
     });
     session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    // Whoever drives keeps to the pavement when a post turns the car.
+    let (start_east_m, end_m) = (super::SAPLINGS_EAST_M, super::FURNISHED_ROAD_M.2 - 10.0);
+    let mut went = None;
     session.set(|input| input.forward = 1.0);
-    let end_m = super::FURNISHED_ROAD_M.2 - 10.0;
-    let went = session.until("driving along the pavement", 90.0, |m| m.north_m >= end_m)?;
+    for _ in 0..(90.0 * RATE_HZ) as u32 {
+        let Some(moment) = session.step()? else {
+            continue;
+        };
+        if moment.north_m >= end_m {
+            went = Some(moment);
+            break;
+        }
+        let wanted = ((start_east_m - moment.east_m) * 0.05).clamp(-0.4, 0.4);
+        let off = ow_math::wrap_angle(wanted - moment.course_rad.unwrap_or(0.0));
+        session.set(|input| input.right = (off * 2.0).clamp(-1.0, 1.0) as f32);
+    }
+    let went = went.ok_or("the car did not reach the end of the pavement")?;
     session.set(|input| input.forward = 0.0);
     session.run("the last of it falling", 1.0)?;
     let after = watch(&session);
