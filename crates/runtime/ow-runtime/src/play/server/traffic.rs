@@ -607,6 +607,11 @@ impl Traffic {
         (self.rules, self.dark)
     }
 
+    /// The bodies of its cars, for those near enough to have one.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = BodyId> {
+        self.cars.iter().filter_map(|car| car.body)
+    }
+
     /// What its drivers may be heard by.
     pub(super) fn heard(&self) -> impl Iterator<Item = super::noise::HeardCar> {
         self.cars.iter().map(|car| super::noise::HeardCar {

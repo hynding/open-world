@@ -144,7 +144,12 @@ fn a_step_sounds_like_what_it_falls_on_and_none_is_made_up() {
 #[test]
 fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
-    listener.put(5, StandIn::Car, CAR, aside(8.0));
+    // A parked one drops onto its wheels when it is put there.
+    for step in 0..12 {
+        let up = aside(0.0).normalize_or(DVec3::Y) * (0.4 - f64::from(step) * 0.035);
+        listener.put(5, StandIn::Car, CAR, aside(8.0) + up);
+        listener.frame();
+    }
     listener.run(1.0);
     assert!(!listener.goes_on(Recipe::EngineLow));
     for step in 0..60 {

@@ -369,7 +369,7 @@ impl Recipe {
             Broken(_) => 100.0,
             Punch => 74.0,
             Ball => 78.0,
-            Whistle => 104.0,
+            Whistle => 96.0,
             Hook => 90.0,
             Canopy => 92.0,
             Fire => 72.0,

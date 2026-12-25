@@ -11,9 +11,9 @@ use super::craft::Air;
 use crate::ServerContext;
 use ow_destruction::Material;
 use ow_geo::Geodetic;
-use ow_math::DVec3;
+use ow_math::{DVec3, Vec3};
 use ow_port_net::{Delivery, PeerId};
-use ow_port_physics::BodyId;
+use ow_port_physics::{BodyId, ContactEvent};
 use ow_sound::{MOST_NOISES, Noise, NoiseKind, Noises, level_at_db};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -31,6 +31,8 @@ const FARTHEST_M: f64 = 2_500.0;
 /// How long a driver is held up by something standing in the lane before
 /// they sound the horn, in seconds.
 const HORN_AFTER_S: f64 = 2.0;
+/// How long something takes to come to rest where it is put, in seconds.
+const LANDS_IN_S: f64 = 1.0;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
 
@@ -75,6 +77,8 @@ pub(super) struct Hearsay {
     fallen: BTreeSet<u64>,
     /// The drivers who were held up long enough to sound the horn.
     held: BTreeSet<u64>,
+    /// When each loose thing first touched anything, in seconds of play.
+    landed: BTreeMap<BodyId, f64>,
     /// The buses that stood at a stop.
     standing: BTreeSet<u64>,
     watch: NoiseWatch,
@@ -178,18 +182,50 @@ impl PlayServer {
     fn hear_contacts(&mut self, context: &mut ServerContext<'_>) {
         let physics = &mut *context.ports.physics;
         let contacts = physics.drain_contacts();
-        if contacts.is_empty() {
+        let now_s = context.clock.simulated_seconds();
+        // At the start everything drops into its place.
+        if contacts.is_empty() || now_s < LANDS_IN_S {
             return;
         }
         let mut made_of: BTreeMap<BodyId, Material> = self.damage.bodies().collect();
         made_of.extend(self.props.iter().map(|prop| (prop.body, Material::Wood)));
+        // A crate drops the last hand's breadth when it is put into the
+        // world, and nobody is told of that.
+        let before = std::mem::take(&mut self.noise.landed);
+        let props = self.props.iter().map(|prop| prop.body);
+        let landed: BTreeMap<BodyId, f64> = props
+            .filter_map(|body| {
+                let touches =
+                    |contact: &ContactEvent| [contact.first, contact.second].contains(&body);
+                let since_s = before.get(&body).copied();
+                Some((
+                    body,
+                    since_s.or(contacts.iter().any(touches).then_some(now_s))?,
+                ))
+            })
+            .collect();
+        let only_lands = |body: BodyId| {
+            landed
+                .get(&body)
+                .is_some_and(|since_s| now_s - since_s < LANDS_IN_S)
+        };
         made_of.extend(self.cars.iter().map(|unit| (unit.body, Material::Steel)));
-        for contact in contacts {
-            // What moves, and how heavy it is. The ground weighs nothing to
-            // an engine that never moves it.
+        made_of.extend(self.traffic.bodies().map(|body| (body, Material::Steel)));
+        let people = self.players.values().filter_map(|player| player.body);
+        made_of.extend(people.map(|body| (body, Material::Fabric)));
+        for contact in &contacts {
+            if only_lands(contact.first) || only_lands(contact.second) {
+                continue;
+            }
+            // What moves, and how heavy it is. The ground and what is built on
+            // it stand still.
             let moving = [contact.first, contact.second].map(|body| {
+                let state = physics.body_state(body).ok()?;
+                let moves =
+                    state.linear_velocity != Vec3::ZERO || state.angular_velocity != Vec3::ZERO;
                 let mass_kg = physics.body_mass(body).map_or(0.0, |mass| mass.mass_kg);
-                (mass_kg > 0.0 && mass_kg.is_finite()).then_some((body, f64::from(mass_kg)))
+                (moves && mass_kg > 0.0 && mass_kg.is_finite())
+                    .then_some((body, f64::from(mass_kg)))
             });
             let Some((lighter, mass_kg)) = moving
                 .into_iter()
@@ -223,6 +259,7 @@ impl PlayServer {
                 energy_j,
             );
         }
+        self.noise.landed = landed;
     }
 
     /// What can be told from how the players stand now and stood before.

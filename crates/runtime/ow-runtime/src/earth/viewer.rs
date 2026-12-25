@@ -645,6 +645,10 @@ impl EarthViewer {
         let Some(play) = &mut self.play else {
             return false;
         };
+        if play.followed.is_none() {
+            play.sound
+                .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
+        }
         let input = play.controls.handle(context.input, context.elapsed_seconds);
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {

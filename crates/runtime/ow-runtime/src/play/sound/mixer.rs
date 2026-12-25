@@ -158,9 +158,33 @@ impl Mixer {
         Self {
             ear: Ear::new(rules),
             loaded: BTreeMap::new(),
+            // The last is made first: what takes longest, while the player
+            // still waits for the world.
             to_load: vec![
-                Door, Horn, Punch, Splash, Land, StepWet, StepBoards, StepSand, StepGrass,
+                Horn,
+                Door,
+                Punch,
+                Splash,
+                Land,
+                StepWet,
+                StepBoards,
+                StepSand,
+                StepGrass,
                 StepPaving,
+                Tyres,
+                EngineHigh,
+                EngineLow,
+                Diesel,
+                Leaves,
+                Breaker,
+                ThunderFar,
+                ThunderNear,
+                Surf,
+                Wind,
+                City,
+                Cheer,
+                Screams,
+                Murmur,
             ],
             has_loaded: false,
             loops: BTreeMap::new(),
@@ -172,6 +196,19 @@ impl Mixer {
             captions: Vec::new(),
             #[cfg(test)]
             played: Vec::new(),
+        }
+    }
+
+    /// Makes a sound ready before the rest that are waiting to be.
+    pub(super) fn wants(&mut self, recipe: Recipe) {
+        self.to_load.push(recipe);
+    }
+
+    /// Makes one sound ready, if any is still waiting to be.
+    pub(super) fn make_ready(&mut self, audio: &mut dyn AudioPort) {
+        self.has_loaded = false;
+        if let Some(recipe) = self.to_load.pop() {
+            let _ = self.sound(audio, recipe, true);
         }
     }
 
@@ -345,10 +382,8 @@ impl Mixer {
                 self.caption(&sounding, ear);
             }
         }
-        if !self.has_loaded
-            && let Some(recipe) = self.to_load.pop()
-        {
-            let _ = self.sound(audio, recipe, true);
+        if !self.has_loaded {
+            self.make_ready(audio);
         }
     }
 

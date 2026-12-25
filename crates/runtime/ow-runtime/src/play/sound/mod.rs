@@ -72,6 +72,8 @@ pub struct WorldSound {
     own: own::Own,
     others: others::Others,
     air: air::Air,
+    /// Whether the port has been told the volumes.
+    is_set_up: bool,
     /// What the port was last told surrounds the player.
     space: Option<Space>,
 }
@@ -85,13 +87,20 @@ impl WorldSound {
             own: own::Own::default(),
             others: others::Others::default(),
             air: air::Air::default(),
+            is_set_up: false,
             space: None,
         }
     }
 
-    /// Plays one frame of what there is to hear.
-    pub fn update(&mut self, audio: &mut dyn AudioPort, scene: &SoundScene<'_>) {
-        if self.space.is_none() {
+    /// Makes one of the sounds that will be wanted ready, among them those of
+    /// `fixed`. Making one can take longer than a frame should, which is not
+    /// seen while there is no world yet.
+    pub fn get_ready(&mut self, audio: &mut dyn AudioPort, fixed: &[FixedSound]) {
+        if !self.is_set_up {
+            self.is_set_up = true;
+            for fixed in fixed {
+                self.mixer.wants(fixed.recipe);
+            }
             let volumes = self.hearing.volumes;
             for (bus, gain) in [
                 (AudioBus::Effects, volumes.effects),
@@ -102,6 +111,14 @@ impl WorldSound {
             ] {
                 audio.set_bus_gain(bus, gain);
             }
+        }
+        self.mixer.make_ready(audio);
+    }
+
+    /// Plays one frame of what there is to hear.
+    pub fn update(&mut self, audio: &mut dyn AudioPort, scene: &SoundScene<'_>) {
+        if !self.is_set_up {
+            self.get_ready(audio, scene.fixed);
         }
         if self.space != Some(scene.around.space) {
             self.space = Some(scene.around.space);

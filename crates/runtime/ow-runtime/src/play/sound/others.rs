@@ -23,6 +23,9 @@ const TOO_FAST_M_S: f64 = 150.0;
 /// How long a car's engine runs on after it has stopped, in seconds. A
 /// parked one, which has not moved, is silent.
 const RUNS_ON_S: f64 = 60.0;
+/// What has not gone this far from where it was first seen is parked, in
+/// metres. Less than that is settling on its wheels.
+const SET_OFF_M: f64 = 3.0;
 /// A driver changes up at these speeds, in metres per second.
 const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
 /// How fast an engine turns at rest, just after a change up and just before
@@ -108,8 +111,11 @@ fn turns_at(speed_m_s: f32) -> f32 {
 #[derive(Debug, Clone, Copy)]
 struct Mover {
     at: DVec3,
+    /// Where it was first seen.
+    first: DVec3,
     velocity: DVec3,
-    /// How long ago it last moved, in seconds, if it has been seen to.
+    /// How long ago it last moved, in seconds, if it has been seen to set
+    /// off.
     still_s: Option<f64>,
     /// How far it has gone since its last step, in metres.
     stride_m: f64,
@@ -158,6 +164,7 @@ impl Others {
         let frame = self.frame;
         let mover = self.movers.entry(key).or_insert(Mover {
             at,
+            first: at,
             velocity: DVec3::ZERO,
             still_s: None,
             stride_m: 0.0,
@@ -176,7 +183,8 @@ impl Others {
         }
         let speed = mover.velocity.length();
         mover.stride_m += speed * elapsed_s;
-        if speed > 0.5 {
+        let has_set_off = mover.still_s.is_some() || at.distance(mover.first) > SET_OFF_M;
+        if speed > 0.5 && has_set_off {
             mover.still_s = Some(0.0);
         } else if let Some(still_s) = &mut mover.still_s {
             *still_s += elapsed_s;
@@ -385,7 +393,7 @@ fn calls_of(
     match kind {
         // Pelicans hardly ever make a sound once they are grown.
         StandIn::Bird if size.x > PELICAN_FROM_M || !by_day => None,
-        StandIn::Bird if size.x < CROW_UP_TO_M => calls(Recipe::Crow, 11.0, 0.5),
+        StandIn::Bird if size.x < CROW_UP_TO_M => calls(Recipe::Crow, 11.0, 0.25),
         StandIn::Bird if color[1] > GULL_FROM => calls(Recipe::Gull, 8.0, 0.5),
         StandIn::Bird => calls(Recipe::Hawk, 28.0, 0.5),
         StandIn::Dog => calls(Recipe::Bark, 14.0, 0.35),

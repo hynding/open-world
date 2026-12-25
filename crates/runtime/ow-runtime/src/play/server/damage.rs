@@ -553,7 +553,6 @@ impl Damage {
         self.trunks.len()
     }
 
-    /// How many loose pieces are lying about or still falling.
     /// What each body of what stands or lies loose is made of.
     pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
         let trunks = self.trunks.values();
@@ -566,6 +565,7 @@ impl Damage {
             )
     }
 
+    /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()
     }
