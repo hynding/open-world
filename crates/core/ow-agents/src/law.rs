@@ -18,6 +18,10 @@ rule_struct! {
         push_heat: 1.0,
         /// The attention knocking someone down with a car draws.
         knock_heat: 2.0,
+        /// The attention striking someone draws.
+        strike_heat: 1.0,
+        /// The attention that giving someone first aid takes off again.
+        first_aid_amends: 1.0,
         /// The attention running into a car in traffic draws.
         collision_heat: 1.0,
         /// The attention driving off in someone's parked car draws.
@@ -111,6 +115,14 @@ impl Attention {
         }
         let after = self.standing(rules);
         (after != before).then_some(after)
+    }
+
+    /// Takes some attention off for having put something right. An officer
+    /// who is on the way still comes.
+    pub fn make_amends(&mut self, heat: f64) {
+        if heat.is_finite() && heat > 0.0 {
+            self.heat = (self.heat - heat).max(0.0);
+        }
     }
 
     /// Lets `dt` seconds pass. While nobody is looking, attention

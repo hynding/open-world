@@ -2,7 +2,10 @@
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform, Vec3};
-use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, ColliderId, PhysicsPort, Shape};
+use ow_port_physics::{
+    BodyDesc, BodyId, BodyKind, ColliderDesc, ColliderId, JointDesc, JointId, JointKind,
+    PhysicsPort, Shape,
+};
 
 const STEP_SECONDS: f32 = 1.0 / 60.0;
 /// A point far from the world's zero, about where Santa Monica sits in
@@ -410,6 +413,16 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         });
     }
 
+    if capabilities.joints {
+        check_joints(port, &mut report);
+    } else {
+        report.check("an adapter without joints says so", || {
+            let desc = arm_on_a_post(BodyId(1), BodyId(2), BALL);
+            ensure_err(port.create_joint(desc), "create_joint")?;
+            ensure_err(port.remove_joint(JointId(1)), "remove_joint")
+        });
+    }
+
     if capabilities.collisions && capabilities.shape_casts {
         report.check("a swept shape stops where it touches", || {
             let at = FAR_ORIGIN + DVec3::new(600.0, 0.0, -400.0);
@@ -480,4 +493,201 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
     });
 
     report
+}
+
+/// Half the length of the arm the joint checks hang on a post, in metres.
+const ARM_HALF_M: f32 = 0.5;
+/// How far the ball joint of the checks may swing, in radians.
+const SWING_RAD: f32 = 0.6;
+/// How far it may twist, in radians.
+const TWIST_RAD: f32 = 0.4;
+/// How far the hinge of the checks may turn: a little one way and more the
+/// other, in radians.
+const HINGE_RAD: (f32, f32) = (-0.2, 0.9);
+/// How far past a limit a joint may be found, in radians.
+const LIMIT_SLACK_RAD: f32 = 0.12;
+/// The ball joint of the checks: an arm along Y.
+const BALL: JointKind = JointKind::Ball {
+    axis: Vec3::Y,
+    swing_rad: SWING_RAD,
+    twist_rad: TWIST_RAD,
+};
+/// The hinge of the checks, about X.
+const HINGE: JointKind = JointKind::Hinge {
+    axis: Vec3::X,
+    least_rad: HINGE_RAD.0,
+    most_rad: HINGE_RAD.1,
+};
+
+/// A joint at the middle of `post` and the top end of `arm`.
+fn arm_on_a_post(post: BodyId, arm: BodyId, kind: JointKind) -> JointDesc {
+    JointDesc {
+        first: post,
+        second: arm,
+        first_anchor_m: Vec3::ZERO,
+        second_anchor_m: Vec3::new(0.0, ARM_HALF_M, 0.0),
+        kind,
+    }
+}
+
+/// Makes a post that does not move and a weightless arm hanging from it.
+fn post_and_arm(port: &mut dyn PhysicsPort, at: DVec3) -> Result<(BodyId, BodyId), String> {
+    let post = must(
+        port.create_body(BodyDesc::new(
+            BodyKind::Static,
+            Transform::from_translation(at),
+        )),
+        "create post",
+    )?;
+    must(
+        port.add_collider(post, ColliderDesc::new(Shape::Sphere { radius_m: 0.2 })),
+        "post collider",
+    )?;
+    let mut desc = BodyDesc::new(
+        BodyKind::Dynamic,
+        Transform::from_translation(at - DVec3::new(0.0, f64::from(ARM_HALF_M), 0.0)),
+    );
+    desc.gravity_scale = 0.0;
+    let arm = must(port.create_body(desc), "create arm")?;
+    let mut collider = ColliderDesc::new(Shape::Cuboid {
+        half_extents_m: Vec3::new(0.1, ARM_HALF_M, 0.1),
+    });
+    collider.density_kg_m3 = 100.0;
+    must(port.add_collider(arm, collider), "arm collider")?;
+    Ok((post, arm))
+}
+
+/// Turns the arm for two seconds with a steady turning force, and returns
+/// how its axes then lie.
+fn turned_by(
+    port: &mut dyn PhysicsPort,
+    at: DVec3,
+    kind: JointKind,
+    torque: Vec3,
+) -> Result<(Vec3, Vec3), String> {
+    let (post, arm) = post_and_arm(port, at)?;
+    must(
+        port.create_joint(arm_on_a_post(post, arm, kind)),
+        "create_joint",
+    )?;
+    for _ in 0..120 {
+        must(port.apply_torque(arm, torque), "apply_torque")?;
+        port.step(STEP_SECONDS);
+    }
+    let state = must(port.body_state(arm), "body_state")?;
+    must(port.remove_body(arm), "remove arm")?;
+    must(port.remove_body(post), "remove post")?;
+    let held = state.transform.translation
+        + state
+            .transform
+            .rotation
+            .rotate(Vec3::new(0.0, ARM_HALF_M, 0.0))
+            .as_dvec3();
+    ensure(held.approx_eq(at, 0.03), || {
+        format!("the arm's end is {} m off its joint", held.distance(at))
+    })?;
+    Ok((
+        state.transform.rotation.rotate(Vec3::Y),
+        state.transform.rotation.rotate(Vec3::Z),
+    ))
+}
+
+/// The checks of an adapter that has joints.
+fn check_joints(port: &mut dyn PhysicsPort, report: &mut Report) {
+    let at = FAR_ORIGIN + DVec3::new(-600.0, 200.0, 0.0);
+
+    report.check("a hanging body stays on its joint", || {
+        let (post, arm) = post_and_arm(port, at)?;
+        let joint = must(
+            port.create_joint(arm_on_a_post(post, arm, BALL)),
+            "create_joint",
+        )?;
+        must(
+            port.apply_impulse(arm, Vec3::new(4.0, -2.0, 3.0)),
+            "apply_impulse",
+        )?;
+        step_for(port, 1.0);
+        let state = must(port.body_state(arm), "body_state")?;
+        let off_m = state.transform.translation.distance(at);
+        ensure((off_m - f64::from(ARM_HALF_M)).abs() < 0.03, || {
+            format!("the arm's middle is {off_m} m from its joint, expected {ARM_HALF_M}")
+        })?;
+        // Let go, it flies off.
+        must(port.remove_joint(joint), "remove_joint")?;
+        must(
+            port.set_body_velocity(arm, Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO),
+            "set_body_velocity",
+        )?;
+        step_for(port, 1.0);
+        let free_m = must(port.body_state(arm), "body_state")?
+            .transform
+            .translation
+            .distance(at);
+        must(port.remove_body(arm), "remove arm")?;
+        must(port.remove_body(post), "remove post")?;
+        ensure(free_m > 2.0, || {
+            format!("the arm let go is still {free_m} m from the post")
+        })
+    });
+
+    report.check("a ball joint swings as far as its limit", || {
+        for torque in [Vec3::X, Vec3::Z, Vec3::new(-0.7, 0.0, 0.7)] {
+            let (along, _) = turned_by(port, at, BALL, torque * 4.0)?;
+            let swung = along.dot(Vec3::Y).clamp(-1.0, 1.0).acos();
+            ensure((swung - SWING_RAD).abs() < LIMIT_SLACK_RAD, || {
+                format!("pushed about {torque:?} it swung {swung} rad, limit {SWING_RAD}")
+            })?;
+        }
+        Ok(())
+    });
+
+    report.check("a ball joint twists as far as its limit", || {
+        for way in [1.0, -1.0] {
+            let (_, side) = turned_by(port, at, BALL, Vec3::Y * way)?;
+            // Turning right-handed about Y takes Z towards X.
+            let twisted = side.x.atan2(side.z);
+            ensure((twisted - TWIST_RAD * way).abs() < LIMIT_SLACK_RAD, || {
+                format!("it twisted {twisted} rad, limit {}", TWIST_RAD * way)
+            })?;
+        }
+        Ok(())
+    });
+
+    report.check("a hinge turns between its limits and no other way", || {
+        for (way, limit) in [(1.0, HINGE_RAD.1), (-1.0, HINGE_RAD.0)] {
+            let (along, _) = turned_by(port, at, HINGE, Vec3::X * (4.0 * way))?;
+            // Turning right-handed about X takes Y towards Z.
+            let turned = along.z.atan2(along.y);
+            ensure((turned - limit).abs() < LIMIT_SLACK_RAD, || {
+                format!("it turned {turned} rad, limit {limit}")
+            })?;
+        }
+        let (along, _) = turned_by(port, at, HINGE, Vec3::Z * 4.0)?;
+        ensure(along.x.abs() < LIMIT_SLACK_RAD, || {
+            format!("pushed sideways the hinge leant to {along:?}")
+        })
+    });
+
+    report.check(
+        "a joint goes with its body, and nonsense is refused",
+        || {
+            let (post, arm) = post_and_arm(port, at)?;
+            ensure_err(
+                port.create_joint(arm_on_a_post(post, post, BALL)),
+                "joining a body to itself",
+            )?;
+            ensure_err(
+                port.create_joint(arm_on_a_post(post, BodyId(0xDEAD_BEEF), BALL)),
+                "joining a body that does not exist",
+            )?;
+            let joint = must(
+                port.create_joint(arm_on_a_post(post, arm, HINGE)),
+                "create_joint",
+            )?;
+            must(port.remove_body(arm), "remove arm")?;
+            ensure_err(port.remove_joint(joint), "remove_joint after its body")?;
+            step_for(port, 0.1);
+            must(port.remove_body(post), "remove post")
+        },
+    );
 }

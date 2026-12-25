@@ -7,8 +7,9 @@
 
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_physics::{
-    BodyDesc, BodyId, BodyKind, BodyState, ColliderDesc, ColliderId, ContactEvent, MassProperties,
-    PhysicsCapabilities, PhysicsError, PhysicsPort, RayHit, Shape, ShapeHit,
+    BodyDesc, BodyId, BodyKind, BodyState, ColliderDesc, ColliderId, ContactEvent, JointDesc,
+    JointId, MassProperties, PhysicsCapabilities, PhysicsError, PhysicsPort, RayHit, Shape,
+    ShapeHit,
 };
 use std::collections::BTreeMap;
 
@@ -192,6 +193,7 @@ impl PhysicsPort for NullPhysics {
             triangle_meshes: false,
             height_fields: false,
             shape_casts: false,
+            joints: false,
         }
     }
 
@@ -266,6 +268,14 @@ impl PhysicsPort for NullPhysics {
         }
         self.refresh_mass(body);
         Ok(())
+    }
+
+    fn create_joint(&mut self, _desc: JointDesc) -> Result<JointId, PhysicsError> {
+        Err(PhysicsError::Unsupported("joints".to_owned()))
+    }
+
+    fn remove_joint(&mut self, joint: JointId) -> Result<(), PhysicsError> {
+        Err(PhysicsError::UnknownJoint(joint))
     }
 
     fn body_state(&self, body: BodyId) -> Result<BodyState, PhysicsError> {

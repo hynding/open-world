@@ -98,6 +98,7 @@ struct Held {
     sprint: bool,
     jump: bool,
     crouch: bool,
+    guard: bool,
     turn_left: bool,
     turn_right: bool,
     look_up: bool,
@@ -113,8 +114,10 @@ struct Held {
 /// C crouches, E uses what is near, F works the gear (the jetpack on the
 /// ground, the wingsuit and then the parachute in the air), G fires the
 /// grappling hook where the camera looks and lets it go, Q pushes whoever
-/// stands just in front, B is held to speak to those nearby, and V switches between the camera behind and the
-/// view from the eyes. In water Space
+/// stands just in front, B is held to speak to those nearby, R strikes
+/// whoever is in front (at the legs while crouching) and X held keeps a guard
+/// up, and V switches between the camera behind and the view from the eyes.
+/// In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer
 /// button and moving it looks around, as do the arrow keys; the wheel
@@ -136,6 +139,7 @@ pub struct PlayControls {
     choice_presses: u32,
     bag_presses: u32,
     push_presses: u32,
+    strike_presses: u32,
     /// The name being typed into the search, while one is.
     typing: Option<String>,
     /// Whether what is being typed is to be said to the session, not
@@ -163,6 +167,7 @@ impl PlayControls {
             choice_presses: 0,
             bag_presses: 0,
             push_presses: 0,
+            strike_presses: 0,
             typing: None,
             saying: false,
             asked: None,
@@ -299,6 +304,10 @@ impl PlayControls {
                         Key::Q if pressed => {
                             self.push_presses = self.push_presses.wrapping_add(1);
                         }
+                        Key::R if pressed => {
+                            self.strike_presses = self.strike_presses.wrapping_add(1);
+                        }
+                        Key::X => self.held.guard = pressed,
                         Key::Escape if pressed => self.choose(0),
                         Key::T | Key::Enter if pressed => {
                             // Nothing stays held while a name is typed.
@@ -357,6 +366,8 @@ impl PlayControls {
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
             push_presses: self.push_presses,
+            strike_presses: self.strike_presses,
+            guard: self.held.guard,
             // Filled in as it is sent, by what knows it.
             seen_tick: 0,
         }

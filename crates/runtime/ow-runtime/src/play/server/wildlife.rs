@@ -9,12 +9,16 @@
 //! without the whole coast being simulated.
 
 use super::PlayServer;
+use super::beast::{Downed, Hurt, beast_body, beast_transform, in_its_way};
 use super::weather::wind_of;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_entity::Entity;
+use ow_bodies::BodyPlan;
+use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_wildlife::{Group, Habitat, Species, WildlifeRules};
@@ -39,6 +43,26 @@ const TOWN_BUILDINGS: usize = 12;
 const SEA_DEPTH_M: f64 = 0.5;
 /// How often the cells are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 60;
+/// How near a player an animal must be for anyone to come up against it,
+/// and for it to look where it is going, in metres.
+const SOLID_WITHIN_M: f64 = 120.0;
+/// A vehicle slower than this frightens no animal, in metres per second.
+const FAST_M_S: f64 = 4.0;
+/// How far ahead a bird or a dolphin looks, in seconds of its way.
+const LOOKS_AHEAD_S: f64 = 1.2;
+/// How far ahead an animal on foot looks, in metres.
+const WALKER_LOOKS_M: f64 = 1.2;
+/// Ground whose normal points up more than this is a slope to walk up, not
+/// a wall.
+const SLOPE_UP: f64 = 0.5;
+/// How far over a spot roofs are looked for, in metres.
+const LOOK_FROM_M: f64 = 350.0;
+/// How far over a roof a bird is put out, in metres.
+const OVER_ROOFS_M: f64 = 4.0;
+/// How much of a deer's or a coyote's height its legs are.
+const LEGS_SHARE: f32 = 0.48;
+/// How long a player is told they hit an animal, in seconds.
+const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into a cell's number to seed what lives there.
 const WILDLIFE_SALT: u64 = 0x0077_696c_646c_6966;
 
@@ -51,7 +75,19 @@ struct GroupUnit {
     frame: LocalFrame,
     /// The height of the ground or the sea at the spot, in metres.
     surface_m: f64,
-    entities: Vec<Entity>,
+    /// The animals as they are in the world, in the group's order.
+    beasts: Vec<Beast>,
+}
+
+/// One animal in the world.
+struct Beast {
+    entity: Entity,
+    /// Where it is.
+    place: Geodetic,
+    /// What others come up against, while anyone is near enough to.
+    body: Option<BodyId>,
+    /// Set while it lies where a vehicle has knocked it, or gets up.
+    down: Option<Downed>,
 }
 
 /// The animals.
@@ -61,14 +97,67 @@ pub(super) struct Wildlife {
     since_looked: u64,
     /// What was last written to the log.
     told: String,
+    /// How many animals vehicles have hit in this session.
+    struck: u32,
 }
 
-fn animal_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
-    let frame = LocalFrame::at(place);
-    let rotation = frame.orientation()
-        * DQuat::from_rotation_y(-heading_rad)
-        * DQuat::from_rotation_x(pitch_rad);
-    Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
+/// How the animals of a session are, kept as a resource of the server's
+/// world for checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WildlifeWatch {
+    /// Every animal out: its species, where it is, whether it flees and
+    /// whether it lies where a vehicle has knocked it.
+    pub animals: Vec<(Species, Geodetic, bool, bool)>,
+    /// How many of them are solid now.
+    pub solid: usize,
+    /// How many times a vehicle has hit one in this session.
+    pub struck: u32,
+}
+
+/// The parts of an animal of a species.
+fn plan_of(species: Species) -> BodyPlan {
+    let (size, mass) = (size_of(species), species.mass_kg() as f32);
+    if species.flies() {
+        BodyPlan::bird(size, mass)
+    } else {
+        // Nothing hits a dolphin: it dives.
+        BodyPlan::four_legged(size, LEGS_SHARE, mass)
+    }
+}
+
+/// The size of an animal of a species as it is drawn, in metres.
+fn size_of(species: Species) -> Vec3 {
+    let (width, height, length) = species.size_m();
+    Vec3::new(width as f32, height as f32, length as f32)
+}
+
+fn figure_of(species: Species) -> StandIn {
+    match species {
+        Species::Dolphin => StandIn::Dolphin,
+        Species::Deer => StandIn::Deer,
+        Species::Coyote => StandIn::Coyote,
+        _ => StandIn::Bird,
+    }
+}
+
+/// How high above its origin the middle of an animal is, in metres.
+fn middle_m(species: Species) -> f64 {
+    species.size_m().1 * 0.6
+}
+
+impl GroupUnit {
+    /// Takes every animal of the group out of the world.
+    fn vanish(&mut self, physics: &mut dyn PhysicsPort, world: &mut World) {
+        for beast in &mut self.beasts {
+            if let Some(mut down) = beast.down.take() {
+                down.end(physics, world);
+            }
+            if let Some(body) = beast.body.take() {
+                let _ = physics.remove_body(body);
+            }
+            world.despawn(beast.entity);
+        }
+    }
 }
 
 impl Wildlife {
@@ -78,7 +167,38 @@ impl Wildlife {
             groups: Vec::new(),
             since_looked: LOOK_EVERY_TICKS,
             told: String::new(),
+            struck: 0,
         }
+    }
+
+    fn watch(&self) -> WildlifeWatch {
+        let beasts = || self.groups.iter().flat_map(|unit| &unit.beasts);
+        WildlifeWatch {
+            animals: self
+                .groups
+                .iter()
+                .flat_map(|unit| {
+                    unit.beasts
+                        .iter()
+                        .zip(&unit.group.animals)
+                        .map(|(beast, animal)| {
+                            let down = beast.down.is_some();
+                            (unit.group.species, beast.place, animal.is_fleeing(), down)
+                        })
+                })
+                .collect(),
+            solid: beasts().filter(|beast| beast.body.is_some()).count(),
+            struck: self.struck,
+        }
+    }
+
+    /// How many animals lie limp or are getting up from it.
+    pub(super) fn limp_count(&self) -> usize {
+        self.groups
+            .iter()
+            .flat_map(|unit| &unit.beasts)
+            .filter(|beast| beast.down.as_ref().is_some_and(Downed::is_limp))
+            .count()
     }
 
     /// Where every animal is, with its species.
@@ -86,15 +206,9 @@ impl Wildlife {
         self.groups
             .iter()
             .flat_map(|unit| {
-                unit.group.animals.iter().map(|animal| {
-                    let mut place = Geodetic::from_ecef(unit.frame.to_world(DVec3::new(
-                        animal.position.x,
-                        0.0,
-                        animal.position.z,
-                    )));
-                    place.height_m = unit.surface_m + animal.position.y;
-                    (unit.group.species, place)
-                })
+                unit.beasts
+                    .iter()
+                    .map(|beast| (unit.group.species, beast.place))
             })
             .collect()
     }
@@ -111,7 +225,9 @@ impl Wildlife {
         counts
             .iter()
             .map(|(species, count)| {
-                let s = if *count == 1 { "" } else { "s" };
+                // One deer and two deer.
+                let same = *species == Species::Deer;
+                let s = if *count == 1 || same { "" } else { "s" };
                 format!("{count} {}{s}", species.name())
             })
             .collect::<Vec<_>>()
@@ -230,16 +346,15 @@ impl PlayServer {
 
         // Take away the groups that are far off or whose time is over.
         let world = &mut *context.world;
-        self.wildlife.groups.retain(|unit| {
+        let physics = context.ports.physics.as_mut();
+        self.wildlife.groups.retain_mut(|unit| {
             let mut rng = cell_rng(unit.cell);
             let _spot = spot_of(unit.cell, &mut rng);
             let share = rng.next_f64();
             let stays =
                 nearest(unit.frame.origin) <= VANISH_BEYOND_M && out(unit.group.species, share);
             if !stays {
-                for entity in &unit.entities {
-                    world.despawn(*entity);
-                }
+                unit.vanish(physics, world);
             }
             stays
         });
@@ -277,7 +392,7 @@ impl PlayServer {
             if !out(species, share) {
                 continue;
             }
-            let group = Group::new(species, rng.next_u64());
+            let mut group = Group::new(species, rng.next_u64());
             let animals: usize = self
                 .wildlife
                 .groups
@@ -289,26 +404,40 @@ impl PlayServer {
             }
             let home = Geodetic::new(spot.latitude_rad, spot.longitude_rad, surface_m);
             let frame = LocalFrame::at(home);
-            let (span, height, length) = species.size_m();
-            let entities = group
+            if species.flies() {
+                // Not inside a building: over whatever roof is there.
+                for animal in &mut group.animals {
+                    let mut over = place_in(&frame, animal.position);
+                    over.height_m = surface_m + LOOK_FROM_M;
+                    let down = (frame.up * -1.0).as_vec3();
+                    if let Some(roof) = physics.raycast(over.to_ecef(), down, LOOK_FROM_M, None) {
+                        let roof_m = LOOK_FROM_M - roof.distance_m + OVER_ROOFS_M;
+                        animal.position.y = animal.position.y.max(roof_m);
+                    }
+                }
+            }
+            let beasts = group
                 .animals
                 .iter()
-                .map(|_| {
-                    spawn_replicated(
+                .map(|animal| {
+                    let mut place = place_in(&frame, animal.position);
+                    place.height_m = surface_m + animal.position.y;
+                    let (entity, _) = spawn_replicated(
                         world,
-                        animal_transform(home, 0.0, 0.0),
+                        beast_transform(place, animal.heading_rad(), 0.0),
                         Appearance::Figure {
-                            kind: if species.swims() {
-                                StandIn::Dolphin
-                            } else {
-                                StandIn::Bird
-                            },
-                            size: Vec3::new(span as f32, height as f32, length as f32),
+                            kind: figure_of(species),
+                            size: size_of(species),
                             color: species.color(),
                             ground_drop: 0.0,
                         },
-                    )
-                    .0
+                    );
+                    Beast {
+                        entity,
+                        place,
+                        body: None,
+                        down: None,
+                    }
                 })
                 .collect();
             self.wildlife.groups.push(GroupUnit {
@@ -316,7 +445,7 @@ impl PlayServer {
                 group,
                 frame,
                 surface_m,
-                entities,
+                beasts,
             });
         }
 
@@ -339,34 +468,200 @@ impl PlayServer {
             self.wildlife.since_looked = 0;
             self.look_for_wildlife(context);
         }
-        let sea_m = self.config.ocean.level_m(context.clock.simulated_seconds());
+        let now = context.clock.simulated_seconds();
+        let sea_m = self.config.ocean.level_m(now);
         let weather = self.weather;
+        let rules = self.wildlife.rules;
+        let conflict = self.town.conflict;
+        let vehicles = self.oncoming(context.ports.physics.as_ref());
+        let players: Vec<(DVec3, bool)> = self
+            .players
+            .values()
+            .map(|player| {
+                let on_foot = player.driving.is_none() && player.riding.is_none();
+                (player.place.to_ecef(), on_foot)
+            })
+            .collect();
+        let mut room = self.may_go_limp();
+        let solid = context.ports.physics.capabilities().shape_casts;
+        let mut hit: Vec<(PeerId, Species)> = Vec::new();
         for unit in &mut self.wildlife.groups {
-            let (low, high) = unit.group.species.height_band_m();
+            let species = unit.group.species;
+            let (low, high) = species.height_band_m();
             let wind = wind_of(&weather, ((low + high) * 0.5).max(1.0));
+            let (size, plan) = (size_of(species), plan_of(species));
+
+            // What frightens them.
+            for (animal, beast) in unit.group.animals.iter_mut().zip(&unit.beasts) {
+                let here = beast.place.to_ecef();
+                let from_vehicle = vehicles
+                    .iter()
+                    .filter(|vehicle| vehicle.speed_m_s() >= FAST_M_S)
+                    .map(|vehicle| (vehicle.middle, rules.shuns_vehicles_m));
+                let from_people = players
+                    .iter()
+                    .filter(|(_, on_foot)| *on_foot)
+                    .map(|(at, _)| (*at, species.shy_m()));
+                let nearest = from_vehicle
+                    .chain(from_people)
+                    .filter(|(at, within_m)| at.distance(here) < *within_m)
+                    .min_by(|a, b| a.0.distance(here).total_cmp(&b.0.distance(here)));
+                if let Some((at, _)) = nearest {
+                    animal.flee(unit.frame.direction_to_local(here - at));
+                }
+            }
+
+            let before = unit.group.animals.clone();
             unit.group.step(dt, wind);
-            for (animal, entity) in unit.group.animals.iter().zip(&unit.entities) {
-                let mut place = Geodetic::from_ecef(unit.frame.to_world(DVec3::new(
-                    animal.position.x,
-                    0.0,
-                    animal.position.z,
-                )));
+            for ((animal, was), beast) in unit
+                .group
+                .animals
+                .iter_mut()
+                .zip(before)
+                .zip(&mut unit.beasts)
+            {
+                let physics = context.ports.physics.as_mut();
+                if let Some(down) = &mut beast.down {
+                    // The rest go on without it.
+                    *animal = was;
+                    let mut hurt = Hurt {
+                        rules: self.ragdoll_rules,
+                        room,
+                        sea_m,
+                        ground: &self.ground,
+                        physics,
+                        world: context.world,
+                    };
+                    let up = down.step(
+                        dt,
+                        &plan,
+                        beast.entity,
+                        species.color(),
+                        &conflict,
+                        &mut hurt,
+                    );
+                    beast.place = down.place();
+                    if up {
+                        let at = unit.frame.to_local(beast.place.to_ecef());
+                        animal.position = DVec3::new(at.x, 0.0, at.z);
+                        let away = animal.velocity;
+                        animal.flee(away);
+                        beast.down = None;
+                    }
+                    continue;
+                }
+
+                let from = beast.place;
+                let mut place = place_in(&unit.frame, animal.position);
                 // Over whatever is under the animal now: a flock that
                 // crosses a hill climbs it, and one over the sea keeps to
                 // the sea's level.
-                let surface = self
+                let ground = self
                     .ground
-                    .height_m(place.latitude_rad, place.longitude_rad)
-                    .map_or(unit.surface_m, |ground| ground.max(sea_m));
-                place.height_m = if unit.group.species.swims() {
+                    .height_m(place.latitude_rad, place.longitude_rad);
+                let surface = ground.map_or(unit.surface_m, |ground| ground.max(sea_m));
+                place.height_m = if species.swims() {
                     sea_m + animal.position.y
                 } else {
                     surface + animal.position.y
                 };
-                if let Some(shown) = context.world.get_mut::<Transform>(*entity) {
-                    *shown = animal_transform(place, animal.heading_rad(), animal.pitch_rad());
+                let near = players
+                    .iter()
+                    .any(|(at, _)| at.distance(place.to_ecef()) < SOLID_WITHIN_M);
+
+                // What is solid is gone round, and nobody walks into the sea.
+                let middle = unit.frame.up * middle_m(species);
+                let moved = place.to_ecef() - from.to_ecef();
+                let step_m = moved.length();
+                let way = moved.normalize_or(DVec3::ZERO);
+                let mut stopped = false;
+                if solid && near && step_m > 1e-6 {
+                    let ahead_m = if species.walks() {
+                        WALKER_LOOKS_M
+                    } else {
+                        animal.velocity.length() * LOOKS_AHEAD_S
+                    };
+                    let wall = in_its_way(
+                        physics,
+                        from.to_ecef() + middle,
+                        way.as_vec3(),
+                        step_m + ahead_m,
+                        size,
+                        beast.body,
+                    );
+                    if let Some(wall) = wall {
+                        let normal = unit.frame.direction_to_local(wall.normal.as_dvec3());
+                        let is_slope = species.walks() && normal.y > SLOPE_UP;
+                        if !is_slope {
+                            animal.turn_along(normal, species.flies());
+                            stopped = wall.distance_m < step_m + f64::from(size.z) * 0.5;
+                        }
+                    }
+                }
+                if species.walks() && ground.is_some_and(|ground| ground < sea_m) {
+                    animal.turn_along(unit.frame.direction_to_local(way * -1.0), false);
+                    stopped = true;
+                }
+                if stopped {
+                    animal.position = was.position;
+                    place = from;
+                }
+                beast.place = place;
+
+                // Whatever has hit it.
+                let struck = vehicles
+                    .iter()
+                    .filter(|_| rules.harm >= 0.5 && !species.swims())
+                    .find(|vehicle| vehicle.strikes(place.to_ecef(), dt * 2.0));
+                if let Some(vehicle) = struck
+                    && let Some(down) = Downed::by(vehicle, place, animal.heading_rad(), &conflict)
+                {
+                    beast.down = Some(down);
+                    // One more tumbles; whether there is room for another is
+                    // asked again next tick.
+                    if let Some(body) = beast.body.take() {
+                        let _ = physics.remove_body(body);
+                    }
+                    self.wildlife.struck += 1;
+                    hit.extend(vehicle.by.map(|peer| (peer, species)));
+                    continue;
+                }
+
+                let transform = beast_transform(place, animal.heading_rad(), animal.pitch_rad());
+                if solid && near && !species.flies() {
+                    match beast.body {
+                        Some(body) => {
+                            let _ = physics.set_body_transform(body, transform);
+                        }
+                        None => beast.body = beast_body(physics, transform, size),
+                    }
+                } else if let Some(body) = beast.body.take() {
+                    let _ = physics.remove_body(body);
+                }
+                if let Some(shown) = context.world.get_mut::<Transform>(beast.entity) {
+                    *shown = transform;
                 }
             }
+            room &= !unit.beasts.iter().any(|beast| beast.down.is_some());
         }
+        for (peer, species) in hit {
+            let name = species.name();
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!("a player hit a {name}, which will get up"),
+            );
+            if let Some(player) = self.players.get_mut(&peer) {
+                let said = format!("You hit a {name}. It is stunned, and will get up.");
+                player.said = Some((said, now + TOLD_FOR_S));
+            }
+        }
+        let watch = self.wildlife.watch();
+        context.world.insert_resource(watch);
     }
+}
+
+/// The place over a spot in a group's axes, at height 0.
+fn place_in(frame: &LocalFrame, position: DVec3) -> Geodetic {
+    Geodetic::from_ecef(frame.to_world(DVec3::new(position.x, 0.0, position.z)))
 }

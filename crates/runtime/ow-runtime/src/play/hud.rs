@@ -7,6 +7,10 @@ use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::{PlayerActivity, PlayerStatus};
 use std::sync::Arc;
 
+/// Soreness below this, of 255, is not worth a word.
+const WORTH_SAYING: u8 = 20;
+/// Soreness from this, of 255, is a bad hurt.
+const BADLY: u8 = 150;
 /// The side of the map in pixels.
 const MAP_SIDE_PX: u32 = 168;
 /// How far the map reaches from the player to its edge, in metres.
@@ -570,6 +574,20 @@ impl Hud {
             },
         });
 
+        // What hurts, over the bars, the worst first.
+        let sore = sore_words(&status.injuries);
+        if !sore.is_empty() {
+            let size = TEXT_PX;
+            let width = sore.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
+            widgets.push(text(
+                Anchor::BottomCenter,
+                [-width * 0.5, -86.0],
+                sore,
+                size,
+                SOFT,
+            ));
+        }
+
         // Speed, above the map.
         let side = self.map.side as f32;
         let speed = match status.activity {
@@ -653,6 +671,32 @@ impl Hud {
     }
 }
 
+/// What to say of a body with these regions sore, each from 0 to 255 in the
+/// order they are sent: nothing when none is worth a word.
+fn sore_words(injuries: &[u8; 4]) -> String {
+    let mut sore: Vec<(u8, &str)> = injuries
+        .iter()
+        .copied()
+        .zip(ow_bodies::Region::ALL.map(ow_bodies::Region::name))
+        .filter(|(how, _)| *how >= WORTH_SAYING)
+        .collect();
+    sore.sort_by_key(|(how, _)| std::cmp::Reverse(*how));
+    if sore.is_empty() {
+        return String::new();
+    }
+    let words: Vec<String> = sore
+        .into_iter()
+        .map(|(how, name)| {
+            if how >= BADLY {
+                format!("{name} (badly)")
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect();
+    format!("Hurt: {}", words.join(", "))
+}
+
 /// A prompt as the lines it is shown in: whole when it is short, and a
 /// sentence to a line when it is long.
 fn prompt_lines(prompt: &str) -> Vec<String> {
@@ -693,6 +737,12 @@ mod tests {
             kind,
             ..Road::default()
         }
+    }
+
+    #[test]
+    fn what_hurts_is_said_worst_first() {
+        assert_eq!(sore_words(&[0, 5, 0, 0]), "");
+        assert_eq!(sore_words(&[0, 60, 0, 200]), "Hurt: legs (badly), chest");
     }
 
     #[test]

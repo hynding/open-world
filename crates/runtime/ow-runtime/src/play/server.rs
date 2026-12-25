@@ -20,6 +20,7 @@ use ow_session::{
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod beast;
 mod breach;
 pub(crate) mod craft;
 mod damage;
@@ -30,9 +31,11 @@ mod kerb;
 mod pet;
 mod power;
 mod quake;
+mod ragdoll;
 mod replay;
 mod rides;
 mod script;
+mod struck;
 mod surf;
 mod surge;
 mod swell;
@@ -62,12 +65,13 @@ pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
-pub use town::{ConflictWatch, CrossingWatch, LawWatch};
+pub use town::{ConflictWatch, CrossingWatch, LawWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
+pub use wildlife::WildlifeWatch;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -246,6 +250,9 @@ struct Player {
     choice_presses: u32,
     bag_presses: u32,
     push_presses: u32,
+    strike_presses: u32,
+    /// What hurts, and the player's blows and guard.
+    fighter: town::Fighter,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -290,6 +297,10 @@ struct Player {
     sprinting: bool,
     /// Whether the player is on their feet or knocked down.
     composure: ow_agents::Composure,
+    /// A fall that has not begun yet.
+    fall: Option<ragdoll::Fall>,
+    /// Their parts while they lie limp or get up from it.
+    ragdoll: Option<ragdoll::Ragdoll>,
 }
 
 struct CarUnit {
@@ -324,6 +335,8 @@ struct Parked {
     deck_m: Option<f64>,
     facing_rad: f64,
     health: f64,
+    /// What hurt. A player from a neighbouring server arrives sound.
+    injuries: ow_bodies::Injuries,
     inventory: Inventory,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
@@ -569,6 +582,8 @@ pub struct PlayServer {
     surges: surge::Surges,
     /// The sea's waves and what raises them.
     swell: swell::Swell,
+    /// How bodies fall limp.
+    ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
     /// Who may join and how long a place is kept for someone who left.
@@ -689,6 +704,8 @@ impl PlayServer {
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
         let mut voice_rules = crate::VoiceRules::default();
+        let mut strike_rules = ow_bodies::StrikeRules::default();
+        let mut ragdoll_rules = ow_bodies::RagdollRules::default();
         let mut rules = config.rules.clone();
         rules.overlay(&config.scenario.rules);
         let rule_problem = character_rules
@@ -716,6 +733,8 @@ impl PlayServer {
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
             .and_then(|()| voice_rules.apply(&rules))
+            .and_then(|()| ragdoll_rules.apply(&rules))
+            .and_then(|()| strike_rules.apply(&rules))
             .err()
             .map(|error| error.to_string());
         let weather_model =
@@ -737,7 +756,16 @@ impl PlayServer {
             crafts: Vec::new(),
             craft_spawned: [false; 5],
             gear,
-            town: Town::new(economy, conflict_rules, law_rules),
+            town: Town::new(
+                economy,
+                conflict_rules,
+                law_rules,
+                // With conflict off nobody strikes anyone either.
+                ow_bodies::StrikeRules {
+                    enabled: strike_rules.enabled * conflict_rules.enabled,
+                    ..strike_rules
+                },
+            ),
             traffic: traffic::Traffic::new(traffic_rules),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
@@ -751,6 +779,7 @@ impl PlayServer {
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
             swell: swell::Swell::new(sea_rules),
+            ragdoll_rules,
             view_rules,
             lobby_rules,
             voice_rules,
@@ -811,6 +840,8 @@ impl PlayServer {
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
             self.voice_rules.rule_set(),
+            self.ragdoll_rules.rule_set(),
+            self.town.strike.rule_set(),
         ] {
             rules.overlay(&part);
         }
@@ -995,6 +1026,7 @@ impl PlayServer {
             .map_or(0, |member| member.token);
         let mut back = false;
         let mut handed = false;
+        let mut fighter = town::Fighter::default();
         let mut deck_m = self.config.deck_m;
         let mut wheel = None;
         let mut brought = None;
@@ -1008,6 +1040,7 @@ impl PlayServer {
             deck_m = parked.deck_m;
             character.facing_rad = parked.facing_rad;
             character.health = parked.health;
+            fighter.injuries = parked.injuries;
             inventory = parked.inventory;
             handed = parked.handed;
             back = true;
@@ -1050,6 +1083,8 @@ impl PlayServer {
                 choice_presses: 0,
                 bag_presses: 0,
                 push_presses: 0,
+                strike_presses: 0,
+                fighter,
                 attention: ow_agents::Attention::default(),
                 inventory,
                 panel: Panel::Closed,
@@ -1073,6 +1108,8 @@ impl PlayServer {
                 seat: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
+                fall: None,
+                ragdoll: None,
                 sprinting: false,
             },
         );
@@ -1106,9 +1143,12 @@ impl PlayServer {
     /// Takes a player out of the world. Their place is kept for a
     /// while when `keep` is set and they have a private number.
     fn take_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>, keep: bool) {
-        let Some(player) = self.players.remove(&peer) else {
+        let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
+        if let Some(ragdoll) = player.ragdoll.take() {
+            ragdoll.end(context.ports.physics.as_mut(), context.world);
+        }
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -1133,6 +1173,7 @@ impl PlayServer {
                     deck_m: player.world_known.then_some(player.place.height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
+                    injuries: player.fighter.injuries,
                     inventory: player.inventory.clone(),
                     car: player.driving,
                     brought: None,
@@ -1811,6 +1852,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let conflict = self.town.conflict;
+        let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
         let surf_rules = self.surf.rules;
         let surf_map = self.surf_map();
@@ -1821,8 +1863,13 @@ impl PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
-            if player.riding.is_some() || player.air.is_some() {
-                // Moved already, with the vehicles and the flying gear.
+            let limp = player
+                .ragdoll
+                .as_ref()
+                .is_some_and(ragdoll::Ragdoll::is_limp);
+            if player.riding.is_some() || player.air.is_some() || limp {
+                // Moved already, with the vehicles and the flying gear, or
+                // by the physics while they lie limp.
                 continue;
             }
             let before = player.place;
@@ -1846,7 +1893,9 @@ impl PlayServer {
                     0.0,
                 ));
                 // Breathing gear that is carried makes a breath last longer.
-                let mut rules = self.character_rules;
+                // and sore legs or a raised guard slow them.
+                let pace = player.fighter.pace(&strike);
+                let mut rules = self.character_rules.at_pace(pace);
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
                 // Someone with a board paddles faster than they swim.
                 if player
@@ -1981,6 +2030,12 @@ impl PlayServer {
                             && player.composure.knock(landed_m_s, &conflict)
                         {
                             knocked_by_fall = Some(landed_m_s);
+                            // It is the legs that take it.
+                            let sore = (landed_m_s / conflict.fall_knock_m_s.max(0.1) - 0.5)
+                                .clamp(0.0, 1.0);
+                            player.fighter.injuries.harm(ow_bodies::Region::Legs, sore);
+                            player.fall =
+                                Some(town::stumble(&frame, player.character.facing_rad, 0));
                         }
                         player.world_known = report.world_known;
                         player.footsteps += u32::from(report.footstep);
@@ -2042,12 +2097,28 @@ impl PlayServer {
             let look = if surfing {
                 Self::surfer_appearance()
             } else {
-                self.person_appearance()
+                let mut look = self.person_appearance();
+                if let (Appearance::Figure { kind, .. }, Some(player)) =
+                    (&mut look, self.players.get(&peer))
+                {
+                    *kind = player.fighter.figure(&strike);
+                }
+                look
             };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
             let mut transform = Self::person_transform(player.place, player.character.facing_rad);
+            // Getting up from where they lay, limb by limb.
+            if let Some(ragdoll) = player.ragdoll.take() {
+                match player.composure.risen_share(&conflict) {
+                    Some(share) => {
+                        ragdoll.show_rising(share, &transform, context.world);
+                        player.ragdoll = Some(ragdoll);
+                    }
+                    None => ragdoll.end(physics, context.world),
+                }
+            }
             if player.composure.is_flat() {
                 // Flat on their back, half a body's depth off the ground.
                 let mut lying = player.place;
@@ -2061,10 +2132,14 @@ impl PlayServer {
                     .with_rotation(LocalFrame::at(player.place).orientation().as_quat());
                 let _ = physics.set_body_transform(body, upright);
             }
-            if let Some(held) = context.world.get_mut::<Transform>(player.entity) {
+            if player.ragdoll.is_none()
+                && let Some(held) = context.world.get_mut::<Transform>(player.entity)
+            {
                 *held = transform;
             }
-            if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
+            if player.ragdoll.is_none()
+                && let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
+            {
                 let wanted = if standing { look } else { Appearance::Hidden };
                 if *appearance != wanted {
                     *appearance = wanted;
@@ -2187,6 +2262,8 @@ impl PlayServer {
                 wave_height_m: self.wave_height_m() as f32,
                 power_on: self.power.is_on(),
                 line: Self::line(player),
+                injuries: player.fighter.injuries.to_bytes(),
+                slowed: (1.0 - player.fighter.pace(&self.town.strike)) as f32,
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)
@@ -2366,6 +2443,13 @@ impl ServerModule for PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if input.strike_presses != player.strike_presses {
+                player.strike_presses = input.strike_presses;
+                self.strike_pressed(peer, f64::from(input.heading_rad));
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
             if input.choice_presses != player.choice_presses {
                 player.choice_presses = input.choice_presses;
                 self.choose(peer, input.choice, context);
@@ -2377,10 +2461,12 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
+        self.step_limp_players(dt, context);
         self.walk(&inputs, dt, context);
         self.step_courts(&inputs, dt, context);
         self.step_quake(context);
         self.step_surge(context);
+        self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         self.step_town(dt, context);
         self.step_traffic(dt, context);
         self.step_kerb(dt, context);

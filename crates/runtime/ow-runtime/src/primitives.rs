@@ -199,6 +199,20 @@ fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
 /// A standing person facing -Z with their feet at `floor`: shoulder width
 /// `w`, height `h` and depth `l`, all in metres.
 fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [f32; 4]) {
+    push_posed(mesh, w, h, l, floor, color, StandIn::Person);
+}
+
+/// A person with their arms as a figure of a person has them: at their
+/// sides, one out in a blow, or both up before the face.
+fn push_posed(
+    mesh: &mut MeshData,
+    w: f32,
+    h: f32,
+    l: f32,
+    floor: f32,
+    color: [f32; 4],
+    pose: StandIn,
+) {
     const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
     // Legs to 47 percent of the height, a torso to 82, then the head.
     let leg_h = h * 0.47;
@@ -212,12 +226,25 @@ fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [
             Vec3::new(w * 0.32, leg_h, l * 0.7),
             trousers,
         );
-        push_box(
-            mesh,
-            Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
-            Vec3::new(w * 0.2, torso_h * 0.9, l * 0.6),
-            color,
-        );
+        let thick = w * 0.2;
+        let shoulder = floor + leg_h + torso_h * 0.88;
+        let (middle, size) = match pose {
+            // The right arm, straight out from the shoulder.
+            StandIn::Striking if side > 0.0 => (
+                Vec3::new(w * 0.4, shoulder, -l * 0.5 - torso_h * 0.45),
+                Vec3::new(thick, thick, torso_h * 0.9),
+            ),
+            // Both forearms up, side by side, from the ribs to the brow.
+            StandIn::Guarding => (
+                Vec3::new(side * w * 0.17, shoulder + h * 0.02, -l * 0.5 - thick),
+                Vec3::new(thick, torso_h * 0.7, thick),
+            ),
+            _ => (
+                Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
+                Vec3::new(thick, torso_h * 0.9, l * 0.6),
+            ),
+        };
+        push_box(mesh, middle, size, color);
     }
     push_box(
         mesh,
@@ -255,7 +282,9 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
     match kind {
-        StandIn::Person => push_person(&mut mesh, w, h, l, floor, color),
+        StandIn::Person | StandIn::Striking | StandIn::Guarding => {
+            push_posed(&mut mesh, w, h, l, floor, color, kind);
+        }
         StandIn::Car => {
             let wheel_radius = (h * 0.215).min(ground_drop);
             let clearance = wheel_radius * 0.55;
@@ -593,6 +622,68 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 shade(color, 0.8),
             );
         }
+        StandIn::Coyote | StandIn::Deer => {
+            // Thin legs, a body, a neck that reaches forward and up, a
+            // head, ears and a tail, all as wide as the animal is.
+            let is_deer = kind == StandIn::Deer;
+            let legs = h * if is_deer { 0.5 } else { 0.45 };
+            let body_h = h * if is_deer { 0.27 } else { 0.3 };
+            for (x, z) in [(-0.32, -0.28), (0.32, -0.28), (-0.32, 0.33), (0.32, 0.33)] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * x, floor + legs * 0.5, l * z),
+                    Vec3::new(w * 0.2, legs, l * 0.06),
+                    shade(color, 0.7),
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + legs + body_h * 0.5, l * 0.03),
+                Vec3::new(w * 0.9, body_h, l * 0.7),
+                color,
+            );
+            let head_y = h * if is_deer { 0.87 } else { 0.8 };
+            // The neck, from the shoulders to the head.
+            let neck_low = legs + body_h * 0.4;
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + (neck_low + head_y) * 0.5, -l * 0.32),
+                Vec3::new(w * 0.38, head_y - neck_low, l * 0.13),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + head_y, -l * 0.4),
+                Vec3::new(w * 0.42, h * 0.13, l * 0.18),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + head_y - h * 0.02, -l * 0.49),
+                Vec3::new(w * 0.24, h * 0.07, l * 0.08),
+                shade(color, 0.45),
+            );
+            for side in [-0.26, 0.26] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * side, floor + h * 0.965, -l * 0.35),
+                    Vec3::new(w * 0.16, h * 0.07, l * 0.03),
+                    shade(color, 0.7),
+                );
+            }
+            let (tail_y, tail, tail_color) = if is_deer {
+                // A mule deer's rump is white.
+                (0.68, 0.14, [0.8, 0.78, 0.72, 1.0])
+            } else {
+                (0.55, 0.34, shade(color, 0.6))
+            };
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * tail_y, l * 0.42),
+                Vec3::new(w * 0.3, h * tail, l * 0.09),
+                tail_color,
+            );
+        }
         StandIn::Surfer => {
             // A board, pale, and someone standing on it.
             const BOARD: [f32; 4] = [0.93, 0.9, 0.8, 1.0];
@@ -610,6 +701,29 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 BOARD,
             );
             push_person(&mut mesh, w * 0.9, h - board, w * 0.5, floor + board, color);
+        }
+        StandIn::Torso => {
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, 0.0),
+                Vec3::new(w, h, l),
+                color,
+            );
+        }
+        StandIn::Head => {
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.5, 0.0),
+                Vec3::new(w, h, l),
+                color,
+            );
+            // A nose, where the standing figure has one.
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.46, -l * 0.55),
+                Vec3::splat(w * 0.22),
+                shade(color, 0.8),
+            );
         }
         StandIn::TrafficLight => {
             // A post, a dark head on top of it and three lamps on the
@@ -755,6 +869,12 @@ mod figure_tests {
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
+            (StandIn::Deer, Vec3::new(0.42, 1.45, 1.5), 0.0, 1.0),
+            (StandIn::Coyote, Vec3::new(0.26, 0.66, 1.1), 0.0, 1.0),
+            (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
+            (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {
             let mesh = figure_mesh(kind, size, [0.2, 0.4, 0.8, 1.0], drop);
             assert_eq!(mesh.positions.len(), mesh.normals.len());

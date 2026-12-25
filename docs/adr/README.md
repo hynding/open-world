@@ -63,3 +63,8 @@ core crate, and any exception to the engineering standards.
 | [0055](0055-things-the-map-knows-stand-where-it-has-them.md) | What the map knows to stand along a street stands where the map has it |
 | [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
 | [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |
+| [0070](0070-bodies-can-be-joined.md) | Bodies can be joined |
+| [0071](0071-what-living-bodies-are-made-of.md) | What living bodies are made of is a crate of its own |
+| [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |
+| [0073](0073-animals-have-bodies.md) | Animals have bodies |
+| [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |

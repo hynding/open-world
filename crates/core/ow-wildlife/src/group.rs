@@ -30,6 +30,15 @@ const WANDER_EVERY_S: f64 = 14.0;
 const WANDER_SHARE: f64 = 0.45;
 /// How long a dolphin's roll to the surface and back takes, in seconds.
 const SURFACING_S: f64 = 9.0;
+/// How long an animal flees from one fright, in seconds.
+const FRIGHT_S: f64 = 4.0;
+/// Slower than this over the ground an animal stands, in metres per second.
+const STANDING_M_S: f64 = 0.02;
+/// How steeply a bird goes up when a wall is in its way, as a share of its
+/// way along it.
+const CLIMBS_SHARE: f64 = 0.6;
+/// Where in its rhythm a dolphin is held while it flees: down.
+const DIVED_PHASE: f64 = 0.6;
 /// How far above the water a surfacing dolphin's back comes, in metres.
 const SURFACING_M: f64 = 0.35;
 
@@ -44,12 +53,24 @@ pub struct Animal {
     /// Where it is in its own rhythm of surfacing, 0 to 1; unused by
     /// birds.
     phase: f64,
+    /// The compass direction it faces while it stands, in radians.
+    pub(crate) facing_rad: f64,
+    /// How much longer it flees, in seconds, and which way.
+    pub(crate) fright_s: f64,
+    pub(crate) away: DVec3,
+    /// How much longer it stands where it is, in seconds.
+    pub(crate) rest_s: f64,
+    /// Where it is walking to, if it has made up its mind.
+    pub(crate) spot: Option<DVec3>,
 }
 
 impl Animal {
     /// The compass direction the animal is headed, in radians clockwise
     /// from north.
     pub fn heading_rad(&self) -> f64 {
+        if self.velocity.x.hypot(self.velocity.z) < STANDING_M_S {
+            return self.facing_rad;
+        }
         self.velocity.x.atan2(-self.velocity.z)
     }
 
@@ -58,6 +79,43 @@ impl Animal {
         self.velocity
             .y
             .atan2(self.velocity.x.hypot(self.velocity.z).max(1e-6))
+    }
+
+    /// Sets it fleeing `away` over the ground, for as long as a fright lasts.
+    pub fn flee(&mut self, away: DVec3) {
+        self.away = flat(away).normalize_or(DVec3::X);
+        self.fright_s = FRIGHT_S;
+    }
+
+    /// True while it flees from something.
+    pub fn is_fleeing(&self) -> bool {
+        self.fright_s > 0.0
+    }
+
+    /// Something solid that faces `normal` is in its way: it goes along it
+    /// instead, and a bird goes up as well.
+    pub fn turn_along(&mut self, normal: DVec3, flies: bool) {
+        let speed = self.velocity.length();
+        let along = |way: DVec3| {
+            let along = way - normal * way.dot(normal).min(0.0);
+            if along.length() > way.length() * 0.2 {
+                return along;
+            }
+            // Head on: to one side, always the same one.
+            DVec3::new(normal.z, 0.0, -normal.x)
+        };
+        let mut way = along(self.velocity).normalize_or(DVec3::X);
+        if flies {
+            way = (way + DVec3::Y * CLIMBS_SHARE).normalize_or(DVec3::Y);
+        }
+        self.velocity = way * speed;
+        if self.fright_s > 0.0 {
+            self.away = flat(along(self.away)).normalize_or(DVec3::X);
+        }
+        if flat(way).length() > 1e-6 && !flies {
+            self.facing_rad = way.x.atan2(-way.z);
+        }
+        self.spot = None;
     }
 }
 
@@ -69,15 +127,15 @@ pub struct Group {
     /// The animals.
     pub animals: Vec<Animal>,
     /// The point the group gathers around, in the animals' axes.
-    centre: DVec3,
+    pub(crate) centre: DVec3,
     /// Where that point is going.
-    bound_for: DVec3,
+    pub(crate) bound_for: DVec3,
     /// Seconds until it picks somewhere new.
     until_wander_s: f64,
-    rng: SeededRng,
+    pub(crate) rng: SeededRng,
 }
 
-fn flat(v: DVec3) -> DVec3 {
+pub(crate) fn flat(v: DVec3) -> DVec3 {
     DVec3::new(v.x, 0.0, v.z)
 }
 
@@ -103,6 +161,11 @@ impl Group {
                     position,
                     velocity: DVec3::new(wobble.sin(), 0.0, -wobble.cos()) * cruise,
                     phase: rng.next_f64(),
+                    facing_rad: wobble,
+                    fright_s: 0.0,
+                    away: DVec3::ZERO,
+                    rest_s: 0.0,
+                    spot: None,
                 }
             })
             .collect();
@@ -120,6 +183,21 @@ impl Group {
     /// where it was first seen (the height is always 0).
     pub fn centre(&self) -> DVec3 {
         self.centre
+    }
+
+    /// Something frightening is at `from`, in the animals' axes: those
+    /// within `within_m` metres of it flee. Returns how many are fleeing
+    /// from it.
+    pub fn alarm(&mut self, from: DVec3, within_m: f64) -> usize {
+        let mut fled = 0;
+        for animal in &mut self.animals {
+            let away = animal.position - from;
+            if away.length() <= within_m {
+                animal.flee(away);
+                fled += 1;
+            }
+        }
+        fled
     }
 
     /// Moves the group for `dt` seconds in air moving with `wind`, given
@@ -149,6 +227,11 @@ impl Group {
             to_go.normalize_or(DVec3::ZERO) * pace
         };
 
+        if species.walks() {
+            self.step_on_foot(dt);
+            return;
+        }
+
         let before = self.animals.clone();
         for (index, animal) in self.animals.iter_mut().enumerate() {
             let mut steer = DVec3::ZERO;
@@ -175,6 +258,14 @@ impl Group {
                 steer += flat(middle / neighbours - animal.position) * TOGETHER_PER_S;
             }
             steer += flat(self.centre - animal.position) * GATHER_PER_S;
+            if animal.fright_s > 0.0 {
+                animal.fright_s -= dt;
+                steer += animal.away * cruise * MOST_TURN;
+                if species.swims() {
+                    // Down, under whatever it is.
+                    animal.phase = DIVED_PHASE;
+                }
+            }
             // Keep to the height band.
             if animal.position.y < low {
                 steer.y += (low - animal.position.y) * BAND_PER_S;
@@ -322,7 +413,7 @@ mod tests {
         let animal = Animal {
             position: DVec3::ZERO,
             velocity: DVec3::new(5.0, 5.0, 0.0),
-            phase: 0.0,
+            ..Group::new(Species::Gull, 1).animals[0]
         };
         assert!((animal.heading_rad() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert!((animal.pitch_rad() - std::f64::consts::FRAC_PI_4).abs() < 1e-9);

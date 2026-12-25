@@ -105,6 +105,8 @@ impl ClientContext<'_> {
             seen_tick: self.seen_tick,
             ..*input
         };
+        self.lead
+            .slowed_by(self.status.map_or(0.0, |status| f64::from(status.slowed)));
         if let Some(going) = self.status.and_then(|status| Going::of(status.activity)) {
             let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
             let seen = self

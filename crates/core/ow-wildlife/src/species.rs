@@ -10,6 +10,12 @@ rule_struct! {
         density: 1.0,
         /// The most animals that are out around the players at once.
         most_animals: 48.0,
+        /// 1 has vehicles that hit an animal send it tumbling, to get up and
+        /// run off; 0 has them pass through it.
+        harm: 1.0,
+        /// How near a fast vehicle must come to frighten an animal, in
+        /// metres.
+        shuns_vehicles_m: 18.0,
     }
 }
 
@@ -39,16 +45,22 @@ pub enum Species {
     Hawk,
     /// A common bottlenose dolphin: pods just off the beach.
     Dolphin,
+    /// A mule deer: small herds grazing on the hills.
+    Deer,
+    /// A coyote: one or two, mostly at dusk and dawn.
+    Coyote,
 }
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 5] = [
+    pub const ALL: [Species; 7] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
         Species::Hawk,
         Species::Dolphin,
+        Species::Deer,
+        Species::Coyote,
     ];
 
     /// The species' name.
@@ -59,6 +71,8 @@ impl Species {
             Species::Crow => "crow",
             Species::Hawk => "hawk",
             Species::Dolphin => "dolphin",
+            Species::Deer => "deer",
+            Species::Coyote => "coyote",
         }
     }
 
@@ -68,13 +82,56 @@ impl Species {
             Species::Gull => Habitat::Shore,
             Species::Pelican | Species::Dolphin => Habitat::Sea,
             Species::Crow => Habitat::Town,
-            Species::Hawk => Habitat::Hills,
+            Species::Hawk | Species::Deer | Species::Coyote => Habitat::Hills,
         }
     }
 
-    /// True for an animal that swims; the others fly.
+    /// True for an animal that swims.
     pub fn swims(self) -> bool {
         self == Species::Dolphin
+    }
+
+    /// True for an animal that goes on its feet. One that neither swims
+    /// nor walks flies.
+    pub fn walks(self) -> bool {
+        matches!(self, Species::Deer | Species::Coyote)
+    }
+
+    /// True for a bird.
+    pub fn flies(self) -> bool {
+        !self.swims() && !self.walks()
+    }
+
+    /// The fastest it goes when it flees, in metres per second.
+    pub fn run_m_s(self) -> f64 {
+        match self {
+            Species::Deer => 13.0,
+            Species::Coyote => 11.0,
+            other => other.cruise_m_s() * 1.3,
+        }
+    }
+
+    /// How near someone on foot may come before it flees, in metres; 0 for
+    /// one that takes no notice of people.
+    pub fn shy_m(self) -> f64 {
+        match self {
+            Species::Deer => 24.0,
+            Species::Coyote => 16.0,
+            _ => 0.0,
+        }
+    }
+
+    /// What one weighs, in kilograms.
+    pub fn mass_kg(self) -> f64 {
+        match self {
+            Species::Gull => 1.0,
+            Species::Pelican => 3.5,
+            Species::Crow => 0.45,
+            Species::Hawk => 1.1,
+            Species::Dolphin => 200.0,
+            Species::Deer => 60.0,
+            Species::Coyote => 14.0,
+        }
     }
 
     /// The fewest and the most animals in one group.
@@ -85,6 +142,8 @@ impl Species {
             Species::Crow => (3, 7),
             Species::Hawk => (1, 2),
             Species::Dolphin => (3, 8),
+            Species::Deer => (2, 6),
+            Species::Coyote => (1, 2),
         }
     }
 
@@ -96,6 +155,8 @@ impl Species {
             Species::Crow => 9.0,
             Species::Hawk => 11.0,
             Species::Dolphin => 3.5,
+            Species::Deer => 1.2,
+            Species::Coyote => 1.7,
         }
     }
 
@@ -108,6 +169,7 @@ impl Species {
             Species::Crow => (8.0, 30.0),
             Species::Hawk => (60.0, 160.0),
             Species::Dolphin => (-3.0, -0.3),
+            Species::Deer | Species::Coyote => (0.0, 0.1),
         }
     }
 
@@ -120,6 +182,8 @@ impl Species {
             Species::Crow => (0.95, 0.16, 0.45),
             Species::Hawk => (1.25, 0.2, 0.55),
             Species::Dolphin => (0.6, 0.6, 2.8),
+            Species::Deer => (0.42, 1.45, 1.5),
+            Species::Coyote => (0.26, 0.66, 1.1),
         }
     }
 
@@ -131,6 +195,8 @@ impl Species {
             Species::Crow => [0.03, 0.03, 0.035, 1.0],
             Species::Hawk => [0.45, 0.25, 0.14, 1.0],
             Species::Dolphin => [0.33, 0.37, 0.42, 1.0],
+            Species::Deer => [0.36, 0.25, 0.16, 1.0],
+            Species::Coyote => [0.38, 0.31, 0.22, 1.0],
         }
     }
 
@@ -143,12 +209,15 @@ impl Species {
             Species::Crow => 90.0,
             Species::Hawk => 220.0,
             Species::Dolphin => 150.0,
+            Species::Deer => 70.0,
+            Species::Coyote => 110.0,
         }
     }
 
     /// The share of the species' groups that are about, 0 to 1, at an
     /// hour of the local day in the weather given by the rain rate in
     /// millimetres per hour and the wind speed in metres per second.
+    /// Deer graze at dawn and dusk above all and coyotes go about in the dark.
     /// Birds roost at night and sit out heavy rain and gales; gulls fly
     /// at dawn and dusk above all; dolphins take no notice of rain.
     pub fn presence(self, hour: f64, rain_mm_h: f64, wind_m_s: f64) -> f64 {
@@ -167,6 +236,8 @@ impl Species {
             // Hawks ride the warm air of the middle of the day.
             Species::Hawk => bump(13.0, 3.5),
             Species::Dolphin => 0.35 + 0.45 * (bump(8.0, 2.5) + bump(17.0, 2.5)).min(1.0),
+            Species::Deer => (0.4 * day + 0.6 * (bump(6.5, 1.8) + bump(18.5, 1.8))).min(1.0),
+            Species::Coyote => (0.2 + 0.6 * (bump(5.5, 2.0) + bump(20.0, 2.5))).min(1.0),
         };
         let by_weather = if self.swims() {
             1.0

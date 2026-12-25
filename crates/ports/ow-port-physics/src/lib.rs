@@ -6,9 +6,11 @@
 //! integration only.
 
 mod body;
+mod joint;
 mod shape;
 
 pub use body::{BodyDesc, BodyKind, BodyState, MassProperties};
+pub use joint::{JointDesc, JointKind};
 pub use shape::{ColliderDesc, Shape};
 
 use ow_math::{DVec3, Transform, Vec3};
@@ -20,6 +22,9 @@ pub struct BodyId(pub u64);
 /// A collider attached to a body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ColliderId(pub u64);
+/// A joint between two bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct JointId(pub u64);
 
 /// Why a physics call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +33,8 @@ pub enum PhysicsError {
     UnknownBody(BodyId),
     /// The collider does not exist.
     UnknownCollider(ColliderId),
+    /// The joint does not exist.
+    UnknownJoint(JointId),
     /// The description was not usable; the text says why.
     InvalidData(String),
     /// The adapter cannot do this; the text names the missing capability.
@@ -39,6 +46,7 @@ impl fmt::Display for PhysicsError {
         match self {
             Self::UnknownBody(b) => write!(f, "unknown physics body {}", b.0),
             Self::UnknownCollider(c) => write!(f, "unknown collider {}", c.0),
+            Self::UnknownJoint(j) => write!(f, "unknown joint {}", j.0),
             Self::InvalidData(why) => write!(f, "invalid physics data: {why}"),
             Self::Unsupported(what) => write!(f, "physics adapter does not support {what}"),
         }
@@ -64,6 +72,8 @@ pub struct PhysicsCapabilities {
     pub height_fields: bool,
     /// Shapes can be swept through the world with [`PhysicsPort::cast_shape`].
     pub shape_casts: bool,
+    /// Bodies can be joined with [`PhysicsPort::create_joint`].
+    pub joints: bool,
 }
 
 /// What a ray hit.
@@ -111,7 +121,7 @@ pub trait PhysicsPort: Send {
 
     /// Adds a body.
     fn create_body(&mut self, desc: BodyDesc) -> Result<BodyId, PhysicsError>;
-    /// Removes a body and its colliders.
+    /// Removes a body with its colliders and its joints.
     fn remove_body(&mut self, body: BodyId) -> Result<(), PhysicsError>;
     /// Attaches a collider to a body.
     fn add_collider(
@@ -121,6 +131,13 @@ pub trait PhysicsPort: Send {
     ) -> Result<ColliderId, PhysicsError>;
     /// Detaches a collider.
     fn remove_collider(&mut self, collider: ColliderId) -> Result<(), PhysicsError>;
+
+    /// Joins two bodies. An adapter without the capability answers
+    /// [`PhysicsError::Unsupported`].
+    fn create_joint(&mut self, desc: JointDesc) -> Result<JointId, PhysicsError>;
+    /// Lets two joined bodies go. A joint also goes when either of its
+    /// bodies is removed.
+    fn remove_joint(&mut self, joint: JointId) -> Result<(), PhysicsError>;
 
     /// Reads a body's position and velocity.
     fn body_state(&self, body: BodyId) -> Result<BodyState, PhysicsError>;
