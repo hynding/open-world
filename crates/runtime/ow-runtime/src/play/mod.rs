@@ -15,6 +15,7 @@ pub(crate) mod lead;
 mod replay;
 mod server;
 mod sounds;
+mod voice;
 
 pub use client::PlayControls;
 pub(crate) use client::digit;
@@ -30,3 +31,4 @@ pub use server::{
     WheelWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};
+pub use voice::{VoiceChat, VoiceMode};

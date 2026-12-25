@@ -102,6 +102,7 @@ struct Held {
     turn_right: bool,
     look_up: bool,
     look_down: bool,
+    talk: bool,
     pointer: bool,
 }
 
@@ -112,7 +113,7 @@ struct Held {
 /// C crouches, E uses what is near, F works the gear (the jetpack on the
 /// ground, the wingsuit and then the parachute in the air), G fires the
 /// grappling hook where the camera looks and lets it go, Q pushes whoever
-/// stands just in front, and V switches between the camera behind and the
+/// stands just in front, B is held to speak to those nearby, and V switches between the camera behind and the
 /// view from the eyes. In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer
@@ -184,6 +185,11 @@ impl PlayControls {
     /// Whether the keys are spelling something out.
     pub fn is_typing(&self) -> bool {
         self.typing.is_some()
+    }
+
+    /// True while the player holds the key to speak to those nearby.
+    pub fn is_talking(&self) -> bool {
+        self.held.talk
     }
 
     /// What the player has finished typing to say, once.
@@ -285,6 +291,7 @@ impl PlayControls {
                         Key::ArrowRight => self.held.turn_right = pressed,
                         Key::ArrowUp => self.held.look_up = pressed,
                         Key::ArrowDown => self.held.look_down = pressed,
+                        Key::B => self.held.talk = pressed,
                         Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
                         Key::F9 if pressed => self.save_asked = true,
                         Key::V if pressed => self.rig.toggle(),
@@ -437,6 +444,8 @@ mod tests {
         let mut controls = PlayControls::new(1.0);
         let moving = controls.handle(&[key(Key::W, true)], 0.016);
         assert_eq!(moving.forward, 1.0);
+        controls.handle(&[key(Key::B, true)], 0.016);
+        assert!(controls.is_talking());
         let typing = controls.handle(
             &[
                 key(Key::Enter, true),
@@ -447,7 +456,7 @@ mod tests {
             0.016,
         );
         // Nothing is held while typing, and the keys spell words.
-        assert_eq!(typing.forward, 0.0);
+        assert!(typing.forward == 0.0 && !controls.is_talking());
         assert_eq!(controls.saying(), Some("hiw"));
         assert!(controls.typing().is_none() && controls.is_typing());
         controls.handle(&[key(Key::Backspace, true), key(Key::Enter, true)], 0.016);

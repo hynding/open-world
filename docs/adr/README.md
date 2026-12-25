@@ -56,3 +56,5 @@ core crate, and any exception to the engineering standards.
 | [0048](0048-games-are-rules-of-their-own-that-know-only-their-court.md) | Games are rules of their own that know only their court |
 | [0049](0049-windows-are-one-picture-laid-over-every-wall.md) | Windows are one picture laid over every wall |
 | [0050](0050-streets-are-painted-from-their-kind.md) | Streets are painted from their kind |
+| [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
+| [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |

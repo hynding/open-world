@@ -6,6 +6,10 @@
 //! one channel at [`VOICE_RATE_HZ`], in frames of [`VOICE_FRAME_SAMPLES`],
 //! with samples from -1 to 1.
 
+mod resample;
+
+pub use resample::Resampler;
+
 use std::fmt;
 
 /// Samples a second of all speech.

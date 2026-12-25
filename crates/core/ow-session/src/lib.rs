@@ -16,6 +16,7 @@ mod replication;
 mod save;
 mod snapshot;
 mod view;
+mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
@@ -40,3 +41,4 @@ pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
 };
+pub use voice::{MAX_SPEECH_BYTES, SPEECH_MAGIC, Speech};

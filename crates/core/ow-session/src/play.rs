@@ -51,6 +51,8 @@ pub enum MessageKind {
     Ask,
     /// A [`crate::About`].
     About,
+    /// A [`crate::Speech`].
+    Speech,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -71,6 +73,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::ACROSS_MAGIC => Some(MessageKind::Across),
         magic if magic == crate::ASK_MAGIC => Some(MessageKind::Ask),
         magic if magic == crate::ABOUT_MAGIC => Some(MessageKind::About),
+        magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
         _ => None,
     }
 }

@@ -22,6 +22,7 @@ mod server;
 mod server_board;
 mod simulation;
 pub mod test_scene;
+mod voice_relay;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;
@@ -39,3 +40,4 @@ pub use saves::{
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use simulation::Simulation;
+pub use voice_relay::VoiceRules;

@@ -7,15 +7,16 @@
 //! runs the server can put someone out or keep them out, and the list
 //! of members is sent to all whenever it changes.
 
-use crate::Eyes;
+use crate::voice_relay::VoiceRelay;
+use crate::{Eyes, VoiceRules};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
     About, Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList,
-    PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat,
-    clean_name, message_kind,
+    PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, Speech, StartPlace, Welcome,
+    clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -231,6 +232,7 @@ pub(crate) struct Lobby {
     /// When each token last left, in seconds.
     went: BTreeMap<u64, f64>,
     roster_sent: Roster,
+    voices: VoiceRelay,
 }
 
 fn send(net: &mut dyn NetPort, telemetry: &mut dyn TelemetryPort, to: PeerId, bytes: Vec<u8>) {
@@ -283,6 +285,67 @@ impl Lobby {
         }
     }
 
+    /// Whether one member hears another, going by whom they have muted and
+    /// blocked.
+    fn hears(&self, to: Who, from: Who) -> bool {
+        let listed = |lists: &BTreeMap<Who, BTreeSet<Who>>, by: Who, whom: Who| {
+            lists.get(&by).is_some_and(|list| list.contains(&whom))
+        };
+        !(listed(&self.muted, to, from)
+            || listed(&self.blocked, to, from)
+            || listed(&self.blocked, from, to))
+    }
+
+    /// Passes on what a member says aloud to those near enough to hear it.
+    fn carry_voice(
+        &mut self,
+        members: &Members,
+        world: &World,
+        net: &mut dyn NetPort,
+        speaker: PeerId,
+        bytes: &[u8],
+        seconds: f64,
+    ) {
+        let rules = world.resource::<VoiceRules>().copied().unwrap_or_default();
+        let Some(member) = members.members.get(&speaker) else {
+            return;
+        };
+        if rules.range_m <= 0.0 || !self.voices.take(speaker, seconds) {
+            return;
+        }
+        // Whoever is not standing in the world has nowhere to speak from.
+        let Some(eyes) = world.resource::<Eyes>() else {
+            return;
+        };
+        let (Some(from_m), Some(figure)) = (eyes.of(speaker), eyes.figure_of(speaker)) else {
+            return;
+        };
+        let Ok(speech) = Speech::decode(bytes) else {
+            return;
+        };
+        let bytes = Speech {
+            speaker: figure,
+            ..speech
+        }
+        .encode();
+        let from = Who::of(speaker, member);
+        let most = rules.speakers_at_once.max(0.0) as usize;
+        for (peer, member) in &members.members {
+            if *peer == speaker || !self.hears(Who::of(*peer, member), from) {
+                continue;
+            }
+            let Some(distance_m) = eyes.of(*peer).map(|at| (at - from_m).length()) else {
+                continue;
+            };
+            if distance_m <= rules.range_m
+                && self.voices.hears(*peer, speaker, distance_m, most, seconds)
+            {
+                // One lost is one lost: the next is 20 ms behind it.
+                let _ = net.send(*peer, Delivery::Unreliable, bytes.clone());
+            }
+        }
+    }
+
     /// Passes on what a member says to everyone who hears them.
     fn pass_on(
         &self,
@@ -298,14 +361,7 @@ impl Lobby {
         let from = Who::of(speaker, from);
         let bytes = said.encode();
         for (peer, member) in &members.members {
-            let to = Who::of(*peer, member);
-            let listed = |lists: &BTreeMap<Who, BTreeSet<Who>>, by: Who, whom: Who| {
-                lists.get(&by).is_some_and(|list| list.contains(&whom))
-            };
-            let deaf = listed(&self.muted, to, from)
-                || listed(&self.blocked, to, from)
-                || listed(&self.blocked, from, to);
-            if !deaf {
+            if self.hears(Who::of(*peer, member), from) {
                 send(net, telemetry, *peer, bytes.clone());
             }
         }
@@ -465,6 +521,7 @@ impl Lobby {
         };
         Self::refuse(net, telemetry, peer, reason, words.to_owned());
         members.members.remove(&peer);
+        self.voices.forget(peer);
         // Someone put out is not put back where they were.
         self.went.remove(&member.token);
         // With no number, so that no place is kept for them.
@@ -533,6 +590,7 @@ impl Lobby {
                 NetEvent::Connected(_) => {}
                 NetEvent::Disconnected(peer, _) => {
                     self.spoke.remove(peer);
+                    self.voices.forget(*peer);
                     if let Some(member) = members.members.remove(peer) {
                         if member.token != 0 {
                             self.went.insert(member.token, seconds);
@@ -742,6 +800,9 @@ impl Lobby {
                                 }
                             }
                         }
+                    }
+                    Some(MessageKind::Speech) => {
+                        self.carry_voice(&members, world, net, *from, bytes, seconds);
                     }
                     Some(MessageKind::Chat) => {
                         let Some(member) = members.members.get(from) else {
