@@ -27,6 +27,8 @@ Date: 2026-12-25. Status: accepted.
   wrecked, which the check of felled trees found on Avian.
 - If the land's shape or its streets change in newer tiles, a felled wild
   tree is still known by its place in its cell.
+- A driver's own screen does not foresee trees, wild or mapped, or walls: on
+  a slow link the car goes on for a moment and is then put back.
 - Vehicles pass through scrub unhindered.
 - Clients of a server see every tree that stops them only while both have the
   same tiles.
