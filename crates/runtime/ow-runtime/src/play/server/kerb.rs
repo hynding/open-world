@@ -34,8 +34,10 @@ const MOST_OUT: usize = 120;
 const SOLID_WITHIN_M: f64 = 45.0;
 /// Parked cars this far from every player and car no longer are, in metres.
 const SOLID_BEYOND_M: f64 = 60.0;
-/// A place this near another car is left empty, in metres.
+/// A place this near another vehicle is left empty, in metres.
 const ROOM_FROM_CARS_M: f64 = 6.0;
+/// A place this near a player is left empty for the session, in metres.
+const ROOM_FROM_PLAYERS_M: f64 = 3.5;
 /// The most cars from the kerb that are awake because they were run into.
 /// Past that, one that is run into stands like a wall.
 const MOST_AWAKE: usize = 16;
@@ -233,7 +235,11 @@ impl PlayServer {
                 .map(|spot| spot.distance(at))
                 .fold(f64::INFINITY, f64::min)
         };
-        let cars: Vec<DVec3> = self.car_spots().map(|at| at.to_ecef()).collect();
+        let cars: Vec<DVec3> = self
+            .car_spots()
+            .chain(self.crafts.iter().map(|unit| unit.place))
+            .map(|at| at.to_ecef())
+            .collect();
         let physics = &mut *context.ports.physics;
         let world = &mut *context.world;
         let kept = &self.kerb.kept;
@@ -266,6 +272,13 @@ impl PlayServer {
             })
             .collect();
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A place someone is standing in, as after a load, has no car today.
+        let stood_in: Vec<PlaceKey> = wanted
+            .iter()
+            .filter(|(away, _, _)| *away < ROOM_FROM_PLAYERS_M)
+            .map(|(_, key, _)| *key)
+            .collect();
+        wanted.retain(|(_, key, _)| !stood_in.contains(key));
         let shape = self.car_rules;
         let ground_drop = Car::new(shape).rest_height_m();
         let size = Vec3::new(
@@ -313,6 +326,7 @@ impl PlayServer {
             ));
         }
         self.kerb.out.extend(arrived);
+        self.kerb.empty.extend(stood_in);
 
         if physics.capabilities().collisions {
             let near: Vec<DVec3> = watchers.iter().chain(&cars).copied().collect();

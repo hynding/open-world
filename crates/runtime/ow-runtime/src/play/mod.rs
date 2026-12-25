@@ -21,6 +21,7 @@ pub(crate) use client::digit;
 pub use ground::GroundTiles;
 pub use hud::{Hud, Minimap};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Recording, ReplayOutcome, TickInputs};
+pub(crate) use server::CAR_COLOR;
 pub use server::{
     Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
     HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, PetWatch, PlayConfig, PlayServer, PowerWatch,

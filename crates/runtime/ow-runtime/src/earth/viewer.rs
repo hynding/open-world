@@ -11,7 +11,7 @@ use crate::play::{Hud, PlayControls, PlaySounds};
 use crate::{ClientContext, ClientModule, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_geo::Geodetic;
-use ow_math::Transform;
+use ow_math::{DVec3, Transform};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -19,9 +19,10 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, Snapshot, StandIn};
+use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
 use ow_world::{DeviceReport, Governor, QualityTier};
+use std::collections::BTreeMap;
 
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
@@ -193,11 +194,17 @@ pub struct EarthViewer {
     frames: u64,
 }
 
+/// How far a car has to have moved since it was first seen to be marked on
+/// the small map, in metres.
+const MOVED_M: f64 = 2.0;
+
 /// What the viewer keeps while the player plays.
 struct Play {
     controls: PlayControls,
     hud: Hud,
     sounds: PlaySounds,
+    /// Where each car drawn was first seen, in Earth-centred metres.
+    cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
     followed: Option<Geodetic>,
     /// What the player was last seen doing, so a change can be logged.
@@ -284,6 +291,34 @@ impl Play {
     }
 }
 
+impl Play {
+    /// Where the cars to mark on the small map are: the player's own, and
+    /// those that have moved since they were first seen. A street of parked
+    /// cars would hide the street.
+    fn cars_on_map(&mut self, snapshot: &Snapshot, own: NetId) -> Vec<Geodetic> {
+        let seen = std::mem::take(&mut self.cars_seen);
+        let mut marks = Vec::new();
+        for entity in &snapshot.entities {
+            let Appearance::Figure {
+                kind: StandIn::Car,
+                color,
+                ..
+            } = entity.appearance
+            else {
+                continue;
+            };
+            let at = entity.transform.translation;
+            let first = seen.get(&entity.id).copied().unwrap_or(at);
+            self.cars_seen.insert(entity.id, first);
+            let known = color == crate::play::CAR_COLOR || first.distance(at) > MOVED_M;
+            if known && entity.id != own {
+                marks.push(Geodetic::from_ecef(at));
+            }
+        }
+        marks
+    }
+}
+
 impl EarthViewer {
     /// A viewer that starts as `config` says.
     pub fn new(config: EarthViewerConfig) -> Self {
@@ -293,6 +328,7 @@ impl EarthViewer {
                 controls: PlayControls::new(config.start.heading_rad),
                 hud: Hud::new(),
                 sounds: PlaySounds::new(),
+                cars_seen: BTreeMap::new(),
                 followed: None,
                 activity: None,
                 height_logged: false,
@@ -839,22 +875,7 @@ impl EarthViewer {
             });
         }
         if play.hud.map_is_due() {
-            let cars: Vec<Geodetic> = context
-                .snapshot
-                .entities
-                .iter()
-                .filter(|entity| {
-                    entity.id != followed.id
-                        && matches!(
-                            entity.appearance,
-                            Appearance::Figure {
-                                kind: StandIn::Car,
-                                ..
-                            }
-                        )
-                })
-                .map(|entity| Geodetic::from_ecef(entity.transform.translation))
-                .collect();
+            let cars = play.cars_on_map(context.snapshot, followed.id);
             let roads = self.built.iter().flat_map(BuiltLayer::roads);
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
             play.hud.map_mut().draw(
