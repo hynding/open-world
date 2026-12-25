@@ -11,7 +11,10 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
+use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::lobby::{begin, open};
+use crate::look::CarLook;
+use crate::opinion::{read_regard, write_regard};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
 use ow_wire::WireError;
@@ -114,6 +117,8 @@ pub struct HandedCar {
     pub speed_m_s: f32,
     /// The share of its strength it has left, from 0 to 1.
     pub health: f32,
+    /// What colour it is.
+    pub look: CarLook,
 }
 
 /// What a player may ride over an edge between servers.
@@ -217,6 +222,11 @@ pub struct Handover {
     pub belongings: Vec<(String, u32)>,
     /// Which of those things they wear and hold.
     pub in_use: Vec<String>,
+    /// The errand they are on, if any.
+    pub errand: Option<KeptErrand>,
+    /// What people think of them: the number each is known by, and from -1
+    /// for the worst to 1.
+    pub regard: Vec<(u64, f32)>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -245,6 +255,8 @@ impl Handover {
         for item in &self.in_use {
             w.string(item);
         }
+        write_errand(&mut w, self.errand.as_ref());
+        write_regard(&mut w, &self.regard);
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -252,6 +264,7 @@ impl Handover {
                 w.f64(car.heading_rad);
                 w.f32(car.speed_m_s);
                 w.f32(car.health);
+                car.look.write(&mut w);
             }
         }
         match &self.ride {
@@ -304,6 +317,8 @@ impl Handover {
         for _ in 0..count {
             in_use.push(r.string()?.to_owned());
         }
+        let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -311,6 +326,7 @@ impl Handover {
                     heading_rad: r.f64()?,
                     speed_m_s: r.f32()?,
                     health: r.f32()?,
+                    look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
@@ -371,6 +387,8 @@ impl Handover {
                 money_cents,
                 belongings,
                 in_use,
+                errand,
+                regard,
                 car,
                 ride,
             },
@@ -518,6 +536,16 @@ mod tests {
             money_cents: -250,
             belongings: vec![("water".to_owned(), 2), ("rod".to_owned(), 1)],
             in_use: vec!["rod".to_owned()],
+            errand: Some(KeptErrand {
+                asked_by: 77,
+                shop: "Palm Kite Cafe".to_owned(),
+                latitude_rad: 0.5901,
+                longitude_rad: -2.0701,
+                height_m: 8.0,
+                pays_cents: 850,
+                left_s: 240.0,
+            }),
+            regard: vec![(5, -0.6), (77, 0.4)],
             car: None,
             ride: None,
         }
@@ -577,6 +605,7 @@ mod tests {
                 heading_rad: 0.0,
                 speed_m_s: 0.0,
                 health: 1.0,
+                look: CarLook::as_made([0.3, 0.3, 0.3]),
             });
             assert!(Handover::decode(&both.encode(42)).is_err());
         }
@@ -589,6 +618,10 @@ mod tests {
             heading_rad: 1.5,
             speed_m_s: 12.5,
             health: 0.5,
+            look: CarLook {
+                made_rgb: [0.6, 0.1, 0.1],
+                now_rgb: [0.1, 0.2, 0.5],
+            },
         });
         assert_eq!(
             Handover::decode(&driver.encode(42)).unwrap(),
@@ -597,6 +630,7 @@ mod tests {
         for spoil in [
             |car: &mut HandedCar| car.speed_m_s = 400.0,
             |car: &mut HandedCar| car.health = 1.5,
+            |car: &mut HandedCar| car.look.now_rgb[1] = 1.5,
             |car: &mut HandedCar| car.heading_rad = f64::NAN,
         ] {
             let mut bad = driver.clone();

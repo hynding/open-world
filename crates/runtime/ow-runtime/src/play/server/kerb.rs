@@ -86,7 +86,7 @@ pub struct KerbWatch {
 }
 
 /// A place's tile and its number there.
-type PlaceKey = (TileId, u32);
+pub(super) type PlaceKey = (TileId, u32);
 
 /// A place with a car in it, whether or not the car is out.
 struct Kept {
@@ -132,14 +132,14 @@ pub(super) struct Kerb {
 }
 
 impl Kerb {
-    /// The parked car nearest a place and within a car's reach of it.
-    fn in_reach(&self, here: DVec3) -> Option<PlaceKey> {
+    /// The parked car nearest a place and within a car's reach of it, and
+    /// how far off it is in metres.
+    pub(super) fn in_reach(&self, here: DVec3) -> Option<(PlaceKey, f64)> {
         self.out
             .iter()
             .map(|(key, car)| (*key, car.at.distance(here)))
             .filter(|(_, away)| *away <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(key, _)| key)
     }
 
     fn watch(&self) -> KerbWatch {
@@ -375,7 +375,7 @@ impl PlayServer {
 
     /// Turns a parked car into one like the player's own, standing where it
     /// stood. Gives its number among the cars.
-    fn wake(&mut self, key: PlaceKey, context: &mut ServerContext<'_>) -> Option<usize> {
+    pub(super) fn wake(&mut self, key: PlaceKey, context: &mut ServerContext<'_>) -> Option<usize> {
         let car = self.kerb.out.remove(&key)?;
         if let Some(body) = car.body {
             let _ = context.ports.physics.remove_body(body);
@@ -500,7 +500,7 @@ impl PlayServer {
         if !player.character.is_alive() || player.panel != Panel::Closed {
             return false;
         }
-        let Some(key) = self.kerb.in_reach(player.place.to_ecef()) else {
+        let Some((key, _)) = self.kerb.in_reach(player.place.to_ecef()) else {
             return false;
         };
         let Some(index) = self.wake(key, context) else {

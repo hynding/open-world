@@ -46,10 +46,44 @@ const OFF_ASIDE_M: f64 = 1.0;
 /// How near to where they would get off someone must be to get on, in metres.
 const DOOR_REACH_M: f64 = 2.5;
 
-/// A place on a bus.
+/// A bus or a tram, as whoever rides one has it.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::play::server) struct Carrier {
+    pub(in crate::play::server) id: u64,
+    /// What it is, as a sentence names it.
+    pub(in crate::play::server) name: &'static str,
+    /// Where whoever rides it is.
+    pub(in crate::play::server) place: Geodetic,
+    /// How fast it goes, in metres per second.
+    pub(in crate::play::server) speed_m_s: f64,
+    /// Where someone stands who has just got off by each of its doors.
+    pub(in crate::play::server) doors: Vec<Geodetic>,
+    /// Whether someone may get on or off now.
+    pub(in crate::play::server) is_open: bool,
+    /// Whether it is still in service.
+    pub(in crate::play::server) runs: bool,
+    /// What a ride costs, in dollars.
+    pub(in crate::play::server) fare: f64,
+}
+
+impl Carrier {
+    fn fare_cents(&self) -> i64 {
+        (self.fare.max(0.0) * 100.0).round() as i64
+    }
+
+    /// The door nearest a place, and how far off that is, in metres.
+    fn nearest_door(&self, at: DVec3) -> Option<(Geodetic, f64)> {
+        self.doors
+            .iter()
+            .map(|door| (*door, door.to_ecef().distance(at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
+/// A place on a bus or a tram.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::play::server) struct BusSeat {
-    /// Which bus.
+    /// Which one.
     bus: u64,
     /// Whether the rider has asked to get off.
     leaving: bool,
@@ -280,21 +314,35 @@ impl TrafficCar {
 }
 
 impl Player {
-    /// Whether something with its own driver carries them: a big wheel, a
-    /// train or a bus.
+    /// Whether something else says where they are: a big wheel, a train, a
+    /// bus or a bench.
     pub(in crate::play::server) fn is_carried(&self) -> bool {
-        self.seat.is_some() || self.berth.is_some() || self.bus.is_some()
+        self.seat.is_some() || self.berth.is_some() || self.bus.is_some() || self.sits.is_some()
     }
 }
 
 impl PlayServer {
-    /// What a ride costs, in cents.
-    fn bus_fare_cents(&self) -> i64 {
-        (self.traffic.rules.bus_fare.max(0.0) * 100.0).round() as i64
+    /// Every bus and tram there is.
+    fn carriers(&self) -> impl Iterator<Item = Carrier> + '_ {
+        let fare = self.traffic.rules.bus_fare;
+        let buses = self.traffic.cars.iter().filter(|car| car.bus.is_some());
+        buses
+            .map(move |car| Carrier {
+                id: car.id,
+                name: "bus",
+                place: car.place,
+                speed_m_s: car.driver.speed_m_s,
+                doors: vec![car.door()],
+                is_open: car.is_open(),
+                runs: car.wreck_s.is_none(),
+                fare,
+            })
+            .chain(self.trams.carriers())
     }
 
-    /// The bus standing at a stop that a player on foot is at the door of.
-    fn bus_in_reach(&self, player: &Player) -> Option<&TrafficCar> {
+    /// The bus or tram standing at a stop that a player on foot is at a door
+    /// of.
+    fn bus_in_reach(&self, player: &Player) -> Option<Carrier> {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
@@ -302,16 +350,19 @@ impl PlayServer {
             && player.character.mode == Mode::OnFoot
             && player.character.is_alive()
             && !player.composure.is_down();
+        if !on_foot {
+            return None;
+        }
         let here = player.place.to_ecef();
-        self.traffic
-            .cars
-            .iter()
-            .filter(|_| on_foot)
-            .filter(|car| car.is_open())
-            .find(|car| car.door().to_ecef().distance(here) <= DOOR_REACH_M)
+        self.carriers().find(|carrier| {
+            carrier.is_open
+                && carrier
+                    .nearest_door(here)
+                    .is_some_and(|(_, away_m)| away_m <= DOOR_REACH_M)
+        })
     }
 
-    /// What a player on a bus or at the door of one is told.
+    /// What a player on a bus or a tram or at the door of one is told.
     pub(in crate::play::server) fn bus_prompt(&self, player: &Player) -> Option<String> {
         if let Some(seat) = player.bus {
             return Some(
@@ -323,17 +374,17 @@ impl PlayServer {
                 .to_owned(),
             );
         }
-        self.bus_in_reach(player)?;
-        let fare = self.bus_fare_cents();
+        let carrier = self.bus_in_reach(player)?;
+        let (name, fare) = (carrier.name, carrier.fare_cents());
         Some(if player.inventory.money_cents < fare {
-            format!("The bus is {} and you are short", money_text(fare))
+            format!("The {name} is {} and you are short", money_text(fare))
         } else {
-            format!("Press E to get on the bus: {}", money_text(fare))
+            format!("Press E to get on the {name}: {}", money_text(fare))
         })
     }
 
-    /// The use key on a bus or at the door of one. Returns whether it was for
-    /// the bus.
+    /// The use key on a bus or a tram or at the door of one. Returns whether
+    /// it was for that.
     pub(in crate::play::server) fn use_bus(
         &mut self,
         peer: PeerId,
@@ -342,8 +393,7 @@ impl PlayServer {
         let Some(player) = self.players.get(&peer) else {
             return false;
         };
-        let bus = self.bus_in_reach(player).map(|car| car.id);
-        let fare = self.bus_fare_cents();
+        let carrier = self.bus_in_reach(player);
         let Some(player) = self.players.get_mut(&peer) else {
             return false;
         };
@@ -351,31 +401,37 @@ impl PlayServer {
             seat.leaving = true;
             return true;
         }
-        let Some(bus) = bus else {
+        let Some(carrier) = carrier else {
             return false;
         };
-        if player.inventory.pay(fare).is_ok() {
+        if player.inventory.pay(carrier.fare_cents()).is_ok() {
             player.bus = Some(BusSeat {
-                bus,
+                bus: carrier.id,
                 leaving: false,
             });
             player.surf = None;
-            self.traffic.watch.got_on_bus += 1;
-            context
-                .ports
-                .telemetry
-                .log(Severity::Info, "play", "a player got on a bus");
+            if carrier.name == "tram" {
+                self.trams.watch.got_on += 1;
+            } else {
+                self.traffic.watch.got_on_bus += 1;
+            }
+            let line = format!("a player got on a {}", carrier.name);
+            context.ports.telemetry.log(Severity::Info, "play", &line);
         }
         true
     }
 
-    /// Carries whoever rides a bus, and lets them off.
+    /// Carries whoever rides a bus or a tram, and lets them off.
     pub(in crate::play::server) fn step_bus_riders(
         &mut self,
         inputs: &PlayerInputs,
         context: &mut ServerContext<'_>,
     ) {
+        if self.players.values().all(|player| player.bus.is_none()) {
+            return;
+        }
         let area = self.config.area;
+        let carriers: Vec<Carrier> = self.carriers().collect();
         for (peer, player) in &mut self.players {
             let Some(seat) = player.bus else {
                 continue;
@@ -385,20 +441,20 @@ impl PlayServer {
                 .map_or(player.character.facing_rad, |input| {
                     f64::from(input.heading_rad)
                 });
-            let bus = self.traffic.cars.iter().find(|car| car.id == seat.bus);
-            let goes_on = bus.filter(|bus| {
+            let carrier = carriers.iter().find(|carrier| carrier.id == seat.bus);
+            let goes_on = carrier.filter(|carrier| {
                 // The service ends where another server's streets begin.
                 let ours = area.is_none_or(|area| {
-                    area.contains(bus.place.latitude_rad, bus.place.longitude_rad)
+                    area.contains(carrier.place.latitude_rad, carrier.place.longitude_rad)
                 });
-                let gets_off = seat.leaving && bus.is_open();
-                ours && !gets_off && bus.wreck_s.is_none() && player.character.is_alive()
+                let gets_off = seat.leaving && carrier.is_open;
+                ours && !gets_off && carrier.runs && player.character.is_alive()
             });
-            if let Some(bus) = goes_on {
-                player.place = bus.place;
+            if let Some(carrier) = goes_on {
+                player.place = carrier.place;
                 player.climb_m_s = 0.0;
                 player.above_m = 0.0;
-                player.speed_m_s = bus.driver.speed_m_s as f32;
+                player.speed_m_s = carrier.speed_m_s as f32;
                 player.sprinting = false;
                 player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
                 player.character.velocity = DVec3::ZERO;
@@ -406,8 +462,14 @@ impl PlayServer {
                 player.character.mode = Mode::OnFoot;
                 continue;
             }
-            if let Some(bus) = bus {
-                player.place = bus.door();
+            let door = carrier.and_then(|carrier| {
+                // The side they face, as near as may be.
+                let here = LocalFrame::at(carrier.place);
+                let ahead = here.to_world(DVec3::new(facing.sin() * 2.0, 0.0, -facing.cos() * 2.0));
+                carrier.nearest_door(ahead)
+            });
+            if let Some((door, _)) = door {
+                player.place = door;
             }
             let (health, stamina_s) = (player.character.health, player.character.stamina_s);
             player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
@@ -415,11 +477,14 @@ impl PlayServer {
             player.character.stamina_s = stamina_s;
             player.speed_m_s = 0.0;
             player.bus = None;
-            self.traffic.watch.got_off_bus += 1;
-            context
-                .ports
-                .telemetry
-                .log(Severity::Info, "play", "a player got off a bus");
+            let name = carrier.map_or("bus", |carrier| carrier.name);
+            if name == "tram" {
+                self.trams.watch.got_off += 1;
+            } else {
+                self.traffic.watch.got_off_bus += 1;
+            }
+            let line = format!("a player got off a {name}");
+            context.ports.telemetry.log(Severity::Info, "play", &line);
         }
     }
 }

@@ -318,6 +318,9 @@ impl PlayServer {
                 None => self.mend_by_hand(peer, &item, share),
             });
         }
+        if let Effect::Paint { rgb } = item.effect {
+            return Some(self.paint_by_hand(peer, &item, rgb, context));
+        }
         if item.effect == Effect::Cut {
             return Some(self.cut_by_hand(peer, &item, context));
         }

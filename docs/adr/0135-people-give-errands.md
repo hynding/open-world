@@ -17,5 +17,5 @@ Money could be spent and not earned.
 
 ## Consequences
 
-- An errand is not kept in a save or handed to a neighbouring server. The
-  parcel is, and is then only a parcel.
+- An errand is kept in saves and handed to a neighbouring server with the time
+  that is left for it (see 0138).

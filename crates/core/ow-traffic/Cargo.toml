@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ow-math.workspace = true
 ow-rules.workspace = true
 
 [lints]

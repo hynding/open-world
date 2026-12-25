@@ -209,8 +209,12 @@ fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [
     push_posed(mesh, w, h, l, floor, color, StandIn::Person);
 }
 
+/// How high a seat is, as a share of the length of the legs of whoever sits
+/// on it.
+const SEAT_SHARE: f32 = 0.55;
+
 /// A person with their arms as a figure of a person has them: at their
-/// sides, one out in a blow, or both up before the face.
+/// sides, one out in a blow, or both up before the face; or sitting.
 fn push_posed(
     mesh: &mut MeshData,
     w: f32,
@@ -226,13 +230,37 @@ fn push_posed(
     let torso_h = h * 0.35;
     let head = h * 0.13;
     let trousers = shade(color, 0.35);
+    // Whoever sits is lower by what their legs reach forward.
+    let floor = if pose == StandIn::Sitting {
+        floor - leg_h * (1.0 - SEAT_SHARE)
+    } else {
+        floor
+    };
     for side in [-1.0, 1.0] {
-        push_box(
-            mesh,
-            Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
-            Vec3::new(w * 0.32, leg_h, l * 0.7),
-            trousers,
-        );
+        if pose == StandIn::Sitting {
+            let (hip, thick) = (floor + leg_h, l * 0.6);
+            let shin_h = leg_h * SEAT_SHARE;
+            let reach = leg_h * 0.5;
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, hip + thick * 0.5, -reach * 0.5),
+                Vec3::new(w * 0.32, thick, reach),
+                trousers,
+            );
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, hip - shin_h * 0.5, -reach + thick * 0.5),
+                Vec3::new(w * 0.3, shin_h, thick),
+                trousers,
+            );
+        } else {
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
+                Vec3::new(w * 0.32, leg_h, l * 0.7),
+                trousers,
+            );
+        }
         let thick = w * 0.2;
         let shoulder = floor + leg_h + torso_h * 0.88;
         let (middle, size) = match pose {
@@ -427,6 +455,185 @@ fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) 
     }
 }
 
+/// How high the bottom of a tram's side, its floor, the sills of its windows,
+/// the tops of them and its roof are above the rails, as shares of its
+/// height.
+const TRAM_LEVELS: (f32, f32, f32, f32, f32) = (0.1, 0.275, 0.52, 0.82, 0.92);
+/// Where the doors of half a tram are, on both sides, as shares of its length
+/// behind its middle, and how wide they are, in metres.
+const TRAM_DOORS: ([f32; 2], f32) = ([-0.2, 0.2], 1.3);
+/// How much shorter the roof is than the car at the driver's end, in metres.
+const TRAM_NOSE_M: f32 = 0.6;
+
+/// Half of a tram's car: a hollow box with open windows, doors on both
+/// sides, a sloping screen at the driver's end and an open one at the other,
+/// with seats inside, wheels below and what feeds it on the roof.
+fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
+    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
+    const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
+    const STRIPE: [f32; 4] = [0.75, 0.55, 0.04, 1.0];
+    const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
+    const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
+    const SIGN: [f32; 4] = [0.95, 0.55, 0.08, 1.0];
+    const CLOTH: [f32; 4] = [0.05, 0.09, 0.2, 1.0];
+    const POLE: [f32; 4] = [0.75, 0.52, 0.05, 1.0];
+    let (w, h, l) = (size.x, size.y, size.z);
+    let level = |share: f32| rail + h * share;
+    let (skirt, foot, sill, lintel, roof) = (
+        level(TRAM_LEVELS.0),
+        level(TRAM_LEVELS.1),
+        level(TRAM_LEVELS.2),
+        level(TRAM_LEVELS.3),
+        level(TRAM_LEVELS.4),
+    );
+    let thick = BUS_PANEL_M;
+    let front = -l * 0.5;
+    // The cabin begins behind the nose.
+    let (long, middle) = (l - TRAM_NOSE_M, TRAM_NOSE_M * 0.5);
+    let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, deep: f32, color: [f32; 4]| {
+        push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, deep), color);
+    };
+    // Between two heights.
+    let mut band = |x: f32, low: f32, high: f32, z: f32, wide: f32, deep: f32, color: [f32; 4]| {
+        part(x, (low + high) * 0.5, z, wide, high - low, deep, color);
+    };
+    band(0.0, foot - 0.1, foot, 0.0, w, l, DARK);
+    band(0.0, lintel, roof, middle, w, long, color);
+    for side in [-1.0, 1.0] {
+        let x = side * (w - thick) * 0.5;
+        band(x, skirt, sill, middle, thick, long, color);
+        let stripe_x = side * (w * 0.5 - 0.01);
+        band(
+            stripe_x,
+            sill - 0.22,
+            sill - 0.1,
+            middle,
+            0.02,
+            long,
+            STRIPE,
+        );
+        for post in 0..8 {
+            let z = middle + (long - 0.12) * (post as f32 / 7.0 - 0.5);
+            band(x, sill, lintel, z, thick, 0.12, color);
+        }
+        for door in TRAM_DOORS.0 {
+            let door_x = side * (w * 0.5 - 0.02);
+            for leaf in [-0.25, 0.25] {
+                let z = l * door + leaf * TRAM_DOORS.1;
+                let wide = TRAM_DOORS.1 * 0.48;
+                band(door_x, foot, lintel - 0.05, z, 0.04, wide, GLASS);
+            }
+        }
+        // Lamps: white over red, as either end may lead.
+        let lamp_x = side * w * 0.36;
+        band(
+            lamp_x,
+            skirt + 0.42,
+            skirt + 0.6,
+            front + 0.02,
+            0.3,
+            0.04,
+            LAMP,
+        );
+        band(
+            lamp_x,
+            skirt + 0.26,
+            skirt + 0.38,
+            front + 0.02,
+            0.24,
+            0.04,
+            TAIL,
+        );
+    }
+    // The nose, its screen and the number over it.
+    band(
+        0.0,
+        skirt,
+        sill - 0.1,
+        front + TRAM_NOSE_M * 0.5 + 0.04,
+        w * 0.94,
+        TRAM_NOSE_M - 0.08,
+        color,
+    );
+    band(
+        0.0,
+        sill - 0.1,
+        lintel,
+        front + TRAM_NOSE_M * 0.75,
+        w * 0.86,
+        0.06,
+        GLASS,
+    );
+    band(
+        0.0,
+        lintel,
+        roof - 0.04,
+        front + TRAM_NOSE_M * 0.7,
+        w * 0.9,
+        TRAM_NOSE_M * 0.6,
+        color,
+    );
+    band(
+        0.0,
+        lintel + 0.05,
+        roof - 0.1,
+        front + TRAM_NOSE_M * 0.38,
+        w * 0.5,
+        0.04,
+        SIGN,
+    );
+    // The dark folds at the joint.
+    for side in [-1.0, 1.0] {
+        let x = side * (w * 0.5 - 0.15);
+        band(x, foot, lintel, l * 0.5 - 0.1, 0.1, 0.2, DARK);
+    }
+    // What is on the roof, and the arm that reaches for the wire.
+    band(
+        0.0,
+        roof,
+        level(0.98),
+        l * 0.12,
+        w * 0.6,
+        l * 0.3,
+        shade(color, 0.7),
+    );
+    band(0.0, roof, level(1.0), -l * 0.2, w * 0.45, 0.9, DARK);
+    // Seats in twos beside an aisle, away from the doors.
+    let (row_m, seat_w, seat_h, back_h) = BUS_SEATS_M;
+    let rows = ((l * 0.8) / row_m) as u32;
+    for row in 0..=rows {
+        let z = -l * 0.36 + row as f32 * row_m;
+        let at_door = TRAM_DOORS
+            .0
+            .iter()
+            .any(|door| (z - l * door).abs() < (TRAM_DOORS.1 + row_m) * 0.5);
+        for side in [-1.0, 1.0] {
+            let by_wall = w * 0.5 - thick - seat_w * 0.5 - 0.03;
+            let by_aisle = by_wall - seat_w - 0.03;
+            if at_door {
+                let x = side * (by_aisle - seat_w * 0.5);
+                band(x, foot, lintel, z, 0.035, 0.035, POLE);
+                continue;
+            }
+            for x in [side * by_wall, side * by_aisle] {
+                let cushion = foot + seat_h;
+                band(x, cushion - 0.1, cushion, z, seat_w, seat_w, CLOTH);
+                let back_z = z + seat_w * 0.5;
+                band(x, cushion, cushion + back_h, back_z, seat_w, 0.07, CLOTH);
+            }
+        }
+    }
+    let radius = h * 0.1;
+    for bogie in [-0.32, 0.32] {
+        for axle in [-0.95, 0.95] {
+            for side in [-0.75, 0.75] {
+                let at = Vec3::new(side, rail + radius, l * bogie + axle);
+                push_wheel(mesh, at, radius, 0.12, DARK);
+            }
+        }
+    }
+}
+
 /// A figure built from a few solids at its real size, coloured per vertex,
 /// facing -Z. It stands in for a model until the model library has one.
 ///
@@ -442,11 +649,12 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
     match kind {
-        StandIn::Person | StandIn::Striking | StandIn::Guarding => {
+        StandIn::Person | StandIn::Striking | StandIn::Guarding | StandIn::Sitting => {
             push_posed(&mut mesh, w, h, l, floor, color, kind);
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
+        StandIn::Tram => push_tram(&mut mesh, size, floor, color),
         StandIn::Plane => {
             let top = floor + h;
             let body_h = h * 0.45;
@@ -1006,6 +1214,7 @@ mod figure_tests {
             (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52, 1.0),
             (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
+            (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 1.0),
@@ -1022,6 +1231,7 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {

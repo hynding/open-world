@@ -271,6 +271,7 @@ impl Own {
             | PlayerActivity::Diving
             | PlayerActivity::Waiting
             | PlayerActivity::OnWheel
+            | PlayerActivity::OnCarousel
             | PlayerActivity::OnBus => {}
         }
         if let Some(share_db) = air_db

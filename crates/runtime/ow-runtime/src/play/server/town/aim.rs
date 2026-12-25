@@ -9,6 +9,7 @@ use super::brawl::{Blow, Dealt, Hit};
 use super::{Person, apart, given};
 use crate::ServerContext;
 use crate::play::server::{PlayServer, Player};
+use ow_agents::Deed;
 use ow_bodies::Region;
 use ow_character::Mode;
 use ow_entity::{Entity, World};
@@ -236,6 +237,7 @@ impl PlayServer {
                 if !self.town.hold(index, seconds) {
                     return None;
                 }
+                self.note_deed(shooter, id, Deed::Held);
                 self.equipment.watch.netted += 1;
                 self.town
                     .frighten(at, self.town.conflict.push_seen_within_m);

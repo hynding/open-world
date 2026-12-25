@@ -24,4 +24,4 @@ load through walls, and engines differ in how hard it pulls.
 ## Consequences
 
 - It behaves alike on every engine, without joints.
-- Vehicles other than cars cannot tow yet, and neither can two cars be tied.
+- Vehicles other than cars cannot tow yet. How a car tows another is in 0136.

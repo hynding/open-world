@@ -339,6 +339,8 @@ mod tests {
             money_cents: 0,
             belongings: Vec::new(),
             in_use: Vec::new(),
+            errand: None,
+            regard: Vec::new(),
             damage: ow_destruction::DamageBook::new(),
             car: None,
         })

@@ -84,6 +84,11 @@ pub enum Effect {
         /// The share of a vehicle's strength it gives back, 0 to 1.
         share: f64,
     },
+    /// Paints a car, and is used up.
+    Paint {
+        /// The colour: red, green and blue, each 0 to 1.
+        rgb: [f32; 3],
+    },
 }
 
 impl Effect {
@@ -91,7 +96,7 @@ impl Effect {
     pub fn is_used_up(&self) -> bool {
         matches!(
             self,
-            Self::Eat { .. } | Self::Fuel { .. } | Self::Mend { .. }
+            Self::Eat { .. } | Self::Fuel { .. } | Self::Mend { .. } | Self::Paint { .. }
         )
     }
 }
@@ -537,6 +542,48 @@ mass 3
 price 85.00
 effect mend 0.35
 sold-by hardware fuel
+
+item car-paint-blue
+name Car paint, blue
+mass 1.5
+price 24.00
+effect paint 0.08 0.2 0.55
+sold-by hardware fuel
+
+item car-paint-green
+name Car paint, green
+mass 1.5
+price 24.00
+effect paint 0.07 0.32 0.16
+sold-by hardware fuel
+
+item car-paint-orange
+name Car paint, orange
+mass 1.5
+price 24.00
+effect paint 0.85 0.32 0.05
+sold-by hardware fuel
+
+item car-paint-white
+name Car paint, white
+mass 1.5
+price 24.00
+effect paint 0.88 0.88 0.86
+sold-by hardware fuel
+
+item car-paint-black
+name Car paint, black
+mass 1.5
+price 24.00
+effect paint 0.03 0.03 0.035
+sold-by hardware fuel
+
+item car-paint-yellow
+name Car paint, yellow
+mass 1.5
+price 24.00
+effect paint 0.9 0.68 0.08
+sold-by hardware fuel
 ";
 
 /// A set of item definitions, by identifier.
@@ -701,6 +748,13 @@ fn effect(words: &str) -> Result<Effect, String> {
         "mend" => Effect::Mend {
             share: share(words.next(), "the share of its strength")?,
         },
+        "paint" => {
+            let mut rgb = [0.0; 3];
+            for (part, what) in rgb.iter_mut().zip(["red", "green", "blue"]) {
+                *part = share(words.next(), &format!("the share of {what}"))? as f32;
+            }
+            Effect::Paint { rgb }
+        }
         other => return Err(format!("unknown effect {other:?}")),
     };
     if words.next().is_some() {
@@ -723,7 +777,7 @@ impl Catalogue {
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
-    /// `light METRES` and `mend SHARE`.
+    /// `light METRES`, `cut`, `mend SHARE` and `paint RED GREEN BLUE`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
     /// `look box|round WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
@@ -899,7 +953,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 36);
+        assert_eq!(catalogue.len(), 42);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -998,7 +1052,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 37);
+        assert_eq!(catalogue.len(), 43);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

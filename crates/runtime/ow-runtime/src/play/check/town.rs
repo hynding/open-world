@@ -2,6 +2,7 @@
 
 use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
 use ow_port_physics::PhysicsPort;
+use ow_session::SaveGame;
 use ow_session::{PlayerActivity, PlayerStatus};
 
 /// What the session in the made-up town measured.
@@ -113,7 +114,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     session.run("stopping someone", 0.3)?;
     let greeted = session.status();
     expect(
-        greeted.panel.len() == 7 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
+        greeted.panel.len() == 8 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
         || format!("the person did not answer: {greeted:?}"),
     )?;
     let talked_to = greeted.panel[0].clone();
@@ -196,6 +197,17 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
         format!("the directions {directions:?} do not name the shop {shop:?}")
     })?;
 
+    // The errand is in the save, for the parcel to be brought another day.
+    let save = session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<SaveGame>())
+        .cloned()
+        .ok_or("the session keeps no save")?;
+    expect(save.errand.is_some(), || {
+        "the save does not hold the errand".to_owned()
+    })?;
+
     // Hand over the parcel by asking to be served, and buy some water.
     session.set(|input| input.use_presses += 1);
     session.run("asking to be served", 0.3)?;
@@ -256,6 +268,25 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
         || format!("the shelves followed the player out: {left:?}"),
     )?;
     let frames = session.frames;
+
+    // Carried on from that save, the same parcel is still worth its pay.
+    let mut later = Session::start(physics(), Coast::with_town()?, |config| {
+        config.load = Some(save);
+        config.start = Coast::with_town()
+            .map(|coast| coast.place(SHOP_EAST_M, door_north_m + 1.0))
+            .unwrap_or(config.start);
+    })?;
+    later.until("standing in the shop another day", 20.0, |m| {
+        m.activity == OnFoot
+    })?;
+    later.run("the town settling", 1.0)?;
+    let before_cents = later.status().money_cents;
+    later.set(|input| input.use_presses += 1);
+    later.run("bringing the parcel", 0.3)?;
+    let brought = later.status();
+    expect(brought.money_cents - before_cents == earned_cents, || {
+        format!("the parcel from the save earned otherwise than {earned_cents} cents: {brought:?}")
+    })?;
 
     // At three in the morning the shop is shut and the street is empty.
     let mut night = Session::start(physics(), Coast::with_town()?, |config| {

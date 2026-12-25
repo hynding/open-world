@@ -8,9 +8,12 @@
 mod about;
 mod appearance;
 mod bans;
+mod errand;
 mod handover;
 mod lobby;
+mod look;
 mod moderators;
+mod opinion;
 mod play;
 mod replication;
 mod save;
@@ -21,6 +24,7 @@ mod voice;
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
+pub use errand::KeptErrand;
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
     MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
@@ -30,6 +34,7 @@ pub use lobby::{
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
     Welcome, clean_chat, clean_name,
 };
+pub use look::CarLook;
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity,

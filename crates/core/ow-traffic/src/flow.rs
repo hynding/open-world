@@ -64,6 +64,34 @@ rule_struct! {
     }
 }
 
+rule_struct! {
+    /// How trams run.
+    pub struct TramRules under "trams" {
+        /// Whether trams run: 1 for yes, 0 for no.
+        running: 1.0,
+        /// How long there is between one tram and the next, in seconds.
+        every_s: 240.0,
+        /// How fast they go on an open track, in metres per second.
+        speed_m_s: 16.0,
+        /// How fast they go from one track to another, in metres per second.
+        across_m_s: 7.0,
+        /// How they pick up speed, in metres per second squared.
+        acceleration_m_s2: 1.0,
+        /// How they slow down for a stop, in metres per second squared.
+        braking_m_s2: 1.1,
+        /// The hardest they brake, in metres per second squared.
+        hardest_braking_m_s2: 2.6,
+        /// How long they stand at a stop, in seconds.
+        stands_s: 20.0,
+        /// How long they stand at the end of the line, in seconds.
+        turns_round_s: 45.0,
+        /// How long before a tram the crossings on its way close, in seconds.
+        crossings_close_s: 8.0,
+        /// What a ride costs, in dollars.
+        fare: 1.75,
+    }
+}
+
 /// The kinds of road that carry traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RoadClass {

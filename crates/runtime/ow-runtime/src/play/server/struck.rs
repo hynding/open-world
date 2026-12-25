@@ -65,6 +65,9 @@ pub(super) struct Oncoming {
 /// were going in metres per second.
 pub(super) struct Knocked {
     pub(super) by: Option<PeerId>,
+    /// The number of the person on the street who was struck, unless it was
+    /// a player.
+    pub(super) id: Option<u64>,
     /// What struck them, as a sentence names it.
     pub(super) name: &'static str,
     pub(super) at: Geodetic,
@@ -157,6 +160,7 @@ impl PlayServer {
         });
         cars.chain(crafts)
             .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
+            .chain(self.trams.oncoming(TRAFFIC_REACH_M))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()
     }
@@ -196,6 +200,7 @@ impl PlayServer {
             player.character.health = player.character.health.min(left);
             player.fall = Some(vehicle.throws(player.place, player.character.facing_rad, &rules));
             knocked.push(Knocked {
+                id: None,
                 by: vehicle.by,
                 name: vehicle.name,
                 at: player.place,

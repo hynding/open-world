@@ -84,6 +84,8 @@ pub struct EquipmentWatch {
     pub picked_up: u32,
     /// How many cars have been mended by hand.
     pub mended: u32,
+    /// How many cars have been painted by hand.
+    pub cars_painted: u32,
     /// How many things are drawn on players: held or worn.
     pub shown: usize,
 }
@@ -871,6 +873,76 @@ impl PlayServer {
         held.flight
             .is_some()
             .then(|| format!("{name}: press R to throw"))
+    }
+
+    /// Gives a car another colour. It stays the kind of car it was.
+    pub(super) fn paint_car(
+        &mut self,
+        index: usize,
+        rgb: [f32; 3],
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(unit) = self.cars.get_mut(index) else {
+            return;
+        };
+        unit.look.now_rgb = rgb;
+        if let Some(Appearance::Figure { color, .. }) =
+            context.world.get_mut::<Appearance>(unit.entity)
+        {
+            *color = super::opaque(rgb);
+        }
+    }
+
+    /// Paints the nearest car a player stands by with `item`, which is used
+    /// up. Returns what to say about it.
+    pub(super) fn paint_by_hand(
+        &mut self,
+        peer: PeerId,
+        item: &Item,
+        rgb: [f32; 3],
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let name = &item.name;
+        let Some(player) = self.players.get(&peer) else {
+            return String::new();
+        };
+        let here = player.place.to_ecef();
+        let free = Self::has_hands_free(player);
+        let own = self
+            .cars
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| !unit.gone)
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let parked = self
+            .kerb
+            .in_reach(here)
+            .filter(|(_, far)| own.is_none_or(|(_, nearest)| *far < nearest));
+        let index = match parked {
+            _ if !free => None,
+            Some((key, _)) => self.wake(key, context),
+            None => own.map(|(index, _)| index),
+        };
+        let Some(unit) = index.and_then(|index| self.cars.get(index)) else {
+            return format!("{name}: for a car. Stand by one with your hands free.");
+        };
+        if unit.look.now_rgb == rgb {
+            return format!("{name}: the car is that colour already.");
+        }
+        let used = self.players.get_mut(&peer).is_some_and(|player| {
+            player
+                .inventory
+                .use_item(&item.id, &self.town.catalogue)
+                .is_ok()
+        });
+        let Some(index) = index.filter(|_| used) else {
+            return format!("{name}: you have none.");
+        };
+        self.paint_car(index, rgb, context);
+        self.equipment.watch.cars_painted += 1;
+        format!("{name}: sprayed on. The car looks like new.")
     }
 
     /// Mends the nearest damaged car a player stands by with `item`, which

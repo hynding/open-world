@@ -1,11 +1,14 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::look::CarLook;
+use crate::opinion::{read_regard, write_regard};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 4;
+pub const SAVE_FORMAT_VERSION: u32 = 5;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -29,6 +32,8 @@ pub struct SavedCar {
     pub heading_rad: f64,
     /// The share of its strength the car has left, 0 to 1.
     pub health: f32,
+    /// What colour it is. `None` in a save from before that was kept.
+    pub look: Option<CarLook>,
 }
 
 /// A session as it was when it was saved.
@@ -62,6 +67,12 @@ pub struct SaveGame {
     /// Which of those things they wear and hold. Empty in a save from
     /// before that was kept.
     pub in_use: Vec<String>,
+    /// The errand they are on, if any. `None` in a save from before errands
+    /// were kept.
+    pub errand: Option<KeptErrand>,
+    /// What people think of them: the number each is known by, and from -1
+    /// for the worst to 1. Empty in a save from before that was kept.
+    pub regard: Vec<(u64, f32)>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
@@ -141,6 +152,14 @@ impl SaveGame {
         for item in &self.in_use {
             to.string(item);
         }
+        write_errand(&mut to, self.errand.as_ref());
+        if let Some(car) = &self.car {
+            to.u8(u8::from(car.look.is_some()));
+            if let Some(look) = &car.look {
+                look.write(&mut to);
+            }
+        }
+        write_regard(&mut to, &self.regard);
         to.into_bytes()
     }
 
@@ -186,6 +205,7 @@ impl SaveGame {
                         height_m: None,
                         heading_rad: from.f64()?,
                         health: from.f32()?,
+                        look: None,
                     };
                     let sound = car.latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
                         && car.longitude_rad.abs() <= std::f64::consts::PI
@@ -218,6 +238,26 @@ impl SaveGame {
                 in_use.push(from.string()?.to_owned());
             }
         }
+        let errand = if version >= 5 {
+            read_errand(&mut from)?.ok_or(SaveError::BadValue("an errand that cannot be"))?
+        } else {
+            None
+        };
+        if let Some(car) = car.as_mut().filter(|_| version >= 5) {
+            car.look = match from.u8()? {
+                0 => None,
+                1 => Some(
+                    CarLook::read(&mut from)?
+                        .ok_or(SaveError::BadValue("a car of no colour there is"))?,
+                ),
+                _ => return Err(SaveError::BadValue("a colour neither there nor not")),
+            };
+        }
+        let regard = if version >= 5 {
+            read_regard(&mut from)?.ok_or(SaveError::BadValue("what nobody can think"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -241,6 +281,8 @@ impl SaveGame {
             money_cents,
             belongings,
             in_use,
+            errand,
+            regard,
             damage,
             car,
         })
@@ -302,6 +344,16 @@ mod tests {
             money_cents: -1_250,
             belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
             in_use: vec!["sun-hat".to_owned()],
+            errand: Some(KeptErrand {
+                asked_by: 77,
+                shop: "Palm Kite Cafe".to_owned(),
+                latitude_rad: 0.5938,
+                longitude_rad: -2.0681,
+                height_m: 8.0,
+                pays_cents: 850,
+                left_s: 240.0,
+            }),
+            regard: vec![(5, -0.6), (77, 0.4)],
             damage,
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
@@ -309,6 +361,10 @@ mod tests {
                 height_m: Some(1.5),
                 heading_rad: 2.5,
                 health: 0.4,
+                look: Some(CarLook {
+                    made_rgb: [0.6, 0.1, 0.1],
+                    now_rgb: [0.1, 0.2, 0.5],
+                }),
             }),
         }
     }
@@ -343,12 +399,34 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
+    /// Takes out what else came with errands: the car's colour and what
+    /// people think. They leave a byte each.
+    fn forget_the_rest(save: &mut SaveGame) {
+        save.regard.clear();
+        if let Some(car) = &mut save.car {
+            car.look = None;
+        }
+    }
+
+    #[test]
+    fn a_save_from_before_errands_were_kept_still_reads() {
+        let mut save = sample();
+        save.errand = None;
+        forget_the_rest(&mut save);
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 3);
+        bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
     #[test]
     fn a_save_from_before_things_were_in_use_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 1);
+        bytes.truncate(bytes.len() - 4);
         bytes[4..8].copy_from_slice(&3_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
     }
@@ -357,14 +435,17 @@ mod tests {
     fn a_save_from_before_heights_were_kept_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
         save.height_m = None;
         if let Some(car) = &mut save.car {
             car.height_m = None;
         }
-        // A version 2 save is a version 4 save without the last three bytes,
-        // which say whether the heights are known and what is in use.
+        // A version 2 save is a version 5 save without the last six bytes,
+        // which say whether the heights are known, what is in use, whether
+        // there is an errand, what colour the car is and what people think.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 3);
+        bytes.truncate(bytes.len() - 6);
         bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
         let mut odd = sample();
@@ -376,13 +457,15 @@ mod tests {
     fn a_save_from_before_cars_were_kept_still_reads() {
         let mut save = sample();
         save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a version 4 save without the last three bytes,
-        // which say whether there is a car, whether the height is known and
-        // what is in use.
+        // A version 1 save is a version 5 save without the last five bytes,
+        // which say whether there is a car, whether the height is known, what
+        // is in use, whether there is an errand and what people think.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 3);
+        bytes.truncate(bytes.len() - 5);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -392,16 +475,19 @@ mod tests {
             height_m: None,
             heading_rad: 0.0,
             health: 1.5,
+            look: None,
         });
         assert!(SaveGame::decode(&save.encode()).is_err());
         let bytes = SaveGame {
             car: None,
             height_m: None,
             in_use: Vec::new(),
+            errand: None,
+            regard: Vec::new(),
             ..sample()
         }
         .encode();
-        assert_eq!(bytes[bytes.len() - 3..], [0, 0, 0]);
+        assert_eq!(bytes[bytes.len() - 4..], [0, 0, 0, 0]);
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

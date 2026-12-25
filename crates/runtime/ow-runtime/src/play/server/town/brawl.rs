@@ -15,7 +15,7 @@ use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
-use ow_agents::{Composure, ConflictRules, Thrown};
+use ow_agents::{Composure, ConflictRules, Deed, Thrown};
 use ow_bodies::{Bout, Injuries, Region, StrikeRules, landed};
 use ow_character::Mode;
 use ow_entity::World;
@@ -477,6 +477,7 @@ impl PlayServer {
         let Some(person) = self.town.people.get_mut(index) else {
             return;
         };
+        let id = person.id;
         let name = given(&person.identity).to_owned();
         let at = person.place;
         let floored = person.fighter.injuries.floors(&rules);
@@ -493,6 +494,7 @@ impl PlayServer {
             person.foe = Some(peer);
             fights = true;
         }
+        self.note_deed(peer, id, Deed::Harmed);
         // Whoever does not strike back runs, and so do those who saw it.
         self.town.frighten(at, conflict.push_seen_within_m);
         let follows = self.offend(peer, dealt.heat, context);
@@ -665,6 +667,9 @@ impl PlayServer {
             player.attention.make_amends(self.town.law.first_aid_amends);
         }
         person.composure = Composure::Down { left_s: 0.0 };
+        player
+            .regard
+            .note(person.id, Deed::Helped, &self.town.regard);
         let said = if treated {
             format!("You gave {name} first aid. They are getting up.")
         } else {
