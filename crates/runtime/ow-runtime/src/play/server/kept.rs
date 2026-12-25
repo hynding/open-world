@@ -13,7 +13,7 @@ use ow_session::{HandedRide, KeptCraft, MAX_KEPT_CRAFTS, RideKind};
 const STANDS_IN_WITHIN_M: f64 = 2.0 * THEIRS_WITHIN_M;
 
 /// What a vehicle is called in a save, or nothing for a wreck.
-fn kind_of(craft: &Craft) -> Option<RideKind> {
+pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
     Some(match craft {
         Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } if *wrecked => {
             return None;
@@ -22,6 +22,7 @@ fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Helicopter { .. } => RideKind::Helicopter,
         Craft::Boat(_) => RideKind::Boat,
         Craft::Dinghy(_) => RideKind::Dinghy,
+        Craft::JetSki(_) => RideKind::JetSki,
         Craft::Bike(_) => RideKind::Motorcycle,
         Craft::Cycle(_) => RideKind::Bicycle,
         Craft::Sub(_) => RideKind::Submersible,
@@ -29,7 +30,7 @@ fn kind_of(craft: &Craft) -> Option<RideKind> {
 }
 
 /// Which of the vehicles a session puts out near its start is of a kind. The
-/// dinghy comes with the boat.
+/// dinghy and the jet ski come with the boat.
 fn put_out_as(kind: RideKind) -> Option<usize> {
     match kind {
         RideKind::Aeroplane => Some(0),
@@ -38,7 +39,7 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         RideKind::Submersible => Some(3),
         RideKind::Bicycle => Some(4),
         RideKind::Helicopter => Some(5),
-        RideKind::Dinghy => None,
+        RideKind::Dinghy | RideKind::JetSki => None,
     }
 }
 

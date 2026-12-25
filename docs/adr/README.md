@@ -120,3 +120,4 @@ core crate, and any exception to the engineering standards.
 | [0157](0157-aircraft-burn-fuel-and-rides-are-kept.md) | Aircraft burn fuel, and what a player rides is kept |
 | [0158](0158-shots-put-street-lamps-out.md) | Shots put street lamps out |
 | [0159](0159-players-walk-into-their-houses.md) | Players walk into the houses they own |
+| [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |

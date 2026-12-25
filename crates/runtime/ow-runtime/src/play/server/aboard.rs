@@ -76,6 +76,7 @@ impl PlayServer {
             look: context.world.get::<Appearance>(unit.entity)?.clone(),
             heel_rad: match &unit.craft {
                 Craft::Dinghy(dinghy) => dinghy.heel_rad as f32,
+                Craft::JetSki(ski) => ski.lean_rad as f32,
                 _ => 0.0,
             },
         })

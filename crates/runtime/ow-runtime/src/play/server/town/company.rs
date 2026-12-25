@@ -567,8 +567,8 @@ impl PlayServer {
                     | Craft::Sub(_)
                     | Craft::Plane { .. }
                     | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
-                    // One sits behind whoever rides a motorcycle.
-                    Craft::Bike(_) => (GETS_IN_WITHIN_M, 1),
+                    // One sits behind whoever rides a motorcycle or jet ski.
+                    Craft::Bike(_) | Craft::JetSki(_) => (GETS_IN_WITHIN_M, 1),
                     Craft::Cycle(_) | Craft::Dinghy(_) => return None,
                 };
             } else if let Some(seat) = player.bus {

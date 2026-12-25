@@ -21,6 +21,8 @@ rule_struct! {
         plane_tank_l: 100.0,
         /// How much a helicopter's tanks hold, in litres.
         helicopter_tank_l: 180.0,
+        /// How much a jet ski's tank holds, in litres.
+        jet_ski_tank_l: 60.0,
         /// The share of the energy in petrol an engine turns into work, 0 to 1.
         engine_share: 0.25,
         /// What an engine burns standing still, in litres per hour.

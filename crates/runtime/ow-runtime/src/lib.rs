@@ -13,6 +13,7 @@ mod client;
 pub mod earth;
 mod fairground;
 mod helicopter_mesh;
+mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
 mod origin;

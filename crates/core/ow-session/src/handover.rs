@@ -143,11 +143,13 @@ pub enum RideKind {
     Helicopter,
     /// A sailing dinghy.
     Dinghy,
+    /// A jet ski.
+    JetSki,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -155,6 +157,7 @@ impl RideKind {
         Self::Aeroplane,
         Self::Helicopter,
         Self::Dinghy,
+        Self::JetSki,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -167,6 +170,7 @@ impl RideKind {
             Self::Aeroplane => 5,
             Self::Helicopter => 6,
             Self::Dinghy => 7,
+            Self::JetSki => 8,
         }
     }
 
@@ -183,7 +187,10 @@ impl RideKind {
 
     /// True for what lies on or in the water and can go astern there.
     pub fn floats(self) -> bool {
-        matches!(self, Self::Boat | Self::Submersible | Self::Dinghy)
+        matches!(
+            self,
+            Self::Boat | Self::Submersible | Self::Dinghy | Self::JetSki
+        )
     }
 
     /// True for what flies, and so can be told from what stands on the
