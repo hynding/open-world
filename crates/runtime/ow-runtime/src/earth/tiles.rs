@@ -66,7 +66,7 @@ impl TileInbox {
     }
 
     /// Collects the jobs that have finished since the last time.
-    fn collect_jobs(&mut self, ports: &mut ClientPorts) {
+    pub(crate) fn collect_jobs(&mut self, ports: &mut ClientPorts) {
         let finished = ports.task.poll().into_iter();
         self.jobs
             .extend(finished.map(|(id, output)| (id, output, false)));
@@ -74,7 +74,7 @@ impl TileInbox {
 
     /// Takes one finished job for which `wanted` gives something, with what
     /// it gives.
-    fn take_job<T>(
+    pub(crate) fn take_job<T>(
         &mut self,
         mut wanted: impl FnMut(TaskId) -> Option<T>,
     ) -> Option<(T, TaskOutput)> {

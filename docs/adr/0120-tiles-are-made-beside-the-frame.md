@@ -27,6 +27,9 @@ triangles of a new mesh.
   places one of each layer a tick, since cars and people settle on each.
 - Damage may change while a tile is being made. Placing it looks at what is
   damaged by then and makes again only what differs.
+- The near-by look of a tile's buildings and trees (0093) is a job as well,
+  one tile at a time. A look made before something in the tile was damaged is
+  thrown away.
 - Where the task port runs jobs inline, as in a browser page, the client makes
   no more in a frame than 16 KB of built tiles, and the server one tile of
   each layer a tick.
