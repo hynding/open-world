@@ -36,8 +36,20 @@ shapes, only the tiles it draws.
   in two unreliable messages. They are taken in only as a pair from the
   same tick, so a late or lost one does not make the figure jump. The
   drawn place closes on its target at 20 a second and jumps past 4 m.
-- **Only on foot, only across a network.** In a vehicle, in the air or in
-  the water the player is drawn as before. A local session is not led.
+- **Swimming too** (2026-12-25). In the water the same motor swims in
+  open sea. Only the way over the water is led: how deep a swimmer goes
+  is left to the server.
+- **Driving too** (2026-12-25). `CarLead` drives a shadow of the player's
+  car, the server's own car model on a flat road, under the same
+  controls, grip and damage. The car is drawn where the server last had
+  it, moved on by what the shadow has done since the newest answered
+  controls. Trust would not do for a car, which has a speed to keep: each
+  time the server is heard, how fast the real car went and turned is set
+  against the shadow over the same controls, and half the difference is
+  put right, or all of it past 4 m/s, which means the car has hit
+  something. What was drawn is never moved at once but settles, within
+  half a second, unless it is more than 12 m out.
+- **Only across a network.** A local session is not led.
 
 ## Consequences
 
@@ -56,5 +68,14 @@ shapes, only the tiles it draws.
   and the realistic ones are kept. It also says where players start: a
   new player's camera waits over that place and faces the way the server
   starts them, whatever start the client was given.
-- Vehicles, flight and swimming are not led. Driving at 150 ms each way
-  still answers late.
+- `check_swim_lead`: a stroke shows 0.12 s after the key, down from
+  0.42 s.
+- `check_drive_lead`: the pedal shows after 0.20 s, down from 0.45 s, and
+  most of that is the engine. Through a drive of pulling away, steering,
+  braking and backing up at up to 18 m/s, the car is drawn within 0.35 m
+  of where the server has it when those controls arrive. Without the lead
+  it was up to 5.1 m out.
+- A driver who hits a wall sees the car go on into it for as long as the
+  news takes, up to a few metres at speed, and then come back.
+- Aircraft, boats, bicycles, the submersible and diving are not led, and
+  still answer late over a poor link.

@@ -13,6 +13,10 @@
 //! and people ([`Seen`]). Walls, trees and vehicles drawn from models it
 //! cannot see, and there the server's answer brings it back.
 
+mod drive;
+
+pub(crate) use drive::{CarLead, car_controls};
+
 use ow_character::{Blocked, Character, CharacterRules, Ground, Intent, Mode, Surroundings};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Vec3};
@@ -150,22 +154,28 @@ fn by_box(
     ((0.0..=1.0).contains(&enter) && enter <= leave).then(|| blocked(enter * length, face))
 }
 
-/// Level ground with only what the client is shown standing on it.
+/// How far under a led swimmer the bottom is taken to be, in metres: out
+/// of reach, since the server says when they can stand.
+const SWUM_OVER_M: f64 = 100.0;
+
+/// Level ground, or water too deep to stand in, with only what the client
+/// is shown standing on it.
 struct ShownGround<'a> {
     seen: &'a [Seen],
     rules: &'a CharacterRules,
+    afloat: bool,
 }
 
 impl Surroundings for ShownGround<'_> {
     fn ground(&self, _east_m: f64, _south_m: f64, _below_m: f64) -> Option<Ground> {
         Some(Ground {
-            height_m: 0.0,
+            height_m: if self.afloat { -SWUM_OVER_M } else { 0.0 },
             normal: Vec3::Y,
         })
     }
 
     fn water_m(&self, _east_m: f64, _south_m: f64) -> Option<f64> {
-        None
+        self.afloat.then_some(self.rules.height_m)
     }
 
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
@@ -200,10 +210,11 @@ fn at_or_before(a: u32, b: u32) -> bool {
     b.wrapping_sub(a) < u32::MAX / 2
 }
 
-/// The lead of a client's own player on foot.
+/// The lead of a client's own player on foot or swimming.
 pub(crate) struct OwnLead {
     rules: CharacterRules,
-    /// Someone walking on open ground under the same controls.
+    /// Someone walking on open ground, or swimming in open water, under
+    /// the same controls.
     shadow: Character,
     unanswered: VecDeque<Unanswered>,
     /// The newest sequence the server has answered, and where it had
@@ -243,7 +254,7 @@ impl OwnLead {
         Ok(())
     }
 
-    /// Forgets everything: the player is not on foot, or not led.
+    /// Forgets everything: the player is neither on foot nor swimming, or not led.
     pub(crate) fn rest(&mut self) {
         self.unanswered.clear();
         self.answered = None;
@@ -255,15 +266,25 @@ impl OwnLead {
 
     /// Notes controls as they are sent. `seconds` is how long they
     /// stand for and `stamina` the share of stamina the server last
-    /// said the player has, 0 to 1.
-    pub(crate) fn sent(&mut self, input: &PlayerInput, seconds: f64, stamina: f64, seen: &[Seen]) {
+    /// said the player has, 0 to 1. `afloat` is whether the server last
+    /// had the player swimming. How deep a swimmer goes is left to the
+    /// server; only the way over the water is led.
+    pub(crate) fn sent(
+        &mut self,
+        input: &PlayerInput,
+        seconds: f64,
+        stamina: f64,
+        afloat: bool,
+        seen: &[Seen],
+    ) {
         let seconds = if seconds.is_finite() {
             seconds.clamp(0.0, 0.25)
         } else {
             0.0
         };
         self.shadow.position = DVec3::ZERO;
-        self.shadow.mode = Mode::OnFoot;
+        self.shadow.velocity.y = 0.0;
+        self.shadow.mode = if afloat { Mode::Swimming } else { Mode::OnFoot };
         self.shadow.stamina_s = stamina.clamp(0.0, 1.0) * self.rules.stamina_s;
         let intent = Intent {
             forward: input.forward,
@@ -276,6 +297,7 @@ impl OwnLead {
         let around = ShownGround {
             seen,
             rules: &self.rules,
+            afloat,
         };
         self.shadow.step(seconds, &intent, &self.rules, &around);
         let step_m = DVec3::new(self.shadow.position.x, 0.0, self.shadow.position.z);
@@ -491,7 +513,7 @@ mod tests {
                         other => other,
                     })
                     .collect();
-                lead.sent(&forward(sequence), DT, 1.0, &now);
+                lead.sent(&forward(sequence), DT, 1.0, false, &now);
                 gone_m + lead.unanswered.back().map_or(0.0, |last| -last.step_m.z)
             })
         };
@@ -515,7 +537,7 @@ mod tests {
         let mut lead = OwnLead::new();
         lead.heard(0, origin);
         for sequence in 1..=18 {
-            lead.sent(&forward(sequence), DT, 1.0, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
         }
         // A third of a second of walking north, none of it answered.
         let mut shown = origin;
@@ -528,6 +550,21 @@ mod tests {
     }
 
     #[test]
+    fn a_swimmer_is_led_at_a_swimmers_pace() {
+        let start = Geodetic::from_degrees(34.0, -118.5, 0.0).to_ecef();
+        let ahead_m = |afloat: bool| {
+            let mut lead = OwnLead::new();
+            lead.heard(0, start);
+            for sequence in 1..=48 {
+                lead.sent(&forward(sequence), DT, 1.0, afloat, &[]);
+            }
+            (lead.place(10.0).unwrap() - start).length()
+        };
+        let (swum, walked) = (ahead_m(true), ahead_m(false));
+        assert!(swum > 0.2 && swum < walked * 0.8, "{swum} {walked}");
+    }
+
+    #[test]
     fn a_server_with_quicker_rules_is_led_by_them() {
         let arcade = CharacterRules::arcade();
         let gone_m = |rules: Option<&RuleSet>| {
@@ -536,7 +573,7 @@ mod tests {
                 lead.play_by(rules).unwrap();
             }
             for sequence in 1..=60 {
-                lead.sent(&forward(sequence), DT, 1.0, &[]);
+                lead.sent(&forward(sequence), DT, 1.0, false, &[]);
             }
             let last = lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
             last.length() / DT
@@ -562,7 +599,7 @@ mod tests {
         lead.heard(0, origin);
         let mut walked = DVec3::ZERO;
         for sequence in 1..=120 {
-            lead.sent(&forward(sequence), DT, 1.0, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
             walked += lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
         }
         // The server agrees with every step.
@@ -581,7 +618,7 @@ mod tests {
         // Two seconds of pushing forward while the server holds the
         // player still, answering 18 frames late.
         for sequence in 1..=120u32 {
-            lead.sent(&forward(sequence), DT, 1.0, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
             if sequence > 18 {
                 lead.heard(sequence - 18, origin);
             }
@@ -599,7 +636,7 @@ mod tests {
         assert!(lead.place(DT).is_none());
         lead.heard(0, origin);
         for sequence in 1..=600 {
-            lead.sent(&forward(sequence), DT, 1.0, &[]);
+            lead.sent(&forward(sequence), DT, 1.0, false, &[]);
         }
         let held: f64 = lead.unanswered.iter().map(|one| one.seconds).sum();
         assert!(held <= LEAD_KEPT_S + 1e-9, "{held}");

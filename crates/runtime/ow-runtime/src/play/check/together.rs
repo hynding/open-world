@@ -30,11 +30,11 @@ const LOSS: f64 = 0.02;
 const BYTES_PER_SECOND_MOST: f64 = 24_000.0;
 /// The farthest a walking player may move on a screen between two
 /// frames, in metres: a walk covers 0.07 m in one.
-const STEP_MOST_M: f64 = 0.25;
+pub(super) const STEP_MOST_M: f64 = 0.25;
 /// The furthest a walking player may be drawn from where the server has
 /// them at that moment, in metres: a little more than the delay one way
 /// at a run.
-const OWN_AHEAD_MOST_M: f64 = 1.0;
+pub(super) const OWN_AHEAD_MOST_M: f64 = 1.0;
 /// The reach of interest in the last part of the check, in metres.
 const REACH_M: f64 = 10.0;
 /// How long everyone walks, in seconds.
@@ -254,7 +254,7 @@ impl Table {
 
     /// How far, at worst, any player's own screen has them from where
     /// the server has them at this moment, in metres.
-    fn own_from_server_m(&self) -> f64 {
+    pub(super) fn own_from_server_m(&self) -> f64 {
         let Some(eyes) = self.server.world().resource::<crate::Eyes>() else {
             return 0.0;
         };

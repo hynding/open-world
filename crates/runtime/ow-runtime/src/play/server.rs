@@ -89,8 +89,6 @@ const LYING_LIFT_M: f64 = 0.2;
 /// How far to the left of a car the player who saved at its wheel wakes,
 /// in metres.
 const WAKE_BESIDE_CAR_M: f64 = 2.5;
-/// The speed below which reverse is selected by pulling back, in metres per second.
-const REVERSE_BELOW_M_S: f32 = 1.0;
 /// The distance the physics origin may lag behind the players, in metres.
 const ORIGIN_LAG_M: f64 = 1_500.0;
 /// The distance over which the slope of the terrain is measured, in metres.
@@ -1343,22 +1341,9 @@ impl PlayServer {
                     ..CarControls::default()
                 },
                 Some(input) => {
-                    let pull = -input.forward.min(0.0);
-                    let reversing = pull > 0.0 && forward_speed < REVERSE_BELOW_M_S;
                     // A damaged car limps and a wrecked one does not go.
                     let power = ow_destruction::power_left(unit.health, &self.damage.rules) as f32;
-                    CarControls {
-                        throttle: power
-                            * if reversing {
-                                pull
-                            } else {
-                                input.forward.max(0.0)
-                            },
-                        brake: if reversing { 0.0 } else { pull },
-                        steer: input.right,
-                        handbrake: input.jump,
-                        reverse: reversing,
-                    }
+                    crate::play::lead::car_controls(&input, forward_speed, power)
                 }
             };
 

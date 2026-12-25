@@ -1,8 +1,8 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::{OwnLead, Seen};
+use crate::play::lead::{CarLead, OwnLead, Seen};
 use crate::{ClientPorts, OriginTracker, Presenter};
-use ow_destruction::DamageBook;
+use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::Vec3;
 use ow_port_net::{Delivery, NetEvent};
@@ -15,6 +15,7 @@ use ow_session::{
     PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn,
     Update, Welcome, message_kind,
 };
+use ow_vehicles::CarRules;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
@@ -60,6 +61,8 @@ pub struct ClientContext<'a> {
     pub elapsed_seconds: f64,
     origin: &'a mut OriginTracker,
     lead: &'a mut OwnLead,
+    car_lead: &'a mut CarLead,
+    breaking: &'a DestructionRules,
     seen_tick: u64,
     exit_requested: &'a mut bool,
 }
@@ -73,17 +76,26 @@ impl ClientContext<'_> {
             seen_tick: self.seen_tick,
             ..*input
         };
-        if self
-            .status
-            .is_some_and(|status| status.activity == PlayerActivity::OnFoot)
-        {
+        let activity = self.status.map(|status| status.activity);
+        let afloat = activity == Some(PlayerActivity::Swimming);
+        if afloat || activity == Some(PlayerActivity::OnFoot) {
             let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
             let seen = self
                 .status
                 .and_then(|status| status.follow)
                 .map(|own| seen_around(self.snapshot, own))
                 .unwrap_or_default();
-            self.lead.sent(input, self.elapsed_seconds, stamina, &seen);
+            self.lead
+                .sent(input, self.elapsed_seconds, stamina, afloat, &seen);
+        }
+        if let Some(status) = self
+            .status
+            .filter(|status| status.activity == PlayerActivity::Driving)
+        {
+            let health = 1.0 - f64::from(status.vehicle_damage);
+            let power = ow_destruction::power_left(health, self.breaking) as f32;
+            let grip = status.weather.grip() as f32;
+            self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
         let _ = self
             .ports
@@ -139,6 +151,10 @@ pub struct Client {
     view: ClientView,
     /// The lead of this client's own player over a slow link.
     lead: OwnLead,
+    /// The lead of the car this client's own player drives over one.
+    car_lead: CarLead,
+    /// The server's rules of breaking, for how a damaged car goes.
+    breaking: DestructionRules,
     session: SessionNews,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
@@ -163,6 +179,8 @@ impl Client {
             snapshot: Snapshot::default(),
             view: ClientView::new(),
             lead: OwnLead::new(),
+            car_lead: CarLead::new(CarRules::realistic()),
+            breaking: DestructionRules::default(),
             session: SessionNews::default(),
             identity: None,
             handed: false,
@@ -195,6 +213,8 @@ impl Client {
         self.snapshot = Snapshot::default();
         self.view = ClientView::new();
         self.lead = OwnLead::new();
+        self.car_lead = CarLead::new(CarRules::realistic());
+        self.breaking = DestructionRules::default();
         self.status = None;
         self.session.welcome = None;
         self.session.refusal = None;
@@ -301,8 +321,12 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Welcome) => Welcome::decode(&bytes)
                     .map(|welcome| {
-                        let told = RuleSet::parse(&welcome.rules)
-                            .and_then(|rules| self.lead.play_by(&rules));
+                        let told = RuleSet::parse(&welcome.rules).and_then(|rules| {
+                            self.breaking = DestructionRules::default();
+                            self.breaking.apply(&rules)?;
+                            self.car_lead.play_by(&rules)?;
+                            self.lead.play_by(&rules)
+                        });
                         if let Err(error) = told {
                             self.ports.telemetry.log(
                                 Severity::Warning,
@@ -361,14 +385,56 @@ impl Client {
         &self.damage
     }
 
-    /// Draws this client's own player, on foot over a slow link, ahead
-    /// of where the server last had them by the controls it has not yet
-    /// answered.
+    /// Draws the car this client's own player drives over a slow link
+    /// ahead of where the server last had it, by the controls it has not
+    /// yet answered.
+    fn lead_own_car(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|status| status.activity == PlayerActivity::Driving)
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                let rotation = self.view.newest_rotation(own)?;
+                Some((own, status.input_sequence, status.tick, place_m, rotation))
+            });
+        let Some((own, sequence, tick, place_m, rotation)) = led else {
+            self.car_lead.rest();
+            return;
+        };
+        if tick == self.view.newest_tick() {
+            let at_s = tick as f64 / self.view.tick_hz().max(1.0);
+            self.car_lead.heard(sequence, at_s, place_m, rotation);
+        }
+        let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
+            return;
+        };
+        if let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        {
+            entity.transform.translation = place_m;
+            entity.transform.rotation = rotation;
+        }
+    }
+
+    /// Draws this client's own player, on foot or swimming over a slow
+    /// link, ahead of where the server last had them by the controls it
+    /// has not yet answered.
     fn lead_own_player(&mut self, elapsed_seconds: f64) {
         let led = self
             .status
             .as_ref()
-            .filter(|status| status.activity == PlayerActivity::OnFoot)
+            .filter(|status| {
+                matches!(
+                    status.activity,
+                    PlayerActivity::OnFoot | PlayerActivity::Swimming
+                )
+            })
             .filter(|_| self.view.delay_seconds() > 0.0)
             .and_then(|status| {
                 let own = status.follow?;
@@ -407,6 +473,7 @@ impl Client {
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);
+            self.lead_own_car(elapsed_seconds);
         }
         if let Err(error) = self
             .presenter
@@ -425,6 +492,8 @@ impl Client {
             modules,
             origin,
             lead,
+            car_lead,
+            breaking,
             snapshot,
             status,
             session,
@@ -447,6 +516,8 @@ impl Client {
             elapsed_seconds,
             origin,
             lead,
+            car_lead,
+            breaking,
             seen_tick,
             exit_requested,
         };
