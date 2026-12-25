@@ -158,6 +158,9 @@ pub(crate) struct DrawnBuilt {
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Arc<Vec<Building>>,
     places: Arc<Vec<Place>>,
+    /// What stands along the tile's streets and on its roofs, kept for the
+    /// landing places among it.
+    standing: Arc<Vec<ow_built::Standing>>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -369,12 +372,15 @@ fn buildings_of(
     buildings: &[Building],
     places: &[Place],
     roads: &[Road],
+    standing: &[ow_built::Standing],
     breached: &[(u32, u32)],
     near: bool,
 ) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
     // The doors of those without a place look on the roads.
     tile.roads = roads.to_vec();
+    // The landing places lie on their roofs.
+    tile.standing = standing.to_vec();
     tile.buildings = buildings.to_vec();
     tile.places = places.to_vec();
     let lost = |index| lost_walls_of(breached, index);
@@ -687,6 +693,7 @@ impl BuiltContent {
             &drawn.buildings,
             &drawn.places,
             &drawn.roads,
+            &drawn.standing,
             &breached,
             drawn.near,
         );
@@ -711,11 +718,12 @@ impl DrawnBuilt {
     fn look(&self, id: TileId, near: bool) -> impl FnOnce() -> MadeLook + Send + 'static {
         let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
+        let standing = Arc::clone(&self.standing);
         let (felled, breached) = (self.felled.clone(), self.breached.clone());
         move || MadeLook {
             near,
             trees: trees_of(id, &trees, &felled, near),
-            buildings: buildings_of(id, &buildings, &places, &roads, &breached, near),
+            buildings: buildings_of(id, &buildings, &places, &roads, &standing, &breached, near),
             felled,
             breached,
         }
@@ -832,6 +840,7 @@ fn make(
             felled,
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
+            standing: Arc::new(tile.standing),
             breached,
             lights,
             fittings: things,
@@ -1416,6 +1425,7 @@ mod tests {
                 &tile.buildings,
                 &tile.places,
                 &tile.roads,
+                &tile.standing,
                 breached,
                 true,
             )

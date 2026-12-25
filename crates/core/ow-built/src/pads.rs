@@ -77,7 +77,7 @@ pub(crate) fn add_pads(mesh: &mut BuiltMesh, tile: &BuiltTile) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::{buildings_look_as, buildings_mesh};
+    use crate::mesh::{buildings_mesh, buildings_mesh_as};
     use crate::tile::Standing;
     use crate::tile::tests::sample;
     use ow_geo::Geodetic;
@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn a_pad_is_drawn_flat_and_facing_up_and_is_nothing_to_run_into() {
         let mut tile = sample();
-        let (solid, before) = (buildings_mesh(&tile), buildings_look_as(&tile, &|_| 0));
+        let (solid, before) = (buildings_mesh(&tile), buildings_mesh_as(&tile, &|_| 0));
         let point = tile.buildings[0].footprint[0];
         tile.standing = vec![Standing {
             kind: FittingKind::Helipad,
@@ -99,7 +99,7 @@ mod tests {
                 .iter()
                 .all(|thing| thing.kind != FittingKind::Helipad)
         );
-        let with = buildings_look_as(&tile, &|_| 0);
+        let with = buildings_mesh_as(&tile, &|_| 0);
         let up = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 80.0)
             .to_ecef()
             .normalize_or(ow_math::DVec3::Y);

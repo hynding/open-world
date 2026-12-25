@@ -22,8 +22,9 @@ movements of three controls at once, all the time.
 - W and S lean it, A and D turn it, Space climbs and C descends, as with the
   jetpack. The plan had W and S on the collective and the lean on the mouse,
   but the mouse looks round here.
-- It stands on its skids 18 m behind the start's aeroplane, on roofs and on
-  any ground that is nearly level. It is wrecked by a hard landing, water, a
+- It stands on its skids 18 m behind the start's aeroplane, or in a town at
+  the nearest place with 7 m clear of buildings, roads and trees. It lands on
+  roofs and on any ground that is nearly level. It is wrecked by a hard landing, water, a
   steep slope, a wall at speed, and by its rotor touching anything, a ceiling
   included.
 - The client flies its own shadow of it, as with the other craft. The rotor is

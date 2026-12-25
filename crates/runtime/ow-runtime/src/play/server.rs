@@ -54,6 +54,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
+mod open_ground;
 mod pads;
 mod trains;
 mod trams;

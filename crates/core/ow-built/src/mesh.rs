@@ -1035,15 +1035,25 @@ fn add_building(
     }
 }
 
-/// The mesh of every building in a tile.
+/// The mesh of every building in a tile, with nothing that only lies on it.
 pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
-    buildings_mesh_as(tile, &|_| 0)
+    let mut mesh = buildings_only(tile, &|_| 0);
+    mesh.bare_from_here();
+    mesh
 }
 
 /// The mesh of the buildings in a tile, each with the wall sections
 /// knocked out that `lost_walls` names, one bit a section, when asked
-/// with the building's place in the tile's list.
+/// with the building's place in the tile's list. The landing places on them
+/// and on the ground are drawn too.
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+    let mut mesh = buildings_only(tile, lost_walls);
+    add_pads(&mut mesh, tile);
+    mesh.bare_from_here();
+    mesh
+}
+
+fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, building) in tile.buildings.iter().enumerate() {
         let places: Vec<&Place> = tile
@@ -1056,7 +1066,6 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
         add_building(&mut mesh, building, &places, lost, near);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
-    mesh.bare_from_here();
     mesh
 }
 
@@ -1066,7 +1075,6 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
-    add_pads(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
 }
