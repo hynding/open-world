@@ -787,8 +787,10 @@ impl EarthViewer {
         // coarse tile can be hundreds of metres out. A line that could not
         // say is written again when the ground arrives.
         let drawn = terrain.is_some_and(TerrainLayer::is_settled);
-        let above = ground_m(place.latitude_rad, place.longitude_rad)
-            .filter(|_| drawn)
+        let changed = play.activity != Some(status.activity);
+        let above = (drawn && (changed || !play.height_logged))
+            .then_some(place)
+            .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
             .map(|ground| {
                 // A pier's deck, or a flat roof, is ground to whoever is on it.
                 let top = self.built.as_ref().and_then(|built| {
@@ -796,7 +798,6 @@ impl EarthViewer {
                 });
                 place.height_m - top.map_or(ground, |top| top.max(ground))
             });
-        let changed = play.activity != Some(status.activity);
         if changed || (above.is_some() && !play.height_logged) {
             play.activity = Some(status.activity);
             play.height_logged = above.is_some();
@@ -922,7 +923,8 @@ impl EarthViewer {
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
-            let roads = self.built.iter().flat_map(BuiltLayer::roads);
+            let area = play.hud.map_mut().reach(place);
+            let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
             play.hud.map_mut().draw(
                 place,
@@ -1178,7 +1180,9 @@ impl ClientModule for EarthViewer {
         let view = self.camera.view(context.viewport);
         self.inbox.collect(context.ports);
         if let Some(terrain) = &mut self.terrain {
-            terrain.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.terrain", |ports| {
+                terrain.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = terrain.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
@@ -1200,7 +1204,9 @@ impl ClientModule for EarthViewer {
                     );
                 }
             }
-            built.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.built", |ports| {
+                built.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = built.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("built.tiles_shown", stats.shown as f64);
@@ -1240,6 +1246,7 @@ impl ClientModule for EarthViewer {
         }
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
+        let span = context.ports.telemetry.begin_span("client.interface");
         let _ = context.ports.ui.submit(self.interface(
             &view,
             context.viewport,
@@ -1248,6 +1255,7 @@ impl ClientModule for EarthViewer {
             context.session,
             context.snapshot,
         ));
+        context.ports.telemetry.end_span(span);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);

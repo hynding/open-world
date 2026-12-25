@@ -4,7 +4,7 @@ use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{
-    Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
 use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
@@ -16,7 +16,7 @@ use ow_built::{
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
@@ -170,6 +170,9 @@ pub(crate) struct DrawnBuilt {
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Vec<Road>,
+    /// The least rectangle that holds every point of those roads, when
+    /// there are any.
+    roads_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
     /// Where the lamps of the rooms of its shops are, in Earth-centred
@@ -691,70 +694,171 @@ impl BuiltContent {
     }
 }
 
+/// Everything there is to a built tile before the renderer has it.
+pub(crate) struct MadeBuilt {
+    /// The tile as it will be held, with no parts yet.
+    drawn: DrawnBuilt,
+    /// The meshes of its parts.
+    meshes: Vec<(Part, BuiltMesh)>,
+    /// The size of the tile's file, in bytes.
+    file_bytes: u64,
+    low_m: f64,
+    high_m: f64,
+}
+
+/// The least rectangle that holds every point of some roads.
+fn extent_of(roads: &[Road]) -> Option<GeoRect> {
+    roads
+        .iter()
+        .flat_map(|road| &road.points)
+        .map(|point| {
+            let latitude_rad = point.point.latitude_deg.to_radians();
+            let longitude_rad = point.point.longitude_deg.to_radians();
+            GeoRect {
+                west_rad: longitude_rad,
+                south_rad: latitude_rad,
+                east_rad: longitude_rad,
+                north_rad: latitude_rad,
+            }
+        })
+        .reduce(|all, one| GeoRect {
+            west_rad: all.west_rad.min(one.west_rad),
+            south_rad: all.south_rad.min(one.south_rad),
+            east_rad: all.east_rad.max(one.east_rad),
+            north_rad: all.north_rad.max(one.north_rad),
+        })
+}
+
+/// What was not as built in a tile when making it began.
+struct Damaged {
+    felled: Vec<(u32, TreeLook)>,
+    breached: Vec<(u32, u32)>,
+    lights_down: Vec<u32>,
+}
+
+/// Makes everything of a built tile that takes any time.
+fn make(
+    id: TileId,
+    bytes: &[u8],
+    cleared: &[Cleared],
+    damaged: Damaged,
+) -> Result<MadeBuilt, String> {
+    let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
+    if tile.id != id {
+        return Err("the tile's own address does not match its file".to_owned());
+    }
+    make_room(&mut tile, cleared);
+    let Damaged {
+        felled,
+        breached,
+        lights_down,
+    } = damaged;
+    let lights = street_lights(&tile);
+    let marks = road_marks(&tile);
+    let things = fittings(&tile, &marks);
+    let mut meshes = vec![
+        (
+            Part::Buildings,
+            buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
+        ),
+        (Part::Roads, laid_flat(streets_mesh(&tile, &marks))),
+        (
+            Part::Barriers,
+            barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
+        ),
+        (
+            Part::Trees,
+            trees_mesh_as(&tile, &|index| look_of(&felled, index)),
+        ),
+    ];
+    meshes.extend(lights_of(id, (&lights, &things), &lights_down));
+    let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
+    // A shop is called what the server calls it: the name comes from
+    // the same kind and the same number.
+    let signs = tile
+        .places
+        .iter()
+        .filter_map(|place| {
+            let kind = ShopKind::from_index(place.kind)?;
+            let door = door_of(&tile, place)?;
+            Some(ShopSign {
+                name: shop_name(kind, u64::from(place.seed)),
+                at: Geodetic::from_degrees(
+                    door.point.latitude_deg,
+                    door.point.longitude_deg,
+                    f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
+                ),
+            })
+        })
+        .collect();
+    let rooms = tile
+        .places
+        .iter()
+        .filter_map(|place| door_of(&tile, place))
+        .map(|door| room_lamp(&door))
+        .collect();
+    Ok(MadeBuilt {
+        drawn: DrawnBuilt {
+            parts: Vec::new(),
+            trees: tile.trees,
+            felled,
+            buildings: tile.buildings,
+            places: tile.places,
+            breached,
+            lights,
+            fittings: things,
+            lines: BuiltTile {
+                barriers: tile.barriers,
+                poles: tile.poles,
+                wires: tile.wires,
+                ..BuiltTile::empty(id)
+            },
+            lights_down,
+            labels: tile.labels,
+            roads_extent: extent_of(&tile.roads),
+            roads: tile.roads,
+            signs,
+            rooms,
+            near: false,
+        },
+        meshes,
+        file_bytes: bytes.len() as u64,
+        low_m: f64::from(low),
+        high_m: f64::from(high),
+    })
+}
+
 impl TileContent for BuiltContent {
+    type Made = MadeBuilt;
     type Drawn = DrawnBuilt;
 
-    fn build(
+    fn maker(&self, _ports: &ClientPorts, id: TileId) -> Maker<MadeBuilt> {
+        let cleared = self.cleared.clone();
+        let damaged = Damaged {
+            felled: felled_in(&self.damage, id),
+            breached: breached_in(&self.damage, id),
+            lights_down: lights_down_in(&self.damage, id),
+        };
+        Box::new(move |bytes| make(id, bytes, &cleared, damaged))
+    }
+
+    fn place(
         &mut self,
         ports: &mut ClientPorts,
         id: TileId,
-        bytes: &[u8],
+        made: MadeBuilt,
         _problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
-        let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
-        if tile.id != id {
-            return Err("the tile's own address does not match its file".to_owned());
-        }
-        make_room(&mut tile, &self.cleared);
         let render = ports.render.as_mut();
-        let felled = felled_in(&self.damage, id);
-        let breached = breached_in(&self.damage, id);
-        let lights = street_lights(&tile);
-        let marks = road_marks(&tile);
-        let things = fittings(&tile, &marks);
-        let lights_down = lights_down_in(&self.damage, id);
-        let mut drawn = DrawnBuilt {
-            parts: Vec::new(),
-            trees: tile.trees.clone(),
-            felled: felled.clone(),
-            buildings: tile.buildings.clone(),
-            places: tile.places.clone(),
-            breached: breached.clone(),
-            lights: lights.clone(),
-            fittings: things.clone(),
-            lines: BuiltTile {
-                barriers: tile.barriers.clone(),
-                poles: tile.poles.clone(),
-                wires: tile.wires.clone(),
-                ..BuiltTile::empty(id)
-            },
-            lights_down: lights_down.clone(),
-            labels: Vec::new(),
-            roads: Vec::new(),
-            signs: Vec::new(),
-            rooms: Vec::new(),
-            near: false,
-        };
-        let mut size = bytes.len() as u64;
-        let parts = [
-            (
-                Part::Buildings,
-                buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
-            ),
-            (Part::Roads, laid_flat(streets_mesh(&tile, &marks))),
-            (
-                Part::Barriers,
-                barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
-            ),
-            (
-                Part::Trees,
-                trees_mesh_as(&tile, &|index| look_of(&felled, index)),
-            ),
-        ];
-        let parts = parts
-            .into_iter()
-            .chain(lights_of(id, (&lights, &things), &lights_down));
-        for (part, mesh) in parts {
+        let MadeBuilt {
+            mut drawn,
+            meshes,
+            file_bytes,
+            low_m,
+            high_m,
+        } = made;
+        let mut size = file_bytes;
+        for (part, mesh) in meshes {
             match self.add_part(render, part, mesh, &mut drawn) {
                 Ok(bytes) => size += bytes,
                 Err(error) => {
@@ -763,38 +867,16 @@ impl TileContent for BuiltContent {
                 }
             }
         }
-        let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
-        // A shop is called what the server calls it: the name comes from
-        // the same kind and the same number.
-        drawn.signs = tile
-            .places
-            .iter()
-            .filter_map(|place| {
-                let kind = ShopKind::from_index(place.kind)?;
-                let door = door_of(&tile, place)?;
-                Some(ShopSign {
-                    name: shop_name(kind, u64::from(place.seed)),
-                    at: Geodetic::from_degrees(
-                        door.point.latitude_deg,
-                        door.point.longitude_deg,
-                        f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
-                    ),
-                })
-            })
-            .collect();
-        drawn.rooms = tile
-            .places
-            .iter()
-            .filter_map(|place| door_of(&tile, place))
-            .map(|door| room_lamp(&door))
-            .collect();
-        drawn.labels = tile.labels;
-        drawn.roads = tile.roads;
+        // Something may have come down, or been put back, while the tile was
+        // being made. These do nothing when it has not.
+        let _ = self.redraw_trees(render, id, &mut drawn, false);
+        let _ = self.redraw_buildings(render, id, &mut drawn, false);
+        let _ = self.redraw_lights(render, id, &mut drawn, false);
         Ok(Built {
             drawn,
             bytes: size,
-            low_m: f64::from(low),
-            high_m: f64::from(high),
+            low_m,
+            high_m,
         })
     }
 
@@ -1056,6 +1138,20 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 
+    /// The roads of those tiles being drawn that have a road within an area,
+    /// and perhaps some just outside it.
+    pub fn roads_around(&self, area: GeoRect) -> impl Iterator<Item = &Road> {
+        self.tiles
+            .held()
+            .filter(move |(_, drawn, shown)| {
+                *shown
+                    && drawn
+                        .roads_extent
+                        .is_some_and(|extent| extent.intersects(&area))
+            })
+            .flat_map(|(_, drawn, _)| drawn.roads.iter())
+    }
+
     /// Runs one frame of streaming for `view`, taking this layer's answers
     /// from `inbox`.
     pub fn update(
@@ -1076,6 +1172,18 @@ mod tests {
     use super::*;
     use ow_built::{GeoPoint, TreeKind};
     use ow_destruction::{Condition, ObjectKey};
+
+    /// Makes and places a tile, as the layer does.
+    fn build(
+        content: &mut BuiltContent,
+        ports: &mut ClientPorts,
+        id: TileId,
+        bytes: &[u8],
+        problems: &mut ProblemLog,
+    ) -> Result<Built<DrawnBuilt>, String> {
+        let made = content.maker(ports, id)(bytes)?;
+        content.place(ports, id, made, problems)
+    }
 
     fn tile_with_trees() -> BuiltTile {
         let id = TileId::containing(16, 34.0_f64.to_radians(), (-118.5_f64).to_radians());
@@ -1186,7 +1294,13 @@ mod tests {
 
         let mut ports = ClientPorts::null();
         let mut problems = ProblemLog::new("test");
-        let built = BuiltContent::default().build(&mut ports, id, &tile.encode(), &mut problems);
+        let built = build(
+            &mut BuiltContent::default(),
+            &mut ports,
+            id,
+            &tile.encode(),
+            &mut problems,
+        );
         let Ok(built) = built else {
             panic!("the tile is sound");
         };
@@ -1216,7 +1330,7 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
         let mut problems = ProblemLog::new("test");
-        let Ok(built) = content.build(&mut ports, id, &tile.encode(), &mut problems) else {
+        let Ok(built) = build(&mut content, &mut ports, id, &tile.encode(), &mut problems) else {
             panic!("the tile is sound");
         };
         let mut drawn = built.drawn;
@@ -1248,7 +1362,7 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
         let mut problems = ProblemLog::new("test");
-        let built = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let built = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         let mut drawn = match built {
             Ok(built) => built.drawn,
             Err(error) => panic!("{error}"),
@@ -1298,7 +1412,7 @@ mod tests {
         assert_ne!(trees_after, trees_before);
 
         // A tile built after the damage is built with the stump.
-        let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let later = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         assert_eq!(
             later.map(|built| built.drawn.felled).ok(),
             Some(vec![(1, TreeLook::Stump)])
@@ -1323,6 +1437,25 @@ mod tests {
         assert_eq!(
             drawn.felled,
             vec![(0, TreeLook::Charred), (1, TreeLook::Stump)]
+        );
+    }
+
+    #[test]
+    fn a_tree_felled_while_its_tile_is_being_made_is_drawn_felled() {
+        let tile = tile_with_trees();
+        let id = tile.id;
+        let mut ports = ClientPorts::null();
+        let mut content = BuiltContent::default();
+        let made = content.maker(&ports, id)(&tile.encode()).unwrap();
+        let mut felled = Condition::AS_BUILT;
+        felled.hit(1.0);
+        let tree = ObjectKey::new(ObjectKind::Tree, 1);
+        content.damage.set(id, tree, felled);
+        let mut problems = ProblemLog::new("test");
+        let placed = content.place(&mut ports, id, made, &mut problems);
+        assert_eq!(
+            placed.map(|built| built.drawn.felled).ok(),
+            Some(vec![(1, TreeLook::Stump)])
         );
     }
 
@@ -1358,7 +1491,7 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
         let mut problems = ProblemLog::new("test");
-        let mut drawn = match content.build(&mut ports, id, &tile.encode(), &mut problems) {
+        let mut drawn = match build(&mut content, &mut ports, id, &tile.encode(), &mut problems) {
             Ok(built) => built.drawn,
             Err(error) => panic!("{error}"),
         };
@@ -1396,7 +1529,7 @@ mod tests {
         // The trees were left alone.
         assert!(drawn.felled.is_empty());
 
-        let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let later = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         assert_eq!(
             later.map(|built| built.drawn.breached).ok(),
             Some(vec![(0, 1 << 3)])

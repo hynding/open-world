@@ -22,6 +22,7 @@ use ow_port_task::TaskPort;
 use ow_port_telemetry::TelemetryPort;
 use ow_port_ui::UiPort;
 use ow_port_voice::{EchoPort, MicrophonePort, VoiceCodecPort};
+use std::sync::Arc;
 
 /// The adapters the server half uses. Each field is public so an app can
 /// start from [`ServerPorts::null`] and replace only what it has.
@@ -89,8 +90,8 @@ pub struct ClientPorts {
     pub task: Box<dyn TaskPort>,
     /// Profiling and logs.
     pub telemetry: Box<dyn TelemetryPort>,
-    /// Structured data and image decoding.
-    pub codec: Box<dyn CodecPort>,
+    /// Structured data and image decoding, shared with the jobs that decode.
+    pub codec: Arc<dyn CodecPort>,
     /// Map tiles, for drawing.
     pub geodata: Box<dyn GeodataPort>,
     /// What the player says.
@@ -102,6 +103,15 @@ pub struct ClientPorts {
 }
 
 impl ClientPorts {
+    /// Does `work` inside a timing span, so a profiler can tell one part
+    /// of a module from another.
+    pub fn timed<T>(&mut self, name: &str, work: impl FnOnce(&mut Self) -> T) -> T {
+        let span = self.telemetry.begin_span(name);
+        let done = work(self);
+        self.telemetry.end_span(span);
+        done
+    }
+
     /// A full set of null adapters, with a network endpoint connected to nobody.
     pub fn null() -> Self {
         Self {
@@ -115,7 +125,7 @@ impl ClientPorts {
             storage: Box::new(MemoryStorage::new()),
             task: Box::new(InlineTasks::new()),
             telemetry: Box::new(NullTelemetry::new()),
-            codec: Box::new(NullCodec),
+            codec: Arc::new(NullCodec),
             geodata: Box::new(NullGeodata::new()),
             microphone: Box::new(NullMicrophone::new()),
             echo: Box::new(NullEcho),

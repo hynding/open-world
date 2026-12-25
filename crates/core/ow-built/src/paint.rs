@@ -5,9 +5,9 @@
 //! of its kind would have it, and left out wherever another road crosses.
 
 use crate::bridge::add_drawn_bridges;
-use crate::lights::from_stretch_m;
+use crate::lights::within_of_stretch;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
-use crate::polygon::holds_origin;
+use crate::polygon::holds_point;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
@@ -223,7 +223,43 @@ pub(crate) struct InTheWay {
     roads: BTreeMap<(i64, i64), Vec<Stretch>>,
     /// The numbers of buildings.
     buildings: BTreeMap<(i64, i64), Vec<usize>>,
-    outlines: Vec<Vec<Plan>>,
+    outlines: Vec<Footing>,
+}
+
+/// The outline of a building on the plan.
+struct Footing {
+    corners: Vec<Plan>,
+    /// The least and the greatest of the corners, east and north.
+    least: Plan,
+    greatest: Plan,
+}
+
+impl Footing {
+    fn new(corners: Vec<Plan>) -> Self {
+        let (least, greatest) = box_around(&corners);
+        Self {
+            corners,
+            least,
+            greatest,
+        }
+    }
+
+    fn holds(&self, at: Plan) -> bool {
+        (self.least.0..=self.greatest.0).contains(&at.0)
+            && (self.least.1..=self.greatest.1).contains(&at.1)
+            && holds_point(&self.corners, at)
+    }
+}
+
+/// The least and the greatest of some places, east and north.
+fn box_around(places: &[Plan]) -> (Plan, Plan) {
+    let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    places.iter().fold(start, |(least, greatest), at| {
+        (
+            (least.0.min(at.0), least.1.min(at.1)),
+            (greatest.0.max(at.0), greatest.1.max(at.1)),
+        )
+    })
 }
 
 fn square(at: Plan) -> (i64, i64) {
@@ -236,13 +272,7 @@ fn square(at: Plan) -> (i64, i64) {
 /// The squares that the box around some places touches, `room_m` metres
 /// larger on every side.
 fn squares(places: &[Plan], room_m: f64) -> impl Iterator<Item = (i64, i64)> + use<> {
-    let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    let (least, greatest) = places.iter().fold(start, |(least, greatest), at| {
-        (
-            (least.0.min(at.0), least.1.min(at.1)),
-            (greatest.0.max(at.0), greatest.1.max(at.1)),
-        )
-    });
+    let (least, greatest) = box_around(places);
     let first = square((least.0 - room_m, least.1 - room_m));
     let last = square((greatest.0 + room_m, greatest.1 + room_m));
     (first.0..=last.0).flat_map(move |east| (first.1..=last.1).map(move |north| (east, north)))
@@ -280,7 +310,7 @@ impl InTheWay {
                 let here = found.buildings.entry(square).or_default();
                 here.push(found.outlines.len());
             }
-            found.outlines.push(outline);
+            found.outlines.push(Footing::new(outline));
         }
         found
     }
@@ -294,7 +324,7 @@ impl InTheWay {
             roads.iter().any(|(number, a, b, half_m, other_m)| {
                 *number != own
                     && (other_m - height_m).abs() < OVER_OR_UNDER_M
-                    && from_stretch_m(at, *a, *b) < half_m + clear_m
+                    && within_of_stretch(at, *a, *b, half_m + clear_m)
             })
         });
         let indoors = || {
@@ -302,13 +332,7 @@ impl InTheWay {
                 numbers
                     .iter()
                     .filter_map(|number| self.outlines.get(*number))
-                    .any(|outline| {
-                        let around: Vec<Plan> = outline
-                            .iter()
-                            .map(|corner| (corner.0 - at.0, corner.1 - at.1))
-                            .collect();
-                        holds_origin(&around)
-                    })
+                    .any(|outline| outline.holds(at))
             })
         };
         !crossed && !indoors()
@@ -321,7 +345,7 @@ impl InTheWay {
     pub(crate) fn clear_below(&self, at: Plan, own: usize, clear_m: f64) -> bool {
         !self.roads.get(&square(at)).is_some_and(|roads| {
             roads.iter().any(|(number, a, b, half_m, _)| {
-                *number != own && from_stretch_m(at, *a, *b) < half_m + clear_m
+                *number != own && within_of_stretch(at, *a, *b, half_m + clear_m)
             })
         })
     }

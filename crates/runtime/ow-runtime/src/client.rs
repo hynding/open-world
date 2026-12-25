@@ -617,6 +617,7 @@ impl Client {
 
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
+        let span = self.ports.telemetry.begin_span("client.receive");
         self.receive();
         if self.view.updates() > 0 {
             self.view.advance(elapsed_seconds);
@@ -626,6 +627,8 @@ impl Client {
             self.lead_own_car(elapsed_seconds);
             self.lead_own_craft(elapsed_seconds);
         }
+        self.ports.telemetry.end_span(span);
+        let span = self.ports.telemetry.begin_span("client.present");
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())
@@ -636,6 +639,7 @@ impl Client {
                 &format!("scene not presented: {error}"),
             );
         }
+        self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
         let Self {

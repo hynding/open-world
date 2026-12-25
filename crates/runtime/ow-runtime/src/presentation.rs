@@ -16,6 +16,8 @@ const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
 struct Drawn {
     instance: InstanceHandle,
     appearance: Appearance,
+    /// Where the renderer was last told it is.
+    transform: Transform,
 }
 
 /// What a mesh is of: a unit solid stretched to size, or a figure built at
@@ -176,10 +178,15 @@ impl Presenter {
                 continue;
             };
             let transform = Self::placed(entity, size);
-            if let Some(drawn) = self.drawn.get(&entity.id)
+            if let Some(drawn) = self.drawn.get_mut(&entity.id)
                 && drawn.appearance == entity.appearance
             {
-                render.set_instance_transform(drawn.instance, transform)?;
+                // Most things stand still. A renderer told to move one, even
+                // to where it is, works out its place on screen afresh.
+                if drawn.transform != transform {
+                    render.set_instance_transform(drawn.instance, transform)?;
+                    drawn.transform = transform;
+                }
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -191,6 +198,7 @@ impl Presenter {
                 Drawn {
                     instance,
                     appearance: entity.appearance.clone(),
+                    transform,
                 },
             );
         }
@@ -247,6 +255,27 @@ mod tests {
         assert_eq!(render.stats().instances, 1);
         let (_, moved) = render.instances().next().unwrap();
         assert_eq!(moved.transform.translation.x, 9.0);
+    }
+
+    #[test]
+    fn the_renderer_hears_nothing_of_what_stands_still() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let at = |x: f64| Snapshot {
+            tick: 1,
+            entities: vec![entity(1, x, ball([1.0; 4]))],
+        };
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        let (handle, _) = render.instances().next().unwrap();
+        // Put it elsewhere behind the presenter's back, to see whether it is
+        // told again.
+        let elsewhere = Transform::from_translation(DVec3::splat(9.0));
+        render.set_instance_transform(handle, elsewhere).unwrap();
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        assert_eq!(render.instance(handle).unwrap().transform, elsewhere);
+        presenter.sync(&at(4.0), &mut render).unwrap();
+        let moved = render.instance(handle).unwrap().transform;
+        assert_eq!(moved.translation.x, 4.0);
     }
 
     #[test]

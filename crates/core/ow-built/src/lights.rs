@@ -110,6 +110,26 @@ impl StreetLight {
 
 /// How far a point is from a stretch of line, all in metres.
 pub(crate) fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (east_m, north_m) = to_stretch_m(at, a, b);
+    east_m.hypot(north_m)
+}
+
+/// Whether a point is less than `reach_m` from a stretch of line, all in
+/// metres. It is quicker than [`from_stretch_m`] for the points far from it,
+/// which are most of them.
+pub(crate) fn within_of_stretch(
+    at: (f64, f64),
+    a: (f64, f64),
+    b: (f64, f64),
+    reach_m: f64,
+) -> bool {
+    let (east_m, north_m) = to_stretch_m(at, a, b);
+    east_m.abs() < reach_m && north_m.abs() < reach_m && east_m.hypot(north_m) < reach_m
+}
+
+/// The way from a point to the nearest place on a stretch of line, in metres
+/// east and north.
+fn to_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let along = (b.0 - a.0, b.1 - a.1);
     let square = along.0 * along.0 + along.1 * along.1;
     let share = if square > 0.0 {
@@ -117,7 +137,7 @@ pub(crate) fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f6
     } else {
         0.0
     };
-    (a.0 + along.0 * share - at.0).hypot(a.1 + along.1 * share - at.1)
+    (a.0 + along.0 * share - at.0, a.1 + along.1 * share - at.1)
 }
 
 /// Whether something may stand at a place: clear of every road, tree and
