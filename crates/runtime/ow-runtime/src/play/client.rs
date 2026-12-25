@@ -120,8 +120,9 @@ struct Held {
 /// stands just in front, B is held to speak to those nearby, R strikes
 /// whoever is in front (at the legs while crouching), or throws or fires what
 /// is in the hand, X held keeps a guard up, X with Q takes hold of whoever is
-/// in front, the comma and the full stop turn the dial of a car's radio, and V
-/// switches between the camera behind and the view from the eyes.
+/// in front, C with E lifts something loose, the comma and the full stop turn
+/// the dial of a car's radio, and V switches between the camera behind and the
+/// view from the eyes.
 /// In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
 /// it down, while W and S open and close the throttle. Holding a pointer

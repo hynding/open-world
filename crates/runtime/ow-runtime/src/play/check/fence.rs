@@ -4,6 +4,8 @@
 //! down a panel or two of each and no more, the player must be told which,
 //! and the car must lose some speed and carry on.
 
+use super::equipment::from_bag;
+use super::traversal::walk_to;
 use super::{Coast, HEDGE_BEYOND_M, LEVEL, SAPLINGS_EAST_M, Session, expect, lock};
 use crate::play::{DamageWatch, PowerWatch};
 use ow_destruction::ObjectKind;
@@ -109,6 +111,64 @@ pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceRe
     Ok(report)
 }
 
+/// How far north of the start the fence that is cut by hand is, in metres.
+const CUT_NORTH_M: f64 = 12.0;
+
+/// Cuts a way through a fence by hand on the adapter `physics` makes, walks
+/// through, and puts the fence back up, or says what went wrong.
+pub fn check_fence_by_hand(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<(), String> {
+    let physics = physics();
+    let solid = physics.capabilities().collisions;
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(CUT_NORTH_M);
+    let mut session = Session::start(physics, coast, |config| {
+        config.carries = vec![("cutters".to_owned(), 1), ("repair-kit".to_owned(), 1)];
+        // Room in the bag for both.
+        let _ = config.rules.set("economy.starter_gear", 0.0);
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    // Between two posts, well clear of the car.
+    let (near, beyond) = ((-1.0, CUT_NORTH_M - 1.2), (-1.0, CUT_NORTH_M + 1.0));
+    walk_to(&mut session, "walking to the fence", near, 0.3, 30.0)?;
+    let early = from_bag(&mut session, "Repair kit", false)?;
+    expect(early.panel[1].contains("Stand by one"), || {
+        format!("a fence that stands was mended: {:?}", early.panel)
+    })?;
+    let cut = from_bag(&mut session, "Bolt cutters", false)?;
+    expect(
+        panels_down(&session) == 1 && cut.panel[1].contains("cut through"),
+        || format!("the fence was not cut: {:?}", cut.panel),
+    )?;
+    walk_to(&mut session, "walking through the gap", beyond, 0.3, 20.0)?;
+    let mended = from_bag(&mut session, "Repair kit", false)?;
+    expect(mended.panel[1].contains("up again"), || {
+        format!("the fence was not put back: {:?}", mended.panel)
+    })?;
+    session.run("the fence standing", 1.0)?;
+    let down = lock(&session.shared)
+        .damage
+        .tiles()
+        .flat_map(|(_, damage)| damage.iter())
+        .count();
+    expect(down == 0, || {
+        format!("the player is told that {down} things are still broken")
+    })?;
+    if solid {
+        session.set(|input| {
+            input.forward = 1.0;
+            input.heading_rad = std::f32::consts::PI;
+        });
+        let at = session.run("walking into the fence", 3.0)?;
+        expect(at.north_m > CUT_NORTH_M, || {
+            format!("the mended fence let the player through: {at:?}")
+        })?;
+    }
+    Ok(())
+}
+
 /// How much weaker than usual things are in the check of the power pole, so
 /// that a car at town speed brings one down.
 const WEAKER: f64 = 0.1;
@@ -168,6 +228,11 @@ mod tests {
     fn a_car_goes_through_a_fence_and_a_hedge() {
         let report = check_fence(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.went_on_at_m_s > 1.0, "{report:?}");
+    }
+
+    #[test]
+    fn a_fence_is_cut_and_mended_by_hand() {
+        check_fence_by_hand(|| Box::new(NullPhysics::new())).unwrap();
     }
 
     #[test]

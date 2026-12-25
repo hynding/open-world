@@ -7,6 +7,7 @@
 
 use super::{Panel, given};
 use crate::ServerContext;
+use crate::play::server::haul::ROPE;
 use crate::play::server::{PlayServer, Player};
 use ow_economy::TradeError;
 use ow_inventory::{Effect, money_text};
@@ -271,7 +272,7 @@ impl PlayServer {
                 let (page, putting_down) = (*page, *putting_down);
                 let chosen = page * PER_PAGE + line;
                 if !putting_down {
-                    self.use_carried(peer, page, chosen);
+                    self.use_carried(peer, page, chosen, context);
                     return;
                 }
                 let Some(said) = self.put_down(peer, chosen, context) else {
@@ -293,7 +294,12 @@ impl PlayServer {
     /// Takes the line `line` of what a player carries in the hand, puts it
     /// on, or mends a car with it, if it is something for that. Returns what
     /// to say about it, or `None` when it is used some other way.
-    pub(super) fn use_by_hand(&mut self, peer: PeerId, line: usize) -> Option<String> {
+    pub(super) fn use_by_hand(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) -> Option<String> {
         let id = self
             .players
             .get(&peer)?
@@ -303,8 +309,17 @@ impl PlayServer {
             .item
             .clone();
         let item = self.town.catalogue.get(&id)?.clone();
+        if id == ROPE {
+            return Some(self.tie(peer, context));
+        }
         if let Effect::Mend { share } = item.effect {
-            return Some(self.mend_by_hand(peer, &item, share));
+            return Some(match self.put_up_by_hand(peer, &item, context) {
+                Some(said) => said,
+                None => self.mend_by_hand(peer, &item, share),
+            });
+        }
+        if item.effect == Effect::Cut {
+            return Some(self.cut_by_hand(peer, &item, context));
         }
         let inventory = &mut self.players.get_mut(&peer)?.inventory;
         let name = &item.name;
