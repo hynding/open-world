@@ -1588,6 +1588,7 @@ impl PlayServer {
             Ok(
                 Effect::None
                 | Effect::Cut
+                | Effect::Spikes
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }

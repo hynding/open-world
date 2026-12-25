@@ -12,8 +12,10 @@ use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
-use ow_vehicles::{FuelRules, TuneRules};
+use ow_vehicles::{FuelRules, TuneRules, has_flat_tyres, with_tyres_flat};
 
+/// What a garage asks for mending a car's flat tyres, in dollars.
+const TYRES_DOLLARS: f64 = 80.0;
 /// A tank this full is not worth filling up, as a share.
 const FULL_ENOUGH: f64 = 0.98;
 /// What stands this near a player when the game is saved is kept with it, in metres.
@@ -43,6 +45,11 @@ impl CarUnit {
     /// How full the tank is, 0 to 1.
     pub(super) fn tank_share(&self, rules: &FuelRules) -> f64 {
         (self.fuel_l / rules.tank()).clamp(0.0, 1.0)
+    }
+
+    /// Whether there is nothing about it to mend.
+    pub(super) fn is_sound(&self) -> bool {
+        self.health >= 1.0 && !has_flat_tyres(self.stages)
     }
 
     /// What is kept of its tank and its parts.
@@ -122,8 +129,17 @@ impl PlayServer {
         let garage = &self.garage;
         if let Some(unit) = self.cars.get_mut(index) {
             unit.fuel_l = f64::from(fit.fuel) * garage.fuel.tank();
-            unit.stages = fit.stages.map(|stage| stage.min(garage.tune.most()));
+            unit.stages = garage.tune.held_to(fit.stages);
             unit.car.rules = garage.tune.tuned(&self.car_rules, unit.stages);
+        }
+    }
+
+    /// Lets a car's tyres down, or has them mended.
+    pub(super) fn set_tyres_flat(&mut self, index: usize, flat: bool) {
+        let made = self.car_rules;
+        if let Some(unit) = self.cars.get_mut(index) {
+            unit.stages = with_tyres_flat(unit.stages, flat);
+            unit.car.rules = self.garage.tune.tuned(&made, unit.stages);
         }
     }
 
@@ -381,16 +397,21 @@ impl PlayServer {
         let Some(unit) = self.cars.get(index) else {
             return String::new();
         };
+        let was_flat = part == CarPart::Tyres && has_flat_tyres(unit.stages);
         let mut fit = unit.fit(&self.garage.fuel);
+        if was_flat {
+            fit.stages = with_tyres_flat(fit.stages, false);
+        }
         let most = self.garage.tune.most();
         let place = CarPart::ALL.iter().position(|other| *other == part);
         let Some(stage) = place.and_then(|place| fit.stages.get_mut(place)) else {
             return String::new();
         };
-        if *stage >= most {
+        if *stage >= most && !was_flat {
             return format!("{name}: the car's {} cannot be made better.", part.word());
         }
-        *stage += 1;
+        // New tyres for flat ones will do at the last stage too.
+        *stage = (*stage + 1).min(most);
         let now = *stage;
         if !self.uses_up(peer, item) {
             return format!("{name}: you have none.");
@@ -410,9 +431,13 @@ impl PlayServer {
     /// What mending a car would cost now, in cents.
     pub(super) fn mending_cents(&self, unit: &CarUnit) -> i64 {
         let tonnes = self.car_rules.mass_kg / 1_000.0;
-        (self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health) * 100.0)
-            .round()
-            .max(0.0) as i64
+        let tyres = if has_flat_tyres(unit.stages) {
+            TYRES_DOLLARS
+        } else {
+            0.0
+        };
+        let body = self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health);
+        ((body + tyres) * 100.0).round().max(0.0) as i64
     }
 
     /// Acts on a choice made at a car: 1 gets in, 2 has it mended
@@ -436,7 +461,7 @@ impl PlayServer {
                 else {
                     return;
                 };
-                if unit.mending || unit.health >= 1.0 {
+                if unit.mending || unit.is_sound() {
                     return;
                 }
                 if player.inventory.pay(price).is_ok() {
@@ -466,6 +491,8 @@ impl PlayServer {
         let price = self.mending_cents(unit);
         let state = if unit.health <= 0.0 {
             "The car is wrecked".to_owned()
+        } else if has_flat_tyres(unit.stages) {
+            "The car's tyres are flat".to_owned()
         } else {
             // Rounded down, so that it reads 100% only when it is whole.
             format!(
@@ -475,7 +502,7 @@ impl PlayServer {
         };
         let mend = if unit.mending {
             "2 It is being mended: stand clear".to_owned()
-        } else if unit.health >= 1.0 {
+        } else if unit.is_sound() {
             "2 It is as good as new".to_owned()
         } else if player.inventory.money_cents < price {
             format!(

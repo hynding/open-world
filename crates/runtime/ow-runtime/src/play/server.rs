@@ -2114,14 +2114,15 @@ impl PlayServer {
     ) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
-            return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
-                if unit.has_fuel(&self.garage.fuel) {
-                    "Press E to get out".to_owned()
-                } else {
+            let flat = ow_vehicles::has_flat_tyres(unit.stages);
+            return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
+                true if !unit.has_fuel(&self.garage.fuel) => {
                     "The tank is empty. Press E to get out".to_owned()
                 }
-            } else {
-                String::new()
+                true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true => "Press E to get out".to_owned(),
+                false if flat => "The tyres are flat".to_owned(),
+                false => String::new(),
             };
         }
         // With full hands E sets the load down, whatever else is near.

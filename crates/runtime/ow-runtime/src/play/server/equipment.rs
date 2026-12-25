@@ -19,8 +19,10 @@ use ow_inventory::{Effect, Item, Look, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
+use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape};
 use ow_sound::NoiseKind;
+use ow_vehicles::{has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
 
 /// How near something on the ground a player must be to pick it up, in metres.
@@ -45,6 +47,10 @@ const CLEAR_M: f64 = 0.01;
 const HEARD_ABOVE_M_S: f64 = 3.0;
 /// The share of its speed a ball keeps when it has hit someone.
 const KEPT_OFF_SOMEONE: f64 = 0.15;
+/// How slowly a car goes over spikes without harm, in metres per second, and
+/// how near the height of the spikes a wheel's middle must be, in metres.
+const SPIKES_LEAST_M_S: f32 = 0.5;
+const WHEEL_NEAR_M: f64 = 0.7;
 /// The share of its speed something keeps through a window it breaks, and how
 /// far behind the glass it goes on from, in metres.
 const KEPT_THROUGH_GLASS: f64 = 0.4;
@@ -95,6 +101,8 @@ pub struct EquipmentWatch {
     pub mended: u32,
     /// How many cars have been painted by hand.
     pub cars_painted: u32,
+    /// How many cars have driven over spikes and let their tyres down.
+    pub tyres_let_down: u32,
     /// How many things are drawn on players: held or worn.
     pub shown: usize,
 }
@@ -123,6 +131,9 @@ struct Lying {
     place: Geodetic,
     entity: Entity,
     until_s: f64,
+    /// Where its middle is and how it is turned, and half its width and half
+    /// its length in metres, if it has spikes.
+    spikes: Option<(Transform, [f64; 2])>,
 }
 
 /// Someone in a net.
@@ -254,6 +265,10 @@ impl Equipment {
             place,
             entity,
             until_s: seconds + self.rules.lies_s.max(0.0),
+            spikes: (item.effect == Effect::Spikes).then(|| {
+                let half = [look.size_m[0], look.size_m[2]].map(|size_m| f64::from(size_m) * 0.5);
+                (lies_at(place, heading_rad, &look), half)
+            }),
         });
         if self.lying.len() > LIE_AT_MOST {
             world.despawn(self.lying.remove(0).entity);
@@ -737,6 +752,7 @@ impl PlayServer {
                 self.comes_down(&net.item, net.place, now, context.world);
             }
         }
+        self.let_tyres_down(dt, context);
         let world = &mut *context.world;
         self.equipment.lying.retain(|lying| {
             let stays = now < lying.until_s;
@@ -763,6 +779,54 @@ impl PlayServer {
         equipment.watch.shown = equipment.shown.values().map(Vec::len).sum();
         equipment.watch.lying = equipment.lying.iter().map(|lying| lying.place).collect();
         world.insert_resource(equipment.watch.clone());
+    }
+
+    /// Lets down the tyres of the cars that drive over spikes. The spikes
+    /// stay where they lie.
+    fn let_tyres_down(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let spikes: Vec<(Transform, [f64; 2])> = self
+            .equipment
+            .lying
+            .iter()
+            .filter_map(|l| l.spikes)
+            .collect();
+        if spikes.is_empty() {
+            return;
+        }
+        let mut over = Vec::new();
+        for (index, unit) in self.cars.iter().enumerate() {
+            let goes_m_s = unit.car.speed_m_s.abs();
+            if unit.gone || has_flat_tyres(unit.stages) || goes_m_s < SPIKES_LEAST_M_S {
+                continue;
+            }
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            let car = state.transform;
+            let on_spikes = |wheel: Vec3| {
+                let at = car.translation + car.rotation.rotate(wheel).as_dvec3();
+                spikes.iter().any(|(strip, half)| {
+                    // As far as the wheel comes in a tick, or it could step over.
+                    let along_m = half[1] + f64::from(goes_m_s) * dt * 0.5;
+                    let off = (at - strip.translation).as_vec3();
+                    let off = strip.rotation.inverse().rotate(off).as_dvec3();
+                    off.x.abs() <= half[0] && off.z.abs() <= along_m && off.y.abs() < WHEEL_NEAR_M
+                })
+            };
+            if unit.car.wheel_centers().into_iter().any(on_spikes) {
+                over.push((index, car.translation));
+            }
+        }
+        for (index, at) in over {
+            self.set_tyres_flat(index, true);
+            self.equipment.watch.tyres_let_down += 1;
+            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a car drove over spikes and its tyres are flat",
+            );
+        }
     }
 
     /// What is drawn on a player: what they hold and wear.
@@ -981,6 +1045,7 @@ impl PlayServer {
     /// Returns what to say about it.
     pub(super) fn mend_by_hand(&mut self, peer: PeerId, item: &Item, share: f64) -> String {
         let name = &item.name;
+        let (made, tune) = (self.car_rules, self.garage.tune);
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -988,7 +1053,7 @@ impl PlayServer {
         let near = self
             .cars
             .iter_mut()
-            .filter(|unit| !unit.gone && unit.health < 1.0)
+            .filter(|unit| !unit.gone && !unit.is_sound())
             .map(|unit| (unit.place.to_ecef().distance(here), unit))
             .filter(|(far, _)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -1003,6 +1068,8 @@ impl PlayServer {
             return format!("{name}: you have none.");
         }
         unit.health = (unit.health + share.max(0.0)).min(1.0);
+        unit.stages = with_tyres_flat(unit.stages, false);
+        unit.car.rules = tune.tuned(&made, unit.stages);
         self.equipment.watch.mended += 1;
         format!(
             "{name}: used. The car has {:.0}% of its strength.",
