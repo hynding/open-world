@@ -25,6 +25,7 @@ mod sea;
 mod server;
 mod server_board;
 mod simulation;
+mod steps;
 pub mod test_scene;
 mod voice_relay;
 

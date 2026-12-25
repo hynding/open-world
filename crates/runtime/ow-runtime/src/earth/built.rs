@@ -9,11 +9,12 @@ use crate::earth::tiles::{
 };
 use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
+use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, GeoPoint, Label, Place,
-    ROOM_HEIGHT_M, Road, Roof, StreetLight, Tree, TreeLook, add_fittings, barriers_mesh_as,
-    buildings_look_as, buildings_mesh_as, door_of, facade_pictures, fittings, is_of_a_line,
-    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree, TreeLook, add_fittings,
+    barriers_mesh_as, buildings_look_as, buildings_mesh_as, door_of, facade_pictures, fittings,
+    is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -708,17 +709,22 @@ struct MadeLook {
 
 impl DrawnBuilt {
     /// How to make one look of the tile, as it is damaged now.
-    fn look(&self, id: TileId, near: bool) -> impl FnOnce() -> MadeLook + Send + 'static {
+    fn look(&self, id: TileId, near: bool) -> Rest<MadeLook> {
         let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
         let (felled, breached) = (self.felled.clone(), self.breached.clone());
-        move || MadeLook {
-            near,
-            trees: trees_of(id, &trees, &felled, near),
-            buildings: buildings_of(id, &buildings, &places, &roads, &breached, near),
-            felled,
-            breached,
-        }
+        Box::new(move || {
+            let trees = trees_of(id, &trees, &felled, near);
+            Step::more(move || {
+                Step::Done(MadeLook {
+                    near,
+                    trees,
+                    buildings: buildings_of(id, &buildings, &places, &roads, &breached, near),
+                    felled,
+                    breached,
+                })
+            })
+        })
     }
 }
 
@@ -764,42 +770,96 @@ struct Damaged {
     lights_down: Vec<u32>,
 }
 
-/// Makes everything of a built tile that takes any time.
+/// A built tile that is being made.
+struct Making {
+    id: TileId,
+    tile: BuiltTile,
+    damaged: Damaged,
+    lights: Vec<StreetLight>,
+    marks: Vec<RoadMark>,
+    things: Vec<Fitting>,
+    meshes: Vec<(Part, BuiltMesh)>,
+    /// The size of the tile's file, in bytes.
+    file_bytes: u64,
+}
+
+/// What takes time about a built tile, in the order it is done. Each should
+/// take a few milliseconds at most, since a page does one at a time.
+const MAKING: [Act<Making>; 6] = [
+    |making| {
+        making.lights = street_lights(&making.tile);
+        making.marks = road_marks(&making.tile);
+    },
+    |making| making.things = fittings(&making.tile, &making.marks),
+    |making| {
+        let breached = &making.damaged.breached;
+        let mesh = buildings_mesh_as(&making.tile, &|index| lost_walls_of(breached, index));
+        making.meshes.push((Part::Buildings, mesh));
+    },
+    |making| {
+        let mesh = laid_flat(streets_mesh(&making.tile, &making.marks));
+        making.meshes.push((Part::Roads, mesh));
+    },
+    |making| {
+        let lights_down = &making.damaged.lights_down;
+        let mesh = barriers_mesh_as(&making.tile, &|number| !lights_down.contains(&number));
+        making.meshes.push((Part::Barriers, mesh));
+    },
+    |making| {
+        let felled = &making.damaged.felled;
+        let mesh = trees_mesh_as(&making.tile, &|index| look_of(felled, index));
+        making.meshes.push((Part::Trees, mesh));
+        let things = (making.lights.as_slice(), making.things.as_slice());
+        let lamps = lights_of(making.id, things, &making.damaged.lights_down);
+        making.meshes.extend(lamps);
+    },
+];
+
+/// Reads a built tile and says how to make everything of it that takes any
+/// time.
 fn make(
     id: TileId,
     bytes: &[u8],
     cleared: &[Cleared],
     damaged: Damaged,
-) -> Result<MadeBuilt, String> {
+) -> Result<Step<Result<MadeBuilt, String>>, String> {
     let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id != id {
         return Err("the tile's own address does not match its file".to_owned());
     }
     make_room(&mut tile, cleared);
-    let Damaged {
-        felled,
-        breached,
-        lights_down,
-    } = damaged;
-    let lights = street_lights(&tile);
-    let marks = road_marks(&tile);
-    let things = fittings(&tile, &marks);
-    let mut meshes = vec![
-        (
-            Part::Buildings,
-            buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
-        ),
-        (Part::Roads, laid_flat(streets_mesh(&tile, &marks))),
-        (
-            Part::Barriers,
-            barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
-        ),
-        (
-            Part::Trees,
-            trees_mesh_as(&tile, &|index| look_of(&felled, index)),
-        ),
-    ];
-    meshes.extend(lights_of(id, (&lights, &things), &lights_down));
+    let making = Making {
+        id,
+        tile,
+        damaged,
+        lights: Vec::new(),
+        marks: Vec::new(),
+        things: Vec::new(),
+        meshes: Vec::new(),
+        file_bytes: bytes.len() as u64,
+    };
+    Ok(steps::go_through(making, &MAKING, |making| {
+        Ok(made_of(making))
+    }))
+}
+
+/// The tile as it will be held, once its meshes are made.
+fn made_of(making: Making) -> MadeBuilt {
+    let Making {
+        id,
+        tile,
+        damaged:
+            Damaged {
+                felled,
+                breached,
+                lights_down,
+            },
+        lights,
+        things,
+        meshes,
+        file_bytes,
+        ..
+    } = making;
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     // A shop is called what the server calls it: the name comes from
     // the same kind and the same number.
@@ -825,7 +885,7 @@ fn make(
         .filter_map(|place| door_of(&tile, place))
         .map(|door| room_lamp(&door))
         .collect();
-    Ok(MadeBuilt {
+    MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
             trees: Arc::new(tile.trees),
@@ -850,10 +910,10 @@ fn make(
             near: false,
         },
         meshes,
-        file_bytes: bytes.len() as u64,
+        file_bytes,
         low_m: f64::from(low),
         high_m: f64::from(high),
-    })
+    }
 }
 
 impl TileContent for BuiltContent {
@@ -869,7 +929,9 @@ impl TileContent for BuiltContent {
             breached: breached_in(&self.damage, id),
             lights_down: lights_down_in(&self.damage, id),
         };
-        Box::new(move |bytes| make(id, bytes, &cleared, damaged))
+        Box::new(move |bytes| {
+            make(id, bytes, &cleared, damaged).unwrap_or_else(|why| Step::Done(Err(why)))
+        })
     }
 
     fn place(
@@ -1062,10 +1124,15 @@ impl BuiltLayer {
             return false;
         };
         self.looking = None;
-        let Ok(look) = output.downcast::<MadeLook>() else {
-            return false;
+        let mut look = match steps::outcome(output) {
+            Some(Step::More(rest)) => {
+                let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, rest);
+                self.looking = Some((wanted, job));
+                return false;
+            }
+            Some(Step::Done(look)) => Some(look),
+            None => return false,
         };
-        let mut look = Some(*look);
         let mut done = false;
         self.tiles.rework(|content, id, drawn, shown| {
             if id == wanted
@@ -1093,9 +1160,7 @@ impl BuiltLayer {
             })
             .min_by(|a, b| a.3.total_cmp(&b.3))?;
         let make = drawn.look(id, near);
-        let job = ports
-            .task
-            .spawn(LOOK_PRIORITY, Box::new(move || Box::new(make())));
+        let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make);
         Some((id, job))
     }
 
@@ -1297,7 +1362,7 @@ mod tests {
         bytes: &[u8],
         problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
-        let made = content.maker(ports, id)(bytes)?;
+        let made = content.maker(ports, id)(bytes).finish()?;
         content.place(ports, id, made, problems)
     }
 
@@ -1457,11 +1522,11 @@ mod tests {
         let plain = meshes(&drawn);
         assert!(!drawn.near);
         // A look made before a tree fell is not drawn.
-        let late = drawn.look(id, true)();
+        let late = drawn.look(id, true)().finish();
         drawn.felled.push((0, TreeLook::Stump));
         assert!(content.place_look(render, &mut drawn, true, late).is_ok());
         assert!(!drawn.near && meshes(&drawn) == plain);
-        let look = drawn.look(id, true)();
+        let look = drawn.look(id, true)().finish();
         assert!(content.place_look(render, &mut drawn, true, look).is_ok());
         assert!(drawn.near && meshes(&drawn) != plain);
         assert_eq!(meshes(&drawn).len(), plain.len());
@@ -1564,7 +1629,7 @@ mod tests {
         let id = tile.id;
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
-        let made = content.maker(&ports, id)(&tile.encode()).unwrap();
+        let made = content.maker(&ports, id)(&tile.encode()).finish().unwrap();
         let mut felled = Condition::AS_BUILT;
         felled.hit(1.0);
         let tree = ObjectKey::new(ObjectKind::Tree, 1);
