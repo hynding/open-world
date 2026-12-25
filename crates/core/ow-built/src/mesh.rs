@@ -9,7 +9,7 @@ use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
 use crate::roof::Wings;
 use crate::room::Behind;
-use crate::shopfront::add_shopfronts;
+use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -50,6 +50,10 @@ pub const WALL_SECTIONS: u32 = 32;
 /// The section of a building's record that says its front door stands open, so
 /// that people can walk in: the one after its sections of wall.
 pub const OPEN_DOOR: u32 = WALL_SECTIONS;
+/// The first of two sections of a building's record that say the windows of
+/// its shop are broken, the left one and the right one: after its front door
+/// and the three bits of that one's steps.
+pub const SHOP_GLASS: u32 = OPEN_DOOR + 4;
 /// The most steps down from the door of a shop, and how far under its floor
 /// the highest is, so that it is not seen where the ground is level, in
 /// metres.
@@ -344,6 +348,7 @@ pub struct Door {
 /// along the wall, the wall's length, the distance of the door's middle
 /// along it, and the door's width, all in metres east and north of the
 /// building's first corner.
+#[derive(Clone, Copy)]
 pub(crate) struct DoorInWall {
     pub(crate) from: (f64, f64),
     pub(crate) along: (f64, f64),
@@ -899,7 +904,23 @@ fn add_building(
             }
         }
     } else {
-        let holes: Vec<_> = doorways.iter().chain(breaches.iter()).copied().collect();
+        let panes = broken_windows(building, places, lost_walls);
+        let panes = panes.into_iter().map(|(edge, hole)| {
+            let wall = usize::from(edge);
+            let count = stored.len();
+            let wall = if reversed {
+                (2 * count - 2 - wall) % count
+            } else {
+                wall
+            };
+            (wall, hole)
+        });
+        let holes: Vec<_> = doorways
+            .iter()
+            .chain(breaches.iter())
+            .copied()
+            .chain(panes)
+            .collect();
         // A building with a door has walls with doorways in them, and a
         // room inside: the walls' inside faces, a floor and a ceiling.
         let floor = doorways

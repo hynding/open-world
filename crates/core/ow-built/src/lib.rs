@@ -41,15 +41,16 @@ pub use lights::{
 };
 pub use mesh::{
     Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door, OPEN_DOOR, ROAD_LIFT_M,
-    ROOM_HEIGHT_M, TreeLook, WALL_SECTIONS, breach_of, buildings_look_as, buildings_mesh,
-    buildings_mesh_as, buildings_solid, door_of, roads_mesh, trees_look_as, trees_mesh,
-    trees_mesh_as, trunk_of, wall_section_near,
+    ROOM_HEIGHT_M, SHOP_GLASS, TreeLook, WALL_SECTIONS, breach_of, buildings_look_as,
+    buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh, trees_look_as,
+    trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use room::room_places;
+pub use shopfront::{ShopWindow, shop_windows};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,

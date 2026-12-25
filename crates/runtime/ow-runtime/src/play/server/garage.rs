@@ -2,8 +2,9 @@
 //! fitting better parts.
 
 use super::craft::{Craft, CraftUnit, DISMOUNT_SPEED_M_S};
-use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, opaque};
+use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, is_within, opaque};
 use crate::ServerContext;
+use ow_built::Roof;
 use ow_economy::ShopKind;
 use ow_geo::Geodetic;
 use ow_inventory::{CarPart, Item};
@@ -179,7 +180,7 @@ impl PlayServer {
     }
 
     /// Whether what a player rides or flies stands where it can be filled up
-    /// and has room for it: by a filling station, or an aircraft on a pad.
+    /// and has room for it: by a filling station, an aircraft on a pad, or a boat at a pier.
     pub(super) fn can_fill_craft_up(&self, unit: &CraftUnit) -> bool {
         let rules = &self.garage.fuel;
         if unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH {
@@ -189,6 +190,13 @@ impl PlayServer {
         self.town
             .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
             || flies && self.pads.has_one_near(unit.place, rules.pad_reach_m)
+            || matches!(unit.craft, Craft::Boat(_) | Craft::JetSki(_))
+                && self
+                    .ground
+                    .built_tiles()
+                    .flat_map(|tile| &tile.buildings)
+                    .filter(|building| building.roof == Roof::Deck)
+                    .any(|pier| is_within(unit.place, pier, rules.pier_reach_m))
     }
 
     /// What filling up a motorcycle, a boat or an aircraft costs now, in

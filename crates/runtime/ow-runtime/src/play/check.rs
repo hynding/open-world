@@ -133,7 +133,7 @@ pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
-pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things};
+pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
 pub use pass::{PassReport, check_pass};
@@ -762,6 +762,7 @@ impl Coast {
             ],
             base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
             height_m: (DECK_M - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
     }

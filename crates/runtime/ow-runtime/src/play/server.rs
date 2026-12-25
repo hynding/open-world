@@ -4,7 +4,7 @@ use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::car_mesh::drawn_size;
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
-use ow_built::Roof;
+use ow_built::{Building, Roof};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -177,6 +177,33 @@ fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
     let along = -(from.0 * way.0 + from.1 * way.1);
     let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
     (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+}
+
+/// Whether a place is inside the outline of a building or this near it, in
+/// metres.
+fn is_within(place: Geodetic, building: &Building, near_m: f64) -> bool {
+    let is_far = building.footprint.first().is_none_or(|corner| {
+        let away_deg = corner.latitude_deg - place.latitude_rad.to_degrees();
+        away_deg.abs() >= NEAR_BUILDING_DEG
+    });
+    if is_far {
+        return false;
+    }
+    let frame = LocalFrame::at(place);
+    let corners: Vec<(f64, f64)> = building
+        .footprint
+        .iter()
+        .map(|corner| {
+            let at = frame.to_local(
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, place.height_m)
+                    .to_ecef(),
+            );
+            (at.x, -at.z)
+        })
+        .collect();
+    let mut walls = corners.iter().zip(corners.iter().cycle().skip(1));
+    town::inside(&corners, (0.0, 0.0))
+        || walls.any(|(from, to)| origin_from_wall_m(*from, *to) < near_m)
 }
 
 /// How a play session starts.
@@ -1560,40 +1587,12 @@ impl PlayServer {
     ) -> (f64, f64) {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             let place = spot(ahead_m, right_m);
-            let frame = LocalFrame::at(place);
             !self
                 .ground
                 .built_tiles()
                 .flat_map(|tile| &tile.buildings)
                 .filter(|building| building.roof != Roof::Deck)
-                .filter(|building| {
-                    building.footprint.first().is_some_and(|corner| {
-                        let away_deg = corner.latitude_deg - place.latitude_rad.to_degrees();
-                        away_deg.abs() < NEAR_BUILDING_DEG
-                    })
-                })
-                .any(|building| {
-                    let corners: Vec<(f64, f64)> = building
-                        .footprint
-                        .iter()
-                        .map(|corner| {
-                            let at = frame.to_local(
-                                Geodetic::from_degrees(
-                                    corner.latitude_deg,
-                                    corner.longitude_deg,
-                                    place.height_m,
-                                )
-                                .to_ecef(),
-                            );
-                            (at.x, -at.z)
-                        })
-                        .collect();
-                    let walls = corners.iter().zip(corners.iter().cycle().skip(1));
-                    town::inside(&corners, (0.0, 0.0))
-                        || walls
-                            .into_iter()
-                            .any(|(from, to)| origin_from_wall_m(*from, *to) < room_m)
-                })
+                .any(|building| is_within(place, building, room_m))
         };
         let (ahead_m, right_m) = at;
         [

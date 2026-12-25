@@ -1,14 +1,17 @@
-//! The headless check that a street light can be knocked down.
+//! The headless check that a street light can be knocked down, and what
+//! shots break.
 //!
 //! A car is driven at the one street light of a short road on the made-up
 //! coast. It must come down in pieces, the player must be told so by the
 //! light's number in its tile, and the car must carry on more slowly.
 
 use super::equipment::from_bag;
-use super::{Coast, LEVEL, RATE_HZ, Session, expect, lock};
+use super::{
+    Coast, HOUSE_HALF_DEPTH_M, LEVEL, RATE_HZ, SHOP_EAST_M, SHOP_NORTH_M, Session, expect, lock,
+};
 use crate::play::DamageWatch;
 use ow_built::{BuiltTile, StreetLight, street_lights};
-use ow_destruction::{LAMP_GLASS, ObjectKind};
+use ow_destruction::{LAMP_GLASS, ObjectKind, SHOP_GLASS};
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
@@ -187,6 +190,78 @@ pub fn check_lamp_shot(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32
     Ok(shots)
 }
 
+/// How far to the right of a shop's door the middle of its window is about,
+/// in metres.
+const WINDOW_RIGHT_M: f64 = 2.5;
+/// How high that is over the shop's floor, in metres.
+const WINDOW_UP_M: f64 = 1.4;
+
+/// Shoots at the window of a shop with a slingshot on the adapter `physics`
+/// makes until it breaks, and reports how many shots that took, or says what
+/// went wrong.
+pub fn check_window_shot(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let coast = Coast::with_town()?;
+    let wall_north_m = SHOP_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let east_m = SHOP_EAST_M + WINDOW_RIGHT_M;
+    let start = coast.place(east_m, wall_north_m - SHOOTS_FROM_M);
+    let shop = coast.place(SHOP_EAST_M, SHOP_NORTH_M);
+    let tile = TileId::containing(LEVEL, shop.latitude_rad, shop.longitude_rad);
+    let save = SaveGame {
+        latitude_rad: start.latitude_rad,
+        longitude_rad: start.longitude_rad,
+        health: 1.0,
+        belongings: vec![
+            ("slingshot".to_owned(), 1),
+            ("rubber-balls".to_owned(), SHOTS_MOST),
+        ],
+        ..SaveGame::default()
+    };
+    let mut session = Session::start(physics(), coast, |config| {
+        config.load = Some(save);
+        let _ = config.rules.set("traffic.density", 0.0);
+        let _ = config.rules.set("traffic.parked_share", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.run("the town settling", 1.0)?;
+    from_bag(&mut session, "Slingshot", false)?;
+    let mut shots = 0;
+    while watch(&session).windows_broken == 0 {
+        expect(shots < SHOTS_MOST, || {
+            format!("{shots} shots did not break the window")
+        })?;
+        let moment = session.run("aiming", 0.5)?;
+        let (east, north) = (east_m - moment.east_m, wall_north_m - moment.north_m);
+        let up = WINDOW_UP_M - HELD_AT_M + f64::from(shots % 5) * 0.1;
+        session.set(|input| {
+            input.heading_rad = east.atan2(north) as f32;
+            input.pitch_rad = up.atan2(east.hypot(north)) as f32;
+        });
+        session.run("turning to it", 0.1)?;
+        session.set(|input| input.strike_presses += 1);
+        shots += 1;
+    }
+    session.run("the glass coming down", 1.0)?;
+    let after = watch(&session);
+    expect(after.windows_broken == 1 && after.shops_open == 1, || {
+        format!("one window should be broken and its wall open there: {after:?}")
+    })?;
+    let told = lock(&session.shared)
+        .damage
+        .tile(tile)
+        .is_some_and(|damage| {
+            damage.iter().any(|(key, condition)| {
+                key.kind == ObjectKind::Building
+                    && (SHOP_GLASS..SHOP_GLASS + 2).any(|pane| condition.wall_is_lost(pane))
+            })
+        });
+    expect(told, || {
+        "the player was not told that the window is broken".to_owned()
+    })?;
+    Ok(shots)
+}
+
 /// How many things along the street the car must knock down.
 const THINGS_LEAST: u32 = 2;
 
@@ -268,6 +343,12 @@ mod tests {
     #[test]
     fn a_shot_puts_a_street_lamp_out() {
         let shots = check_lamp_shot(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(shots <= SHOTS_MOST, "{shots}");
+    }
+
+    #[test]
+    fn a_shot_breaks_a_shop_window() {
+        let shots = check_window_shot(|| Box::new(NullPhysics::new())).unwrap();
         assert!(shots <= SHOTS_MOST, "{shots}");
     }
 

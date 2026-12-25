@@ -16,7 +16,9 @@ use super::equipment::from_bag;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, HELIPADS_NORTH_M, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
+use super::{
+    Coast, DECK_HALF_M, HELIPADS_NORTH_M, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect,
+};
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, KeptCraft, PlayerActivity, RideKind, SaveGame, SavedCar};
@@ -115,6 +117,8 @@ fn run_others_dry(session: &mut Session) -> Result<f64, String> {
 
 /// How high the helicopter is when its tank runs dry at the least, in metres.
 const DRY_AT_M: f64 = 8.0;
+/// The middle of the pier in the sea, in metres north of the start.
+const PIER_NORTH_M: f64 = -140.0;
 
 /// Gets into what a save has standing beside the player.
 fn seated_in(
@@ -148,16 +152,14 @@ fn seated_in(
             let _ = config.rules.set(rule, *value);
         }
     })?;
-    session.until("standing on the ground", 20.0, |m| {
-        m.activity == PlayerActivity::OnFoot
-    })?;
+    let (arrives, seat) = match kept.0 {
+        RideKind::Helicopter => (PlayerActivity::OnFoot, PlayerActivity::Helicopter),
+        RideKind::Boat => (PlayerActivity::Swimming, PlayerActivity::Boating),
+        _ => (PlayerActivity::OnFoot, PlayerActivity::Riding),
+    };
+    session.until("arriving", 20.0, |m| m.activity == arrives)?;
     session.run("the town settling", 1.0)?;
     session.set(|input| input.use_presses += 1);
-    let seat = if kept.0 == RideKind::Helicopter {
-        PlayerActivity::Helicopter
-    } else {
-        PlayerActivity::Riding
-    };
     session.until("getting on", 3.0, |m| m.activity == seat)?;
     Ok(session)
 }
@@ -384,6 +386,22 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
     let on_pad = (RideKind::Helicopter, 0.5);
     let mut session = seated_in(physics(), Coast::new()?, pad, on_pad, &[])?;
     fill_up_aboard(&mut session)?;
+    // A boat beside a pier, and one out of its reach.
+    for (off_m, fills) in [(6.0, true), (30.0, false)] {
+        let mut coast = Coast::new()?;
+        coast.deck_north_m = Some(PIER_NORTH_M);
+        let at = (DECK_HALF_M + off_m, PIER_NORTH_M);
+        let mut session = seated_in(physics(), coast, at, (RideKind::Boat, 0.5), &[])?;
+        if fills {
+            fill_up_aboard(&mut session)?;
+        } else {
+            session.run("looking at the gauge", 0.3)?;
+            let prompt = session.status().prompt;
+            expect(!prompt.contains("fill it up"), || {
+                format!("a boat far from the pier is offered petrol: {prompt:?}")
+            })?;
+        }
+    }
     Ok(GarageReport {
         weighed,
         made_m_s: made.speed_m_s,

@@ -38,6 +38,9 @@ rule_struct! {
         /// How near the middle of a helipad an aircraft must stand to be
         /// filled up there, in metres.
         pad_reach_m: 10.0,
+        /// How near the edge of a pier a boat must lie to be filled up there,
+        /// in metres.
+        pier_reach_m: 12.0,
     }
 }
 

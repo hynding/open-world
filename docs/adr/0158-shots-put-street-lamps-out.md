@@ -16,7 +16,7 @@ Date: 2026-12-25. Status: accepted. Builds on 0132 and 0153.
 
 ## Consequences
 
-- The glass of shops and houses does not break. It is part of a wall's picture
-  and has no shape of its own.
+- The glass of houses does not break. It is part of a wall's picture and has
+  no shape of its own. Shop windows do, since 0171.
 - Bins, signs and other light things in the street are still only knocked over
   by cars: a ball of a few grams could not.
