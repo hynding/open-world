@@ -15,6 +15,25 @@ pub enum PieceShape {
         /// cylinder, 0 for a cone.
         top: f32,
     },
+    /// A flat-sided drum standing on its Y axis: an octagonal tower, or
+    /// with four sides and a point a tent roof. The piece's size is from
+    /// flat side to flat side, and one of the sides faces along Z.
+    Prism {
+        /// How many sides it has, at least three.
+        sides: u8,
+        /// How wide the top is as a share of the bottom: 0 for a point.
+        top: f32,
+    },
+    /// A roof of two slopes meeting at a ridge along the X axis, as large
+    /// as the piece along each axis.
+    Gable {
+        /// How long the ridge is as a share of the length: 1 for upright
+        /// ends, less for ends that slope too.
+        ridge: f32,
+    },
+    /// The upper half of a ball, standing on its flat side, as large as
+    /// the piece along each axis.
+    Dome,
 }
 
 /// One solid of a part.
@@ -30,9 +49,14 @@ pub struct Piece {
     pub size: Vec3,
     /// Its colour as linear red, green, blue and alpha, each 0 to 1.
     pub color: [f32; 4],
-    /// Whether it is a lamp, lit while the machine has power.
-    pub lamp: bool,
+    /// The light it gives off after dark while there is power, as linear
+    /// red, green and blue in candela per square metre; `None` for what is
+    /// never lit.
+    pub light: Option<[f32; 3]>,
 }
+
+/// How brightly a lamp shines, in candela per square metre.
+const LAMP_CD_M2: f32 = 900.0;
 
 impl Piece {
     /// A box that is not turned.
@@ -43,7 +67,7 @@ impl Piece {
             rotation: Quat::IDENTITY,
             size,
             color,
-            lamp: false,
+            light: None,
         }
     }
 
@@ -56,7 +80,7 @@ impl Piece {
             rotation: Quat::IDENTITY,
             size,
             color,
-            lamp: false,
+            light: None,
         }
     }
 
@@ -66,10 +90,52 @@ impl Piece {
         self
     }
 
-    /// The same piece as a lamp.
-    pub const fn lit(mut self) -> Self {
-        self.lamp = true;
+    /// A piece of any shape that is not turned.
+    pub const fn new(shape: PieceShape, center: Vec3, size: Vec3, color: [f32; 4]) -> Self {
+        Self {
+            shape,
+            center,
+            rotation: Quat::IDENTITY,
+            size,
+            color,
+            light: None,
+        }
+    }
+
+    /// A bar from one place to another, `thick` metres square.
+    pub fn bar(from: Vec3, to: Vec3, thick: f32, color: [f32; 4]) -> Self {
+        let along = to - from;
+        let length = along.length();
+        let turn = Quat::from_rotation_z(along.y.atan2(along.x));
+        let lean = -(along.z / length.max(1e-6)).clamp(-1.0, 1.0).asin();
+        Self::block((from + to) * 0.5, Vec3::new(length, thick, thick), color)
+            .turned(turn * Quat::from_rotation_y(lean))
+    }
+
+    /// The same piece as a lamp that shines in its own colour.
+    pub const fn lit(self) -> Self {
+        let [r, g, b, _] = self.color;
+        self.glowing([r * LAMP_CD_M2, g * LAMP_CD_M2, b * LAMP_CD_M2])
+    }
+
+    /// The same piece giving off this light after dark, as linear red,
+    /// green and blue in candela per square metre.
+    pub const fn glowing(mut self, light: [f32; 3]) -> Self {
+        self.light = Some(light);
         self
+    }
+
+    /// The same piece carried to another place: turned about the origin,
+    /// then moved.
+    pub fn carried(mut self, by: Vec3, rotation: Quat) -> Self {
+        self.center = by + rotation.rotate(self.center);
+        self.rotation = rotation * self.rotation;
+        self
+    }
+
+    /// Its largest size along any of its axes, in metres.
+    pub fn extent_m(&self) -> f32 {
+        self.size.x.max(self.size.y).max(self.size.z)
     }
 }
 

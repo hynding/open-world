@@ -10,8 +10,10 @@
 mod client;
 pub mod earth;
 mod fairground;
+mod landmarks;
 mod lobby;
 mod origin;
+mod pieces;
 pub mod play;
 mod ports;
 mod presentation;
@@ -26,6 +28,7 @@ mod voice_relay;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;
+pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark};
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,

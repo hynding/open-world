@@ -1,10 +1,10 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
+use crate::Cleared;
 use crate::ClientPorts;
-use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
-use crate::fairground::make_room;
+use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
@@ -162,8 +162,8 @@ pub(crate) struct BuiltContent {
     lit: bool,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
-    /// The big wheels, drawn on their own in place of what the tiles have.
-    wheels: Vec<PlacedWheel>,
+    /// The blocks that something drawn on its own stands in place of.
+    cleared: Vec<Cleared>,
 }
 
 /// How far into a flat top someone's feet may be and still stand on it, in
@@ -580,7 +580,7 @@ impl TileContent for BuiltContent {
         if tile.id != id {
             return Err("the tile's own address does not match its file".to_owned());
         }
-        make_room(&mut tile, &self.wheels);
+        make_room(&mut tile, &self.cleared);
         let render = ports.render.as_mut();
         let felled = felled_in(&self.damage, id);
         let breached = breached_in(&self.damage, id);
@@ -711,11 +711,11 @@ impl BuiltLayer {
         }
     }
 
-    /// Leaves room for big wheels that are drawn on their own, in the
-    /// tiles built from now on.
-    pub fn leave_room_for(&mut self, wheels: &[PlacedWheel]) {
+    /// Leaves out blocks that something drawn on its own stands in place
+    /// of, from the tiles built from now on.
+    pub fn leave_out(&mut self, cleared: &[Cleared]) {
         self.tiles
-            .rework_content(|content| content.wheels = wheels.to_vec());
+            .rework_content(|content| content.cleared = cleared.to_vec());
     }
 
     /// Changes the quality settings.

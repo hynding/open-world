@@ -28,6 +28,7 @@ mod fire;
 mod fishing;
 mod handover;
 mod kerb;
+mod landmarks;
 mod pet;
 mod power;
 mod quake;
@@ -182,11 +183,18 @@ pub struct PlayConfig {
     pub neighbours: Vec<Neighbour>,
     /// The big wheels of the world, for players to ride.
     pub wheels: Vec<crate::PlacedWheel>,
+    /// The landmarks of the world, for players to come up against.
+    pub landmarks: Vec<crate::PlacedLandmark>,
     /// The volleyball courts of the world, for people to play on.
     pub courts: Vec<PlacedCourt>,
 }
 
 impl PlayConfig {
+    /// The blocks of the map that wheels and landmarks stand in place of.
+    fn cleared(&self) -> Vec<crate::Cleared> {
+        crate::landmarks::cleared_by(&self.wheels, &self.landmarks)
+    }
+
     /// Free play at a place, with realistic rules and a calm sea.
     pub fn free_play(start: Geodetic, heading_rad: f64) -> Self {
         Self {
@@ -216,6 +224,7 @@ impl PlayConfig {
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
+            landmarks: Vec::new(),
             courts: Vec::new(),
         }
     }
@@ -579,6 +588,7 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     surf: surf::Surfing,
     rides: rides::Rides,
+    landmarks: landmarks::Landmarks,
     courts: volley::Courts,
     power: power::Power,
     surges: surge::Surges,
@@ -743,11 +753,12 @@ impl PlayServer {
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
+        let landmarks = landmarks::Landmarks::new(&config.landmarks);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
                 let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
-                ground.leave_room_for(&config.wheels);
+                ground.leave_out(&config.cleared());
                 ground
             },
             config,
@@ -777,6 +788,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
+            landmarks,
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
@@ -2475,6 +2487,7 @@ impl ServerModule for PlayServer {
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
         self.step_rides(&inputs, dt, context);
+        self.step_landmarks(context);
         self.step_bus_riders(&inputs, context);
         self.step_limp_players(dt, context);
         self.walk(&inputs, dt, context);

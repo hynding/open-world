@@ -8,7 +8,7 @@
 //! over the heads of people standing by.
 
 use super::PlayServer;
-use crate::fairground::pieces_mesh;
+use crate::pieces::pieces_mesh;
 use crate::{PlacedWheel, PlayerInputs, ServerContext};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_character::{Character, Mode};

@@ -133,8 +133,8 @@ impl Recording {
 
     /// How the recorded session started. The sea is the calm one and the
     /// climate the built-in one, as in every session so far. The big
-    /// wheels belong to the world and not to the recording: whoever plays
-    /// it back adds those the world has.
+    /// wheels and the landmarks belong to the world and not to the
+    /// recording: whoever plays it back adds those the world has.
     pub fn config(&self) -> Result<PlayConfig, String> {
         let scenario = Scenario::parse(&self.scenario)
             .map_err(|error| format!("the recording's scenario does not read: {error}"))?;
@@ -159,6 +159,7 @@ impl Recording {
             area: None,
             neighbours: Vec::new(),
             wheels: Vec::new(),
+            landmarks: Vec::new(),
             courts: Vec::new(),
         })
     }

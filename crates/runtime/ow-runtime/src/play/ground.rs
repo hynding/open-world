@@ -344,8 +344,8 @@ impl<T: Collidable> Layer<T> {
 pub struct GroundTiles {
     terrain: Layer<TerrainTile>,
     built: Layer<BuiltTile>,
-    /// The big wheels that stand in place of what the tiles have there.
-    wheels: Vec<crate::PlacedWheel>,
+    /// The blocks that something else stands in place of.
+    cleared: Vec<crate::Cleared>,
     tick: u64,
 }
 
@@ -356,15 +356,14 @@ impl GroundTiles {
         Self {
             terrain: Layer::new(terrain_layer, state),
             built: Layer::new(built_layer, state),
-            wheels: Vec::new(),
+            cleared: Vec::new(),
             tick: 0,
         }
     }
 
-    /// Leaves out of the tiles still to come the blocks that stand where
-    /// big wheels do.
-    pub fn leave_room_for(&mut self, wheels: &[crate::PlacedWheel]) {
-        self.wheels = wheels.to_vec();
+    /// Leaves these blocks out of the tiles still to come.
+    pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
+        self.cleared = cleared.to_vec();
     }
 
     /// Streams the tiles around each of `places` and drops the ones no
@@ -386,9 +385,9 @@ impl GroundTiles {
         }
         let arrived = geodata.poll();
         self.terrain.receive(&arrived, physics, telemetry, &|_| ());
-        let wheels = &self.wheels;
+        let cleared = &self.cleared;
         self.built.receive(&arrived, physics, telemetry, &|tile| {
-            crate::fairground::make_room(tile, wheels);
+            crate::landmarks::make_room(tile, cleared);
         });
         self.terrain.forget_old(self.tick, geodata, physics);
         self.built.forget_old(self.tick, geodata, physics);

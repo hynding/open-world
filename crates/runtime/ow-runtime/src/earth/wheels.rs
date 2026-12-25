@@ -4,7 +4,7 @@
 //! [`Assembly`](ow_assembly::Assembly), posed each frame by how far round
 //! the wheel is. The lamps are lit after dark while the wheel has power.
 
-use crate::fairground::pieces_mesh;
+use crate::pieces::pieces_mesh;
 use crate::{ClientPorts, PlacedWheel};
 use ow_assembly::{Assembly, BigWheel, WheelState};
 use ow_math::DVec3;
@@ -103,8 +103,9 @@ fn make(render: &mut dyn RenderPort, wheel: &PlacedWheel) -> Result<Drawn, Rende
         let mesh = match made.iter().find(|(pieces, _)| *pieces == part.pieces) {
             Some((_, mesh)) => *mesh,
             None => {
-                let mesh =
-                    render.create_mesh(pieces_mesh(part.pieces.iter().filter(|p| !p.lamp)))?;
+                let mesh = render.create_mesh(pieces_mesh(
+                    part.pieces.iter().filter(|p| p.light.is_none()),
+                ))?;
                 made.push((&part.pieces, mesh));
                 mesh
             }
@@ -121,7 +122,7 @@ fn make(render: &mut dyn RenderPort, wheel: &PlacedWheel) -> Result<Drawn, Rende
             .iter()
             .skip(RIM)
             .take(1)
-            .flat_map(|part| part.pieces.iter().filter(|piece| piece.lamp)),
+            .flat_map(|part| part.pieces.iter().filter(|piece| piece.light.is_some())),
     );
     let mesh = render.create_mesh(lamps)?;
     let mut lamp = |material| {
