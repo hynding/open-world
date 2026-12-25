@@ -313,7 +313,13 @@ impl PlayServer {
             return Some(self.tie(peer, context));
         }
         if let Effect::Mend { share } = item.effect {
-            return Some(self.mend_by_hand(peer, &item, share));
+            return Some(match self.put_up_by_hand(peer, &item, context) {
+                Some(said) => said,
+                None => self.mend_by_hand(peer, &item, share),
+            });
+        }
+        if item.effect == Effect::Cut {
+            return Some(self.cut_by_hand(peer, &item, context));
         }
         let inventory = &mut self.players.get_mut(&peer)?.inventory;
         let name = &item.name;

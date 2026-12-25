@@ -10,6 +10,8 @@
 //! dropped and read again, and it is sent to every player and kept in
 //! the session's [`SaveGame`].
 
+mod by_hand;
+
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{

@@ -100,7 +100,7 @@ pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use equipment::{EquipmentReport, check_equipment};
-pub use fence::{FenceReport, check_fence, check_power_pole};
+pub use fence::{FenceReport, check_fence, check_fence_by_hand, check_power_pole};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};

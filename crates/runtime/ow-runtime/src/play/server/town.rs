@@ -1489,7 +1489,7 @@ impl PlayServer {
                 format!("{name}: {}.", gear_hint(gear))
             }
             // What is held or mends has been dealt with already.
-            Ok(Effect::None | Effect::Light { .. } | Effect::Mend { .. }) => {
+            Ok(Effect::None | Effect::Cut | Effect::Light { .. } | Effect::Mend { .. }) => {
                 format!("{name}: nothing to do with it here.")
             }
             Err(_) => return,
