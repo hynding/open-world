@@ -1,8 +1,10 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
 use crate::ClientPorts;
+use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
+use crate::fairground::make_room;
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Tree, TreeLook,
     buildings_mesh_as, door_of, roads_mesh, trees_mesh_as,
@@ -78,6 +80,8 @@ pub(crate) struct BuiltContent {
     trees: Option<MaterialHandle>,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
+    /// The big wheels, drawn on their own in place of what the tiles have.
+    wheels: Vec<PlacedWheel>,
 }
 
 /// A tree more burnt than this, 0 to 1, when it lost the last of its
@@ -325,10 +329,11 @@ impl TileContent for BuiltContent {
         bytes: &[u8],
         _problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
-        let tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
+        let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
         if tile.id != id {
             return Err("the tile's own address does not match its file".to_owned());
         }
+        make_room(&mut tile, &self.wheels);
         let render = ports.render.as_mut();
         let felled = felled_in(&self.damage, id);
         let breached = breached_in(&self.damage, id);
@@ -438,6 +443,13 @@ impl BuiltLayer {
             tile_memory_bytes: (settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64,
             ..settings
         }
+    }
+
+    /// Leaves room for big wheels that are drawn on their own, in the
+    /// tiles built from now on.
+    pub fn leave_room_for(&mut self, wheels: &[PlacedWheel]) {
+        self.tiles
+            .rework_content(|content| content.wheels = wheels.to_vec());
     }
 
     /// Changes the quality settings.

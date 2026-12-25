@@ -20,6 +20,10 @@ const MAX_POINTS: usize = 4_096;
 /// The longest label, in bytes.
 const MAX_LABEL_BYTES: usize = 200;
 
+/// How long a degree of latitude is, in metres, near enough for telling
+/// what a building covers.
+const METRES_PER_DEGREE: f64 = 111_320.0;
+
 /// A place on the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeoPoint {
@@ -384,6 +388,39 @@ impl BuiltTile {
             include(label.height_m, label.height_m);
         }
         range
+    }
+
+    /// Leaves out the smallest building that a place is inside, if it
+    /// covers less than `most_m2` square metres, to make room for
+    /// something better drawn. The building keeps its number, and so do
+    /// those after it, but it has no corners left and nothing is made of
+    /// it. Returns whether there was one.
+    pub fn leave_out_building(&mut self, at: GeoPoint, most_m2: f64) -> bool {
+        let north_m = METRES_PER_DEGREE;
+        let east_m = METRES_PER_DEGREE * at.latitude_deg.to_radians().cos();
+        let flat = |corner: &GeoPoint| {
+            (
+                (corner.longitude_deg - at.longitude_deg) * east_m,
+                (corner.latitude_deg - at.latitude_deg) * north_m,
+            )
+        };
+        let found = self
+            .buildings
+            .iter_mut()
+            .filter_map(|building| {
+                let corners: Vec<(f64, f64)> = building.footprint.iter().map(flat).collect();
+                let area = crate::polygon::signed_area_m2(&corners).abs();
+                (area < most_m2 && crate::polygon::holds_origin(&corners))
+                    .then_some((area, building))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match found {
+            Some((_, building)) => {
+                building.footprint.clear();
+                true
+            }
+            None => false,
+        }
     }
 
     /// Writes the tile in the built tile file format. Positions are rounded
@@ -784,5 +821,29 @@ pub(crate) mod tests {
         let mut huge = bytes[..7].to_vec();
         huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x0f]);
         assert!(BuiltTile::decode(&huge).is_err());
+    }
+
+    #[test]
+    fn a_building_left_out_keeps_the_others_numbers() {
+        let mut tile = sample();
+        let before = tile.clone();
+        let corners = &tile.buildings[0].footprint;
+        let share = 1.0 / corners.len() as f64;
+        let middle = corners.iter().fold(GeoPoint::new(0.0, 0.0), |sum, corner| {
+            GeoPoint::new(
+                sum.longitude_deg + corner.longitude_deg * share,
+                sum.latitude_deg + corner.latitude_deg * share,
+            )
+        });
+        assert!(
+            !tile.leave_out_building(middle, 1.0),
+            "it is not that small"
+        );
+        assert_eq!(tile, before);
+        assert!(tile.leave_out_building(middle, 1e6));
+        assert_eq!(tile.buildings.len(), before.buildings.len());
+        assert!(tile.buildings[0].footprint.is_empty());
+        assert_eq!(tile.buildings[1..], before.buildings[1..]);
+        assert!(!tile.leave_out_building(middle, 1e6), "it is gone already");
     }
 }

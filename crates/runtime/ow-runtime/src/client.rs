@@ -70,11 +70,20 @@ pub struct ClientContext<'a> {
     craft_lead: &'a mut CraftLead,
     breaking: &'a DestructionRules,
     seen_tick: u64,
+    view: &'a ow_session::ClientView,
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
 }
 
 impl ClientContext<'_> {
+    /// How many seconds after what the server last said of this player
+    /// the moment being drawn is, negative if it is before it: the moment
+    /// this player is drawn at with `own`, and everyone else's without.
+    pub fn seconds_since_status(&self, own: bool) -> f64 {
+        self.status
+            .map_or(0.0, |status| self.view.seconds_after(status.tick, own))
+    }
+
     /// Sends this player's controls to the server. A message that is lost
     /// is replaced by the next frame's. The server is told with them what
     /// moment of its world this player is being shown.
@@ -603,6 +612,7 @@ impl Client {
             craft_lead,
             breaking,
             seen_tick,
+            view,
             exit_requested,
             save_requested,
         };

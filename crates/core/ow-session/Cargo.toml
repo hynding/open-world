@@ -11,6 +11,7 @@ repository.workspace = true
 ow-math.workspace = true
 ow-wire.workspace = true
 ow-rules.workspace = true
+ow-assembly.workspace = true
 ow-entity.workspace = true
 ow-weather.workspace = true
 ow-destruction.workspace = true

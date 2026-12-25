@@ -30,7 +30,7 @@ const LONGEST_LINE: usize = 200;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 30] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 32] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -103,6 +103,11 @@ pub const HOST_FUNCTIONS: [(&str, &str); 30] = [
         "flood()",
         "how far the sea stands over its level, in metres",
     ),
+    (
+        "cut_power(seconds)",
+        "cuts the power for that long; false if it is off already or cuts are switched off",
+    ),
+    ("power()", "whether the power is on"),
 ];
 
 /// The scenario's script, once loaded.
@@ -224,6 +229,11 @@ impl ScriptHost for Host<'_> {
                 Bool(self.server.surges.ask(metres))
             }
             "flood" => Float(self.server.surges.rise_m()),
+            "cut_power" => {
+                let seconds = number(arguments, 0)?;
+                Bool(self.server.power.ask(seconds))
+            }
+            "power" => Bool(self.server.power.is_on()),
             "rain" => Float(weather.rain_mm_h),
             "wind" => Float(weather.wind_speed_m_s()),
             "temperature" => Float(weather.temperature_c),

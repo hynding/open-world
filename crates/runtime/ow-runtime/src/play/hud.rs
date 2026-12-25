@@ -568,6 +568,7 @@ impl Hud {
                 line
             }
             PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
+            PlayerActivity::OnWheel => format!("{:.0} m up", status.above_m),
             PlayerActivity::Surfing => format!("Surfing  {:.0} km/h", status.speed_m_s * 3.6),
             PlayerActivity::Diving => format!(
                 "Diving  {:.1} m/s   breath {:.0}%",

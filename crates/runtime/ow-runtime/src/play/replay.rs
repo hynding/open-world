@@ -21,7 +21,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 1;
+pub const REPLAY_FORMAT_VERSION: u32 = 2;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// The most players one tick of a recording may name.
@@ -93,6 +93,9 @@ pub struct Recording {
     /// The height players started above the ground, in metres, if they
     /// started aloft.
     pub aloft_m: Option<f64>,
+    /// About how high the deck the session started on is, in metres above
+    /// the ellipsoid, if it started on one.
+    pub deck_m: Option<f64>,
     /// The moment the session started at, as seconds since 1 January
     /// 1970 at 00:00 UTC.
     pub start_unix_seconds: f64,
@@ -120,6 +123,7 @@ impl Recording {
             rules: config.rules.to_text(),
             arcade: config.arcade,
             aloft_m: config.aloft_m,
+            deck_m: config.deck_m,
             start_unix_seconds: config.start_time.unix_seconds,
             weather_seed: config.weather_seed,
             ticks: Vec::new(),
@@ -128,7 +132,9 @@ impl Recording {
     }
 
     /// How the recorded session started. The sea is the calm one and the
-    /// climate the built-in one, as in every session so far.
+    /// climate the built-in one, as in every session so far. The big
+    /// wheels belong to the world and not to the recording: whoever plays
+    /// it back adds those the world has.
     pub fn config(&self) -> Result<PlayConfig, String> {
         let scenario = Scenario::parse(&self.scenario)
             .map_err(|error| format!("the recording's scenario does not read: {error}"))?;
@@ -143,6 +149,7 @@ impl Recording {
             arcade: self.arcade,
             ocean: Ocean::calm(0.0),
             aloft_m: self.aloft_m,
+            deck_m: self.deck_m,
             start_time: WorldTime::from_unix_seconds(self.start_unix_seconds),
             climate: Climate::santa_monica(),
             weather_seed: self.weather_seed,
@@ -151,6 +158,7 @@ impl Recording {
             load: None,
             area: None,
             neighbours: Vec::new(),
+            wheels: Vec::new(),
         })
     }
 
@@ -176,6 +184,8 @@ impl Recording {
         w.bool(self.arcade);
         w.bool(self.aloft_m.is_some());
         w.f64(self.aloft_m.unwrap_or(0.0));
+        w.bool(self.deck_m.is_some());
+        w.f64(self.deck_m.unwrap_or(0.0));
         w.f64(self.start_unix_seconds);
         w.u64(self.weather_seed);
         w.varint(self.ticks.len() as u64);
@@ -221,6 +231,9 @@ impl Recording {
         let aloft = r.bool()?;
         let height_m = r.f64()?;
         let aloft_m = aloft.then_some(height_m);
+        let decked = r.bool()?;
+        let height_m = r.f64()?;
+        let deck_m = decked.then_some(height_m);
         let start_unix_seconds = r.f64()?;
         let weather_seed = r.u64()?;
         let tick_count = r.count(1)?;
@@ -257,6 +270,7 @@ impl Recording {
             rules,
             arcade,
             aloft_m,
+            deck_m,
             start_unix_seconds,
             weather_seed,
             ticks,
@@ -296,6 +310,7 @@ mod tests {
         let mut recording = Recording::of(&config, 60.0);
         recording.rules = "time.speed 30\n".to_owned();
         recording.aloft_m = Some(800.0);
+        recording.deck_m = Some(7.2);
         let input = PlayerInput {
             sequence: 7,
             forward: 1.0,
@@ -320,6 +335,7 @@ mod tests {
         let config = again.config().unwrap();
         assert_eq!(config.rules.get("time.speed"), Some(30.0));
         assert_eq!(config.aloft_m, Some(800.0));
+        assert_eq!(config.deck_m, Some(7.2));
         assert!(config.lockstep);
     }
 

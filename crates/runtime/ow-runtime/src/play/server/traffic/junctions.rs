@@ -59,13 +59,17 @@ const POST_M: f32 = 0.16;
 
 /// The colour a light is given for what it shows. The figure draws the
 /// lamp of that colour lit.
-fn lamp_color(lamp: Lamp) -> [f32; 4] {
+fn lamp_color(lamp: Option<Lamp>) -> [f32; 4] {
     match lamp {
-        Lamp::Red => [1.0, 0.08, 0.05, 1.0],
-        Lamp::Yellow => [1.0, 0.75, 0.05, 1.0],
-        Lamp::Green => [0.05, 1.0, 0.35, 1.0],
+        Some(Lamp::Red) => [1.0, 0.08, 0.05, 1.0],
+        Some(Lamp::Yellow) => [1.0, 0.75, 0.05, 1.0],
+        Some(Lamp::Green) => [0.05, 1.0, 0.35, 1.0],
+        None => NO_LAMP,
     }
 }
+
+/// The colour of a light that shows nothing, for want of power.
+const NO_LAMP: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 
 /// A road's end where it meets others.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +84,15 @@ pub(super) struct Stop {
 }
 
 impl Stop {
+    /// How the junction is run now: with the power out, one that has
+    /// lights is one where everyone stops.
+    pub(super) fn run(mut self, dark: bool) -> Self {
+        if dark && matches!(self.control, Control::Lights(_)) {
+            self.control = Control::AllStop;
+        }
+        self
+    }
+
     /// How far this junction's lights are ahead of the clock, in seconds.
     fn offset_s(&self, rules: &TrafficRules) -> f64 {
         (self.junction % 1_024) as f64 / 1_024.0 * rules.light_cycle_s
@@ -94,7 +107,8 @@ pub(super) struct Light {
     place: Geodetic,
     /// The compass direction it faces, in radians.
     heading_rad: f64,
-    shown: Option<(Entity, Option<BodyId>, Lamp)>,
+    /// What is put up for it, with the lamp that is lit, if any is.
+    shown: Option<(Entity, Option<BodyId>, Option<Lamp>)>,
 }
 
 /// One end of a road: the road's number in its tile and whether it is
@@ -371,17 +385,19 @@ pub(super) struct Junctions {
 }
 
 impl Junctions {
-    /// Notes where the cars are. `half_length_m` is half a car's length.
+    /// Notes where the cars are. `half_length_m` is half a car's length,
+    /// and `dark` whether the lights are out.
     pub(super) fn of(
         cars: &[TrafficCar],
         lanes: &BTreeMap<TileId, Vec<Lane>>,
         half_length_m: f64,
+        dark: bool,
     ) -> Self {
         let mut found = Self::default();
         for car in cars {
             if car.turn.is_some() {
                 if let Some(stop) = car.came_by {
-                    found.let_go(&stop, car.id);
+                    found.let_go(&stop.run(dark), car.id);
                 }
                 continue;
             }
@@ -392,6 +408,7 @@ impl Junctions {
             else {
                 continue;
             };
+            let stop = stop.run(dark);
             if car.let_go {
                 found.let_go(&stop, car.id);
             }
@@ -617,7 +634,8 @@ impl Traffic {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let lamp = rules.lamp(light.group, seconds, light.stop.offset_s(&rules));
+            let lamp =
+                (!self.dark).then(|| rules.lamp(light.group, seconds, light.stop.offset_s(&rules)));
             match &mut light.shown {
                 Some(_) if away_m > LIGHT_WITHIN_M.1 || rules.junctions <= 0.0 => {
                     take_down(light, world, physics);

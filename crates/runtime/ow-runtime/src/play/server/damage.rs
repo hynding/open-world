@@ -475,6 +475,7 @@ impl PlayServer {
             state: self.config.state.clone(),
             latitude_rad: player.place.latitude_rad,
             longitude_rad: player.place.longitude_rad,
+            height_m: player.world_known.then_some(player.place.height_m),
             facing_rad: player.character.facing_rad,
             health: (player.character.health / self.character_rules.health.max(1.0)).clamp(0.0, 1.0)
                 as f32,
@@ -493,6 +494,7 @@ impl PlayServer {
                 .map(|unit| ow_session::SavedCar {
                     latitude_rad: unit.place.latitude_rad,
                     longitude_rad: unit.place.longitude_rad,
+                    height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
                     heading_rad: unit.heading_rad,
                     health: unit.health.clamp(0.0, 1.0) as f32,
                 }),

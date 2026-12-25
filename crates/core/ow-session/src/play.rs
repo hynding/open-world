@@ -1,6 +1,7 @@
 //! What a player sends to the server and what the server tells that player.
 
 use crate::NetId;
+use ow_assembly::WheelState;
 use ow_weather::{Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
@@ -8,11 +9,13 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 14;
+pub const PLAY_FORMAT_VERSION: u32 = 15;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
 pub const MAX_PANEL_LINES: usize = 12;
+/// The most big wheels a status tells of.
+pub const MAX_WHEELS: usize = 8;
 
 /// The kinds of message that cross between a client and the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,11 +237,13 @@ pub enum PlayerActivity {
     Submerged,
     /// Riding a breaking wave on a board.
     Surfing,
+    /// Riding in a car of a big wheel.
+    OnWheel,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -256,6 +261,7 @@ impl PlayerActivity {
         Self::Down,
         Self::Submerged,
         Self::Surfing,
+        Self::OnWheel,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -278,6 +284,7 @@ impl PlayerActivity {
             Self::Down => "knocked down",
             Self::Submerged => "in a submersible",
             Self::Surfing => "surfing",
+            Self::OnWheel => "riding the big wheel",
         }
     }
 
@@ -365,6 +372,9 @@ pub struct PlayerStatus {
     /// the server had acted on when it said this, so the client knows
     /// which of its controls are still to be answered.
     pub input_sequence: u32,
+    /// Where each of the world's big wheels is in its turn at `tick`, in
+    /// the order the world lists them. They travel as 32-bit numbers.
+    pub wheels: Vec<WheelState>,
 }
 
 /// A weather's numbers in the order they travel in.
@@ -453,6 +463,13 @@ impl PlayerStatus {
             w.f32(value as f32);
         }
         w.varint(u64::from(self.input_sequence));
+        let wheels = self.wheels.len().min(MAX_WHEELS);
+        w.varint(wheels as u64);
+        for wheel in &self.wheels[..wheels] {
+            w.f32(wheel.angle_rad as f32);
+            w.f32(wheel.rate_rad_s as f32);
+            w.u8(u8::from(wheel.powered));
+        }
         w.into_bytes()
     }
 
@@ -501,6 +518,7 @@ impl PlayerStatus {
             shaking_m_s: 0.0,
             weather: Weather::fair(),
             input_sequence: 0,
+            wheels: Vec::new(),
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -551,6 +569,18 @@ impl PlayerStatus {
             sea_c,
         };
         status.input_sequence = small(r.varint()?);
+        let wheels = r.varint()?;
+        if wheels > MAX_WHEELS as u64 {
+            return Err(WireError::BlockTooLarge(wheels));
+        }
+        let finite = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
+        for _ in 0..wheels {
+            status.wheels.push(WheelState {
+                angle_rad: finite(r.f32()?),
+                rate_rad_s: finite(r.f32()?),
+                powered: r.u8()? != 0,
+            });
+        }
         Ok(status)
     }
 }
@@ -647,6 +677,11 @@ mod tests {
             ],
             world_seconds: 1_734_552_000.25,
             input_sequence: 4_000_000_000,
+            wheels: vec![WheelState {
+                angle_rad: 1.25,
+                rate_rad_s: 0.25,
+                powered: true,
+            }],
             shaking_m_s: 0.25,
             weather: Weather {
                 kind: WeatherKind::Rain,

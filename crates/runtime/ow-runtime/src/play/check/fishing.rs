@@ -4,10 +4,11 @@
 //! when facing water deep enough, casts, waits for a bite and lands a
 //! fish of the surf. A second cast is left alone and the fish gets
 //! off; a third is reeled in by walking away. A player without a rod
-//! is offered nothing.
+//! is offered nothing, and neither is one in the middle of a pier's
+//! deck, who would be fishing through its planks.
 
 use super::traversal::walk_to;
-use super::{Coast, Session, expect};
+use super::{Coast, DECK_M, Session, expect};
 use crate::play::FishingWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -16,6 +17,13 @@ use ow_wildlife::{Fish, FishingRules};
 /// Where the angler stands: metres east and north of the start, on the
 /// sand a few metres above the water's edge.
 const STAND_AT_M: (f64, f64) = (0.0, -64.0);
+
+/// Where the middle of the pier's deck is, in metres north of the start:
+/// over the water.
+const PIER_NORTH_M: f64 = -90.0;
+/// Where the angler stands at the pier's edge, in metres north of the
+/// start.
+const PIER_EDGE_NORTH_M: f64 = -107.0;
 
 /// What the check of fishing measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -174,6 +182,35 @@ pub fn check_fishing(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Fishi
     expect(fishing(&bare).casts == 0, || {
         "someone with no rod cast a line".to_owned()
     })?;
+
+    // From a pier: not through its planks, but over its edge.
+    if physics().capabilities().collisions {
+        let mut coast = Coast::new()?;
+        coast.deck_north_m = Some(PIER_NORTH_M);
+        let middle = coast.place(0.0, PIER_NORTH_M);
+        let mut pier = Session::start(physics(), coast, |config| {
+            config.start = middle;
+            config.deck_m = Some(DECK_M);
+        })?;
+        pier.until("standing on the pier", 20.0, |m| m.activity == OnFoot)?;
+        pier.run("looking about", 0.5)?;
+        let planks = pier.status().prompt;
+        expect(!planks.contains("cast"), || {
+            format!("a cast is offered through the planks of a pier: {planks:?}")
+        })?;
+        walk_to(
+            &mut pier,
+            "walking to the pier's edge",
+            (0.0, PIER_EDGE_NORTH_M),
+            1.0,
+            20.0,
+        )?;
+        pier.run("standing at the edge", 0.5)?;
+        let edge = pier.status().prompt;
+        expect(edge.contains("cast"), || {
+            format!("no cast is offered over the edge of a pier: {edge:?}")
+        })?;
+    }
 
     Ok(FishingReport {
         depth_m: cast.last_depth_m,

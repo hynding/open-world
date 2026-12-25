@@ -9,6 +9,7 @@
 
 mod client;
 pub mod earth;
+mod fairground;
 mod lobby;
 mod origin;
 pub mod play;
@@ -21,6 +22,7 @@ mod simulation;
 pub mod test_scene;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use fairground::PlacedWheel;
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
     OutgoingHandover, SeenAcross, ServerKey, ServerName,

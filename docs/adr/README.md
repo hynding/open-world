@@ -44,3 +44,5 @@ core crate, and any exception to the engineering standards.
 | [0036](0036-rain-and-clouds-are-drawn-through-the-same-port.md) | Rain and clouds are drawn through the same port |
 | [0037](0037-a-session-saves-itself.md) | A session saves itself while it is played |
 | [0038](0038-ripples-tilt-the-sea-without-moving-it.md) | Ripples tilt the sea without moving it |
+| [0039](0039-machines-are-trees-of-parts.md) | Machines are trees of parts, and the big wheel is the first |
+| [0040](0040-the-power-can-be-cut.md) | The power can be cut |

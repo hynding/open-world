@@ -203,6 +203,7 @@ impl<T: Collidable> Layer<T> {
         arrived: &[ow_port_geodata::TileResponse],
         physics: &mut dyn PhysicsPort,
         telemetry: &mut dyn TelemetryPort,
+        prepare: &dyn Fn(&mut T),
     ) {
         let meshes = physics.capabilities().triangle_meshes;
         for response in arrived {
@@ -214,7 +215,8 @@ impl<T: Collidable> Layer<T> {
                 Err(error) => Err(error.to_string()),
             };
             let slot = match decoded {
-                Ok(tile) => {
+                Ok(mut tile) => {
+                    prepare(&mut tile);
                     let body = if meshes {
                         tile.solid().and_then(|(center, vertices, indices)| {
                             let body = physics
@@ -327,6 +329,8 @@ impl<T: Collidable> Layer<T> {
 pub struct GroundTiles {
     terrain: Layer<TerrainTile>,
     built: Layer<BuiltTile>,
+    /// The big wheels that stand in place of what the tiles have there.
+    wheels: Vec<crate::PlacedWheel>,
     tick: u64,
 }
 
@@ -337,8 +341,15 @@ impl GroundTiles {
         Self {
             terrain: Layer::new(terrain_layer, state),
             built: Layer::new(built_layer, state),
+            wheels: Vec::new(),
             tick: 0,
         }
+    }
+
+    /// Leaves out of the tiles still to come the blocks that stand where
+    /// big wheels do.
+    pub fn leave_room_for(&mut self, wheels: &[crate::PlacedWheel]) {
+        self.wheels = wheels.to_vec();
     }
 
     /// Streams the tiles around each of `places` and drops the ones no
@@ -359,8 +370,11 @@ impl GroundTiles {
             self.built.need(*place, self.tick, geodata);
         }
         let arrived = geodata.poll();
-        self.terrain.receive(&arrived, physics, telemetry);
-        self.built.receive(&arrived, physics, telemetry);
+        self.terrain.receive(&arrived, physics, telemetry, &|_| ());
+        let wheels = &self.wheels;
+        self.built.receive(&arrived, physics, telemetry, &|tile| {
+            crate::fairground::make_room(tile, wheels);
+        });
         self.terrain.forget_old(self.tick, geodata, physics);
         self.built.forget_old(self.tick, geodata, physics);
     }

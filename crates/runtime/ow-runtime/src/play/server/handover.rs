@@ -511,6 +511,7 @@ impl PlayServer {
                 handover.token,
                 Parked {
                     place: Geodetic::new(handover.latitude_rad, handover.longitude_rad, 0.0),
+                    deck_m: None,
                     facing_rad: handover.facing_rad,
                     health: f64::from(handover.health) * self.character_rules.health,
                     inventory,
@@ -578,7 +579,8 @@ impl PlayServer {
                 self.arriving.remove(&peer);
                 continue;
             };
-            let Some(index) = self.put_car(at, car.heading_rad, f64::from(car.health), context)
+            let Some(index) =
+                self.put_car(at, None, car.heading_rad, f64::from(car.health), context)
             else {
                 continue;
             };
@@ -708,6 +710,7 @@ impl PlayServer {
             };
             if player.air.is_some()
                 || player.surf.is_some()
+                || player.seat.is_some()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
             {
                 continue;

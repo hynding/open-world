@@ -634,13 +634,15 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 HOUSING,
             );
             // Yellow is the one with both red and green in it.
+            // One with neither is out.
             let lit = match (color[0] > 0.5, color[1] > 0.5) {
-                (true, false) => 0,
-                (true, true) => 1,
-                _ => 2,
+                (true, false) => Some(0),
+                (true, true) => Some(1),
+                (false, true) => Some(2),
+                (false, false) => None,
             };
             for (place, lamp) in LAMPS.iter().enumerate() {
-                let bright = if place == lit { 1.0 } else { 0.12 };
+                let bright = if Some(place) == lit { 1.0 } else { 0.12 };
                 push_box(
                     &mut mesh,
                     Vec3::new(

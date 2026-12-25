@@ -16,6 +16,7 @@ ow-world.workspace = true
 ow-sky.workspace = true
 ow-wire.workspace = true
 ow-rules.workspace = true
+ow-assembly.workspace = true
 ow-ocean.workspace = true
 ow-character.workspace = true
 ow-vehicles.workspace = true

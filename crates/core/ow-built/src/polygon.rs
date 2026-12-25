@@ -12,6 +12,19 @@ pub fn signed_area_m2(corners: &[(f64, f64)]) -> f64 {
     twice / 2.0
 }
 
+/// Whether a polygon has the origin inside it, from corners given in
+/// metres east and north, either way round.
+pub fn holds_origin(corners: &[(f64, f64)]) -> bool {
+    let mut holds = false;
+    for (index, a) in corners.iter().enumerate() {
+        let b = corners.get((index + 1) % corners.len()).unwrap_or(a);
+        if (a.1 > 0.0) != (b.1 > 0.0) && a.0 - a.1 * (b.0 - a.0) / (b.1 - a.1) > 0.0 {
+            holds = !holds;
+        }
+    }
+    holds
+}
+
 fn cross(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
 }

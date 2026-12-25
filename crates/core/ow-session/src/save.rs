@@ -5,7 +5,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 2;
+pub const SAVE_FORMAT_VERSION: u32 = 3;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -20,6 +20,9 @@ pub struct SavedCar {
     pub latitude_rad: f64,
     /// The car's longitude, in radians.
     pub longitude_rad: f64,
+    /// How high the ground or the deck under its wheels is, in metres
+    /// above the ellipsoid. `None` in a save from before heights were kept.
+    pub height_m: Option<f64>,
     /// The compass direction the car faces, in radians.
     pub heading_rad: f64,
     /// The share of its strength the car has left, 0 to 1.
@@ -43,6 +46,9 @@ pub struct SaveGame {
     pub latitude_rad: f64,
     /// The player's longitude, in radians.
     pub longitude_rad: f64,
+    /// How high the player's feet are, in metres above the ellipsoid.
+    /// `None` in a save from before heights were kept.
+    pub height_m: Option<f64>,
     /// The compass direction the player faces, in radians.
     pub facing_rad: f64,
     /// The player's health, 0 to 1.
@@ -122,6 +128,10 @@ impl SaveGame {
             to.f64(car.heading_rad);
             to.f32(car.health);
         }
+        write_height(&mut to, self.height_m);
+        if let Some(car) = &self.car {
+            write_height(&mut to, car.height_m);
+        }
         to.into_bytes()
     }
 
@@ -157,13 +167,14 @@ impl SaveGame {
             belongings.push((item, count));
         }
         let damage = DamageBook::read(&mut from)?;
-        let car = if version >= 2 {
+        let mut car = if version >= 2 {
             match from.u8()? {
                 0 => None,
                 1 => {
                     let car = SavedCar {
                         latitude_rad: from.f64()?,
                         longitude_rad: from.f64()?,
+                        height_m: None,
                         heading_rad: from.f64()?,
                         health: from.f32()?,
                     };
@@ -181,6 +192,13 @@ impl SaveGame {
         } else {
             None
         };
+        let mut height_m = None;
+        if version >= 3 {
+            height_m = read_height(&mut from)?;
+            if let Some(car) = &mut car {
+                car.height_m = read_height(&mut from)?;
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -198,6 +216,7 @@ impl SaveGame {
             state,
             latitude_rad,
             longitude_rad,
+            height_m,
             facing_rad,
             health,
             money_cents,
@@ -205,6 +224,30 @@ impl SaveGame {
             damage,
             car,
         })
+    }
+}
+
+/// Writes a height that may not be known.
+fn write_height(to: &mut ByteWriter, height_m: Option<f64>) {
+    to.u8(u8::from(height_m.is_some()));
+    if let Some(height_m) = height_m {
+        to.f64(height_m);
+    }
+}
+
+/// Reads a height that may not be known.
+fn read_height(from: &mut ByteReader<'_>) -> Result<Option<f64>, SaveError> {
+    match from.u8()? {
+        0 => Ok(None),
+        1 => {
+            let height_m = from.f64()?;
+            if height_m.is_finite() {
+                Ok(Some(height_m))
+            } else {
+                Err(SaveError::BadValue("a height that cannot be"))
+            }
+        }
+        _ => Err(SaveError::BadValue("a height neither known nor unknown")),
     }
 }
 
@@ -233,6 +276,7 @@ mod tests {
             state: "base".to_owned(),
             latitude_rad: 0.5936,
             longitude_rad: -2.0682,
+            height_m: Some(7.2),
             facing_rad: 1.25,
             health: 0.75,
             money_cents: -1_250,
@@ -241,6 +285,7 @@ mod tests {
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
                 longitude_rad: -2.0683,
+                height_m: Some(1.5),
                 heading_rad: 2.5,
                 health: 0.4,
             }),
@@ -278,29 +323,50 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_heights_were_kept_still_reads() {
+        let mut save = sample();
+        save.height_m = None;
+        if let Some(car) = &mut save.car {
+            car.height_m = None;
+        }
+        // A version 2 save is a version 3 save without the last two bytes,
+        // which say whether the heights are known.
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 2);
+        bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+        let mut odd = sample();
+        odd.height_m = Some(f64::NAN);
+        assert!(SaveGame::decode(&odd.encode()).is_err());
+    }
+
+    #[test]
     fn a_save_from_before_cars_were_kept_still_reads() {
         let mut save = sample();
         save.car = None;
-        // A version 1 save is a version 2 save without the last byte,
-        // which says whether there is a car.
+        save.height_m = None;
+        // A version 1 save is a version 3 save without the last two bytes,
+        // which say whether there is a car and whether the height is known.
         let mut bytes = save.encode();
-        bytes.pop();
+        bytes.truncate(bytes.len() - 2);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
         save.car = Some(SavedCar {
             latitude_rad: 0.5,
             longitude_rad: 0.5,
+            height_m: None,
             heading_rad: 0.0,
             health: 1.5,
         });
         assert!(SaveGame::decode(&save.encode()).is_err());
         let bytes = SaveGame {
             car: None,
+            height_m: None,
             ..sample()
         }
         .encode();
-        assert_eq!(bytes.last(), Some(&0));
+        assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

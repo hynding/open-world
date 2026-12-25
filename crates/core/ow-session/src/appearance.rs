@@ -66,7 +66,8 @@ pub enum StandIn {
     /// A traffic light on its post. The size is the head's width, the
     /// height of it all and the head's depth; -Z faces the drivers it is
     /// for. The colour is that of the lamp that is lit, and which lamp
-    /// that is follows from it: red at the top, green at the bottom.
+    /// that is follows from it: red at the top, green at the bottom. A
+    /// dark colour is a light with no power.
     TrafficLight,
 }
 

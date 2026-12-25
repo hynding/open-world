@@ -14,6 +14,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
 use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_wildlife::{Catch, FishingRules, Line, LineEvent};
 use std::collections::BTreeMap;
@@ -25,6 +26,9 @@ const TOLD_FOR_S: f64 = 5.0;
 /// The shares of a full cast that are tried for water deep enough,
 /// longest first.
 const CAST_SHARES: [f64; 3] = [1.0, 0.7, 0.4];
+/// How far above the angler's feet the line flies before it falls, in
+/// metres: over a railing.
+const CAST_FROM_M: f64 = 1.5;
 
 /// How the fishing has gone, kept as a resource of the server's world
 /// for checks and tools to read.
@@ -72,8 +76,15 @@ impl Fishing {
 impl PlayServer {
     /// How deep the water is where a cast from `place` facing
     /// `facing_rad` would come down, in metres, or `None` when there is
-    /// no water deep enough in reach.
-    fn cast_depth_m(&self, place: Geodetic, facing_rad: f64, seconds: f64) -> Option<f64> {
+    /// no water deep enough in reach, or something solid over it: nobody
+    /// fishes through the planks of a pier.
+    fn cast_depth_m(
+        &self,
+        physics: &dyn PhysicsPort,
+        place: Geodetic,
+        facing_rad: f64,
+        seconds: f64,
+    ) -> Option<f64> {
         let rules = &self.fishing.rules;
         let sea = self.config.ocean.level_m(seconds);
         let frame = LocalFrame::at(place);
@@ -83,7 +94,21 @@ impl PlayServer {
             let at = Geodetic::from_ecef(frame.to_world(out));
             let floor = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
             let depth = sea - floor;
-            (depth >= rules.least_depth_m).then_some(depth)
+            if depth < rules.least_depth_m {
+                return None;
+            }
+            let over = Geodetic::new(
+                at.latitude_rad,
+                at.longitude_rad,
+                place.height_m + CAST_FROM_M,
+            );
+            let drop_m = over.height_m - sea;
+            let covered = physics.capabilities().collisions
+                && drop_m > 0.0
+                && physics
+                    .raycast(over.to_ecef(), (frame.up * -1.0).as_vec3(), drop_m, None)
+                    .is_some();
+            (!covered).then_some(depth)
         })
     }
 
@@ -101,7 +126,12 @@ impl PlayServer {
     }
 
     /// What the use control would do with the rod.
-    pub(super) fn fishing_prompt(&self, peer: PeerId, seconds: f64) -> Option<String> {
+    pub(super) fn fishing_prompt(
+        &self,
+        physics: &dyn PhysicsPort,
+        peer: PeerId,
+        seconds: f64,
+    ) -> Option<String> {
         if let Some(cast) = self.fishing.lines.get(&peer) {
             return Some(if cast.line.is_biting() {
                 "A bite! Press E to strike".to_owned()
@@ -113,7 +143,7 @@ impl PlayServer {
             return None;
         }
         let player = self.players.get(&peer)?;
-        self.cast_depth_m(player.place, player.character.facing_rad, seconds)
+        self.cast_depth_m(physics, player.place, player.character.facing_rad, seconds)
             .map(|_| "Press E to cast".to_owned())
     }
 
@@ -155,8 +185,12 @@ impl PlayServer {
             let Some(player) = self.players.get(&peer) else {
                 return false;
             };
-            let Some(depth) = self.cast_depth_m(player.place, player.character.facing_rad, seconds)
-            else {
+            let Some(depth) = self.cast_depth_m(
+                context.ports.physics.as_ref(),
+                player.place,
+                player.character.facing_rad,
+                seconds,
+            ) else {
                 return false;
             };
             let number = self.fishing.watch.casts;

@@ -715,6 +715,14 @@ impl ClientView {
         (self.now_tick() - delay_ticks).max(0.0).round() as u64
     }
 
+    /// How many seconds after a tick of the server the moment being drawn
+    /// is, negative if it is before it: the moment the client's own player
+    /// is drawn at with `own`, and everyone else's without.
+    pub fn seconds_after(&self, tick: u64, own: bool) -> f64 {
+        let held_back = if own { 0.0 } else { self.delay_seconds() };
+        (self.now_tick() - tick as f64) / self.tick_hz.max(1.0) - held_back
+    }
+
     /// The tick the server is taken to have reached when what arrives now
     /// was sent, from the newest update and the time since. If updates
     /// stop, the world stops rather than running on.

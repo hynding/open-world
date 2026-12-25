@@ -26,8 +26,10 @@ mod fire;
 mod fishing;
 mod handover;
 mod pet;
+mod power;
 mod quake;
 mod replay;
+mod rides;
 mod script;
 mod surf;
 mod surge;
@@ -48,7 +50,9 @@ use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use pet::PetWatch;
+pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
+pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
@@ -107,6 +111,10 @@ const FOOTING_STEP_M: f64 = 1.0;
 /// A roof nearer than this above the place it is looked for from is the
 /// inside of something solid, not a room, in metres.
 const FOOTING_INSIDE_M: f64 = 0.01;
+/// How many ticks someone who should stand on a deck waits for it to be
+/// there, before they are put on whatever is. An adapter may not show a
+/// deck before its first step.
+const DECK_WAIT_TICKS: u32 = 5;
 /// A person's colour: a blue jacket.
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
@@ -133,6 +141,11 @@ pub struct PlayConfig {
     /// Start players this far above the ground, in metres, already
     /// falling, rather than standing on it.
     pub aloft_m: Option<f64>,
+    /// About how high the thing the start stands on is, in metres above
+    /// the ellipsoid, when it is not the ground: the deck of a pier, or a
+    /// bridge. `None` starts on the ground, on a roof with nothing under
+    /// it, or on the floor indoors.
+    pub deck_m: Option<f64>,
     /// The moment the session starts at. The sun, the shops' hours, how
     /// many people are out and the weather all follow the clock from here.
     pub start_time: WorldTime,
@@ -156,6 +169,8 @@ pub struct PlayConfig {
     pub area: Option<ServerArea>,
     /// The other servers of the map, to hand players to.
     pub neighbours: Vec<Neighbour>,
+    /// The big wheels of the world, for players to ride.
+    pub wheels: Vec<crate::PlacedWheel>,
 }
 
 impl PlayConfig {
@@ -179,6 +194,7 @@ impl PlayConfig {
             // the drawn surface moves with it.
             ocean: Ocean::calm(0.0),
             aloft_m: None,
+            deck_m: None,
             start_time: DEFAULT_START,
             climate: Climate::santa_monica(),
             weather_seed: 0,
@@ -187,6 +203,7 @@ impl PlayConfig {
             load: None,
             area: None,
             neighbours: Vec::new(),
+            wheels: Vec::new(),
         }
     }
 
@@ -240,6 +257,11 @@ struct Player {
     landings: u32,
     splashes: u32,
     world_known: bool,
+    /// About how high the deck or the floor they are to be put on is, in
+    /// metres above the ellipsoid, if that is known.
+    deck_m: Option<f64>,
+    /// How many ticks they have waited for that deck.
+    deck_waited: u32,
     /// True from when they are handed over in or on a vehicle until it
     /// is put under them.
     awaits_vehicle: bool,
@@ -251,6 +273,8 @@ struct Player {
     said: Option<(String, f64)>,
     /// The wave the player is riding, if they are on one.
     surf: Option<ow_ocean::Ride>,
+    /// The car of a big wheel they are in, if they are in one.
+    seat: Option<rides::Seat>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -287,6 +311,8 @@ struct Prop {
 /// What is kept of a player who left, for when they come back.
 struct Parked {
     place: Geodetic,
+    /// How high they stood, in metres above the ellipsoid, if they did.
+    deck_m: Option<f64>,
     facing_rad: f64,
     health: f64,
     inventory: Inventory,
@@ -386,6 +412,21 @@ impl Around<'_> {
     fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
         Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)))
     }
+}
+
+/// The height of what stands above the terrain under a place, in metres
+/// above the ellipsoid, for something that is to stand about `deck_m`
+/// high. `None` when nothing there is near that height.
+fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f64) -> Option<f64> {
+    let from_m = deck_m + FOOTING_STEP_M;
+    if from_m <= terrain_m || !physics.capabilities().collisions {
+        return None;
+    }
+    let from = Geodetic::new(at.latitude_rad, at.longitude_rad, from_m);
+    let down = LocalFrame::at(from).up * -1.0;
+    let reach_m = (from_m - terrain_m).min(2.0 * FOOTING_STEP_M);
+    let hit = physics.raycast(from.to_ecef(), down.as_vec3(), reach_m, None)?;
+    Some(from_m - hit.distance_m)
 }
 
 /// The terrain's height and unit normal (east, up, south) at a place.
@@ -510,6 +551,8 @@ pub struct PlayServer {
     pets: pet::Pets,
     fishing: fishing::Fishing,
     surf: surf::Surfing,
+    rides: rides::Rides,
+    power: power::Power,
     surges: surge::Surges,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
@@ -558,6 +601,8 @@ pub struct PlayServer {
     /// How the motorcycle and the other vehicles have gone.
     craft_watch: CraftWatch,
     world_spawned: bool,
+    /// How many ticks the car has waited for the deck it is to stand on.
+    spawn_waited: u32,
     origin: Option<DVec3>,
     rule_problem: Option<String>,
     /// Something about the save the session was carried on from that the
@@ -589,6 +634,7 @@ impl PlayServer {
             config.weather_seed = save.weather_seed;
             config.state = save.state.clone();
             config.aloft_m = None;
+            config.deck_m = save.height_m;
             if config.record {
                 config.record = false;
                 load_problem = Some("a session carried on from a save is not recorded".to_owned());
@@ -618,6 +664,8 @@ impl PlayServer {
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
+        let mut wheel_rules = ow_assembly::WheelRules::default();
+        let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
@@ -640,6 +688,8 @@ impl PlayServer {
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
+            .and_then(|()| wheel_rules.apply(&rules))
+            .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
@@ -648,8 +698,13 @@ impl PlayServer {
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
+        let rides = rides::Rides::new(wheel_rules, &config.wheels);
         Self {
-            ground: GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state),
+            ground: {
+                let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
+                ground.leave_room_for(&config.wheels);
+                ground
+            },
             config,
             character_rules,
             car_rules,
@@ -666,6 +721,8 @@ impl PlayServer {
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
             surf: surf::Surfing::new(surf_rules),
+            rides,
+            power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
             view_rules,
             lobby_rules,
@@ -689,6 +746,7 @@ impl PlayServer {
             props: Vec::new(),
             craft_watch: CraftWatch::default(),
             world_spawned: false,
+            spawn_waited: 0,
             origin: None,
             rule_problem,
             load_problem,
@@ -717,6 +775,8 @@ impl PlayServer {
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.surf.rules.rule_set(),
+            self.rides.rules.rule_set(),
+            self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
@@ -797,6 +857,8 @@ impl PlayServer {
             PlayerActivity::Waiting
         } else if player.composure.is_down() {
             PlayerActivity::Down
+        } else if player.seat.is_some() {
+            PlayerActivity::OnWheel
         } else if player.surf.is_some() {
             PlayerActivity::Surfing
         } else {
@@ -902,6 +964,7 @@ impl PlayServer {
             .map_or(0, |member| member.token);
         let mut back = false;
         let mut handed = false;
+        let mut deck_m = self.config.deck_m;
         let mut wheel = None;
         let mut brought = None;
         let mut rode = None;
@@ -911,6 +974,7 @@ impl PlayServer {
             wheel = parked.car;
             place = parked.place;
             place.height_m = 0.0;
+            deck_m = parked.deck_m;
             character.facing_rad = parked.facing_rad;
             character.health = parked.health;
             inventory = parked.inventory;
@@ -968,11 +1032,14 @@ impl PlayServer {
                 landings: 0,
                 splashes: 0,
                 world_known: false,
+                deck_m,
+                deck_waited: 0,
                 awaits_vehicle: false,
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
                 surf: None,
+                seat: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 sprinting: false,
@@ -1032,6 +1099,7 @@ impl PlayServer {
                 token,
                 Parked {
                     place: player.place,
+                    deck_m: player.world_known.then_some(player.place.height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     inventory: player.inventory.clone(),
@@ -1055,18 +1123,23 @@ impl PlayServer {
     }
 
     /// Stands a car on the ground at a place, facing a compass direction
-    /// in radians, with a share of its strength from 0 to 1. Gives the
+    /// in radians, with a share of its strength from 0 to 1. It stands on
+    /// the terrain, or on the deck `deck_m` says is there. Gives the
     /// number the car is known by, or `None` while there is no ground
     /// there or the physics will not have it.
     fn put_car(
         &mut self,
         at: Geodetic,
+        deck_m: Option<f64>,
         heading_rad: f64,
         health: f64,
         context: &mut ServerContext<'_>,
     ) -> Option<usize> {
-        let height = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+        let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
         let physics = context.ports.physics.as_mut();
+        let height = deck_m
+            .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+            .unwrap_or(terrain);
         let car = Car::new(self.car_rules);
         let rules = self.car_rules;
         let place = Geodetic::new(
@@ -1168,15 +1241,22 @@ impl PlayServer {
         {
             return;
         }
-        if self
+        let Some(terrain) = self
             .ground
             .height_m(car_at.latitude_rad, car_at.longitude_rad)
-            .is_none()
+        else {
+            return;
+        };
+        let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
+        if let Some(deck_m) = car_deck_m
+            && self.spawn_waited < DECK_WAIT_TICKS
+            && deck_under(context.ports.physics.as_ref(), car_at, deck_m, terrain).is_none()
         {
+            self.spawn_waited += 1;
             return;
         }
         self.world_spawned = true;
-        let _ = self.put_car(car_at, car_heading_rad, car_health, context);
+        let _ = self.put_car(car_at, car_deck_m, car_heading_rad, car_health, context);
         let physics = context.ports.physics.as_mut();
 
         // Loose objects need something to rest on.
@@ -1242,9 +1322,14 @@ impl PlayServer {
             loose.into_iter().enumerate()
         {
             let at = spot(forward_m, right_m);
-            let Some(ground) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
+            let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
                 continue;
             };
+            let ground = self
+                .config
+                .deck_m
+                .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+                .unwrap_or(terrain);
             // The third crate is stacked on the first two.
             let lift = if index == 2 { 0.95 } else { 0.35 };
             let prop_frame = LocalFrame::at(Geodetic::new(
@@ -1414,7 +1499,14 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.panel != Panel::Closed);
+        if self.is_aboard(peer) {
+            self.use_ride(peer);
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_ride(peer) {
             return;
         }
         // A car within reach comes before a passer-by, as the prompt
@@ -1618,7 +1710,14 @@ impl PlayServer {
         ]
     }
 
-    fn prompt(&self, peer: PeerId, player: &Player, hour: f64, seconds: f64) -> String {
+    fn prompt(
+        &self,
+        physics: &dyn PhysicsPort,
+        peer: PeerId,
+        player: &Player,
+        hour: f64,
+        seconds: f64,
+    ) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
@@ -1633,6 +1732,9 @@ impl PlayServer {
         if let Some(prompt) = self.surf_prompt(peer, seconds) {
             return prompt;
         }
+        if player.seat.is_some() {
+            return self.ride_prompt(peer).unwrap_or_default();
+        }
         let here = player.place.to_ecef();
         if self.cars.iter().any(|unit| {
             !unit.gone
@@ -1641,9 +1743,10 @@ impl PlayServer {
         }) {
             "Press E to drive".to_owned()
         } else {
-            self.town_prompt(player, hour)
+            self.ride_prompt(peer)
+                .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
-                .or_else(|| self.fishing_prompt(peer, seconds))
+                .or_else(|| self.fishing_prompt(physics, peer, seconds))
                 .unwrap_or_default()
         }
     }
@@ -1677,6 +1780,10 @@ impl PlayServer {
                 player.place = unit.place;
                 player.world_known = true;
                 speed = f64::from(unit.car.speed_m_s.abs());
+            } else if player.seat.is_some() {
+                // Carried by the wheel already.
+                player.world_known = true;
+                speed = f64::from(player.speed_m_s);
             } else {
                 let frame = LocalFrame::at(Geodetic::new(
                     player.place.latitude_rad,
@@ -1706,10 +1813,27 @@ impl PlayServer {
                     people: &people_in_the_way,
                 };
                 // Nobody moves until everything solid around them is there.
-                let ready = self
+                let mut ready = self
                     .ground
                     .is_ready_at(player.place.latitude_rad, player.place.longitude_rad);
-                if ready && !player.world_known {
+                // Whoever is to stand on a deck is put on it, though there
+                // may be room under it.
+                let mut on_deck = None;
+                if ready
+                    && !player.world_known
+                    && let Some(deck_m) = player.deck_m
+                    && let Some((terrain, _)) = terrain_at(&self.ground, player.place)
+                    && deck_m > terrain + FOOTING_STEP_M
+                {
+                    on_deck = deck_under(physics, player.place, deck_m, terrain);
+                    if on_deck.is_none() && player.deck_waited < DECK_WAIT_TICKS {
+                        player.deck_waited += 1;
+                        ready = false;
+                    }
+                }
+                if let Some(deck_m) = on_deck {
+                    player.place.height_m = deck_m;
+                } else if ready && !player.world_known {
                     // First footing: on whatever is highest here, unless
                     // that is a roof with room under it. Then the start is
                     // indoors, on the floor. An adapter may or may not
@@ -1976,7 +2100,8 @@ impl PlayServer {
                 landings: player.landings,
                 splashes: player.splashes,
                 prompt: {
-                    let prompt = self.prompt(*peer, player, hour, seconds);
+                    let prompt =
+                        self.prompt(context.ports.physics.as_ref(), *peer, player, hour, seconds);
                     // Something just said is shown before what the use
                     // control would do; it gives way after a few seconds.
                     match &player.said {
@@ -2003,6 +2128,7 @@ impl PlayServer {
                     .unix_seconds,
                 shaking_m_s: self.quakes.shaking_m_s() as f32,
                 weather: self.weather,
+                wheels: self.rides.states(),
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)
@@ -2077,6 +2203,7 @@ impl ServerModule for PlayServer {
         }
         self.step_weather(context);
         self.step_script(context);
+        self.step_power(context);
 
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
@@ -2187,6 +2314,7 @@ impl ServerModule for PlayServer {
         self.step_crafts(&inputs, dt, context);
         self.step_special(&inputs, dt, context);
         self.step_surf(&inputs, context);
+        self.step_rides(&inputs, dt, context);
         self.walk(&inputs, dt, context);
         self.step_quake(context);
         self.step_surge(context);

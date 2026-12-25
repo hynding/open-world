@@ -10,6 +10,7 @@ ow-world
 ow-sky
 ow-rules
 ow-ocean
+ow-assembly
 ow-character
 ow-vehicles
 ow-flight

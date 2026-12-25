@@ -25,9 +25,15 @@ pub(super) struct Playback {
 impl PlayServer {
     /// A session that plays a recording back: it starts as the recorded
     /// session did and takes its players and their controls from the
-    /// recording.
-    pub fn replaying(recording: &Recording) -> Result<Self, String> {
-        let mut server = Self::new(recording.config()?);
+    /// recording. `wheels` are the big wheels of the world, which a
+    /// recording does not hold.
+    pub fn replaying(
+        recording: &Recording,
+        wheels: Vec<crate::PlacedWheel>,
+    ) -> Result<Self, String> {
+        let mut config = recording.config()?;
+        config.wheels = wheels;
+        let mut server = Self::new(config);
         server.playback = Some(Playback {
             ticks: recording.ticks.clone(),
             digests: recording.digests.clone(),

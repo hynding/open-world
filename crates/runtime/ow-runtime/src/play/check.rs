@@ -23,6 +23,7 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod blackout;
 mod breach;
 mod collide;
 mod craft_lead;
@@ -30,6 +31,7 @@ mod crowd;
 mod cycle;
 mod damage;
 mod day;
+mod deck;
 mod drive_lead;
 mod fire;
 mod fishing;
@@ -53,7 +55,9 @@ mod swim_lead;
 mod together;
 mod town;
 mod traversal;
+mod wheel;
 
+pub use blackout::{BlackoutReport, check_blackout};
 pub use breach::{BreachReport, check_breach};
 pub use collide::{CollideReport, check_collide};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
@@ -61,6 +65,7 @@ pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
 pub use cycle::{CycleReport, check_cycle};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
+pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
@@ -84,6 +89,7 @@ pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use wheel::{WheelReport, check_wheel};
 
 /// The simulation and frame rate of the check, in hertz.
 const RATE_HZ: f64 = 60.0;
@@ -113,6 +119,10 @@ const HOUSE_HALF_WIDTH_M: f64 = 6.0;
 const HOUSE_HALF_DEPTH_M: f64 = 5.0;
 /// The height of the house's walls, in metres.
 const HOUSE_HEIGHT_M: f32 = 6.0;
+/// The height of the top of the made-up deck, in metres.
+const DECK_M: f64 = 16.0;
+/// Half the length of each side of the made-up deck, in metres.
+const DECK_HALF_M: f64 = 20.0;
 /// The height of the made-up cabin's walls, in metres.
 const CABIN_HEIGHT_M: f32 = 4.0;
 /// The middle of the made-up shop, in metres east of the start.
@@ -210,6 +220,9 @@ struct Coast {
     cabin_north_m: Option<f64>,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
+    /// A wide deck, like a pier's, with room below it and its middle this
+    /// many metres north of the start.
+    deck_north_m: Option<f64>,
 }
 
 impl Coast {
@@ -258,6 +271,7 @@ impl Coast {
             grove_north_m: None,
             cabin_north_m: None,
             crossroads: false,
+            deck_north_m: None,
         })
     }
 
@@ -386,6 +400,26 @@ impl Coast {
         }
     }
 
+    /// The made-up deck: wide and flat, with its middle a distance north
+    /// of the start.
+    fn wide_deck(&self, middle_north_m: f64) -> Building {
+        let corner = |east_m: f64, north_m: f64| {
+            let at = self.place(east_m, middle_north_m + north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-DECK_HALF_M, -DECK_HALF_M),
+                corner(DECK_HALF_M, -DECK_HALF_M),
+                corner(DECK_HALF_M, DECK_HALF_M),
+                corner(-DECK_HALF_M, DECK_HALF_M),
+            ],
+            base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
+            height_m: (DECK_M - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            ..self.block(0.0, 0.0)
+        }
+    }
+
     /// The made-up cabin: low, with a pitched roof, across the way north.
     fn cabin(&self, north_m: f64) -> Building {
         let mut cabin = self.block(SAPLINGS_EAST_M, north_m);
@@ -460,6 +494,12 @@ impl Coast {
             let mut things = BuiltTile::empty(id);
             if id == house_tile {
                 things.buildings.push(self.house());
+            }
+            if let Some(north_m) = self.deck_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.wide_deck(north_m));
+                }
             }
             if let Some(north_m) = self.cabin_north_m {
                 let at = self.place(SAPLINGS_EAST_M, north_m);

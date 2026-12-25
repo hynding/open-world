@@ -325,6 +325,8 @@ pub(super) struct Traffic {
     lanes: BTreeMap<TileId, Vec<Lane>>,
     cars: Vec<TrafficCar>,
     lights: BTreeMap<TileId, Vec<Light>>,
+    /// Whether the lights are out for want of power.
+    dark: bool,
     settled: BTreeSet<TileId>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
@@ -395,6 +397,7 @@ impl Traffic {
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),
+            dark: false,
             settled: BTreeSet::new(),
             since_filled: FILL_EVERY_TICKS,
             touching: BTreeSet::new(),
@@ -816,7 +819,7 @@ impl Traffic {
                 car.next = next;
             }
         }
-        let mut junctions = Junctions::of(&self.cars, &self.lanes, half_length);
+        let mut junctions = Junctions::of(&self.cars, &self.lanes, half_length, self.dark);
         let (mut at_line, mut let_go) = (0_usize, 0_u32);
         let mut rounded = 0_u32;
         let mut waited = 0_u32;
@@ -999,7 +1002,7 @@ impl Traffic {
                 .and_then(|(tile, number)| self.lanes.get(&tile)?.get(number))
                 .and_then(|next| next.place(next.entry_m(), 0.0))
                 .map(|(_, heading)| heading);
-            let told = match (lane.stop, turn) {
+            let told = match (lane.stop.map(|stop| stop.run(self.dark)), turn) {
                 (Some(stop), None) => {
                     let order = order(
                         car,
@@ -1307,6 +1310,7 @@ impl PlayServer {
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.traffic.dark = !self.power.is_on();
         self.step_collisions(dt, context);
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);

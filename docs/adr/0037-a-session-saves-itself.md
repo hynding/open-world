@@ -35,3 +35,10 @@ start, and the browser could not save at all.
 - What a save holds has not changed: the player, the first car, the clock,
   the weather and all damage, but not people, traffic or a scenario's
   progress.
+
+## Added later: heights
+
+A save also keeps how high the player and the car stood (format 3; formats
+1 and 2 still read). A place on the map is not enough on a pier or a
+bridge, where there is room to stand both on the deck and under it. A
+start may name such a height too, and it goes into a recording.

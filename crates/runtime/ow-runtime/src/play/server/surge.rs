@@ -99,7 +99,8 @@ impl Surges {
 }
 
 impl PlayServer {
-    fn tell_everyone(&mut self, said: &str, until: f64) {
+    /// Shows every player some words until a moment, in seconds of play.
+    pub(super) fn tell_everyone(&mut self, said: &str, until: f64) {
         for player in self.players.values_mut() {
             player.said = Some((said.to_owned(), until));
         }

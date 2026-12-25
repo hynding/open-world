@@ -333,6 +333,7 @@ mod tests {
             state: "as-built".to_owned(),
             latitude_rad: 0.6,
             longitude_rad: -2.0,
+            height_m: None,
             facing_rad: 0.0,
             health,
             money_cents: 0,

@@ -1,0 +1,106 @@
+//! The headless check of standing on a deck with room under it.
+//!
+//! The made-up coast has a wide deck over the start, as a pier has over
+//! the sand. Someone who starts there without a word about the deck is put
+//! under it. Someone whose start names the deck's height is put on top,
+//! with their car, and is on top again when the session is saved and
+//! carried on from the save.
+
+use super::{Coast, DECK_M, LAND_M, Session, expect};
+use ow_port_physics::PhysicsPort;
+use ow_session::{PlayerActivity, SaveGame};
+
+/// How far a height may be from what it should be, in metres.
+const HEIGHT_SLACK_M: f64 = 0.3;
+
+/// What the check of decks measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeckReport {
+    /// How high someone stood whose start did not name the deck, in
+    /// metres above the ellipsoid.
+    pub under_m: f64,
+    /// How high someone stood whose start named it, in metres above the
+    /// ellipsoid. On an adapter without collisions there is no deck, and
+    /// this is the ground.
+    pub on_m: f64,
+    /// How high they stood in the session carried on from the save, in
+    /// metres above the ellipsoid.
+    pub again_m: f64,
+    /// How many frames the sessions took.
+    pub frames: u32,
+}
+
+fn saved(session: &Session) -> Result<SaveGame, String> {
+    session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<SaveGame>())
+        .cloned()
+        .ok_or_else(|| "the session keeps no save".to_owned())
+}
+
+/// Starts under and on a deck on `physics`, saves and loads, and reports
+/// how high the player stood each time, or says what went wrong.
+pub fn check_deck(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeckReport, String> {
+    let coast = || -> Result<Coast, String> {
+        let mut coast = Coast::new()?;
+        coast.deck_north_m = Some(0.0);
+        Ok(coast)
+    };
+    let solid = physics().capabilities().collisions;
+    let want_m = if solid { DECK_M } else { LAND_M };
+    let near = |what: &str, height_m: f64, want_m: f64| {
+        expect((height_m - want_m).abs() < HEIGHT_SLACK_M, || {
+            format!("{what} stands at {height_m:.2} m, not {want_m:.2} m")
+        })
+    };
+    let mut frames = 0;
+    let mut stand = |adjust: &dyn Fn(&mut super::PlayConfig)| -> Result<(f64, SaveGame), String> {
+        let mut session = Session::start(physics(), coast()?, |config| adjust(config))?;
+        session.until("standing on something", 20.0, |m| {
+            m.activity == PlayerActivity::OnFoot
+        })?;
+        let stood = session.run("standing still", 2.0)?;
+        frames += session.frames;
+        Ok((stood.height_m, saved(&session)?))
+    };
+
+    let (under_m, _) = stand(&|_| {})?;
+    near("someone who starts under the deck", under_m, LAND_M)?;
+
+    let (on_m, save) = stand(&|config| config.deck_m = Some(DECK_M))?;
+    near("someone who starts on the deck", on_m, want_m)?;
+    let car_m = save
+        .car
+        .and_then(|car| car.height_m)
+        .ok_or("the save does not say how high the car is")?;
+    near("their car", car_m, want_m)?;
+
+    let read = SaveGame::decode(&save.encode()).map_err(|error| error.to_string())?;
+    let (again_m, again) = stand(&|config| config.load = Some(read.clone()))?;
+    near("someone who carries on from there", again_m, want_m)?;
+    let car_m = again
+        .car
+        .and_then(|car| car.height_m)
+        .ok_or("the second save does not say how high the car is")?;
+    near("their car, carried on,", car_m, want_m)?;
+
+    Ok(DeckReport {
+        under_m,
+        on_m,
+        again_m,
+        frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn a_start_and_a_save_keep_to_the_ground_where_nothing_is_solid() {
+        let report = check_deck(|| Box::new(NullPhysics::new())).unwrap();
+        assert!((report.on_m - LAND_M).abs() < HEIGHT_SLACK_M, "{report:?}");
+    }
+}

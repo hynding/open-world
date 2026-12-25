@@ -2,11 +2,12 @@
 
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LayerStats, RainLayer, SkyLayer,
-    TerrainLayer, TerrainStats, TileInbox, Tour, find, flat_distance_m, place_labels, place_names,
-    place_signs, plan,
+    TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels,
+    place_names, place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds};
-use crate::{ClientContext, ClientModule};
+use crate::{ClientContext, ClientModule, PlacedWheel};
+use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_geo::Geodetic;
 use ow_math::Transform;
 use ow_port_platform::{InputEvent, Key};
@@ -108,6 +109,9 @@ pub struct EarthViewerConfig {
     /// camera follows it, and the play interface and sounds are on. The
     /// server needs a [`crate::play::PlayServer`] for anything to happen.
     pub play: bool,
+    /// The big wheels of the world. When playing, the server must be
+    /// given the same ones.
+    pub wheels: Vec<PlacedWheel>,
 }
 
 impl EarthViewerConfig {
@@ -128,6 +132,7 @@ impl EarthViewerConfig {
             labels: true,
             map: false,
             play: false,
+            wheels: Vec::new(),
         }
     }
 }
@@ -166,6 +171,10 @@ pub struct EarthViewer {
     sky: SkyLayer,
     clouds: CloudLayer,
     rain: RainLayer,
+    wheels: WheelLayer,
+    /// The wheels turning by themselves, while no server says how they
+    /// stand.
+    turning: Vec<BigWheel>,
     governor: Governor,
     tier: QualityTier,
     touring: bool,
@@ -303,6 +312,12 @@ impl EarthViewer {
             sky: SkyLayer::new(config.start_time, config.time_rate),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
+            wheels: WheelLayer::new(config.wheels.clone()),
+            turning: config
+                .wheels
+                .iter()
+                .map(|wheel| BigWheel::new(wheel.shape.clone()))
+                .collect(),
             governor: Governor::new(60.0),
             tier: config.tier.unwrap_or(QualityTier::Medium),
             touring,
@@ -851,6 +866,32 @@ impl EarthViewer {
         true
     }
 
+    /// How each big wheel stands at the moment being drawn: as the server
+    /// says when playing, and turning by itself otherwise.
+    fn wheel_states(&mut self, context: &ClientContext<'_>) -> Vec<WheelState> {
+        if let Some(status) = context.status.filter(|_| self.play.is_some()) {
+            // The world is drawn a little behind what the server last
+            // said, but for the player themselves. The wheels go with whoever
+            // is looked at, so that a rider stays in their car.
+            let aboard = status.activity == PlayerActivity::OnWheel;
+            let seconds = context.seconds_since_status(aboard).clamp(-1.0, 1.0);
+            return status
+                .wheels
+                .iter()
+                .map(|wheel| wheel.after(seconds))
+                .collect();
+        }
+        let rules = WheelRules::default();
+        let elapsed = context.elapsed_seconds.clamp(0.0, 1.0);
+        self.turning
+            .iter_mut()
+            .map(|wheel| {
+                wheel.step(elapsed, &rules, true);
+                wheel.state()
+            })
+            .collect()
+    }
+
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
         input
             .iter()
@@ -886,7 +927,9 @@ impl ClientModule for EarthViewer {
             settings,
         ));
         if self.config.built {
-            self.built = Some(BuiltLayer::new(&self.config.state, settings));
+            let mut built = BuiltLayer::new(&self.config.state, settings);
+            built.leave_room_for(&self.config.wheels);
+            self.built = Some(built);
             self.damage_shown = None;
         }
         if self.config.map {
@@ -1088,6 +1131,9 @@ impl ClientModule for EarthViewer {
         self.clouds
             .update(context.ports, eye, elapsed, weather, &light);
         self.rain.update(context.ports, eye, elapsed, weather);
+        let wheels = self.wheel_states(context);
+        self.wheels
+            .update(context.ports, eye, &wheels, light.sun_elevation_rad);
         context.set_camera(self.camera.camera_desc(ground, light.exposure_ev100));
     }
 }

@@ -18,6 +18,7 @@ mod terrain;
 mod tiles;
 mod tour;
 mod viewer;
+mod wheels;
 
 /// The name of the state every tileset has: the world as surveyed. Other
 /// states, such as a scenario's aftermath, hold only the layers that differ
@@ -35,3 +36,4 @@ pub use terrain::{TerrainLayer, TerrainStats};
 pub use tiles::{LayerStats, TileInbox};
 pub use tour::{Tour, TourStop};
 pub use viewer::{EarthViewer, EarthViewerConfig};
+pub use wheels::WheelLayer;
