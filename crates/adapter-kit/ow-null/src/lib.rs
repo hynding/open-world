@@ -27,6 +27,7 @@ mod storage;
 mod task;
 mod telemetry;
 mod ui;
+mod voice;
 
 pub use animation::NullAnimation;
 pub use audio::NullAudio;
@@ -45,3 +46,4 @@ pub use storage::MemoryStorage;
 pub use task::InlineTasks;
 pub use telemetry::NullTelemetry;
 pub use ui::NullUi;
+pub use voice::{FedMicrophone, NullMicrophone, PlainVoiceCodec};

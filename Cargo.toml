@@ -54,6 +54,7 @@ ow-port-storage = { path = "crates/ports/ow-port-storage", version = "0.1.0" }
 ow-port-net = { path = "crates/ports/ow-port-net", version = "0.1.0" }
 ow-port-script = { path = "crates/ports/ow-port-script", version = "0.1.0" }
 ow-port-audio = { path = "crates/ports/ow-port-audio", version = "0.1.0" }
+ow-port-voice = { path = "crates/ports/ow-port-voice", version = "0.1.0" }
 ow-port-ui = { path = "crates/ports/ow-port-ui", version = "0.1.0" }
 ow-port-platform = { path = "crates/ports/ow-port-platform", version = "0.1.0" }
 ow-port-task = { path = "crates/ports/ow-port-task", version = "0.1.0" }
