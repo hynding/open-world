@@ -83,6 +83,7 @@ core crate, and any exception to the engineering standards.
 | [0093](0093-detail-only-near-by-and-meshes-packed.md) | Doors and leaves only near by, and meshes counted as packed |
 | [0094](0094-the-sun-casts-shadows.md) | The sun casts shadows where the device can draw them |
 | [0095](0095-walls-and-guard-rails-break.md) | Garden walls and guard rails break when hit hard enough |
+| [0096](0096-drivers-pass-on-the-other-side.md) | Drivers pass someone slow on the other side of the road |
 | [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
 | [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
 | [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
