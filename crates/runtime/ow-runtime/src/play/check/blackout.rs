@@ -90,6 +90,7 @@ pub fn check_blackout(
         stuck.activity == OnWheel
             && stuck.above_m > 5.0
             && (stuck.above_m - still.above_m).abs() < 0.01
+            && !told.power_on
             && told.wheels.iter().all(|wheel| !wheel.powered),
         || format!("the wheel did not stop with the power: {stuck:?} then {still:?}"),
     )?;
@@ -112,7 +113,7 @@ pub fn check_blackout(
     town.run("the wheel setting off again", 1.0)?;
     let power: PowerWatch = seen(&town);
     expect(
-        !power.off && watch(&town).wheels[0].rate_rad_s > 0.0,
+        !power.off && town.status().power_on && watch(&town).wheels[0].rate_rad_s > 0.0,
         || format!("the power did not come back: {power:?}"),
     )?;
     let frames = town.frames;

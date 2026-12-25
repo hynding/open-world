@@ -9,7 +9,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 15;
+pub const PLAY_FORMAT_VERSION: u32 = 16;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -377,6 +377,8 @@ pub struct PlayerStatus {
     pub wheels: Vec<WheelState>,
     /// The height of the sea's waves at `tick`, trough to crest, in metres.
     pub wave_height_m: f32,
+    /// Whether the power is on where the player is.
+    pub power_on: bool,
 }
 
 /// A weather's numbers in the order they travel in.
@@ -473,6 +475,7 @@ impl PlayerStatus {
             w.u8(u8::from(wheel.powered));
         }
         w.f32(self.wave_height_m);
+        w.u8(u8::from(self.power_on));
         w.into_bytes()
     }
 
@@ -523,6 +526,7 @@ impl PlayerStatus {
             input_sequence: 0,
             wheels: Vec::new(),
             wave_height_m: 0.0,
+            power_on: true,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -589,6 +593,7 @@ impl PlayerStatus {
         if height_m.is_finite() {
             status.wave_height_m = height_m.max(0.0);
         }
+        status.power_on = r.u8()? != 0;
         Ok(status)
     }
 }
@@ -686,6 +691,7 @@ mod tests {
             world_seconds: 1_734_552_000.25,
             input_sequence: 4_000_000_000,
             wave_height_m: 1.5,
+            power_on: false,
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

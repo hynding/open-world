@@ -12,6 +12,7 @@ mod camera;
 mod clouds;
 mod guide;
 mod labels;
+mod lamps;
 mod rain;
 mod sky;
 mod terrain;

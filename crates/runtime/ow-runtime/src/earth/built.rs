@@ -6,13 +6,13 @@ use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use crate::fairground::make_room;
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Tree, TreeLook,
-    buildings_mesh_as, door_of, roads_mesh, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, StreetLight, Tree, TreeLook,
+    buildings_mesh_as, door_of, roads_mesh, street_lights, street_lights_meshes, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{Geodetic, TileId};
-use ow_math::Transform;
+use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
     RenderPort,
@@ -31,20 +31,43 @@ const TREE_ROUGHNESS: f32 = 1.0;
 /// are, so that they stay on top of ground drawn with less detail than the
 /// heights they were laid on.
 const ROAD_DEPTH_BIAS_FRACTION: f32 = 0.003;
+/// The lit ground under street lamps is on top of the roads.
+const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
 /// Bytes per mesh vertex: a position, a normal and a colour.
 const BYTES_PER_VERTEX: u64 = 40;
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
 const MEMORY_SHARE: f64 = 0.5;
+/// Painted posts are a little smooth.
+const POST_ROUGHNESS: f32 = 0.6;
+/// How brightly a street lamp's glass shines, in candela per square metre,
+/// as red, green and blue: a warm white.
+const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
+/// How brightly the ground under a street lamp shines, in candela per
+/// square metre, as red, green and blue.
+const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
 /// How far above the top of its doorway a shop's name is shown, in metres.
 const SIGN_ABOVE_DOOR_M: f64 = 0.6;
 
-/// The three kinds of surface in a built tile, each with its own material.
+/// The kinds of surface in a built tile, each with its own material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Buildings,
     Roads,
     Trees,
+    /// The posts of the street lights, with their lamps dark.
+    Posts,
+    /// The lamps of the street lights, lit.
+    Lamps,
+    /// The ground the street lights light.
+    Pools,
+}
+
+impl Part {
+    /// Whether it is only there to be seen while the street lights are on.
+    fn needs_power(self) -> bool {
+        matches!(self, Part::Lamps | Part::Pools)
+    }
 }
 
 /// One built tile held by the renderer.
@@ -60,6 +83,9 @@ pub(crate) struct DrawnBuilt {
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Vec<Building>,
     places: Vec<Place>,
+    /// The tile's street lights, and the numbers of those that are down.
+    lights: Vec<StreetLight>,
+    lights_down: Vec<u32>,
     /// The buildings with wall sections knocked out, by their place in
     /// the tile's list, with the sections as one bit each.
     breached: Vec<(u32, u32)>,
@@ -71,13 +97,18 @@ pub(crate) struct DrawnBuilt {
     signs: Vec<ShopSign>,
 }
 
-/// How built tiles are built. The three materials are shared by every tile
+/// How built tiles are built. The materials are shared by every tile
 /// and made on first use.
 #[derive(Default)]
 pub(crate) struct BuiltContent {
     buildings: Option<MaterialHandle>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
+    posts: Option<MaterialHandle>,
+    lamps: Option<MaterialHandle>,
+    pools: Option<MaterialHandle>,
+    /// Whether the street lights are on.
+    lit: bool,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
     /// The big wheels, drawn on their own in place of what the tiles have.
@@ -109,6 +140,29 @@ fn felled_in(damage: &DamageBook, id: TileId) -> Vec<(u32, TreeLook)> {
             })
             .collect()
     })
+}
+
+/// The numbers of the street lights of a tile that are down, in order.
+fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
+    damage.tile(id).map_or_else(Vec::new, |tile| {
+        tile.iter()
+            .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
+            .map(|(key, _)| key.index)
+            .collect()
+    })
+}
+
+/// The meshes of a tile's street lights as they stand, each with the part
+/// it is.
+fn lights_of(id: TileId, lights: &[StreetLight], down: &[u32]) -> [(Part, BuiltMesh); 3] {
+    let meshes = street_lights_meshes(&BuiltTile::empty(id), lights, &|number| {
+        !down.contains(&number)
+    });
+    [
+        (Part::Posts, meshes.posts),
+        (Part::Lamps, meshes.lamps),
+        (Part::Pools, meshes.pools),
+    ]
 }
 
 /// The buildings of a tile that have wall sections knocked out, in the
@@ -195,6 +249,31 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
+            Part::Posts => (
+                &mut self.posts,
+                MaterialDesc {
+                    roughness: POST_ROUGHNESS,
+                    ..MaterialDesc::default()
+                },
+            ),
+            Part::Lamps => (
+                &mut self.lamps,
+                MaterialDesc {
+                    emissive: LAMP_CD_M2,
+                    ..MaterialDesc::default()
+                },
+            ),
+            Part::Pools => (
+                &mut self.pools,
+                MaterialDesc {
+                    base_color: [0.0, 0.0, 0.0, 1.0],
+                    emissive: POOL_CD_M2,
+                    roughness: 1.0,
+                    alpha_blend: true,
+                    depth_bias_fraction: POOL_DEPTH_BIAS_FRACTION,
+                    ..MaterialDesc::default()
+                },
+            ),
         };
         if let Some(handle) = *slot {
             return Ok(handle);
@@ -272,10 +351,35 @@ impl BuiltContent {
         if shown {
             for (part, _, instance) in &drawn.parts {
                 if *part == which {
-                    let _ = render.set_instance_visible(*instance, true);
+                    let _ = render.set_instance_visible(*instance, self.shows(*part));
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether a part of a tile that is shown is itself to be seen.
+    fn shows(&self, part: Part) -> bool {
+        self.lit || !part.needs_power()
+    }
+
+    /// Draws a tile's street lights again after one has come down or been
+    /// put back.
+    fn redraw_lights(
+        &mut self,
+        render: &mut dyn RenderPort,
+        id: TileId,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+    ) -> Result<(), RenderError> {
+        let down = lights_down_in(&self.damage, id);
+        if down == drawn.lights_down {
+            return Ok(());
+        }
+        for (part, mesh) in lights_of(id, &drawn.lights, &down) {
+            self.redraw_part(render, part, mesh, drawn, shown)?;
+        }
+        drawn.lights_down = down;
         Ok(())
     }
 
@@ -337,6 +441,8 @@ impl TileContent for BuiltContent {
         let render = ports.render.as_mut();
         let felled = felled_in(&self.damage, id);
         let breached = breached_in(&self.damage, id);
+        let lights = street_lights(&tile);
+        let lights_down = lights_down_in(&self.damage, id);
         let mut drawn = DrawnBuilt {
             parts: Vec::new(),
             trees: tile.trees.clone(),
@@ -344,6 +450,8 @@ impl TileContent for BuiltContent {
             buildings: tile.buildings.clone(),
             places: tile.places.clone(),
             breached: breached.clone(),
+            lights: lights.clone(),
+            lights_down: lights_down.clone(),
             labels: Vec::new(),
             roads: Vec::new(),
             signs: Vec::new(),
@@ -360,6 +468,9 @@ impl TileContent for BuiltContent {
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
             ),
         ];
+        let parts = parts
+            .into_iter()
+            .chain(lights_of(id, &lights, &lights_down));
         for (part, mesh) in parts {
             match self.add_part(render, part, mesh, &mut drawn) {
                 Ok(bytes) => size += bytes,
@@ -399,8 +510,8 @@ impl TileContent for BuiltContent {
     }
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
-        for (_, _, instance) in &drawn.parts {
-            let _ = render.set_instance_visible(*instance, visible);
+        for (part, _, instance) in &drawn.parts {
+            let _ = render.set_instance_visible(*instance, visible && self.shows(*part));
         }
     }
 
@@ -497,14 +608,71 @@ impl BuiltLayer {
         });
         let mut redrawn = 0;
         self.tiles.rework(|content, id, drawn, shown| {
-            let before = (drawn.felled.clone(), drawn.breached.clone());
+            let before = (
+                drawn.felled.clone(),
+                drawn.breached.clone(),
+                drawn.lights_down.clone(),
+            );
             let _ = content.redraw_trees(render, id, drawn, shown);
             let _ = content.redraw_buildings(render, id, drawn, shown);
-            if (&drawn.felled, &drawn.breached) != (&before.0, &before.1) {
+            let _ = content.redraw_lights(render, id, drawn, shown);
+            if (&drawn.felled, &drawn.breached, &drawn.lights_down)
+                != (&before.0, &before.1, &before.2)
+            {
                 redrawn += 1;
             }
         });
         redrawn
+    }
+
+    /// Turns the street lights on or off, in the tiles held now and in
+    /// those built later.
+    pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
+        let mut changed = false;
+        self.tiles.rework_content(|content| {
+            changed = content.lit != on;
+            content.lit = on;
+        });
+        if !changed {
+            return;
+        }
+        self.tiles.rework(|content, _, drawn, shown| {
+            for (part, _, instance) in &drawn.parts {
+                if part.needs_power() {
+                    let _ = render.set_instance_visible(*instance, shown && content.shows(*part));
+                }
+            }
+        });
+    }
+
+    /// The street lamps nearest `eye` that are on, at most `most` of them
+    /// and none farther than `within_m` metres, nearest first, as places in
+    /// Earth-centred metres.
+    pub fn lamps_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let mut lit = false;
+        self.tiles.rework_content(|content| lit = content.lit);
+        if !lit || most == 0 {
+            return Vec::new();
+        }
+        let mut near: Vec<(f64, DVec3)> = self
+            .tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| {
+                drawn
+                    .lights
+                    .iter()
+                    .filter(|light| !drawn.lights_down.contains(&light.number))
+            })
+            .map(|light| {
+                let lamp = light.lamp();
+                (lamp.distance(eye), lamp)
+            })
+            .filter(|(away_m, _)| *away_m < within_m)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(most);
+        near.into_iter().map(|(_, lamp)| lamp).collect()
     }
 
     /// The place names of the tiles being drawn.
@@ -540,7 +708,7 @@ impl BuiltLayer {
         view: &View,
         error_scale: f64,
     ) {
-        // The three shared materials live as long as the layer; the
+        // The shared materials live as long as the layer; the
         // renderer frees them with everything else when it shuts down.
         self.tiles.update(ports, inbox, view, error_scale);
     }

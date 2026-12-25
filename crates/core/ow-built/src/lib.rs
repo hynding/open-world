@@ -10,10 +10,15 @@
 //! the tile, from the same ground the terrain tiles hold, so that nothing
 //! floats or sinks.
 
+mod lights;
 mod mesh;
 mod polygon;
 mod tile;
 
+pub use lights::{
+    POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
+    street_lights_meshes,
+};
 pub use mesh::{
     Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, TreeLook,
     WALL_SECTIONS, breach_of, buildings_mesh, buildings_mesh_as, door_of, roads_mesh, trees_mesh,

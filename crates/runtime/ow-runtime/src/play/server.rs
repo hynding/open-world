@@ -2130,6 +2130,7 @@ impl PlayServer {
                 weather: self.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
+                power_on: self.power.is_on(),
                 input_sequence: heard
                     .iter()
                     .find(|(from, _)| from == peer)

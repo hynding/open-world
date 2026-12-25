@@ -91,7 +91,7 @@ pub struct BuiltMesh {
 }
 
 impl BuiltMesh {
-    fn new(tile: &BuiltTile) -> Self {
+    pub(crate) fn new(tile: &BuiltTile) -> Self {
         Self {
             center: tile.id.bounds().center().to_ecef(),
             positions: Vec::new(),
@@ -132,7 +132,12 @@ impl BuiltMesh {
 
     /// Adds one vertex that triangles may share, and returns its index.
     /// `None` when the mesh is full.
-    fn vertex(&mut self, position: DVec3, normal: DVec3, color: [f32; 4]) -> Option<u32> {
+    pub(crate) fn vertex(
+        &mut self,
+        position: DVec3,
+        normal: DVec3,
+        color: [f32; 4],
+    ) -> Option<u32> {
         let index = u32::try_from(self.positions.len()).ok()?;
         self.positions
             .push((position - self.center).as_vec3().to_array());
@@ -143,7 +148,7 @@ impl BuiltMesh {
     }
 
     /// Adds a triangle between vertices already in the mesh.
-    fn join(&mut self, corners: [Option<u32>; 3]) {
+    pub(crate) fn join(&mut self, corners: [Option<u32>; 3]) {
         if let [Some(a), Some(b), Some(c)] = corners {
             self.indices.extend([a, b, c]);
         }
@@ -173,7 +178,7 @@ fn positive(value: f64) -> bool {
 }
 
 /// An sRGB colour as the linear colour a renderer lights.
-fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
+pub(crate) fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
     let channel = |value: u8| {
         let v = f32::from(value) / 255.0;
         let linear = if v <= 0.040_45 {
@@ -197,12 +202,12 @@ fn variation(point: GeoPoint) -> f32 {
 }
 
 /// A frame on the ground at a point, and a way to place local points in it.
-struct Site {
+pub(crate) struct Site {
     frame: LocalFrame,
 }
 
 impl Site {
-    fn at(point: GeoPoint, height_m: f64) -> Self {
+    pub(crate) fn at(point: GeoPoint, height_m: f64) -> Self {
         Self {
             frame: LocalFrame::at(Geodetic::from_degrees(
                 point.latitude_deg,
@@ -222,7 +227,7 @@ impl Site {
 
     /// The Earth-centred position of a point given in metres east, north
     /// and up from the site.
-    fn world(&self, east: f64, north: f64, up: f64) -> DVec3 {
+    pub(crate) fn world(&self, east: f64, north: f64, up: f64) -> DVec3 {
         self.frame.to_world(DVec3::new(east, up, -north))
     }
 }
@@ -921,7 +926,7 @@ pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// A ring of shared vertices around the trunk line at a height and
 /// radius, with normals pointing outwards and tilted by `lean` (0 is level,
 /// 1 is 45 degrees upwards).
-fn ring<const N: usize>(
+pub(crate) fn ring<const N: usize>(
     mesh: &mut BuiltMesh,
     site: &Site,
     (height, radius, turn, lean): (f64, f64, f64, f64),

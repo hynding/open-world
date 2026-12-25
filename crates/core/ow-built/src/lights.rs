@@ -1,0 +1,537 @@
+//! Street lights.
+//!
+//! The map does not say where the street lights are, so they are put where
+//! a street would have them: along both sides of a road in turn, standing
+//! back from its edge with an arm out over it. Everybody who holds the
+//! same tile works out the same lights, each with the same number.
+
+use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
+use crate::polygon::holds_origin;
+use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
+
+/// The coarsest tile level whose tiles have street lights. Coarser tiles
+/// have their roads drawn with less detail, and lights beside them would
+/// stand elsewhere.
+pub const STREET_LIGHTS_FROM_LEVEL: u8 = 15;
+/// How far past the edge of the road a post stands, in metres.
+const BESIDE_ROAD_M: f64 = 1.5;
+/// The nearest a post stands to the edge of another road, in metres.
+const CLEAR_OF_ROADS_M: f64 = 0.4;
+/// The nearest a post stands to a tree's trunk, in metres.
+const CLEAR_OF_TREES_M: f64 = 1.2;
+/// How far the arm reaches out over the road, in metres.
+const ARM_M: f64 = 1.8;
+/// The radius of a post at its foot, in metres.
+pub const POST_RADIUS_M: f64 = 0.09;
+/// The length, width and thickness of a lamp, in metres.
+const LAMP_M: (f64, f64, f64) = (0.7, 0.3, 0.12);
+/// How much larger than the lamp its lit cover is drawn, so that it hides
+/// the dark one.
+const COVER_SCALE: f64 = 1.06;
+/// The radius of the lit ground under a lamp, as a share of its height.
+const POOL_SHARE: f64 = 1.5;
+/// How far above the road's surface the lit ground is drawn, in metres.
+const POOL_LIFT_M: f64 = ROAD_LIFT_M + 0.05;
+/// How far into the ground a post is drawn, in metres, so that none floats
+/// where the ground falls away beside the road.
+const POST_SUNK_M: f64 = 0.6;
+/// How opaque the middle of the lit ground is, 0 to 1. Its edge is clear.
+const POOL_OPACITY: f32 = 0.55;
+/// The number of sides of a post and of a pool of light.
+const POST_SIDES: usize = 4;
+const POOL_SIDES: usize = 9;
+/// The height of the stub a felled post leaves, in metres.
+const STUB_M: f64 = 0.12;
+/// Painted metal, as sRGB.
+const POST_COLOR: [u8; 3] = [92, 98, 100];
+/// The glass of a lamp that is off, as sRGB.
+const GLASS_COLOR: [u8; 3] = [186, 190, 188];
+/// The farthest from a post that anything is looked at to make sure it
+/// stands clear, in metres: more than the half-width of the widest road.
+const LOOK_WITHIN_M: f64 = 30.0;
+
+/// How a kind of road is lit: how far apart the lights are and how high
+/// the lamps, in metres. `None` for a road with no lights.
+fn lighting(kind: RoadKind) -> Option<(f64, f64)> {
+    match kind {
+        RoadKind::Major => Some((42.0, 9.0)),
+        RoadKind::Minor => Some((46.0, 8.0)),
+        RoadKind::Residential => Some((55.0, 6.5)),
+        RoadKind::Motorway
+        | RoadKind::Service
+        | RoadKind::Path
+        | RoadKind::Rail
+        | RoadKind::Runway => None,
+    }
+}
+
+/// One street light.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreetLight {
+    /// Its number in its tile. Numbers go up along the list, but some are
+    /// left out where a light would have stood in the way.
+    pub number: u32,
+    /// Where the post stands.
+    pub point: GeoPoint,
+    /// The height of the ground at its foot, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// How high above the ground the lamp is, in metres.
+    pub height_m: f32,
+    /// The compass direction the arm points, out over the road, in radians
+    /// clockwise from north.
+    pub heading_rad: f64,
+    /// How steeply the road climbs toward the right of the arm, in metres
+    /// up for each metre along.
+    pub climb: f64,
+}
+
+impl StreetLight {
+    fn site(&self) -> Site {
+        Site::at(self.point, f64::from(self.base_m))
+    }
+
+    /// Where the lamp is, in Earth-centred metres.
+    pub fn lamp(&self) -> DVec3 {
+        let (east, north) = self.over_road(ARM_M);
+        self.site().world(east, north, f64::from(self.height_m))
+    }
+
+    /// The place `out_m` metres along the arm, as metres east and north of
+    /// the post.
+    fn over_road(&self, out_m: f64) -> (f64, f64) {
+        (
+            self.heading_rad.sin() * out_m,
+            self.heading_rad.cos() * out_m,
+        )
+    }
+}
+
+/// How far a point is from a stretch of line, all in metres.
+fn from_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let along = (b.0 - a.0, b.1 - a.1);
+    let square = along.0 * along.0 + along.1 * along.1;
+    let share = if square > 0.0 {
+        (((at.0 - a.0) * along.0 + (at.1 - a.1) * along.1) / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a.0 + along.0 * share - at.0).hypot(a.1 + along.1 * share - at.1)
+}
+
+/// Whether a post may stand at a place: clear of every road, tree and
+/// building.
+struct Clear {
+    /// Every road's line in metres east and north, with half its width.
+    roads: Vec<(Vec<(f64, f64)>, f64)>,
+    trees: Vec<(f64, f64)>,
+    buildings: Vec<Vec<(f64, f64)>>,
+}
+
+impl Clear {
+    fn new(tile: &BuiltTile, local: &dyn Fn(GeoPoint) -> (f64, f64)) -> Self {
+        Self {
+            roads: tile
+                .roads
+                .iter()
+                .filter(|road| road.kind != RoadKind::Path)
+                .map(|road| {
+                    (
+                        road.points.iter().map(|p| local(p.point)).collect(),
+                        f64::from(road.width_m) * 0.5,
+                    )
+                })
+                .collect(),
+            trees: tile.trees.iter().map(|tree| local(tree.point)).collect(),
+            buildings: tile
+                .buildings
+                .iter()
+                .map(|building| building.footprint.iter().map(|p| local(*p)).collect())
+                .collect(),
+        }
+    }
+
+    fn at(&self, at: (f64, f64)) -> bool {
+        let far = |point: &(f64, f64)| {
+            (point.0 - at.0).abs() > LOOK_WITHIN_M || (point.1 - at.1).abs() > LOOK_WITHIN_M
+        };
+        let on_road = self.roads.iter().any(|(line, half_m)| {
+            line.windows(2).any(|pair| {
+                let [a, b] = pair else { return false };
+                let passes = |one: f64, other: f64, at: f64| {
+                    one.min(other) - LOOK_WITHIN_M < at && at < one.max(other) + LOOK_WITHIN_M
+                };
+                passes(a.0, b.0, at.0)
+                    && passes(a.1, b.1, at.1)
+                    && from_stretch_m(at, *a, *b) < half_m + CLEAR_OF_ROADS_M
+            })
+        });
+        let in_tree = || {
+            self.trees
+                .iter()
+                .any(|tree| !far(tree) && (tree.0 - at.0).hypot(tree.1 - at.1) < CLEAR_OF_TREES_M)
+        };
+        let indoors = || {
+            self.buildings.iter().any(|corners| {
+                let around: Vec<(f64, f64)> = corners
+                    .iter()
+                    .map(|corner| (corner.0 - at.0, corner.1 - at.1))
+                    .collect();
+                holds_origin(&around)
+            })
+        };
+        !on_road && !in_tree() && !indoors()
+    }
+}
+
+/// The street lights of a tile.
+pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
+    if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
+        return Vec::new();
+    }
+    // The tile's own middle at sea level is flat enough for what is a
+    // kilometre across: heights are taken from the roads.
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let local = |point: GeoPoint| {
+        let at = frame.to_local(
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
+        );
+        (at.x, -at.z)
+    };
+    let clear = Clear::new(tile, &local);
+    let mut lights = Vec::new();
+    let mut number = 0;
+    for road in &tile.roads {
+        let Some((every_m, height_m)) = lighting(road.kind) else {
+            continue;
+        };
+        let out_m = f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M;
+        // Half a space in from the road's start, then one to each space.
+        let mut to_next_m = every_m * 0.5;
+        let mut left = false;
+        for pair in road.points.windows(2) {
+            let [from, to] = pair else { continue };
+            let (a, b) = (local(from.point), local(to.point));
+            let length_m = (b.0 - a.0).hypot(b.1 - a.1);
+            if length_m <= 0.0 {
+                continue;
+            }
+            let way = ((b.0 - a.0) / length_m, (b.1 - a.1) / length_m);
+            while to_next_m <= length_m {
+                let share = to_next_m / length_m;
+                // To the right of the way the road runs, or to its left.
+                let aside = if left {
+                    (-way.1, way.0)
+                } else {
+                    (way.1, -way.0)
+                };
+                let at = (
+                    a.0 + way.0 * to_next_m + aside.0 * out_m,
+                    a.1 + way.1 * to_next_m + aside.1 * out_m,
+                );
+                if clear.at(at) {
+                    let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
+                    lights.push(StreetLight {
+                        number,
+                        point: GeoPoint::new(
+                            foot.longitude_rad.to_degrees(),
+                            foot.latitude_rad.to_degrees(),
+                        ),
+                        base_m: from.height_m + (to.height_m - from.height_m) * share as f32,
+                        height_m: height_m as f32,
+                        heading_rad: (-aside.0).atan2(-aside.1),
+                        climb: f64::from(to.height_m - from.height_m) / length_m
+                            * if left { -1.0 } else { 1.0 },
+                    });
+                }
+                number += 1;
+                left = !left;
+                to_next_m += every_m;
+            }
+            to_next_m -= length_m;
+        }
+    }
+    lights
+}
+
+/// The meshes of a tile's street lights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreetLightMeshes {
+    /// The posts, their arms and their lamps, dark.
+    pub posts: BuiltMesh,
+    /// The lamps lit, drawn over the dark ones.
+    pub lamps: BuiltMesh,
+    /// The ground each lamp lights, as discs that fade to nothing at the
+    /// edge: the opacity is in the colour.
+    pub pools: BuiltMesh,
+}
+
+/// A box along the way `heading_rad` points: its middle `out_m` metres
+/// that way and `up_m` metres up, with its length, width and thickness, all
+/// in metres. Its faces share their corners: there are hundreds of these
+/// in a tile and each is a few pixels across.
+fn add_box(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (heading_rad, out_m, up_m): (f64, f64, f64),
+    (length, width, thick): (f64, f64, f64),
+    color: [f32; 4],
+) {
+    let (sin, cos) = heading_rad.sin_cos();
+    let at = |out: f64, side: f64, up: f64| {
+        site.world(sin * out + cos * side, cos * out - sin * side, up)
+    };
+    let middle = at(out_m, 0.0, up_m);
+    // Corner by corner: near then far, left then right, bottom then top.
+    let corners: [Option<u32>; 8] = std::array::from_fn(|corner| {
+        let way = |bit: usize| if corner & bit == 0 { -1.0 } else { 1.0 };
+        let (along, across, up) = (way(4), way(2), way(1));
+        let facing = at(out_m + along, across, up_m + up) - middle;
+        mesh.vertex(
+            at(
+                out_m + along * length * 0.5,
+                across * width * 0.5,
+                up_m + up * thick * 0.5,
+            ),
+            facing,
+            color,
+        )
+    });
+    let faces = [
+        [1, 3, 7, 5],
+        [0, 4, 6, 2],
+        [4, 5, 7, 6],
+        [0, 2, 3, 1],
+        [2, 6, 7, 3],
+        [0, 1, 5, 4],
+    ];
+    for [a, b, c, d] in faces {
+        let pick = |corner: usize| corners.get(corner).copied().flatten();
+        mesh.join([pick(a), pick(b), pick(c)]);
+        mesh.join([pick(a), pick(c), pick(d)]);
+    }
+}
+
+/// A post of the given height, or the stub of one.
+fn add_post(mesh: &mut BuiltMesh, site: &Site, turn: f64, height_m: f64, color: [f32; 4]) {
+    let foot: [Option<u32>; POST_SIDES] =
+        ring(mesh, site, (-POST_SUNK_M, POST_RADIUS_M, turn, 0.0), color);
+    let top: [Option<u32>; POST_SIDES] = ring(
+        mesh,
+        site,
+        (height_m, POST_RADIUS_M * 0.7, turn, 0.0),
+        color,
+    );
+    let pick = |ring: &[Option<u32>; POST_SIDES], i: usize| ring.get(i).copied().flatten();
+    for index in 0..POST_SIDES {
+        let next = (index + 1) % POST_SIDES;
+        mesh.join([pick(&foot, index), pick(&foot, next), pick(&top, next)]);
+        mesh.join([pick(&foot, index), pick(&top, next), pick(&top, index)]);
+    }
+    mesh.join([pick(&top, 0), pick(&top, 1), pick(&top, 2)]);
+    mesh.join([pick(&top, 0), pick(&top, 2), pick(&top, 3)]);
+}
+
+/// The meshes of a tile's street `lights`. `stands` says whether the light
+/// with a number is still up; one that is down leaves a stub.
+pub fn street_lights_meshes(
+    tile: &BuiltTile,
+    lights: &[StreetLight],
+    stands: &dyn Fn(u32) -> bool,
+) -> StreetLightMeshes {
+    let mut meshes = StreetLightMeshes {
+        posts: BuiltMesh::new(tile),
+        lamps: BuiltMesh::new(tile),
+        pools: BuiltMesh::new(tile),
+    };
+    let (paint, glass) = (linear(POST_COLOR, 1.0), linear(GLASS_COLOR, 1.0));
+    let white = [1.0, 1.0, 1.0, 1.0];
+    for light in lights {
+        let site = light.site();
+        let height_m = f64::from(light.height_m);
+        if !stands(light.number) {
+            add_post(&mut meshes.posts, &site, light.heading_rad, STUB_M, paint);
+            continue;
+        }
+        add_post(&mut meshes.posts, &site, light.heading_rad, height_m, paint);
+        let thick = POST_RADIUS_M;
+        add_box(
+            &mut meshes.posts,
+            &site,
+            (light.heading_rad, ARM_M * 0.5, height_m),
+            (ARM_M, thick, thick),
+            paint,
+        );
+        let hangs = (light.heading_rad, ARM_M, height_m - thick);
+        add_box(&mut meshes.posts, &site, hangs, LAMP_M, glass);
+        let (length, width, thickness) = LAMP_M;
+        add_box(
+            &mut meshes.lamps,
+            &site,
+            hangs,
+            (
+                length * COVER_SCALE,
+                width * COVER_SCALE,
+                thickness * COVER_SCALE,
+            ),
+            white,
+        );
+        add_pool(&mut meshes.pools, light, &site);
+    }
+    meshes
+}
+
+/// The lit ground under a lamp: a disc, bright in the middle and clear at
+/// its edge.
+fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
+    let (east, north) = light.over_road(ARM_M);
+    let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+    let radius_m = f64::from(light.height_m) * POOL_SHARE;
+    // To the right of the arm the road climbs.
+    let (sin, cos) = light.heading_rad.sin_cos();
+    let climb = |east: f64, north: f64| POOL_LIFT_M + (east * cos - north * sin) * light.climb;
+    let shade = |opacity: f32| [1.0, 1.0, 1.0, opacity];
+    let middle = mesh.vertex(
+        site.world(east, north, climb(east, north)),
+        up,
+        shade(POOL_OPACITY),
+    );
+    // Two rings, so that the light falls off quickly and then slowly.
+    let mut ring_at = |share: f64, opacity: f32| -> [Option<u32>; POOL_SIDES] {
+        std::array::from_fn(|index| {
+            let angle = std::f64::consts::TAU * index as f64 / POOL_SIDES as f64;
+            let (east, north) = (
+                east + angle.cos() * radius_m * share,
+                north + angle.sin() * radius_m * share,
+            );
+            mesh.vertex(
+                site.world(east, north, climb(east, north)),
+                up,
+                shade(opacity),
+            )
+        })
+    };
+    let near = ring_at(0.45, POOL_OPACITY * 0.45);
+    let edge = ring_at(1.0, 0.0);
+    let pick = |ring: &[Option<u32>; POOL_SIDES], i: usize| ring.get(i).copied().flatten();
+    for index in 0..POOL_SIDES {
+        let next = (index + 1) % POOL_SIDES;
+        mesh.join([middle, pick(&near, index), pick(&near, next)]);
+        mesh.join([pick(&near, index), pick(&edge, index), pick(&edge, next)]);
+        mesh.join([pick(&near, index), pick(&edge, next), pick(&near, next)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::tests::sample;
+    use crate::{Road, RoadPoint, Tree, TreeKind};
+    use ow_math::Vec3;
+
+    /// A straight street 300 m long running east, with nothing beside it.
+    fn street() -> BuiltTile {
+        let mut tile = sample();
+        let at = |east_m: f64| RoadPoint {
+            point: GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086),
+            height_m: 12.0 + east_m as f32 * 0.01,
+        };
+        tile.buildings.clear();
+        tile.places.clear();
+        tile.trees.clear();
+        tile.roads = vec![Road {
+            points: vec![at(0.0), at(100.0), at(300.0)],
+            width_m: 9.0,
+            kind: RoadKind::Residential,
+        }];
+        tile
+    }
+
+    #[test]
+    fn a_street_has_lights_on_both_sides_in_turn() {
+        let tile = street();
+        let lights = street_lights(&tile);
+        assert_eq!(lights.len(), 5);
+        for (index, light) in lights.iter().enumerate() {
+            assert_eq!(light.number, index as u32);
+            let north_m = (light.point.latitude_deg - 34.0086) * 110_900.0;
+            let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+            assert!((north_m - side * 6.0).abs() < 0.1, "{light:?}");
+            // The arm reaches back over the road.
+            assert!(light.heading_rad.cos() * side < -0.99, "{light:?}");
+        }
+        // The road climbs a centimetre a metre to the east: to the right of
+        // an arm that points north and to the left of one that points south.
+        assert!((lights[0].climb - 0.01).abs() < 1e-3, "{:?}", lights[0]);
+        assert!((lights[1].climb + 0.01).abs() < 1e-3, "{:?}", lights[1]);
+        assert!((lights[1].base_m - 12.825).abs() < 0.02, "{:?}", lights[1]);
+        // A tile drawn with less detail has none.
+        let mut coarse = tile.clone();
+        coarse.id = coarse.id.parent().unwrap();
+        assert!(street_lights(&coarse).is_empty());
+    }
+
+    #[test]
+    fn a_light_that_would_be_in_the_way_is_left_out_and_the_rest_keep_their_numbers() {
+        let mut tile = street();
+        let whole = street_lights(&tile);
+        tile.trees.push(Tree {
+            point: whole[1].point,
+            base_m: 12.0,
+            height_m: 8.0,
+            crown_radius_m: 2.0,
+            kind: TreeKind::Palm,
+        });
+        // A road across where the fourth would stand.
+        let across = whole[3].point;
+        tile.roads.push(Road {
+            points: [-60.0, 60.0]
+                .map(|north_m: f64| RoadPoint {
+                    point: GeoPoint::new(
+                        across.longitude_deg,
+                        across.latitude_deg + north_m / 110_900.0,
+                    ),
+                    height_m: 12.0,
+                })
+                .to_vec(),
+            width_m: 6.0,
+            kind: RoadKind::Service,
+        });
+        let numbers: Vec<u32> = street_lights(&tile).iter().map(|l| l.number).collect();
+        assert_eq!(numbers, [0, 2, 4]);
+    }
+
+    #[test]
+    fn a_felled_light_leaves_a_stub_and_no_lamp() {
+        let tile = street();
+        let lights = street_lights(&tile);
+        let whole = street_lights_meshes(&tile, &lights, &|_| true);
+        let down = street_lights_meshes(&tile, &lights, &|number| number != 2);
+        assert!(down.posts.triangle_count() < whole.posts.triangle_count());
+        assert_eq!(down.lamps.triangle_count(), 4 * 12);
+        assert_eq!(whole.lamps.triangle_count(), 5 * 12);
+        assert_eq!(whole.pools.triangle_count(), 5 * POOL_SIDES * 3);
+        for mesh in [&whole.posts, &whole.lamps, &whole.pools] {
+            assert_eq!(mesh.positions.len(), mesh.colors.len());
+            assert!(
+                mesh.indices
+                    .iter()
+                    .all(|i| (*i as usize) < mesh.positions.len())
+            );
+        }
+        // Every face looks the way its corners' normals do.
+        for mesh in [&whole.posts, &whole.lamps, &whole.pools] {
+            for triangle in mesh.indices.chunks(3) {
+                let corner = |i: usize| Vec3::from_array(mesh.positions[triangle[i] as usize]);
+                let face = (corner(1) - corner(0)).cross(corner(2) - corner(0));
+                let normal = Vec3::from_array(mesh.normals[triangle[0] as usize]);
+                // The cap of a post shares the level normals of its side.
+                assert!(face.dot(normal) > -1e-5, "a face looks inwards");
+            }
+        }
+        // The lamp hangs over the road, at the height it should.
+        let lamp = Geodetic::from_ecef(lights[0].lamp());
+        assert!((lamp.height_m - f64::from(lights[0].base_m) - 6.5).abs() < 0.01);
+    }
+}

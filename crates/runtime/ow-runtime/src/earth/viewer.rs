@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LayerStats, RainLayer, SkyLayer,
@@ -179,6 +180,7 @@ pub struct EarthViewer {
     clouds: CloudLayer,
     rain: RainLayer,
     wheels: WheelLayer,
+    lamps: StreetLamps,
     /// The wheels turning by themselves, while no server says how they
     /// stand.
     turning: Vec<BigWheel>,
@@ -321,6 +323,7 @@ impl EarthViewer {
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wheels: WheelLayer::new(config.wheels.clone()),
+            lamps: StreetLamps::default(),
             turning: config
                 .wheels
                 .iter()
@@ -1171,6 +1174,14 @@ impl ClientModule for EarthViewer {
         let wheels = self.wheel_states(context);
         self.wheels
             .update(context.ports, eye, &wheels, light.sun_elevation_rad);
+        let power = context.status.is_none_or(|status| status.power_on);
+        self.lamps.update(
+            context.ports,
+            self.built.as_mut(),
+            eye,
+            light.sun_elevation_rad,
+            power,
+        );
         context.set_camera(self.camera.camera_desc(ground, light.exposure_ev100));
     }
 }

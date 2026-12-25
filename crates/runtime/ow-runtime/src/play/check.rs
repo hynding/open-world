@@ -38,6 +38,7 @@ mod fishing;
 mod handover;
 mod junctions;
 mod knock;
+mod lamp;
 mod law;
 mod pet;
 mod quake;
@@ -74,6 +75,7 @@ pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
 pub use junctions::{JunctionReport, check_junctions};
 pub use knock::{KnockReport, check_knock};
+pub use lamp::{LampReport, check_lamp};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
@@ -145,6 +147,11 @@ const SAPLING_GAP_M: f64 = 1.4;
 /// Where the middle of the row is, in metres east of the start: in front
 /// of the parked car.
 const SAPLINGS_EAST_M: f64 = 3.5;
+/// Where the road with one street light runs, in metres east of the
+/// start: its light stands beside it, in front of the parked car.
+const LIT_ROAD_EAST_M: f64 = -1.5;
+/// Half the length of that road, in metres: room for one light.
+const LIT_ROAD_HALF_M: f64 = 27.6;
 /// How tall the young trees are, in metres.
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How many trees the grove has along each side.
@@ -221,6 +228,9 @@ struct Coast {
     /// A timber cabin, the size of the house with a pitched roof, across
     /// the way north with its middle this many metres north of the start.
     cabin_north_m: Option<f64>,
+    /// A short road with one street light, which stands in the way of a
+    /// car going north this many metres north of the start.
+    lit_road_north_m: Option<f64>,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
@@ -274,6 +284,7 @@ impl Coast {
             grove_north_m: None,
             cabin_north_m: None,
             crossroads: false,
+            lit_road_north_m: None,
             deck_north_m: None,
         })
     }
@@ -356,6 +367,26 @@ impl Coast {
             kind,
         })
         .collect()
+    }
+
+    /// A road running north just west of the car's way, short enough to
+    /// have one street light, a distance north of the start.
+    fn lit_road(&self, north_m: f64) -> Road {
+        let end = |north_m: f64| {
+            let at = self.place(LIT_ROAD_EAST_M, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: vec![
+                end(north_m - LIT_ROAD_HALF_M),
+                end(north_m + LIT_ROAD_HALF_M),
+            ],
+            width_m: STREET_WIDTH_M,
+            kind: RoadKind::Residential,
+        }
     }
 
     /// The made-up street: straight, east to west, north of the start.
@@ -533,6 +564,12 @@ impl Coast {
                             tree.point.longitude_deg.to_radians(),
                         )
                     }));
+            }
+            if let Some(north_m) = self.lit_road_north_m {
+                let at = self.place(LIT_ROAD_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.roads.push(self.lit_road(north_m));
+                }
             }
             if self.crossroads
                 && id
