@@ -695,14 +695,29 @@ impl ClientView {
         self.since_s += seconds.max(0.0);
     }
 
+    /// The server's tick that everyone but the client's own player is
+    /// drawn at now, or 0 when nothing is held back.
+    pub fn drawn_tick(&self) -> u64 {
+        let delay_ticks = self.delay_seconds() * self.tick_hz;
+        if delay_ticks <= 0.0 {
+            return 0;
+        }
+        (self.now_tick() - delay_ticks).max(0.0).round() as u64
+    }
+
+    /// The tick the server is taken to have reached when what arrives now
+    /// was sent, from the newest update and the time since. If updates
+    /// stop, the world stops rather than running on.
+    fn now_tick(&self) -> f64 {
+        self.newest_tick as f64 + (self.since_s * self.tick_hz).min(self.gap_ticks * 2.0)
+    }
+
     /// The world to draw now. Everything is drawn a little in the past
     /// (see [`Self::delay_seconds`]) except `lead`, the client's own
     /// player, which is drawn where it was last said to be and carried
     /// on from there as it was going.
     pub fn snapshot(&self, lead: Option<NetId>) -> Snapshot {
-        // If updates stop, the world stops rather than running on.
-        let since_ticks = (self.since_s * self.tick_hz).min(self.gap_ticks * 2.0);
-        let now = self.newest_tick as f64 + since_ticks;
+        let now = self.now_tick();
         let delay_ticks = self.delay_seconds() * self.tick_hz;
         let drawn = now - delay_ticks;
         let entities = self

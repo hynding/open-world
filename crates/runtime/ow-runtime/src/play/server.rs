@@ -34,6 +34,7 @@ mod surge;
 mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+mod trail;
 mod weather;
 mod wildlife;
 
@@ -2186,7 +2187,7 @@ impl ServerModule for PlayServer {
             };
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
-                self.push_pressed(peer, context);
+                self.push_pressed(peer, input.seen_tick, context);
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;

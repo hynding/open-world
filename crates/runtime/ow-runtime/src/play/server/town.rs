@@ -13,6 +13,7 @@ mod law;
 pub use knock::ConflictWatch;
 pub use law::LawWatch;
 
+use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
@@ -170,6 +171,9 @@ struct Person {
     composure: Composure,
     /// How they are moving while a blow carries them.
     thrown: Option<Thrown>,
+    /// Where they were at each of the last ticks, for judging what a
+    /// player across a network saw.
+    trail: Trail,
     entity: Entity,
 }
 
@@ -522,6 +526,7 @@ impl Town {
                         heading_rad: heading,
                         composure: Composure::Calm,
                         thrown: None,
+                        trail: Trail::default(),
                         entity,
                     });
                 }
@@ -612,6 +617,13 @@ impl Town {
                     .any(|eye| eye.distance(at) <= VANISH_BEYOND_M)
             })
             .map(|person| person.entity)
+    }
+
+    /// Notes where everyone is at the end of a tick.
+    fn mark_trails(&mut self, tick: u64) {
+        for person in &mut self.people {
+            person.trail.mark(tick, person.place);
+        }
     }
 
     /// Where the people who stand in a walker's way are, in
@@ -886,6 +898,7 @@ impl PlayServer {
             .collect();
         self.town
             .walk(dt, &self.ground, context.world, &in_the_way, &talking);
+        self.town.mark_trails(context.clock.tick().0);
 
         for player in self.players.values_mut() {
             let near = match &player.panel {

@@ -57,8 +57,15 @@ library carries them is decided in open-world-earth.
   reach of interest is no longer sent.
 - A player's own step took two delays to show (0.40 s at 150 ms each
   way). Decision 0029 leads the player's own figure on foot.
-- The server does not rewind for fast interactions (lag compensation),
-  and vehicles and loose things are smoothed like anything else.
+- **A push is judged by what the player saw** (2026-12-25). Controls
+  carry the server's tick that the player's screen was showing, and the
+  server looks for whoever stood within reach at that tick, up to half a
+  second back (`REWIND_TICKS`); a client that claims to see further back
+  gains nothing by it. `check_rewind`, at 150 ms each way: 39 of 40
+  pushes at a walking person land, where 24 did without. What is pushed
+  is put down where it is now. Nothing else looks back yet: the grapple,
+  using what is near and getting into a moving vehicle go by the present.
+- Vehicles and loose things are smoothed like anything else.
 - Things made on the client from tiles (ground, buildings, trees) are
   not affected: they never were replicated.
 - The whole-world `Snapshot` message is still understood by a client,

@@ -340,6 +340,8 @@ impl PlayControls {
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
             push_presses: self.push_presses,
+            // Filled in as it is sent, by what knows it.
+            seen_tick: 0,
         }
     }
 

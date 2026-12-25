@@ -72,8 +72,9 @@ pub(in crate::play::server) struct Officer {
 
 impl Town {
     /// Pushes over whoever stands nearest in front of someone at
-    /// `from` facing `heading_rad`. Returns where that person stood.
-    fn push(&mut self, from: Geodetic, heading_rad: f64) -> Option<Geodetic> {
+    /// `from` facing `heading_rad`, as things stood at the tick `seen`, or
+    /// now when it is 0. Returns where that person stands.
+    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<Geodetic> {
         let rules = self.conflict;
         let (ahead_east, ahead_north) = heading_rad.sin_cos();
         let (index, _) = self
@@ -82,12 +83,14 @@ impl Town {
             .enumerate()
             .filter(|(_, person)| person.composure.can_be_knocked())
             .filter_map(|(index, person)| {
-                let (over_m, up_m) = apart(from, person.place);
+                let stood = person.trail.at(seen).unwrap_or(person.place);
+                let (over_m, up_m) = apart(from, stood);
                 if over_m > rules.push_reach_m || up_m.abs() > PUSH_HEIGHT_M {
                     return None;
                 }
                 let pusher = person.frame.to_local(from.to_ecef());
-                let (east, north) = person.local();
+                let there = person.frame.to_local(stood.to_ecef());
+                let (east, north) = (there.x, -there.z);
                 let ahead = (east - pusher.x) * ahead_east + (north + pusher.z) * ahead_north;
                 (ahead > 0.0).then_some((index, over_m))
             })
@@ -171,10 +174,12 @@ impl Town {
 
 impl PlayServer {
     /// The push control: a player on their feet pushes over whoever
-    /// stands just in front of them.
+    /// stands just in front of them, as they saw it: `seen_tick` is the
+    /// tick their screen was showing, or 0 for now.
     pub(in crate::play::server) fn push_pressed(
         &mut self,
         peer: PeerId,
+        seen_tick: u64,
         context: &mut ServerContext<'_>,
     ) {
         let Some(player) = self.players.get(&peer) else {
@@ -187,7 +192,10 @@ impl PlayServer {
         if !on_foot {
             return;
         }
-        let Some(at) = self.town.push(player.place, player.character.facing_rad) else {
+        let Some(at) = self
+            .town
+            .push(player.place, player.character.facing_rad, seen_tick)
+        else {
             return;
         };
         self.town.law_watch.pushes += 1;

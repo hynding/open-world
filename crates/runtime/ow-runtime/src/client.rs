@@ -60,13 +60,19 @@ pub struct ClientContext<'a> {
     pub elapsed_seconds: f64,
     origin: &'a mut OriginTracker,
     lead: &'a mut OwnLead,
+    seen_tick: u64,
     exit_requested: &'a mut bool,
 }
 
 impl ClientContext<'_> {
     /// Sends this player's controls to the server. A message that is lost
-    /// is replaced by the next frame's.
+    /// is replaced by the next frame's. The server is told with them what
+    /// moment of its world this player is being shown.
     pub fn send_input(&mut self, input: &PlayerInput) {
+        let input = &PlayerInput {
+            seen_tick: self.seen_tick,
+            ..*input
+        };
         if self
             .status
             .is_some_and(|status| status.activity == PlayerActivity::OnFoot)
@@ -424,10 +430,12 @@ impl Client {
             session,
             damage,
             damage_news,
+            view,
             started,
             exit_requested,
             ..
         } = self;
+        let seen_tick = view.drawn_tick();
         let mut context = ClientContext {
             ports,
             snapshot,
@@ -439,6 +447,7 @@ impl Client {
             elapsed_seconds,
             origin,
             lead,
+            seen_tick,
             exit_requested,
         };
         if !*started {
