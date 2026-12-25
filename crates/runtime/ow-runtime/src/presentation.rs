@@ -476,6 +476,39 @@ mod tests {
     }
 
     #[test]
+    fn the_sail_of_a_dinghy_swings_out_when_the_wind_goes_round_behind_it() {
+        let boat = Snapshot {
+            tick: 1,
+            entities: vec![entity(
+                1,
+                0.0,
+                Appearance::Figure {
+                    kind: StandIn::Dinghy,
+                    size: Vec3::new(1.5, 5.0, 4.2),
+                    color: [0.9, 0.9, 0.9, 1.0],
+                    ground_drop: 0.0,
+                },
+            )],
+        };
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let mut from = |wind_from_rad: f64| {
+            presenter.blow_from(wind_from_rad);
+            presenter.sync(&boat, &mut render).unwrap();
+            render
+                .instances()
+                .map(|(_, instance)| instance.transform.rotation)
+                .collect::<Vec<_>>()
+        };
+        let ahead = from(0.3);
+        assert_eq!(ahead.len(), 2);
+        assert_eq!(from(0.3), ahead);
+        let behind = from(2.8);
+        let moved = ahead.iter().zip(&behind).filter(|(a, b)| a != b).count();
+        assert_eq!(moved, 1, "only the sail swings");
+    }
+
+    #[test]
     fn a_running_helicopter_turns_its_rotor_and_takes_it_along_when_it_goes() {
         let craft = |kind, tick| Snapshot {
             tick,

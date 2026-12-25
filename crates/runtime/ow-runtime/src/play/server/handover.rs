@@ -1035,6 +1035,8 @@ mod tests {
         let at = DVec3::new(0.0, 120.0, 0.0);
         let mut boat = Boat::new(at, 0.4);
         boat.speed_m_s = -2.5;
+        let mut dinghy = Dinghy::new(at, 1.2);
+        dinghy.hull.speed_m_s = 2.0;
         let mut sub = Sub::new(at, 2.0);
         sub.speed_m_s = 1.5;
         sub.climb_m_s = -0.5;
@@ -1044,6 +1046,7 @@ mod tests {
         flyer.bank_rad = 0.0;
         for craft in [
             Craft::Boat(boat),
+            Craft::Dinghy(dinghy),
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),
