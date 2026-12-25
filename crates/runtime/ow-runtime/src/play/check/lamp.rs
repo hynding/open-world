@@ -134,6 +134,7 @@ pub fn check_street_things(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result
     // Whoever drives keeps to the pavement when a post turns the car.
     let (start_east_m, end_m) = (super::SAPLINGS_EAST_M, super::FURNISHED_ROAD_M.2 - 10.0);
     let mut went = None;
+    let mut last = String::new();
     session.set(|input| input.forward = 1.0);
     for _ in 0..(90.0 * RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
@@ -143,11 +144,17 @@ pub fn check_street_things(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result
             went = Some(moment);
             break;
         }
+        last = format!(
+            "{:.1} m north and {:.1} m east at {:.1} m/s, {:.1} m high",
+            moment.north_m, moment.east_m, moment.speed_m_s, moment.height_m
+        );
         let wanted = ((start_east_m - moment.east_m) * 0.05).clamp(-0.4, 0.4);
         let off = ow_math::wrap_angle(wanted - moment.course_rad.unwrap_or(0.0));
         session.set(|input| input.right = (off * 2.0).clamp(-1.0, 1.0) as f32);
     }
-    let went = went.ok_or("the car did not reach the end of the pavement")?;
+    let went = went.ok_or_else(|| {
+        format!("the car did not reach the end of the pavement, {end_m:.1} m north: it was {last}")
+    })?;
     session.set(|input| input.forward = 0.0);
     session.run("the last of it falling", 1.0)?;
     let after = watch(&session);

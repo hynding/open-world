@@ -74,6 +74,9 @@ const FITTING_FOOT_SHARE: f64 = 0.4;
 const FITTING_KEEP_SPEED: f32 = 1.2;
 const FITTING_LIFT_M_S: f32 = 2.5;
 const FITTING_AHEAD_M: f32 = 0.4;
+/// How fast it goes off to one side, as a share of the same speed. Without
+/// that a post stays before the car, which rides up on it.
+const FITTING_ASIDE_SHARE: f32 = 0.3;
 /// The most of it that has to, in kilograms: a bus shelter is mostly roof and
 /// glass on thin posts.
 const FITTING_FOOT_MOST_KG: f64 = 70.0;
@@ -643,11 +646,17 @@ impl Damage {
                 let value = f32::from(value) / 255.0;
                 value * value
             });
-            // Something light goes off ahead of the car that hit it rather
-            // than under it.
+            // Something light goes off ahead of the car that hit it, and to
+            // one side, rather than under it.
+            let aside = if ow_math::SeededRng::new(seed).range(0.0, 1.0) < 0.5 {
+                -FITTING_ASIDE_SHARE
+            } else {
+                FITTING_ASIDE_SHARE
+            };
             let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
             let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
-            let velocity = along * FITTING_KEEP_SPEED + up * FITTING_LIFT_M_S;
+            let velocity =
+                along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
             self.throw(
                 context,
                 Transform::from_translation(clear).with_rotation(rotation),
