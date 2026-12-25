@@ -530,6 +530,18 @@ impl EarthViewer {
         }
         if let (Some(welcome), false) = (&session.welcome, play.session_told.0) {
             play.session_told.0 = true;
+            // A new player looks the way the server starts them, and waits
+            // over that place. One who came back or was sent here from
+            // another server goes on looking where they looked.
+            let fresh = !welcome.back && play.followed.is_none();
+            if let (Some(start), true) = (welcome.start, fresh) {
+                play.controls.face(start.heading_rad);
+                let mut pose = self.camera.pose();
+                pose.position.latitude_rad = start.latitude_rad;
+                pose.position.longitude_rad = start.longitude_rad;
+                pose.heading_rad = start.heading_rad;
+                self.camera.set_pose(pose);
+            }
             news.push(format!(
                 "session: welcomed to \"{}\" as {}{}; it holds {}",
                 welcome.server_name,

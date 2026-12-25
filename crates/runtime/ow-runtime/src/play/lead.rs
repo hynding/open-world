@@ -16,6 +16,7 @@
 use ow_character::{Blocked, Character, CharacterRules, Ground, Intent, Mode, Surroundings};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Vec3};
+use ow_rules::{RuleError, RuleSet};
 use ow_session::PlayerInput;
 use std::collections::VecDeque;
 
@@ -229,6 +230,17 @@ impl OwnLead {
             moved_m: 0.0,
             shown: None,
         }
+    }
+
+    /// Leads by the rules a server says are in force, over the realistic
+    /// ones where it names none. Rules that do not read are an error and
+    /// leave the lead as it was.
+    pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
+        let mut in_force = CharacterRules::realistic();
+        in_force.apply(rules)?;
+        self.shadow = Character::new(DVec3::ZERO, 0.0, &in_force);
+        self.rules = in_force;
+        Ok(())
     }
 
     /// Forgets everything: the player is not on foot, or not led.
@@ -513,6 +525,34 @@ mod tests {
         let local = frame.to_local(shown);
         assert!(local.z < -0.3, "{local:?}");
         assert!(local.x.abs() < 1e-6 && local.y.abs() < 1e-3, "{local:?}");
+    }
+
+    #[test]
+    fn a_server_with_quicker_rules_is_led_by_them() {
+        let arcade = CharacterRules::arcade();
+        let gone_m = |rules: Option<&RuleSet>| {
+            let mut lead = OwnLead::new();
+            if let Some(rules) = rules {
+                lead.play_by(rules).unwrap();
+            }
+            for sequence in 1..=60 {
+                lead.sent(&forward(sequence), DT, 1.0, &[]);
+            }
+            let last = lead.unanswered.back().map_or(DVec3::ZERO, |one| one.step_m);
+            last.length() / DT
+        };
+        let plain = gone_m(None);
+        let quick = gone_m(Some(&arcade.rule_set()));
+        assert!((quick - arcade.run_speed_m_s).abs() < 0.1, "{quick}");
+        assert!(quick > plain * 1.1, "{quick} and {plain}");
+    }
+
+    #[test]
+    fn rules_that_do_not_read_leave_the_lead_as_it_was() {
+        let mut lead = OwnLead::new();
+        let misspelt = RuleSet::parse("character.run_sped_m_s 9").unwrap();
+        assert!(lead.play_by(&misspelt).is_err());
+        assert_eq!(lead.rules, CharacterRules::realistic());
     }
 
     #[test]

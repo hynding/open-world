@@ -99,6 +99,22 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         welcome.name == "Ada" && welcome.server_name == "The bay" && !welcome.back,
         || format!("Ada was welcomed oddly: {welcome:?}"),
     )?;
+    // The welcome says where players start and what is in force.
+    let told = ow_rules::RuleSet::parse(&welcome.rules)
+        .map_err(|error| format!("the welcome's rules do not read: {error}"))?;
+    expect(
+        told.get("session.max_players") == Some(HOLDS as f64)
+            && told.get("character.run_speed_m_s").is_some(),
+        || format!("the welcome told these rules: {}", welcome.rules),
+    )?;
+    expect(
+        welcome.start.is_some_and(|start| {
+            [start.latitude_rad, start.longitude_rad, start.heading_rad]
+                .iter()
+                .all(|value| value.is_finite())
+        }),
+        || "the welcome did not say where players start".to_owned(),
+    )?;
     table.sit_as("Ada", 12);
     table.until("a second Ada being welcomed", ANSWER_S, |table| {
         welcomed(table, 1).is_some()

@@ -9,6 +9,7 @@ use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
+use ow_rules::RuleSet;
 use ow_session::{
     Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
     PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, StandIn,
@@ -294,6 +295,15 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Welcome) => Welcome::decode(&bytes)
                     .map(|welcome| {
+                        let told = RuleSet::parse(&welcome.rules)
+                            .and_then(|rules| self.lead.play_by(&rules));
+                        if let Err(error) = told {
+                            self.ports.telemetry.log(
+                                Severity::Warning,
+                                "session",
+                                &format!("the server's rules do not read here: {error}"),
+                            );
+                        }
                         self.session.refusal = None;
                         self.session.welcome = Some(welcome);
                     })

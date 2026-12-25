@@ -50,9 +50,11 @@ shapes, only the tiles it draws.
 - The body turns when the server says so, a third of a second after the
   feet move. Height comes from the server, so on a slope the lead is a
   few centimetres off the ground.
-- The client assumes the realistic rules. A server set to arcade moves
-  people faster than the lead expects; trust never exceeds one, so the
-  lead falls short rather than overshooting. The server telling clients
-  its rules is still owed.
+- The client leads by the server's own rules (2026-12-25). The welcome
+  carries every rule in force as the text of a rule file, so a server set
+  to arcade is led at its pace. Rules a client cannot read are warned of
+  and the realistic ones are kept. It also says where players start: a
+  new player's camera waits over that place and faces the way the server
+  starts them, whatever start the client was given.
 - Vehicles, flight and swimming are not led. Driving at 150 ms each way
   still answers late.

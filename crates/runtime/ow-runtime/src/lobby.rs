@@ -14,7 +14,7 @@ use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
     Across, Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal, RefusalReason,
-    Roster, Snapshot, Welcome, clean_chat, clean_name, message_kind,
+    Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -107,6 +107,16 @@ pub struct SeenAcross(pub Vec<(String, String, ow_session::NetId)>);
 /// What the server calls itself, as a resource of its world.
 #[derive(Debug, Clone, Default)]
 pub struct ServerName(pub String);
+
+/// What the server tells whoever joins about playing here, as a resource
+/// of its world. Whichever module runs the game keeps it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Greeting {
+    /// Where players start.
+    pub start: Option<StartPlace>,
+    /// Every rule in force, as the text of a rule file.
+    pub rules: String,
+}
 
 /// The key the servers of one map share, as a resource of the server's
 /// world. A server with none, or with 0, takes no handovers.
@@ -298,6 +308,7 @@ impl Lobby {
             .resource::<ServerName>()
             .map(|name| name.0.clone())
             .unwrap_or_default();
+        let greeting = world.resource::<Greeting>().cloned().unwrap_or_default();
         let remote = net.capabilities().remote;
         let mut members = world.resource::<Members>().cloned().unwrap_or_default();
         members.left.clear();
@@ -433,6 +444,8 @@ impl Lobby {
                                 server_name: server_name.clone(),
                                 max_players: rules.max_players.max(0.0) as u32,
                                 back,
+                                start: greeting.start,
+                                rules: greeting.rules.clone(),
                             }
                             .encode(),
                         );

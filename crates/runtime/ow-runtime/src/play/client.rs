@@ -228,6 +228,11 @@ impl PlayControls {
         }
     }
 
+    /// Turns the player and the camera to a compass heading, in radians.
+    pub fn face(&mut self, heading_rad: f64) {
+        self.rig = CameraRig::new(heading_rad);
+    }
+
     /// The camera the controls turn.
     pub fn rig(&self) -> &CameraRig {
         &self.rig

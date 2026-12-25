@@ -2040,6 +2040,14 @@ impl ServerModule for PlayServer {
         context.world.insert_resource(self.view_rules);
         context.world.insert_resource(self.lobby_rules);
         context.world.insert_resource(crate::Eyes::default());
+        context.world.insert_resource(crate::Greeting {
+            start: Some(ow_session::StartPlace {
+                latitude_rad: self.config.start.latitude_rad,
+                longitude_rad: self.config.start.longitude_rad,
+                heading_rad: self.config.heading_rad,
+            }),
+            rules: self.rules_in_force().to_text(),
+        });
         if let Some(problem) = &self.rule_problem {
             context.ports.telemetry.log(
                 Severity::Warning,

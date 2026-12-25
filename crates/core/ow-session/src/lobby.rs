@@ -9,7 +9,7 @@ use crate::NetId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The version of these messages' wire format.
-pub const LOBBY_FORMAT_VERSION: u32 = 2;
+pub const LOBBY_FORMAT_VERSION: u32 = 3;
 /// The four bytes a [`Hello`] begins with.
 pub const HELLO_MAGIC: [u8; 4] = *b"OWHI";
 /// The four bytes a [`Welcome`] begins with.
@@ -115,6 +115,17 @@ impl Hello {
     }
 }
 
+/// Where a server starts its players.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StartPlace {
+    /// Latitude, in radians.
+    pub latitude_rad: f64,
+    /// Longitude, in radians.
+    pub longitude_rad: f64,
+    /// The compass heading players face, in radians clockwise from north.
+    pub heading_rad: f64,
+}
+
 /// The server's yes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Welcome {
@@ -128,6 +139,11 @@ pub struct Welcome {
     /// Whether the player was here a short while ago and has been put
     /// back where they were.
     pub back: bool,
+    /// Where players start here, if the server has one place for it.
+    pub start: Option<StartPlace>,
+    /// Every rule in force here, as the text of a rule file. Empty when
+    /// the server does not say.
+    pub rules: String,
 }
 
 impl Welcome {
@@ -138,6 +154,13 @@ impl Welcome {
         w.string(&self.server_name);
         w.varint(u64::from(self.max_players));
         w.bool(self.back);
+        w.bool(self.start.is_some());
+        if let Some(start) = &self.start {
+            w.f64(start.latitude_rad);
+            w.f64(start.longitude_rad);
+            w.f64(start.heading_rad);
+        }
+        w.string(&self.rules);
         w.into_bytes()
     }
 
@@ -149,6 +172,16 @@ impl Welcome {
             server_name: r.string()?.to_owned(),
             max_players: r.varint()?.min(u64::from(u32::MAX)) as u32,
             back: r.bool()?,
+            start: if r.bool()? {
+                Some(StartPlace {
+                    latitude_rad: r.f64()?,
+                    longitude_rad: r.f64()?,
+                    heading_rad: r.f64()?,
+                })
+            } else {
+                None
+            },
+            rules: r.string()?.to_owned(),
         })
     }
 }
@@ -326,6 +359,12 @@ mod tests {
             server_name: "The bay".to_owned(),
             max_players: 8,
             back: true,
+            start: Some(StartPlace {
+                latitude_rad: 0.59,
+                longitude_rad: -2.07,
+                heading_rad: 0.8,
+            }),
+            rules: "character.run_speed_m_s 5\n".to_owned(),
         };
         let refusal = Refusal {
             reason: RefusalReason::Kicked,
