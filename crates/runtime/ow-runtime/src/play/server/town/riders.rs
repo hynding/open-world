@@ -339,6 +339,7 @@ impl Town {
             .and_then(|stretch| stretch.slots.get_mut(person.slot))
         {
             slot.out = false;
+            slot.has_left = true;
         }
     }
 }

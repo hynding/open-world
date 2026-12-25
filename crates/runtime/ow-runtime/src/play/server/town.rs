@@ -11,6 +11,7 @@ mod brawl;
 mod crossing;
 mod knock;
 mod law;
+mod onward;
 mod riders;
 
 pub(super) use brawl::Fighter;
@@ -28,6 +29,7 @@ use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
+use onward::Onward;
 use ow_agents::{
     Composure, ConflictRules, Crossing, Identity, LawRules, Thrown, Topic, Walker, identity, say,
     share_outdoors,
@@ -158,10 +160,14 @@ struct Slot {
     stays_in_below: f64,
     /// Whether they are out now.
     out: bool,
+    /// Whether whoever was out from here has gone. The next is not put out
+    /// in front of a player.
+    has_left: bool,
 }
 
 /// A road people walk beside.
 struct Stretch {
+    kind: RoadKind,
     /// The frame the line is measured in.
     frame: LocalFrame,
     /// The road's centre line, in metres east and north.
@@ -191,6 +197,13 @@ struct Person {
     stops: (Option<Stop>, Option<Stop>),
     /// The road they are crossing or waiting to cross.
     crossing: Option<Crossing>,
+    /// Whether that is no road at all, but the pavement round a corner.
+    on_pavement: bool,
+    /// The road they go on along from there, unless it is back along their
+    /// own.
+    onward: Option<Onward>,
+    /// How many ends of roads they have come to and chosen at.
+    ends_met: u64,
     /// What they are doing about a bus.
     at_stop: Option<AtStop>,
     /// The bus stop they last had to do with, until they are well away from
@@ -321,6 +334,26 @@ impl Stretch {
     fn short_m(&self) -> (f64, f64) {
         let short = |stop: Option<Stop>| stop.map_or(0.0, |stop| stop.crosswalk_m());
         (short(self.stops.0), short(self.stops.1))
+    }
+
+    /// Someone who sets out along it at `speed_m_s` metres per second, on
+    /// the right for a `side` of 1 and on the left for -1.
+    fn walker(&self, forward: bool, side: f64, speed_m_s: f64) -> Walker {
+        let short_m = self.short_m();
+        let length_m = ow_traffic::length_of(&self.line);
+        // The same as where whoever comes the other way stops.
+        let along_m = if forward {
+            short_m.0.clamp(0.0, length_m * 0.5)
+        } else {
+            length_m - short_m.1.clamp(0.0, length_m * 0.5)
+        };
+        Walker {
+            along_m,
+            forward,
+            side_m: self.side_m * side,
+            short_m,
+            speed_m_s,
+        }
     }
 }
 
@@ -520,10 +553,12 @@ impl Town {
                         height_m,
                         stays_in_below,
                         out: false,
+                        has_left: false,
                     })
                 })
                 .collect();
             stretches.push(Stretch {
+                kind: road.kind,
                 frame,
                 line,
                 heights,
@@ -577,6 +612,7 @@ impl Town {
                 person.vanish(physics, world);
                 if let Some(slot) = slot {
                     slot.out = false;
+                    slot.has_left = true;
                 }
             }
             stays
@@ -587,6 +623,7 @@ impl Town {
                 for (place, slot) in stretch.slots.iter_mut().enumerate() {
                     if slot.out
                         || slot.stays_in_below >= share
+                        || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
                         || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
                     {
@@ -621,6 +658,9 @@ impl Town {
                         walker,
                         stops: stretch.stops,
                         crossing: None,
+                        on_pavement: false,
+                        onward: None,
+                        ends_met: 0,
                         at_stop: None,
                         done_with: None,
                         place: at,
@@ -760,7 +800,9 @@ impl Town {
         self.people
             .iter()
             .filter_map(|person| {
-                let crossing = person.crossing.filter(|crossing| crossing.walking)?;
+                let crossing = person
+                    .crossing
+                    .filter(|crossing| crossing.walking && !person.on_pavement)?;
                 let (east, north) = crossing.place(person.walker.speed_m_s * EXPECTED_AFTER_S);
                 Some([
                     person.place,
@@ -783,6 +825,7 @@ impl Town {
         streets: &Streets<'_>,
     ) {
         let watch = &mut self.crossing_watch;
+        let stretches = &self.stretches;
         watch.waiting = 0;
         for person in &mut self.people {
             if person.composure.is_down()
@@ -821,26 +864,38 @@ impl Town {
             // Whoever has sore legs limps.
             let pace = pace * person.fighter.pace(&self.strike);
             let before = person.place;
-            let (position, heading_rad) = if let Some(crossing) = person.crossing {
+            let (position, heading_rad) = if person.crossing.is_some() {
                 let speed_m_s = person.walker.speed_m_s * pace;
                 match person.cross(dt, speed_m_s, fleeing, streets, watch) {
                     Crossed::NotYet => {}
-                    Crossed::Over => person.walker.cross_over(),
+                    Crossed::Over => {
+                        watch.went_on += u32::from(person.onward.is_some());
+                        person.go_on();
+                    }
                     Crossed::GaveUp => person.walker.turn_back(),
                 }
-                let at = person.crossing.unwrap_or(Crossing {
-                    across_m: crossing.across_m,
-                    ..crossing
-                });
-                (at.place(0.0), at.heading_rad())
+                match person.crossing {
+                    Some(at) => (at.place(0.0), at.heading_rad()),
+                    // Where they step up may be measured in another frame.
+                    None => match person.walker.place(&person.line) {
+                        Some(at) => at,
+                        None => continue,
+                    },
+                }
             } else {
                 let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
                     continue;
                 };
-                if step.at_end && !person.come_to_edge() {
+                if step.at_end && !person.come_to_end(stretches) {
                     person.walker.turn_back();
                 }
-                (step.position, step.heading_rad)
+                match person.crossing {
+                    Some(_) => (step.position, step.heading_rad),
+                    None => match person.walker.place(&person.line) {
+                        Some(at) => at,
+                        None => continue,
+                    },
+                }
             };
             let mut place = offset(&person.frame, position.0, position.1, person.place.height_m);
             if let Some(height) =

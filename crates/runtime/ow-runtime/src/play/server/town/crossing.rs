@@ -1,7 +1,8 @@
 //! People crossing the roads they walk beside.
 //!
 //! Where a road ends at a junction, whoever walks beside it crosses it at
-//! the line where its cars stop, and goes back along the other side. At
+//! the line where its cars stop, and goes back along the other side, or goes
+//! on along another road (see `onward`). At
 //! lights they wait until the road they cross has red for long enough;
 //! everywhere they wait for a gap. Someone who has waited too long turns
 //! round where they stand.
@@ -40,6 +41,8 @@ pub struct CrossingWatch {
     pub at_lights: u32,
     /// How many were still in the road when its light turned green.
     pub caught: u32,
+    /// How many went on along another road.
+    pub went_on: u32,
     /// How many gave up and turned back.
     pub gave_up: u32,
     /// How many stand at the edge of a road now.
@@ -57,6 +60,7 @@ impl Default for CrossingWatch {
             crossed: 0,
             at_lights: 0,
             caught: 0,
+            went_on: 0,
             gave_up: 0,
             waiting: 0,
             nearest_car_m: f64::INFINITY,
@@ -110,7 +114,7 @@ pub(super) enum Crossed {
 impl Person {
     /// The junction at the end of the road they are walking toward, if
     /// there is one.
-    fn junction_ahead(&self) -> Option<Stop> {
+    pub(super) fn junction_ahead(&self) -> Option<Stop> {
         if self.walker.forward {
             self.stops.1
         } else {
@@ -131,6 +135,7 @@ impl Person {
         else {
             return false;
         };
+        self.on_pavement = false;
         self.crossing = Some(Crossing::new(from, to));
         true
     }
@@ -146,7 +151,11 @@ impl Person {
         streets: &Streets<'_>,
         watch: &mut CrossingWatch,
     ) -> Crossed {
-        let stop = self.junction_ahead();
+        let on_pavement = self.on_pavement;
+        let stop = match &self.onward {
+            Some(onward) => onward.crosses,
+            None => self.junction_ahead(),
+        };
         let Some(crossing) = self.crossing.as_mut() else {
             return Crossed::Over;
         };
@@ -182,7 +191,7 @@ impl Person {
         }
         let over = crossing.step(dt, speed_m_s);
         let share = crossing.across_m / crossing.length_m().max(1e-9);
-        if (IN_ROAD_SHARE..1.0 - IN_ROAD_SHARE).contains(&share) {
+        if !on_pavement && (IN_ROAD_SHARE..1.0 - IN_ROAD_SHARE).contains(&share) {
             let at = crossing.place(0.0);
             let nearest_m = cars
                 .iter()
