@@ -8,6 +8,7 @@ use super::equipment::from_bag;
 use super::traversal::walk_to;
 use super::{Coast, HEDGE_BEYOND_M, LEVEL, SAPLINGS_EAST_M, Session, expect, lock};
 use crate::play::{DamageWatch, PowerWatch};
+use ow_built::BarrierKind;
 use ow_destruction::ObjectKind;
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
@@ -107,6 +108,63 @@ pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceRe
         .count();
     expect(told == (report.down.0 + report.down.1) as usize, || {
         format!("the player was told that {told} panels are down: {report:?}")
+    })?;
+    Ok(report)
+}
+
+/// What the check of the garden wall measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallReport {
+    /// How fast the car came to the wall, in metres per second.
+    pub reached_at_m_s: f64,
+    /// How many panels of the wall came down.
+    pub down: u32,
+    /// How fast the car came to the guard rail beyond, in metres per second.
+    pub rail_at_m_s: f64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Drives through a garden wall and into the guard rail beyond it on the
+/// adapter `physics` makes. The wall must break where the car goes through,
+/// and the rail must hold a car that is no longer going fast. Reports what
+/// happened, or says what went wrong.
+pub fn check_wall(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WallReport, String> {
+    let physics = physics();
+    let is_solid = physics.capabilities().collisions;
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(FENCE_NORTH_M);
+    coast.barrier_kinds = (BarrierKind::Wall, BarrierKind::GuardRail);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    set_off(&mut session)?;
+    let nearing = session.until("driving to the wall", 60.0, |m| {
+        m.north_m >= FENCE_NORTH_M - 6.0
+    })?;
+    expect(panels_down(&session) == 0, || {
+        "the wall came down before the car reached it".to_owned()
+    })?;
+    let rail_north_m = FENCE_NORTH_M + HEDGE_BEYOND_M;
+    let at_rail = session.until("driving through the wall to the rail", 30.0, |m| {
+        m.north_m >= rail_north_m - 6.0
+    })?;
+    let down = panels_down(&session);
+    let north_m = session.run("driving into the rail", 4.0)?.north_m;
+    let report = WallReport {
+        reached_at_m_s: nearing.speed_m_s,
+        down,
+        rail_at_m_s: at_rail.speed_m_s,
+        frames: session.frames,
+    };
+    expect((1..=MOST_AT_ONCE).contains(&down), || {
+        format!("a gap as wide as the car should be left in the wall: {report:?}")
+    })?;
+    expect(panels_down(&session) == down, || {
+        format!("the guard rail should hold: {report:?}")
+    })?;
+    expect(!is_solid || north_m < rail_north_m, || {
+        format!("the car went on past the guard rail, to {north_m:.1} m: {report:?}")
     })?;
     Ok(report)
 }
@@ -228,6 +286,11 @@ mod tests {
     fn a_car_goes_through_a_fence_and_a_hedge() {
         let report = check_fence(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.went_on_at_m_s > 1.0, "{report:?}");
+    }
+
+    #[test]
+    fn a_car_goes_through_a_wall_and_a_guard_rail_holds_it() {
+        check_wall(|| Box::new(NullPhysics::new())).unwrap();
     }
 
     #[test]

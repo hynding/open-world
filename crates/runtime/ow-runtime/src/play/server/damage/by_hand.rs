@@ -28,7 +28,7 @@ fn from_fence(place: DVec3, foot: Geodetic, top: Top) -> Option<f64> {
     let Top::Panel(side) = top else {
         return None;
     };
-    if side.kind == BarrierKind::Hedge {
+    if side.kind != BarrierKind::Fence {
         return None;
     }
     let at = LocalFrame::at(foot).to_local(place);

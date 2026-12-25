@@ -25,7 +25,9 @@ mod shopfront;
 mod tile;
 mod tree;
 
-pub use barrier::{Panel, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles};
+pub use barrier::{
+    Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
+};
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};

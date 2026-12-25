@@ -101,7 +101,9 @@ pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use equipment::{EquipmentReport, check_equipment};
-pub use fence::{FenceReport, check_fence, check_fence_by_hand, check_power_pole};
+pub use fence::{
+    FenceReport, WallReport, check_fence, check_fence_by_hand, check_power_pole, check_wall,
+};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
@@ -319,6 +321,8 @@ pub(super) struct Coast {
     /// How far north of the start a fence runs across the car's way, in
     /// metres, with a hedge behind it.
     fence_north_m: Option<f64>,
+    /// What the first barrier across the way is, and the one beyond it.
+    barrier_kinds: (BarrierKind, BarrierKind),
     /// Whether a main road runs north with what stands on its pavement in
     /// the car's way.
     furnished_road: bool,
@@ -387,6 +391,7 @@ impl Coast {
             lit_road_north_m: None,
             pole_north_m: None,
             fence_north_m: None,
+            barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
             bus_road: false,
             deck_north_m: None,
@@ -561,8 +566,7 @@ impl Coast {
         (road, stops)
     }
 
-    /// A main road running north beside the car's way.
-    /// A fence or a hedge across the car's way.
+    /// A wall, a fence, a hedge or a guard rail across the car's way.
     fn barrier(&self, kind: BarrierKind, north_m: f64) -> Barrier {
         let end = |east_m: f64| {
             let at = self.place(SAPLINGS_EAST_M + east_m, north_m);
@@ -578,6 +582,7 @@ impl Coast {
         }
     }
 
+    /// A main road running north beside the car's way.
     fn furnished_road(&self) -> Road {
         let end = |north_m: f64| {
             let at = self.place(FURNISHED_ROAD_M.0, north_m);
@@ -810,8 +815,8 @@ impl Coast {
                 let at = self.place(SAPLINGS_EAST_M, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.barriers.extend([
-                        self.barrier(BarrierKind::Fence, north_m),
-                        self.barrier(BarrierKind::Hedge, north_m + HEDGE_BEYOND_M),
+                        self.barrier(self.barrier_kinds.0, north_m),
+                        self.barrier(self.barrier_kinds.1, north_m + HEDGE_BEYOND_M),
                     ]);
                 }
             }
