@@ -72,7 +72,11 @@ pub struct EquipmentReport {
 
 /// Opens the bag, chooses the line that names `thing` on whichever page it
 /// is, and closes the bag again. With `down` it is put down rather than used.
-fn from_bag(session: &mut Session, thing: &str, down: bool) -> Result<PlayerStatus, String> {
+pub(super) fn from_bag(
+    session: &mut Session,
+    thing: &str,
+    down: bool,
+) -> Result<PlayerStatus, String> {
     session.set(|input| input.bag_presses += 1);
     session.run("opening the bag", 0.2)?;
     if down {

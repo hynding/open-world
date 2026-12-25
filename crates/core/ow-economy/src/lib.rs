@@ -5,5 +5,7 @@
 //! named.
 
 mod shop;
+mod work;
 
 pub use shop::{EconomyRules, Receipt, Shop, ShopKind, Stock, TradeError, shop_name};
+pub use work::WorkRules;

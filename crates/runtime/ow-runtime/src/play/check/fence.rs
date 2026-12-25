@@ -4,8 +4,11 @@
 //! down a panel or two of each and no more, the player must be told which,
 //! and the car must lose some speed and carry on.
 
+use super::equipment::from_bag;
+use super::traversal::walk_to;
 use super::{Coast, HEDGE_BEYOND_M, LEVEL, SAPLINGS_EAST_M, Session, expect, lock};
 use crate::play::{DamageWatch, PowerWatch};
+use ow_built::BarrierKind;
 use ow_destruction::ObjectKind;
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
@@ -109,6 +112,123 @@ pub fn check_fence(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FenceRe
     Ok(report)
 }
 
+/// What the check of the garden wall measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GardenWallReport {
+    /// How fast the car came to the wall, in metres per second.
+    pub reached_at_m_s: f64,
+    /// How many panels of the wall came down.
+    pub down: u32,
+    /// How fast the car came to the guard rail beyond, in metres per second.
+    pub rail_at_m_s: f64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Drives through a garden wall and into the guard rail beyond it on the
+/// adapter `physics` makes. The wall must break where the car goes through,
+/// and the rail must hold a car that is no longer going fast. Reports what
+/// happened, or says what went wrong.
+pub fn check_garden_wall(
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+) -> Result<GardenWallReport, String> {
+    let physics = physics();
+    let is_solid = physics.capabilities().collisions;
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(FENCE_NORTH_M);
+    coast.barrier_kinds = (BarrierKind::Wall, BarrierKind::GuardRail);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    set_off(&mut session)?;
+    let nearing = session.until("driving to the wall", 60.0, |m| {
+        m.north_m >= FENCE_NORTH_M - 6.0
+    })?;
+    expect(panels_down(&session) == 0, || {
+        "the wall came down before the car reached it".to_owned()
+    })?;
+    let rail_north_m = FENCE_NORTH_M + HEDGE_BEYOND_M;
+    let at_rail = session.until("driving through the wall to the rail", 30.0, |m| {
+        m.north_m >= rail_north_m - 6.0
+    })?;
+    let down = panels_down(&session);
+    let north_m = session.run("driving into the rail", 4.0)?.north_m;
+    let report = GardenWallReport {
+        reached_at_m_s: nearing.speed_m_s,
+        down,
+        rail_at_m_s: at_rail.speed_m_s,
+        frames: session.frames,
+    };
+    expect((1..=MOST_AT_ONCE).contains(&down), || {
+        format!("a gap as wide as the car should be left in the wall: {report:?}")
+    })?;
+    expect(panels_down(&session) == down, || {
+        format!("the guard rail should hold: {report:?}")
+    })?;
+    expect(!is_solid || north_m < rail_north_m, || {
+        format!("the car went on past the guard rail, to {north_m:.1} m: {report:?}")
+    })?;
+    Ok(report)
+}
+
+/// How far north of the start the fence that is cut by hand is, in metres.
+const CUT_NORTH_M: f64 = 12.0;
+
+/// Cuts a way through a fence by hand on the adapter `physics` makes, walks
+/// through, and puts the fence back up, or says what went wrong.
+pub fn check_fence_by_hand(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<(), String> {
+    let physics = physics();
+    let solid = physics.capabilities().collisions;
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(CUT_NORTH_M);
+    let mut session = Session::start(physics, coast, |config| {
+        config.carries = vec![("cutters".to_owned(), 1), ("repair-kit".to_owned(), 1)];
+        // Room in the bag for both.
+        let _ = config.rules.set("economy.starter_gear", 0.0);
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    // Between two posts, well clear of the car.
+    let (near, beyond) = ((-1.0, CUT_NORTH_M - 1.2), (-1.0, CUT_NORTH_M + 1.0));
+    walk_to(&mut session, "walking to the fence", near, 0.3, 30.0)?;
+    let early = from_bag(&mut session, "Repair kit", false)?;
+    expect(early.panel[1].contains("Stand by one"), || {
+        format!("a fence that stands was mended: {:?}", early.panel)
+    })?;
+    let cut = from_bag(&mut session, "Bolt cutters", false)?;
+    expect(
+        panels_down(&session) == 1 && cut.panel[1].contains("cut through"),
+        || format!("the fence was not cut: {:?}", cut.panel),
+    )?;
+    walk_to(&mut session, "walking through the gap", beyond, 0.3, 20.0)?;
+    let mended = from_bag(&mut session, "Repair kit", false)?;
+    expect(mended.panel[1].contains("up again"), || {
+        format!("the fence was not put back: {:?}", mended.panel)
+    })?;
+    session.run("the fence standing", 1.0)?;
+    let down = lock(&session.shared)
+        .damage
+        .tiles()
+        .flat_map(|(_, damage)| damage.iter())
+        .count();
+    expect(down == 0, || {
+        format!("the player is told that {down} things are still broken")
+    })?;
+    if solid {
+        session.set(|input| {
+            input.forward = 1.0;
+            input.heading_rad = std::f32::consts::PI;
+        });
+        let at = session.run("walking into the fence", 3.0)?;
+        expect(at.north_m > CUT_NORTH_M, || {
+            format!("the mended fence let the player through: {at:?}")
+        })?;
+    }
+    Ok(())
+}
+
 /// How much weaker than usual things are in the check of the power pole, so
 /// that a car at town speed brings one down.
 const WEAKER: f64 = 0.1;
@@ -168,6 +288,16 @@ mod tests {
     fn a_car_goes_through_a_fence_and_a_hedge() {
         let report = check_fence(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.went_on_at_m_s > 1.0, "{report:?}");
+    }
+
+    #[test]
+    fn a_car_goes_through_a_wall_and_a_guard_rail_holds_it() {
+        check_garden_wall(|| Box::new(NullPhysics::new())).unwrap();
+    }
+
+    #[test]
+    fn a_fence_is_cut_and_mended_by_hand() {
+        check_fence_by_hand(|| Box::new(NullPhysics::new())).unwrap();
     }
 
     #[test]

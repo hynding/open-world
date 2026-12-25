@@ -16,16 +16,14 @@ use ow_session::PlayerActivity;
 const CAR_AT_M: (f64, f64) = (3.5, 7.0);
 /// How near the car the player walks before getting in, in metres.
 const NEAR_CAR_M: f64 = 2.0;
-/// The drive: how long, in seconds, and the pedals and the wheel. It bends
-/// to the left first, since a wild tree stands to the right, and the lead
-/// knows nothing of trees.
+/// The drive: how long, in seconds, and the pedals and the wheel.
 const DRIVE: [(f64, f32, f32); 7] = [
     (4.0, 1.0, 0.0),
-    (1.5, 1.0, -0.35),
-    (1.5, 0.6, 0.35),
+    (1.5, 1.0, 0.35),
+    (1.5, 0.6, -0.35),
     (1.5, 0.0, 0.0),
     (2.5, -1.0, 0.0),
-    (2.0, -1.0, -0.3),
+    (2.0, -1.0, 0.3),
     (1.5, 0.0, 0.0),
 ];
 /// How fast the car must go north to have answered the pedal, in metres
@@ -82,7 +80,11 @@ fn both(table: &Table) -> Option<(DVec3, DVec3)> {
 pub fn check_drive_lead(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<DriveLeadReport, String> {
-    let mut table = table(physics(), |_| {})?;
+    // The hills the car ends on are bare: the lead is judged on open ground,
+    // and a wild tree stops the server's car alone.
+    let mut table = table(physics(), |config| {
+        let _ = config.rules.set("ecology.plants", 0.0);
+    })?;
     table.sit();
     table.until("the player standing by the car", 30.0, |table| {
         table.seats[0].activity() == Some(PlayerActivity::OnFoot)
