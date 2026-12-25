@@ -16,7 +16,8 @@ at a time and are remembered by number (0015, 0052).
   everything else, so the damage book, saves and messages stay as they are.
 - `barriers_mesh` holds only what stays up: walls, retaining walls, guard rails
   and towers. Panels and timber poles get a body of their own near players and
-  cars, as trees do.
+  cars, as trees do, but not where a car already stands: it would be thrown
+  over.
 - What a car must break is 3 kg of wood for each square metre of fence, and
   8 kg of stems for each of hedge. A timber pole must break through its whole
   trunk, so only a very fast car brings one down.
