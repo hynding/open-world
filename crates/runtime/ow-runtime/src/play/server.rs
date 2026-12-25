@@ -1941,6 +1941,10 @@ impl PlayServer {
                 String::new()
             };
         }
+        // With full hands E sets the load down, whatever else is near.
+        if let Some(prompt) = Self::load_prompt(player) {
+            return prompt;
+        }
         if let Some(prompt) = self.bus_prompt(player) {
             return prompt;
         }
@@ -1957,9 +1961,6 @@ impl PlayServer {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
         if let Some(prompt) = self.game_prompt(peer) {
-            return prompt;
-        }
-        if let Some(prompt) = Self::load_prompt(player) {
             return prompt;
         }
         let here = player.place.to_ecef();
