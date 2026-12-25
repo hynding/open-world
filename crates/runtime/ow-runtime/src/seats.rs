@@ -25,6 +25,8 @@ pub(crate) const BOAT_SEATS: [(f32, f32); 4] =
 /// How far behind its middle people sit on a motorcycle, as shares of its
 /// length, whoever steers first.
 const SADDLE_BACK_SHARES: [f32; 2] = [0.1, 0.27];
+/// The same for a jet ski.
+const SKI_BACK_SHARES: [f32; 2] = [0.06, 0.24];
 /// How far behind its middle the helm of a dinghy sits, as a share of its
 /// length.
 const HELM_BACK_SHARE: f32 = 0.24;
@@ -45,6 +47,10 @@ pub(crate) fn seat(
             let (aside, back) = *BOAT_SEATS.get(number)?;
             let hips = size.y * DECK_UP_SHARE + HIPS_UP_M;
             (Vec3::new(aside * size.x, hips, back * size.z), 0.0)
+        }
+        StandIn::JetSki => {
+            let back = *SKI_BACK_SHARES.get(number)?;
+            (Vec3::new(0.0, size.y, back * size.z), 0.0)
         }
         StandIn::Bike => {
             let back = *SADDLE_BACK_SHARES.get(number)?;

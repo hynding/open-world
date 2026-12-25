@@ -117,3 +117,4 @@ core crate, and any exception to the engineering standards.
 | [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
 | [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
 | [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |
+| [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |

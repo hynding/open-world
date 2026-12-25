@@ -692,6 +692,7 @@ impl Hud {
             ),
             PlayerActivity::Sailing => sailing(status),
             PlayerActivity::Boating
+            | PlayerActivity::JetSkiing
             | PlayerActivity::Riding
             | PlayerActivity::OnBus
             | PlayerActivity::OnTrain

@@ -2,6 +2,7 @@
 
 use crate::car_mesh::push_car;
 use crate::helicopter_mesh::push_helicopter;
+use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, SADDLE_UP_SHARE};
 use ow_math::Vec3;
@@ -750,6 +751,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             }
         }
         StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
+        StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
         StandIn::Boat => {
             // Hull, a narrower bow, the well inside, a screen and an engine.
             push_box(
@@ -1236,6 +1238,7 @@ mod figure_tests {
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
+            (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),

@@ -21,7 +21,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Dinghy, Sub};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -860,7 +860,9 @@ impl PlayServer {
                         " at the wheel"
                     } else {
                         match handover.ride.map(|ride| ride.kind) {
-                            Some(RideKind::Motorcycle | RideKind::Bicycle) => " riding",
+                            Some(RideKind::Motorcycle | RideKind::Bicycle | RideKind::JetSki) => {
+                                " riding"
+                            }
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane) => " flying",
@@ -961,6 +963,12 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             speed_m_s: boat.speed_m_s as f32,
             ..still
         },
+        Craft::JetSki(ski) => HandedRide {
+            kind: RideKind::JetSki,
+            heading_rad: ski.hull.heading_rad,
+            speed_m_s: ski.hull.speed_m_s as f32,
+            ..still
+        },
         Craft::Dinghy(dinghy) => HandedRide {
             kind: RideKind::Dinghy,
             heading_rad: dinghy.hull.heading_rad,
@@ -1024,6 +1032,11 @@ fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             boat.speed_m_s = speed_m_s;
             Craft::Boat(boat)
         }
+        RideKind::JetSki => {
+            let mut ski = JetSki::new(at, ride.heading_rad);
+            ski.hull.speed_m_s = speed_m_s;
+            Craft::JetSki(ski)
+        }
         RideKind::Dinghy => {
             let mut dinghy = Dinghy::new(at, ride.heading_rad);
             dinghy.hull.speed_m_s = speed_m_s;
@@ -1074,6 +1087,8 @@ mod tests {
         boat.speed_m_s = -2.5;
         let mut dinghy = Dinghy::new(at, 1.2);
         dinghy.hull.speed_m_s = 2.0;
+        let mut ski = JetSki::new(at, 1.8);
+        ski.hull.speed_m_s = 19.0;
         let mut sub = Sub::new(at, 2.0);
         sub.speed_m_s = 1.5;
         sub.climb_m_s = -0.5;
@@ -1084,6 +1099,7 @@ mod tests {
         for craft in [
             Craft::Boat(boat),
             Craft::Dinghy(dinghy),
+            Craft::JetSki(ski),
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),

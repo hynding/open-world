@@ -17,6 +17,8 @@ rule_struct! {
         bike_tank_l: 16.0,
         /// How much a boat's tank holds, in litres.
         boat_tank_l: 90.0,
+        /// How much a jet ski's tank holds, in litres.
+        jet_ski_tank_l: 60.0,
         /// The share of the energy in petrol an engine turns into work, 0 to 1.
         engine_share: 0.25,
         /// What an engine burns standing still, in litres per hour.

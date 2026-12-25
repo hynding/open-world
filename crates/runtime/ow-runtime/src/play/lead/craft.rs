@@ -22,7 +22,7 @@ use ow_math::{DQuat, DVec3, Quat};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
-    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Sub, SubControls,
+    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, JetSki, Sub, SubControls,
 };
 use std::collections::VecDeque;
 
@@ -213,6 +213,8 @@ enum Shadow {
     Boat(Boat, f64, f64),
     /// A dinghy, and how the waves and the wind hold it, as for a boat.
     Dinghy(Dinghy, f64, f64),
+    /// A jet ski, and how the waves and its rider hold it, as for a boat.
+    JetSki(JetSki, f64, f64),
     Sub(Sub),
     /// A motorcycle or a bicycle, which has no place of its own.
     Bike {
@@ -327,6 +329,11 @@ impl Shadow {
                 dinghy.hull.speed_m_s = speed_m_s;
                 Self::Dinghy(dinghy, pitch_rad, bank_rad)
             }
+            PlayerActivity::JetSkiing => {
+                let mut ski = JetSki::new(position, heading_rad);
+                ski.hull.speed_m_s = speed_m_s;
+                Self::JetSki(ski, pitch_rad, bank_rad)
+            }
             PlayerActivity::Submerged => {
                 let mut sub = Sub::new(position, heading_rad);
                 sub.speed_m_s = speed_m_s;
@@ -364,6 +371,7 @@ impl Shadow {
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
             | (Self::Boat(..), PlayerActivity::Boating)
             | (Self::Dinghy(..), PlayerActivity::Sailing)
+            | (Self::JetSki(..), PlayerActivity::JetSkiing)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
             (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
@@ -380,6 +388,7 @@ impl Shadow {
             Self::Jetpack { pack, .. } => pack.position,
             Self::Boat(boat, ..) => boat.position,
             Self::Dinghy(dinghy, ..) => dinghy.hull.position,
+            Self::JetSki(ski, ..) => ski.hull.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
         }
@@ -399,7 +408,8 @@ impl Shadow {
                 (*heading_rad, 0.0, 0.0)
             }
             Self::Boat(boat, pitch_rad, bank_rad)
-            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad) => {
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
                 (boat.heading_rad, *pitch_rad, *bank_rad)
             }
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
@@ -435,7 +445,8 @@ impl Shadow {
                 *heading_rad = to.0;
             }
             Self::Boat(boat, pitch_rad, bank_rad)
-            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad) => {
+            | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
                 boat.position = at;
                 (boat.heading_rad, *pitch_rad, *bank_rad) = to;
                 boat.speed_m_s += along;
@@ -515,6 +526,10 @@ impl Shadow {
             }
             Self::Boat(boat, ..) => {
                 boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
+            }
+            Self::JetSki(ski, ..) => {
+                let controls = boat_controls(input);
+                ski.step(dt, &rules.jet_ski, &controls, around.sea_m, DEEP_M);
             }
             Self::Dinghy(dinghy, ..) => {
                 let controls = dinghy_controls(input);
@@ -642,6 +657,7 @@ impl CraftLead {
                 | PlayerActivity::Jetpack
                 | PlayerActivity::Boating
                 | PlayerActivity::Sailing
+                | PlayerActivity::JetSkiing
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
                 | PlayerActivity::Swinging

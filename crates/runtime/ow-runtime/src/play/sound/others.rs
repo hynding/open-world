@@ -406,6 +406,11 @@ fn vehicle(
             hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
             hold("wash", wash(speed));
         }
+        StandIn::JetSki if runs => {
+            let pitch = 0.6 + 1.0 * (speed / 25.0).min(1.0);
+            hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
+            hold("wash", wash(speed));
+        }
         StandIn::Jetpacker => hold("engine", Sounding::here(Recipe::Jet)),
         StandIn::Submersible if runs => hold("engine", Sounding::here(Recipe::Thrusters)),
         StandIn::Flier => hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0)),
