@@ -886,6 +886,7 @@ impl PlayServer {
         }
 
         // Blows from the cars.
+        let poles_down = self.damage.poles_down;
         let half_wide = self.car_rules.width_m * 0.5;
         let half_long = self.car_rules.length_m * 0.5;
         let car_mass_kg = self.car_rules.mass_kg;
@@ -1035,6 +1036,10 @@ impl PlayServer {
             }
         }
 
+        if self.damage.poles_down > poles_down {
+            // The lines it carried are cut.
+            let _ = self.power.ask(self.power.rules.pole_cut_s);
+        }
         self.step_walls(dt, &moving, context);
 
         for (index, lost_m_s, from_m_s) in crashes {

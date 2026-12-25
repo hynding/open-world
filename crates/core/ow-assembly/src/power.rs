@@ -9,6 +9,9 @@ rule_struct! {
         cuts_enabled: 1.0,
         /// The longest a cut lasts, in seconds, whatever is asked for.
         longest_cut_s: 3_600.0,
+        /// How long the power is off when a pole that carries it comes down,
+        /// in seconds. 0 leaves it on.
+        pole_cut_s: 90.0,
     }
 }
 

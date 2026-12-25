@@ -21,11 +21,13 @@ at a time and are remembered by number (0015, 0052).
   8 kg of stems for each of hedge. A timber pole must break through its whole
   trunk, so only a very fast car brings one down.
 - A panel leaves a gap in the drawing and two loose lengths. A pole takes the
-  wires that hung from it.
+  wires that hung from it, and the power of the town for `power.pole_cut_s`,
+  90 seconds.
 
 ## Consequences
 
 - `check_fence` drives a car through both.
-- Walls and guard rails still do not break, and no light goes out when a pole
-  comes down.
+- Walls and guard rails still do not break.
+- The town has one mains, so one pole darkens all of it. The pole itself stays
+  down when the power is back.
 - Fire does not spread along a hedge.
