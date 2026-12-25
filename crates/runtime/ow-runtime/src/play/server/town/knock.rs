@@ -185,6 +185,9 @@ impl Person {
         if let Some(ragdoll) = self.ragdoll.take() {
             ragdoll.end(physics, world);
         }
+        for thing in self.things() {
+            world.despawn(*thing);
+        }
         world.despawn(self.entity);
     }
 }

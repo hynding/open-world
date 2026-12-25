@@ -59,9 +59,12 @@ impl Person {
     }
 
     /// Draws them sitting, or on their feet again.
-    fn pose(&self, pose: StandIn, world: &mut World) {
+    pub(super) fn pose(&self, pose: StandIn, world: &mut World) {
         if let Some(Appearance::Figure { kind, .. }) = world.get_mut::<Appearance>(self.entity)
-            && matches!(kind, StandIn::Person | StandIn::Sitting)
+            && matches!(
+                kind,
+                StandIn::Person | StandIn::Sitting | StandIn::Strumming
+            )
         {
             *kind = pose;
         }
@@ -111,7 +114,9 @@ impl Town {
                 .map(|rest| (rest.bench.key, rest.end)),
         );
         for person in &mut self.people {
-            let calm = person.composure == Composure::Calm && person.hired.is_none();
+            let calm = person.composure == Composure::Calm
+                && person.hired.is_none()
+                && person.music.is_none();
             let Some(mut rest) = person.rest else {
                 let free = calm && person.crossing.is_none() && person.at_stop.is_none();
                 if !free || !person.takes_a_seat() {

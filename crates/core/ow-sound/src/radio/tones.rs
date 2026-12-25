@@ -17,6 +17,8 @@ pub(super) enum Tone {
     Twang,
     /// A guitar damped with the side of the hand.
     Chop,
+    /// A guitar with no amplifier, picked with the fingers.
+    Gut,
     /// An electric piano.
     Keys,
     /// Bars struck with soft mallets.
@@ -140,7 +142,7 @@ impl Note {
     fn rings_s(&self) -> f32 {
         match self.tone {
             Tone::Twang | Tone::Upright | Tone::Bass => 0.08,
-            Tone::Keys => 0.22,
+            Tone::Keys | Tone::Gut => 0.22,
             Tone::Vibes => 0.7,
             Tone::Pad => 0.5,
             Tone::Chop | Tone::Reeds | Tone::Saws => 0.05,
@@ -186,6 +188,20 @@ impl Note {
             Tone::Chop => {
                 let string = waves.sine(turns + 0.3 * (-t / 0.03).exp() * waves.sine(turns));
                 string * dying(t, 0.002, 0.07)
+            }
+            Tone::Gut => {
+                // The higher an overtone the sooner it dies, and the box
+                // hums under the lowest.
+                let over = |many: f32, loud: f32, dies_s: f32| {
+                    loud * waves.sine(turns * many) * (-t / dies_s).exp()
+                };
+                let string = over(1.0, 0.8, 1.3)
+                    + over(2.0, 0.42, 0.7)
+                    + over(3.0, 0.26, 0.4)
+                    + over(4.0, 0.13, 0.22)
+                    + over(5.0, 0.09, 0.14)
+                    + over(7.0, 0.05, 0.08);
+                string * (t / 0.002).min(1.0) + hiss(age) * 0.08 * (-t / 0.004).exp()
             }
             Tone::Keys => {
                 let tine = 0.10 * (-t / 0.05).exp() * waves.sine(turns * 14.0);

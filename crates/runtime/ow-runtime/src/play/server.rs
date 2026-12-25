@@ -90,7 +90,8 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StreetWatch,
+    StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -871,6 +872,7 @@ impl PlayServer {
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
+        let mut street_rules = ow_agents::StreetRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
@@ -911,6 +913,7 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
+            .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
@@ -967,7 +970,7 @@ impl PlayServer {
             gear,
             town: Town::new(
                 economy,
-                (work_rules, hire_rules, regard_rules),
+                (work_rules, hire_rules, regard_rules, street_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.

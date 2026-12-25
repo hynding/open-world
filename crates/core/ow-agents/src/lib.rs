@@ -15,6 +15,7 @@ mod law;
 mod regard;
 mod routine;
 mod speech;
+mod street;
 mod walker;
 
 pub use composure::{Composure, ConflictRules, Thrown};
@@ -24,4 +25,5 @@ pub use law::{Attention, LawRules, SearchEnd, Standing};
 pub use regard::{Deed, Regard, RegardRules, Stance};
 pub use routine::{Activity, Needs, activity_at, share_outdoors};
 pub use speech::{Topic, compass_words, say};
+pub use street::StreetRules;
 pub use walker::{Walker, WalkerStep};

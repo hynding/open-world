@@ -23,6 +23,8 @@ const SETTLES_PER_S: f32 = 7.0;
 const PUT_THERE_M: f64 = 3.0;
 /// Slower than this someone stands, in metres per second.
 const STANDS_M_S: f32 = 0.08;
+/// How often someone with a guitar strikes its strings, per second.
+const STRUMS_PER_S: f32 = 1.6;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
 
@@ -118,12 +120,15 @@ impl People {
         render: &mut dyn RenderPort,
         mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<(), RenderError> {
-        let looks = Looks::of(id.0).in_helmet(body.mount.is_some());
-        let wears = |body: &Body| (body.shirt, body.mount.is_some());
+        let plays = |body: &Body| body.kind == StandIn::Strumming;
+        let looks = Looks::of(id.0)
+            .in_helmet(body.mount.is_some())
+            .with_guitar(plays(&body));
+        let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body));
         let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
         if dressed.is_some_and(|dressed| dressed != wears(&body)) {
-            // Another shirt is another material, and a helmet another part: they are drawn afresh, in
-            // the pose they were in.
+            // Another shirt is another material, and a helmet or a guitar another part: they are
+            // drawn afresh, in the pose they were in.
             let Some(mut drawn) = self.drawn.remove(&id) else {
                 return Ok(());
             };
@@ -171,7 +176,7 @@ impl People {
         material: &mut impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<Vec<InstanceHandle>, RenderError> {
         let mut parts = Vec::new();
-        for ((part, _), place) in Part::all(looks).into_iter().zip(places(body, looks, pose)) {
+        for ((part, _), place) in Part::all(looks).zip(places(body, looks, pose)) {
             let mesh = match self.meshes.get(&part) {
                 Some(mesh) => *mesh,
                 None => {
@@ -193,7 +198,7 @@ fn places(body: &Body, looks: Looks, pose: &Pose) -> impl Iterator<Item = Transf
     let frames = Frames::of(pose);
     let scale = body.height_m / MADE_FOR_M;
     let (at, drop) = (body.at, Vec3::new(0.0, body.drop_m, 0.0));
-    Part::all(looks).into_iter().map(move |(_, joint)| {
+    Part::all(looks).map(move |(_, joint)| {
         let (from, turned) = frames.at(joint);
         Transform {
             translation: at.translation + at.rotation.rotate(from * scale - drop).as_dvec3(),
@@ -215,6 +220,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Person if body.carries => walks.carrying(),
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
+        StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
@@ -247,6 +253,9 @@ impl Drawn {
             };
             let turns = along_m / stride * TAU;
             self.turns_rad = (self.turns_rad + turns).rem_euclid(TAU);
+        }
+        if body.kind == StandIn::Strumming {
+            self.turns_rad = (self.turns_rad + STRUMS_PER_S * TAU * dt).rem_euclid(TAU);
         }
         let changes = body.kind != self.body.kind
             || body.carries != self.body.carries
@@ -323,6 +332,39 @@ mod tests {
         assert!(!people.is_near(id, DVec3::ZERO));
         people.remove(id, &mut render).unwrap();
         assert_eq!((render.stats().instances, people.count()), (0, 0));
+    }
+
+    #[test]
+    fn a_guitar_comes_with_whoever_plays_it_and_goes_when_they_stop() {
+        let mut render = NullRender::new();
+        let mut people = People::default();
+        let id = NetId(6);
+        let mut show = |kind: StandIn, frames: u32| {
+            let mut arms = Vec::new();
+            for _ in 0..frames {
+                people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+                let body = Body {
+                    kind,
+                    ..someone(0.0)
+                };
+                people
+                    .show(id, body, &mut render, |color, render| {
+                        render.create_material(MaterialDesc::colored(color))
+                    })
+                    .unwrap();
+                arms.push(people.drawn[&id].pose.sides[1].shoulder_rad);
+            }
+            let most = arms.iter().copied().fold(f32::MIN, f32::max);
+            let least = arms.iter().copied().fold(f32::MAX, f32::min);
+            (render.stats().instances, most - least)
+        };
+        assert_eq!(show(StandIn::Person, 2).0, 14);
+        show(StandIn::Strumming, 30);
+        let (parts, swings) = show(StandIn::Strumming, 60);
+        assert_eq!(parts, 15);
+        assert!(swings > 0.15, "{swings}");
+        show(StandIn::Person, 30);
+        assert_eq!(show(StandIn::Person, 10), (14, 0.0));
     }
 
     #[test]

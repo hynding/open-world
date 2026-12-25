@@ -385,6 +385,25 @@ fn a_driver_turns_the_dial_and_hears_what_everyone_else_does() {
 }
 
 #[test]
+fn whoever_plays_on_the_street_is_heard_near_by_and_not_far_off() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let person = Vec3::new(0.5, 1.8, 0.3);
+    let heard = |listener: &Listener| listener.sound.mixer.stations();
+    listener.put(4, StandIn::Strumming, person, aside(90.0));
+    listener.run(0.3);
+    assert!(heard(&listener).is_empty());
+    listener.put(4, StandIn::Strumming, person, aside(6.0));
+    listener.put(5, StandIn::Strumming, person, aside(30.0));
+    listener.run(0.3);
+    let stations = heard(&listener);
+    assert_eq!(stations.len(), 1, "the nearer of two");
+    assert_eq!(stations[0].1, ow_sound::Station::Street);
+    listener.snapshot.entities.clear();
+    listener.run(0.3);
+    assert!(heard(&listener).is_empty());
+}
+
+#[test]
 fn a_radio_goes_by_with_its_car_and_not_with_a_parked_one() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     let mut heard = 0;

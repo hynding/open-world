@@ -572,7 +572,9 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Guarding
         | StandIn::Sitting
         | StandIn::Riding
+        | StandIn::Strumming
         | StandIn::Swimming => {
+            let looks = looks.with_guitar(kind == StandIn::Strumming);
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
@@ -1120,6 +1122,7 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),

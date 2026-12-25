@@ -31,7 +31,7 @@ pub(super) enum Room {
 }
 
 /// How far a point is from the stretch between two others, in metres.
-fn from_side_m(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(super) fn from_side_m(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (along_x, along_y) = (b.0 - a.0, b.1 - a.1);
     let length_2 = along_x * along_x + along_y * along_y;
     let share = if length_2 > 0.0 {
