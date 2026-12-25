@@ -25,6 +25,7 @@ use ow_math::{DVec3, SeededRng, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, StandIn};
+use ow_sound::NoiseKind;
 
 /// How far above and below someone's feet a blow of theirs reaches the feet
 /// of another, in metres.
@@ -351,9 +352,12 @@ impl PlayServer {
                 continue;
             }
             let lands = player.fighter.bout.pass(dt, &rules);
-            player.fighter.bout.set_guard(ask.guard, &rules);
-            if player.fighter.bout.is_guarding() {
-                // A guard faces where its holder looks.
+            // Whoever has hold of someone has no hands for a guard.
+            let holds = player.holds.is_some();
+            player.keeps_hold = holds && ask.guard;
+            player.fighter.bout.set_guard(ask.guard && !holds, &rules);
+            if player.fighter.bout.is_guarding() || holds {
+                // A guard or a grip faces where its holder looks.
                 player.character.facing_rad = f64::from(ask.heading_rad);
             }
             if lands {
@@ -446,6 +450,7 @@ impl PlayServer {
         };
         let (at, facing_rad) = (person.place, person.heading_rad);
         let hit = person.fighter.takes(&blow, at, facing_rad, |_| 0.0, &rules);
+        self.noise.make(NoiseKind::Punch, at.to_ecef(), 0.0);
         let dealt = Dealt {
             heading_rad: blow.heading_rad,
             heat: self.town.law.strike_heat * swing.harm_times.max(1.0),
@@ -592,6 +597,8 @@ impl PlayServer {
         let hit = player
             .fighter
             .takes(blow, player.place, facing_rad, guards, rules);
+        self.noise
+            .make(NoiseKind::Punch, player.place.to_ecef(), 0.0);
         // A blow never takes the last of anyone's health.
         let least = rules.health_least.clamp(0.0, 1.0) * full;
         let cost = rules.health_cost.max(0.0) * full * hit.share / usual_harm.max(1e-6);

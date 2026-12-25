@@ -3,9 +3,9 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightKind, MAX_RIPPLES,
-    MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple, SeaDesc,
-    Swell, TextureData, TextureFormat, TextureHandle,
+    CameraDesc, EnvironmentDesc, Grain, InstanceDesc, InstanceHandle, LightDesc, LightKind,
+    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple,
+    SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -246,6 +246,34 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 ..swelling(swell, 1)
             }),
             "swell that is gone before it fades",
+        )?;
+        let grain = Grain {
+            metres_per_uv: [500.0, 600.0],
+            depth: 0.4,
+            fades_m: [30.0, 60.0],
+        };
+        let grained = |grain: Grain| MaterialDesc {
+            grain: Some(grain),
+            ..MaterialDesc::default()
+        };
+        let ground = must(
+            port.create_material(grained(grain)),
+            "a material with grain",
+        )?;
+        must(port.destroy_material(ground), "destroy_material")?;
+        ensure_err(
+            port.create_material(grained(Grain {
+                depth: 1.5,
+                ..grain
+            })),
+            "grain that is deeper than its colour",
+        )?;
+        ensure_err(
+            port.create_material(grained(Grain {
+                metres_per_uv: [0.0, 600.0],
+                ..grain
+            })),
+            "grain on a surface of no size",
         )?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(

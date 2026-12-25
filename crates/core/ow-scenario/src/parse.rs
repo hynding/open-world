@@ -1,6 +1,6 @@
 //! Reading a scenario from text.
 
-use crate::{Goal, Scenario, Start, Step};
+use crate::{Goal, Medal, Prop, PropKind, Scenario, Start, Step, Timing};
 use ow_rules::RuleSet;
 use std::fmt;
 
@@ -71,10 +71,11 @@ fn goal(words: &str) -> Result<(Goal, String), String> {
         "speed" => Goal::Speed(positive(words.next(), "the speed in km/h")? / 3.6),
         "exit" => Goal::Exit,
         "wait" => Goal::Wait(positive(words.next(), "the time in seconds")?),
-        "reach" => Goal::Reach {
+        "reach" | "stand" => Goal::Reach {
             latitude_deg: number(words.next(), "the latitude in degrees")?,
             longitude_deg: number(words.next(), "the longitude in degrees")?,
             within_m: positive(words.next(), "the distance in metres")?,
+            on_foot: kind == "stand",
         },
         other => return Err(format!("unknown goal {other:?}")),
     };
@@ -82,6 +83,74 @@ fn goal(words: &str) -> Result<(Goal, String), String> {
         return Err(format!("too many words for goal {kind:?}"));
     }
     Ok((goal, function))
+}
+
+/// A latitude, a longitude and a heading, in degrees.
+fn spot(words: &mut std::str::SplitWhitespace<'_>) -> Result<(f64, f64, f64), String> {
+    let latitude_deg = number(words.next(), "the latitude")?;
+    let longitude_deg = number(words.next(), "the longitude")?;
+    let heading_deg = number(words.next(), "the heading")?;
+    if latitude_deg.abs() > 90.0 || longitude_deg.abs() > 180.0 {
+        return Err("the place is not on the Earth".to_owned());
+    }
+    Ok((latitude_deg, longitude_deg, heading_deg))
+}
+
+/// Fails when anything is left of a line that should have ended.
+fn at_end(words: &mut std::str::SplitWhitespace<'_>) -> Result<(), String> {
+    match words.next() {
+        None => Ok(()),
+        Some(word) => Err(format!("{word:?} is one word too many")),
+    }
+}
+
+/// Reads the rest of a `start` line.
+fn start(rest: &str) -> Result<Start, String> {
+    let mut words = rest.split_whitespace();
+    let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
+    let aloft_m = match words.next() {
+        None => None,
+        word => Some(positive(word, "the height above the ground in metres")?),
+    };
+    at_end(&mut words)?;
+    Ok(Start {
+        latitude_deg,
+        longitude_deg,
+        heading_deg,
+        aloft_m,
+    })
+}
+
+/// Reads the rest of a `place` line.
+fn prop(rest: &str) -> Result<Prop, String> {
+    let mut words = rest.split_whitespace();
+    let word = words.next().ok_or("the vehicle is missing")?;
+    let kind = PropKind::from_word(word)
+        .ok_or_else(|| format!("{word:?} is not a vehicle a scenario can put out"))?;
+    let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
+    at_end(&mut words)?;
+    Ok(Prop {
+        kind,
+        latitude_deg,
+        longitude_deg,
+        heading_deg,
+    })
+}
+
+/// Reads the rest of a `medal` line into the timing.
+fn medal(rest: &str, timing: &mut Timing) -> Result<(), String> {
+    let mut words = rest.split_whitespace();
+    let word = words.next().ok_or("the medal is missing")?;
+    let medal = Medal::from_word(word)
+        .ok_or_else(|| format!("a medal is gold, silver or bronze, not {word:?}"))?;
+    let seconds = positive(words.next(), "the time in seconds")?;
+    at_end(&mut words)?;
+    for (held, slot) in Medal::ALL.into_iter().zip(&mut timing.medals_s) {
+        if held == medal {
+            *slot = Some(seconds);
+        }
+    }
+    Ok(())
 }
 
 /// A goal as the words [`Scenario::parse`] reads.
@@ -100,7 +169,11 @@ fn goal_words(goal: Goal, function: &str) -> String {
             latitude_deg,
             longitude_deg,
             within_m,
-        } => format!("reach {latitude_deg} {longitude_deg} {within_m}"),
+            on_foot,
+        } => {
+            let word = if on_foot { "stand" } else { "reach" };
+            format!("{word} {latitude_deg} {longitude_deg} {within_m}")
+        }
         Goal::Wait(s) => format!("wait {s}"),
         Goal::Script => format!("script {function}"),
     }
@@ -110,17 +183,23 @@ impl Scenario {
     /// Reads a scenario from text.
     ///
     /// Each line starts with a word: `scenario ID`, `title TEXT`,
-    /// `start LATITUDE LONGITUDE HEADING` in degrees, `rule NAME VALUE`, or
+    /// `start LATITUDE LONGITUDE HEADING` in degrees, which may end with a
+    /// height above the ground in metres, `rule NAME VALUE`,
+    /// `limit SECONDS`, `medal gold|silver|bronze SECONDS`,
+    /// `place VEHICLE LATITUDE LONGITUDE HEADING` or
     /// `step GOAL | TEXT`. Goals are `travel M`, `sprint S`, `jump N`,
     /// `look DEGREES`, `swim M`, `enter`, `drive M`, `speed KM/H`, `exit`,
-    /// `wait S`, `reach LATITUDE LONGITUDE M` and `script FUNCTION`. Blank
+    /// `wait S`, `reach LATITUDE LONGITUDE M`, `stand LATITUDE LONGITUDE M`,
+    /// which is reached only on foot, and `script FUNCTION`. Blank
     /// lines and lines starting with `#` are ignored. Everything between a
     /// `script` line and an `end script` line is the scenario's script,
     /// kept as it is written.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let mut id = None;
         let mut title = None;
-        let mut start = None;
+        let mut start_at = None;
+        let mut timing = Timing::default();
+        let mut props = Vec::new();
         let mut rules = RuleSet::new();
         let mut steps = Vec::new();
         let mut script = String::new();
@@ -153,19 +232,14 @@ impl Scenario {
                     id = Some(rest.to_owned());
                 }
                 "title" => title = Some(rest.to_owned()),
-                "start" => {
+                "start" => start_at = Some(start(rest).map_err(fail)?),
+                "place" => props.push(prop(rest).map_err(fail)?),
+                "medal" => medal(rest, &mut timing).map_err(fail)?,
+                "limit" => {
                     let mut words = rest.split_whitespace();
-                    let latitude_deg = number(words.next(), "the latitude").map_err(fail)?;
-                    let longitude_deg = number(words.next(), "the longitude").map_err(fail)?;
-                    let heading_deg = number(words.next(), "the heading").map_err(fail)?;
-                    if latitude_deg.abs() > 90.0 || longitude_deg.abs() > 180.0 {
-                        return Err(fail("the start is not on the Earth".to_owned()));
-                    }
-                    start = Some(Start {
-                        latitude_deg,
-                        longitude_deg,
-                        heading_deg,
-                    });
+                    timing.limit_s =
+                        Some(positive(words.next(), "the time in seconds").map_err(fail)?);
+                    at_end(&mut words).map_err(fail)?;
                 }
                 "rule" => {
                     let mut words = rest.split_whitespace();
@@ -226,13 +300,26 @@ impl Scenario {
                 ),
             });
         }
+        let whole = |reason: String| ScenarioError { line: 0, reason };
+        if let Some(problem) = timing.problem() {
+            return Err(whole(problem));
+        }
+        if timing.is_timed() && steps.len() < 2 {
+            return Err(whole(
+                "a timed scenario needs a step that brings the player to the start \
+                 and at least one after it"
+                    .to_owned(),
+            ));
+        }
         Ok(Self {
             title: title.unwrap_or_else(|| id.clone()),
             id,
-            start,
+            start: start_at,
             rules,
             steps,
             script,
+            timing,
+            props,
         })
     }
 
@@ -242,8 +329,29 @@ impl Scenario {
         let mut text = format!("scenario {}\ntitle {}\n", self.id, self.title);
         if let Some(start) = &self.start {
             text.push_str(&format!(
-                "start {} {} {}\n",
+                "start {} {} {}",
                 start.latitude_deg, start.longitude_deg, start.heading_deg
+            ));
+            if let Some(aloft_m) = start.aloft_m {
+                text.push_str(&format!(" {aloft_m}"));
+            }
+            text.push('\n');
+        }
+        if let Some(limit_s) = self.timing.limit_s {
+            text.push_str(&format!("limit {limit_s}\n"));
+        }
+        for medal in Medal::ALL {
+            if let Some(seconds) = self.timing.medal_s(medal) {
+                text.push_str(&format!("medal {medal} {seconds}\n"));
+            }
+        }
+        for prop in &self.props {
+            text.push_str(&format!(
+                "place {} {} {} {}\n",
+                prop.kind.word(),
+                prop.latitude_deg,
+                prop.longitude_deg,
+                prop.heading_deg
             ));
         }
         for (name, value) in self.rules.iter() {
@@ -305,7 +413,9 @@ mod tests {
 
     #[test]
     fn a_scenario_written_out_reads_back_the_same() {
-        let text = "scenario try-me\ntitle Try me\nstart 34.01 -118.49 45\n\
+        let text = "scenario try-me\ntitle Try me\nstart 34.01 -118.49 45 900\n\
+                    limit 90\nmedal gold 30\nmedal bronze 60.5\n\
+                    place boat 34.002 -118.5 270\nplace car 34.003 -118.49 0\n\
                     rule character.jump_height_m 0.6\nscript\nfn ok() { true }\nend script\n\
                     step travel 10 | Walk about.\nstep speed 36 | Go faster.\n\
                     step look 90 | Look.\nstep reach 34.02 -118.5 25 | Find the pier.\n\
@@ -316,6 +426,11 @@ mod tests {
         assert_eq!(again.start, scenario.start);
         assert_eq!(again.script, scenario.script);
         assert_eq!(again.rules, scenario.rules);
+        assert_eq!(again.start.unwrap().aloft_m, Some(900.0));
+        assert_eq!(again.timing, scenario.timing);
+        assert_eq!(again.timing.medal_s(Medal::Bronze), Some(60.5));
+        assert_eq!(again.props, scenario.props);
+        assert_eq!(again.props[0].kind, PropKind::Boat);
         assert_eq!(again.steps.len(), scenario.steps.len());
         for (a, b) in again.steps.iter().zip(&scenario.steps) {
             assert_eq!(a.text, b.text);
@@ -340,6 +455,16 @@ mod tests {
         assert_eq!(line("scenario a\nstep travel 4 5 | Walk."), 2);
         assert_eq!(line("scenario a b"), 1);
         assert_eq!(line("scenario a\nstart 95 0 0"), 2);
+        assert_eq!(line("scenario a\nstart 1 2 3 0"), 2);
+        assert_eq!(line("scenario a\nplace whale 1 2 3"), 2);
+        assert_eq!(line("scenario a\nplace boat 1 2"), 2);
+        assert_eq!(line("scenario a\nmedal tin 20"), 2);
+        assert_eq!(line("scenario a\nlimit -1"), 2);
+        assert_eq!(line("scenario a\nlimit 20\nstep jump 1 | Jump."), 0);
+        assert_eq!(
+            line("scenario a\nmedal gold 20\nmedal silver 10\nstep jump 1 | A.\nstep jump 1 | B."),
+            0
+        );
         assert_eq!(line("scenario a\nrule x"), 2);
         assert_eq!(line("scenario a\nbogus"), 2);
         assert_eq!(line("scenario a\nscript\nfn f() {}"), 2);

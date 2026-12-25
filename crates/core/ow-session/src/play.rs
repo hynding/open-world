@@ -55,6 +55,8 @@ pub enum MessageKind {
     Speech,
     /// A [`crate::SpeechAcross`], from one server to another.
     SpeechAcross,
+    /// An [`ow_sound::Noises`]: what was heard just now.
+    Noises,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -77,6 +79,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::ABOUT_MAGIC => Some(MessageKind::About),
         magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
         magic if magic == crate::SPEECH_ACROSS_MAGIC => Some(MessageKind::SpeechAcross),
+        magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
         _ => None,
     }
 }
@@ -266,11 +269,13 @@ pub enum PlayerActivity {
     OnWheel,
     /// Riding a bus.
     OnBus,
+    /// Riding a train of a roller coaster.
+    OnTrain,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -290,6 +295,7 @@ impl PlayerActivity {
         Self::Surfing,
         Self::OnWheel,
         Self::OnBus,
+        Self::OnTrain,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -314,6 +320,7 @@ impl PlayerActivity {
             Self::Surfing => "surfing",
             Self::OnWheel => "riding the big wheel",
             Self::OnBus => "riding a bus",
+            Self::OnTrain => "riding the roller coaster",
         }
     }
 
@@ -327,6 +334,7 @@ impl PlayerActivity {
                 | Self::Riding
                 | Self::Submerged
                 | Self::OnBus
+                | Self::OnTrain
         )
     }
 

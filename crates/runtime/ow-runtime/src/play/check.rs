@@ -20,17 +20,21 @@ use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
+use ow_sound::Noise;
 use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod animals;
+mod attempt;
 mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
 mod bus;
+mod challenge;
 mod collide;
+mod course;
 mod craft_lead;
 mod crossing;
 mod crowd;
@@ -60,6 +64,7 @@ mod session;
 mod shared;
 mod shove;
 mod solid;
+mod sound;
 mod strike;
 mod sub;
 mod surf;
@@ -67,6 +72,7 @@ mod surge;
 mod swim_lead;
 mod together;
 mod town;
+mod train;
 mod traversal;
 mod voice;
 mod volley;
@@ -75,12 +81,15 @@ mod waves;
 mod wheel;
 
 pub use animals::{AnimalsReport, check_animals};
+pub use attempt::{Attempt, attempt_scenario};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
+pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
+pub use course::{CourseReport, check_course};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
 pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
@@ -110,6 +119,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use solid::{SolidReport, check_solid};
+pub use sound::{SoundReport, check_sound};
 pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
@@ -117,6 +127,7 @@ pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
+pub use train::{TrainReport, check_train};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -901,6 +912,8 @@ struct Shared {
     keepers: usize,
     /// What the server has said is not as built.
     damage: DamageBook,
+    /// Every noise the server has told of, in order.
+    noises: Vec<Noise>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -928,6 +941,7 @@ impl ClientModule for Scripted {
         if shared.damage != *context.damage.0 {
             shared.damage = context.damage.0.clone();
         }
+        shared.noises.extend(context.noises);
         let followed = context
             .status
             .and_then(|status| status.follow)

@@ -4,7 +4,8 @@
 //! adapter and calls the functions it defines: `start()` once the first
 //! player stands in the world, `tick(seconds)` once a second,
 //! `step_done(number)` as each step completes and `finished()` after the
-//! last. A `script` step is done when the function it names returns
+//! last, and `again()` whenever an attempt has failed or a timed scenario
+//! is to be tried again. A `script` step is done when the function it names returns
 //! true. The script reaches the world only through the functions listed
 //! in [`HOST_FUNCTIONS`]; whatever it does is decided by the clock and
 //! the players' controls alone, so a replay runs it the same way again.
@@ -27,10 +28,12 @@ const ASK_EVERY_TICKS: u64 = 6;
 const SAID_FOR_S: f64 = 8.0;
 /// The longest line a script may say or log, in characters.
 const LONGEST_LINE: usize = 200;
+/// The most values a script may keep for one player.
+const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 32] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 37] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -108,6 +111,26 @@ pub const HOST_FUNCTIONS: [(&str, &str); 32] = [
         "cuts the power for that long; false if it is off already or cuts are switched off",
     ),
     ("power()", "whether the power is on"),
+    (
+        "keep(name, value)",
+        "keeps a truth, a number or text for the player under a name until the scenario begins again; a script remembers nothing else between calls",
+    ),
+    (
+        "kept(name)",
+        "what was kept for the player under a name, or nothing",
+    ),
+    (
+        "step()",
+        "the number of the step the player is on, counted from 1; 0 when all are done",
+    ),
+    (
+        "clock()",
+        "how long the player's attempt at a timed scenario has taken, in seconds",
+    ),
+    (
+        "fail(text)",
+        "ends the player's attempt for the reason given: the scenario begins again at its first step",
+    ),
 ];
 
 /// The scenario's script, once loaded.
@@ -284,6 +307,37 @@ impl ScriptHost for Host<'_> {
                         .is_ok(),
                 )
             }
+            "keep" => {
+                let name = text(arguments, 0)?;
+                let value = match arguments.get(1) {
+                    Some(value @ (Bool(_) | Int(_) | Float(_))) => value.clone(),
+                    Some(Text(_)) => Text(text(arguments, 1)?),
+                    other => return Err(format!("{other:?} cannot be kept")),
+                };
+                let kept = &mut self.player_mut()?.kept;
+                if kept.len() >= MOST_KEPT && !kept.contains_key(&name) {
+                    return Err(format!("a script keeps at most {MOST_KEPT} values"));
+                }
+                kept.insert(name, value);
+                Unit
+            }
+            "kept" => {
+                let name = text(arguments, 0)?;
+                self.player()?.kept.get(&name).cloned().unwrap_or(Unit)
+            }
+            "step" => Int(self
+                .player()?
+                .runner
+                .current_step()
+                .map_or(0, |step| step as i64 + 1)),
+            "clock" => Float(self.player()?.runner.clock_s()),
+            "fail" => {
+                let reason = text(arguments, 0)?;
+                let player = self.player_mut()?;
+                let failed = player.runner.fail(&reason);
+                player.news.extend(failed);
+                Unit
+            }
             "people" => Int(self.server.people_places().len() as i64),
             "cars" => Int(self.server.traffic_count() as i64),
             other => return Err(format!("there is no host function called {other:?}")),
@@ -331,6 +385,12 @@ impl PlayServer {
                 None
             }
         }
+    }
+
+    /// Tells the script that the scenario is back at its first step for a
+    /// player.
+    pub(super) fn tell_script_again(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        self.call_script("again", &[], Some(peer), context);
     }
 
     /// Loads the scenario's script on the first tick, and from then on

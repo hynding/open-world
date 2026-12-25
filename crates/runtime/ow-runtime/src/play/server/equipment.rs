@@ -19,6 +19,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape};
+use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
 /// How near something on the ground a player must be to pick it up, in metres.
@@ -38,6 +39,9 @@ const CARRIED_LAG_M: f64 = 5.0;
 const MARK_M: (f32, f32) = (0.16, 0.012);
 /// How far off whatever it hit something bounces from, in metres.
 const CLEAR_M: f64 = 0.01;
+/// Something that hits a surface slower than this is not heard, in metres
+/// per second.
+const HEARD_ABOVE_M_S: f64 = 3.0;
 /// The share of its speed a ball keeps when it has hit someone.
 const KEPT_OFF_SOMEONE: f64 = 0.15;
 /// How long a player is told something, in seconds.
@@ -372,6 +376,7 @@ impl PlayServer {
             self.equipment.watch.thrown += 1;
         } else {
             self.equipment.watch.fired += 1;
+            self.noise.make(NoiseKind::Hook, frame.to_world(hand), 0.0);
         }
         self.equipment.flying.push(Flying {
             by: peer,
@@ -520,9 +525,13 @@ impl PlayServer {
                     }
                     if flying.strike == Some(Strike::Paint) {
                         if !body.is_some_and(|body| self.is_loose(body)) {
-                            self.mark(flying, at, normal, now, context.world);
+                            self.leave_mark(flying, at, normal, now, context.world);
                         }
                         return false;
+                    }
+                    if going.length() > HEARD_ABOVE_M_S {
+                        let at = flying.frame.to_world(at);
+                        self.noise.make(NoiseKind::Ball, at, 0.0);
                     }
                     flying.shot.position = at + normal * (flying.radius_m + CLEAR_M);
                     rests = !flying.shot.bounce(normal, flying.bounce);
@@ -531,6 +540,7 @@ impl PlayServer {
         }
         let place = Geodetic::from_ecef(flying.frame.to_world(flying.shot.position));
         if self.is_under_water(place, now) {
+            self.noise.make(NoiseKind::Splash, place.to_ecef(), 0.0);
             return false;
         }
         if rests || now - flying.since_s > self.equipment.rules.flies_s {
@@ -565,7 +575,14 @@ impl PlayServer {
     }
 
     /// Leaves a mark of paint on a surface.
-    fn mark(&mut self, flying: &Flying, at: DVec3, normal: DVec3, now: f64, world: &mut World) {
+    fn leave_mark(
+        &mut self,
+        flying: &Flying,
+        at: DVec3,
+        normal: DVec3,
+        now: f64,
+        world: &mut World,
+    ) {
         let out = flying.frame.direction_to_world(normal);
         let turned = facing_out(out.as_vec3());
         let (entity, _) = spawn_replicated(

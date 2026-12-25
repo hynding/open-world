@@ -3,21 +3,25 @@
 use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::guide::ShopSign;
-use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
+use crate::earth::hearing::Flat;
+use crate::earth::tiles::{
+    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+};
 use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
-    Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_mesh_as, door_of, facade_pictures,
-    fittings, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, GeoPoint, Label, Place,
+    ROOM_HEIGHT_M, Road, Roof, StreetLight, Tree, TreeLook, add_fittings, barriers_mesh_as,
+    buildings_look_as, buildings_mesh_as, door_of, facade_pictures, fittings, is_of_a_line,
+    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{Geodetic, TileId};
-use ow_math::{DVec3, Transform};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort, TextureData, TextureFormat, TextureHandle,
+    Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
+    RenderError, RenderPort, TextureData, TextureFormat, TextureHandle,
 };
 use ow_world::{QualitySettings, View};
 
@@ -33,10 +37,19 @@ const TREE_ROUGHNESS: f32 = 1.0;
 /// are, so that they stay on top of ground drawn with less detail than the
 /// heights they were laid on.
 const ROAD_DEPTH_BIAS_FRACTION: f32 = 0.003;
+/// The grain of asphalt and concrete: how much darker or lighter it makes
+/// them, as a share, and how far from the eye it starts to be left out and is
+/// gone, in metres.
+const ROAD_GRAIN: Grain = Grain {
+    metres_per_uv: [1.0, 1.0],
+    depth: 0.2,
+    fades_m: [15.0, 60.0],
+};
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
-/// Bytes per mesh vertex: a position, a normal and a colour.
-const BYTES_PER_VERTEX: u64 = 40;
+/// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
+/// in 4 and a colour in 8.
+const BYTES_PER_VERTEX: u64 = 24;
 /// Bytes more for a vertex of a wall, for its texture coordinates.
 const BYTES_PER_UV: u64 = 8;
 /// The share of the tier's tile memory the built layer may use; the terrain
@@ -55,6 +68,20 @@ const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
 const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
 /// How far above the top of its doorway a shop's name is shown, in metres.
 const SIGN_ABOVE_DOOR_M: f64 = 0.6;
+/// The coarsest level of tiles whose buildings and trees are drawn with more
+/// to them from near: coarser ones leave out what is small anyway.
+const NEAR_FROM_LEVEL: u8 = 15;
+/// How far from the eye the edge of a tile is to be drawn so, and how far it
+/// must be again to be drawn plainly, in metres.
+const NEAR_M: f64 = 180.0;
+const NOT_NEAR_M: f64 = 260.0;
+/// What the tiles drawn so take more, at most, in bytes. The layer keeps this
+/// much of its share free.
+const NEAR_BYTES: u64 = 12 << 20;
+/// How far in from its door the lamp of a shop's room hangs, and how far
+/// under the ceiling, in metres.
+const ROOM_LAMP_IN_M: f64 = 2.4;
+const ROOM_LAMP_UNDER_CEILING_M: f64 = 0.45;
 
 /// The kinds of surface in a built tile, each with its own material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +153,9 @@ pub(crate) struct DrawnBuilt {
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Vec<Building>,
     places: Vec<Place>,
+    /// Whether the buildings and the trees are drawn as they look from
+    /// among them.
+    near: bool,
     /// The tile's street lights.
     lights: Vec<StreetLight>,
     /// What else stands along the streets.
@@ -141,8 +171,14 @@ pub(crate) struct DrawnBuilt {
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Vec<Road>,
+    /// The least rectangle that holds every point of those roads, when
+    /// there are any.
+    roads_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
+    /// Where the lamps of the rooms of its shops are, in Earth-centred
+    /// metres.
+    rooms: Vec<DVec3>,
 }
 
 /// How built tiles are built. The materials are shared by every tile
@@ -181,7 +217,7 @@ fn flat_top_under(
     let at = (longitude_rad.to_degrees(), latitude_rad.to_degrees());
     buildings
         .iter()
-        .filter(|building| building.roof == Roof::Flat)
+        .filter(|building| matches!(building.roof, Roof::Flat | Roof::Deck))
         .map(|building| (f64::from(building.base_m + building.height_m), building))
         .filter(|(top_m, _)| *top_m <= feet_m + FOOTING_M)
         .filter(|(_, building)| {
@@ -277,18 +313,71 @@ fn lost_walls_of(breached: &[(u32, u32)], index: u32) -> u32 {
         .map_or(0, |(_, lost)| *lost)
 }
 
+/// Gives a mesh of streets texture coordinates in metres east and north of
+/// its middle, for the grain of the surface.
+fn laid_flat(mut mesh: BuiltMesh) -> BuiltMesh {
+    let frame = LocalFrame::at_ecef(mesh.center);
+    let east = frame.direction_to_world(DVec3::X).as_vec3();
+    let north = frame.direction_to_world(-DVec3::Z).as_vec3();
+    mesh.uvs = mesh
+        .positions
+        .iter()
+        .map(|position| {
+            let position = Vec3::from_array(*position);
+            [position.dot(east), position.dot(north)]
+        })
+        .collect();
+    mesh
+}
+
+/// How far a place is from the nearest edge of a tile, over the ground, in
+/// metres. 0 within it.
+fn away_m(id: TileId, from: Geodetic) -> f64 {
+    let bounds = id.bounds();
+    let past = |at: f64, low: f64, high: f64| (low - at).max(at - high).max(0.0);
+    let north_m = past(from.latitude_rad, bounds.south_rad, bounds.north_rad) * MEAN_RADIUS_M;
+    let east_m = past(from.longitude_rad, bounds.west_rad, bounds.east_rad)
+        * MEAN_RADIUS_M
+        * from.latitude_rad.cos();
+    north_m.hypot(east_m)
+}
+
+/// Where the lamp of the room behind a door is, in Earth-centred metres:
+/// under the ceiling, a little way in.
+fn room_lamp(door: &Door) -> DVec3 {
+    let frame = LocalFrame::at(Geodetic::from_degrees(
+        door.point.latitude_deg,
+        door.point.longitude_deg,
+        f64::from(door.floor_m),
+    ));
+    frame.to_world(DVec3::new(
+        door.inward_rad.sin() * ROOM_LAMP_IN_M,
+        ROOM_HEIGHT_M - ROOM_LAMP_UNDER_CEILING_M,
+        -door.inward_rad.cos() * ROOM_LAMP_IN_M,
+    ))
+}
+
 /// The mesh of a tile's buildings, with the holes that have been knocked
 /// in their walls.
 fn buildings_of(
     id: TileId,
     buildings: &[Building],
     places: &[Place],
+    roads: &[Road],
     breached: &[(u32, u32)],
+    near: bool,
 ) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
+    // The doors of those without a place look on the roads.
+    tile.roads = roads.to_vec();
     tile.buildings = buildings.to_vec();
     tile.places = places.to_vec();
-    buildings_mesh_as(&tile, &|index| lost_walls_of(breached, index))
+    let lost = |index| lost_walls_of(breached, index);
+    if near {
+        buildings_look_as(&tile, &lost)
+    } else {
+        buildings_mesh_as(&tile, &lost)
+    }
 }
 
 /// How the tree at a place in a tile's list is drawn.
@@ -302,10 +391,15 @@ fn look_of(felled: &[(u32, TreeLook)], index: u32) -> TreeLook {
 
 /// The mesh of a tile's trees, with the ones that are not as they grew
 /// drawn as they are.
-fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)]) -> BuiltMesh {
+fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)], near: bool) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
     tile.trees = trees.to_vec();
-    trees_mesh_as(&tile, &|index| look_of(felled, index))
+    let look = |index| look_of(felled, index);
+    if near {
+        trees_look_as(&tile, &look)
+    } else {
+        trees_mesh_as(&tile, &look)
+    }
 }
 
 impl BuiltContent {
@@ -371,6 +465,7 @@ impl BuiltContent {
                 &mut self.roads,
                 MaterialDesc {
                     roughness: ROAD_ROUGHNESS,
+                    grain: Some(ROAD_GRAIN),
                     depth_bias_fraction: ROAD_DEPTH_BIAS_FRACTION,
                     ..MaterialDesc::default()
                 },
@@ -379,6 +474,8 @@ impl BuiltContent {
                 &mut self.trees,
                 MaterialDesc {
                     roughness: TREE_ROUGHNESS,
+                    // Fronds are seen from below as well.
+                    double_sided: true,
                     ..MaterialDesc::default()
                 },
             ),
@@ -428,7 +525,7 @@ impl BuiltContent {
         }
         let bytes = mesh.positions.len() as u64 * BYTES_PER_VERTEX
             + mesh.uvs.len() as u64 * BYTES_PER_UV
-            + mesh.indices.len() as u64 * 4;
+            + mesh.indices.len() as u64 * index_bytes(mesh.positions.len());
         let lit_material = match part {
             Part::Buildings => Some(self.lit_material(render)?),
             _ => None,
@@ -539,10 +636,35 @@ impl BuiltContent {
         if felled == drawn.felled {
             return Ok(());
         }
-        let mesh = trees_of(id, &drawn.trees, &felled);
+        let mesh = trees_of(id, &drawn.trees, &felled, drawn.near);
         self.redraw_part(render, Part::Trees, mesh, drawn, shown)?;
         drawn.felled = felled;
         Ok(())
+    }
+
+    /// Draws a tile's buildings and trees as they look from among them, or
+    /// as they look from further off. What cannot be made stays as it is
+    /// until it is drawn again.
+    fn redraw_near(
+        &mut self,
+        render: &mut dyn RenderPort,
+        id: TileId,
+        drawn: &mut DrawnBuilt,
+        shown: bool,
+        near: bool,
+    ) -> Result<(), RenderError> {
+        drawn.near = near;
+        let trees = trees_of(id, &drawn.trees, &drawn.felled, near);
+        self.redraw_part(render, Part::Trees, trees, drawn, shown)?;
+        let buildings = buildings_of(
+            id,
+            &drawn.buildings,
+            &drawn.places,
+            &drawn.roads,
+            &drawn.breached,
+            near,
+        );
+        self.redraw_part(render, Part::Buildings, buildings, drawn, shown)
     }
 
     /// Draws a tile's buildings again after a wall has been knocked out
@@ -559,75 +681,185 @@ impl BuiltContent {
         if breached == drawn.breached {
             return Ok(());
         }
-        let mesh = buildings_of(id, &drawn.buildings, &drawn.places, &breached);
+        let mesh = buildings_of(
+            id,
+            &drawn.buildings,
+            &drawn.places,
+            &drawn.roads,
+            &breached,
+            drawn.near,
+        );
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
         Ok(())
     }
 }
 
+/// Everything there is to a built tile before the renderer has it.
+pub(crate) struct MadeBuilt {
+    /// The tile as it will be held, with no parts yet.
+    drawn: DrawnBuilt,
+    /// The meshes of its parts.
+    meshes: Vec<(Part, BuiltMesh)>,
+    /// The size of the tile's file, in bytes.
+    file_bytes: u64,
+    low_m: f64,
+    high_m: f64,
+}
+
+/// The least rectangle that holds every point of some roads.
+fn extent_of(roads: &[Road]) -> Option<GeoRect> {
+    roads
+        .iter()
+        .flat_map(|road| &road.points)
+        .map(|point| {
+            let latitude_rad = point.point.latitude_deg.to_radians();
+            let longitude_rad = point.point.longitude_deg.to_radians();
+            GeoRect {
+                west_rad: longitude_rad,
+                south_rad: latitude_rad,
+                east_rad: longitude_rad,
+                north_rad: latitude_rad,
+            }
+        })
+        .reduce(|all, one| GeoRect {
+            west_rad: all.west_rad.min(one.west_rad),
+            south_rad: all.south_rad.min(one.south_rad),
+            east_rad: all.east_rad.max(one.east_rad),
+            north_rad: all.north_rad.max(one.north_rad),
+        })
+}
+
+/// What was not as built in a tile when making it began.
+struct Damaged {
+    felled: Vec<(u32, TreeLook)>,
+    breached: Vec<(u32, u32)>,
+    lights_down: Vec<u32>,
+}
+
+/// Makes everything of a built tile that takes any time.
+fn make(
+    id: TileId,
+    bytes: &[u8],
+    cleared: &[Cleared],
+    damaged: Damaged,
+) -> Result<MadeBuilt, String> {
+    let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
+    if tile.id != id {
+        return Err("the tile's own address does not match its file".to_owned());
+    }
+    make_room(&mut tile, cleared);
+    let Damaged {
+        felled,
+        breached,
+        lights_down,
+    } = damaged;
+    let lights = street_lights(&tile);
+    let marks = road_marks(&tile);
+    let things = fittings(&tile, &marks);
+    let mut meshes = vec![
+        (
+            Part::Buildings,
+            buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
+        ),
+        (Part::Roads, laid_flat(streets_mesh(&tile, &marks))),
+        (
+            Part::Barriers,
+            barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
+        ),
+        (
+            Part::Trees,
+            trees_mesh_as(&tile, &|index| look_of(&felled, index)),
+        ),
+    ];
+    meshes.extend(lights_of(id, (&lights, &things), &lights_down));
+    let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
+    // A shop is called what the server calls it: the name comes from
+    // the same kind and the same number.
+    let signs = tile
+        .places
+        .iter()
+        .filter_map(|place| {
+            let kind = ShopKind::from_index(place.kind)?;
+            let door = door_of(&tile, place)?;
+            Some(ShopSign {
+                name: shop_name(kind, u64::from(place.seed)),
+                at: Geodetic::from_degrees(
+                    door.point.latitude_deg,
+                    door.point.longitude_deg,
+                    f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
+                ),
+            })
+        })
+        .collect();
+    let rooms = tile
+        .places
+        .iter()
+        .filter_map(|place| door_of(&tile, place))
+        .map(|door| room_lamp(&door))
+        .collect();
+    Ok(MadeBuilt {
+        drawn: DrawnBuilt {
+            parts: Vec::new(),
+            trees: tile.trees,
+            felled,
+            buildings: tile.buildings,
+            places: tile.places,
+            breached,
+            lights,
+            fittings: things,
+            lines: BuiltTile {
+                barriers: tile.barriers,
+                poles: tile.poles,
+                wires: tile.wires,
+                ..BuiltTile::empty(id)
+            },
+            lights_down,
+            labels: tile.labels,
+            roads_extent: extent_of(&tile.roads),
+            roads: tile.roads,
+            signs,
+            rooms,
+            near: false,
+        },
+        meshes,
+        file_bytes: bytes.len() as u64,
+        low_m: f64::from(low),
+        high_m: f64::from(high),
+    })
+}
+
 impl TileContent for BuiltContent {
+    type Made = MadeBuilt;
     type Drawn = DrawnBuilt;
 
-    fn build(
+    fn maker(&self, _ports: &ClientPorts, id: TileId) -> Maker<MadeBuilt> {
+        let cleared = self.cleared.clone();
+        let damaged = Damaged {
+            felled: felled_in(&self.damage, id),
+            breached: breached_in(&self.damage, id),
+            lights_down: lights_down_in(&self.damage, id),
+        };
+        Box::new(move |bytes| make(id, bytes, &cleared, damaged))
+    }
+
+    fn place(
         &mut self,
         ports: &mut ClientPorts,
         id: TileId,
-        bytes: &[u8],
+        made: MadeBuilt,
         _problems: &mut ProblemLog,
     ) -> Result<Built<DrawnBuilt>, String> {
-        let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
-        if tile.id != id {
-            return Err("the tile's own address does not match its file".to_owned());
-        }
-        make_room(&mut tile, &self.cleared);
         let render = ports.render.as_mut();
-        let felled = felled_in(&self.damage, id);
-        let breached = breached_in(&self.damage, id);
-        let lights = street_lights(&tile);
-        let marks = road_marks(&tile);
-        let things = fittings(&tile, &marks);
-        let lights_down = lights_down_in(&self.damage, id);
-        let mut drawn = DrawnBuilt {
-            parts: Vec::new(),
-            trees: tile.trees.clone(),
-            felled: felled.clone(),
-            buildings: tile.buildings.clone(),
-            places: tile.places.clone(),
-            breached: breached.clone(),
-            lights: lights.clone(),
-            fittings: things.clone(),
-            lines: BuiltTile {
-                barriers: tile.barriers.clone(),
-                poles: tile.poles.clone(),
-                wires: tile.wires.clone(),
-                ..BuiltTile::empty(id)
-            },
-            lights_down: lights_down.clone(),
-            labels: Vec::new(),
-            roads: Vec::new(),
-            signs: Vec::new(),
-        };
-        let mut size = bytes.len() as u64;
-        let parts = [
-            (
-                Part::Buildings,
-                buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
-            ),
-            (Part::Roads, streets_mesh(&tile, &marks)),
-            (
-                Part::Barriers,
-                barriers_mesh_as(&tile, &|number| !lights_down.contains(&number)),
-            ),
-            (
-                Part::Trees,
-                trees_mesh_as(&tile, &|index| look_of(&felled, index)),
-            ),
-        ];
-        let parts = parts
-            .into_iter()
-            .chain(lights_of(id, (&lights, &things), &lights_down));
-        for (part, mesh) in parts {
+        let MadeBuilt {
+            mut drawn,
+            meshes,
+            file_bytes,
+            low_m,
+            high_m,
+        } = made;
+        let mut size = file_bytes;
+        for (part, mesh) in meshes {
             match self.add_part(render, part, mesh, &mut drawn) {
                 Ok(bytes) => size += bytes,
                 Err(error) => {
@@ -636,32 +868,16 @@ impl TileContent for BuiltContent {
                 }
             }
         }
-        let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
-        // A shop is called what the server calls it: the name comes from
-        // the same kind and the same number.
-        drawn.signs = tile
-            .places
-            .iter()
-            .filter_map(|place| {
-                let kind = ShopKind::from_index(place.kind)?;
-                let door = door_of(&tile, place)?;
-                Some(ShopSign {
-                    name: shop_name(kind, u64::from(place.seed)),
-                    at: Geodetic::from_degrees(
-                        door.point.latitude_deg,
-                        door.point.longitude_deg,
-                        f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
-                    ),
-                })
-            })
-            .collect();
-        drawn.labels = tile.labels;
-        drawn.roads = tile.roads;
+        // Something may have come down, or been put back, while the tile was
+        // being made. These do nothing when it has not.
+        let _ = self.redraw_trees(render, id, &mut drawn, false);
+        let _ = self.redraw_buildings(render, id, &mut drawn, false);
+        let _ = self.redraw_lights(render, id, &mut drawn, false);
         Ok(Built {
             drawn,
             bytes: size,
-            low_m: f64::from(low),
-            high_m: f64::from(high),
+            low_m,
+            high_m,
         })
     }
 
@@ -678,6 +894,17 @@ impl TileContent for BuiltContent {
             part.release(render);
         }
     }
+}
+
+/// What stands near a place, as the tiles being drawn have it.
+#[derive(Default)]
+pub(crate) struct Standing<'a> {
+    pub(crate) buildings: Vec<&'a Building>,
+    pub(crate) roads: Vec<&'a Road>,
+    /// The middles of the crowns of the trees that stand, and of those on
+    /// fire, in Earth-centred metres.
+    pub(crate) trees: Vec<DVec3>,
+    pub(crate) fires: Vec<DVec3>,
 }
 
 /// Streams the built layer of a tileset: buildings, roads and trees as
@@ -706,7 +933,8 @@ impl BuiltLayer {
 
     fn share(settings: QualitySettings) -> QualitySettings {
         QualitySettings {
-            tile_memory_bytes: (settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64,
+            tile_memory_bytes: ((settings.tile_memory_bytes as f64 * MEMORY_SHARE) as u64)
+                .saturating_sub(NEAR_BYTES),
             ..settings
         }
     }
@@ -780,6 +1008,34 @@ impl BuiltLayer {
         redrawn
     }
 
+    /// Draws the buildings and trees round `eye`, in Earth-centred metres,
+    /// with their doors and their leaves, and those further off without. One
+    /// tile is drawn again at a time, the nearest first, so that no frame has
+    /// much to do. Says whether one was.
+    pub fn detail_near(&mut self, render: &mut dyn RenderPort, eye: DVec3) -> bool {
+        let eye = Geodetic::from_ecef(eye);
+        let next = self
+            .tiles
+            .held()
+            .filter(|(id, _, _)| id.level >= NEAR_FROM_LEVEL)
+            .filter_map(|(id, drawn, shown)| {
+                let away_m = away_m(id, eye);
+                let near = shown && away_m < if drawn.near { NOT_NEAR_M } else { NEAR_M };
+                (near != drawn.near).then_some((id, near, away_m))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((wanted, near, _)) = next else {
+            return false;
+        };
+        let mut done = false;
+        self.tiles.rework(|content, id, drawn, shown| {
+            if id == wanted {
+                done = content.redraw_near(render, id, drawn, shown, near).is_ok();
+            }
+        });
+        done
+    }
+
     /// Turns the street lights and the windows on or off, in the tiles held now and in
     /// those built later.
     pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
@@ -798,6 +1054,28 @@ impl BuiltLayer {
                 }
             }
         });
+    }
+
+    /// The lamps of the rooms of shops nearest `eye`, with the power on, at
+    /// most `most` of them and none farther than `within_m` metres, nearest
+    /// first, as places in Earth-centred metres.
+    pub fn rooms_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let mut lit = false;
+        self.tiles.rework_content(|content| lit = content.lit);
+        if !lit {
+            return Vec::new();
+        }
+        let mut near: Vec<(f64, DVec3)> = self
+            .tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| &drawn.rooms)
+            .map(|lamp| (lamp.distance(eye), *lamp))
+            .filter(|(away_m, _)| *away_m < within_m)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(most);
+        near.into_iter().map(|(_, lamp)| lamp).collect()
     }
 
     /// The street lamps nearest `eye` that are on, at most `most` of them
@@ -864,11 +1142,66 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.signs.iter())
     }
 
+    /// What stands within some metres of the middle of `flat`, or has its
+    /// first corner or a point of its line there.
+    pub(crate) fn standing_near(&self, flat: &Flat, within_m: f64) -> Standing<'_> {
+        let is_near = |point: GeoPoint| {
+            let (east, north) = flat.of(point);
+            east.abs() < within_m && north.abs() < within_m
+        };
+        let mut standing = Standing::default();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            standing.buildings.extend(
+                drawn
+                    .buildings
+                    .iter()
+                    .filter(|building| building.footprint.first().is_some_and(|at| is_near(*at))),
+            );
+            standing.roads.extend(
+                drawn
+                    .roads
+                    .iter()
+                    .filter(|road| road.points.iter().any(|at| is_near(at.point))),
+            );
+            for (index, tree) in drawn.trees.iter().enumerate() {
+                if !is_near(tree.point) {
+                    continue;
+                }
+                let crown = Geodetic::from_degrees(
+                    tree.point.latitude_deg,
+                    tree.point.longitude_deg,
+                    f64::from(tree.base_m + tree.height_m * 0.7),
+                )
+                .to_ecef();
+                match look_of(&drawn.felled, index as u32) {
+                    TreeLook::Standing => standing.trees.push(crown),
+                    TreeLook::Burning => standing.fires.push(crown),
+                    _ => {}
+                }
+            }
+        }
+        standing
+    }
+
     /// The roads of the tiles being drawn, for a map.
     pub fn roads(&self) -> impl Iterator<Item = &Road> {
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.roads.iter())
+    }
+
+    /// The roads of those tiles being drawn that have a road within an area,
+    /// and perhaps some just outside it.
+    pub fn roads_around(&self, area: GeoRect) -> impl Iterator<Item = &Road> {
+        self.tiles
+            .held()
+            .filter(move |(_, drawn, shown)| {
+                *shown
+                    && drawn
+                        .roads_extent
+                        .is_some_and(|extent| extent.intersects(&area))
+            })
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 
@@ -892,6 +1225,18 @@ mod tests {
     use super::*;
     use ow_built::{GeoPoint, TreeKind};
     use ow_destruction::{Condition, ObjectKey};
+
+    /// Makes and places a tile, as the layer does.
+    fn build(
+        content: &mut BuiltContent,
+        ports: &mut ClientPorts,
+        id: TileId,
+        bytes: &[u8],
+        problems: &mut ProblemLog,
+    ) -> Result<Built<DrawnBuilt>, String> {
+        let made = content.maker(ports, id)(bytes)?;
+        content.place(ports, id, made, problems)
+    }
 
     fn tile_with_trees() -> BuiltTile {
         let id = TileId::containing(16, 34.0_f64.to_radians(), (-118.5_f64).to_radians());
@@ -941,13 +1286,136 @@ mod tests {
     }
 
     #[test]
+    fn a_house_keeps_its_door_when_a_wall_beside_it_falls_and_a_shop_has_a_lamp() {
+        let id = TileId::containing(16, 34.0_f64.to_radians(), (-118.5_f64).to_radians());
+        let middle = id.bounds().center();
+        let at = |east: f64, north: f64| {
+            GeoPoint::new(
+                middle.longitude_rad.to_degrees() + east * 1.08e-5,
+                middle.latitude_rad.to_degrees() + north * 0.9e-5,
+            )
+        };
+        let house = |east: f64| Building {
+            footprint: [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]
+                .map(|(x, y)| at(east + x, y))
+                .to_vec(),
+            base_m: 10.0,
+            height_m: 6.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [90; 3],
+        };
+        let mut tile = BuiltTile::empty(id);
+        tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
+        tile.places = vec![Place {
+            building: 2,
+            edge: 0,
+            along: 0.5,
+            floor_m: 10.0,
+            kind: 0,
+            seed: 5,
+        }];
+        tile.roads = vec![Road {
+            points: [-20.0, 60.0]
+                .map(|east| ow_built::RoadPoint {
+                    point: at(east, -8.0),
+                    height_m: 10.0,
+                })
+                .to_vec(),
+            width_m: 8.0,
+            ..Road::default()
+        }];
+        let corners = |tile: &BuiltTile, breached: &[(u32, u32)]| {
+            buildings_of(
+                id,
+                &tile.buildings,
+                &tile.places,
+                &tile.roads,
+                breached,
+                true,
+            )
+            .positions
+            .len()
+        };
+        let mut bare = tile.clone();
+        bare.roads.clear();
+        let doors = |breached: &[(u32, u32)]| corners(&tile, breached) - corners(&bare, breached);
+        // Two houses with a door each, then the one whose walls stand.
+        assert!(doors(&[]) > 0);
+        assert_eq!(doors(&[(0, 1)]) * 2, doors(&[]));
+
+        let mut ports = ClientPorts::null();
+        let mut problems = ProblemLog::new("test");
+        let built = build(
+            &mut BuiltContent::default(),
+            &mut ports,
+            id,
+            &tile.encode(),
+            &mut problems,
+        );
+        let Ok(built) = built else {
+            panic!("the tile is sound");
+        };
+        let [lamp] = built.drawn.rooms[..] else {
+            panic!("one shop has one lamp");
+        };
+        let place = Geodetic::from_ecef(lamp);
+        assert!((place.height_m - 12.55).abs() < 0.01, "{}", place.height_m);
+        let outline: Vec<(f64, f64)> = tile.buildings[2]
+            .footprint
+            .iter()
+            .map(|corner| {
+                let from = (
+                    place.longitude_rad.to_degrees(),
+                    place.latitude_rad.to_degrees(),
+                );
+                (corner.longitude_deg - from.0, corner.latitude_deg - from.1)
+            })
+            .collect();
+        assert!(inside_footprint(&outline, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn a_tile_has_more_to_it_when_the_eye_is_near() {
+        let tile = tile_with_trees();
+        let id = tile.id;
+        let mut ports = ClientPorts::null();
+        let mut content = BuiltContent::default();
+        let mut problems = ProblemLog::new("test");
+        let Ok(built) = build(&mut content, &mut ports, id, &tile.encode(), &mut problems) else {
+            panic!("the tile is sound");
+        };
+        let mut drawn = built.drawn;
+        let render = ports.render.as_mut();
+        let meshes = |drawn: &DrawnBuilt| -> Vec<MeshHandle> {
+            drawn.parts.iter().map(|part| part.mesh).collect()
+        };
+        let plain = meshes(&drawn);
+        assert!(!drawn.near);
+        assert!(
+            content
+                .redraw_near(render, id, &mut drawn, true, true)
+                .is_ok()
+        );
+        assert!(drawn.near && meshes(&drawn) != plain);
+        assert_eq!(meshes(&drawn).len(), plain.len());
+        // The tile's own edge is what counts.
+        let bounds = id.bounds();
+        let at = |latitude_rad: f64| Geodetic::new(latitude_rad, bounds.west_rad, 0.0);
+        assert_eq!(away_m(id, at(bounds.south_rad)), 0.0);
+        let below = away_m(id, at(bounds.south_rad - 100.0 / MEAN_RADIUS_M));
+        assert!((below - 100.0).abs() < 1e-6, "{below}");
+    }
+
+    #[test]
     fn a_tile_is_built_to_the_damage_and_drawn_again_when_it_changes() {
         let tile = tile_with_trees();
         let id = tile.id;
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
         let mut problems = ProblemLog::new("test");
-        let built = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let built = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         let mut drawn = match built {
             Ok(built) => built.drawn,
             Err(error) => panic!("{error}"),
@@ -997,7 +1465,7 @@ mod tests {
         assert_ne!(trees_after, trees_before);
 
         // A tile built after the damage is built with the stump.
-        let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let later = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         assert_eq!(
             later.map(|built| built.drawn.felled).ok(),
             Some(vec![(1, TreeLook::Stump)])
@@ -1026,10 +1494,29 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_felled_while_its_tile_is_being_made_is_drawn_felled() {
+        let tile = tile_with_trees();
+        let id = tile.id;
+        let mut ports = ClientPorts::null();
+        let mut content = BuiltContent::default();
+        let made = content.maker(&ports, id)(&tile.encode()).unwrap();
+        let mut felled = Condition::AS_BUILT;
+        felled.hit(1.0);
+        let tree = ObjectKey::new(ObjectKind::Tree, 1);
+        content.damage.set(id, tree, felled);
+        let mut problems = ProblemLog::new("test");
+        let placed = content.place(&mut ports, id, made, &mut problems);
+        assert_eq!(
+            placed.map(|built| built.drawn.felled).ok(),
+            Some(vec![(1, TreeLook::Stump)])
+        );
+    }
+
+    #[test]
     fn a_stump_has_fewer_triangles_than_the_tree_it_was() {
         let tile = tile_with_trees();
-        let whole = trees_of(tile.id, &tile.trees, &[]);
-        let one_down = trees_of(tile.id, &tile.trees, &[(1, TreeLook::Stump)]);
+        let whole = trees_of(tile.id, &tile.trees, &[], false);
+        let one_down = trees_of(tile.id, &tile.trees, &[(1, TreeLook::Stump)], false);
         assert!(one_down.triangle_count() < whole.triangle_count());
         assert!(!one_down.is_empty());
     }
@@ -1057,7 +1544,7 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut content = BuiltContent::default();
         let mut problems = ProblemLog::new("test");
-        let mut drawn = match content.build(&mut ports, id, &tile.encode(), &mut problems) {
+        let mut drawn = match build(&mut content, &mut ports, id, &tile.encode(), &mut problems) {
             Ok(built) => built.drawn,
             Err(error) => panic!("{error}"),
         };
@@ -1095,7 +1582,7 @@ mod tests {
         // The trees were left alone.
         assert!(drawn.felled.is_empty());
 
-        let later = content.build(&mut ports, id, &tile.encode(), &mut problems);
+        let later = build(&mut content, &mut ports, id, &tile.encode(), &mut problems);
         assert_eq!(
             later.map(|built| built.drawn.breached).ok(),
             Some(vec![(0, 1 << 3)])

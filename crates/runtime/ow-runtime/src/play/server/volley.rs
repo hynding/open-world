@@ -17,6 +17,7 @@ use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, PrimitiveShape};
+use ow_sound::NoiseKind;
 
 /// A court is set up when a player comes this near, in metres, and cleared
 /// away when the last has gone half as far again.
@@ -583,15 +584,23 @@ impl PlayServer {
                 }
             }
         };
-        for event in court.game.step(dt, &hands) {
+        let events = court.game.step(dt, &hands);
+        let ball = court.game.ball();
+        let ball_at = lie.place(ball.at.0, ball.at.1, ball.at.2);
+        for event in events {
             match event {
-                Event::Served { by } => watch.by_players += u32::from(hands[by].is_some()),
+                Event::Served { by } => {
+                    watch.by_players += u32::from(hands[by].is_some());
+                    self.noise.make(NoiseKind::Ball, ball_at, 0.0);
+                }
                 Event::Touched { by, .. } => {
                     watch.touches += 1;
                     watch.by_players += u32::from(hands[by].is_some());
+                    self.noise.make(NoiseKind::Ball, ball_at, 0.0);
                 }
                 Event::Point { to, fault } => {
                     watch.points += 1;
+                    self.noise.make(NoiseKind::Whistle, ball_at, 0.0);
                     let why = why(fault);
                     say(
                         told,
@@ -601,6 +610,7 @@ impl PlayServer {
                     );
                 }
                 Event::Won { side, score } => {
+                    self.noise.make(NoiseKind::Cheer, ball_at, 0.0);
                     let (own, their) = (score[0].max(score[1]), score[0].min(score[1]));
                     say(
                         told,
@@ -618,9 +628,8 @@ impl PlayServer {
         }
 
         // Shown as they are now.
-        let ball = court.game.ball();
         if let Some(transform) = context.world.get_mut::<Transform>(shown.ball) {
-            transform.translation = lie.place(ball.at.0, ball.at.1, ball.at.2);
+            transform.translation = ball_at;
         }
         for (place, player) in court.game.players().iter().enumerate() {
             let entity = shown.locals[place];

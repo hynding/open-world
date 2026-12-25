@@ -100,6 +100,8 @@ impl PlayServer {
         let now = context.clock.simulated_seconds();
         if let Some(player) = self.players.get_mut(&peer) {
             player.holds = Some(id);
+            player.keeps_hold = true;
+            player.fighter.bout.call_off();
             player.said = Some((
                 format!(
                     "You have hold of {name}. Q throws them down; let X go to let them go.{follows}"
@@ -123,7 +125,7 @@ impl PlayServer {
             let Some(id) = player.holds else {
                 continue;
             };
-            let keeps = Self::has_hands_free(player) && player.fighter.bout.is_guarding();
+            let keeps = Self::has_hands_free(player) && player.keeps_hold;
             let facing_rad = player.character.facing_rad;
             let place = player.place;
             let Some(person) = self

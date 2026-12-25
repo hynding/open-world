@@ -18,6 +18,7 @@ use ow_inventory::Strike;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_session::{Appearance, NetId, Replicated};
+use ow_sound::NoiseKind;
 
 /// Above this share of someone's height it is their head that is hit.
 const HEAD_ABOVE: f64 = 0.86;
@@ -211,6 +212,8 @@ impl PlayServer {
                     hit.share = self.town.strike.harm * harm_times * shot.harm_times.max(0.0);
                     person.fighter.injuries.harm(hit.region, hit.share);
                     self.equipment.watch.hits += 1;
+                    self.noise
+                        .make(NoiseKind::Ball, person.place.to_ecef(), 0.0);
                     self.person_answers(shooter, index, &hit, &dealt, context);
                 }
                 None

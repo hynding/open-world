@@ -30,6 +30,6 @@ viewer and the server.
   by the model's wall, on every physics adapter with triangle meshes.
 - Lights and windows go out with the power, as in the rest of the town.
 - Landmarks do not break or burn, and a moving train meets nobody. Riding it
-  would go the way the wheel's cabins do.
+  is record 0081.
 - A shop the map had in a cleared block goes with it.
 - A recording must be replayed with the landmarks it was made with.

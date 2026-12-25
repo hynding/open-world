@@ -15,6 +15,7 @@ use ow_session::{
     PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, Roster, Snapshot, Speech,
     StandIn, Update, Welcome, message_kind,
 };
+use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
 
 /// How many lines of talk a client keeps.
@@ -64,6 +65,8 @@ pub struct ClientContext<'a> {
     pub session: &'a SessionNews,
     /// What was heard said since the previous frame, as it came.
     pub speech: &'a [Speech],
+    /// What the server said was heard since the previous frame.
+    pub noises: &'a [Noise],
     /// Input since the previous frame, in the order it happened.
     pub input: &'a [InputEvent],
     /// The size of the drawing area.
@@ -202,6 +205,7 @@ pub struct Client {
     session: SessionNews,
     /// What was heard said since the last frame.
     speech: Vec<Speech>,
+    noises: Vec<Noise>,
     /// The name and private number this client says hello with.
     identity: Option<(String, u64)>,
     /// Whether the server this client is connected to was moved to.
@@ -232,6 +236,7 @@ impl Client {
             breaking: DestructionRules::default(),
             session: SessionNews::default(),
             speech: Vec::new(),
+            noises: Vec::new(),
             identity: None,
             handed: false,
             status: None,
@@ -453,6 +458,9 @@ impl Client {
                 Some(MessageKind::Speech) => Speech::decode(&bytes)
                     .map(|speech| self.speech.push(speech))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Noises) => Noises::decode(&bytes)
+                    .map(|heard| self.noises.extend(heard.noises))
+                    .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
                     MessageKind::Input
@@ -617,6 +625,7 @@ impl Client {
 
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
+        let span = self.ports.telemetry.begin_span("client.receive");
         self.receive();
         if self.view.updates() > 0 {
             self.view.advance(elapsed_seconds);
@@ -626,6 +635,8 @@ impl Client {
             self.lead_own_car(elapsed_seconds);
             self.lead_own_craft(elapsed_seconds);
         }
+        self.ports.telemetry.end_span(span);
+        let span = self.ports.telemetry.begin_span("client.present");
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())
@@ -636,6 +647,7 @@ impl Client {
                 &format!("scene not presented: {error}"),
             );
         }
+        self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
         let Self {
@@ -650,6 +662,7 @@ impl Client {
             status,
             session,
             speech,
+            noises,
             damage,
             damage_news,
             view,
@@ -667,6 +680,7 @@ impl Client {
             damage: (damage, *damage_news),
             session,
             speech,
+            noises,
             input: &input,
             viewport,
             elapsed_seconds,
@@ -698,6 +712,7 @@ impl Client {
             .gauge("client.frame_ms", elapsed_seconds * 1000.0);
         context.ports.telemetry.frame_mark();
         self.speech.clear();
+        self.noises.clear();
     }
 }
 

@@ -135,6 +135,8 @@ struct Held {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayControls {
     rig: CameraRig,
+    /// The heading of what carried the player when last told, in radians.
+    carried_rad: Option<f64>,
     held: Held,
     use_presses: u32,
     gear_presses: u32,
@@ -163,6 +165,7 @@ impl PlayControls {
     pub fn new(heading_rad: f64) -> Self {
         Self {
             rig: CameraRig::new(heading_rad),
+            carried_rad: None,
             held: Held::default(),
             use_presses: 0,
             gear_presses: 0,
@@ -259,6 +262,16 @@ impl PlayControls {
     /// Turns the player and the camera to a compass heading, in radians.
     pub fn face(&mut self, heading_rad: f64) {
         self.rig = CameraRig::new(heading_rad);
+    }
+
+    /// Turns the camera with what carries the player, given the compass
+    /// heading that faces, in radians, or `None` when nothing that turns
+    /// the view does.
+    pub fn turn_with(&mut self, heading_rad: Option<f64>) {
+        if let (Some(was), Some(now)) = (self.carried_rad, heading_rad) {
+            self.rig.heading_rad += ow_math::wrap_angle(now - was);
+        }
+        self.carried_rad = heading_rad;
     }
 
     /// The camera the controls turn.

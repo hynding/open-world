@@ -15,7 +15,8 @@ pub use scene::{
     CameraDesc, EnvironmentDesc, InstanceDesc, LightDesc, LightKind, Projection, SeaDesc,
 };
 pub use surface::{
-    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Ripple, Swell, TextureData, TextureFormat,
+    Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Ripple, Swell, TextureData,
+    TextureFormat,
 };
 
 use ow_math::{DVec3, Transform};

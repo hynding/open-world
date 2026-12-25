@@ -22,6 +22,8 @@ struct Drawn {
     appearance: Appearance,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
+    /// Where the renderer was last told it is.
+    transform: Transform,
 }
 
 /// What a mesh is of: a unit solid stretched to size, or a figure built at
@@ -163,13 +165,13 @@ impl Presenter {
         placed: &Transform,
         render: &mut dyn RenderPort,
     ) -> Result<(), RenderError> {
+        let reach_m = match self.drawn.get(&id).map(|drawn| &drawn.appearance) {
+            Some(Appearance::Carried { lights_m, .. }) if *lights_m > 0.0 => *lights_m,
+            _ => return Ok(()),
+        };
         let lit = self.drawn.values().filter(|d| d.light.is_some()).count();
         let Some(drawn) = self.drawn.get_mut(&id) else {
             return Ok(());
-        };
-        let reach_m = match drawn.appearance {
-            Appearance::Carried { lights_m, .. } if lights_m > 0.0 => lights_m,
-            _ => return Ok(()),
         };
         let desc = torch_light(placed, reach_m);
         match drawn.light {
@@ -221,10 +223,15 @@ impl Presenter {
                 self.remove(entity.id, render)?;
                 continue;
             };
-            if let Some(drawn) = self.drawn.get(&entity.id)
+            if let Some(drawn) = self.drawn.get_mut(&entity.id)
                 && drawn.appearance == entity.appearance
             {
-                render.set_instance_transform(drawn.instance, transform)?;
+                // Most things stand still. A renderer told to move one, even
+                // to where it is, works out its place on screen afresh.
+                if drawn.transform != transform {
+                    render.set_instance_transform(drawn.instance, transform)?;
+                    drawn.transform = transform;
+                }
                 self.shine(entity.id, &transform, render)?;
                 continue;
             }
@@ -238,6 +245,7 @@ impl Presenter {
                     instance,
                     appearance: entity.appearance.clone(),
                     light: None,
+                    transform,
                 },
             );
             self.shine(entity.id, &transform, render)?;
@@ -295,6 +303,27 @@ mod tests {
         assert_eq!(render.stats().instances, 1);
         let (_, moved) = render.instances().next().unwrap();
         assert_eq!(moved.transform.translation.x, 9.0);
+    }
+
+    #[test]
+    fn the_renderer_hears_nothing_of_what_stands_still() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let at = |x: f64| Snapshot {
+            tick: 1,
+            entities: vec![entity(1, x, ball([1.0; 4]))],
+        };
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        let (handle, _) = render.instances().next().unwrap();
+        // Put it elsewhere behind the presenter's back, to see whether it is
+        // told again.
+        let elsewhere = Transform::from_translation(DVec3::splat(9.0));
+        render.set_instance_transform(handle, elsewhere).unwrap();
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        assert_eq!(render.instance(handle).unwrap().transform, elsewhere);
+        presenter.sync(&at(4.0), &mut render).unwrap();
+        let moved = render.instance(handle).unwrap().transform;
+        assert_eq!(moved.translation.x, 4.0);
     }
 
     #[test]

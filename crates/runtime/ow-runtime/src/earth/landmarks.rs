@@ -6,7 +6,7 @@
 
 use crate::pieces::pieces_mesh;
 use crate::{ClientPorts, LandmarkModel, PlacedLandmark};
-use ow_assembly::Piece;
+use ow_assembly::{Piece, TrainRun};
 use ow_math::{DVec3, Quat, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
@@ -60,10 +60,9 @@ enum Look {
 /// A train as drawn.
 struct Running {
     cars: Vec<InstanceHandle>,
-    /// How far from the station it was last drawn, in metres, and whether
-    /// it is standing there until the power comes back.
+    /// How far from the station it was last drawn, in metres.
     at_m: Option<f32>,
-    waits: bool,
+    run: TrainRun,
 }
 
 /// One landmark as drawn.
@@ -111,6 +110,24 @@ impl LandmarkLayer {
             paint: None,
             failed: false,
         }
+    }
+
+    /// Where the middle of each train that runs was last drawn, in
+    /// Earth-centred metres.
+    pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {
+        self.landmarks
+            .iter()
+            .zip(&self.drawn)
+            .filter_map(|(landmark, drawn)| Some((landmark, drawn.as_ref()?)))
+            .flat_map(|(landmark, drawn)| {
+                landmark.model.trains.iter().zip(&drawn.trains).filter_map(
+                    move |(train, running)| {
+                        let middle = train.cars.len() / 2;
+                        let at = train.cars_at(running.at_m?).nth(middle)?.at;
+                        Some(landmark.place(at, Quat::IDENTITY).translation)
+                    },
+                )
+            })
     }
 
     /// Shows the landmarks as they are at a moment.
@@ -206,14 +223,9 @@ impl LandmarkLayer {
             if running.at_m.is_some() && away > RUNS_WITHIN_M {
                 continue;
             }
-            let wanted_m = train.track.distance_m(moment.seconds);
-            // A train that is out when the power goes comes in by its own
-            // weight and the lift's standby engine, and then stays there.
-            let in_station = wanted_m >= train.track.length_m() || wanted_m < 1e-3;
-            if in_station {
-                running.waits = !moment.powered;
-            }
-            let at_m = if running.waits { 0.0 } else { wanted_m };
+            let at_m = running
+                .run
+                .step(&train.track, moment.seconds, moment.powered);
             if running.at_m == Some(at_m) {
                 continue;
             }
@@ -312,7 +324,7 @@ fn stand(
         trains.push(Running {
             cars: cars?,
             at_m: None,
-            waits: false,
+            run: TrainRun::default(),
         });
     }
     Ok(Drawn {
@@ -361,6 +373,8 @@ mod tests {
                 track,
                 cars: vec![vec![block(1.0)]; 2],
                 spacing_m: 2.0,
+                seats: Vec::new(),
+                door: Vec3::ZERO,
             }],
         })
     }

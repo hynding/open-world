@@ -10,7 +10,7 @@ The plan asks for grapples and for a way to stop someone without hurting them.
 
 - With a guard up (X) the push control (Q) takes hold of whoever stands just in
   front. They go where the player goes. Q again throws them down, and letting
-  the guard go lets them go.
+  X go lets them go. The guard is down meanwhile: there is no hand free for it.
 - Being held is a state of a person's composure beside calm, running, fighting
   and down. Its length is `conflict.hold_seconds`, longer for the timid and
   shorter for the bold, and shorter when the player's arms are sore.
