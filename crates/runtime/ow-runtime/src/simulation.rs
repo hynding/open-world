@@ -196,6 +196,7 @@ mod tests {
                 health: 1.0,
                 money_cents: 0,
                 belongings: Vec::new(),
+                in_use: Vec::new(),
                 damage: ow_destruction::DamageBook::new(),
                 car: None,
             });

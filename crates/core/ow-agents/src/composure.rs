@@ -51,6 +51,9 @@ rule_struct! {
         push_down_seconds: 2.0,
         /// People this near a push hurry away, in metres.
         push_seen_within_m: 8.0,
+        /// How long a player keeps hold of someone of middling boldness
+        /// before they struggle free, in seconds. 0 lets nobody be held.
+        hold_seconds: 8.0,
     }
 }
 

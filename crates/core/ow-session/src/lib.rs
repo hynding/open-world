@@ -19,7 +19,7 @@ mod view;
 mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
-pub use appearance::{Appearance, PrimitiveShape, StandIn};
+pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,

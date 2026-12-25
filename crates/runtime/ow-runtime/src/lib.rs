@@ -7,6 +7,7 @@
 //! through the network port, so single player, a dedicated server and a remote
 //! client are the same code with different adapters.
 
+mod carried;
 mod client;
 pub mod earth;
 mod fairground;

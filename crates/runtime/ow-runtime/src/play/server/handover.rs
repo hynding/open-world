@@ -522,6 +522,10 @@ impl PlayServer {
                 // behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.take_up(
+                handover.in_use.iter().map(String::as_str),
+                &self.town.catalogue,
+            );
             self.parked.insert(
                 handover.token,
                 Parked {
@@ -767,6 +771,7 @@ impl PlayServer {
                     .iter()
                     .map(|stack| (stack.item.clone(), stack.count))
                     .collect(),
+                in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -981,6 +986,7 @@ mod tests {
                 health: 1.0,
                 money_cents: 0,
                 belongings: Vec::new(),
+                in_use: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }

@@ -75,3 +75,7 @@ core crate, and any exception to the engineering standards.
 | [0073](0073-animals-have-bodies.md) | Animals have bodies |
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
+| [0130](0130-what-can-be-held-worn-and-fired-is-in-the-catalogue.md) | What can be held, worn, thrown and fired is in the catalogue |
+| [0131](0131-what-someone-holds-is-placed-by-whoever-draws-it.md) | What someone holds is placed by whoever draws it |
+| [0132](0132-shots-are-points-that-the-core-flies.md) | Shots are points that the core flies |
+| [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |

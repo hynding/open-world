@@ -7,13 +7,17 @@
 //! tiles. Both are put out when a tile arrives and taken away when it
 //! goes, while a shop's stock is remembered for the whole session.
 
+mod aim;
 mod brawl;
 mod crossing;
+mod grip;
 mod knock;
 mod law;
 mod onward;
 mod riders;
+mod shelves;
 
+pub(super) use aim::{Arrival, Target};
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
 pub use crossing::CrossingWatch;
@@ -109,9 +113,6 @@ const NOTICE_M: f64 = 30.0;
 /// How far above or below someone another may be and be noticed by them, in
 /// metres: people on a bridge are not in the way of those under it.
 const NOTICE_UP_DOWN_M: f64 = 3.0;
-/// The most lines of stock or belongings a panel lists: one for each
-/// digit from 1 to 9.
-const MAX_CHOICES: usize = 9;
 /// The longest generated line of speech that is asked for, in characters.
 const MAX_SPEECH: u32 = 160;
 /// Mixed into a place's seed to make its keeper somebody else than the
@@ -124,9 +125,21 @@ pub(super) enum Panel {
     /// Nothing.
     Closed,
     /// The shelves of a shop, and what its keeper last said.
-    Shop { shop: usize, said: String },
+    Shop {
+        shop: usize,
+        said: String,
+        /// Which page of the shelves, or of what the shop would buy.
+        page: usize,
+        /// Whether the player is selling rather than buying.
+        selling: bool,
+    },
     /// What the player carries, and what happened to the last thing used.
-    Bag { said: String },
+    Bag {
+        said: String,
+        page: usize,
+        /// Whether what is chosen is put down rather than used.
+        putting_down: bool,
+    },
     /// A talk with someone on the street, and what they last said.
     Talk { person: u64, said: String },
     /// A damaged car being looked over.
@@ -782,14 +795,14 @@ impl Town {
 
     /// Where the people who stand in a walker's way are, in
     /// Earth-centred metres: everyone on their feet, if the rules have
-    /// people solid.
+    /// people solid. Whoever is held goes where they are taken.
     pub(super) fn people_standing(&self) -> Vec<DVec3> {
         if self.conflict.solid < 0.5 {
             return Vec::new();
         }
         self.people
             .iter()
-            .filter(|person| !person.composure.is_down())
+            .filter(|person| !person.composure.is_down() && !person.composure.is_held())
             .map(|person| person.place.to_ecef())
             .collect()
     }
@@ -830,6 +843,7 @@ impl Town {
         for person in &mut self.people {
             if person.composure.is_down()
                 || person.composure.is_fighting()
+                || person.composure.is_held()
                 || person.composure == Composure::Returning
             {
                 person.crossing = None;
@@ -838,6 +852,7 @@ impl Town {
                 || person.at_stop.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
+                || person.composure.is_held()
                 || person.composure == Composure::Returning
             {
                 continue;
@@ -1094,6 +1109,7 @@ impl PlayServer {
                 context.ports.physics.as_mut(),
             );
         }
+        self.step_grips(context);
         if settled {
             context.ports.telemetry.log(
                 Severity::Info,
@@ -1262,7 +1278,12 @@ impl PlayServer {
                 context,
             );
             if let Some(player) = self.players.get_mut(&peer) {
-                player.panel = Panel::Shop { shop: index, said };
+                player.panel = Panel::Shop {
+                    shop: index,
+                    said,
+                    page: 0,
+                    selling: false,
+                };
             }
             return true;
         }
@@ -1293,6 +1314,8 @@ impl PlayServer {
                 Panel::Bag { .. } => Panel::Closed,
                 _ => Panel::Bag {
                     said: String::new(),
+                    page: 0,
+                    putting_down: false,
                 },
             };
         }
@@ -1310,14 +1333,21 @@ impl PlayServer {
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
             Panel::Closed => {}
-            Panel::Shop { shop, .. } => self.buy(peer, shop, line, context),
-            Panel::Bag { .. } => self.use_carried(peer, line),
+            Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
+            Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
         }
     }
 
-    fn buy(&mut self, peer: PeerId, shop: usize, line: usize, context: &mut ServerContext<'_>) {
+    /// Buys the line `line` of a shop's stock, chosen on page `page`.
+    fn buy(
+        &mut self,
+        peer: PeerId,
+        (shop, page): (usize, usize),
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
         let (Some(unit), Some(player)) =
             (self.town.shops.get_mut(shop), self.players.get_mut(&peer))
         else {
@@ -1363,11 +1393,27 @@ impl PlayServer {
             ),
         };
         if let Some(player) = self.players.get_mut(&peer) {
-            player.panel = Panel::Shop { shop, said };
+            player.panel = Panel::Shop {
+                shop,
+                said,
+                page,
+                selling: false,
+            };
         }
     }
 
-    fn use_carried(&mut self, peer: PeerId, line: usize) {
+    /// Uses the line `line` of what a player carries, chosen on page `page`.
+    fn use_carried(&mut self, peer: PeerId, page: usize, line: usize) {
+        if let Some(said) = self.use_by_hand(peer, line) {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.panel = Panel::Bag {
+                    said,
+                    page,
+                    putting_down: false,
+                };
+            }
+            return;
+        }
         let full_tank = self.gear.jetpack.fuel_kg.max(0.0);
         let rules = self.character_rules;
         let Some(player) = self.players.get_mut(&peer) else {
@@ -1412,10 +1458,17 @@ impl PlayServer {
             Ok(Effect::Gear(gear)) => {
                 format!("{name}: {}.", gear_hint(gear))
             }
-            Ok(Effect::None) => format!("{name}: nothing to do with it here."),
+            // What is held or mends has been dealt with already.
+            Ok(Effect::None | Effect::Light { .. } | Effect::Mend { .. }) => {
+                format!("{name}: nothing to do with it here.")
+            }
             Err(_) => return,
         };
-        player.panel = Panel::Bag { said };
+        player.panel = Panel::Bag {
+            said,
+            page,
+            putting_down: false,
+        };
     }
 
     fn ask(&mut self, peer: PeerId, person: u64, line: usize, context: &mut ServerContext<'_>) {
@@ -1496,64 +1549,20 @@ impl PlayServer {
     /// The lines of the panel a player has open: a heading, what was last
     /// said, then the choices.
     pub(super) fn panel_lines(&self, player: &Player) -> Vec<String> {
-        let money = money_text(player.inventory.money_cents);
-        let catalogue = &self.town.catalogue;
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
-            Panel::Shop { shop, said } => {
-                let Some(unit) = self.town.shops.get(*shop) else {
-                    return Vec::new();
-                };
-                let mut lines = vec![
-                    format!(
-                        "{}, a {}. You have {money}.",
-                        unit.shop.name,
-                        unit.shop.kind.title()
-                    ),
-                    format!("{}: {said}", given(&unit.keeper)),
-                ];
-                for (number, stock) in unit.shop.stock.iter().take(MAX_CHOICES).enumerate() {
-                    let name = catalogue
-                        .get(&stock.item)
-                        .map_or(stock.item.as_str(), |item| item.name.as_str());
-                    lines.push(if stock.count == 0 {
-                        format!("{} {name}: sold out", number + 1)
-                    } else {
-                        format!("{} {name}: {}", number + 1, money_text(stock.price_cents))
-                    });
-                }
-                lines.push("0 Leave".to_owned());
-                lines
-            }
-            Panel::Bag { said } => {
-                let mut lines = vec![
-                    format!(
-                        "You carry {:.1} of {:.0} kg and have {money}.",
-                        player.inventory.mass_kg(catalogue),
-                        player.inventory.capacity_kg
-                    ),
-                    said.clone(),
-                ];
-                for (number, stack) in player
-                    .inventory
-                    .stacks()
-                    .iter()
-                    .take(MAX_CHOICES)
-                    .enumerate()
-                {
-                    let name = catalogue
-                        .get(&stack.item)
-                        .map_or(stack.item.as_str(), |item| item.name.as_str());
-                    lines.push(if stack.count > 1 {
-                        format!("{} {name}, {} of them", number + 1, stack.count)
-                    } else {
-                        format!("{} {name}", number + 1)
-                    });
-                }
-                lines.push("0 Close".to_owned());
-                lines
-            }
+            Panel::Shop {
+                shop,
+                said,
+                page,
+                selling,
+            } => self.counter_lines(player, *shop, said, *page, *selling),
+            Panel::Bag {
+                said,
+                page,
+                putting_down,
+            } => self.bag_lines(player, said, *page, *putting_down),
             Panel::Talk { person, said } => {
                 let name = self
                     .town

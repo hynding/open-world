@@ -202,6 +202,25 @@ impl Inventory {
         !was_on
     }
 
+    /// Everything in use: what is worn, in the order it was put on, then
+    /// what is in the hand.
+    pub fn in_use(&self) -> impl Iterator<Item = &str> {
+        self.worn
+            .iter()
+            .map(String::as_str)
+            .chain(self.in_hand.as_deref())
+    }
+
+    /// Has the items carried in `items` in use, as [`Inventory::in_use`]
+    /// listed them. Those that cannot be held or worn are left as they are.
+    pub fn take_up<'a>(&mut self, items: impl IntoIterator<Item = &'a str>, catalogue: &Catalogue) {
+        for item in items {
+            if !self.in_use().any(|used| used == item) && !self.wear(item, catalogue) {
+                self.hold(item, catalogue);
+            }
+        }
+    }
+
     /// What a blow with what is in the hand is like.
     pub fn swing(&self, catalogue: &Catalogue) -> Swing {
         self.held(catalogue).map_or(Swing::BARE, |item| item.swing)
@@ -369,6 +388,15 @@ mod tests {
             "wearing it again takes it off"
         );
         assert!(!bag.wear("bat", &catalogue));
+
+        let mut again = Inventory::new(0, 60.0);
+        for stack in bag.stacks() {
+            again.add(&stack.item, stack.count, &catalogue).unwrap();
+        }
+        let used: Vec<String> = bag.in_use().map(str::to_owned).collect();
+        again.take_up(used.iter().map(String::as_str), &catalogue);
+        again.take_up(["bat", "anvil"], &catalogue);
+        assert_eq!(again, bag);
 
         bag.remove("bat", 1).unwrap();
         bag.remove("cycle-helmet", 1).unwrap();

@@ -24,6 +24,7 @@ mod beast;
 mod breach;
 pub(crate) mod craft;
 mod damage;
+mod equipment;
 mod fire;
 mod fishing;
 mod handover;
@@ -52,6 +53,7 @@ mod wildlife;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use kerb::KerbWatch;
@@ -262,6 +264,10 @@ struct Player {
     strike_presses: u32,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
+    /// Whom they have hold of, by the number the town knows them by.
+    holds: Option<u64>,
+    /// Paint on them: its colour, and the second of play it comes off.
+    painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -586,6 +592,7 @@ pub struct PlayServer {
     quakes: quake::Quakes,
     pets: pet::Pets,
     fishing: fishing::Fishing,
+    equipment: equipment::Equipment,
     surf: surf::Surfing,
     rides: rides::Rides,
     landmarks: landmarks::Landmarks,
@@ -707,6 +714,7 @@ impl PlayServer {
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
+        let mut shot_rules = ow_flight::ShotRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
@@ -736,6 +744,7 @@ impl PlayServer {
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
+            .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
@@ -786,6 +795,7 @@ impl PlayServer {
             quakes: quake::Quakes::new(quake_rules),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
+            equipment: equipment::Equipment::new(shot_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
             landmarks,
@@ -845,6 +855,7 @@ impl PlayServer {
             self.quakes.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
+            self.equipment.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
             self.courts.rules.rule_set(),
@@ -1030,6 +1041,7 @@ impl PlayServer {
                 // A thing the catalogue no longer lists is left behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
         }
         // Someone who left a short while ago is put back where they
         // were, with what they had.
@@ -1101,6 +1113,8 @@ impl PlayServer {
                 push_presses: 0,
                 strike_presses: 0,
                 fighter,
+                holds: None,
+                painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
                 panel: Panel::Closed,
@@ -1613,6 +1627,10 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_ride(peer) {
             return;
         }
+        // What lies at their feet comes before who stands about.
+        if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -1861,11 +1879,13 @@ impl PlayServer {
             "Press E to drive".to_owned()
         } else {
             self.ride_prompt(peer)
+                .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
                 .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.hand_prompt(player))
                 .unwrap_or_default()
         }
     }
@@ -2124,10 +2144,11 @@ impl PlayServer {
                 Self::surfer_appearance()
             } else {
                 let mut look = self.person_appearance();
-                if let (Appearance::Figure { kind, .. }, Some(player)) =
+                if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
                     *kind = player.fighter.figure(&strike);
+                    *color = self.color_of(player, seconds);
                 }
                 look
             };
@@ -2462,7 +2483,10 @@ impl ServerModule for PlayServer {
             };
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
-                if !self.hit_ball(peer) {
+                let guards = player.fighter.bout.is_guarding() && player.holds.is_none();
+                if !self.hit_ball(peer)
+                    && !(guards && self.take_hold(peer, input.seen_tick, context))
+                {
                     self.push_pressed(peer, input.seen_tick, context);
                 }
             }
@@ -2471,7 +2495,9 @@ impl ServerModule for PlayServer {
             };
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
-                self.strike_pressed(peer, f64::from(input.heading_rad));
+                if !self.send_off(peer, &input, context) {
+                    self.strike_pressed(peer, f64::from(input.heading_rad));
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -2496,6 +2522,7 @@ impl ServerModule for PlayServer {
         self.step_surge(context);
         self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         self.step_town(dt, context);
+        self.step_equipment(dt, context);
         self.step_traffic(dt, context);
         self.step_kerb(dt, context);
         self.step_wildlife(dt, context);

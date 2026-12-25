@@ -20,6 +20,7 @@ use ow_bodies::{Bout, Injuries, Region, StrikeRules, landed};
 use ow_character::Mode;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
+use ow_inventory::WornAt;
 use ow_math::{DVec3, SeededRng, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
@@ -78,11 +79,20 @@ impl Fighter {
 
     /// Takes a blow from someone at `from`, facing `facing_rad` themselves
     /// at `at`. Returns where it landed and whether it was blocked.
-    fn takes(&mut self, blow: &Blow, at: Geodetic, facing_rad: f64, rules: &StrikeRules) -> Hit {
+    /// What they wear takes the share `guards` gives of a blow to a region.
+    fn takes(
+        &mut self,
+        blow: &Blow,
+        at: Geodetic,
+        facing_rad: f64,
+        guards: impl Fn(Region) -> f64,
+        rules: &StrikeRules,
+    ) -> Hit {
         let (east, north) = way_to(at, blow.from);
         let faces = wrap_angle(east.atan2(north) - facing_rad).abs() <= GUARD_COVERS_RAD;
         let blocked = faces && self.bout.is_guarding();
         let (region, share) = landed(blow.roll, blow.low, blow.strength, blocked, rules);
+        let share = share * (1.0 - guards(region).clamp(0.0, 1.0));
         self.injuries.harm(region, share);
         Hit {
             region,
@@ -93,20 +103,30 @@ impl Fighter {
 }
 
 /// A blow as it lands.
-struct Blow {
-    from: Geodetic,
-    heading_rad: f64,
-    low: bool,
+pub(super) struct Blow {
+    pub(super) from: Geodetic,
+    pub(super) heading_rad: f64,
+    pub(super) low: bool,
     /// The striker's share of their usual strength, 0 to 1.
-    strength: f64,
-    roll: f64,
+    pub(super) strength: f64,
+    pub(super) roll: f64,
 }
 
 /// What a blow did.
-struct Hit {
-    region: Region,
-    share: f64,
-    blocked: bool,
+pub(super) struct Hit {
+    pub(super) region: Region,
+    pub(super) share: f64,
+    pub(super) blocked: bool,
+}
+
+/// What someone answers to: which way it came from, what the law makes of
+/// it, and what the player did, as a sentence says it.
+pub(super) struct Dealt {
+    /// The compass direction it went, in radians.
+    pub(super) heading_rad: f64,
+    /// The attention it draws.
+    pub(super) heat: f64,
+    pub(super) did: &'static str,
 }
 
 /// What has come of blows in a session, kept as a resource of the server's
@@ -162,7 +182,7 @@ fn sent_back(at: Geodetic, heading_rad: f64, facing_rad: f64, rules: &StrikeRule
 
 impl Person {
     /// Whether they strike back when they are struck.
-    fn is_bold(&self, rules: &StrikeRules) -> bool {
+    pub(super) fn is_bold(&self, rules: &StrikeRules) -> bool {
         self.identity.traits.boldness > rules.stands_ground_above
     }
 
@@ -227,7 +247,12 @@ impl Person {
         if self.ragdoll.is_some() {
             return;
         }
-        let wanted = self.fighter.figure(rules);
+        let wanted = if self.composure.is_held() {
+            // Struggling.
+            StandIn::Guarding
+        } else {
+            self.fighter.figure(rules)
+        };
         if let Some(Appearance::Figure { kind, .. }) = world.get_mut::<Appearance>(self.entity)
             && *kind != wanted
         {
@@ -250,14 +275,20 @@ impl Town {
     }
 
     /// Whom a player's blow reaches, as things stood at the tick `seen`.
-    fn struck_by(&self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<usize> {
+    fn struck_by(
+        &self,
+        from: Geodetic,
+        heading_rad: f64,
+        seen: u64,
+        rules: &StrikeRules,
+    ) -> Option<usize> {
         self.people
             .iter()
             .enumerate()
             .filter(|(_, person)| person.composure.can_be_knocked())
             .filter_map(|(index, person)| {
                 let stood = person.trail.at(seen).unwrap_or(person.place);
-                Some((index, reaches(from, heading_rad, stood, &self.strike)?))
+                Some((index, reaches(from, heading_rad, stood, rules)?))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(index, _)| index)
@@ -266,7 +297,7 @@ impl Town {
 
 impl PlayServer {
     /// Whether a player is on their feet with their hands free.
-    fn has_hands_free(player: &super::Player) -> bool {
+    pub(in crate::play::server) fn has_hands_free(player: &super::Player) -> bool {
         player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
@@ -282,14 +313,18 @@ impl PlayServer {
         let rules = self.town.strike;
         if let Some(player) = self.players.get_mut(&peer)
             && Self::has_hands_free(player)
-            && player.fighter.bout.begin(rules.every_s, &rules)
+            && player.holds.is_none()
+            && player.fighter.bout.begin(
+                rules.every_s * player.inventory.swing(&self.town.catalogue).wait_times,
+                &rules,
+            )
         {
             player.character.facing_rad = heading_rad;
         }
     }
 
     /// A number from 0 to 1 for where the next blow lands.
-    fn blow_roll(&mut self) -> f64 {
+    pub(super) fn blow_roll(&mut self) -> f64 {
         self.town.blows += 1;
         SeededRng::new(BLOWS_SEED).fork(self.town.blows).next_f64()
     }
@@ -357,11 +392,16 @@ impl PlayServer {
         seen: u64,
         context: &mut ServerContext<'_>,
     ) {
-        let rules = self.town.strike;
-        let conflict = self.town.conflict;
         let roll = self.blow_roll();
         let Some(player) = self.players.get(&peer) else {
             return;
+        };
+        // What is in the hand reaches farther and strikes harder.
+        let swing = player.inventory.swing(&self.town.catalogue);
+        let rules = StrikeRules {
+            reach_m: self.town.strike.reach_m + swing.reach_m,
+            harm: self.town.strike.harm * swing.harm_times,
+            ..self.town.strike
         };
         let blow = Blow {
             from: player.place,
@@ -372,7 +412,7 @@ impl PlayServer {
         };
         let person_m = self
             .town
-            .struck_by(blow.from, blow.heading_rad, seen)
+            .struck_by(blow.from, blow.heading_rad, seen, &rules)
             .and_then(|index| {
                 Some((
                     index,
@@ -395,7 +435,7 @@ impl PlayServer {
             && person_m.is_none_or(|(_, person_m)| far < person_m)
         {
             self.town.strike_watch.landed += 1;
-            self.strike_player(other, &blow, "Another player", context);
+            self.strike_player(other, &blow, "Another player", &rules, context);
             return;
         }
         let Some((index, _)) = person_m else {
@@ -404,13 +444,39 @@ impl PlayServer {
         let Some(person) = self.town.people.get_mut(index) else {
             return;
         };
+        let (at, facing_rad) = (person.place, person.heading_rad);
+        let hit = person.fighter.takes(&blow, at, facing_rad, |_| 0.0, &rules);
+        let dealt = Dealt {
+            heading_rad: blow.heading_rad,
+            heat: self.town.law.strike_heat * swing.harm_times.max(1.0),
+            did: "struck",
+        };
+        self.person_answers(peer, index, &hit, &dealt, context);
+    }
+
+    /// Someone a player has struck, by hand or from afar, goes down, strikes
+    /// back or runs, and the law hears of it.
+    pub(super) fn person_answers(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        hit: &Hit,
+        dealt: &Dealt,
+        context: &mut ServerContext<'_>,
+    ) {
+        let rules = self.town.strike;
+        let conflict = self.town.conflict;
+        let Some(person) = self.town.people.get_mut(index) else {
+            return;
+        };
         let name = given(&person.identity).to_owned();
         let at = person.place;
-        let hit = person.fighter.takes(&blow, at, person.heading_rad, &rules);
         let floored = person.fighter.injuries.floors(&rules);
         let mut fights = false;
         if floored {
-            person.is_floored(blow.heading_rad, &conflict, &rules);
+            person.is_floored(dealt.heading_rad, &conflict, &rules);
+        } else if person.composure.is_held() {
+            // They can do neither.
         } else if person.is_bold(&rules) {
             person.composure = Composure::Fighting {
                 left_s: rules.cools_after_s.max(0.0),
@@ -421,19 +487,20 @@ impl PlayServer {
         }
         // Whoever does not strike back runs, and so do those who saw it.
         self.town.frighten(at, conflict.push_seen_within_m);
-        let follows = self.offend(peer, self.town.law.strike_heat, context);
+        let follows = self.offend(peer, dealt.heat, context);
         let watch = &mut self.town.strike_watch;
         watch.landed += 1;
         watch.blocked += u32::from(hit.blocked);
         watch.floored += u32::from(floored);
+        let how = dealt.did;
         let did = if hit.blocked {
             format!("{name} blocked your blow.")
         } else if floored {
             format!("{name} is down, and will come round.")
         } else if fights {
-            format!("You struck {name}, who strikes back.")
+            format!("You {how} {name}, who comes at you.")
         } else {
-            format!("You struck {name}, who runs.")
+            format!("You {how} {name}, who runs.")
         };
         let now = context.clock.simulated_seconds();
         if let Some(player) = self.players.get_mut(&peer) {
@@ -501,42 +568,42 @@ impl PlayServer {
                 strength,
                 roll: self.blow_roll(),
             };
-            self.strike_player(peer, &blow, &name, context);
+            self.strike_player(peer, &blow, &name, &rules, context);
         }
     }
 
     /// A blow lands on a player.
-    fn strike_player(
+    pub(super) fn strike_player(
         &mut self,
         peer: PeerId,
         blow: &Blow,
         by: &str,
+        rules: &StrikeRules,
         context: &mut ServerContext<'_>,
     ) {
-        let rules = self.town.strike;
+        let usual_harm = self.town.strike.harm;
         let full = self.character_rules.health;
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
         let facing_rad = player.character.facing_rad;
-        let hit = player.fighter.takes(blow, player.place, facing_rad, &rules);
+        let (inventory, catalogue) = (&player.inventory, &self.town.catalogue);
+        let guards = |region| inventory.guards(worn_over(region), catalogue);
+        let hit = player
+            .fighter
+            .takes(blow, player.place, facing_rad, guards, rules);
         // A blow never takes the last of anyone's health.
         let least = rules.health_least.clamp(0.0, 1.0) * full;
-        let cost = rules.health_cost.max(0.0) * full * hit.share / rules.harm.max(1e-6);
+        let cost = rules.health_cost.max(0.0) * full * hit.share / usual_harm.max(1e-6);
         let left = (player.character.health - cost).max(least);
         player.character.health = player.character.health.min(left);
-        let floored = player.fighter.injuries.floors(&rules);
+        let floored = player.fighter.injuries.floors(rules);
         if floored {
             player.composure = Composure::Down {
                 left_s: rules.out_seconds.max(0.0),
             };
-            player.fall = Some(sent_back(
-                player.place,
-                blow.heading_rad,
-                facing_rad,
-                &rules,
-            ));
-            player.fighter.injuries.come_round(&rules);
+            player.fall = Some(sent_back(player.place, blow.heading_rad, facing_rad, rules));
+            player.fighter.injuries.come_round(rules);
             player.fighter.bout.call_off();
         }
         let said = if hit.blocked {
@@ -605,6 +672,15 @@ impl PlayServer {
             },
         );
         true
+    }
+}
+
+/// Where what guards a region is worn.
+fn worn_over(region: Region) -> WornAt {
+    match region {
+        Region::Head => WornAt::Head,
+        Region::Torso | Region::Arms => WornAt::Body,
+        Region::Legs => WornAt::Legs,
     }
 }
 

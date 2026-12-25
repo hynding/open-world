@@ -214,6 +214,8 @@ pub struct Item {
     pub price_cents: i64,
     /// What using it does.
     pub effect: Effect,
+    /// How many are sold together, for the price of that many.
+    pub pack: u32,
     /// The kinds of shop that sell it, by their words.
     pub sold_by: Vec<String>,
     /// How it looks, when it is more than something in a bag.
@@ -457,9 +459,10 @@ strikes smart 0.15
 sold-by sport general
 
 item rubber-balls
-name Rubber ball for a slingshot
+name Rubber balls
 mass 0.006
 price 0.25
+pack 20
 look round 0.03 0.03 0.03 0.5 0.12 0.1
 flies 0.01 0.47 0.5
 strikes smart 0.35
@@ -475,9 +478,10 @@ fires rubber-balls 38 0.9
 sold-by sport
 
 item paint-balls
-name Paint ball
+name Paint balls
 mass 0.003
 price 0.10
+pack 100
 look round 0.03 0.03 0.03 0.85 0.1 0.45
 flies 0.0086 0.47 0
 strikes paint
@@ -703,7 +707,7 @@ impl Catalogue {
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
     /// `light METRES` and `mend SHARE`.
     ///
-    /// What can be held, worn, thrown or fired says so with more lines:
+    /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
     /// `look box|round WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
     /// head|body|legs SHARE_GUARDED`, `swing HARM_TIMES REACH_METRES
     /// WAIT_TIMES`, `flies RADIUS_METRES DRAG BOUNCE` followed by `strikes
@@ -763,6 +767,7 @@ impl Catalogue {
                         mass_kg: 0.0,
                         price_cents: 0,
                         effect: Effect::None,
+                        pack: 1,
                         sold_by: Vec::new(),
                         look: None,
                         held: false,
@@ -796,6 +801,11 @@ impl Catalogue {
                     seen[2] = true;
                 }
                 "effect" => item.effect = effect(rest).map_err(problem)?,
+                "pack" => {
+                    item.pack = rest.parse().ok().filter(|pack| *pack > 0).ok_or_else(|| {
+                        problem(format!("a pack is a number from 1, not {rest:?}"))
+                    })?;
+                }
                 "look" => item.look = Some(look(rest).map_err(problem)?),
                 "held" => {
                     ends(rest.split_whitespace()).map_err(problem)?;
@@ -945,6 +955,7 @@ mod tests {
             ("item a\nflies 0 1 1", 2, "radius"),
             ("item a\nfires b", 2, "speed"),
             ("item a\nheld tight", 2, "too many"),
+            ("item a\npack 0", 2, "from 1"),
             (
                 "item a\nname A\nmass 1\nprice 1\ncolour red",
                 5,
