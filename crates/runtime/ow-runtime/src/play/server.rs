@@ -2385,7 +2385,7 @@ impl ServerModule for PlayServer {
         if places.is_empty() {
             places.push(self.config.start);
         }
-        {
+        context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
             if self.config.lockstep || self.config.record {
                 ports.geodata.settle();
@@ -2396,7 +2396,7 @@ impl ServerModule for PlayServer {
                 ports.physics.as_mut(),
                 ports.telemetry.as_mut(),
             );
-        }
+        });
 
         // Gravity points at the middle of the Earth from where play is, and
         // the physics origin stays near it.
@@ -2482,26 +2482,36 @@ impl ServerModule for PlayServer {
             }
         }
 
-        self.drive(&inputs, dt as f32, context);
-        self.step_crafts(&inputs, dt, context);
-        self.step_special(&inputs, dt, context);
-        self.step_surf(&inputs, context);
-        self.step_rides(&inputs, dt, context);
-        self.step_landmarks(context);
-        self.step_bus_riders(&inputs, context);
-        self.step_limp_players(dt, context);
-        self.walk(&inputs, dt, context);
-        self.step_courts(&inputs, dt, context);
-        self.step_quake(context);
-        self.step_surge(context);
-        self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
-        self.step_town(dt, context);
-        self.step_traffic(dt, context);
-        self.step_kerb(dt, context);
-        self.step_wildlife(dt, context);
-        self.step_pets(dt, context);
-        self.step_fishing(dt, context);
-        self.step_damage(dt, context);
+        context.timed("play.vehicles", |context| {
+            self.drive(&inputs, dt as f32, context);
+            self.step_crafts(&inputs, dt, context);
+            self.step_special(&inputs, dt, context);
+            self.step_surf(&inputs, context);
+            self.step_rides(&inputs, dt, context);
+            self.step_landmarks(context);
+            self.step_bus_riders(&inputs, context);
+        });
+        context.timed("play.walk", |context| {
+            self.step_limp_players(dt, context);
+            self.walk(&inputs, dt, context);
+        });
+        context.timed("play.events", |context| {
+            self.step_courts(&inputs, dt, context);
+            self.step_quake(context);
+            self.step_surge(context);
+            self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
+        });
+        context.timed("play.town", |context| self.step_town(dt, context));
+        context.timed("play.traffic", |context| {
+            self.step_traffic(dt, context);
+            self.step_kerb(dt, context);
+        });
+        context.timed("play.animals", |context| {
+            self.step_wildlife(dt, context);
+            self.step_pets(dt, context);
+            self.step_fishing(dt, context);
+        });
+        context.timed("play.damage", |context| self.step_damage(dt, context));
         for player in self.players.values_mut() {
             if let Some(Air::Jetpack(pack)) = &player.air {
                 player.tank_kg = pack.fuel_kg.max(0.0);

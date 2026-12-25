@@ -1178,7 +1178,9 @@ impl ClientModule for EarthViewer {
         let view = self.camera.view(context.viewport);
         self.inbox.collect(context.ports);
         if let Some(terrain) = &mut self.terrain {
-            terrain.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.terrain", |ports| {
+                terrain.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = terrain.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
@@ -1200,7 +1202,9 @@ impl ClientModule for EarthViewer {
                     );
                 }
             }
-            built.update(context.ports, &mut self.inbox, &view, error_scale);
+            context.ports.timed("client.built", |ports| {
+                built.update(ports, &mut self.inbox, &view, error_scale);
+            });
             let stats = built.stats();
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("built.tiles_shown", stats.shown as f64);
@@ -1240,6 +1244,7 @@ impl ClientModule for EarthViewer {
         }
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
+        let span = context.ports.telemetry.begin_span("client.interface");
         let _ = context.ports.ui.submit(self.interface(
             &view,
             context.viewport,
@@ -1248,6 +1253,7 @@ impl ClientModule for EarthViewer {
             context.session,
             context.snapshot,
         ));
+        context.ports.telemetry.end_span(span);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);

@@ -102,6 +102,15 @@ pub struct ClientPorts {
 }
 
 impl ClientPorts {
+    /// Does `work` inside a timing span, so a profiler can tell one part
+    /// of a module from another.
+    pub fn timed<T>(&mut self, name: &str, work: impl FnOnce(&mut Self) -> T) -> T {
+        let span = self.telemetry.begin_span(name);
+        let done = work(self);
+        self.telemetry.end_span(span);
+        done
+    }
+
     /// A full set of null adapters, with a network endpoint connected to nobody.
     pub fn null() -> Self {
         Self {
