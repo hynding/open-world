@@ -13,6 +13,7 @@
 mod camera;
 mod handling;
 mod motor;
+mod rest;
 mod rope;
 mod tuning;
 
@@ -21,5 +22,6 @@ pub use handling::HandlingRules;
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };
+pub use rest::RestRules;
 pub use rope::{GrappleRules, Rope};
 pub use tuning::CharacterRules;

@@ -1,7 +1,7 @@
 //! The headless check of tools, throwing and firing, nets and holds.
 //!
-//! A player who carries one of everything mends a car by hand, puts a
-//! thing down and picks it up again, lights a torch, puts on a helmet, and
+//! A player who carries one of everything mends and paints a car by
+//! hand, puts a thing down and picks it up again, lights a torch, puts on a helmet, and
 //! throws a ball that must come down where a ball would. Then they go after
 //! people on the street: a slingshot must smart, paint must mark, a net must
 //! hold someone and fall off them, and someone taken hold of must go where
@@ -17,11 +17,12 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, PlayerStatus, SaveGame};
 
 /// What the player carries, and how many of each.
-const CARRIED: [(&str, u32); 11] = [
+const CARRIED: [(&str, u32); 12] = [
     ("tennis-ball", 3),
     ("torch", 1),
     ("cycle-helmet", 1),
     ("repair-kit", 1),
+    ("car-paint-blue", 1),
     ("slingshot", 1),
     ("rubber-balls", 60),
     ("paint-marker", 1),
@@ -271,6 +272,19 @@ pub fn check_equipment(
     expect(seen.mended == 1, || {
         format!("a car at {car:?} was not mended: {:?}", told.panel)
     })?;
+
+    // And paint it. It stays that colour, and the kind it was made as.
+    let told = from_bag(&mut session, "Car paint, blue", false)?;
+    let seen: EquipmentWatch = resource(&session);
+    session.run("the game being kept", 2.0)?;
+    let look = resource::<SaveGame>(&session).car.and_then(|car| car.look);
+    expect(
+        seen.cars_painted == 1
+            && look.is_some_and(|look| {
+                look.now_rgb[2] > look.now_rgb[0] && look.made_rgb[0] > look.made_rgb[2]
+            }),
+        || format!("the car was not painted: {look:?}, {:?}", told.panel),
+    )?;
 
     // A slingshot smarts.
     from_bag(&mut session, "Slingshot", false)?;

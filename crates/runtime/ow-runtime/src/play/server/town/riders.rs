@@ -191,7 +191,7 @@ impl Town {
     ) {
         let mut boards: Vec<(usize, u64)> = Vec::new();
         for (index, person) in self.people.iter_mut().enumerate() {
-            let calm = person.composure == Composure::Calm;
+            let calm = person.composure == Composure::Calm && person.hired.is_none();
             if !calm || person.crossing.is_some() {
                 person.at_stop = None;
                 continue;

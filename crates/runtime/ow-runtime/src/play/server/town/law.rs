@@ -14,7 +14,7 @@ use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{SearchEnd, Standing, Thrown};
+use ow_agents::{Deed, SearchEnd, Standing, Thrown};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
@@ -101,8 +101,8 @@ impl Town {
 
     /// Pushes over whoever stands nearest in front of someone at
     /// `from` facing `heading_rad`, as things stood at the tick `seen`, or
-    /// now when it is 0. Returns where that person stands.
-    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<Geodetic> {
+    /// now when it is 0. Returns where that person stands and their number.
+    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<(Geodetic, u64)> {
         let rules = self.conflict;
         let (ahead_east, ahead_north) = heading_rad.sin_cos();
         let index = self.in_front(from, heading_rad, seen)?;
@@ -124,7 +124,7 @@ impl Town {
             facing_rad: person.heading_rad,
         });
         person.heading_rad = heading_rad;
-        Some(person.place)
+        Some((person.place, person.id))
     }
 
     /// A place on a road about `from_m` metres from `player`, for an
@@ -211,12 +211,13 @@ impl PlayServer {
         if !on_foot {
             return;
         }
-        let Some(at) = self
+        let Some((at, id)) = self
             .town
             .push(player.place, player.character.facing_rad, seen_tick)
         else {
             return;
         };
+        self.note_deed(peer, id, Deed::Harmed);
         self.town.law_watch.pushes += 1;
         let within_m = self.town.conflict.push_seen_within_m;
         let ran = self.town.frighten(at, within_m);

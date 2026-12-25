@@ -12,7 +12,7 @@ use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::{Fall, Falling, Ragdoll};
 use crate::play::server::struck::{HURTS_MOST, HURTS_MOST_M_S, Knocked, Oncoming};
-use ow_agents::{Composure, ConflictRules, Thrown};
+use ow_agents::{Composure, ConflictRules, Deed, Thrown};
 use ow_bodies::{BodyPlan, RagdollRules, Region};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
@@ -225,6 +225,7 @@ impl Town {
                 person.heading_rad = moving.x.atan2(-moving.z);
                 knocked.push(Knocked {
                     by: vehicle.by,
+                    id: Some(person.id),
                     name: vehicle.name,
                     at: person.place,
                     speed_m_s,
@@ -240,7 +241,8 @@ impl Town {
         let rules = self.conflict;
         let mut ran = 0;
         for person in &mut self.people {
-            if apart(at, person.place).0 > within_m {
+            // Whoever is along stays by whom they go with.
+            if apart(at, person.place).0 > within_m || person.hired.is_some() {
                 continue;
             }
             let started = person.composure.frighten(&rules);
@@ -415,6 +417,9 @@ impl PlayServer {
             let ran = self.town.frighten(blow.at, rules.flee_within_m);
             let fine_cents = (rules.fine_dollars.max(0.0) * 100.0).round() as i64;
             let peer = blow.by;
+            if let (Some(peer), Some(id)) = (peer, blow.id) {
+                self.note_deed(peer, id, Deed::Harmed);
+            }
             let follows = match peer {
                 Some(peer) => self.offend(peer, self.town.law.knock_heat, context),
                 None => "",

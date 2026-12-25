@@ -12,6 +12,7 @@
 
 mod by_hand;
 
+use super::bench::Bench;
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
@@ -155,7 +156,7 @@ pub struct DamageWatch {
 }
 
 /// Something that stands: its tile and what it is there.
-type StandingKey = (TileId, ObjectKey);
+pub(super) type StandingKey = (TileId, ObjectKey);
 
 /// What stands on a trunk or a post.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,8 +165,9 @@ pub(in crate::play) enum Top {
     Crown(TreeKind, f64),
     /// The lamp of a street light.
     Lamp,
-    /// Nothing: it is one of the things that stand along a street.
-    Fitting(FittingKind),
+    /// Nothing: it is one of the things that stand along a street, facing a
+    /// compass direction in radians.
+    Fitting(FittingKind, f64),
     /// Nothing: it is a length of wall, fence or hedge, whose foot is its middle.
     Panel(Side),
     /// The arm of a timber pole.
@@ -243,7 +245,7 @@ impl Top {
     fn material(self) -> Material {
         match self {
             Top::Crown(..) => Material::Plant,
-            Top::Lamp | Top::Fitting(_) => Material::Aluminium,
+            Top::Lamp | Top::Fitting(..) => Material::Aluminium,
             Top::Panel(side) => side.material(),
             Top::Wires => Material::Wood,
         }
@@ -254,7 +256,7 @@ impl Top {
         match self {
             Top::Crown(..) => "tree",
             Top::Lamp => "street light",
-            Top::Fitting(kind) => kind.name(),
+            Top::Fitting(kind, _) => kind.name(),
             Top::Panel(side) => side.words(),
             Top::Wires => "power pole",
         }
@@ -283,7 +285,7 @@ pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
             ObjectKey::new(ObjectKind::Prop, thing.number),
             (thing.point, thing.base_m),
             (radius_m, high, high),
-            Top::Fitting(thing.kind),
+            Top::Fitting(thing.kind, thing.heading_rad),
         )
     });
     let sides = panels(tile).into_iter().map(panel_post);
@@ -350,7 +352,9 @@ impl Trunk {
                     * self.top.material().density_kg_m3()
             }
             Top::Lamp => POST_FOOT_KG,
-            Top::Fitting(kind) => (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG),
+            Top::Fitting(kind, _) => {
+                (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG)
+            }
             Top::Panel(side) => side.breaking_kg(self.height_m),
             Top::Wires => {
                 std::f64::consts::PI
@@ -609,6 +613,20 @@ impl Damage {
         Some(trunk)
     }
 
+    /// The benches that stand near the players.
+    pub(super) fn benches(&self) -> impl Iterator<Item = Bench> + '_ {
+        self.trunks
+            .iter()
+            .filter_map(|(key, trunk)| match trunk.top {
+                Top::Fitting(FittingKind::Bench, heading_rad) => Some(Bench {
+                    key: *key,
+                    foot: trunk.foot,
+                    heading_rad,
+                }),
+                _ => None,
+            })
+    }
+
     /// How many trees near the players have trunks to run into.
     pub(super) fn trunk_count(&self) -> usize {
         self.trunks.len()
@@ -697,7 +715,7 @@ impl Damage {
             ^ u64::from(key.1.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let across = (trunk.radius_m * 2.0) as f32;
         let whole = Vec3::new(across, trunk.bare_m as f32, across);
-        if let Top::Fitting(kind) = trunk.top {
+        if let Top::Fitting(kind, _) = trunk.top {
             let (long, wide, high) = kind.size_m();
             let whole = Vec3::new(long as f32, high as f32, wide as f32);
             let [red, green, blue] = kind.color().map(|value| {
@@ -958,6 +976,7 @@ impl PlayServer {
                 .errand
                 .as_ref()
                 .map(|errand| errand.kept(simulated_seconds)),
+            regard: super::handover::kept_regard(&player.regard),
             damage: self.damage.book.clone(),
             car: self
                 .cars
@@ -969,6 +988,7 @@ impl PlayServer {
                     height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
                     heading_rad: unit.heading_rad,
                     health: unit.health.clamp(0.0, 1.0) as f32,
+                    look: Some(unit.look),
                 }),
         })
     }

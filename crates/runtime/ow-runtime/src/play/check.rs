@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod animals;
 mod attempt;
+mod bench;
 mod blackout;
 mod body_lead;
 mod breach;
@@ -34,6 +35,7 @@ mod bridge;
 mod bus;
 mod challenge;
 mod collide;
+mod company;
 mod course;
 mod craft_lead;
 mod crossing;
@@ -86,6 +88,7 @@ mod wheel;
 
 pub use animals::{AnimalsReport, check_animals};
 pub use attempt::{Attempt, attempt_scenario};
+pub use bench::{BenchReport, check_bench};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
@@ -93,6 +96,7 @@ pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
+pub use company::{CompanyReport, check_company};
 pub use course::{CourseReport, check_course};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -334,6 +338,9 @@ pub(super) struct Coast {
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
+    /// Where a bench stands, in metres east and north of the start, if one
+    /// does.
+    bench_at_m: Option<(f64, f64)>,
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
@@ -399,6 +406,7 @@ impl Coast {
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
             bus_road: false,
+            bench_at_m: None,
             deck_north_m: None,
         })
     }
@@ -837,6 +845,19 @@ impl Coast {
             {
                 things.roads.extend(self.crossing_roads());
             }
+            if let Some((east_m, north_m)) = self.bench_at_m {
+                let at = self.place(east_m, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.standing.push(Standing {
+                        kind: FittingKind::Bench,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                    });
+                }
+            }
             if self.bus_road
                 && id
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
@@ -985,6 +1006,7 @@ impl ClientModule for Scripted {
                             kind: StandIn::Person
                                 | StandIn::Striking
                                 | StandIn::Guarding
+                                | StandIn::Sitting
                                 | StandIn::Torso,
                             ..
                         }

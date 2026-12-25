@@ -10,7 +10,7 @@
 use super::{Person, Town, apart, given, offset};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
-use ow_agents::Composure;
+use ow_agents::{Composure, Deed};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::Transform;
 use ow_port_net::PeerId;
@@ -94,6 +94,7 @@ impl PlayServer {
             return false;
         };
         let (id, name, at) = (person.id, given(&person.identity).to_owned(), person.place);
+        self.note_deed(peer, id, Deed::Held);
         let within_m = self.town.conflict.push_seen_within_m;
         self.town.frighten(at, within_m);
         let follows = self.offend(peer, self.town.law.push_heat, context);

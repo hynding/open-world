@@ -95,6 +95,14 @@ pub(super) struct HeldAcross {
 /// the other a little behind.
 const CLOCK_SLACK_S: f64 = 1.0;
 
+/// What people think of a player, as it is kept.
+pub(super) fn kept_regard(regard: &ow_agents::Regard) -> Vec<(u64, f32)> {
+    regard
+        .all()
+        .map(|(id, thinks)| (id, thinks as f32))
+        .collect()
+}
+
 impl PlayServer {
     /// Shows each neighbour the players near the edge shared with it,
     /// and what they drive or ride, a few times a second.
@@ -538,6 +546,12 @@ impl PlayServer {
                     errand: handover
                         .errand
                         .map(|kept| super::town::Errand::taken_up(kept, seconds)),
+                    regard: ow_agents::Regard::kept(
+                        handover
+                            .regard
+                            .iter()
+                            .map(|(id, thinks)| (*id, f64::from(*thinks))),
+                    ),
                     car: None,
                     brought: handover.car,
                     rode: handover.ride,
@@ -607,12 +621,13 @@ impl PlayServer {
                 None,
                 car.heading_rad,
                 f64::from(car.health),
-                super::CAR_COLOR,
+                super::opaque(car.look.made_rgb),
                 context,
             ) else {
                 continue;
             };
             self.arriving.remove(&peer);
+            self.paint_car(index, car.look.now_rgb, context);
             let mut going = Vec3::ZERO;
             if let Some(unit) = self.cars.get_mut(index) {
                 unit.car.speed_m_s = car.speed_m_s;
@@ -776,6 +791,7 @@ impl PlayServer {
                     .collect(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
+                regard: kept_regard(&player.regard),
                 car: player
                     .driving
                     .and_then(|index| self.cars.get(index))
@@ -783,6 +799,7 @@ impl PlayServer {
                         heading_rad: unit.heading_rad,
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
+                        look: unit.look,
                     }),
                 ride,
             };
@@ -992,6 +1009,7 @@ mod tests {
                 belongings: Vec::new(),
                 in_use: Vec::new(),
                 errand: None,
+                regard: Vec::new(),
                 car: None,
                 ride: Some(ride),
             }

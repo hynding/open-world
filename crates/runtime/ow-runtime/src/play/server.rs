@@ -16,13 +16,14 @@ use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
 use ow_session::{
-    Appearance, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
+    Appearance, CarLook, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
     ServerArea, StandIn,
 };
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod beast;
+mod bench;
 mod breach;
 mod course;
 pub(crate) mod craft;
@@ -59,6 +60,7 @@ mod volley;
 pub(crate) mod weather;
 mod wildlife;
 
+pub use bench::BenchWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -80,7 +82,7 @@ pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
-pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
+pub use town::{CompanyWatch, ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use trains::TrainWatch;
@@ -291,6 +293,8 @@ struct Player {
     lifts: Option<haul::Load>,
     /// The errand they are on.
     errand: Option<town::Errand>,
+    /// What people think of them.
+    regard: ow_agents::Regard,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -337,6 +341,8 @@ struct Player {
     seat: Option<rides::Seat>,
     /// The place on a train they are in, if they are in one.
     berth: Option<trains::Berth>,
+    /// The bench they sit on, if they do.
+    sits: Option<bench::Sits>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The number of the last wave they caught: nobody catches the same
@@ -377,6 +383,8 @@ struct CarUnit {
     heading_rad: f64,
     /// The share of its strength the car has left, 0 to 1.
     health: f64,
+    /// What colour it is.
+    look: CarLook,
     /// True while a mending that has been paid for is under way.
     mending: bool,
     /// True once the car has been driven off to a neighbouring server.
@@ -403,6 +411,8 @@ struct Parked {
     inventory: Inventory,
     /// The errand they were on.
     errand: Option<town::Errand>,
+    /// What people think of them.
+    regard: ow_agents::Regard,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -653,6 +663,8 @@ pub struct PlayServer {
     /// The sea's waves and what raises them.
     swell: swell::Swell,
     /// How bodies fall limp.
+    /// How sitting down does someone good.
+    rest_rules: ow_character::RestRules,
     ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
@@ -717,6 +729,11 @@ pub struct PlayServer {
     load_problem: Option<String>,
 }
 
+/// A colour of red, green and blue as one that nothing shows through.
+fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
+    [red, green, blue, 1.0]
+}
+
 impl PlayServer {
     /// A play session that has not started yet.
     pub fn new(mut config: PlayConfig) -> Self {
@@ -760,6 +777,8 @@ impl PlayServer {
         let mut gear = GearRules::preset(config.arcade);
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
+        let mut hire_rules = ow_economy::HireRules::default();
+        let mut regard_rules = ow_agents::RegardRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
@@ -773,6 +792,7 @@ impl PlayServer {
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
+        let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
@@ -794,6 +814,8 @@ impl PlayServer {
             .and_then(|()| gear.apply(&rules))
             .and_then(|()| economy.apply(&rules))
             .and_then(|()| work_rules.apply(&rules))
+            .and_then(|()| hire_rules.apply(&rules))
+            .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
@@ -807,6 +829,7 @@ impl PlayServer {
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
+            .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
@@ -845,7 +868,7 @@ impl PlayServer {
             gear,
             town: Town::new(
                 economy,
-                work_rules,
+                (work_rules, hire_rules, regard_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -872,6 +895,7 @@ impl PlayServer {
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
             swell: swell::Swell::new(sea_rules),
+            rest_rules,
             ragdoll_rules,
             view_rules,
             lobby_rules,
@@ -1111,16 +1135,26 @@ impl PlayServer {
             Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
         let mut inventory = self.starting_inventory();
         let mut errand = None;
+        let mut regard = ow_agents::Regard::default();
         let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
         if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
             character.health = f64::from(save.health) * self.character_rules.health;
-            inventory = Inventory::new(save.money_cents, inventory.capacity_kg);
+            // Whoever helped carry it does not come along, so it may be more
+            // than there is room for. Nothing of it is lost for that.
+            let room_kg = inventory.capacity_kg;
+            inventory = Inventory::new(save.money_cents, f64::INFINITY);
             for (item, count) in &save.belongings {
                 // A thing the catalogue no longer lists is left behind.
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
+            inventory.capacity_kg = room_kg;
+            regard = ow_agents::Regard::kept(
+                save.regard
+                    .iter()
+                    .map(|(id, thinks)| (*id, f64::from(*thinks))),
+            );
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
             errand = save
                 .errand
@@ -1154,6 +1188,7 @@ impl PlayServer {
             fighter.injuries = parked.injuries;
             inventory = parked.inventory;
             errand = parked.errand;
+            regard = parked.regard;
             handed = parked.handed;
             back = true;
         }
@@ -1201,6 +1236,7 @@ impl PlayServer {
                 keeps_hold: false,
                 lifts: None,
                 errand,
+                regard,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1226,6 +1262,7 @@ impl PlayServer {
                 surf: None,
                 seat: None,
                 berth: None,
+                sits: None,
                 bus: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
@@ -1297,6 +1334,7 @@ impl PlayServer {
                     injuries: player.fighter.injuries,
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
+                    regard: player.regard.clone(),
                     car: player.driving,
                     brought: None,
                     rode: None,
@@ -1392,6 +1430,7 @@ impl PlayServer {
             place,
             heading_rad,
             health,
+            look: CarLook::as_made([color[0], color[1], color[2]]),
             mending: false,
             gone: false,
         };
@@ -1456,14 +1495,18 @@ impl PlayServer {
             return;
         }
         self.world_spawned = true;
-        let _ = self.put_car(
+        let look = kept.and_then(|car| car.look);
+        let index = self.put_car(
             car_at,
             car_deck_m,
             car_heading_rad,
             car_health,
-            CAR_COLOR,
+            look.map_or(CAR_COLOR, |look| opaque(look.made_rgb)),
             context,
         );
+        if let (Some(index), Some(look)) = (index, look) {
+            self.paint_car(index, look.now_rgb, context);
+        }
         let physics = context.ports.physics.as_mut();
 
         // Loose objects need something to rest on.
@@ -1713,6 +1756,14 @@ impl PlayServer {
         if self.use_bus(peer, context) {
             return;
         }
+        if self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.sits.is_some())
+        {
+            self.use_bench(peer);
+            return;
+        }
         if self.is_aboard(peer) {
             self.use_ride(peer);
             return;
@@ -1751,6 +1802,12 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_bench(peer) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
             return;
         }
         // Somebody else's car comes last: there is one outside most doors.
@@ -1968,6 +2025,9 @@ impl PlayServer {
         if let Some(prompt) = Self::load_prompt(player) {
             return prompt;
         }
+        if let Some(prompt) = self.bench_prompt(player).filter(|_| player.sits.is_some()) {
+            return prompt;
+        }
         if let Some(prompt) = self.bus_prompt(player) {
             return prompt;
         }
@@ -2005,6 +2065,8 @@ impl PlayServer {
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer, seconds))
+                .or_else(|| self.bench_prompt(player))
+                .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.hand_prompt(player))
@@ -2270,7 +2332,9 @@ impl PlayServer {
                 if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = if player.holds.is_some() || player.lifts.is_some() {
+                    *kind = if player.sits.is_some() {
+                        StandIn::Sitting
+                    } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
                         player.fighter.figure(&strike)
@@ -2662,6 +2726,7 @@ impl ServerModule for PlayServer {
             self.step_special(&inputs, dt, context);
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
+            self.step_benches(&inputs, dt, context);
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);

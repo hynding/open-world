@@ -97,6 +97,10 @@ core crate, and any exception to the engineering standards.
 | [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |
 | [0134](0134-loose-things-are-carried-by-force.md) | Loose things are carried by force |
 | [0135](0135-people-give-errands.md) | People give errands |
+| [0136](0136-a-car-tows-another.md) | A car tows another |
+| [0137](0137-paint-and-prices.md) | Cars can be painted and prices move |
+| [0138](0138-people-remember-and-can-be-hired.md) | People remember, and can be hired |
+| [0139](0139-people-sit-on-benches.md) | Players sit down on benches |
 | [0140](0140-wild-plants-are-worked-out-from-the-land.md) | Wild plants are worked out from the land |
 | [0141](0141-rain-feeds-the-land.md) | Rain feeds the plants and the plants feed the animals |
 | [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |

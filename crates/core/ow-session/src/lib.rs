@@ -11,7 +11,9 @@ mod bans;
 mod errand;
 mod handover;
 mod lobby;
+mod look;
 mod moderators;
+mod opinion;
 mod play;
 mod replication;
 mod save;
@@ -32,6 +34,7 @@ pub use lobby::{
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
     Welcome, clean_chat, clean_name,
 };
+pub use look::CarLook;
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     HeldLine, MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity,

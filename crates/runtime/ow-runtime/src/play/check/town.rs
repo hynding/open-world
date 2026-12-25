@@ -114,7 +114,7 @@ pub fn check_town(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TownRepo
     session.run("stopping someone", 0.3)?;
     let greeted = session.status();
     expect(
-        greeted.panel.len() == 7 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
+        greeted.panel.len() == 8 && !greeted.panel[1].is_empty() && greeted.prompt.is_empty(),
         || format!("the person did not answer: {greeted:?}"),
     )?;
     let talked_to = greeted.panel[0].clone();

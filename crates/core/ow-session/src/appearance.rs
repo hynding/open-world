@@ -92,11 +92,14 @@ pub enum StandIn {
     Bus,
     /// A rabbit sitting on the ground, measured as a deer is.
     Rabbit,
+    /// A person sitting as on a bench, measured as they are standing. The
+    /// origin is on the ground under their hips.
+    Sitting,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -119,6 +122,7 @@ impl StandIn {
         Self::Guarding,
         Self::Bus,
         Self::Rabbit,
+        Self::Sitting,
     ];
 }
 

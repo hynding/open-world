@@ -3,7 +3,7 @@
 use super::{Town, apart};
 use crate::ServerContext;
 use crate::play::server::{PlayServer, Player};
-use ow_agents::compass_words;
+use ow_agents::{Deed, Stance, compass_words};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
 use ow_port_net::PeerId;
@@ -18,6 +18,8 @@ const SAME_DOOR_M: f64 = 2.0;
 /// An errand a player is on.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::play::server) struct Errand {
+    /// The number of whoever asked for it.
+    asked_by: u64,
     /// The shop the parcel is for, and its door.
     shop: String,
     door: Geodetic,
@@ -30,6 +32,7 @@ impl Errand {
     /// The errand as it is kept, `now` being the second of play.
     pub(in crate::play::server) fn kept(&self, now: f64) -> KeptErrand {
         KeptErrand {
+            asked_by: self.asked_by,
             shop: self.shop.clone(),
             latitude_rad: self.door.latitude_rad,
             longitude_rad: self.door.longitude_rad,
@@ -42,6 +45,7 @@ impl Errand {
     /// The errand that was kept, gone on with at the second `now` of play.
     pub(in crate::play::server) fn taken_up(kept: KeptErrand, now: f64) -> Self {
         Self {
+            asked_by: kept.asked_by,
             shop: kept.shop,
             door: Geodetic::new(kept.latitude_rad, kept.longitude_rad, kept.height_m),
             pays_cents: kept.pays_cents,
@@ -80,10 +84,11 @@ impl Town {
 }
 
 impl PlayServer {
-    /// Asks someone who stands at `from` for work. Returns what they say.
+    /// Asks the person `asked`, who stands at `from`, for work. Returns what they say.
     pub(super) fn give_errand(
         &mut self,
         peer: PeerId,
+        asked: u64,
         from: Geodetic,
         context: &mut ServerContext<'_>,
     ) -> String {
@@ -109,7 +114,13 @@ impl PlayServer {
         {
             return "I have a parcel to send, but you are carrying too much.".to_owned();
         }
-        let pays_cents = work.pays_cents(far);
+        let friend = player.regard.stance(asked, &self.town.regard) == Stance::Friend;
+        let times = if friend {
+            self.town.regard.friend_pays_times.max(0.0)
+        } else {
+            1.0
+        };
+        let pays_cents = (work.pays_cents(far) as f64 * times).round() as i64;
         let (_, direction) = way(from, door);
         let said = format!(
             "Could you take this parcel to {shop}? It is about {} {direction}. They will give \
@@ -118,6 +129,7 @@ impl PlayServer {
             money_text(pays_cents)
         );
         player.errand = Some(Errand {
+            asked_by: asked,
             shop,
             door,
             pays_cents,
@@ -148,6 +160,11 @@ impl PlayServer {
         }
         player.inventory.remove(PARCEL, 1).ok()?;
         let late = now > errand.due_s;
+        if !late {
+            player
+                .regard
+                .note(errand.asked_by, Deed::Served, &self.town.regard);
+        }
         let given = self.town.work.gives_cents(errand.pays_cents, late);
         player.errand = None;
         player.inventory.money_cents += given;
@@ -192,6 +209,7 @@ mod tests {
     #[test]
     fn an_errand_taken_up_again_has_as_long_left() {
         let errand = Errand {
+            asked_by: 77,
             shop: "Palm Kite Cafe".to_owned(),
             door: Geodetic::from_degrees(34.0, -118.5, 10.0),
             pays_cents: 850,

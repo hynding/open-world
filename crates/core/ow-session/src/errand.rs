@@ -10,6 +10,8 @@ const MAX_LEFT_S: f64 = 366.0 * 86_400.0;
 /// A parcel someone is taking to a shop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeptErrand {
+    /// The number whoever asked for it is known by.
+    pub asked_by: u64,
     /// The name of the shop it is for.
     pub shop: String,
     /// The latitude of the shop's door, in radians.
@@ -39,6 +41,7 @@ impl KeptErrand {
 pub(crate) fn write_errand(to: &mut ByteWriter, errand: Option<&KeptErrand>) {
     to.u8(u8::from(errand.is_some()));
     if let Some(errand) = errand {
+        to.u64(errand.asked_by);
         to.string(&errand.shop);
         to.f64(errand.latitude_rad);
         to.f64(errand.longitude_rad);
@@ -57,6 +60,7 @@ pub(crate) fn read_errand(
         0 => Ok(Some(None)),
         1 => {
             let errand = KeptErrand {
+                asked_by: from.u64()?,
                 shop: from.string()?.to_owned(),
                 latitude_rad: from.f64()?,
                 longitude_rad: from.f64()?,
@@ -77,6 +81,7 @@ mod tests {
     #[test]
     fn an_errand_that_cannot_be_is_told_from_one_that_can() {
         let sound = KeptErrand {
+            asked_by: 77,
             shop: "Palm Kite Cafe".to_owned(),
             latitude_rad: 0.59,
             longitude_rad: -2.07,

@@ -209,8 +209,12 @@ fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [
     push_posed(mesh, w, h, l, floor, color, StandIn::Person);
 }
 
+/// How high a seat is, as a share of the length of the legs of whoever sits
+/// on it.
+const SEAT_SHARE: f32 = 0.55;
+
 /// A person with their arms as a figure of a person has them: at their
-/// sides, one out in a blow, or both up before the face.
+/// sides, one out in a blow, or both up before the face; or sitting.
 fn push_posed(
     mesh: &mut MeshData,
     w: f32,
@@ -226,13 +230,37 @@ fn push_posed(
     let torso_h = h * 0.35;
     let head = h * 0.13;
     let trousers = shade(color, 0.35);
+    // Whoever sits is lower by what their legs reach forward.
+    let floor = if pose == StandIn::Sitting {
+        floor - leg_h * (1.0 - SEAT_SHARE)
+    } else {
+        floor
+    };
     for side in [-1.0, 1.0] {
-        push_box(
-            mesh,
-            Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
-            Vec3::new(w * 0.32, leg_h, l * 0.7),
-            trousers,
-        );
+        if pose == StandIn::Sitting {
+            let (hip, thick) = (floor + leg_h, l * 0.6);
+            let shin_h = leg_h * SEAT_SHARE;
+            let reach = leg_h * 0.5;
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, hip + thick * 0.5, -reach * 0.5),
+                Vec3::new(w * 0.32, thick, reach),
+                trousers,
+            );
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, hip - shin_h * 0.5, -reach + thick * 0.5),
+                Vec3::new(w * 0.3, shin_h, thick),
+                trousers,
+            );
+        } else {
+            push_box(
+                mesh,
+                Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
+                Vec3::new(w * 0.32, leg_h, l * 0.7),
+                trousers,
+            );
+        }
         let thick = w * 0.2;
         let shoulder = floor + leg_h + torso_h * 0.88;
         let (middle, size) = match pose {
@@ -442,7 +470,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
     match kind {
-        StandIn::Person | StandIn::Striking | StandIn::Guarding => {
+        StandIn::Person | StandIn::Striking | StandIn::Guarding | StandIn::Sitting => {
             push_posed(&mut mesh, w, h, l, floor, color, kind);
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
@@ -1022,6 +1050,7 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {

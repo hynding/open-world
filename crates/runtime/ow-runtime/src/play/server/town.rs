@@ -9,6 +9,7 @@
 
 mod aim;
 mod brawl;
+mod company;
 mod crossing;
 mod grip;
 mod knock;
@@ -21,6 +22,7 @@ mod work;
 pub(super) use aim::{Arrival, Target};
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
+pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
@@ -34,16 +36,17 @@ use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
+use company::{Hired, Passenger};
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, Identity, LawRules, Thrown, Topic, Walker, identity, say,
-    share_outdoors,
+    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, Thrown,
+    Topic, Walker, identity, say, share_outdoors,
 };
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
 use ow_character::Mode;
-use ow_economy::{EconomyRules, Shop, ShopKind, TradeError, WorkRules};
+use ow_economy::{EconomyRules, HireRules, Shop, ShopKind, TradeError, WorkRules};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
@@ -239,6 +242,8 @@ struct Person {
     fighter: Fighter,
     /// The player they strike back at.
     foe: Option<PeerId>,
+    /// Whom they go along with, if they are hired.
+    hired: Option<Hired>,
     /// Where they were at each of the last ticks, for judging what a
     /// player across a network saw.
     trail: Trail,
@@ -251,10 +256,19 @@ pub(super) struct Town {
     pub(super) economy: EconomyRules,
     /// What errands pay.
     pub(super) work: WorkRules,
+    /// What people ask to come along.
+    hire: HireRules,
+    /// How people remember what was done to them.
+    regard: RegardRules,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
     riders: Vec<Rider>,
+    /// The people in players' cars, who are out of the world until they get
+    /// out.
+    passengers: Vec<Passenger>,
+    /// Who is along with players.
+    company_watch: CompanyWatch,
     /// What people have done about buses in this session.
     rider_watch: RiderWatch,
     /// Where people wait for buses.
@@ -385,7 +399,7 @@ impl Town {
 
     pub(super) fn new(
         economy: EconomyRules,
-        work: WorkRules,
+        (work, hire, regard): (WorkRules, HireRules, RegardRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -394,9 +408,13 @@ impl Town {
             catalogue: Catalogue::built_in(),
             economy,
             work,
+            hire,
+            regard,
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
+            passengers: Vec::new(),
+            company_watch: CompanyWatch::default(),
             rider_watch: RiderWatch::default(),
             bus_stops: Vec::new(),
             person_size: Vec3::ONE,
@@ -619,6 +637,9 @@ impl Town {
         };
         let stretches = &mut self.stretches;
         self.people.retain_mut(|person| {
+            if person.hired.is_some() {
+                return true;
+            }
             let away = nearest(person.place.to_ecef());
             let slot = stretches
                 .get_mut(&person.tile)
@@ -698,6 +719,7 @@ impl Town {
                         ragdoll: None,
                         fighter: Fighter::default(),
                         foe: None,
+                        hired: None,
                         trail: Trail::default(),
                         entity,
                     });
@@ -729,7 +751,7 @@ impl Town {
             }
         }
         self.people.retain_mut(|person| {
-            let leaves = gone.contains(&person.tile);
+            let leaves = gone.contains(&person.tile) && person.hired.is_none();
             if leaves {
                 person.vanish(physics, world);
             }
@@ -816,7 +838,10 @@ impl Town {
         }
         self.people
             .iter()
-            .filter(|person| !person.composure.is_down() && !person.composure.is_held())
+            .filter(|person| {
+                // Whoever is along steps aside for whom they go with.
+                !person.composure.is_down() && !person.composure.is_held() && person.hired.is_none()
+            })
             .map(|person| person.place.to_ecef())
             .collect()
     }
@@ -863,6 +888,7 @@ impl Town {
                 person.crossing = None;
             }
             if talking.contains(&person.id)
+                || person.hired.is_some()
                 || person.at_stop.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
@@ -953,10 +979,12 @@ impl Town {
             .map(|(index, _)| index)
     }
 
-    /// The person on the street nearest a place and within reach.
+    /// The person on the street nearest a place and within reach who is not
+    /// along with a player.
     fn person_near(&self, place: Geodetic, reach_m: f64) -> Option<&Person> {
         self.people
             .iter()
+            .filter(|person| person.hired.is_none())
             .map(|person| (person, apart(place, person.place)))
             .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
@@ -1116,6 +1144,10 @@ impl PlayServer {
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
+            let passed_s = dt * POPULATE_EVERY_TICKS as f64;
+            for unit in &mut self.town.shops {
+                unit.shop.pass(passed_s, &self.town.economy);
+            }
             self.town.person_size = size;
             self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
@@ -1150,6 +1182,7 @@ impl PlayServer {
 
         self.step_knocks(dt, context);
         self.step_law(dt, context);
+        self.step_company(dt, context);
 
         let mut in_the_way: Vec<Geodetic> = self.players.values().map(|p| p.place).collect();
         in_the_way.extend(self.car_spots());
@@ -1316,13 +1349,26 @@ impl PlayServer {
         }
         if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
             let (id, who) = (person.id, person.identity.clone());
-            let said = self.speak(
-                peer,
-                &who,
-                "Walking down the street, stopped by a stranger.",
-                &Topic::Greeting,
-                context,
-            );
+            let (situation, topic) = match self
+                .players
+                .get(&peer)
+                .map(|player| self.stance(player, id))
+                .unwrap_or_default()
+            {
+                Stance::Stranger => (
+                    "Walking down the street, stopped by a stranger.",
+                    Topic::Greeting,
+                ),
+                Stance::Wary => (
+                    "Walking down the street, stopped by someone who has done them harm.",
+                    Topic::WaryGreeting,
+                ),
+                Stance::Friend => (
+                    "Walking down the street, stopped by someone who has done them a good turn.",
+                    Topic::FriendGreeting,
+                ),
+            };
+            let said = self.speak(peer, &who, situation, &topic, context);
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Talk { person: id, said };
             }
@@ -1379,9 +1425,12 @@ impl PlayServer {
         };
         let keeper = unit.keeper.clone();
         let name = unit.shop.name.clone();
-        let outcome = unit
-            .shop
-            .sell_to(line, &mut player.inventory, &self.town.catalogue);
+        let outcome = unit.shop.sell_to(
+            line,
+            &mut player.inventory,
+            &self.town.catalogue,
+            &self.town.economy,
+        );
         let left = player.inventory.money_cents;
         let said = match outcome {
             Ok(receipt) => {
@@ -1489,7 +1538,13 @@ impl PlayServer {
                 format!("{name}: {}.", gear_hint(gear))
             }
             // What is held or mends has been dealt with already.
-            Ok(Effect::None | Effect::Cut | Effect::Light { .. } | Effect::Mend { .. }) => {
+            Ok(
+                Effect::None
+                | Effect::Cut
+                | Effect::Light { .. }
+                | Effect::Mend { .. }
+                | Effect::Paint { .. },
+            ) => {
                 format!("{name}: nothing to do with it here.")
             }
             Err(_) => return,
@@ -1507,14 +1562,22 @@ impl PlayServer {
         };
         let who = other.identity.clone();
         let from = other.place;
+        let wary = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| self.stance(player, person) == Stance::Wary);
         let said = match line {
-            0 => self.speak(
-                peer,
-                &who,
-                "Stopped in the street by a stranger who asks how they are.",
-                &Topic::HowAreYou,
-                context,
-            ),
+            0..=2 | 4 if wary => say(&who, &Topic::Refusal),
+            0 => {
+                self.note_deed(peer, person, Deed::Talked);
+                self.speak(
+                    peer,
+                    &who,
+                    "Stopped in the street by a stranger who asks how they are.",
+                    &Topic::HowAreYou,
+                    context,
+                )
+            }
             1 => {
                 let shop = self
                     .town
@@ -1533,8 +1596,9 @@ impl PlayServer {
                     None => say(&who, &Topic::NoDirections),
                 }
             }
-            2 => self.give_errand(peer, from, context),
+            2 => self.give_errand(peer, person, from, context),
             3 => say(&who, &Topic::Farewell),
+            4 if self.town.hire.enabled >= 0.5 => self.ask_along(peer, person, &who, context),
             _ => return,
         };
         if let Some(player) = self.players.get_mut(&peer) {
@@ -1601,15 +1665,17 @@ impl PlayServer {
                     .iter()
                     .find(|other| other.id == *person)
                     .map_or("Someone", |other| other.identity.name.as_str());
-                vec![
+                let mut lines = vec![
                     name.to_owned(),
                     said.clone(),
                     "1 How are you?".to_owned(),
                     "2 Where is the nearest shop?".to_owned(),
                     "3 Is there any work going?".to_owned(),
                     "4 Goodbye".to_owned(),
-                    "0 Walk away".to_owned(),
-                ]
+                ];
+                lines.extend(self.hire_line(player, *person));
+                lines.push("0 Walk away".to_owned());
+                lines
             }
         }
     }
