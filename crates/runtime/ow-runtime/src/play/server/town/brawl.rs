@@ -24,6 +24,7 @@ use ow_math::{DVec3, SeededRng, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput, StandIn};
+use ow_sound::NoiseKind;
 
 /// How far above and below someone's feet a blow of theirs reaches the feet
 /// of another, in metres.
@@ -407,6 +408,7 @@ impl PlayServer {
         let name = given(&person.identity).to_owned();
         let at = person.place;
         let hit = person.fighter.takes(&blow, at, person.heading_rad, &rules);
+        self.noise.make(NoiseKind::Punch, at.to_ecef(), 0.0);
         let floored = person.fighter.injuries.floors(&rules);
         let mut fights = false;
         if floored {
@@ -520,6 +522,8 @@ impl PlayServer {
         };
         let facing_rad = player.character.facing_rad;
         let hit = player.fighter.takes(blow, player.place, facing_rad, &rules);
+        self.noise
+            .make(NoiseKind::Punch, player.place.to_ecef(), 0.0);
         // A blow never takes the last of anyone's health.
         let least = rules.health_least.clamp(0.0, 1.0) * full;
         let cost = rules.health_cost.max(0.0) * full * hit.share / rules.harm.max(1e-6);

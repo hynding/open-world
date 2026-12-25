@@ -29,6 +29,7 @@ mod fishing;
 mod handover;
 mod kerb;
 mod landmarks;
+mod noise;
 mod pet;
 mod power;
 mod quake;
@@ -55,6 +56,7 @@ pub use damage::DamageWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use kerb::KerbWatch;
+pub use noise::NoiseWatch;
 use ow_economy::EconomyRules;
 use ow_inventory::Inventory;
 use ow_sky::WorldTime;
@@ -583,6 +585,7 @@ pub struct PlayServer {
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
+    noise: noise::Hearsay,
     quakes: quake::Quakes,
     pets: pet::Pets,
     fishing: fishing::Fishing,
@@ -783,6 +786,7 @@ impl PlayServer {
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
+            noise: noise::Hearsay::default(),
             quakes: quake::Quakes::new(quake_rules),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
@@ -2517,6 +2521,7 @@ impl ServerModule for PlayServer {
                 transform.rotation = state.transform.rotation;
             }
         }
+        self.step_noise(context);
         self.hand_over(context);
         self.show_across(context.clock.tick().0, context);
         self.tell(context.clock.tick().0, context);

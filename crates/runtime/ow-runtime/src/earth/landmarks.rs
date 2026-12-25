@@ -113,6 +113,24 @@ impl LandmarkLayer {
         }
     }
 
+    /// Where the middle of each train that runs was last drawn, in
+    /// Earth-centred metres.
+    pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {
+        self.landmarks
+            .iter()
+            .zip(&self.drawn)
+            .filter_map(|(landmark, drawn)| Some((landmark, drawn.as_ref()?)))
+            .flat_map(|(landmark, drawn)| {
+                landmark.model.trains.iter().zip(&drawn.trains).filter_map(
+                    move |(train, running)| {
+                        let middle = train.cars.len() / 2;
+                        let at = train.cars_at(running.at_m?).nth(middle)?.at;
+                        Some(landmark.place(at, Quat::IDENTITY).translation)
+                    },
+                )
+            })
+    }
+
     /// Shows the landmarks as they are at a moment.
     pub fn update(&mut self, ports: &mut ClientPorts, moment: &Moment) {
         if self.failed {

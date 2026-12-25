@@ -33,6 +33,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, ServerArea, StandIn};
+use ow_sound::NoiseKind;
 use ow_traffic::{
     Ahead, Driver, RoadClass, TrafficRules, height_on, length_of, place_on, share_on_road,
     weather_speed_factor,
@@ -604,6 +605,17 @@ impl Traffic {
     /// The rules traffic keeps, and whether its lights are out.
     pub(super) fn lights_rules(&self) -> (TrafficRules, bool) {
         (self.rules, self.dark)
+    }
+
+    /// What its drivers may be heard by.
+    pub(super) fn heard(&self) -> impl Iterator<Item = super::noise::HeardCar> {
+        self.cars.iter().map(|car| super::noise::HeardCar {
+            id: car.id,
+            place: car.place,
+            is_bus: car.bus.is_some(),
+            at_stop: car.at_stop(),
+            held_s: car.held_s,
+        })
     }
 
     /// How many cars are out.
@@ -2073,6 +2085,11 @@ impl PlayServer {
                 self.traffic.watch.struck += 1;
                 self.traffic.watch.last_closing_m_s = closing;
                 self.traffic.last_struck = Some(car.id);
+                self.noise.make(
+                    NoiseKind::Broke(ow_destruction::Material::Steel),
+                    (middle + state.transform.translation) * 0.5,
+                    ow_destruction::impact_energy_j(self.car_rules.mass_kg, closing),
+                );
                 collisions.push(Collision {
                     driver: unit.driver,
                     closing_m_s: closing,

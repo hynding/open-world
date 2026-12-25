@@ -44,7 +44,9 @@ pub fn read_wav(bytes: &[u8]) -> Option<(u32, u16, Vec<f32>)> {
     }
     let samples = bytes
         .get(44..44 + four(40)? as usize)?
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / f32::from(i16::MAX))
         .collect();
     Some((four(24)?, two(22)?, samples))

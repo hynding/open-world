@@ -358,6 +358,14 @@ impl Stretch {
 }
 
 impl Town {
+    /// Who is on the ground or getting up from it, and where.
+    pub(super) fn fallen(&self) -> impl Iterator<Item = (u64, Geodetic)> {
+        self.people
+            .iter()
+            .filter(|person| person.composure.is_down())
+            .map(|person| (person.id, person.place))
+    }
+
     pub(super) fn new(
         economy: EconomyRules,
         conflict: ConflictRules,

@@ -298,6 +298,7 @@ dependencies = [
  "ow-scenario",
  "ow-session",
  "ow-sky",
+ "ow-sound",
  "ow-terrain",
  "ow-time",
  "ow-traffic",
@@ -325,6 +326,7 @@ dependencies = [
  "ow-geo",
  "ow-math",
  "ow-rules",
+ "ow-sound",
  "ow-weather",
  "ow-wire",
 ]
