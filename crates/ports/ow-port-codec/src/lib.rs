@@ -49,7 +49,10 @@ impl fmt::Display for CodecError {
 impl std::error::Error for CodecError {}
 
 /// What the core needs from structured data and image decoders.
-pub trait CodecPort: Send {
+///
+/// Several jobs may decode at the same time, so an adapter is shared between
+/// threads.
+pub trait CodecPort: Send + Sync {
     /// The structured formats this adapter reads and writes.
     fn data_formats(&self) -> Vec<DataFormat>;
     /// Parses structured text.
