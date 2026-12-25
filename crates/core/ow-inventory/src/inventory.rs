@@ -1,6 +1,6 @@
 //! What a person carries.
 
-use crate::{Catalogue, Effect, GearKind};
+use crate::{Catalogue, Effect, GearKind, Item, Swing, WornAt};
 use std::fmt;
 
 /// A number of one kind of item.
@@ -63,7 +63,7 @@ impl fmt::Display for InventoryError {
 impl std::error::Error for InventoryError {}
 
 /// What a person carries: items in the order they were first picked up,
-/// and money.
+/// which of them is in their hand and which they wear, and money.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inventory {
     /// Money held, in cents.
@@ -71,6 +71,10 @@ pub struct Inventory {
     /// The most that can be carried, in kilograms.
     pub capacity_kg: f64,
     stacks: Vec<Stack>,
+    /// The item in the hand.
+    in_hand: Option<String>,
+    /// The items worn, in the order they were put on.
+    worn: Vec<String>,
 }
 
 impl Inventory {
@@ -81,6 +85,8 @@ impl Inventory {
             money_cents,
             capacity_kg,
             stacks: Vec::new(),
+            in_hand: None,
+            worn: Vec::new(),
         }
     }
 
@@ -148,8 +154,78 @@ impl Inventory {
         self.stacks[index].count -= count;
         if self.stacks[index].count == 0 {
             self.stacks.remove(index);
+            // What is gone is neither held nor worn.
+            self.in_hand.take_if(|held| held == item);
+            self.worn.retain(|worn| worn != item);
         }
         Ok(())
+    }
+
+    /// The item in the hand, if there is one.
+    pub fn in_hand(&self) -> Option<&str> {
+        self.in_hand.as_deref()
+    }
+
+    /// The items worn, in the order they were put on.
+    pub fn worn(&self) -> &[String] {
+        &self.worn
+    }
+
+    /// Takes an item that is carried in the hand, in place of what is
+    /// there, or puts it away if it is there already. Returns whether it is
+    /// now in the hand; false too when it is not something to hold.
+    pub fn hold(&mut self, item: &str, catalogue: &Catalogue) -> bool {
+        let can = self.count(item) > 0 && catalogue.get(item).is_some_and(|item| item.held);
+        if can && self.in_hand.as_deref() != Some(item) {
+            self.in_hand = Some(item.to_owned());
+            return true;
+        }
+        if can {
+            self.in_hand = None;
+        }
+        false
+    }
+
+    /// Puts an item that is carried on, in place of what is worn there, or
+    /// takes it off if it is on already. Returns whether it is now worn;
+    /// false too when it is not something to wear.
+    pub fn wear(&mut self, item: &str, catalogue: &Catalogue) -> bool {
+        let place = |id: &str| -> Option<WornAt> { Some(catalogue.get(id)?.worn?.at) };
+        let Some(at) = place(item).filter(|_| self.count(item) > 0) else {
+            return false;
+        };
+        let was_on = self.worn.iter().any(|worn| worn == item);
+        self.worn.retain(|worn| place(worn) != Some(at));
+        if !was_on {
+            self.worn.push(item.to_owned());
+        }
+        !was_on
+    }
+
+    /// What a blow with what is in the hand is like.
+    pub fn swing(&self, catalogue: &Catalogue) -> Swing {
+        self.held(catalogue).map_or(Swing::BARE, |item| item.swing)
+    }
+
+    /// The definition of what is in the hand, if anything is.
+    pub fn held<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Item> {
+        catalogue.get(self.in_hand.as_deref()?)
+    }
+
+    /// What is worn at a place on the body, if anything is.
+    pub fn worn_at<'a>(&self, at: WornAt, catalogue: &'a Catalogue) -> Option<&'a Item> {
+        self.worn
+            .iter()
+            .filter_map(|id| catalogue.get(id))
+            .find(|item| item.worn.is_some_and(|worn| worn.at == at))
+    }
+
+    /// The share of a blow at a place on the body that what is worn there
+    /// takes, 0 to 1.
+    pub fn guards(&self, at: WornAt, catalogue: &Catalogue) -> f64 {
+        self.worn_at(at, catalogue)
+            .and_then(|item| item.worn)
+            .map_or(0.0, |worn| worn.guards.clamp(0.0, 1.0))
     }
 
     /// Pays `price_cents` out of the money held.
@@ -260,6 +336,43 @@ mod tests {
             })
         );
         assert_eq!(bag.money_cents, 50);
+    }
+
+    #[test]
+    fn one_thing_is_held_and_one_worn_in_each_place_until_it_is_gone() {
+        let catalogue = Catalogue::built_in();
+        let mut bag = Inventory::new(0, 60.0);
+        assert!(!bag.hold("bat", &catalogue), "it is not carried");
+        for item in ["bat", "torch", "sun-hat", "cycle-helmet", "knee-pads"] {
+            bag.add(item, 1, &catalogue).unwrap();
+        }
+        assert_eq!(bag.swing(&catalogue), Swing::BARE);
+        assert!(bag.hold("torch", &catalogue) && bag.hold("bat", &catalogue));
+        assert_eq!(bag.in_hand(), Some("bat"));
+        assert!(bag.swing(&catalogue).harm_times > 1.0);
+        assert!(
+            !bag.hold("bat", &catalogue),
+            "holding it again puts it away"
+        );
+        assert_eq!(bag.in_hand(), None);
+        assert!(!bag.hold("knee-pads", &catalogue), "they are not held");
+        assert!(bag.hold("bat", &catalogue));
+
+        assert!(bag.wear("sun-hat", &catalogue) && bag.wear("knee-pads", &catalogue));
+        assert_eq!(bag.guards(WornAt::Head, &catalogue), 0.0);
+        assert!(bag.wear("cycle-helmet", &catalogue));
+        assert_eq!(bag.worn(), ["knee-pads", "cycle-helmet"]);
+        assert!(bag.guards(WornAt::Head, &catalogue) > 0.5);
+        assert_eq!(bag.guards(WornAt::Body, &catalogue), 0.0);
+        assert!(
+            !bag.wear("knee-pads", &catalogue),
+            "wearing it again takes it off"
+        );
+        assert!(!bag.wear("bat", &catalogue));
+
+        bag.remove("bat", 1).unwrap();
+        bag.remove("cycle-helmet", 1).unwrap();
+        assert!(bag.in_hand().is_none() && bag.worn().is_empty());
     }
 
     #[test]

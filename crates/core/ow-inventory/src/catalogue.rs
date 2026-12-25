@@ -72,13 +72,133 @@ pub enum Effect {
     },
     /// Gear that unlocks a way of moving while it is carried.
     Gear(GearKind),
+    /// Lights the way ahead while it is in the hand.
+    Light {
+        /// How far it lights, in metres.
+        reach_m: f64,
+    },
+    /// Mends a vehicle by hand, and is used up.
+    Mend {
+        /// The share of a vehicle's strength it gives back, 0 to 1.
+        share: f64,
+    },
 }
 
 impl Effect {
     /// True when using the item uses it up.
     pub fn is_used_up(&self) -> bool {
-        matches!(self, Self::Eat { .. } | Self::Fuel { .. })
+        matches!(
+            self,
+            Self::Eat { .. } | Self::Fuel { .. } | Self::Mend { .. }
+        )
     }
+}
+
+/// How an item looks when it is held, worn or lying about: a plain solid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// Whether it is round rather than a box.
+    pub round: bool,
+    /// Its width, its height and its length away from the hand, in metres.
+    pub size_m: [f32; 3],
+    /// Its colour as linear red, green and blue, each 0 to 1.
+    pub color: [f32; 3],
+}
+
+/// Where on the body something is worn. One thing is worn in each place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WornAt {
+    /// On the head.
+    Head,
+    /// On the chest and the arms.
+    Body,
+    /// On the legs.
+    Legs,
+}
+
+impl WornAt {
+    /// Every place something is worn.
+    pub const ALL: [Self; 3] = [Self::Head, Self::Body, Self::Legs];
+
+    /// The word for this place in an item definition.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Head => "head",
+            Self::Body => "body",
+            Self::Legs => "legs",
+        }
+    }
+}
+
+/// Something worn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Worn {
+    /// Where it is worn.
+    pub at: WornAt,
+    /// The share of a blow there that it takes, 0 for plain clothes to 1.
+    pub guards: f64,
+}
+
+/// What a blow is like with something in the hand, against a blow with the
+/// bare hand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Swing {
+    /// How many times the harm it does.
+    pub harm_times: f64,
+    /// How much farther it reaches, in metres.
+    pub reach_m: f64,
+    /// How many times longer the wait to the next blow is.
+    pub wait_times: f64,
+}
+
+impl Swing {
+    /// A blow with the bare hand.
+    pub const BARE: Self = Self {
+        harm_times: 1.0,
+        reach_m: 0.0,
+        wait_times: 1.0,
+    };
+}
+
+/// What something that has been thrown or fired does to whoever it hits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strike {
+    /// It smarts, as a light blow does.
+    Smart {
+        /// The harm, as a share of that of a blow with the bare hand.
+        harm_times: f64,
+    },
+    /// It leaves its colour on them.
+    Paint,
+    /// It wraps round them and holds them where they are.
+    Hold {
+        /// How long it holds, in seconds.
+        seconds: f64,
+    },
+}
+
+/// How something flies when it is thrown or fired.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flight {
+    /// Its radius in the air, in metres.
+    pub radius_m: f64,
+    /// Its drag coefficient: about 0.5 for a ball.
+    pub drag: f64,
+    /// The share of its speed it keeps when it bounces, 0 to 1.
+    pub bounce: f64,
+    /// What it does to whoever it hits.
+    pub strike: Strike,
+}
+
+/// Something that fires other things.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launcher {
+    /// The identifier of the item it fires. One is used up by each shot.
+    pub shot: String,
+    /// How fast it sends it off, in metres per second.
+    pub speed_m_s: f64,
+    /// The least time from one shot to the next, in seconds.
+    pub every_s: f64,
 }
 
 /// One kind of item.
@@ -96,6 +216,18 @@ pub struct Item {
     pub effect: Effect,
     /// The kinds of shop that sell it, by their words.
     pub sold_by: Vec<String>,
+    /// How it looks, when it is more than something in a bag.
+    pub look: Option<Look>,
+    /// Whether it can be taken in the hand.
+    pub held: bool,
+    /// Where it is worn, if it is.
+    pub worn: Option<Worn>,
+    /// What a blow with it in the hand is like.
+    pub swing: Swing,
+    /// How it flies, if it is something to throw or to fire.
+    pub flight: Option<Flight>,
+    /// What it fires, if it fires anything.
+    pub launcher: Option<Launcher>,
 }
 
 /// Why a catalogue could not be read.
@@ -152,13 +284,6 @@ price 24.00
 effect eat 1 0
 sold-by grocery hardware general sport
 
-item sun-hat
-name Sun hat
-mass 0.1
-price 18.00
-effect none
-sold-by clothing general
-
 item beach-towel
 name Beach towel
 mass 0.5
@@ -172,13 +297,6 @@ mass 2.5
 price 35.00
 effect none
 sold-by hardware sport
-
-item torch
-name Torch
-mass 0.3
-price 15.00
-effect none
-sold-by hardware general
 
 item snorkel-set
 name Mask and snorkel
@@ -242,6 +360,162 @@ mass 3.2
 price 320.00
 effect gear board
 sold-by sport
+
+item sun-hat
+name Sun hat
+mass 0.1
+price 18.00
+look box 0.34 0.1 0.34 0.75 0.6 0.3
+worn head 0
+sold-by clothing general
+
+item torch
+name Torch
+mass 0.3
+price 15.00
+effect light 40
+look box 0.05 0.05 0.22 0.08 0.08 0.09
+held
+swing 1.1 0.05 1
+sold-by hardware general
+
+item bat
+name Wooden bat
+mass 0.95
+price 38.00
+look box 0.06 0.06 0.8 0.6 0.4 0.2
+held
+swing 1.8 0.6 1.7
+sold-by sport general
+
+item crowbar
+name Crowbar
+mass 2.3
+price 24.00
+look box 0.035 0.035 0.65 0.06 0.09 0.3
+held
+swing 2 0.45 2.1
+sold-by hardware
+
+item broom
+name Broom
+mass 0.8
+price 14.00
+look box 0.06 0.06 1.3 0.55 0.42 0.12
+held
+swing 0.8 0.9 1.5
+sold-by hardware grocery general
+
+item cycle-helmet
+name Cycle helmet
+mass 0.35
+price 55.00
+look round 0.26 0.18 0.3 0.8 0.8 0.82
+worn head 0.6
+sold-by sport
+
+item padded-jacket
+name Padded jacket
+mass 1.6
+price 140.00
+look box 0.5 0.6 0.3 0.09 0.1 0.12
+worn body 0.45
+sold-by clothing sport
+
+item red-shirt
+name Red shirt
+mass 0.2
+price 24.00
+look box 0.4 0.5 0.1 0.6 0.05 0.05
+worn body 0
+sold-by clothing
+
+item yellow-raincoat
+name Yellow raincoat
+mass 0.7
+price 65.00
+look box 0.4 0.6 0.15 0.85 0.6 0.04
+worn body 0.1
+sold-by clothing
+
+item knee-pads
+name Knee pads
+mass 0.5
+price 32.00
+look box 0.4 0.14 0.24 0.05 0.05 0.06
+worn legs 0.5
+sold-by sport hardware
+
+item tennis-ball
+name Tennis ball
+mass 0.058
+price 2.50
+look round 0.067 0.067 0.067 0.6 0.8 0.08
+held
+flies 0.0335 0.55 0.6
+strikes smart 0.15
+sold-by sport general
+
+item rubber-balls
+name Rubber ball for a slingshot
+mass 0.006
+price 0.25
+look round 0.03 0.03 0.03 0.5 0.12 0.1
+flies 0.01 0.47 0.5
+strikes smart 0.35
+sold-by sport
+
+item slingshot
+name Slingshot
+mass 0.2
+price 19.00
+look box 0.12 0.2 0.04 0.35 0.2 0.08
+held
+fires rubber-balls 38 0.9
+sold-by sport
+
+item paint-balls
+name Paint ball
+mass 0.003
+price 0.10
+look round 0.03 0.03 0.03 0.85 0.1 0.45
+flies 0.0086 0.47 0
+strikes paint
+sold-by sport
+
+item paint-marker
+name Paint marker
+mass 1.4
+price 120.00
+look box 0.07 0.16 0.5 0.1 0.3 0.45
+held
+fires paint-balls 80 0.25
+sold-by sport
+
+item folded-net
+name Folded net
+mass 0.45
+price 12.00
+look box 0.16 0.08 0.16 0.3 0.4 0.3
+flies 0.35 1 0
+strikes hold 8
+sold-by sport hardware
+
+item net-launcher
+name Net launcher
+mass 1.9
+price 310.00
+look box 0.11 0.13 0.55 0.75 0.4 0.05
+held
+fires folded-net 19 2.5
+sold-by sport
+
+item repair-kit
+name Repair kit
+mass 3
+price 85.00
+effect mend 0.35
+sold-by hardware fuel
 ";
 
 /// A set of item definitions, by identifier.
@@ -256,6 +530,118 @@ fn number(word: Option<&str>, what: &str) -> Result<f64, String> {
         Ok(value) if value.is_finite() && value >= 0.0 => Ok(value),
         _ => Err(format!("{what} is not a number from zero up: {word:?}")),
     }
+}
+
+fn share(word: Option<&str>, what: &str) -> Result<f64, String> {
+    let share = number(word, what)?;
+    if share > 1.0 {
+        return Err(format!("{what} is 0 to 1"));
+    }
+    Ok(share)
+}
+
+/// Fails when a line has more words than it takes.
+fn ends<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    match words.next() {
+        Some(word) => Err(format!("too many words, from {word:?}")),
+        None => Ok(()),
+    }
+}
+
+fn look(words: &str) -> Result<Look, String> {
+    let mut words = words.split_whitespace();
+    let round = match words.next() {
+        Some("box") => false,
+        Some("round") => true,
+        other => return Err(format!("a look is box or round, not {other:?}")),
+    };
+    let mut three = |what: &str| -> Result<[f32; 3], String> {
+        let mut values = [0.0; 3];
+        for value in &mut values {
+            *value = number(words.next(), what)? as f32;
+        }
+        Ok(values)
+    };
+    let look = Look {
+        round,
+        size_m: three("a size in metres")?,
+        color: three("a share of a colour")?,
+    };
+    ends(words)?;
+    Ok(look)
+}
+
+fn worn(words: &str) -> Result<Worn, String> {
+    let mut words = words.split_whitespace();
+    let word = words.next().ok_or("where it is worn is missing")?;
+    let at = WornAt::ALL
+        .into_iter()
+        .find(|at| at.word() == word)
+        .ok_or_else(|| format!("nothing is worn at {word:?}"))?;
+    let guards = share(words.next(), "the share of a blow it takes")?;
+    ends(words)?;
+    Ok(Worn { at, guards })
+}
+
+fn swing(words: &str) -> Result<Swing, String> {
+    let mut words = words.split_whitespace();
+    let swing = Swing {
+        harm_times: number(words.next(), "the times the harm")?,
+        reach_m: number(words.next(), "the added reach in metres")?,
+        wait_times: number(words.next(), "the times the wait")?,
+    };
+    ends(words)?;
+    Ok(swing)
+}
+
+/// How something flies, with what it does to whoever it hits still to be
+/// said: until then it does nothing.
+fn flight(words: &str) -> Result<Flight, String> {
+    let mut words = words.split_whitespace();
+    let radius_m = number(words.next(), "the radius in metres")?;
+    if radius_m <= 0.0 {
+        return Err("the radius is more than zero".to_owned());
+    }
+    let flight = Flight {
+        radius_m,
+        drag: number(words.next(), "the drag coefficient")?,
+        bounce: share(words.next(), "the share of speed a bounce keeps")?,
+        strike: Strike::Smart { harm_times: 0.0 },
+    };
+    ends(words)?;
+    Ok(flight)
+}
+
+fn strike(words: &str) -> Result<Strike, String> {
+    let mut words = words.split_whitespace();
+    let strike = match words.next() {
+        Some("smart") => Strike::Smart {
+            harm_times: number(words.next(), "the times the harm")?,
+        },
+        Some("paint") => Strike::Paint,
+        Some("hold") => Strike::Hold {
+            seconds: number(words.next(), "the time in seconds")?,
+        },
+        other => return Err(format!("it strikes smart, paint or hold, not {other:?}")),
+    };
+    ends(words)?;
+    Ok(strike)
+}
+
+fn launcher(words: &str) -> Result<Launcher, String> {
+    let mut words = words.split_whitespace();
+    let shot = words
+        .next()
+        .filter(|word| is_id(word))
+        .ok_or("the item it fires is missing")?
+        .to_owned();
+    let launcher = Launcher {
+        shot,
+        speed_m_s: number(words.next(), "the speed in metres per second")?,
+        every_s: number(words.next(), "the wait in seconds")?,
+    };
+    ends(words)?;
+    Ok(launcher)
 }
 
 fn effect(words: &str) -> Result<Effect, String> {
@@ -287,6 +673,12 @@ fn effect(words: &str) -> Result<Effect, String> {
             let word = words.next().ok_or("the gear is missing")?;
             Effect::Gear(GearKind::from_word(word).ok_or_else(|| format!("unknown gear {word:?}"))?)
         }
+        "light" => Effect::Light {
+            reach_m: number(words.next(), "the reach in metres")?,
+        },
+        "mend" => Effect::Mend {
+            share: share(words.next(), "the share of its strength")?,
+        },
         other => return Err(format!("unknown effect {other:?}")),
     };
     if words.next().is_some() {
@@ -308,7 +700,16 @@ impl Catalogue {
     /// Each item starts with `item ID` and is followed by `name TEXT`,
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
-    /// SECONDS`, `fuel SHARE` and `gear parachute|wingsuit|jetpack|grapple|rod`.
+    /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
+    /// `light METRES` and `mend SHARE`.
+    ///
+    /// What can be held, worn, thrown or fired says so with more lines:
+    /// `look box|round WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
+    /// head|body|legs SHARE_GUARDED`, `swing HARM_TIMES REACH_METRES
+    /// WAIT_TIMES`, `flies RADIUS_METRES DRAG BOUNCE` followed by `strikes
+    /// smart HARM_TIMES|paint|hold SECONDS`, and `fires ITEM SPEED_M_S
+    /// EVERY_SECONDS`.
+    ///
     /// Blank lines and lines starting with `#` are ignored. An item
     /// without a name, a mass or a price is an error, as is an identifier
     /// used twice.
@@ -363,6 +764,12 @@ impl Catalogue {
                         price_cents: 0,
                         effect: Effect::None,
                         sold_by: Vec::new(),
+                        look: None,
+                        held: false,
+                        worn: None,
+                        swing: Swing::BARE,
+                        flight: None,
+                        launcher: None,
                     },
                     [false; 3],
                 ));
@@ -389,6 +796,24 @@ impl Catalogue {
                     seen[2] = true;
                 }
                 "effect" => item.effect = effect(rest).map_err(problem)?,
+                "look" => item.look = Some(look(rest).map_err(problem)?),
+                "held" => {
+                    ends(rest.split_whitespace()).map_err(problem)?;
+                    item.held = true;
+                }
+                "worn" => item.worn = Some(worn(rest).map_err(problem)?),
+                "swing" => item.swing = swing(rest).map_err(problem)?,
+                "flies" => item.flight = Some(flight(rest).map_err(problem)?),
+                "strikes" => {
+                    let strike = strike(rest).map_err(problem)?;
+                    match &mut item.flight {
+                        Some(flight) => flight.strike = strike,
+                        None => {
+                            return Err(problem("only something that flies strikes".to_owned()));
+                        }
+                    }
+                }
+                "fires" => item.launcher = Some(launcher(rest).map_err(problem)?),
                 "sold-by" => {
                     item.sold_by = rest.split_whitespace().map(str::to_owned).collect();
                 }
@@ -446,7 +871,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 18);
+        assert_eq!(catalogue.len(), 34);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -470,6 +895,33 @@ mod tests {
     }
 
     #[test]
+    fn whatever_is_fired_is_sold_and_flies_and_what_is_held_or_worn_has_a_look() {
+        let catalogue = Catalogue::built_in();
+        for item in catalogue.items() {
+            if item.held || item.worn.is_some() || item.flight.is_some() {
+                assert!(item.look.is_some(), "{} has no look", item.id);
+            }
+            if let Some(launcher) = &item.launcher {
+                let shot = catalogue.get(&launcher.shot).unwrap();
+                assert!(item.held && shot.flight.is_some(), "{}", item.id);
+                // Whoever sells it sells what it fires.
+                assert!(
+                    item.sold_by.iter().all(|shop| shot.sold_by.contains(shop)),
+                    "{}",
+                    item.id
+                );
+            }
+        }
+        let bat = catalogue.get("bat").unwrap();
+        assert!(bat.swing.harm_times > 1.0 && bat.swing.reach_m > 0.0);
+        assert_eq!(catalogue.get("water").unwrap().swing, Swing::BARE);
+        assert_eq!(
+            catalogue.get("folded-net").unwrap().flight.unwrap().strike,
+            Strike::Hold { seconds: 8.0 }
+        );
+    }
+
+    #[test]
     fn mistakes_are_reported_with_their_line() {
         for (text, line, word) in [
             ("name Thing", 1, "before any item"),
@@ -486,6 +938,13 @@ mod tests {
                 5,
                 "0 to 1",
             ),
+            ("item a\nworn tail 0", 2, "tail"),
+            ("item a\nworn head 2", 2, "0 to 1"),
+            ("item a\nlook box 1 1 1 0 0", 2, "colour"),
+            ("item a\nstrikes paint", 2, "flies"),
+            ("item a\nflies 0 1 1", 2, "radius"),
+            ("item a\nfires b", 2, "speed"),
+            ("item a\nheld tight", 2, "too many"),
             (
                 "item a\nname A\nmass 1\nprice 1\ncolour red",
                 5,
@@ -510,7 +969,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 19);
+        assert_eq!(catalogue.len(), 35);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }
