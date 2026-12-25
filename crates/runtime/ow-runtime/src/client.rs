@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::{CarLead, OwnLead, Seen};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, OwnLead, Seen};
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -38,6 +38,11 @@ pub struct SessionNews {
     /// Another server of the same map that has this player now. The
     /// host connects to it and calls [`Client::move_to_server`].
     pub move_to: Option<MoveTo>,
+    /// The last thing the host had to tell the player, such as that the
+    /// game was saved.
+    pub notice: String,
+    /// How many such things there have been: it goes up with each.
+    pub notice_count: u64,
 }
 
 /// What a client module can reach during a frame.
@@ -62,9 +67,11 @@ pub struct ClientContext<'a> {
     origin: &'a mut OriginTracker,
     lead: &'a mut OwnLead,
     car_lead: &'a mut CarLead,
+    craft_lead: &'a mut CraftLead,
     breaking: &'a DestructionRules,
     seen_tick: u64,
     exit_requested: &'a mut bool,
+    save_requested: &'a mut bool,
 }
 
 impl ClientContext<'_> {
@@ -97,6 +104,7 @@ impl ClientContext<'_> {
             let grip = status.weather.grip() as f32;
             self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
+        self.craft_lead.sent(input, self.elapsed_seconds);
         let _ = self
             .ports
             .net
@@ -121,6 +129,12 @@ impl ClientContext<'_> {
             self.ports.render.set_origin(origin);
         }
         self.ports.render.set_camera(camera);
+    }
+
+    /// Asks for the game to be saved. What came of it is told in
+    /// [`SessionNews::notice`] in a later frame.
+    pub fn request_save(&mut self) {
+        *self.save_requested = true;
     }
 
     /// Asks the application to close after this frame.
@@ -153,6 +167,8 @@ pub struct Client {
     lead: OwnLead,
     /// The lead of the car this client's own player drives over one.
     car_lead: CarLead,
+    /// The lead of whatever else they move in over one.
+    craft_lead: CraftLead,
     /// The server's rules of breaking, for how a damaged car goes.
     breaking: DestructionRules,
     session: SessionNews,
@@ -166,6 +182,7 @@ pub struct Client {
     snapshots_received: u64,
     started: bool,
     exit_requested: bool,
+    save_requested: bool,
 }
 
 impl Client {
@@ -180,6 +197,7 @@ impl Client {
             view: ClientView::new(),
             lead: OwnLead::new(),
             car_lead: CarLead::new(CarRules::realistic()),
+            craft_lead: CraftLead::new(),
             breaking: DestructionRules::default(),
             session: SessionNews::default(),
             identity: None,
@@ -190,6 +208,7 @@ impl Client {
             snapshots_received: 0,
             started: false,
             exit_requested: false,
+            save_requested: false,
         }
     }
 
@@ -205,6 +224,19 @@ impl Client {
         &self.session
     }
 
+    /// Whether the player asked for the game to be saved since the last
+    /// time this was called.
+    pub fn take_save_request(&mut self) -> bool {
+        std::mem::take(&mut self.save_requested)
+    }
+
+    /// Tells the player something that comes from the host and not from
+    /// the server.
+    pub fn tell(&mut self, words: &str) {
+        self.session.notice = words.to_owned();
+        self.session.notice_count += 1;
+    }
+
     /// Moves this client to another server of the same map, over a
     /// connection the host has made to it. What the first server sent
     /// is forgotten, and the hello says the client was sent.
@@ -214,6 +246,7 @@ impl Client {
         self.view = ClientView::new();
         self.lead = OwnLead::new();
         self.car_lead = CarLead::new(CarRules::realistic());
+        self.craft_lead = CraftLead::new();
         self.breaking = DestructionRules::default();
         self.status = None;
         self.session.welcome = None;
@@ -325,6 +358,7 @@ impl Client {
                             self.breaking = DestructionRules::default();
                             self.breaking.apply(&rules)?;
                             self.car_lead.play_by(&rules)?;
+                            self.craft_lead.play_by(&rules)?;
                             self.lead.play_by(&rules)
                         });
                         if let Err(error) = told {
@@ -422,6 +456,52 @@ impl Client {
         }
     }
 
+    /// Draws whatever else this client's player moves in, such as a boat
+    /// or a parachute, where the controls just sent will have it.
+    fn lead_own_craft(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .filter(|status| CraftLead::leads(status.activity))
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                let rotation = self.view.newest_rotation(own)?;
+                Some((own, status, place_m, rotation))
+            });
+        let Some((own, status, place_m, rotation)) = led else {
+            self.craft_lead.rest();
+            return;
+        };
+        let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        else {
+            return;
+        };
+        if status.tick == self.view.newest_tick() {
+            let length_m = match &entity.appearance {
+                Appearance::Figure { size, .. } => f64::from(size.z),
+                _ => 0.0,
+            };
+            let pedalled = self.craft_lead.is_bicycle(length_m);
+            self.craft_lead.heard(&CraftNews {
+                status,
+                at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
+                place_m,
+                rotation,
+                pedalled,
+            });
+        }
+        if let Some((place_m, rotation)) = self.craft_lead.place(elapsed_seconds) {
+            entity.transform.translation = place_m;
+            entity.transform.rotation = rotation;
+        }
+    }
+
     /// Draws this client's own player, on foot or swimming over a slow
     /// link, ahead of where the server last had them by the controls it
     /// has not yet answered.
@@ -474,6 +554,7 @@ impl Client {
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);
             self.lead_own_car(elapsed_seconds);
+            self.lead_own_craft(elapsed_seconds);
         }
         if let Err(error) = self
             .presenter
@@ -493,6 +574,7 @@ impl Client {
             origin,
             lead,
             car_lead,
+            craft_lead,
             breaking,
             snapshot,
             status,
@@ -502,6 +584,7 @@ impl Client {
             view,
             started,
             exit_requested,
+            save_requested,
             ..
         } = self;
         let seen_tick = view.drawn_tick();
@@ -517,9 +600,11 @@ impl Client {
             origin,
             lead,
             car_lead,
+            craft_lead,
             breaking,
             seen_tick,
             exit_requested,
+            save_requested,
         };
         if !*started {
             *started = true;

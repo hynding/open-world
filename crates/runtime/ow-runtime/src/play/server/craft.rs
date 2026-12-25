@@ -8,13 +8,16 @@
 
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
+use crate::play::lead::{
+    bike_controls, boat_controls, canopy_controls, freefall_controls, freefall_pitch_rad,
+    jetpack_controls, plane_controls, stand_on_jets, sub_controls, wingsuit_controls,
+};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
 use ow_entity::Entity;
 use ow_flight::{
-    Canopy, CanopyControls, CanopyRules, FlightControls, Flyer, Freefall, FreefallControls,
-    FreefallRules, Jetpack, JetpackControls, JetpackRules, PlaneRules, WingsuitRules,
-    air_density_kg_m3, heading_of,
+    Canopy, CanopyRules, FlightControls, Flyer, Freefall, FreefallRules, Jetpack, JetpackRules,
+    PlaneRules, WingsuitRules, air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
@@ -40,11 +43,6 @@ const PLANE_REACH_M: f64 = 7.0;
 /// The fastest a boat or motorcycle may be going for the rider to get off,
 /// in metres per second.
 const DISMOUNT_SPEED_M_S: f64 = 3.0;
-/// How far a key pulls or pushes the stick, as a share of its travel. Less
-/// than all of it, so a held key does not stall the wing.
-const KEY_PITCH: f64 = 0.6;
-/// How fast a held key opens or closes the throttle, per second.
-const THROTTLE_PER_S: f64 = 0.6;
 /// Where the aeroplane is parked: metres ahead and to the right of the start.
 const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
@@ -117,22 +115,22 @@ pub struct CraftWatch {
 
 /// The rules for everything in this module.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct GearRules {
-    pub(super) freefall: FreefallRules,
-    pub(super) wingsuit: WingsuitRules,
-    pub(super) canopy: CanopyRules,
-    pub(super) jetpack: JetpackRules,
-    pub(super) grapple: GrappleRules,
-    pub(super) plane: PlaneRules,
-    pub(super) boat: BoatRules,
-    pub(super) bike: BikeRules,
-    pub(super) bicycle: BicycleRules,
-    pub(super) sub: SubRules,
+pub(crate) struct GearRules {
+    pub(crate) freefall: FreefallRules,
+    pub(crate) wingsuit: WingsuitRules,
+    pub(crate) canopy: CanopyRules,
+    pub(crate) jetpack: JetpackRules,
+    pub(crate) grapple: GrappleRules,
+    pub(crate) plane: PlaneRules,
+    pub(crate) boat: BoatRules,
+    pub(crate) bike: BikeRules,
+    pub(crate) bicycle: BicycleRules,
+    pub(crate) sub: SubRules,
 }
 
 impl GearRules {
     /// The realistic or the arcade presets.
-    pub(super) fn preset(arcade: bool) -> Self {
+    pub(crate) fn preset(arcade: bool) -> Self {
         if arcade {
             Self {
                 freefall: FreefallRules::arcade(),
@@ -163,7 +161,7 @@ impl GearRules {
     }
 
     /// Lays a rule set over the presets.
-    pub(super) fn apply(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
+    pub(crate) fn apply(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         self.freefall.apply(rules)?;
         self.wingsuit.apply(rules)?;
         self.canopy.apply(rules)?;
@@ -177,7 +175,7 @@ impl GearRules {
     }
 
     /// Every value as a rule set.
-    pub(super) fn rule_set(&self) -> RuleSet {
+    pub(crate) fn rule_set(&self) -> RuleSet {
         let mut rules = self.freefall.rule_set();
         for part in [
             self.wingsuit.rule_set(),
@@ -298,7 +296,7 @@ impl CraftUnit {
 
 /// The frame a thing at a place is moved in: on the ellipsoid under it, so
 /// its Y is its height.
-fn frame_under(place: Geodetic) -> LocalFrame {
+pub(crate) fn frame_under(place: Geodetic) -> LocalFrame {
     LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0))
 }
 
@@ -310,7 +308,12 @@ fn place_of(frame: &LocalFrame, position: DVec3) -> Geodetic {
 
 /// The rotation of something heading, pitched and banked as given, in the
 /// world. Its own axes are X right, Y up and -Z forward.
-fn attitude(frame: &LocalFrame, heading_rad: f64, pitch_rad: f64, bank_rad: f64) -> ow_math::Quat {
+pub(crate) fn attitude(
+    frame: &LocalFrame,
+    heading_rad: f64,
+    pitch_rad: f64,
+    bank_rad: f64,
+) -> ow_math::Quat {
     (frame.orientation()
         * DQuat::from_rotation_y(-heading_rad)
         * DQuat::from_rotation_x(pitch_rad)
@@ -1060,19 +1063,7 @@ impl PlayServer {
                     let mut controls = FlightControls::default();
                     match input {
                         Some(input) if !*wrecked => {
-                            *throttle = (*throttle
-                                + f64::from(input.forward) * THROTTLE_PER_S * dt)
-                                .clamp(0.0, 1.0);
-                            controls.throttle = *throttle;
-                            controls.brake = if input.forward < 0.0 && *throttle <= 0.0 {
-                                1.0
-                            } else {
-                                0.0
-                            };
-                            controls.pitch = KEY_PITCH
-                                * (f64::from(u8::from(input.jump))
-                                    - f64::from(u8::from(input.crouch)));
-                            controls.roll = f64::from(input.right);
+                            controls = plane_controls(&input, throttle, dt);
                         }
                         _ => {
                             // Nobody at the controls: the engine idles and,
@@ -1125,10 +1116,9 @@ impl PlayServer {
                     let level = around
                         .water_m(0.0, 0.0)
                         .unwrap_or_else(|| self.config.ocean.level_m(seconds));
-                    let controls = input.map_or(BoatControls::default(), |input| BoatControls {
-                        throttle: f64::from(input.forward),
-                        helm: f64::from(input.right),
-                    });
+                    let controls = input
+                        .as_ref()
+                        .map_or(BoatControls::default(), boat_controls);
                     boat.step(dt, &gear.boat, &controls, level, level - bottom);
                     (boat.position, attitude(&frame, boat.heading_rad, 0.0, 0.0))
                 }
@@ -1140,11 +1130,7 @@ impl PlayServer {
                         continue;
                     };
                     let level = self.config.ocean.level_m(seconds);
-                    let controls = input.map_or(SubControls::default(), |input| SubControls {
-                        throttle: f64::from(input.forward),
-                        helm: f64::from(input.right),
-                        dive: f64::from(u8::from(input.crouch)) - f64::from(u8::from(input.jump)),
-                    });
+                    let controls = input.as_ref().map_or(SubControls::default(), sub_controls);
                     // The floor ahead, so it does not nose into a slope.
                     let ahead = heading_vector(sub.heading_rad) * (gear.sub.length_m * 0.5);
                     let nose = place_of(&frame, DVec3::new(ahead.x, 0.0, ahead.z));
@@ -1184,17 +1170,12 @@ impl PlayServer {
                     let ahead = heading_vector(bike.heading_rad);
                     let slope = surface(&around, ahead.x, ahead.z, height + 1.5)
                         .map_or(0.0, |(next, _)| next - here);
-                    let controls = input.map_or(
+                    let controls = input.as_ref().map_or(
                         BikeControls {
                             brake: 1.0,
                             ..BikeControls::default()
                         },
-                        |input| BikeControls {
-                            throttle: f64::from(input.forward.max(0.0)),
-                            brake: f64::from((-input.forward).max(0.0))
-                                .max(f64::from(u8::from(input.jump))),
-                            steer: f64::from(input.right),
-                        },
+                        bike_controls,
                     );
                     let (east, south) = bike.step(dt, &moving, &controls, slope);
                     let mut motion = DVec3::new(east, 0.0, south);
@@ -1370,34 +1351,16 @@ impl PlayServer {
                     fall.step(
                         dt,
                         &gear.freefall,
-                        &FreefallControls {
-                            forward: f64::from(input.forward),
-                            right: f64::from(input.right),
-                            heading_rad: heading,
-                            dive: input.crouch,
-                        },
+                        &freefall_controls(&input),
                         wind,
                         density,
                     );
-                    let pitch = if input.crouch { -1.1 } else { 0.0 };
+                    let pitch = freefall_pitch_rad(&input);
                     (fall.position, StandIn::Flier, (heading, pitch, 0.0))
                 }
                 Air::Wingsuit(suit) => {
                     suit.position = here;
-                    suit.step(
-                        dt,
-                        &wing,
-                        &FlightControls {
-                            // Forward dives for speed, back flares.
-                            pitch: -f64::from(input.forward),
-                            roll: f64::from(input.right),
-                            throttle: 0.0,
-                            brake: 0.0,
-                        },
-                        wind,
-                        density,
-                        None,
-                    );
+                    suit.step(dt, &wing, &wingsuit_controls(&input), wind, density, None);
                     (
                         suit.position,
                         StandIn::Flier,
@@ -1406,20 +1369,7 @@ impl PlayServer {
                 }
                 Air::Parachute(canopy) => {
                     canopy.position = here;
-                    canopy.step(
-                        dt,
-                        &gear.canopy,
-                        &CanopyControls {
-                            steer: f64::from(input.right),
-                            brake: if input.jump || input.forward < 0.0 {
-                                1.0
-                            } else {
-                                0.0
-                            },
-                        },
-                        wind,
-                        density,
-                    );
+                    canopy.step(dt, &gear.canopy, &canopy_controls(&input), wind, density);
                     (
                         canopy.position,
                         StandIn::Parachutist,
@@ -1428,18 +1378,7 @@ impl PlayServer {
                 }
                 Air::Jetpack(pack) => {
                     pack.position = here;
-                    pack.step(
-                        dt,
-                        &gear.jetpack,
-                        &JetpackControls {
-                            forward: f64::from(input.forward),
-                            right: f64::from(input.right),
-                            heading_rad: heading,
-                            climb: up_down,
-                        },
-                        wind,
-                        density,
-                    );
+                    pack.step(dt, &gear.jetpack, &jetpack_controls(&input), wind, density);
                     (pack.position, StandIn::Jetpacker, (heading, 0.0, 0.0))
                 }
                 Air::Swinging {
@@ -1474,9 +1413,7 @@ impl PlayServer {
                 if landed && water.is_none() {
                     // Standing on its jets: it does not land until shut off.
                     position.y = floor;
-                    pack.velocity.y = pack.velocity.y.max(0.0);
-                    pack.velocity.x *= (1.0 - 6.0 * dt).max(0.0);
-                    pack.velocity.z *= (1.0 - 6.0 * dt).max(0.0);
+                    stand_on_jets(pack, dt);
                     landed = false;
                 }
                 if !pack.has_fuel() {

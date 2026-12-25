@@ -13,8 +13,14 @@
 //! and people ([`Seen`]). Walls, trees and vehicles drawn from models it
 //! cannot see, and there the server's answer brings it back.
 
+mod craft;
 mod drive;
 
+pub(crate) use craft::{
+    CraftLead, CraftNews, bike_controls, boat_controls, canopy_controls, freefall_controls,
+    freefall_pitch_rad, jetpack_controls, plane_controls, stand_on_jets, sub_controls,
+    wingsuit_controls,
+};
 pub(crate) use drive::{CarLead, car_controls};
 
 use ow_character::{Blocked, Character, CharacterRules, Ground, Intent, Mode, Surroundings};

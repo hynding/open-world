@@ -1,8 +1,10 @@
 //! The whole application as a host sees it: one call per frame.
 
-use crate::{Client, ClientPorts, Server, ServerPorts};
+use crate::{Client, ClientPorts, SaveKeeper, SaveNews, Server, ServerPorts};
 use ow_null::LoopbackNet;
 use ow_port_platform::{FrameControl, FrameHandler};
+use ow_port_telemetry::Severity;
+use ow_session::SaveGame;
 use ow_time::FixedStep;
 
 /// A server half, a client half, or both, driven by real elapsed time.
@@ -10,6 +12,7 @@ pub struct Simulation {
     server: Option<Server>,
     client: Option<Client>,
     fixed_step: FixedStep,
+    saves: Option<SaveKeeper>,
 }
 
 impl Simulation {
@@ -30,6 +33,7 @@ impl Simulation {
             server: Some(server),
             client: Some(Client::new(client_ports)),
             fixed_step,
+            saves: None,
         }
     }
 
@@ -41,6 +45,7 @@ impl Simulation {
             server: Some(server),
             client: None,
             fixed_step,
+            saves: None,
         }
     }
 
@@ -50,6 +55,7 @@ impl Simulation {
             server: None,
             client: Some(Client::new(client_ports)),
             fixed_step: FixedStep::new(1.0 / 60.0),
+            saves: None,
         }
     }
 
@@ -73,6 +79,60 @@ impl Simulation {
         self.client.as_mut()
     }
 
+    /// Saves the session with `keeper` from now on: when the player asks,
+    /// as often as the keeper is set to, and as the simulation is dropped.
+    /// Only a process with the server half has a game to save.
+    pub fn keep_saves(&mut self, keeper: SaveKeeper) {
+        self.saves = Some(keeper);
+    }
+
+    fn game_now(server: Option<&Server>) -> Option<SaveGame> {
+        server?.world().resource::<SaveGame>().cloned()
+    }
+
+    fn log_save(&mut self, news: &SaveNews) {
+        let severity = if news.failed {
+            Severity::Warning
+        } else {
+            Severity::Info
+        };
+        if let Some(server) = &mut self.server {
+            server
+                .ports_mut()
+                .telemetry
+                .log(severity, "saves", &format!("play: {}", news.words));
+        }
+    }
+
+    /// Passes on the player's wish to save and tells them what came of it.
+    fn step_saves(&mut self, elapsed_seconds: f64) {
+        let asked = self.client.as_mut().is_some_and(Client::take_save_request);
+        let news = match (&mut self.saves, &self.server) {
+            (Some(keeper), Some(_)) => {
+                if asked {
+                    keeper.ask();
+                }
+                let server = self.server.as_ref();
+                keeper.step(elapsed_seconds, || Self::game_now(server))
+            }
+            (_, None) if asked => Some(SaveNews {
+                words: "The server keeps this game".to_owned(),
+                failed: false,
+            }),
+            (None, Some(_)) if asked => Some(SaveNews {
+                words: "This game was started with nowhere to save to".to_owned(),
+                failed: true,
+            }),
+            _ => None,
+        };
+        if let Some(news) = news {
+            self.log_save(&news);
+            if let Some(client) = &mut self.client {
+                client.tell(&news.words);
+            }
+        }
+    }
+
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
@@ -84,16 +144,118 @@ impl Simulation {
         }
         if let Some(client) = &mut self.client {
             client.frame(elapsed_seconds);
-            if client.exit_requested() {
-                return FrameControl::Exit;
-            }
+        }
+        self.step_saves(elapsed_seconds);
+        if self.client.as_ref().is_some_and(Client::exit_requested) {
+            return FrameControl::Exit;
         }
         FrameControl::Continue
+    }
+}
+
+impl Drop for Simulation {
+    /// The last save of a session that is kept.
+    fn drop(&mut self) {
+        let game = Self::game_now(self.server.as_ref());
+        if let Some(news) = self.saves.as_mut().and_then(|saves| saves.finish(game)) {
+            self.log_save(&news);
+        }
     }
 }
 
 impl FrameHandler for Simulation {
     fn frame(&mut self, elapsed_seconds: f64) -> FrameControl {
         self.advance(elapsed_seconds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientContext, ClientModule, ServerContext, ServerModule};
+    use ow_null::MemoryStorage;
+    use std::sync::{Arc, Mutex};
+
+    /// A server whose game says how long it has been played.
+    struct Game;
+
+    impl ServerModule for Game {
+        fn name(&self) -> &str {
+            "game"
+        }
+        fn tick(&mut self, context: &mut ServerContext<'_>) {
+            let world_seconds = context.clock.simulated_seconds();
+            context.world.insert_resource(SaveGame {
+                world_seconds,
+                weather_seed: 0,
+                state: "as-built".to_owned(),
+                latitude_rad: 0.6,
+                longitude_rad: -2.0,
+                facing_rad: 0.0,
+                health: 1.0,
+                money_cents: 0,
+                belongings: Vec::new(),
+                damage: ow_destruction::DamageBook::new(),
+                car: None,
+            });
+        }
+    }
+
+    /// A player who asks for a save on the third frame.
+    struct Asks {
+        frames: u32,
+        heard: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl ClientModule for Asks {
+        fn name(&self) -> &str {
+            "asks"
+        }
+        fn frame(&mut self, context: &mut ClientContext<'_>) {
+            self.frames += 1;
+            if self.frames == 3 {
+                context.request_save();
+            }
+            let mut heard = self.heard.lock().unwrap();
+            if heard.len() as u64 != context.session.notice_count {
+                heard.push(context.session.notice.clone());
+            }
+        }
+    }
+
+    fn played(mut simulation: Simulation, store: Option<MemoryStorage>) -> Vec<String> {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        if let Some(server) = simulation.server_mut() {
+            server.add_module(Box::new(Game));
+        }
+        if let Some(client) = simulation.client_mut() {
+            client.add_module(Box::new(Asks {
+                frames: 0,
+                heard: Arc::clone(&heard),
+            }));
+        }
+        if let Some(store) = store {
+            simulation.keep_saves(SaveKeeper::new(Box::new(store), 0.0));
+        }
+        for _ in 0..10 {
+            simulation.advance(0.05);
+        }
+        drop(simulation);
+        let heard = heard.lock().unwrap();
+        heard.clone()
+    }
+
+    #[test]
+    fn a_player_who_asks_for_a_save_is_told_what_came_of_it() {
+        let alone = || Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+        let saved = played(alone(), Some(MemoryStorage::new()));
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].starts_with("Game saved"), "{saved:?}");
+        let refused = played(alone(), Some(MemoryStorage::new().read_only()));
+        assert!(refused[0].contains("could not be saved"), "{refused:?}");
+        let nowhere = played(alone(), None);
+        assert!(nowhere[0].contains("nowhere"), "{nowhere:?}");
+        let guest = played(Simulation::remote_client(ClientPorts::null()), None);
+        assert!(guest[0].contains("server keeps"), "{guest:?}");
     }
 }

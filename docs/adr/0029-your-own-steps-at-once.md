@@ -49,6 +49,13 @@ shapes, only the tiles it draws.
   put right, or all of it past 4 m/s, which means the car has hit
   something. What was drawn is never moved at once but settles, within
   half a second, unless it is more than 12 m out.
+- **And everything else a player moves in** (2026-12-25). `CraftLead` does
+  for aeroplanes, boats, two-wheelers, the submersible, the jetpack and
+  bodies in the air what the server does: all of them move by our own
+  arithmetic, with no physics adapter. Each time the server is heard, the
+  shadow is put where the server has the craft, its speed is put right as
+  a car's is, and the unanswered controls are acted on again. The server
+  and the client read the keys with the same functions.
 - **Only across a network.** A local session is not led.
 
 ## Consequences
@@ -77,5 +84,9 @@ shapes, only the tiles it draws.
   it was up to 5.1 m out.
 - A driver who hits a wall sees the car go on into it for as long as the
   news takes, up to a few metres at speed, and then come back.
-- Aircraft, boats, bicycles, the submersible and diving are not led, and
-  still answer late over a poor link.
+- `check_craft_lead`: jetpack, motorcycle, boat, aeroplane, freefall and
+  parachute are drawn within 0.5 m of where the server has them when those
+  controls arrive, and the wingsuit, at some 60 m/s, within 1.2 m.
+  Without the lead they were 2 to 19 m out on average.
+- Diving, surfing and swinging on a line are not led, and still answer
+  late over a poor link.

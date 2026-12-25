@@ -1,0 +1,793 @@
+//! Showing the pilot of anything but a car their own steering before the
+//! server has answered: aeroplanes, boats, motorcycles, bicycles, the
+//! submersible, and a body in the air under a wing, a canopy or a jet.
+//!
+//! The server moves each of these by arithmetic of its own that needs no
+//! physics adapter, so the client can do the same sum. It keeps a shadow
+//! craft. Each time the server is heard, the shadow is put where the
+//! server's craft was after the newest controls it had acted on, its
+//! speed is put right, and the controls the server has not answered are
+//! acted on again.
+
+use crate::play::server::craft::{GearRules, attitude, frame_under};
+use crate::play::server::weather::wind_of;
+use ow_flight::{
+    Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Jetpack,
+    JetpackControls, air_density_kg_m3,
+};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DQuat, DVec3, Quat};
+use ow_rules::{RuleError, RuleSet};
+use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
+use ow_vehicles::{Bike, BikeControls, Boat, BoatControls, Sub, SubControls};
+use std::collections::VecDeque;
+
+/// How far a key pulls or pushes the stick, as a share of its travel. Less
+/// than all of it, so a held key does not stall the wing.
+const KEY_PITCH: f64 = 0.6;
+/// How fast a held key opens or closes the throttle, per second.
+const THROTTLE_PER_S: f64 = 0.6;
+/// The share of its speed a jetpack loses to its pilot's feet on the
+/// ground, per second.
+const FEET_DRAG_PER_S: f64 = 6.0;
+/// The longest run of unanswered controls that is led with, in seconds.
+const LEAD_KEPT_S: f64 = 1.0;
+/// The share of the difference in speed between the server's craft and the
+/// shadow that is put right each time the server is heard.
+const PUT_RIGHT: f64 = 0.5;
+/// A difference in speed past which it is put right at once, in metres per
+/// second: the craft has hit something.
+const STRUCK_M_S: f64 = 6.0;
+/// How quickly a correction is worked off, per second.
+const SETTLE_PER_S: f64 = 6.0;
+/// A correction past which the craft is drawn where it should be at once,
+/// in metres.
+const SNAP_M: f64 = 20.0;
+/// An aeroplane whose wheels are less than this above the ground is on it,
+/// in metres.
+const WHEELS_DOWN_M: f64 = 0.02;
+/// The depth of water a boat is taken to be in, in metres. The server says
+/// when it runs aground by stopping it.
+const DEEP_M: f64 = 100.0;
+/// How far a motorcycle must have gone between two hearings for the slope
+/// under it to be told from them, in metres.
+const SLOPE_TOLD_M: f64 = 0.1;
+/// The steepest slope believed, in metres up for each metre along.
+const SLOPE_MOST: f64 = 0.5;
+
+fn key(pressed: bool) -> f64 {
+    f64::from(u8::from(pressed))
+}
+
+/// What a pilot's keys ask of an aeroplane. Moves the throttle, 0 to 1,
+/// as far as they move it in `dt` seconds.
+pub(crate) fn plane_controls(input: &PlayerInput, throttle: &mut f64, dt: f64) -> FlightControls {
+    *throttle = (*throttle + f64::from(input.forward) * THROTTLE_PER_S * dt).clamp(0.0, 1.0);
+    FlightControls {
+        throttle: *throttle,
+        brake: key(input.forward < 0.0 && *throttle <= 0.0),
+        pitch: KEY_PITCH * (key(input.jump) - key(input.crouch)),
+        roll: f64::from(input.right),
+    }
+}
+
+/// What a flier's keys ask of a wingsuit.
+pub(crate) fn wingsuit_controls(input: &PlayerInput) -> FlightControls {
+    FlightControls {
+        // Forward dives for speed, back flares.
+        pitch: -f64::from(input.forward),
+        roll: f64::from(input.right),
+        throttle: 0.0,
+        brake: 0.0,
+    }
+}
+
+/// What a jumper's keys ask of an open canopy.
+pub(crate) fn canopy_controls(input: &PlayerInput) -> CanopyControls {
+    CanopyControls {
+        steer: f64::from(input.right),
+        brake: key(input.jump || input.forward < 0.0),
+    }
+}
+
+/// What a faller's keys ask of their fall.
+pub(crate) fn freefall_controls(input: &PlayerInput) -> FreefallControls {
+    FreefallControls {
+        forward: f64::from(input.forward),
+        right: f64::from(input.right),
+        heading_rad: f64::from(input.heading_rad),
+        dive: input.crouch,
+    }
+}
+
+/// How far a falling body is pitched, in radians.
+pub(crate) fn freefall_pitch_rad(input: &PlayerInput) -> f64 {
+    if input.crouch { -1.1 } else { 0.0 }
+}
+
+/// What a pilot's keys ask of a jetpack.
+pub(crate) fn jetpack_controls(input: &PlayerInput) -> JetpackControls {
+    JetpackControls {
+        forward: f64::from(input.forward),
+        right: f64::from(input.right),
+        heading_rad: f64::from(input.heading_rad),
+        climb: key(input.jump) - key(input.crouch),
+    }
+}
+
+/// Slows a jetpack that has come down onto the ground, `dt` seconds of it:
+/// it goes no lower and its pilot's feet drag.
+pub(crate) fn stand_on_jets(pack: &mut Jetpack, dt: f64) {
+    let left = (1.0 - FEET_DRAG_PER_S * dt).max(0.0);
+    pack.velocity.y = pack.velocity.y.max(0.0);
+    pack.velocity.x *= left;
+    pack.velocity.z *= left;
+}
+
+/// What a helmsman's keys ask of a boat.
+pub(crate) fn boat_controls(input: &PlayerInput) -> BoatControls {
+    BoatControls {
+        throttle: f64::from(input.forward),
+        helm: f64::from(input.right),
+    }
+}
+
+/// What a pilot's keys ask of a submersible.
+pub(crate) fn sub_controls(input: &PlayerInput) -> SubControls {
+    SubControls {
+        throttle: f64::from(input.forward),
+        helm: f64::from(input.right),
+        dive: key(input.crouch) - key(input.jump),
+    }
+}
+
+/// What a rider's keys ask of a motorcycle or a bicycle.
+pub(crate) fn bike_controls(input: &PlayerInput) -> BikeControls {
+    BikeControls {
+        throttle: f64::from(input.forward.max(0.0)),
+        brake: f64::from((-input.forward).max(0.0)).max(key(input.jump)),
+        steer: f64::from(input.right),
+    }
+}
+
+/// A shadow of what the server moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shadow {
+    Plane {
+        flyer: Flyer,
+        throttle: f64,
+    },
+    Wingsuit(Flyer),
+    Canopy(Canopy),
+    Freefall {
+        fall: Freefall,
+        turned: (f64, f64),
+    },
+    Jetpack {
+        pack: Jetpack,
+        heading_rad: f64,
+    },
+    Boat(Boat),
+    Sub(Sub),
+    /// A motorcycle or a bicycle, which has no place of its own.
+    Bike {
+        bike: Bike,
+        position: DVec3,
+        pedalled: bool,
+    },
+}
+
+/// How something is turned: heading, pitch and bank, in radians.
+type Turned = (f64, f64, f64);
+
+/// What is around the craft, as far as the server's words tell it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Surroundings {
+    /// The air's velocity, in metres per second.
+    wind: DVec3,
+    /// The height an aeroplane's balance point is at with its wheels on
+    /// the ground, in metres, when they are.
+    rest_m: Option<f64>,
+    /// The height of the water, in metres.
+    sea_m: f64,
+    /// How the ground rises for each metre ahead.
+    slope: f64,
+    /// The height of the ground or water under someone in the air, in
+    /// metres.
+    floor_m: f64,
+}
+
+/// The unit vector along a heading, in a local frame.
+fn ahead(heading_rad: f64) -> DVec3 {
+    let (sin, cos) = heading_rad.sin_cos();
+    DVec3::new(sin, 0.0, -cos)
+}
+
+impl Shadow {
+    /// The shadow of what someone doing `activity` moves in, where and as
+    /// the server has it. `None` for what is not led.
+    fn new(
+        status: &PlayerStatus,
+        pedalled: bool,
+        position: DVec3,
+        turned: Turned,
+        rules: &GearRules,
+    ) -> Option<Self> {
+        let (heading_rad, pitch_rad, bank_rad) = turned;
+        let speed_m_s = f64::from(status.speed_m_s);
+        let velocity =
+            ahead(heading_rad) * speed_m_s + DVec3::new(0.0, f64::from(status.climb_m_s), 0.0);
+        let flyer = Flyer {
+            position,
+            velocity,
+            heading_rad,
+            pitch_rad,
+            bank_rad,
+        };
+        Some(match status.activity {
+            PlayerActivity::Flying => Self::Plane {
+                flyer,
+                throttle: 0.0,
+            },
+            PlayerActivity::Wingsuit => Self::Wingsuit(flyer),
+            PlayerActivity::Parachute => {
+                Self::Canopy(Canopy::open(position, velocity, heading_rad))
+            }
+            PlayerActivity::Freefall => Self::Freefall {
+                fall: Freefall::new(position, velocity),
+                turned: (heading_rad, pitch_rad),
+            },
+            PlayerActivity::Jetpack => Self::Jetpack {
+                pack: Jetpack::new(position, velocity, &rules.jetpack),
+                heading_rad,
+            },
+            PlayerActivity::Boating => {
+                let mut boat = Boat::new(position, heading_rad);
+                boat.speed_m_s = speed_m_s;
+                Self::Boat(boat)
+            }
+            PlayerActivity::Submerged => {
+                let mut sub = Sub::new(position, heading_rad);
+                sub.speed_m_s = speed_m_s;
+                sub.climb_m_s = f64::from(status.climb_m_s);
+                Self::Sub(sub)
+            }
+            PlayerActivity::Riding => {
+                let mut bike = Bike::new(heading_rad);
+                bike.speed_m_s = speed_m_s;
+                bike.lean_rad = bank_rad;
+                Self::Bike {
+                    bike,
+                    position,
+                    pedalled,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether the player still moves in the same sort of thing.
+    fn is_for(&self, activity: PlayerActivity, now_pedalled: bool) -> bool {
+        match (self, activity) {
+            (Self::Plane { .. }, PlayerActivity::Flying)
+            | (Self::Wingsuit(_), PlayerActivity::Wingsuit)
+            | (Self::Canopy(_), PlayerActivity::Parachute)
+            | (Self::Freefall { .. }, PlayerActivity::Freefall)
+            | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
+            | (Self::Boat(_), PlayerActivity::Boating)
+            | (Self::Sub(_), PlayerActivity::Submerged) => true,
+            (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
+            _ => false,
+        }
+    }
+
+    fn position(&self) -> DVec3 {
+        match self {
+            Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => flyer.position,
+            Self::Canopy(canopy) => canopy.position,
+            Self::Freefall { fall, .. } => fall.position,
+            Self::Jetpack { pack, .. } => pack.position,
+            Self::Boat(boat) => boat.position,
+            Self::Sub(sub) => sub.position,
+            Self::Bike { position, .. } => *position,
+        }
+    }
+
+    fn turned(&self) -> Turned {
+        match self {
+            Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
+                (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
+            }
+            Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
+            Self::Freefall { turned, .. } => (turned.0, turned.1, 0.0),
+            Self::Jetpack { heading_rad, .. } => (*heading_rad, 0.0, 0.0),
+            Self::Boat(boat) => (boat.heading_rad, 0.0, 0.0),
+            Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
+            Self::Bike { bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad),
+        }
+    }
+
+    /// Puts it where the server has it and speeds it up by `faster`, in
+    /// metres per second.
+    fn put(&mut self, at: DVec3, to: Turned, faster: DVec3) {
+        let along = faster.dot(ahead(to.0));
+        match self {
+            Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
+                flyer.position = at;
+                (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad) = to;
+                flyer.velocity += faster;
+            }
+            Self::Canopy(canopy) => {
+                canopy.position = at;
+                canopy.heading_rad = to.0;
+                canopy.velocity += faster;
+            }
+            Self::Freefall { fall, turned } => {
+                fall.position = at;
+                fall.velocity += faster;
+                *turned = (to.0, to.1);
+            }
+            Self::Jetpack { pack, heading_rad } => {
+                pack.position = at;
+                pack.velocity += faster;
+                *heading_rad = to.0;
+            }
+            Self::Boat(boat) => {
+                boat.position = at;
+                boat.heading_rad = to.0;
+                boat.speed_m_s += along;
+                boat.drift_m_s += faster.dot(ahead(to.0 + std::f64::consts::FRAC_PI_2));
+            }
+            Self::Sub(sub) => {
+                sub.position = at;
+                sub.heading_rad = to.0;
+                sub.speed_m_s += along;
+                sub.climb_m_s += faster.y;
+            }
+            Self::Bike { bike, position, .. } => {
+                *position = at;
+                bike.heading_rad = to.0;
+                bike.lean_rad = to.2;
+                bike.speed_m_s = (bike.speed_m_s + along).max(0.0);
+            }
+        }
+    }
+
+    /// Acts on controls for `dt` seconds.
+    fn step(&mut self, input: &PlayerInput, dt: f64, rules: &GearRules, around: &Surroundings) {
+        let density = air_density_kg_m3(self.position().y);
+        let wind = around.wind;
+        match self {
+            Self::Plane { flyer, throttle } => {
+                let controls = plane_controls(input, throttle, dt);
+                let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
+                let wind = if grounded { DVec3::ZERO } else { wind };
+                let wing = rules.plane.wing();
+                flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
+            }
+            Self::Wingsuit(suit) => {
+                let controls = wingsuit_controls(input);
+                suit.step(dt, &rules.wingsuit.wing(), &controls, wind, density, None);
+                suit.position.y = suit.position.y.max(around.floor_m);
+            }
+            Self::Canopy(canopy) => {
+                canopy.step(dt, &rules.canopy, &canopy_controls(input), wind, density);
+                canopy.position.y = canopy.position.y.max(around.floor_m);
+            }
+            Self::Freefall { fall, turned } => {
+                fall.step(
+                    dt,
+                    &rules.freefall,
+                    &freefall_controls(input),
+                    wind,
+                    density,
+                );
+                fall.position.y = fall.position.y.max(around.floor_m);
+                *turned = (f64::from(input.heading_rad), freefall_pitch_rad(input));
+            }
+            Self::Jetpack { pack, heading_rad } => {
+                pack.step(dt, &rules.jetpack, &jetpack_controls(input), wind, density);
+                if pack.position.y < around.floor_m {
+                    pack.position.y = around.floor_m;
+                    stand_on_jets(pack, dt);
+                }
+                *heading_rad = f64::from(input.heading_rad);
+            }
+            Self::Boat(boat) => {
+                boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
+            }
+            Self::Sub(sub) => {
+                let floor_m = around.sea_m - rules.sub.rated_depth_m;
+                sub.step(dt, &rules.sub, &sub_controls(input), around.sea_m, floor_m);
+            }
+            Self::Bike {
+                bike,
+                position,
+                pedalled,
+            } => {
+                let moving = if *pedalled {
+                    rules.bicycle.moving(input.sprint && input.forward > 0.0)
+                } else {
+                    rules.bike
+                };
+                let (east, south) = bike.step(dt, &moving, &bike_controls(input), around.slope);
+                *position += DVec3::new(east, around.slope * east.hypot(south), south);
+            }
+        }
+    }
+}
+
+/// Controls sent, and the shadow after them.
+#[derive(Debug, Clone, Copy)]
+struct Sent {
+    input: PlayerInput,
+    seconds: f64,
+    after: Shadow,
+}
+
+/// What the server last said of the craft.
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    sequence: u32,
+    /// The server's clock, in seconds.
+    at_s: f64,
+    place_m: DVec3,
+    frame: LocalFrame,
+    around: Surroundings,
+    /// The shadow then, put right.
+    shadow: Shadow,
+}
+
+/// What the client has of its own craft from the server at one tick.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CraftNews<'a> {
+    /// What the server said of the player.
+    pub(crate) status: &'a PlayerStatus,
+    /// The server's clock at that tick, in seconds.
+    pub(crate) at_s: f64,
+    /// Where the craft was, in Earth-centred metres.
+    pub(crate) place_m: DVec3,
+    /// How it was turned.
+    pub(crate) rotation: Quat,
+    /// Whether it is a bicycle.
+    pub(crate) pedalled: bool,
+}
+
+/// The lead of whatever a client's own player moves in, other than a car.
+pub(crate) struct CraftLead {
+    rules: GearRules,
+    now: Option<Shadow>,
+    unanswered: VecDeque<Sent>,
+    heard: Option<Heard>,
+    /// How far what is drawn still is from where it should be.
+    off_m: DVec3,
+    off_turn: Quat,
+}
+
+impl CraftLead {
+    /// A lead with nothing sent yet.
+    pub(crate) fn new() -> Self {
+        Self::by(GearRules::preset(false))
+    }
+
+    fn by(rules: GearRules) -> Self {
+        Self {
+            rules,
+            now: None,
+            unanswered: VecDeque::new(),
+            heard: None,
+            off_m: DVec3::ZERO,
+            off_turn: Quat::IDENTITY,
+        }
+    }
+
+    /// Leads by the rules a server says are in force.
+    pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
+        let mut in_force = GearRules::preset(false);
+        in_force.apply(rules)?;
+        *self = Self::by(in_force);
+        Ok(())
+    }
+
+    /// Whether someone doing `activity` moves in something this leads.
+    pub(crate) fn leads(activity: PlayerActivity) -> bool {
+        matches!(
+            activity,
+            PlayerActivity::Flying
+                | PlayerActivity::Wingsuit
+                | PlayerActivity::Parachute
+                | PlayerActivity::Freefall
+                | PlayerActivity::Jetpack
+                | PlayerActivity::Boating
+                | PlayerActivity::Submerged
+                | PlayerActivity::Riding
+        )
+    }
+
+    /// Whether two wheels `length_m` metres long are a bicycle's and not a
+    /// motorcycle's: both look alike from here but for their size.
+    pub(crate) fn is_bicycle(&self, length_m: f64) -> bool {
+        let far = |own_m: f64| (length_m - own_m).abs();
+        far(self.rules.bicycle.length_m) < far(self.rules.bike.length_m)
+    }
+
+    /// Forgets everything: the player is in nothing that is led.
+    pub(crate) fn rest(&mut self) {
+        if self.now.is_some() {
+            *self = Self::by(self.rules);
+        }
+    }
+
+    /// Notes controls as they are sent. `seconds` is how long they stand
+    /// for.
+    pub(crate) fn sent(&mut self, input: &PlayerInput, seconds: f64) {
+        let (Some(shadow), Some(heard)) = (&mut self.now, &self.heard) else {
+            return;
+        };
+        let seconds = if seconds.is_finite() {
+            seconds.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        // A silent server is not run ahead of for longer than this.
+        let ahead_s: f64 = self.unanswered.iter().map(|one| one.seconds).sum();
+        if ahead_s + seconds <= LEAD_KEPT_S {
+            shadow.step(input, seconds, &self.rules, &heard.around);
+        }
+        self.unanswered.push_back(Sent {
+            input: *input,
+            seconds,
+            after: *shadow,
+        });
+        let mut held = ahead_s + seconds;
+        while held > LEAD_KEPT_S {
+            let Some(dropped) = self.unanswered.pop_front() else {
+                break;
+            };
+            held -= dropped.seconds;
+        }
+    }
+
+    /// Takes in what the server last said.
+    pub(crate) fn heard(&mut self, news: &CraftNews<'_>) {
+        if self.heard.is_some_and(|before| news.at_s <= before.at_s) {
+            return;
+        }
+        let status = news.status;
+        let sequence = status.input_sequence;
+        let shown = self.place(0.0);
+        let at = Geodetic::from_ecef(news.place_m);
+        let frame = frame_under(at);
+        let position = DVec3::new(0.0, at.height_m, 0.0);
+        let turned = turned_in(&frame, news.rotation);
+        if self
+            .now
+            .is_some_and(|shadow| !shadow.is_for(status.activity, news.pedalled))
+        {
+            self.rest();
+        }
+        let before = self.heard.take();
+        // The shadow as it was after the newest controls answered.
+        let mut held_s = 0.0;
+        let mut answered = None;
+        while let Some(first) = self.unanswered.front() {
+            if !super::at_or_before(first.input.sequence, sequence) {
+                break;
+            }
+            held_s += first.seconds;
+            answered = Some(first.after);
+            self.unanswered.pop_front();
+        }
+        let shadow = match before {
+            None => Shadow::new(status, news.pedalled, position, turned, &self.rules),
+            Some(before) => {
+                let mut shadow = answered.unwrap_or(before.shadow);
+                let took_s = news.at_s - before.at_s;
+                let faster = if before.sequence != sequence && held_s > 0.0 && took_s > 0.0 {
+                    let went = (shadow.position() - before.shadow.position()) / held_s;
+                    let really =
+                        before.frame.to_local(news.place_m) - before.frame.to_local(before.place_m);
+                    let missing = really / took_s - went;
+                    if missing.length() > STRUCK_M_S {
+                        missing
+                    } else {
+                        missing * PUT_RIGHT
+                    }
+                } else {
+                    DVec3::ZERO
+                };
+                shadow.put(position, turned, faster);
+                Some(shadow)
+            }
+        };
+        let Some(mut shadow) = shadow else {
+            self.now = None;
+            return;
+        };
+        if let Shadow::Jetpack { pack, .. } = &mut shadow {
+            pack.fuel_kg = f64::from(status.fuel) * self.rules.jetpack.fuel_kg;
+        }
+        let around = Self::around(status, position, before.as_ref(), news.place_m);
+        self.heard = Some(Heard {
+            sequence,
+            at_s: news.at_s,
+            place_m: news.place_m,
+            frame,
+            around,
+            shadow,
+        });
+        for one in &mut self.unanswered {
+            shadow.step(&one.input, one.seconds, &self.rules, &around);
+            one.after = shadow;
+        }
+        self.now = Some(shadow);
+        // What was drawn stays where it was and settles from there.
+        self.off_m = DVec3::ZERO;
+        self.off_turn = Quat::IDENTITY;
+        if let (Some((was_m, was_turned)), Some((place_m, rotation))) = (shown, self.target())
+            && was_m.distance(place_m) <= SNAP_M
+        {
+            self.off_m = was_m - place_m;
+            self.off_turn = (was_turned * rotation.inverse()).normalize();
+        }
+    }
+
+    /// What is around the craft now, from what the server said.
+    fn around(
+        status: &PlayerStatus,
+        position: DVec3,
+        before: Option<&Heard>,
+        place_m: DVec3,
+    ) -> Surroundings {
+        let above_m = f64::from(status.above_m);
+        let slope = before
+            .and_then(|before| {
+                let went = before.frame.to_local(place_m) - before.frame.to_local(before.place_m);
+                let along_m = went.x.hypot(went.z);
+                (along_m > SLOPE_TOLD_M).then(|| went.y / along_m)
+            })
+            .or(before.map(|before| before.around.slope))
+            .unwrap_or(0.0);
+        Surroundings {
+            wind: wind_of(&status.weather, above_m.max(0.0)),
+            rest_m: (above_m < WHEELS_DOWN_M).then_some(position.y),
+            sea_m: match status.activity {
+                PlayerActivity::Submerged => position.y - above_m,
+                _ => position.y,
+            },
+            slope: slope.clamp(-SLOPE_MOST, SLOPE_MOST),
+            floor_m: position.y - above_m.max(0.0),
+        }
+    }
+
+    /// Where the craft should be drawn, in Earth-centred metres.
+    fn target(&self) -> Option<(DVec3, Quat)> {
+        let (shadow, heard) = (self.now?, self.heard?);
+        let (heading_rad, pitch_rad, bank_rad) = shadow.turned();
+        Some((
+            heard.frame.to_world(shadow.position()),
+            attitude(&heard.frame, heading_rad, pitch_rad, bank_rad),
+        ))
+    }
+
+    /// Where to draw the craft now, in Earth-centred metres, given the
+    /// seconds since the last frame. `None` until the server has been
+    /// heard of something that is led.
+    pub(crate) fn place(&mut self, seconds: f64) -> Option<(DVec3, Quat)> {
+        let (place_m, rotation) = self.target()?;
+        let left = (-seconds.max(0.0) * SETTLE_PER_S).exp();
+        self.off_m *= left;
+        self.off_turn = Quat::IDENTITY.slerp(self.off_turn, left as f32);
+        Some((place_m + self.off_m, (self.off_turn * rotation).normalize()))
+    }
+}
+
+/// How something turned by `rotation` in the world is heading, pitched and
+/// banked in a local frame: [`attitude`] undone.
+fn turned_in(frame: &LocalFrame, rotation: Quat) -> Turned {
+    let own: DQuat = frame.orientation().inverse() * rotation.as_dquat();
+    let nose = own.rotate(-DVec3::Z);
+    let right = own.rotate(DVec3::X);
+    let heading_rad = nose.x.atan2(-nose.z);
+    let level_right = ahead(heading_rad + std::f64::consts::FRAC_PI_2);
+    let top = level_right.cross(nose);
+    (
+        heading_rad,
+        nose.y.clamp(-1.0, 1.0).asin(),
+        (-right.dot(top)).atan2(right.dot(level_right)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn off_the_pier(height_m: f64) -> (LocalFrame, DVec3) {
+        let frame = frame_under(Geodetic::new(0.5935, -2.0686, 0.0));
+        (frame, frame.to_world(DVec3::new(0.0, height_m, 0.0)))
+    }
+
+    #[test]
+    fn a_rotation_is_read_back_as_the_heading_pitch_and_bank_it_was_made_of() {
+        let (frame, _) = off_the_pier(0.0);
+        for (heading, pitch, bank) in [
+            (0.0, 0.0, 0.0),
+            (2.5, 0.4, -0.8),
+            (-1.2, -1.1, 0.0),
+            (-3.0, 0.2, 1.0),
+        ] {
+            let read = turned_in(&frame, attitude(&frame, heading, pitch, bank));
+            assert!((read.0 - heading).abs() < 1e-5, "{read:?}");
+            assert!((read.1 - pitch).abs() < 1e-5, "{read:?}");
+            assert!((read.2 - bank).abs() < 1e-5, "{read:?}");
+        }
+    }
+
+    fn submerged(sequence: u32, depth_m: f64) -> PlayerStatus {
+        PlayerStatus {
+            activity: PlayerActivity::Submerged,
+            above_m: -depth_m as f32,
+            input_sequence: sequence,
+            ..PlayerStatus::default()
+        }
+    }
+
+    #[test]
+    fn a_submersible_goes_down_as_soon_as_it_is_asked() {
+        let (frame, place_m) = off_the_pier(-5.0);
+        let mut lead = CraftLead::new();
+        lead.heard(&CraftNews {
+            status: &submerged(0, 5.0),
+            at_s: 1.0,
+            place_m,
+            rotation: attitude(&frame, 1.0, 0.0, 0.0),
+            pedalled: false,
+        });
+        for sequence in 1..=18 {
+            let input = PlayerInput {
+                sequence,
+                crouch: true,
+                ..PlayerInput::default()
+            };
+            lead.sent(&input, DT);
+        }
+        let (shown_m, _) = lead.place(DT).unwrap();
+        let went = frame.to_local(shown_m) - frame.to_local(place_m);
+        assert!(went.y < -0.02, "{went:?}");
+        assert!(went.x.hypot(went.z) < 0.01, "{went:?}");
+    }
+
+    #[test]
+    fn a_dead_link_does_not_sail_the_boat_off() {
+        let (frame, place_m) = off_the_pier(0.0);
+        let status = PlayerStatus {
+            activity: PlayerActivity::Boating,
+            speed_m_s: 10.0,
+            ..PlayerStatus::default()
+        };
+        let mut lead = CraftLead::new();
+        lead.heard(&CraftNews {
+            status: &status,
+            at_s: 1.0,
+            place_m,
+            rotation: attitude(&frame, 0.0, 0.0, 0.0),
+            pedalled: false,
+        });
+        for sequence in 1..=1_200 {
+            let input = PlayerInput {
+                sequence,
+                forward: 1.0,
+                ..PlayerInput::default()
+            };
+            lead.sent(&input, DT);
+        }
+        let (shown_m, _) = lead.place(DT).unwrap();
+        let went_m = shown_m.distance(place_m);
+        assert!((5.0..15.0).contains(&went_m), "{went_m}");
+        // Getting out forgets all of it.
+        lead.rest();
+        assert_eq!(lead.place(DT), None);
+    }
+}

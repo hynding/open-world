@@ -56,7 +56,7 @@ pub(super) fn clock_text(hour: f64) -> String {
 
 /// The velocity of the air at a height above the ground, in the local
 /// frame (east, up, south), in metres per second.
-pub(super) fn wind_of(weather: &Weather, above_ground_m: f64) -> DVec3 {
+pub(crate) fn wind_of(weather: &Weather, above_ground_m: f64) -> DVec3 {
     let (east, north) = weather.wind_at_height_m_s(above_ground_m);
     DVec3::new(east, 0.0, -north)
 }

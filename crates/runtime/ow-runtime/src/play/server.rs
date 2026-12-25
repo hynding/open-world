@@ -20,7 +20,7 @@ use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
 mod breach;
-mod craft;
+pub(crate) mod craft;
 mod damage;
 mod fire;
 mod fishing;
@@ -35,7 +35,7 @@ mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod trail;
-mod weather;
+pub(crate) mod weather;
 mod wildlife;
 
 pub use craft::CraftWatch;

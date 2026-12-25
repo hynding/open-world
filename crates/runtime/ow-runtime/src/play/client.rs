@@ -144,6 +144,8 @@ pub struct PlayControls {
     asked: Option<String>,
     /// Something typed to say and not yet taken.
     said: Option<String>,
+    /// The save key was pressed and that has not yet been taken.
+    save_asked: bool,
     sequence: u32,
 }
 
@@ -164,6 +166,7 @@ impl PlayControls {
             saying: false,
             asked: None,
             said: None,
+            save_asked: false,
             sequence: 0,
         }
     }
@@ -192,6 +195,12 @@ impl PlayControls {
     /// the player wants no more guidance.
     pub fn take_search(&mut self) -> Option<String> {
         self.asked.take()
+    }
+
+    /// Whether the player pressed the save key since the last time this
+    /// was called.
+    pub fn take_save(&mut self) -> bool {
+        std::mem::take(&mut self.save_asked)
     }
 
     fn choose(&mut self, choice: u8) {
@@ -277,6 +286,7 @@ impl PlayControls {
                         Key::ArrowUp => self.held.look_up = pressed,
                         Key::ArrowDown => self.held.look_down = pressed,
                         Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
+                        Key::F9 if pressed => self.save_asked = true,
                         Key::V if pressed => self.rig.toggle(),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
                         Key::Q if pressed => {
@@ -514,6 +524,17 @@ mod tests {
         );
         assert_eq!(controls.typing(), None);
         assert_eq!(controls.take_search(), None);
+    }
+
+    #[test]
+    fn the_save_key_asks_once_and_not_while_typing() {
+        let mut controls = PlayControls::new(0.0);
+        assert!(!controls.take_save());
+        controls.handle(&[key(Key::F9, true), key(Key::F9, false)], 0.016);
+        assert!(controls.take_save());
+        assert!(!controls.take_save());
+        controls.handle(&[key(Key::T, true), key(Key::F9, true)], 0.016);
+        assert!(!controls.take_save());
     }
 
     #[test]

@@ -42,3 +42,5 @@ core crate, and any exception to the engineering standards.
 | [0034](0034-neighbouring-servers-share-one-street.md) | Neighbouring servers share one street |
 | [0035](0035-who-goes-first-where-roads-meet.md) | Who goes first where roads meet |
 | [0036](0036-rain-and-clouds-are-drawn-through-the-same-port.md) | Rain and clouds are drawn through the same port |
+| [0037](0037-a-session-saves-itself.md) | A session saves itself while it is played |
+| [0038](0038-ripples-tilt-the-sea-without-moving-it.md) | Ripples tilt the sea without moving it |

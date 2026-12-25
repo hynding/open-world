@@ -197,6 +197,8 @@ struct Play {
     /// Something to say about the search when there is no way to show,
     /// and for how many more frames.
     notice: (String, u32),
+    /// How many things the host has had to tell that were taken in.
+    notices_seen: u64,
     /// The money the player was last seen to have, so a change can be logged.
     money_cents: Option<i64>,
     /// How many things said the player has been shown, and for how many
@@ -281,6 +283,7 @@ impl EarthViewer {
                 guide_drawn: None,
                 guide_material: None,
                 notice: (String::new(), 0),
+                notices_seen: 0,
                 talk: (0, 0.0),
                 session_told: (false, 0, false),
                 across_told: Vec::new(),
@@ -487,9 +490,10 @@ impl EarthViewer {
             });
         }
         if let (Some(play), Some(status)) = (&self.play, status) {
+            // News shows for a moment even with a way being followed.
             let guidance = match &play.guide {
-                Some(guide) => guide.words(),
-                None => play.notice.0.clone(),
+                Some(guide) if play.notice.0.is_empty() => guide.words(),
+                _ => play.notice.0.clone(),
             };
             widgets.extend(play.hud.widgets(status, play.controls.typing(), &guidance));
             if status.world_seconds > 0.0 && status.activity != PlayerActivity::Waiting {
@@ -771,6 +775,13 @@ impl EarthViewer {
                 play.guide_age = 0;
                 play.draw_guide(context.ports.render.as_mut(), &ground_m);
             }
+        }
+        if play.controls.take_save() {
+            context.request_save();
+        }
+        if context.session.notice_count != play.notices_seen {
+            play.notices_seen = context.session.notice_count;
+            play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
         }
         if play.notice.1 > 0 {
             play.notice.1 -= 1;

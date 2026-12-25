@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 mod breach;
 mod collide;
+mod craft_lead;
 mod crowd;
 mod cycle;
 mod damage;
@@ -55,6 +56,7 @@ mod traversal;
 
 pub use breach::{BreachReport, check_breach};
 pub use collide::{CollideReport, check_collide};
+pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
 pub use cycle::{CycleReport, check_cycle};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};

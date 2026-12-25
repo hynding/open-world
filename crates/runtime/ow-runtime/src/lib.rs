@@ -15,6 +15,7 @@ pub mod play;
 mod ports;
 mod presentation;
 mod primitives;
+mod saves;
 mod server;
 mod simulation;
 pub mod test_scene;
@@ -28,5 +29,8 @@ pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};
 pub use presentation::Presenter;
 pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+pub use saves::{
+    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
+};
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use simulation::Simulation;
