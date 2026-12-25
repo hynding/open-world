@@ -26,7 +26,7 @@ pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
-    OutgoingHandover, SeenAcross, ServerKey, ServerName,
+    Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
 };
 pub use origin::OriginTracker;
 pub use ports::{ClientPorts, ServerPorts};

@@ -11,10 +11,12 @@
 
 use super::together::{DELAY_SECONDS, Table, table};
 use super::{expect, lock};
-use crate::{AdminRequest, AdminRequests, Bans, ServerName};
+use crate::{AdminRequest, AdminRequests, Bans, Moderators, ServerName};
 use ow_port_net::Delivery;
 use ow_port_physics::PhysicsPort;
-use ow_session::{BanList, Hello, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason};
+use ow_session::{
+    BanList, Hello, ModeratorList, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason,
+};
 
 /// How many players the session of this check holds.
 const HOLDS: usize = 3;
@@ -374,6 +376,9 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         })
     })?;
 
+    check_blocking(&mut table)?;
+    check_moderator(&mut table)?;
+
     // Ada walks to the car, takes the wheel, is cut off at it and comes
     // back to it.
     let car = (CAR_EAST_M, CAR_NORTH_M);
@@ -427,6 +432,122 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         back_at_the_wheel,
         frames: table.frames,
     })
+}
+
+/// The last line a seat was sent, with who said it.
+fn last_line(table: &Table, seat: usize) -> (String, String) {
+    table
+        .seats
+        .get(seat)
+        .and_then(|seat| seat.client.session().chat.last())
+        .map(|chat| (chat.from.clone(), chat.text.clone()))
+        .unwrap_or_default()
+}
+
+/// Has a seat say something and waits for it to be told `answer` alone.
+fn told(table: &mut Table, seat: usize, line: &str, answer: &str) -> Result<(), String> {
+    table.seats[seat].say(line);
+    table
+        .until(line, ANSWER_S, |table| {
+            last_line(table, seat) == (String::new(), answer.to_owned())
+        })
+        .map(|_| ())
+        .map_err(|error| format!("{error}; told {:?}", last_line(table, seat)))
+}
+
+/// Bo, in the second seat, blocks Ada, in the first: neither hears the
+/// other until he lifts it.
+fn check_blocking(table: &mut Table) -> Result<(), String> {
+    table.run(CHAT_REST_S);
+    told(
+        table,
+        1,
+        "/block ada",
+        "You and Ada no longer hear each other.",
+    )?;
+    table.seats[0].say("From Ada.");
+    table.seats[1].say("From Bo.");
+    table.run(ANSWER_S);
+    let heard = (last_line(table, 0).1, last_line(table, 1).1);
+    expect(
+        heard == ("From Ada.".to_owned(), "From Bo.".to_owned()),
+        || format!("with Ada blocked by Bo the last lines they heard were {heard:?}"),
+    )?;
+    told(table, 1, "/unblock ADA", "You no longer block Ada.")?;
+    table.seats[0].say("Friends again.");
+    table.until("Bo hearing Ada again", ANSWER_S, |table| {
+        last_line(table, 1) == ("Ada".to_owned(), "Friends again.".to_owned())
+    })?;
+    Ok(())
+}
+
+/// Bo is made a moderator, and only then can he put a guest out and keep
+/// them out; he cannot put out another moderator.
+fn check_moderator(table: &mut Table) -> Result<(), String> {
+    const GUEST: u64 = 15;
+    let guest_in = |table: &mut Table| {
+        table.sit_as("Cy", GUEST);
+        table.until("Cy coming in", ANSWER_S, |table| {
+            welcomed(table, 2).is_some()
+        })
+    };
+    let guest_out = |table: &mut Table, reason: RefusalReason| {
+        table.until("Cy being put out", ANSWER_S, |table| {
+            refused(table, 2).is_some_and(|(given, _)| given == reason)
+        })?;
+        table.seats.remove(2);
+        Ok::<(), String>(())
+    };
+    table.run(CHAT_REST_S);
+    guest_in(table)?;
+    told(table, 1, "/kick Cy", "Only a moderator can do that.")?;
+    table.run(ANSWER_S);
+    expect(refused(table, 2).is_none(), || {
+        "someone who is no moderator put a guest out".to_owned()
+    })?;
+    ask(table, AdminRequest::Appoint("Bo".to_owned()));
+    table.until("Bo being told he is a moderator", ANSWER_S, |table| {
+        last_line(table, 1)
+            .1
+            .starts_with("You are a moderator now.")
+    })?;
+    table.seats[1].say("/kick cy");
+    guest_out(table, RefusalReason::Kicked)?;
+
+    // A list written out and read back, as by a server that starts again,
+    // still knows him.
+    let kept = table
+        .server
+        .world()
+        .resource::<Moderators>()
+        .map(|moderators| moderators.0.to_text())
+        .ok_or("the server keeps no list of moderators")?;
+    let read =
+        ModeratorList::parse(&kept).map_err(|error| format!("the kept moderators: {error}"))?;
+    table.server.world_mut().insert_resource(Moderators(read));
+    guest_in(table)?;
+    table.seats[1].say("/ban Cy");
+    guest_out(table, RefusalReason::Banned)?;
+    told(
+        table,
+        1,
+        "/unban Cy",
+        "Whoever was banned as Cy may come back.",
+    )?;
+    table.run(CHAT_REST_S);
+    guest_in(table)?;
+    ask(table, AdminRequest::Appoint("Cy".to_owned()));
+    table.run(ANSWER_S);
+    told(
+        table,
+        1,
+        "/kick Cy",
+        "Cy is a moderator too. Ask whoever runs the server.",
+    )?;
+    ask(table, AdminRequest::Dismiss("Cy".to_owned()));
+    table.run(ANSWER_S);
+    table.seats[1].say("/kick Cy");
+    guest_out(table, RefusalReason::Kicked)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ mod appearance;
 mod bans;
 mod handover;
 mod lobby;
+mod moderators;
 mod play;
 mod replication;
 mod save;
@@ -26,6 +27,7 @@ pub use lobby::{
     REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
     Welcome, clean_chat, clean_name,
 };
+pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
     MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput,
     PlayerStatus, message_kind,

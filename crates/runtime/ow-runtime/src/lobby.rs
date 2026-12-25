@@ -13,8 +13,9 @@ use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    Across, Ban, BanList, Chat, Handover, Hello, MessageKind, PLAY_FORMAT_VERSION, Refusal,
-    RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name, message_kind,
+    Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList, PLAY_FORMAT_VERSION,
+    Refusal, RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name,
+    message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -23,7 +24,12 @@ const DEFAULT_NAME: &str = "Player";
 /// What a line that asks something of the server begins with.
 const COMMAND_MARK: char = '/';
 /// What a player is told who asks for something there is not.
-const COMMANDS: &str = "You can say /mute NAME and /unmute NAME.";
+const COMMANDS: &str = "You can say /mute, /unmute, /block or /unblock and a NAME.";
+/// What a moderator is told besides.
+const MODERATOR_COMMANDS: &str =
+    " You can also say /kick, /ban or /unban and a NAME, and /say TEXT.";
+/// What someone is told who asks for what only a moderator may do.
+const MODERATORS_ONLY: &str = "Only a moderator can do that.";
 /// The span over which talk is counted, in seconds.
 const CHAT_WINDOW_S: f64 = 10.0;
 
@@ -97,6 +103,11 @@ pub enum AdminRequest {
     Unban(String),
     /// Say something to everyone as the server.
     Say(String),
+    /// Make the member of this name a moderator, who may put others out.
+    /// Their device must have a number to be known by.
+    Appoint(String),
+    /// Have whoever was made a moderator under this name be one no more.
+    Dismiss(String),
 }
 
 /// What whoever runs the server has asked for, put in the server's
@@ -129,6 +140,11 @@ pub struct Greeting {
 /// in what it has kept from before, and keeps what it finds changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bans(pub BanList);
+
+/// Who may put others out, as a resource of the server's world. The host
+/// puts in what it has kept from before, and keeps what it finds changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Moderators(pub ModeratorList);
 
 /// The key the servers of one map share, as a resource of the server's
 /// world. A server with none, or with 0, takes no handovers.
@@ -207,6 +223,9 @@ impl Who {
 pub(crate) struct Lobby {
     /// Whom each member does not hear, for as long as the server runs.
     muted: BTreeMap<Who, BTreeSet<Who>>,
+    /// Whom each member has blocked: neither hears the other, for as long
+    /// as the server runs.
+    blocked: BTreeMap<Who, BTreeSet<Who>>,
     /// When each member last spoke, in seconds.
     spoke: BTreeMap<PeerId, VecDeque<f64>>,
     /// When each token last left, in seconds.
@@ -279,10 +298,13 @@ impl Lobby {
         let from = Who::of(speaker, from);
         let bytes = said.encode();
         for (peer, member) in &members.members {
-            let deaf = self
-                .muted
-                .get(&Who::of(*peer, member))
-                .is_some_and(|muted| muted.contains(&from));
+            let to = Who::of(*peer, member);
+            let listed = |lists: &BTreeMap<Who, BTreeSet<Who>>, by: Who, whom: Who| {
+                lists.get(&by).is_some_and(|list| list.contains(&whom))
+            };
+            let deaf = listed(&self.muted, to, from)
+                || listed(&self.blocked, to, from)
+                || listed(&self.blocked, from, to);
             if !deaf {
                 send(net, telemetry, *peer, bytes.clone());
             }
@@ -290,40 +312,117 @@ impl Lobby {
     }
 
     /// Does what a member asked of the server in a line beginning with
-    /// [`COMMAND_MARK`], and returns the answer, which is theirs alone.
-    fn command(&mut self, members: &Members, asker: PeerId, line: &str) -> String {
-        let (word, name) = line.split_once(' ').unwrap_or((line, ""));
-        let name = name.trim();
-        let mute = match word.to_lowercase().as_str() {
-            "mute" => true,
-            "unmute" => false,
-            _ => return COMMANDS.to_owned(),
-        };
-        if name.is_empty() {
-            return COMMANDS.to_owned();
-        }
+    /// [`COMMAND_MARK`], and returns the answer, which is theirs alone. What
+    /// a moderator asks is added to `asked`, to be done as if whoever runs
+    /// the server had asked for it.
+    fn command(
+        &mut self,
+        members: &Members,
+        moderators: &ModeratorList,
+        asker: PeerId,
+        line: &str,
+        asked: &mut Vec<AdminRequest>,
+    ) -> String {
         let Some(own) = members.members.get(&asker) else {
             return String::new();
         };
+        let moderates = moderators.holds(own.token);
+        let help = || {
+            let more = if moderates { MODERATOR_COMMANDS } else { "" };
+            format!("{COMMANDS}{more}")
+        };
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let (word, rest) = (word.to_lowercase(), rest.trim());
+        let known = [
+            "mute", "unmute", "block", "unblock", "kick", "ban", "unban", "say",
+        ];
+        if rest.is_empty() || !known.contains(&word.as_str()) {
+            return help();
+        }
+        if ["kick", "ban", "unban", "say"].contains(&word.as_str()) && !moderates {
+            return MODERATORS_ONLY.to_owned();
+        }
+        if word == "say" {
+            asked.push(AdminRequest::Say(rest.to_owned()));
+            return String::new();
+        }
+        if word == "unban" {
+            asked.push(AdminRequest::Unban(rest.to_owned()));
+            return format!("Whoever was banned as {rest} may come back.");
+        }
         // Names are typed without capitals.
         let found = members
             .members
             .iter()
-            .find(|(_, member)| member.name.to_lowercase() == name.to_lowercase());
+            .find(|(_, member)| member.name.to_lowercase() == rest.to_lowercase());
         let Some((peer, member)) = found else {
-            return format!("Nobody here is called {name}.");
+            if word == "ban" {
+                asked.push(AdminRequest::Ban(rest.to_owned()));
+                return format!("Nobody here is called {rest}. The name is banned.");
+            }
+            return format!("Nobody here is called {rest}.");
         };
         if *peer == asker {
             return "That is you.".to_owned();
         }
-        let muted = self.muted.entry(Who::of(asker, own)).or_default();
-        if mute {
-            muted.insert(Who::of(*peer, member));
-            format!("You no longer hear {}.", member.name)
-        } else {
-            muted.remove(&Who::of(*peer, member));
-            format!("You hear {} again.", member.name)
+        let (by, whom) = (Who::of(asker, own), Who::of(*peer, member));
+        let name = &member.name;
+        match word.as_str() {
+            "mute" => {
+                self.muted.entry(by).or_default().insert(whom);
+                format!("You no longer hear {name}.")
+            }
+            "unmute" => {
+                self.muted.entry(by).or_default().remove(&whom);
+                format!("You hear {name} again.")
+            }
+            "block" => {
+                self.blocked.entry(by).or_default().insert(whom);
+                format!("You and {name} no longer hear each other.")
+            }
+            "unblock" => {
+                self.blocked.entry(by).or_default().remove(&whom);
+                format!("You no longer block {name}.")
+            }
+            _ if moderators.holds(member.token) => {
+                format!("{name} is a moderator too. Ask whoever runs the server.")
+            }
+            "kick" => {
+                asked.push(AdminRequest::Kick(name.clone()));
+                format!("{name} is put out.")
+            }
+            _ => {
+                asked.push(AdminRequest::Ban(name.clone()));
+                format!("{name} is banned.")
+            }
         }
+    }
+
+    /// Makes a member a moderator and tells them so.
+    fn appoint(
+        members: &Members,
+        moderators: &mut ModeratorList,
+        net: &mut dyn NetPort,
+        telemetry: &mut dyn TelemetryPort,
+        name: &str,
+    ) {
+        let found = members
+            .members
+            .iter()
+            .find(|(_, member)| member.name == name);
+        let words = match found {
+            None => format!("nobody here is called {name}"),
+            Some((peer, member)) if moderators.appoint(member.token, &member.name) => {
+                let told = Chat {
+                    from: String::new(),
+                    text: format!("You are a moderator now.{MODERATOR_COMMANDS}"),
+                };
+                send(net, telemetry, *peer, told.encode());
+                format!("{name} is a moderator")
+            }
+            Some(_) => format!("{name}'s device has no number to know it by again"),
+        };
+        telemetry.log(Severity::Info, "lobby", &words);
     }
 
     fn put_out(
@@ -407,6 +506,12 @@ impl Lobby {
             .remove_resource::<Bans>()
             .map(|bans| bans.0)
             .unwrap_or_default();
+        let mut moderators = world
+            .remove_resource::<Moderators>()
+            .map(|moderators| moderators.0)
+            .unwrap_or_default();
+        // What moderators ask for on this tick.
+        let mut by_moderators = Vec::new();
         let greeting = world.resource::<Greeting>().cloned().unwrap_or_default();
         let remote = net.capabilities().remote;
         let mut members = world.resource::<Members>().cloned().unwrap_or_default();
@@ -649,11 +754,28 @@ impl Lobby {
                         }
                         spoke.push_back(seconds);
                         if let Some(line) = text.strip_prefix(COMMAND_MARK) {
-                            let answer = Chat {
-                                from: String::new(),
-                                text: self.command(&members, *from, line),
-                            };
-                            send(net, telemetry, *from, answer.encode());
+                            let before = by_moderators.len();
+                            let text = self.command(
+                                &members,
+                                &moderators,
+                                *from,
+                                line,
+                                &mut by_moderators,
+                            );
+                            for request in by_moderators.iter().skip(before) {
+                                telemetry.log(
+                                    Severity::Info,
+                                    "lobby",
+                                    &format!("the moderator {} asked for {request:?}", member.name),
+                                );
+                            }
+                            if !text.is_empty() {
+                                let answer = Chat {
+                                    from: String::new(),
+                                    text,
+                                };
+                                send(net, telemetry, *from, answer.encode());
+                            }
                             continue;
                         }
                         let said = Chat {
@@ -667,10 +789,11 @@ impl Lobby {
             }
         }
 
-        let asked = world
+        let mut asked = world
             .remove_resource::<AdminRequests>()
             .map(|requests| requests.0)
             .unwrap_or_default();
+        asked.append(&mut by_moderators);
         for request in asked {
             match request {
                 AdminRequest::Kick(name) => {
@@ -684,6 +807,17 @@ impl Lobby {
                         format!("{name} may come back")
                     } else {
                         format!("nobody is banned under the name {name}")
+                    };
+                    telemetry.log(Severity::Info, "lobby", &words);
+                }
+                AdminRequest::Appoint(name) => {
+                    Self::appoint(&members, &mut moderators, net, telemetry, &name);
+                }
+                AdminRequest::Dismiss(name) => {
+                    let words = if moderators.dismiss(&name) > 0 {
+                        format!("{name} is no longer a moderator")
+                    } else {
+                        format!("no moderator was appointed under the name {name}")
                     };
                     telemetry.log(Severity::Info, "lobby", &words);
                 }
@@ -726,5 +860,6 @@ impl Lobby {
         }
         world.insert_resource(members);
         world.insert_resource(Bans(bans));
+        world.insert_resource(Moderators(moderators));
     }
 }
