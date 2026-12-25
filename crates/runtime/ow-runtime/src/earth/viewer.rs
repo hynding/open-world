@@ -1280,6 +1280,9 @@ impl ClientModule for EarthViewer {
                 powered: power,
             },
         );
+        if let Some(built) = self.built.as_mut() {
+            built.detail_near(context.ports.render.as_mut(), eye);
+        }
         self.lamps.update(
             context.ports,
             self.built.as_mut(),

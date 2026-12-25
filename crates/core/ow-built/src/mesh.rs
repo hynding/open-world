@@ -946,7 +946,7 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
     mesh
 }
 
-/// The mesh of the buildings in a tile as they are drawn: as
+/// The mesh of the buildings in a tile as they look to someone among them: as
 /// [`buildings_mesh_as`] makes them, with the doors and garages that nobody
 /// can go in by, which are too flat to run into.
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
@@ -1204,14 +1204,25 @@ pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
 }
 
 /// The mesh of the trees in a tile, each drawn the way `look` says when
-/// asked with the tree's place in the tile's list.
+/// asked with the tree's place in the tile's list. For trees seen from near
+/// there is [`trees_look_as`].
 pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
+    trees_grown_as(tile, look, add_tree)
+}
+
+/// The mesh of the trees in a tile as they look to someone among them: as
+/// [`trees_mesh_as`], but with leaves in clumps, tiers and fronds. It has
+/// some ten times as many vertices.
+pub fn trees_look_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
+    trees_grown_as(tile, look, add_near_tree)
+}
+
+fn trees_grown_as(
+    tile: &BuiltTile,
+    look: &dyn Fn(u32) -> TreeLook,
+    grow: fn(&mut BuiltMesh, &Tree, bool),
+) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    let grow = if tile.id.level >= PAINT_FROM_LEVEL {
-        add_near_tree
-    } else {
-        add_tree
-    };
     for (index, tree) in tile.trees.iter().enumerate() {
         match look(index as u32) {
             TreeLook::Standing => grow(&mut mesh, tree, false),
@@ -1414,10 +1425,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_far_off_stands_on_its_base_and_reaches_its_height() {
-        let mut tile = sample();
-        // Seen from near it has more to it: see `tree.rs`.
-        tile.id = tile.id.parent().unwrap();
+    fn a_tree_stands_on_its_base_and_reaches_its_height() {
+        let tile = sample();
         let mesh = trees_mesh(&tile);
         check_sound(&mesh);
         assert_eq!(mesh.triangle_count(), TRUNK_SIDES * 2 + CROWN_SIDES * 2);

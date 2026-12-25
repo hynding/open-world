@@ -1,7 +1,9 @@
 //! Streaming terrain tiles from the geodata port to the renderer.
 
 use crate::ClientPorts;
-use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
+use crate::earth::tiles::{
+    Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+};
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use ow_geo::TileId;
 use ow_math::Transform;
@@ -62,10 +64,11 @@ pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
 const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
 /// The seed of the ripples.
 const RIPPLE_SEED: u64 = 0x5EA;
-/// Bytes per mesh vertex: a position, a normal and a picture coordinate.
-const BYTES_PER_VERTEX: u64 = 32;
+/// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
+/// in 4 and a picture coordinate in 8.
+const BYTES_PER_VERTEX: u64 = 24;
 /// Bytes per vertex colour.
-const BYTES_PER_COLOR: u64 = 16;
+const BYTES_PER_COLOR: u64 = 8;
 
 /// One tile held by the renderer.
 pub(crate) struct DrawnTile {
@@ -199,7 +202,7 @@ impl TerrainContent {
         };
         let bytes = water.positions.len() as u64 * BYTES_PER_VERTEX
             + colors.len() as u64 * BYTES_PER_COLOR
-            + water.indices.len() as u64 * 4;
+            + water.indices.len() as u64 * index_bytes(water.positions.len());
         let mesh = render
             .create_mesh(MeshData {
                 positions: water.positions,
@@ -252,7 +255,7 @@ impl TileContent for TerrainContent {
         }
         let mesh = build_mesh(&tile, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
         let mut size = mesh.positions.len() as u64 * BYTES_PER_VERTEX
-            + mesh.indices.len() as u64 * 4
+            + mesh.indices.len() as u64 * index_bytes(mesh.positions.len())
             + bytes.len() as u64;
         let (low, high) = tile.height_range_m();
         let failed = |error: RenderError| error.to_string();

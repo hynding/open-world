@@ -1,6 +1,6 @@
 //! Trees as they look from the street: crowns of several clumps of leaves,
-//! cones in tiers, and palms with fronds. From further off, in coarser tiles,
-//! `mesh.rs` draws each as a plain solid.
+//! cones in tiers, and palms with fronds. From further off `mesh.rs` draws each
+//! as a plain solid.
 
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
@@ -372,7 +372,7 @@ impl Growing<'_> {
 mod tests {
     use super::*;
     use crate::tile::tests::sample;
-    use crate::{TreeLook, trees_mesh, trees_mesh_as};
+    use crate::{TreeLook, trees_look_as};
     use ow_geo::Geodetic;
     use ow_math::{DVec3, Vec3};
 
@@ -384,7 +384,7 @@ mod tests {
                 let tree = &mut tile.trees[0];
                 (tree.kind, tree.height_m, tree.crown_radius_m) = (kind, height, radius);
                 let tree = *tree;
-                let mesh = trees_mesh(&tile);
+                let mesh = trees_look_as(&tile, &|_| TreeLook::Standing);
                 assert!(mesh.positions.len() < 160, "{}", mesh.positions.len());
                 let site = Site::at(tree.point, f64::from(tree.base_m));
                 let foot = site.world(0.0, 0.0, 0.0);
@@ -416,7 +416,7 @@ mod tests {
     fn a_crown_faces_outward_and_burns_in_the_same_shape() {
         let mut tile = sample();
         tile.trees[0].kind = TreeKind::Broadleaf;
-        let whole = trees_mesh(&tile);
+        let whole = trees_look_as(&tile, &|_| TreeLook::Standing);
         for triangle in whole.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| {
                 let index = triangle[i] as usize;
@@ -428,7 +428,7 @@ mod tests {
             let face = (b.0 - a.0).cross(c.0 - a.0);
             assert!(face.dot(a.1 + b.1 + c.1) > 0.0);
         }
-        let alight = trees_mesh_as(&tile, &|_| TreeLook::Burning);
+        let alight = trees_look_as(&tile, &|_| TreeLook::Burning);
         assert_eq!(alight.positions, whole.positions);
         assert!(alight.colors.iter().any(|color| color[0] > 1.0));
     }

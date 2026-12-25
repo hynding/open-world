@@ -77,3 +77,5 @@ core crate, and any exception to the engineering standards.
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
 | [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
 | [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |
+| [0092](0092-cars-of-four-kinds-and-trees-with-leaves.md) | Cars of four kinds, and trees that have clumps and fronds |
+| [0093](0093-detail-only-near-by-and-meshes-packed.md) | Doors and leaves only near by, and meshes counted as packed |

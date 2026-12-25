@@ -36,7 +36,7 @@ pub use lights::{
 pub use mesh::{
     Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M, ROOM_HEIGHT_M, TreeLook,
     WALL_SECTIONS, breach_of, buildings_look_as, buildings_mesh, buildings_mesh_as, door_of,
-    roads_mesh, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
+    roads_mesh, trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};

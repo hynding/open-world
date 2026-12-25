@@ -29,6 +29,16 @@ pub struct TileInbox {
     indexes: Vec<IndexResponse>,
 }
 
+/// How many bytes an index takes in a mesh of so many vertices, as a renderer
+/// packs it.
+pub(crate) fn index_bytes(vertices: usize) -> u64 {
+    if vertices <= usize::from(u16::MAX) {
+        2
+    } else {
+        4
+    }
+}
+
 impl TileInbox {
     /// An empty inbox.
     pub fn new() -> Self {
