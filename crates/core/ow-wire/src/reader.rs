@@ -132,6 +132,12 @@ impl<'a> ByteReader<'a> {
         Ok(f32::from_le_bytes(self.array()?))
     }
 
+    /// Reads a 32-bit float that was written short.
+    pub fn short_f32(&mut self) -> Result<f32, WireError> {
+        let bits = u32::try_from(self.varint()?).map_err(|_| WireError::VarintTooLong)?;
+        Ok(f32::from_bits(bits.swap_bytes()))
+    }
+
     /// Reads a 64-bit float.
     pub fn f64(&mut self) -> Result<f64, WireError> {
         Ok(f64::from_le_bytes(self.array()?))
