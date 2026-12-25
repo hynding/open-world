@@ -700,6 +700,8 @@ fn make(
 impl TileContent for BuiltContent {
     type Made = MadeBuilt;
     type Drawn = DrawnBuilt;
+    // Streets and walls take about a third of a millisecond a kilobyte.
+    const BYTES_IN_FRAME: usize = 16 * 1024;
 
     fn maker(&self, _ports: &ClientPorts, id: TileId) -> Maker<MadeBuilt> {
         let cleared = self.cleared.clone();

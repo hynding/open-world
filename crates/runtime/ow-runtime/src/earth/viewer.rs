@@ -788,8 +788,8 @@ impl EarthViewer {
         // say is written again when the ground arrives.
         let drawn = terrain.is_some_and(TerrainLayer::is_settled);
         let changed = play.activity != Some(status.activity);
-        let above = Some(place)
-            .filter(|_| drawn && (changed || !play.height_logged))
+        let above = (drawn && (changed || !play.height_logged))
+            .then_some(place)
             .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
             .map(|ground| {
                 // A pier's deck, or a flat roof, is ground to whoever is on it.
