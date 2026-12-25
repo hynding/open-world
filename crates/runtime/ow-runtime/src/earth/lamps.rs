@@ -3,8 +3,8 @@
 //! Every lamp of the streets is drawn lit after dark, with the ground
 //! under it, as part of its tile. The few nearest the eye are given real
 //! lights as well, so that people, cars and walls that pass under them are
-//! lit. So are the rooms of the nearest shops
-//! and landmarks.
+//! lit. So are the rooms of the nearest shops,
+//! houses with open doors and landmarks.
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
@@ -27,7 +27,7 @@ const ROOMS_WITHIN_M: f64 = 30.0;
 /// The same for the rooms of landmarks, which are larger.
 const HALL_LIGHTS: usize = 3;
 const HALLS_WITHIN_M: f64 = 60.0;
-/// The rooms of landmarks have tall windows and open doors. What comes in
+/// Rooms have windows and open doors, tall ones in landmarks. What comes in
 /// through them under a bright sky is this many times the light of their
 /// lamps, in this colour, with the power on or off.
 const DAYLIGHT_TIMES: f32 = 100.0;
@@ -129,7 +129,7 @@ impl StreetLamps {
         }
         (self.on, self.power) = (on, power);
         (self.looked_from, self.frames) = (Some(eye), 0);
-        // The lamps of a hall and the daylight in it come from the same
+        // The lamps of a room and the daylight in it come from the same
         // places.
         let daylight = DAYLIGHT_TIMES * bright(sky);
         let lamp = if power { 1.0 } else { 0.0 };
@@ -155,23 +155,25 @@ impl StreetLamps {
         let lamps = built.lamps_near(eye, WITHIN_M, LIGHTS);
         let lights: Vec<LightDesc> = rooms
             .into_iter()
-            .map(room_light_at)
+            .map(|lamp| LightDesc {
+                kind: LightKind::Point {
+                    power_lumens: ROOM_LUMENS * times,
+                    range_m: ROOM_REACH_M,
+                },
+                color,
+                ..room_light_at(lamp)
+            })
             .chain(halls)
             .chain(lamps.into_iter().map(light_at))
             .collect();
         self.place(render, &lights);
     }
 
-    /// How far an eye at `eye` has opened after `seconds` more, in stops:
-    /// some way in a hall by day, and not at all out of doors.
-    pub(crate) fn eye_opens(
-        &mut self,
-        landmarks: &LandmarkLayer,
-        eye: DVec3,
-        sky: &SkyLight,
-        seconds: f64,
-    ) -> f32 {
-        let wanted = if landmarks.indoors(eye) {
+    /// How far an eye that is `indoors` or not has opened after `seconds`
+    /// more, in stops: some way in a room by day, and not at all out of
+    /// doors.
+    pub(crate) fn eye_opens(&mut self, indoors: bool, sky: &SkyLight, seconds: f64) -> f32 {
+        let wanted = if indoors {
             EYE_OPENS_STOPS * bright(sky)
         } else {
             0.0

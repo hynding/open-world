@@ -88,6 +88,9 @@ const NEAR_BYTES: u64 = 12 << 20;
 /// under the ceiling, in metres.
 const ROOM_LAMP_IN_M: f64 = 2.4;
 const ROOM_LAMP_UNDER_CEILING_M: f64 = 0.45;
+/// Farther than this from its lamp nobody is taken to be in a room, in
+/// metres.
+const ROOM_ACROSS_M: f64 = 60.0;
 
 /// The kinds of surface in a built tile, each with its own material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,11 +190,10 @@ pub(crate) struct DrawnBuilt {
     roads_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
-    /// Where the lamps of the rooms of its shops are, in Earth-centred
-    /// metres.
-    rooms: Vec<DVec3>,
-    /// The same for the houses whose doors stand open.
-    home_rooms: Vec<DVec3>,
+    /// The rooms of its shops.
+    rooms: Vec<Room>,
+    /// Those of the houses whose doors stand open.
+    home_rooms: Vec<Room>,
 }
 
 /// How built tiles are built. The materials are shared by every tile
@@ -371,6 +373,51 @@ fn away_m(id: TileId, from: Geodetic) -> f64 {
     north_m.hypot(east_m)
 }
 
+/// A room people walk into from the street.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Room {
+    /// The building it takes up the ground floor of, by its place in the
+    /// tile's list.
+    building: u32,
+    /// The height of its floor, in metres above the ellipsoid.
+    floor_m: f64,
+    /// Where its lamp is, in Earth-centred metres.
+    lamp: DVec3,
+}
+
+impl Room {
+    /// The room of a building behind a door of it.
+    fn behind(door: &Door, building: u32) -> Self {
+        Self {
+            building,
+            floor_m: f64::from(door.floor_m),
+            lamp: room_lamp(door),
+        }
+    }
+
+    /// Whether a place is in the room, given the tile's buildings.
+    fn has(&self, buildings: &[Building], place: &Geodetic) -> bool {
+        let up_m = place.height_m - self.floor_m;
+        if !(0.0..ROOM_HEIGHT_M).contains(&up_m) {
+            return false;
+        }
+        let Some(building) = buildings.get(self.building as usize) else {
+            return false;
+        };
+        let at = (
+            place.longitude_rad.to_degrees(),
+            place.latitude_rad.to_degrees(),
+        );
+        // From the place itself, which keeps the sums small.
+        let outline: Vec<(f64, f64)> = building
+            .footprint
+            .iter()
+            .map(|corner| (corner.longitude_deg - at.0, corner.latitude_deg - at.1))
+            .collect();
+        inside_footprint(&outline, (0.0, 0.0))
+    }
+}
+
 /// Where the lamp of the room behind a door is, in Earth-centred metres:
 /// under the ceiling, a little way in.
 fn room_lamp(door: &Door) -> DVec3 {
@@ -415,9 +462,8 @@ fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltM
     }
 }
 
-/// Where the lamps are of the rooms of a tile's houses whose front doors
-/// stand open, in Earth-centred metres.
-fn home_lamps(tile: &BuiltTile, breached: &[(u32, u64)]) -> Vec<DVec3> {
+/// The rooms of a tile's houses whose front doors stand open.
+fn home_rooms(tile: &BuiltTile, breached: &[(u32, u64)]) -> Vec<Room> {
     let steps = |index| door_steps(lost_walls_of(breached, index));
     if !breached.iter().any(|(index, _)| steps(*index).is_some()) {
         return Vec::new();
@@ -426,12 +472,13 @@ fn home_lamps(tile: &BuiltTile, breached: &[(u32, u64)]) -> Vec<DVec3> {
         .iter()
         .filter_map(|door| {
             let lift_m = f64::from(steps(door.building)?) * DOOR_STEP_M;
-            Some(room_lamp(&Door {
+            let opened = Door {
                 point: door.point,
                 floor_m: (door.step_m + lift_m) as f32,
                 inward_rad: door.outward_rad + std::f64::consts::PI,
                 width_m: 1.0,
-            }))
+            };
+            Some(Room::behind(&opened, door.building))
         })
         .collect()
 }
@@ -742,7 +789,7 @@ impl BuiltContent {
             &drawn.roads,
             &drawn.standing,
         );
-        drawn.home_rooms = home_lamps(&tile, &breached);
+        drawn.home_rooms = home_rooms(&tile, &breached);
         let mesh = buildings_of(&tile, &breached, drawn.near);
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
@@ -888,10 +935,9 @@ fn make(
     let rooms = tile
         .places
         .iter()
-        .filter_map(|place| door_of(&tile, place))
-        .map(|door| room_lamp(&door))
+        .filter_map(|place| Some(Room::behind(&door_of(&tile, place)?, place.building)))
         .collect();
-    let home_rooms = home_lamps(&tile, &breached);
+    let home_rooms = home_rooms(&tile, &breached);
     Ok(MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
@@ -1190,21 +1236,31 @@ impl BuiltLayer {
         });
     }
 
-    /// The lamps of the rooms of shops nearest `eye`, with the power on, at
-    /// most `most` of them and none farther than `within_m` metres, nearest
-    /// first, as places in Earth-centred metres.
-    pub fn rooms_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
-        let mut lit = false;
-        self.tiles.rework_content(|content| lit = content.lit);
-        if !lit {
-            return Vec::new();
-        }
+    /// Whether `eye`, in Earth-centred metres, is in the room of a shop or
+    /// of a house whose door stands open.
+    pub fn indoors(&self, eye: DVec3) -> bool {
+        let place = Geodetic::from_ecef(eye);
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .any(|(_, drawn, _)| {
+                let mut rooms = drawn.rooms.iter().chain(&drawn.home_rooms);
+                rooms.any(|room| {
+                    room.lamp.distance(eye) < ROOM_ACROSS_M && room.has(&drawn.buildings, &place)
+                })
+            })
+    }
+
+    /// The lamps, lit or not, of the rooms of shops and open houses nearest
+    /// `eye`, at most `most` of them and none farther than `within_m`
+    /// metres, nearest first, as places in Earth-centred metres.
+    pub fn rooms_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
         let mut near: Vec<(f64, DVec3)> = self
             .tiles
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| drawn.rooms.iter().chain(&drawn.home_rooms))
-            .map(|lamp| (lamp.distance(eye), *lamp))
+            .map(|room| (room.lamp.distance(eye), room.lamp))
             .filter(|(away_m, _)| *away_m < within_m)
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1503,10 +1559,24 @@ mod tests {
         let Ok(built) = built else {
             panic!("the tile is sound");
         };
-        let [lamp] = built.drawn.rooms[..] else {
-            panic!("one shop has one lamp");
+        let [room] = built.drawn.rooms[..] else {
+            panic!("one shop has one room");
         };
-        let place = Geodetic::from_ecef(lamp);
+        let place = Geodetic::from_ecef(room.lamp);
+        let has = |up_m: f64, east_deg: f64| {
+            let height_m = place.height_m + up_m;
+            let longitude_rad = place.longitude_rad + east_deg.to_radians();
+            room.has(
+                &tile.buildings,
+                &Geodetic {
+                    height_m,
+                    longitude_rad,
+                    ..place
+                },
+            )
+        };
+        assert!(has(0.0, 0.0) && has(-2.0, 0.0));
+        assert!(!has(1.0, 0.0) && !has(-3.0, 0.0) && !has(0.0, 0.01));
         assert!((place.height_m - 12.55).abs() < 0.01, "{}", place.height_m);
         let outline: Vec<(f64, f64)> = tile.buildings[2]
             .footprint

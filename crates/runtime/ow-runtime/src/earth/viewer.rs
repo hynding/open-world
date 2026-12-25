@@ -552,6 +552,12 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
+    /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
+    /// of a shop or of a house with an open door.
+    fn indoors(&self, eye: DVec3) -> bool {
+        self.landmarks.indoors(eye) || self.built.as_ref().is_some_and(|built| built.indoors(eye))
+    }
+
     /// Moves the camera in the map view: the keys slide the map and change
     /// height, and the view stays straight down with north up.
     fn advance_map(&mut self, context: &ClientContext<'_>, ground: Option<f64>) {
@@ -616,11 +622,11 @@ impl EarthViewer {
         // An open list is read without names written across it.
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
-        // Nor are the names of the town seen through the walls of a hall.
-        let in_hall = !self.map_on && self.landmarks.indoors(self.camera.eye());
+        // Nor are the names of the town seen through the walls of a room.
+        let in_room = !self.map_on && self.indoors(self.camera.eye());
         if self.labels_on
             && !list_open
-            && !in_hall
+            && !in_room
             && let Some(built) = &self.built
         {
             // Names are not hidden by what stands in front of them, so
@@ -1544,7 +1550,8 @@ impl ClientModule for EarthViewer {
             &light,
             power,
         );
-        let opened = self.lamps.eye_opens(&self.landmarks, eye, &light, elapsed);
+        let indoors = self.indoors(eye);
+        let opened = self.lamps.eye_opens(indoors, &light, elapsed);
         let exposure_ev100 = light.exposure_ev100 - opened;
         context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
     }
