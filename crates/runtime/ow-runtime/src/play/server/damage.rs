@@ -1010,6 +1010,7 @@ impl PlayServer {
                     heading_rad: unit.heading_rad,
                     health: unit.health.clamp(0.0, 1.0) as f32,
                     look: Some(unit.look),
+                    fit: unit.fit(&self.garage.fuel),
                 }),
         })
     }

@@ -11,7 +11,7 @@ const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 24;
+pub const PLAY_FORMAT_VERSION: u32 = 25;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -372,7 +372,7 @@ pub struct PlayerStatus {
     pub above_m: f32,
     /// Speed upward in metres per second; negative going down.
     pub climb_m_s: f32,
-    /// Fuel left in whatever is being flown, 0 to 1; negative when there
+    /// Fuel left in whatever is being flown or driven, 0 to 1; negative when there
     /// is nothing with a tank.
     pub fuel: f32,
     /// How much of its strength the car being driven has lost to
@@ -430,6 +430,9 @@ pub struct PlayerStatus {
     /// The share of their usual speed on foot that sore legs or a raised
     /// guard cost the player, 0 to 1.
     pub slowed: f32,
+    /// How far the engine, the brakes and the tyres of the car they drive
+    /// have been made better, in stages from 0 for as it was made.
+    pub stages: [u8; 3],
     /// How the land stands, for what grows on it.
     pub growth: Growth,
     /// How many wild plants there are against what is usual, 0 to 1.
@@ -552,6 +555,9 @@ impl PlayerStatus {
             w.u8(sore);
         }
         w.f32(self.slowed);
+        for stage in self.stages {
+            w.u8(stage);
+        }
         for share in self.growth.to_bytes() {
             w.u8(share);
         }
@@ -610,6 +616,7 @@ impl PlayerStatus {
             line: None,
             injuries: [0; 4],
             slowed: 0.0,
+            stages: [0; 3],
             growth: Growth::SPRING,
             plants: 1.0,
         };
@@ -693,6 +700,9 @@ impl PlayerStatus {
         let slowed = r.f32()?;
         if slowed.is_finite() {
             status.slowed = slowed.clamp(0.0, 1.0);
+        }
+        for stage in &mut status.stages {
+            *stage = r.u8()?;
         }
         status.growth = Growth::from_bytes([r.u8()?, r.u8()?, r.u8()?, r.u8()?]);
         let plants = r.f32()?;
@@ -805,6 +815,7 @@ mod tests {
             }),
             injuries: [0, 128, 3, 255],
             slowed: 0.25,
+            stages: [1, 0, 3],
             growth: Growth {
                 topsoil: 0.2,
                 subsoil: 0.4,

@@ -365,8 +365,13 @@ impl PlayServer {
                     .iter()
                     .filter(|p| p.by == *peer)
                     .count();
-            player.inventory.capacity_kg =
-                self.town.economy.carry_kg + along as f64 * rules.carries_kg.max(0.0);
+            let helped_kg = along as f64 * rules.carries_kg.max(0.0);
+            player.inventory.capacity_kg = self.town.economy.carry_kg + helped_kg;
+            // What the hired carry weighs on them.
+            player.bag_pace = self.haul.rules.pace_with_bag(
+                player.inventory.mass_kg(&self.town.catalogue) - helped_kg,
+                self.town.economy.carry_kg,
+            );
             player.regard.pass(dt, &self.town.regard);
         }
         self.watch_company(context);

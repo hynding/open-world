@@ -202,7 +202,7 @@ rule_struct! {
         /// The money a player starts with, in dollars.
         starting_money: 250.0,
         /// The most a person can carry, in kilograms.
-        carry_kg: 60.0,
+        carry_kg: 90.0,
         /// A shop's price as a multiple of an item's usual price.
         markup: 1.0,
         /// How far a shop's prices stray from the usual, as a share: 0.1

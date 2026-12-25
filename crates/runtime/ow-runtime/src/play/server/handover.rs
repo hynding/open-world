@@ -628,6 +628,7 @@ impl PlayServer {
             };
             self.arriving.remove(&peer);
             self.paint_car(index, car.look.now_rgb, context);
+            self.fit_car(index, car.fit);
             let mut going = Vec3::ZERO;
             if let Some(unit) = self.cars.get_mut(index) {
                 unit.car.speed_m_s = car.speed_m_s;
@@ -800,6 +801,7 @@ impl PlayServer {
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
                         look: unit.look,
+                        fit: unit.fit(&self.garage.fuel),
                     }),
                 ride,
             };

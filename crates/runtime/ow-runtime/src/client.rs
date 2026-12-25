@@ -125,8 +125,15 @@ impl ClientContext<'_> {
             .filter(|status| status.activity == PlayerActivity::Driving)
         {
             let health = 1.0 - f64::from(status.vehicle_damage);
-            let power = ow_destruction::power_left(health, self.breaking) as f32;
+            // With an empty tank it does not go. One that burns nothing
+            // says so with less than none.
+            let power = if status.fuel == 0.0 {
+                0.0
+            } else {
+                ow_destruction::power_left(health, self.breaking) as f32
+            };
             let grip = status.weather.grip() as f32;
+            self.car_lead.fitted_with(status.stages);
             self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
         self.craft_lead.sent(input, self.elapsed_seconds);

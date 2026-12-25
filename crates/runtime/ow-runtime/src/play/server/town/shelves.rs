@@ -321,6 +321,12 @@ impl PlayServer {
         if let Effect::Paint { rgb } = item.effect {
             return Some(self.paint_by_hand(peer, &item, rgb, context));
         }
+        if let Effect::Petrol { litres } = item.effect {
+            return Some(self.pour_by_hand(peer, &item, litres, context));
+        }
+        if let Effect::Tune(part) = item.effect {
+            return Some(self.tune_by_hand(peer, &item, part, context));
+        }
         if item.effect == Effect::Cut {
             return Some(self.cut_by_hand(peer, &item, context));
         }

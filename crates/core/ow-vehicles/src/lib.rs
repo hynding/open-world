@@ -17,9 +17,13 @@
 mod bike;
 mod boat;
 mod car;
+mod fuel;
 mod sub;
+mod tune;
 
 pub use bike::{BicycleRules, Bike, BikeControls, BikeRules};
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
+pub use fuel::FuelRules;
 pub use sub::{Sub, SubControls, SubRules};
+pub use tune::{TUNED_PARTS, TuneRules, TuneStages};

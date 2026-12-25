@@ -69,6 +69,9 @@ const PANEL_REACH_M: f64 = 6.0;
 /// How far above or below a player someone may be and still be in reach,
 /// in metres: the next floor is out of reach.
 const REACH_HEIGHT_M: f64 = 2.5;
+/// How far above or below a filling station's door a car may stand and be
+/// filled up, in metres.
+const PUMP_HEIGHT_M: f64 = 6.0;
 /// How far inside the door the keeper stands, in metres, trying the
 /// deepest first so the counter fits in a shallow shop.
 const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
@@ -967,6 +970,15 @@ impl Town {
         }
     }
 
+    /// Whether a shop of a kind has its door within `reach_m` metres of a
+    /// place, open or not.
+    pub(super) fn has_shop_near(&self, kind: ShopKind, place: Geodetic, reach_m: f64) -> bool {
+        self.shops.iter().any(|unit| {
+            let (flat, up) = apart(place, unit.door);
+            unit.shop.kind == kind && flat <= reach_m && up.abs() <= PUMP_HEIGHT_M
+        })
+    }
+
     /// The open shop whose keeper is nearest a place and within reach.
     fn keeper_near(&self, place: Geodetic, reach_m: f64) -> Option<usize> {
         self.shops
@@ -1543,7 +1555,9 @@ impl PlayServer {
                 | Effect::Cut
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
-                | Effect::Paint { .. },
+                | Effect::Paint { .. }
+                | Effect::Petrol { .. }
+                | Effect::Tune(_),
             ) => {
                 format!("{name}: nothing to do with it here.")
             }

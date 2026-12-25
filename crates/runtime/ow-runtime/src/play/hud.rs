@@ -668,6 +668,12 @@ impl Hud {
                         (1.0 - status.vehicle_damage) * 100.0
                     ));
                 }
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
+                    ));
+                }
                 line
             }
             PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),

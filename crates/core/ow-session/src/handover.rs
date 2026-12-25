@@ -12,6 +12,7 @@
 //! handover without it.
 
 use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::fit::CarFit;
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
@@ -119,6 +120,8 @@ pub struct HandedCar {
     pub health: f32,
     /// What colour it is.
     pub look: CarLook,
+    /// What is in its tank and what has been fitted to it.
+    pub fit: CarFit,
 }
 
 /// What a player may ride over an edge between servers.
@@ -265,6 +268,7 @@ impl Handover {
                 w.f32(car.speed_m_s);
                 w.f32(car.health);
                 car.look.write(&mut w);
+                car.fit.write(&mut w);
             }
         }
         match &self.ride {
@@ -327,6 +331,7 @@ impl Handover {
                     speed_m_s: r.f32()?,
                     health: r.f32()?,
                     look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
+                    fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
@@ -606,6 +611,7 @@ mod tests {
                 speed_m_s: 0.0,
                 health: 1.0,
                 look: CarLook::as_made([0.3, 0.3, 0.3]),
+                fit: CarFit::default(),
             });
             assert!(Handover::decode(&both.encode(42)).is_err());
         }
@@ -622,6 +628,10 @@ mod tests {
                 made_rgb: [0.6, 0.1, 0.1],
                 now_rgb: [0.1, 0.2, 0.5],
             },
+            fit: CarFit {
+                fuel: 0.2,
+                stages: [0, 1, 2],
+            },
         });
         assert_eq!(
             Handover::decode(&driver.encode(42)).unwrap(),
@@ -630,6 +640,7 @@ mod tests {
         for spoil in [
             |car: &mut HandedCar| car.speed_m_s = 400.0,
             |car: &mut HandedCar| car.health = 1.5,
+            |car: &mut HandedCar| car.fit.fuel = -0.5,
             |car: &mut HandedCar| car.look.now_rgb[1] = 1.5,
             |car: &mut HandedCar| car.heading_rad = f64::NAN,
         ] {

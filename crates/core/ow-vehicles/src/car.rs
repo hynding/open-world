@@ -175,6 +175,8 @@ pub struct Car {
     pub gear: i8,
     /// Engine speed in turns per minute.
     pub engine_rpm: f32,
+    /// What the engine gave in the last step, in watts.
+    pub engine_power_w: f32,
     /// How far each wheel's suspension is squeezed, in metres.
     pub compression_m: [f32; WHEELS],
     /// True for each wheel that touched the ground in the last step.
@@ -196,6 +198,7 @@ impl Car {
             steer_rad: 0.0,
             gear: 1,
             engine_rpm: 800.0,
+            engine_power_w: 0.0,
             compression_m: [0.0; WHEELS],
             grounded: [false; WHEELS],
             wheel_angle_rad: [0.0; WHEELS],
@@ -305,12 +308,11 @@ impl Car {
         }
         self.engine_rpm = rpm.max(800.0 + 1_400.0 * controls.throttle.clamp(0.0, 1.0));
         let throttle = controls.throttle.clamp(0.0, 1.0);
-        let wheel_torque = rules.engine_torque_n_m as f32
-            * self.torque_share(self.engine_rpm)
-            * throttle
-            * self.ratio()
-            * rules.final_drive as f32
-            * rules.drive_efficiency as f32;
+        let engine_torque =
+            rules.engine_torque_n_m as f32 * self.torque_share(self.engine_rpm) * throttle;
+        self.engine_power_w = engine_torque * self.engine_rpm * std::f32::consts::TAU / 60.0;
+        let wheel_torque =
+            engine_torque * self.ratio() * rules.final_drive as f32 * rules.drive_efficiency as f32;
         // Front-wheel drive: the push is shared by the two front wheels.
         let drive_per_wheel_n = wheel_torque / radius * 0.5;
         let brake = controls.brake.clamp(0.0, 1.0);
