@@ -46,6 +46,10 @@ pub enum MessageKind {
     MoveTo,
     /// A [`crate::Across`], from one server to another.
     Across,
+    /// A [`crate::Ask`].
+    Ask,
+    /// A [`crate::About`].
+    About,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -64,6 +68,8 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::HANDOVER_MAGIC => Some(MessageKind::Handover),
         magic if magic == crate::MOVE_TO_MAGIC => Some(MessageKind::MoveTo),
         magic if magic == crate::ACROSS_MAGIC => Some(MessageKind::Across),
+        magic if magic == crate::ASK_MAGIC => Some(MessageKind::Ask),
+        magic if magic == crate::ABOUT_MAGIC => Some(MessageKind::About),
         _ => None,
     }
 }

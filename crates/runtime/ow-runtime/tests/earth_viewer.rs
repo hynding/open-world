@@ -514,3 +514,50 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     assert_eq!(stats.instances, loaded + 4, "{stats:?}");
     assert_eq!(stats.materials, loaded + 1, "{stats:?}");
 }
+
+/// An interface that keeps what it was last given to draw.
+struct KeepsWords(Arc<Mutex<Vec<String>>>);
+
+impl ow_port_ui::UiPort for KeepsWords {
+    fn capabilities(&self) -> ow_port_ui::UiCapabilities {
+        ow_null::NullUi::new().capabilities()
+    }
+    fn submit(&mut self, frame: ow_port_ui::UiFrame) -> Result<(), ow_port_ui::UiError> {
+        *self.0.lock().unwrap() = frame
+            .widgets
+            .iter()
+            .filter_map(|placed| match &placed.widget {
+                ow_port_ui::Widget::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<ow_port_ui::UiEvent> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_notice_and_the_names_of_places_are_shown_together() {
+    let mut ports = ClientPorts::null();
+    ports.geodata = Box::new(geodata_with_city("base"));
+    let words = Arc::new(Mutex::new(Vec::new()));
+    ports.ui = Box::new(KeepsWords(words.clone()));
+    let mut simulation = Simulation::single_player(ServerPorts::null(), ports, 60.0);
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(EarthViewerConfig {
+        play: true,
+        ..config(pier(900.0, -89.0))
+    })));
+    let client = simulation.client_mut().unwrap();
+    client.add_module(Box::new(Shared(viewer.clone())));
+    client.show_board(vec!["1 here: The bay".to_owned()]);
+    run_until_settled(&mut simulation, &viewer);
+    simulation.advance(FRAME);
+    let shown = words.lock().unwrap().clone();
+    assert!(
+        shown.iter().any(|text| text == "1 here: The bay"),
+        "{shown:?}"
+    );
+    assert!(shown.iter().any(|text| text == "Made-up Pier"), "{shown:?}");
+}

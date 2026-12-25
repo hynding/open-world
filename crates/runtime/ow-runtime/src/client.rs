@@ -43,6 +43,10 @@ pub struct SessionNews {
     pub notice: String,
     /// How many such things there have been: it goes up with each.
     pub notice_count: u64,
+    /// The servers there are to choose from, a line each and numbered from
+    /// 1, while the player is in none. Empty when there is nothing to
+    /// choose.
+    pub board: Vec<String>,
 }
 
 /// What a client module can reach during a frame.
@@ -73,6 +77,7 @@ pub struct ClientContext<'a> {
     view: &'a ow_session::ClientView,
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
+    server_chosen: &'a mut Option<usize>,
 }
 
 impl ClientContext<'_> {
@@ -152,6 +157,12 @@ impl ClientContext<'_> {
         *self.save_requested = true;
     }
 
+    /// Asks to join the server with a number on [`SessionNews::board`],
+    /// counted from 1.
+    pub fn choose_server(&mut self, number: usize) {
+        *self.server_chosen = Some(number);
+    }
+
     /// Asks the application to close after this frame.
     pub fn request_exit(&mut self) {
         *self.exit_requested = true;
@@ -198,6 +209,7 @@ pub struct Client {
     started: bool,
     exit_requested: bool,
     save_requested: bool,
+    server_chosen: Option<usize>,
 }
 
 impl Client {
@@ -224,6 +236,7 @@ impl Client {
             started: false,
             exit_requested: false,
             save_requested: false,
+            server_chosen: None,
         }
     }
 
@@ -243,6 +256,33 @@ impl Client {
     /// time this was called.
     pub fn take_save_request(&mut self) -> bool {
         std::mem::take(&mut self.save_requested)
+    }
+
+    /// Shows the player the servers there are to choose from, as
+    /// [`crate::ServerBoard::lines`] gives them, or takes them away.
+    pub fn show_board(&mut self, lines: Vec<String>) {
+        self.session.board = lines;
+    }
+
+    /// The number of the server the player chose since the last time this
+    /// was called, counted from 1.
+    pub fn take_server_choice(&mut self) -> Option<usize> {
+        self.server_chosen.take()
+    }
+
+    /// Whether this client is in a session, or still waiting to hear
+    /// whether it may come in.
+    pub fn is_joining_or_in(&self) -> bool {
+        self.session.refusal.is_none() && self.session.ended.is_none()
+    }
+
+    /// Joins a server the player chose, over a connection the host has made
+    /// to it. What the last server sent is forgotten.
+    pub fn join_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.move_to_server(net);
+        self.handed = false;
+        self.session.chat.clear();
+        self.session.board.clear();
     }
 
     /// Tells the player something that comes from the host and not from
@@ -410,7 +450,9 @@ impl Client {
                     MessageKind::Input
                     | MessageKind::Hello
                     | MessageKind::Handover
-                    | MessageKind::Across,
+                    | MessageKind::Across
+                    | MessageKind::Ask
+                    | MessageKind::About,
                 )
                 | None => Ok(()),
             };
@@ -600,6 +642,7 @@ impl Client {
             started,
             exit_requested,
             save_requested,
+            server_chosen,
             ..
         } = self;
         let seen_tick = view.drawn_tick();
@@ -621,6 +664,7 @@ impl Client {
             view,
             exit_requested,
             save_requested,
+            server_chosen,
         };
         if !*started {
             *started = true;

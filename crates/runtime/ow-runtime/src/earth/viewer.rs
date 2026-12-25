@@ -438,11 +438,18 @@ impl EarthViewer {
             } else {
                 Vec::new()
             };
-            let notice = match (&session.refusal, &session.ended) {
+            let mut notice = match (&session.refusal, &session.ended) {
                 (Some(refusal), _) => refusal.words.clone(),
                 (None, Some(why)) => format!("The connection to the server ended: {why}."),
                 (None, None) => String::new(),
             };
+            if !session.board.is_empty() {
+                // The servers there are to join, under why there is a choice.
+                if !notice.is_empty() {
+                    notice.push_str("\n\n");
+                }
+                notice.push_str(&session.board.join("\n"));
+            }
             widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
         }
         // An open list is read without names written across it.
@@ -460,7 +467,7 @@ impl EarthViewer {
             } else {
                 (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
             };
-            widgets = place_labels(built.labels(), view, viewport, reach);
+            widgets.extend(place_labels(built.labels(), view, viewport, reach));
             if self.play.is_some() && !self.map_on {
                 widgets.extend(place_signs(built.signs(), view, viewport));
             }
@@ -1008,6 +1015,14 @@ impl ClientModule for EarthViewer {
         }
         if Self::pressed(context.input, Key::L) && !typing {
             self.labels_on = !self.labels_on;
+        }
+        if !context.session.board.is_empty()
+            && let Some(number) = context.input.iter().find_map(|event| match event {
+                InputEvent::Key { key, pressed: true } => crate::play::digit(*key),
+                _ => None,
+            })
+        {
+            context.choose_server(usize::from(number));
         }
         let place = self.camera.pose().position;
         let ground = self

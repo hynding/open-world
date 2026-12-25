@@ -5,6 +5,7 @@
 //! sends it through the network port; the client decodes it and draws it. This
 //! crate holds that shared vocabulary and its wire format.
 
+mod about;
 mod appearance;
 mod bans;
 mod handover;
@@ -16,6 +17,7 @@ mod save;
 mod snapshot;
 mod view;
 
+pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
 pub use handover::{

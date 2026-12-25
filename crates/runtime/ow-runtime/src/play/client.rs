@@ -82,7 +82,7 @@ fn typed(key: Key) -> Option<char> {
 }
 
 /// The number a digit key stands for.
-fn digit(key: Key) -> Option<u8> {
+pub(crate) fn digit(key: Key) -> Option<u8> {
     typed(key)
         .and_then(|letter| letter.to_digit(10))
         .map(|number| number as u8)

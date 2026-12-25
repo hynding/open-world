@@ -13,9 +13,9 @@ use ow_port_net::{Delivery, NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_rules::rule_struct;
 use ow_session::{
-    Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList, PLAY_FORMAT_VERSION,
-    Refusal, RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat, clean_name,
-    message_kind,
+    About, Across, Ban, BanList, Chat, Handover, Hello, MessageKind, ModeratorList,
+    PLAY_FORMAT_VERSION, Refusal, RefusalReason, Roster, Snapshot, StartPlace, Welcome, clean_chat,
+    clean_name, message_kind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -656,6 +656,15 @@ impl Lobby {
                             text: format!("{name} {}.", if back { "is back" } else { "joined" }),
                         };
                         Self::say_to_all(&members, net, telemetry, &said);
+                    }
+                    Some(MessageKind::Ask) => {
+                        let about = About {
+                            play_version: PLAY_FORMAT_VERSION,
+                            name: server_name.clone(),
+                            players: members.len() as u32,
+                            max_players: rules.max_players.max(0.0) as u32,
+                        };
+                        send(net, telemetry, *from, about.encode());
                     }
                     Some(MessageKind::Handover) => {
                         // From another server, which is nobody's member.

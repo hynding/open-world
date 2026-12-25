@@ -19,6 +19,7 @@ mod primitives;
 mod saves;
 mod sea;
 mod server;
+mod server_board;
 mod simulation;
 pub mod test_scene;
 
@@ -36,4 +37,5 @@ pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
+pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use simulation::Simulation;

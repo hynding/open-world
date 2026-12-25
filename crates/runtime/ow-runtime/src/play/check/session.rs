@@ -11,8 +11,10 @@
 
 use super::together::{DELAY_SECONDS, Table, table};
 use super::{expect, lock};
-use crate::{AdminRequest, AdminRequests, Bans, Moderators, ServerName};
-use ow_port_net::Delivery;
+use crate::{
+    AdminRequest, AdminRequests, Bans, Members, Moderators, Reached, ServerBoard, ServerName,
+};
+use ow_port_net::{Delivery, NetPort};
 use ow_port_physics::PhysicsPort;
 use ow_session::{
     BanList, Hello, ModeratorList, PLAY_FORMAT_VERSION, PlayerActivity, RefusalReason,
@@ -378,6 +380,7 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
 
     check_blocking(&mut table)?;
     check_moderator(&mut table)?;
+    check_board(&mut table)?;
 
     // Ada walks to the car, takes the wheel, is cut off at it and comes
     // back to it.
@@ -548,6 +551,60 @@ fn check_moderator(table: &mut Table) -> Result<(), String> {
     table.run(ANSWER_S);
     table.seats[1].say("/kick Cy");
     guest_out(table, RefusalReason::Kicked)
+}
+
+/// Someone who has not joined asks the server about itself, beside one
+/// that is not there: they hear its name, how full it is and how far, and
+/// nobody in the session notices.
+fn check_board(table: &mut Table) -> Result<(), String> {
+    let members = |table: &Table| {
+        table
+            .server
+            .world()
+            .resource::<Members>()
+            .map_or(0, Members::len)
+    };
+    let before = members(table);
+    let mut net = Some(Box::new(table.hub.join()) as Box<dyn NetPort>);
+    let mut board = ServerBoard::new(
+        vec!["here".to_owned(), "nowhere".to_owned()],
+        Box::new(move |address| match address {
+            "here" => net.take().map_or(Reached::Waiting, Reached::Here),
+            _ => Reached::Down("nobody is there".to_owned()),
+        }),
+    );
+    for _ in 0..(ANSWER_S * super::RATE_HZ) as u32 {
+        table.run(1.0 / super::RATE_HZ);
+        board.poll(1.0 / super::RATE_HZ);
+    }
+    let lines = board.lines();
+    let full = format!("{before} of {HOLDS} players");
+    expect(
+        lines.len() == 3
+            && lines[1].starts_with("1 here: ")
+            && lines[1].contains(&full)
+            && lines[2] == "2 nowhere: cannot be reached: nobody is there",
+        || format!("with {before} in the session the board says {lines:?}"),
+    )?;
+    let took_ms: f64 = lines[1]
+        .rsplit(", ")
+        .next()
+        .and_then(|took| took.strip_suffix(" ms")?.parse().ok())
+        .ok_or_else(|| format!("no delay is told: {lines:?}"))?;
+    let round_trip_ms = DELAY_SECONDS * 2.0 * 1000.0;
+    expect((took_ms - round_trip_ms).abs() < 100.0, || {
+        format!("a round trip of {round_trip_ms:.0} ms was told as {took_ms:.0}")
+    })?;
+    expect(
+        board.choose(1) == Some("here")
+            && [0, 2, 3]
+                .into_iter()
+                .all(|number| board.choose(number).is_none()),
+        || "the board offers the wrong servers".to_owned(),
+    )?;
+    expect(members(table) == before, || {
+        "asking about the server counted as joining it".to_owned()
+    })
 }
 
 #[cfg(test)]
