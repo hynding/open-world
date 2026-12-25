@@ -2,8 +2,8 @@
 
 use ow_null::{
     InlineTasks, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue, NullGeodata,
-    NullModels, NullNav, NullNet, NullPhysics, NullPlatform, NullRender, NullScript, NullTelemetry,
-    NullUi,
+    NullMicrophone, NullModels, NullNav, NullNet, NullPhysics, NullPlatform, NullRender,
+    NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
 };
 use ow_port_animation::AnimationPort;
 use ow_port_audio::AudioPort;
@@ -21,6 +21,7 @@ use ow_port_storage::StoragePort;
 use ow_port_task::TaskPort;
 use ow_port_telemetry::TelemetryPort;
 use ow_port_ui::UiPort;
+use ow_port_voice::{MicrophonePort, VoiceCodecPort};
 
 /// The adapters the server half uses. Each field is public so an app can
 /// start from [`ServerPorts::null`] and replace only what it has.
@@ -92,6 +93,10 @@ pub struct ClientPorts {
     pub codec: Box<dyn CodecPort>,
     /// Map tiles, for drawing.
     pub geodata: Box<dyn GeodataPort>,
+    /// What the player says.
+    pub microphone: Box<dyn MicrophonePort>,
+    /// Packing of speech.
+    pub voice_codec: Box<dyn VoiceCodecPort>,
 }
 
 impl ClientPorts {
@@ -110,6 +115,8 @@ impl ClientPorts {
             telemetry: Box::new(NullTelemetry::new()),
             codec: Box::new(NullCodec),
             geodata: Box::new(NullGeodata::new()),
+            microphone: Box::new(NullMicrophone::new()),
+            voice_codec: Box::new(PlainVoiceCodec),
         }
     }
 }

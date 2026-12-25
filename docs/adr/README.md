@@ -61,3 +61,5 @@ core crate, and any exception to the engineering standards.
 | [0053](0053-shops-have-fronts.md) | Shops have fronts |
 | [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |
 | [0055](0055-things-the-map-knows-stand-where-it-has-them.md) | What the map knows to stand along a street stands where the map has it |
+| [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
+| [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |

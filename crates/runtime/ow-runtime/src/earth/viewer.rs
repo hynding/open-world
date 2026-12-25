@@ -7,11 +7,11 @@ use crate::earth::{
     TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels,
     place_names, place_signs, plan,
 };
-use crate::play::{Hud, PlayControls, PlaySounds};
+use crate::play::{Hud, PlayControls, PlaySounds, VoiceChat, VoiceMode};
 use crate::{ClientContext, ClientModule, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_geo::Geodetic;
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -115,6 +115,8 @@ pub struct EarthViewerConfig {
     /// camera follows it, and the play interface and sounds are on. The
     /// server needs a [`crate::play::PlayServer`] for anything to happen.
     pub play: bool,
+    /// When the player is heard by those nearby, in a session with others.
+    pub voice: VoiceMode,
     /// The big wheels of the world. When playing, the server must be
     /// given the same ones.
     pub wheels: Vec<PlacedWheel>,
@@ -138,6 +140,7 @@ impl EarthViewerConfig {
             labels: true,
             map: false,
             play: false,
+            voice: VoiceMode::default(),
             wheels: Vec::new(),
         }
     }
@@ -198,11 +201,23 @@ pub struct EarthViewer {
 /// the small map, in metres.
 const MOVED_M: f64 = 2.0;
 
+/// The names of those heard speaking now.
+fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
+    voice
+        .speaking()
+        .filter_map(|who| session.roster.name_of(who))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// What the viewer keeps while the player plays.
 struct Play {
     controls: PlayControls,
     hud: Hud,
     sounds: PlaySounds,
+    voice: VoiceChat,
+    /// Who the log was last told is speaking.
+    speaking_told: Vec<String>,
     /// Where each car drawn was first seen, in Earth-centred metres.
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
@@ -328,6 +343,8 @@ impl EarthViewer {
                 controls: PlayControls::new(config.start.heading_rad),
                 hud: Hud::new(),
                 sounds: PlaySounds::new(),
+                voice: VoiceChat::new(config.voice),
+                speaking_told: Vec::new(),
                 cars_seen: BTreeMap::new(),
                 followed: None,
                 activity: None,
@@ -487,6 +504,11 @@ impl EarthViewer {
                 notice.push_str(&session.board.join("\n"));
             }
             widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+            widgets.extend(Hud::voice_widget(
+                play.voice.is_talking(),
+                play.voice.problem(),
+                &speaking_now(&play.voice, session),
+            ));
         }
         // An open list is read without names written across it.
         let list_open =
@@ -597,8 +619,16 @@ impl EarthViewer {
         if let Some(text) = play.controls.take_said() {
             context.say(&text);
         }
+        play.voice.frame(context, play.controls.is_talking());
         let session = context.session;
         let mut news = Vec::new();
+        let speaking = speaking_now(&play.voice, session);
+        if speaking != play.speaking_told {
+            if !speaking.is_empty() {
+                news.push(format!("session: speaking nearby: {}", speaking.join(", ")));
+            }
+            play.speaking_told = speaking;
+        }
         if session.welcome.is_none() {
             // Not welcomed yet, or moving to another server of the map:
             // its welcome is news when it comes, and so is what the
@@ -902,6 +932,15 @@ impl EarthViewer {
                 1.0 - (height / SURF_HEARD_BELOW_M).clamp(0.0, 1.0)
             })
         };
+        // The player hears from where they stand, turned as they look.
+        context.ports.audio.set_listener(
+            Transform {
+                translation: followed.transform.translation,
+                rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
+                ..Transform::default()
+            },
+            Vec3::ZERO,
+        );
         play.sounds.update(
             context.ports.audio.as_mut(),
             status,

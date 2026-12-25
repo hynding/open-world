@@ -4,6 +4,10 @@
 //! port, even in single player, where the adapter is an in-process loopback.
 //! Multiplayer is then a change of adapter, not a rewrite.
 
+mod address;
+
+pub use address::{CertificateHash, DEFAULT_SCHEME, ServerAddress};
+
 use std::fmt;
 
 /// One remote party: a client as seen by a server, or the server as seen by a client.

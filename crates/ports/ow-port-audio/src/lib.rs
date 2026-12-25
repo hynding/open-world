@@ -114,6 +114,20 @@ pub trait AudioPort: Send {
     fn unload_sound(&mut self, sound: SoundHandle) -> Result<(), AudioError>;
     /// Starts playing a sound.
     fn play(&mut self, sound: SoundHandle, desc: PlayDesc) -> Result<VoiceHandle, AudioError>;
+    /// Starts a sound that is made as it goes, such as someone speaking: one
+    /// channel at `sample_rate_hz`, silent until it is fed and whenever it
+    /// has run out. It plays until it is stopped, and is updated like any
+    /// other. `looped` and `pitch` do not apply to it.
+    fn open_stream(
+        &mut self,
+        sample_rate_hz: u32,
+        desc: PlayDesc,
+    ) -> Result<VoiceHandle, AudioError>;
+    /// Adds samples, from -1 to 1, to the end of what a stream has to play.
+    fn feed_stream(&mut self, stream: VoiceHandle, samples: &[f32]) -> Result<(), AudioError>;
+    /// How much a stream has been fed and not yet played, in seconds. An
+    /// adapter that plays nothing answers 0, as if it kept up.
+    fn stream_waiting_seconds(&self, stream: VoiceHandle) -> Result<f64, AudioError>;
     /// Updates a playing sound's position, velocity, gain and pitch.
     fn update_voice(&mut self, voice: VoiceHandle, desc: PlayDesc) -> Result<(), AudioError>;
     /// Stops a playing sound, fading out over the given seconds.

@@ -4,7 +4,7 @@ use ow_math::{Transform, Vec3};
 use ow_port_audio::{
     AudioBus, AudioCapabilities, AudioError, AudioPort, PlayDesc, SoundHandle, VoiceHandle,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An audio adapter with no device.
 #[derive(Debug, Default)]
@@ -12,12 +12,23 @@ pub struct NullAudio {
     next_id: u64,
     sounds: BTreeSet<SoundHandle>,
     voices: BTreeSet<VoiceHandle>,
+    /// The streams that are open: how each was last asked to play, and what
+    /// it was fed.
+    streams: BTreeMap<VoiceHandle, (PlayDesc, Vec<f32>)>,
 }
 
 impl NullAudio {
     /// A new adapter with no sounds.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The streams that are open: how each was last asked to play, and
+    /// everything it has been fed.
+    pub fn streams(&self) -> impl Iterator<Item = (&PlayDesc, &[f32])> {
+        self.streams
+            .values()
+            .map(|(desc, fed)| (desc, fed.as_slice()))
     }
 
     fn allocate(&mut self) -> u64 {
@@ -62,7 +73,38 @@ impl AudioPort for NullAudio {
         Ok(voice)
     }
 
-    fn update_voice(&mut self, voice: VoiceHandle, _desc: PlayDesc) -> Result<(), AudioError> {
+    fn open_stream(
+        &mut self,
+        _sample_rate_hz: u32,
+        desc: PlayDesc,
+    ) -> Result<VoiceHandle, AudioError> {
+        let voice = VoiceHandle(self.allocate());
+        self.voices.insert(voice);
+        self.streams.insert(voice, (desc, Vec::new()));
+        Ok(voice)
+    }
+
+    fn feed_stream(&mut self, stream: VoiceHandle, samples: &[f32]) -> Result<(), AudioError> {
+        self.streams
+            .get_mut(&stream)
+            .ok_or(AudioError::UnknownVoice(stream))?
+            .1
+            .extend_from_slice(samples);
+        Ok(())
+    }
+
+    fn stream_waiting_seconds(&self, stream: VoiceHandle) -> Result<f64, AudioError> {
+        if self.streams.contains_key(&stream) {
+            Ok(0.0)
+        } else {
+            Err(AudioError::UnknownVoice(stream))
+        }
+    }
+
+    fn update_voice(&mut self, voice: VoiceHandle, desc: PlayDesc) -> Result<(), AudioError> {
+        if let Some(stream) = self.streams.get_mut(&voice) {
+            stream.0 = desc;
+        }
         if self.voices.contains(&voice) {
             Ok(())
         } else {
@@ -71,6 +113,7 @@ impl AudioPort for NullAudio {
     }
 
     fn stop(&mut self, voice: VoiceHandle, _fade_out_seconds: f32) -> Result<(), AudioError> {
+        self.streams.remove(&voice);
         if self.voices.remove(&voice) {
             Ok(())
         } else {

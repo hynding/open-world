@@ -167,7 +167,7 @@ open-world/                Rust standard library only, no third-party code
       ow-port-storage/   ow-port-net/      ow-port-script/
       ow-port-audio/     ow-port-ui/       ow-port-platform/
       ow-port-task/      ow-port-nav/      ow-port-telemetry/
-      ow-port-dialogue/
+      ow-port-dialogue/  ow-port-voice/
     adapter-kit/
       ow-null/         null adapter for every port
       ow-conformance/  test suite every adapter must pass
