@@ -724,7 +724,11 @@ const SEEN_WITHIN_M: f64 = 12.0;
 /// the server's own for someone on foot.
 const SEEN_PERSON_RADIUS_M: f64 = 0.3;
 
-/// The boxes and people the client is shown near its own player, as the
+/// How upright a vehicle must stand to be in the way as a box on its
+/// wheels: the least share of its up that is the ground's up, 0 to 1.
+const UPRIGHT_LEAST: f64 = 0.8;
+
+/// The boxes, vehicles and people the client is shown near its own player, as the
 /// player's lead sees them.
 fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
     let Some(me) = snapshot.entities.iter().find(|entity| entity.id == own) else {
@@ -741,20 +745,19 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                 return None;
             }
             let scale = entity.transform.scale;
+            let side = frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
+            let flat = side.x.hypot(side.z);
+            let axis = if flat > 0.5 {
+                (side.x / flat, side.z / flat)
+            } else {
+                (1.0, 0.0)
+            };
             match &entity.appearance {
                 Appearance::Primitive {
                     shape: PrimitiveShape::Cuboid,
                     size,
                     ..
                 } => {
-                    let side =
-                        frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
-                    let flat = side.x.hypot(side.z);
-                    let axis = if flat > 0.5 {
-                        (side.x / flat, side.z / flat)
-                    } else {
-                        (1.0, 0.0)
-                    };
                     let half = (
                         f64::from(size.x * scale.x) * 0.5,
                         f64::from(size.y * scale.y) * 0.5,
@@ -765,6 +768,28 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         axis,
                         half_m: (half.0, half.2),
                         reach_m: (at.y - half.1, at.y + half.1),
+                    })
+                }
+                Appearance::Figure {
+                    kind: StandIn::Car | StandIn::Bus | StandIn::Bike,
+                    size,
+                    ground_drop,
+                    ..
+                } => {
+                    let up =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::Y).as_dvec3());
+                    if up.y < UPRIGHT_LEAST {
+                        return None;
+                    }
+                    let bottom = at.y - f64::from(ground_drop * scale.y);
+                    Some(Seen::Box {
+                        centre_m: (at.x, at.z),
+                        axis,
+                        half_m: (
+                            f64::from(size.x * scale.x) * 0.5,
+                            f64::from(size.z * scale.z) * 0.5,
+                        ),
+                        reach_m: (bottom, bottom + f64::from(size.y * scale.y)),
                     })
                 }
                 Appearance::Figure {
@@ -783,4 +808,61 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_geo::Geodetic;
+    use ow_math::{DVec3, Quat, Transform};
+    use ow_session::ReplicatedEntity;
+
+    #[test]
+    fn a_car_on_its_wheels_is_in_the_way_and_one_on_its_side_is_not_a_box() {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 10.0));
+        let figure = |kind, size, ground_drop| Appearance::Figure {
+            kind,
+            size,
+            color: [1.0; 4],
+            ground_drop,
+        };
+        let car = |tilt_rad: f32| {
+            let turn = frame.orientation().as_quat() * Quat::from_axis_angle(Vec3::Z, tilt_rad);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![
+                    ReplicatedEntity {
+                        id: NetId(1),
+                        transform: Transform::from_translation(frame.origin),
+                        appearance: figure(StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0),
+                    },
+                    ReplicatedEntity {
+                        id: NetId(2),
+                        transform: Transform::from_translation(
+                            frame.to_world(DVec3::new(3.0, 0.6, -4.0)),
+                        )
+                        .with_rotation(turn),
+                        appearance: figure(StandIn::Car, Vec3::new(1.8, 1.4, 4.4), 0.6),
+                    },
+                ],
+            };
+            seen_around(&snapshot, NetId(1))
+        };
+        let upright = car(0.0);
+        let [
+            Seen::Box {
+                centre_m,
+                half_m,
+                reach_m,
+                ..
+            },
+        ] = upright[..]
+        else {
+            panic!("the car is not seen as a box: {upright:?}");
+        };
+        assert!((centre_m.0 - 3.0).abs() < 0.01 && (centre_m.1 + 4.0).abs() < 0.01);
+        assert!((half_m.0 - 0.9).abs() < 0.01 && (half_m.1 - 2.2).abs() < 0.01);
+        assert!(reach_m.0.abs() < 0.01 && (reach_m.1 - 1.4).abs() < 0.01);
+        assert!(car(std::f32::consts::FRAC_PI_2).is_empty());
+    }
 }

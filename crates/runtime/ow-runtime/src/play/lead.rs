@@ -9,9 +9,9 @@
 //! when it disagrees (a wall, deep water, a knock) the lead is trusted
 //! less, and the drawn place settles back onto the server's.
 //!
-//! The lead does stop at what the client is shown and can size: boxes
-//! and people ([`Seen`]). Walls, trees and vehicles drawn from models it
-//! cannot see, and there the server's answer brings it back.
+//! The lead does stop at what the client is shown and can size: boxes,
+//! people, and cars, buses and bikes on their wheels ([`Seen`]). Walls and
+//! trees it cannot see, and there the server's answer brings it back.
 
 mod craft;
 mod drive;
