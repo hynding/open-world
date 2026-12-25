@@ -174,6 +174,49 @@ pub(super) fn propeller(rpm: f32) -> Tape {
     blades.with(&air, 1.6).driven(0.5)
 }
 
+pub(super) fn rotor(rpm: f32) -> Tape {
+    // Each of two blades slaps the air as it goes by, a dull thud with a
+    // rush of air behind it, over the drone of the engine and the whine of
+    // the small rotor at the tail, which turns six times as fast.
+    let passes_hz = rpm / 60.0 * 2.0;
+    let whole = (2.4 * passes_hz).round();
+    let seconds = whole / passes_hz;
+    let slap = |t: f32| {
+        let after = (t * passes_hz).fract();
+        (-after * 9.0).exp() * (1.0 - (-after * 60.0).exp())
+    };
+    let beat = Tape::of(seconds, |t| {
+        (1..=30)
+            .map(|over| {
+                let over = over as f32;
+                (TAU * passes_hz * over * t + over * over * 0.4).sin() / over.powf(0.35)
+            })
+            .sum::<f32>()
+    });
+    let thud = Tape::noise(seconds + 0.3, 145)
+        .low(210.0)
+        .seamless(0.3)
+        .shaped(slap);
+    let rush = Tape::noise(seconds + 0.3, 146)
+        .band(700.0, 0.6)
+        .seamless(0.3)
+        .shaped(|t| 0.25 + 0.75 * slap(t));
+    // Whole numbers of turns in the loop keep its ends together.
+    let fires_hz = passes_hz * 6.0;
+    let engine = Tape::of(seconds, |t| {
+        (1..=8)
+            .map(|over| {
+                let over = over as f32;
+                (TAU * fires_hz * over * t + over * over * 0.7).sin() / over
+            })
+            .sum::<f32>()
+    });
+    beat.with(&thud, 0.9)
+        .with(&rush, 2.0)
+        .with(&engine, 0.3)
+        .driven(0.4)
+}
+
 pub(super) fn jet() -> Tape {
     let seconds = 3.0;
     let roar = Tape::noise(seconds + 0.4, 151)

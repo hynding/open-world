@@ -6,7 +6,7 @@
 
 use crate::bridge::add_drawn_bridges;
 use crate::lights::within_of_stretch;
-use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
+use crate::mesh::{BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
 use crate::polygon::holds_point;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -69,6 +69,9 @@ const SLEEPER_HALF_M: f64 = 1.25;
 /// The width of a sleeper, and of a sleeper with the gap after it, in
 /// metres.
 const SLEEPERS_M: (f64, f64) = (0.26, 0.76);
+/// How far the bed of a track is below a road that crosses it, and how far it
+/// goes on under the edge of one, in metres.
+const BED_UNDER_M: (f64, f64) = (0.03, 1.0);
 /// How far the top of a rail is above the bed of the track, in metres.
 const RAIL_TOP_M: f64 = 0.05;
 /// What a strip has for the distance it keeps from other roads when it goes
@@ -208,8 +211,13 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
             off_pavements: true,
             ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
         }),
-        // Sleepers stop at a road that crosses and the rails lie in it.
+        // The bed and the sleepers stop at a road that crosses and the rails
+        // lie in it.
         RoadKind::Rail => {
+            strips.push(Strip {
+                clear_m: -BED_UNDER_M.1,
+                ..Strip::slab(-half_m, half_m, BED_UNDER_M.0, BALLAST_COLOR)
+            });
             strips.push(Strip {
                 dashes: Some(SLEEPERS_M),
                 ..Strip::slab(

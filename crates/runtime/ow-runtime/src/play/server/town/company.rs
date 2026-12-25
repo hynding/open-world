@@ -2,22 +2,30 @@
 //!
 //! Someone hired walks where the player walked, a few steps behind, and
 //! carries things for them. They run when they are left behind, get into
-//! the player's car and out of it again, and go back to their own day when
+//! whatever the player drives or rides that has room for them and out of it
+//! again, go with them to a neighbouring server and into a saved game, and go
+//! back to their own day when
 //! the time paid for is over, when they are told to, or when they have been
 //! left too far behind.
 
-use super::{Panel, Person, Topic, Town, apart, given, offset, on_the_street, say};
+use super::riders::nearest_path;
+use super::{Fighter, Panel, Person, Topic, Town, apart, given, offset, on_the_street, say};
 use crate::ServerContext;
+use crate::play::GroundTiles;
+use crate::play::server::craft::Craft;
 use crate::play::server::{PlayServer, Player};
-use ow_agents::{Composure, Deed, Identity, Stance};
+use crate::spawn_replicated;
+use ow_agents::{Composure, Deed, Identity, Stance, Walker, identity};
 use ow_character::Mode;
-use ow_geo::{Geodetic, LocalFrame};
+use ow_entity::Entity;
+use ow_entity::World;
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::Transform;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::Appearance;
-use std::collections::VecDeque;
+use ow_session::{Appearance, KeptCompanion};
+use std::collections::{BTreeMap, VecDeque};
 
 /// How near whoever hired them someone stops, in metres.
 const KEEPS_BEHIND_M: f64 = 1.7;
@@ -31,6 +39,15 @@ const STEPS_MOST: usize = 600;
 const RUNS_BEYOND_M: f64 = 4.0;
 /// How near a car they are to get into it, in metres.
 const GETS_IN_WITHIN_M: f64 = 4.5;
+/// How near a boat, a submersible or an aeroplane they are to get in.
+const GETS_ABOARD_WITHIN_M: f64 = 8.0;
+/// How near the middle of a bus, a tram or a train they are to get on.
+const GETS_ON_WITHIN_M: f64 = 16.0;
+/// How near a player who goes over to a neighbouring server they are to go
+/// too, in metres.
+const CROSSES_WITHIN_M: f64 = 40.0;
+/// How long the way they walk is where no road is near, in metres.
+const PACES_M: f64 = 20.0;
 /// How far behind the player they stand when they get out, in metres.
 const GETS_OUT_BEHIND_M: f64 = 0.9;
 /// How near the player must be to talk to someone who is along, in metres.
@@ -49,10 +66,44 @@ pub(super) struct Hired {
     steps: VecDeque<Geodetic>,
 }
 
-/// Someone who sits in the car of whoever hired them.
+/// Someone who sits in what whoever hired them drives or rides.
 pub(super) struct Passenger {
     person: Person,
     by: PeerId,
+}
+
+impl Passenger {
+    /// Whether they are the one with a number.
+    pub(super) fn is(&self, id: u64) -> bool {
+        self.person.id == id
+    }
+}
+
+impl Town {
+    /// Everybody who is along in something: with whom, what shows them, and
+    /// how they look on their feet.
+    pub(in crate::play::server) fn aboard(
+        &self,
+    ) -> impl Iterator<Item = (PeerId, Entity, Appearance)> {
+        self.passengers.iter().map(|along| {
+            let person = &along.person;
+            let look = on_the_street(person.id, self.person_size);
+            (along.by, person.entity, look)
+        })
+    }
+}
+
+/// What a player is in that others can get into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Carriage {
+    /// Where it is.
+    place: Geodetic,
+    /// How near it someone is to get in, in metres.
+    within_m: f64,
+    /// How many can go with the player.
+    room: usize,
+    /// What each of them pays, in cents.
+    fare_cents: i64,
 }
 
 /// Who is along with players, kept as a resource of the server's world for
@@ -63,7 +114,7 @@ pub struct CompanyWatch {
     pub hired: u32,
     /// Where those who are along on foot are.
     pub along: Vec<Geodetic>,
-    /// How many sit in a player's car.
+    /// How many sit in what a player drives or rides.
     pub in_cars: usize,
     /// How many people remember a player for harm, and how many as a
     /// friend.
@@ -141,6 +192,116 @@ impl Person {
     /// Whether they go with a player.
     pub(super) fn is_with(&self, peer: PeerId) -> bool {
         self.hired.as_ref().is_some_and(|hired| hired.by == peer)
+    }
+}
+
+impl Town {
+    /// Puts out someone hired elsewhere beside whoever hired them, who stands
+    /// at a place and faces a compass direction in radians. Someone who is
+    /// out on the street here already is that one.
+    fn comes_along(
+        &mut self,
+        id: u64,
+        hired: Hired,
+        (at, facing_rad): (Geodetic, f64),
+        ground: &GroundTiles,
+        world: &mut World,
+    ) {
+        let (east, north) = facing_rad.sin_cos();
+        let beside = offset(
+            &LocalFrame::at(at),
+            -east * GETS_OUT_BEHIND_M,
+            -north * GETS_OUT_BEHIND_M,
+            at.height_m,
+        );
+        if let Some(person) = self.people.iter_mut().find(|person| person.id == id) {
+            if person.hired.is_none() && person.composure == Composure::Calm {
+                person.hired = Some(hired);
+                person.at_stop = None;
+                person.crossing = None;
+                person.place = beside;
+                person.trail = super::Trail::default();
+                person.stand_on(ground);
+                person.show(world);
+            }
+            return;
+        }
+        // They walk on along the nearest road once they are let go, or to and
+        // fro where there is none.
+        let near = nearest_path(&self.stretches, beside.to_ecef());
+        let path = near.and_then(|(tile, number, along_m, forward)| {
+            let stretch = self.stretches.get(&tile)?.get(number)?;
+            Some((tile, number, along_m, forward, stretch))
+        });
+        let who = identity(id);
+        let mut walker = Walker {
+            along_m: 0.0,
+            forward: true,
+            side_m: 0.0,
+            short_m: (0.0, 0.0),
+            speed_m_s: who.walking_m_s,
+        };
+        let mut way = (
+            // No tile that holds roads is as large, so none takes them away.
+            TileId::containing(0, at.latitude_rad, at.longitude_rad),
+            usize::MAX,
+            LocalFrame::at(beside),
+            vec![(0.0, 0.0), (0.0, PACES_M)],
+            (None, None),
+        );
+        if let Some((tile, number, along_m, forward, stretch)) = path {
+            walker.along_m = along_m;
+            walker.forward = forward;
+            walker.side_m = stretch.side_m;
+            walker.short_m = stretch.short_m();
+            way = (
+                tile,
+                number,
+                stretch.frame,
+                stretch.line.clone(),
+                stretch.stops,
+            );
+        }
+        let (tile, stretch, frame, line, stops) = way;
+        let (entity, _) = spawn_replicated(
+            world,
+            PlayServer::person_transform(beside, facing_rad),
+            on_the_street(id, self.person_size),
+        );
+        let mut person = Person {
+            id,
+            identity: who,
+            tile,
+            stretch,
+            // Nobody's place here is theirs.
+            slot: usize::MAX,
+            frame,
+            line,
+            walker,
+            stops,
+            crossing: None,
+            on_pavement: false,
+            onward: None,
+            ends_met: 0,
+            at_stop: None,
+            rest: None,
+            rested_at: None,
+            done_with: None,
+            place: beside,
+            heading_rad: facing_rad,
+            composure: Composure::Calm,
+            thrown: None,
+            fall: None,
+            ragdoll: None,
+            fighter: Fighter::default(),
+            foe: None,
+            hired: Some(hired),
+            trail: super::Trail::default(),
+            entity,
+        };
+        person.stand_on(ground);
+        person.show(world);
+        self.people.push(person);
     }
 }
 
@@ -278,7 +439,14 @@ impl PlayServer {
         let rules = self.town.hire;
         let now = context.clock.simulated_seconds();
         let mut told: Vec<(PeerId, String)> = Vec::new();
-        self.ride_along(context);
+        self.put_out_company(context);
+        let mut carriages = self.carriages();
+        self.ride_along(&carriages, context);
+        for passenger in &self.town.passengers {
+            if let Some(carriage) = carriages.get_mut(&passenger.by) {
+                carriage.room = carriage.room.saturating_sub(1);
+            }
+        }
         let mut places: Vec<PeerId> = Vec::new();
         let mut boards: Vec<usize> = Vec::new();
         for (index, person) in self.town.people.iter_mut().enumerate() {
@@ -286,7 +454,7 @@ impl PlayServer {
                 continue;
             };
             let by = hired.by;
-            let Some(player) = self.players.get(&by) else {
+            let Some(player) = self.players.get_mut(&by) else {
                 person.is_let_go();
                 continue;
             };
@@ -311,9 +479,12 @@ impl PlayServer {
             // They stay by whoever pays them, whatever goes on around them.
             person.composure = Composure::Calm;
             person.crossing = None;
-            if let Some(car) = player.driving.and_then(|index| self.cars.get(index))
-                && car.place.to_ecef().distance(person.place.to_ecef()) <= GETS_IN_WITHIN_M
+            if let Some(carriage) = carriages.get_mut(&by)
+                && carriage.room > 0
+                && carriage.place.to_ecef().distance(person.place.to_ecef()) <= carriage.within_m
+                && player.inventory.pay(carriage.fare_cents).is_ok()
             {
+                carriage.room -= 1;
                 boards.push(index);
                 continue;
             }
@@ -365,23 +536,174 @@ impl PlayServer {
                     .iter()
                     .filter(|p| p.by == *peer)
                     .count();
-            player.inventory.capacity_kg =
-                self.town.economy.carry_kg + along as f64 * rules.carries_kg.max(0.0);
+            let helped_kg = along as f64 * rules.carries_kg.max(0.0);
+            player.inventory.capacity_kg = self.town.economy.carry_kg + helped_kg;
+            // What the hired carry weighs on them.
+            player.bag_pace = self.haul.rules.pace_with_bag(
+                player.inventory.mass_kg(&self.town.catalogue) - helped_kg,
+                self.town.economy.carry_kg,
+            );
             player.regard.pass(dt, &self.town.regard);
         }
         self.watch_company(context);
     }
 
-    /// Those who sit in cars go where the cars go, and get out when the
-    /// player does.
-    fn ride_along(&mut self, context: &mut ServerContext<'_>) {
+    /// What each player is in that others can get into.
+    fn carriages(&self) -> BTreeMap<PeerId, Carriage> {
+        let of = |player: &Player| {
+            let mut carriage = Carriage {
+                place: player.place,
+                within_m: GETS_ON_WITHIN_M,
+                room: usize::MAX,
+                fare_cents: 0,
+            };
+            if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+                carriage.place = unit.place;
+                carriage.within_m = GETS_IN_WITHIN_M;
+            } else if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
+                carriage.place = unit.place;
+                (carriage.within_m, carriage.room) = match unit.craft {
+                    Craft::Boat(_)
+                    | Craft::Sub(_)
+                    | Craft::Plane { .. }
+                    | Craft::Helicopter { .. } => (GETS_ABOARD_WITHIN_M, usize::MAX),
+                    // One sits behind whoever rides a motorcycle or jet ski.
+                    Craft::Bike(_) | Craft::JetSki(_) => (GETS_IN_WITHIN_M, 1),
+                    Craft::Cycle(_) | Craft::Dinghy(_) => return None,
+                };
+            } else if let Some(seat) = player.bus {
+                carriage.fare_cents = seat.fare_cents;
+            } else if player
+                .berth
+                .is_none_or(|berth| self.trains.is_carousel(berth))
+            {
+                return None;
+            }
+            Some(carriage)
+        };
+        self.players
+            .iter()
+            .filter_map(|(peer, player)| Some((*peer, of(player)?)))
+            .collect()
+    }
+
+    /// Whom a player has along, as a save and a neighbouring server are told
+    /// of them.
+    pub(in crate::play::server) fn company_of(
+        &self,
+        peer: PeerId,
+        seconds: f64,
+    ) -> Vec<KeptCompanion> {
+        let kept = |person: &Person| {
+            let hired = person.hired.as_ref().filter(|hired| hired.by == peer)?;
+            Some(KeptCompanion {
+                id: person.id,
+                left_s: (hired.until_s - seconds).max(0.0) as f32,
+            })
+        };
+        let aboard = self.town.passengers.iter().map(|along| &along.person);
+        let brings = self.players.get(&peer).map(|player| player.brings.iter());
+        self.town
+            .people
+            .iter()
+            .chain(aboard)
+            .filter_map(kept)
+            .chain(brings.into_iter().flatten().copied())
+            .collect()
+    }
+
+    /// Takes whoever is with a player out of this world, to go with them to
+    /// a neighbouring server, and says who they are.
+    pub(in crate::play::server) fn send_company(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> Vec<KeptCompanion> {
+        let Some(at) = self.players.get(&peer).map(|player| player.place) else {
+            return Vec::new();
+        };
+        let seconds = context.clock.simulated_seconds();
+        let goes = |person: &Person| {
+            person.is_with(peer) && {
+                let (away_m, up_m) = apart(at, person.place);
+                away_m <= CROSSES_WITHIN_M && up_m.abs() <= CROSSES_WITHIN_M
+            }
+        };
+        // Whoever is too far behind to come is let go when the player is gone.
+        let left: Vec<u64> = self
+            .town
+            .people
+            .iter()
+            .filter(|person| person.is_with(peer) && !goes(person))
+            .map(|person| person.id)
+            .collect();
+        let mut company = self.company_of(peer, seconds);
+        company.retain(|companion| !left.contains(&companion.id));
+        let physics = context.ports.physics.as_mut();
+        let people = std::mem::take(&mut self.town.people);
+        let passengers = std::mem::take(&mut self.town.passengers);
+        for mut person in people {
+            if goes(&person) {
+                self.town.goes_home(&mut person, context.world, physics);
+            } else {
+                self.town.people.push(person);
+            }
+        }
+        for mut passenger in passengers {
+            if passenger.by == peer {
+                let person = &mut passenger.person;
+                self.town.goes_home(person, context.world, physics);
+            } else {
+                self.town.passengers.push(passenger);
+            }
+        }
+        company
+    }
+
+    /// Puts out beside each player whoever they had along where they came
+    /// from, once the ground there is known and what they came in is under
+    /// them.
+    fn put_out_company(&mut self, context: &mut ServerContext<'_>) {
+        let now = context.clock.simulated_seconds();
+        for (peer, player) in &mut self.players {
+            let at = player.place;
+            let ready = player.world_known
+                && !player.awaits_vehicle
+                && self.ground.is_ready_at(at.latitude_rad, at.longitude_rad);
+            if !ready || player.brings.is_empty() {
+                continue;
+            }
+            for companion in std::mem::take(&mut player.brings) {
+                let hired = Hired {
+                    by: *peer,
+                    until_s: now + f64::from(companion.left_s),
+                    steps: VecDeque::new(),
+                };
+                let facing_rad = player.character.facing_rad;
+                self.town.comes_along(
+                    companion.id,
+                    hired,
+                    (at, facing_rad),
+                    &self.ground,
+                    context.world,
+                );
+            }
+        }
+    }
+
+    /// Those who sit in what a player drives or rides go where it goes, and
+    /// get out when the player stands on their own feet again.
+    fn ride_along(
+        &mut self,
+        carriages: &BTreeMap<PeerId, Carriage>,
+        context: &mut ServerContext<'_>,
+    ) {
         for mut passenger in std::mem::take(&mut self.town.passengers) {
             let player = self.players.get(&passenger.by);
-            let car = player
-                .and_then(|player| player.driving)
-                .and_then(|index| self.cars.get(index));
-            if let Some(car) = car {
-                passenger.person.place = car.place;
+            if let Some(player) = player
+                && (carriages.contains_key(&passenger.by) || !on_foot(player))
+            {
+                passenger.person.place = player.place;
                 self.town.passengers.push(passenger);
                 continue;
             }

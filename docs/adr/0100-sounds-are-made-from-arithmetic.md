@@ -12,7 +12,7 @@ neither yet.
 
 ## Decision
 
-- A core crate, `ow-sound`, makes 91 sounds from tones, noise and filters:
+- A core crate, `ow-sound`, makes 92 sounds from tones, noise and filters:
   steps, engines, weather, sea, animals, voices without words, what breaks and
   strikes by material, rides. It needs `ow-math`, `ow-wire` and
   `ow-destruction`, and stands after the last of them in `ci/layers.txt`.

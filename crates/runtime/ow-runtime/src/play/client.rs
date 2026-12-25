@@ -129,7 +129,8 @@ struct Held {
 /// view from the eyes.
 /// In water Space
 /// and C swim up and down; in an aeroplane they pull the nose up and push
-/// it down, while W and S open and close the throttle. Holding a pointer
+/// it down, while W and S open and close the throttle; in a helicopter they
+/// climb and descend, while W and S lean it and A and D turn it. Holding a pointer
 /// button and moving it looks around, as do the arrow keys; the wheel
 /// moves the camera nearer or farther.
 ///
@@ -442,7 +443,7 @@ impl PlayControls {
         let world = FollowGround { frame, ground_m };
         let mut rig = self.rig;
         rig.distance_m *= match activity {
-            PlayerActivity::Flying => PLANE_DISTANCE,
+            PlayerActivity::Flying | PlayerActivity::Helicopter => PLANE_DISTANCE,
             PlayerActivity::Parachute => PARACHUTE_DISTANCE,
             PlayerActivity::OnBus => BUS_DISTANCE,
             // Indoors, with other horses close behind.

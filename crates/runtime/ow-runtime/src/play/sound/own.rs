@@ -218,6 +218,13 @@ impl Own {
                 );
                 air_db = Some(-12.0);
             }
+            PlayerActivity::Helicopter => {
+                hold(
+                    "own engine",
+                    Sounding::here(Recipe::Rotor).louder(IN_PLANE_DB),
+                );
+                air_db = Some(-12.0);
+            }
             PlayerActivity::Boating => {
                 let recipe = Recipe::Outboard;
                 hold(
@@ -228,6 +235,20 @@ impl Own {
                 );
                 hold("own wash", wash(speed));
                 air_db = Some(-4.0);
+            }
+            PlayerActivity::JetSkiing => {
+                let recipe = Recipe::Outboard;
+                hold(
+                    "own engine",
+                    Sounding::here(recipe)
+                        .louder(-5.0 + (speed / 15.0).min(1.0) * 6.0)
+                        .pitched(0.6 + 1.0 * (speed / 25.0).min(1.0)),
+                );
+                hold("own wash", wash(speed));
+                air_db = Some(-2.0);
+            }
+            PlayerActivity::Sailing => {
+                hold("own wash", wash(speed));
             }
             PlayerActivity::Jetpack => {
                 let recipe = Recipe::Jet;

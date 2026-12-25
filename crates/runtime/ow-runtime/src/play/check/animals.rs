@@ -4,16 +4,19 @@
 //! coyotes. Someone who walks up to a coyote must see it run before they
 //! reach it. A car driven at one must knock it over; it must get up again,
 //! and nobody may be missing. With harm to animals switched off the same
-//! car goes through. Last, the dog follows its owner round the house and
+//! car goes through. A ball that comes down near one must have it run, and
+//! one that hits it must do it no harm. Last, the dog follows its owner round the house and
 //! must never be inside its walls.
 
+use super::equipment::from_bag;
+use super::strike::resource;
 use super::traversal::walk_to;
 use super::{
     Coast, HOUSE_EAST_M, HOUSE_HALF_DEPTH_M, HOUSE_HALF_WIDTH_M, HOUSE_NORTH_M, Session, expect,
 };
-use crate::play::{PetWatch, WildlifeWatch};
+use crate::play::{EquipmentWatch, PetWatch, WildlifeWatch};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, SaveGame};
 use ow_wildlife::Species;
 
 /// Where the sessions on the hills start: metres east and north of the
@@ -25,6 +28,12 @@ const NEVER_NEARER_M: f64 = 3.0;
 const HUNT_SECONDS: f64 = 60.0;
 /// How fast the car is driven, in metres per second.
 const DRIVE_M_S: f64 = 9.0;
+/// From how near a coyote the player fires at it, in metres.
+const FIRE_WITHIN_M: f64 = 30.0;
+/// How long the player may fire at coyotes, in seconds.
+const FIRE_SECONDS: f64 = 90.0;
+/// How far up the player aims for each metre to a coyote, in radians.
+const AIM_UP_RAD_M: f64 = 0.004;
 /// How near the house's walls the dog's owner walks, in metres.
 const HUGS_WALL_M: f64 = 0.6;
 /// How far behind its owner the dog keeps in this check, in metres.
@@ -43,6 +52,10 @@ pub struct AnimalsReport {
     pub solid: usize,
     /// How long the animal that was hit was down, in seconds.
     pub down_s: f64,
+    /// How many times one fled from a ball that came down near it.
+    pub startled: u32,
+    /// How many times a ball hit one.
+    pub balls_hit: u32,
     /// How many ticks the dog went round the house's walls.
     pub dog_rounded: u32,
     /// How far inside the house's walls the dog ever was, in metres.
@@ -74,11 +87,16 @@ fn nearest(session: &Session, from: (f64, f64)) -> Option<(f64, f64)> {
 }
 
 /// A session on the hills with every animal that lives there out.
-fn hills(physics: Box<dyn PhysicsPort>, rules: &[(&str, f64)]) -> Result<Session, String> {
+fn hills(
+    physics: Box<dyn PhysicsPort>,
+    rules: &[(&str, f64)],
+    load: Option<SaveGame>,
+) -> Result<Session, String> {
     let coast = Coast::new()?;
     let start = coast.place(HILLS_AT_M.0, HILLS_AT_M.1);
     let mut session = Session::start(physics, coast, |config| {
         config.start = start;
+        config.load = load;
         let _ = config.rules.set("wildlife.density", 50.0);
         for (name, value) in rules {
             let _ = config.rules.set(name, *value);
@@ -127,6 +145,33 @@ fn hunt(session: &mut Session, seconds: f64) -> Result<(), String> {
         input.jump = true;
     });
     Ok(())
+}
+
+/// Fires a slingshot at coyotes until a ball has come down near one and one
+/// has hit one. Returns what came of the shots.
+fn fire_at_coyotes(session: &mut Session) -> Result<EquipmentWatch, String> {
+    from_bag(session, "Slingshot", false)?;
+    for frame in 0..(FIRE_SECONDS * super::RATE_HZ) as u32 {
+        let Some(moment) = session.step()? else {
+            continue;
+        };
+        let seen: EquipmentWatch = resource(session);
+        if seen.animals_hit > 0 && seen.startled > 0 {
+            break;
+        }
+        let Some((east, north)) = nearest(session, (moment.east_m, moment.north_m)) else {
+            break;
+        };
+        let left_m = east.hypot(north);
+        session.set(|input| {
+            input.heading_rad = east.atan2(north) as f32;
+            input.pitch_rad = (left_m * AIM_UP_RAD_M) as f32;
+            input.forward = 1.0;
+            input.sprint = left_m > FIRE_WITHIN_M;
+            input.strike_presses += u32::from(left_m < FIRE_WITHIN_M && frame % 30 == 0);
+        });
+    }
+    Ok(resource(session))
 }
 
 /// How far inside the house's walls a place is, in metres; 0 outside.
@@ -197,10 +242,10 @@ fn lead_dog_round(session: &mut Session) -> Result<(u32, f64), String> {
 }
 
 /// Meets the animals on `physics` and reports how it went, or says what
-/// went wrong. `physics` is asked for an adapter five times.
+/// went wrong. `physics` is asked for an adapter six times.
 pub fn check_animals(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<AnimalsReport, String> {
     let walls = physics().capabilities().shape_casts;
-    let mut walk = hills(physics(), &[])?;
+    let mut walk = hills(physics(), &[], None)?;
     let out = watch(&walk);
     let walkers = out
         .animals
@@ -239,7 +284,7 @@ pub fn check_animals(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Anima
     drop(walk);
 
     // At one with the car. They are not warned here, so that it is hit.
-    let mut drive = hills(physics(), &[("wildlife.shuns_vehicles_m", 0.0)])?;
+    let mut drive = hills(physics(), &[("wildlife.shuns_vehicles_m", 0.0)], None)?;
     let before = watch(&drive).animals.len();
     hunt(&mut drive, HUNT_SECONDS)?;
     let hit = watch(&drive);
@@ -273,13 +318,37 @@ pub fn check_animals(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Anima
     let mut gentle = hills(
         physics(),
         &[("wildlife.shuns_vehicles_m", 0.0), ("wildlife.harm", 0.0)],
+        None,
     )?;
     hunt(&mut gentle, HUNT_SECONDS * 0.3)?;
     expect(watch(&gentle).struck == 0, || {
         "with harm to animals off one was still hit".to_owned()
     })?;
     frames += gentle.frames;
+    let mut save: SaveGame = resource(&gentle);
     drop(gentle);
+
+    // Balls frighten them and hurt nobody.
+    save.belongings = vec![
+        ("slingshot".to_owned(), 1),
+        ("rubber-balls".to_owned(), 200),
+    ];
+    save.in_use.clear();
+    let start = Coast::new()?.place(HILLS_AT_M.0, HILLS_AT_M.1);
+    (save.latitude_rad, save.longitude_rad) = (start.latitude_rad, start.longitude_rad);
+    let mut fired = hills(physics(), &[], Some(save))?;
+    let before = watch(&fired).animals.len();
+    let shots = fire_at_coyotes(&mut fired)?;
+    let after = watch(&fired);
+    expect(shots.startled >= 1 && shots.animals_hit >= 1, || {
+        format!("the balls did nothing to any animal: {shots:?}")
+    })?;
+    expect(
+        after.animals.len() >= before && after.animals.iter().all(|(_, _, _, down)| !down),
+        || format!("a ball hurt an animal: {after:?}"),
+    )?;
+    frames += fired.frames;
+    drop(fired);
 
     // A dog that keeps well back cuts the corners its owner goes round.
     let mut led = Session::start(physics(), Coast::new()?, |config| {
@@ -295,6 +364,8 @@ pub fn check_animals(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Anima
         nearest_on_foot_m,
         solid,
         down_s,
+        startled: shots.startled,
+        balls_hit: shots.animals_hit,
         dog_rounded,
         dog_inside_m: inside_m,
         frames,

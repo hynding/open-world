@@ -10,8 +10,8 @@ mod catalogue;
 mod inventory;
 
 pub use catalogue::{
-    BUILT_IN_ITEMS, Catalogue, CatalogueError, Effect, Flight, GearKind, Item, Launcher, Look,
-    Strike, Swing, Worn, WornAt,
+    BUILT_IN_ITEMS, CarPart, Catalogue, CatalogueError, Effect, Flight, GearKind, Item, Launcher,
+    Look, Strike, Swing, Worn, WornAt,
 };
 pub use inventory::{Inventory, InventoryError, Stack};
 

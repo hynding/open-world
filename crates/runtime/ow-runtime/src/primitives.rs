@@ -1,6 +1,10 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
 use crate::car_mesh::push_car;
+use crate::helicopter_mesh::push_helicopter;
+use crate::jet_ski_mesh::push_jet_ski;
+use crate::sail_mesh::push_dinghy;
+use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, SADDLE_UP_SHARE};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -213,6 +217,15 @@ fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [
 /// on it.
 const SEAT_SHARE: f32 = 0.55;
 
+/// How much lower the head of someone `h` metres tall is while they sit, in
+/// metres.
+pub(crate) fn sits_lower_m(h: f32) -> f32 {
+    h * LEG_SHARE * (1.0 - SEAT_SHARE)
+}
+
+/// How much of someone's height their legs are.
+const LEG_SHARE: f32 = 0.47;
+
 /// A person with their arms as a figure of a person has them: at their
 /// sides, one out in a blow, or both up before the face; or sitting.
 fn push_posed(
@@ -226,18 +239,15 @@ fn push_posed(
 ) {
     const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
     // Legs to 47 percent of the height, a torso to 82, then the head.
-    let leg_h = h * 0.47;
+    let leg_h = h * LEG_SHARE;
     let torso_h = h * 0.35;
     let head = h * 0.13;
     let trousers = shade(color, 0.35);
     // Whoever sits is lower by what their legs reach forward.
-    let floor = if pose == StandIn::Sitting {
-        floor - leg_h * (1.0 - SEAT_SHARE)
-    } else {
-        floor
-    };
+    let sits = matches!(pose, StandIn::Sitting | StandIn::Riding);
+    let floor = if sits { floor - sits_lower_m(h) } else { floor };
     for side in [-1.0, 1.0] {
-        if pose == StandIn::Sitting {
+        if sits {
             let (hip, thick) = (floor + leg_h, l * 0.6);
             let shin_h = leg_h * SEAT_SHARE;
             let reach = leg_h * 0.5;
@@ -273,6 +283,11 @@ fn push_posed(
             StandIn::Guarding => (
                 Vec3::new(side * w * 0.17, shoulder + h * 0.02, -l * 0.5 - thick),
                 Vec3::new(thick, torso_h * 0.7, thick),
+            ),
+            // Forward and a little down, to a wheel or bars.
+            StandIn::Riding => (
+                Vec3::new(side * w * 0.5, shoulder - h * 0.05, -torso_h * 0.4),
+                Vec3::new(thick, thick, torso_h * 0.9),
             ),
             _ => (
                 Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
@@ -649,12 +664,19 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
     match kind {
-        StandIn::Person | StandIn::Striking | StandIn::Guarding | StandIn::Sitting => {
+        StandIn::Person
+        | StandIn::Striking
+        | StandIn::Guarding
+        | StandIn::Sitting
+        | StandIn::Riding => {
             push_posed(&mut mesh, w, h, l, floor, color, kind);
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
+        StandIn::Helicopter | StandIn::HelicopterRunning => {
+            push_helicopter(&mut mesh, size, floor, color);
+        }
         StandIn::Plane => {
             let top = floor + h;
             let body_h = h * 0.45;
@@ -728,6 +750,8 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 );
             }
         }
+        StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
+        StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
         StandIn::Boat => {
             // Hull, a narrower bow, the well inside, a screen and an engine.
             push_box(
@@ -754,6 +778,14 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 Vec3::new(w * 0.72, h * 0.4, 0.05),
                 GLASS,
             );
+            for (aside, back) in BOAT_SEATS {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(aside * w, floor + h * DECK_UP_SHARE + 0.22, back * l + 0.05),
+                    Vec3::new(0.5, 0.44, 0.45),
+                    shade(color, 0.7),
+                );
+            }
             push_box(
                 &mut mesh,
                 Vec3::new(0.0, floor + h * 0.45, l * 0.48),
@@ -772,7 +804,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                     DARK,
                 );
             }
-            // Frame and tank, seat, bars, and a rider leaning forward.
+            // Frame and tank, seat and bars.
             push_box(
                 &mut mesh,
                 Vec3::new(0.0, floor + wheel_radius + h * 0.12, 0.0),
@@ -781,7 +813,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             );
             push_box(
                 &mut mesh,
-                Vec3::new(0.0, floor + wheel_radius + h * 0.25, l * 0.2),
+                Vec3::new(0.0, floor + h * SADDLE_UP_SHARE - h * 0.03, l * 0.2),
                 Vec3::new(w * 0.3, h * 0.06, l * 0.3),
                 DARK,
             );
@@ -789,19 +821,6 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 &mut mesh,
                 Vec3::new(0.0, floor + h * 0.62, -l * 0.27),
                 Vec3::new(w, 0.04, 0.04),
-                DARK,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.67, l * 0.06),
-                Vec3::new(w * 0.6, h * 0.34, l * 0.16),
-                shade(color, 0.5),
-            );
-            let head = h * 0.16;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h - head * 0.5, -l * 0.02),
-                Vec3::splat(head),
                 DARK,
             );
         }
@@ -1216,8 +1235,11 @@ mod figure_tests {
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
+            (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
-            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 1.0),
+            (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
+            (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
+            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
@@ -1232,6 +1254,7 @@ mod figure_tests {
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
+            (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {

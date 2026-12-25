@@ -10,8 +10,11 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
 const STATUS_MAGIC: [u8; 4] = *b"OWPS";
 const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
+/// Which of a weather's numbers are 0 on most days: the rain, how wet the
+/// ground is and the lightning.
+const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 25;
+pub const PLAY_FORMAT_VERSION: u32 = 28;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -274,11 +277,17 @@ pub enum PlayerActivity {
     OnTrain,
     /// Riding a horse of a carousel.
     OnCarousel,
+    /// Flying a helicopter.
+    Helicopter,
+    /// Sailing a dinghy.
+    Sailing,
+    /// Riding a jet ski.
+    JetSkiing,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -300,6 +309,9 @@ impl PlayerActivity {
         Self::OnBus,
         Self::OnTrain,
         Self::OnCarousel,
+        Self::Helicopter,
+        Self::Sailing,
+        Self::JetSkiing,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -326,6 +338,9 @@ impl PlayerActivity {
             Self::OnBus => "riding a bus",
             Self::OnTrain => "riding the roller coaster",
             Self::OnCarousel => "riding the carousel",
+            Self::Helicopter => "flying a helicopter",
+            Self::Sailing => "sailing",
+            Self::JetSkiing => "on a jet ski",
         }
     }
 
@@ -335,6 +350,9 @@ impl PlayerActivity {
             self,
             Self::Driving
                 | Self::Flying
+                | Self::Helicopter
+                | Self::Sailing
+                | Self::JetSkiing
                 | Self::Boating
                 | Self::Riding
                 | Self::Submerged
@@ -377,7 +395,7 @@ pub struct PlayerStatus {
     pub above_m: f32,
     /// Speed upward in metres per second; negative going down.
     pub climb_m_s: f32,
-    /// Fuel left in whatever is being flown, 0 to 1; negative when there
+    /// Fuel left in whatever is being flown or driven, 0 to 1; negative when there
     /// is nothing with a tank.
     pub fuel: f32,
     /// How much of its strength the car being driven has lost to
@@ -435,6 +453,9 @@ pub struct PlayerStatus {
     /// The share of their usual speed on foot that sore legs or a raised
     /// guard cost the player, 0 to 1.
     pub slowed: f32,
+    /// How far the engine, the brakes and the tyres of the car they drive
+    /// have been made better, in stages from 0 for as it was made.
+    pub stages: [u8; 3],
     /// How the land stands, for what grows on it.
     pub growth: Growth,
     /// How many wild plants there are against what is usual, 0 to 1.
@@ -506,22 +527,22 @@ impl PlayerStatus {
             .position(|activity| *activity == self.activity)
             .unwrap_or(0) as u8);
         w.f32(self.speed_m_s);
-        w.f32(self.health);
-        w.f32(self.stamina);
+        w.short_f32(self.health);
+        w.short_f32(self.stamina);
         w.signed_varint(i64::from(self.gear));
-        w.f32(self.engine_rpm);
-        w.f32(self.above_m);
-        w.f32(self.climb_m_s);
-        w.f32(self.fuel);
-        w.f32(self.vehicle_damage);
-        w.f32(self.air);
+        w.short_f32(self.engine_rpm);
+        w.short_f32(self.above_m);
+        w.short_f32(self.climb_m_s);
+        w.short_f32(self.fuel);
+        w.short_f32(self.vehicle_damage);
+        w.short_f32(self.air);
         w.varint(u64::from(self.footsteps));
         w.varint(u64::from(self.landings));
         w.varint(u64::from(self.splashes));
         w.string(&self.prompt);
         w.string(&self.scenario_title);
         w.string(&self.scenario_text);
-        w.f32(self.scenario_progress);
+        w.short_f32(self.scenario_progress);
         w.varint(u64::from(self.scenario_step.0));
         w.varint(u64::from(self.scenario_step.1));
         w.signed_varint(self.money_cents);
@@ -531,10 +552,14 @@ impl PlayerStatus {
             w.string(line);
         }
         w.f64(self.world_seconds);
-        w.f32(self.shaking_m_s);
+        w.short_f32(self.shaking_m_s);
         w.u8(self.weather.kind.number());
-        for value in weather_numbers(&self.weather) {
-            w.f32(value as f32);
+        for (index, value) in weather_numbers(&self.weather).into_iter().enumerate() {
+            if MOSTLY_ZERO_IN_WEATHER.contains(&index) {
+                w.short_f32(value as f32);
+            } else {
+                w.f32(value as f32);
+            }
         }
         w.varint(u64::from(self.input_sequence));
         let wheels = self.wheels.len().min(MAX_WHEELS);
@@ -544,7 +569,7 @@ impl PlayerStatus {
             w.f32(wheel.rate_rad_s as f32);
             w.u8(u8::from(wheel.powered));
         }
-        w.f32(self.wave_height_m);
+        w.short_f32(self.wave_height_m);
         w.u8(u8::from(self.power_on));
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
@@ -556,11 +581,14 @@ impl PlayerStatus {
         for sore in self.injuries {
             w.u8(sore);
         }
-        w.f32(self.slowed);
+        w.short_f32(self.slowed);
+        for stage in self.stages {
+            w.u8(stage);
+        }
         for share in self.growth.to_bytes() {
             w.u8(share);
         }
-        w.f32(self.plants);
+        w.short_f32(self.plants);
         w.into_bytes()
     }
 
@@ -583,22 +611,22 @@ impl PlayerStatus {
             follow,
             activity,
             speed_m_s: r.f32()?,
-            health: r.f32()?,
-            stamina: r.f32()?,
+            health: r.short_f32()?,
+            stamina: r.short_f32()?,
             gear: r.signed_varint()?.clamp(-1, 16) as i8,
-            engine_rpm: r.f32()?,
-            above_m: r.f32()?,
-            climb_m_s: r.f32()?,
-            fuel: r.f32()?,
-            vehicle_damage: r.f32()?.clamp(0.0, 1.0),
-            air: r.f32()?,
+            engine_rpm: r.short_f32()?,
+            above_m: r.short_f32()?,
+            climb_m_s: r.short_f32()?,
+            fuel: r.short_f32()?,
+            vehicle_damage: r.short_f32()?.clamp(0.0, 1.0),
+            air: r.short_f32()?,
             footsteps: small(r.varint()?),
             landings: small(r.varint()?),
             splashes: small(r.varint()?),
             prompt: text(&mut r)?,
             scenario_title: text(&mut r)?,
             scenario_text: text(&mut r)?,
-            scenario_progress: r.f32()?,
+            scenario_progress: r.short_f32()?,
             scenario_step: (
                 r.varint()?.min(u64::from(u16::MAX)) as u16,
                 r.varint()?.min(u64::from(u16::MAX)) as u16,
@@ -615,6 +643,7 @@ impl PlayerStatus {
             line: None,
             injuries: [0; 4],
             slowed: 0.0,
+            stages: [0; 3],
             growth: Growth::SPRING,
             plants: 1.0,
         };
@@ -627,7 +656,7 @@ impl PlayerStatus {
             status.panel.push(text(&mut r)?);
         }
         status.world_seconds = r.f64()?;
-        let shaking = r.f32()?;
+        let shaking = r.short_f32()?;
         status.shaking_m_s = if shaking.is_finite() {
             shaking.clamp(0.0, 100.0)
         } else {
@@ -636,8 +665,12 @@ impl PlayerStatus {
         let code = r.u8()?;
         let kind = WeatherKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
         let mut numbers = [0.0; 11];
-        for number in &mut numbers {
-            *number = f64::from(r.f32()?);
+        for (index, number) in numbers.iter_mut().enumerate() {
+            *number = f64::from(if MOSTLY_ZERO_IN_WEATHER.contains(&index) {
+                r.short_f32()?
+            } else {
+                r.f32()?
+            });
         }
         let [
             cloud_cover,
@@ -679,7 +712,7 @@ impl PlayerStatus {
                 powered: r.u8()? != 0,
             });
         }
-        let height_m = r.f32()?;
+        let height_m = r.short_f32()?;
         if height_m.is_finite() {
             status.wave_height_m = height_m.max(0.0);
         }
@@ -695,12 +728,15 @@ impl PlayerStatus {
         for sore in &mut status.injuries {
             *sore = r.u8()?;
         }
-        let slowed = r.f32()?;
+        let slowed = r.short_f32()?;
         if slowed.is_finite() {
             status.slowed = slowed.clamp(0.0, 1.0);
         }
+        for stage in &mut status.stages {
+            *stage = r.u8()?;
+        }
         status.growth = Growth::from_bytes([r.u8()?, r.u8()?, r.u8()?, r.u8()?]);
-        let plants = r.f32()?;
+        let plants = r.short_f32()?;
         if plants.is_finite() {
             status.plants = plants.clamp(0.0, 1.0);
         }
@@ -810,6 +846,7 @@ mod tests {
             }),
             injuries: [0, 128, 3, 255],
             slowed: 0.25,
+            stages: [1, 0, 3],
             growth: Growth {
                 topsoil: 0.2,
                 subsoil: 0.4,

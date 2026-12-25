@@ -86,6 +86,8 @@ core crate, and any exception to the engineering standards.
 | [0095](0095-walls-and-guard-rails-break.md) | Garden walls and guard rails break when hit hard enough |
 | [0096](0096-drivers-pass-on-the-other-side.md) | Drivers pass someone slow on the other side of the road |
 | [0097](0097-trams-run-on-the-tracks.md) | Trams run on the tracks, and cars wait for them |
+| [0098](0098-helicopters-hold-what-their-pilot-asks.md) | Helicopters hold what their pilot asks |
+| [0099](0099-the-crew-trims-the-sail.md) | A sailing dinghy goes by the wind there is; the crew trims the sail and the player steers |
 | [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
 | [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
 | [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
@@ -108,3 +110,11 @@ core crate, and any exception to the engineering standards.
 | [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
 | [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
 | [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |
+| [0150](0150-a-full-bag-slows-and-cars-burn-petrol.md) | A full bag slows people, and cars burn petrol |
+| [0151](0151-cars-take-better-parts.md) | Cars take better parts |
+| [0152](0152-players-own-houses.md) | Players own houses |
+| [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
+| [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
+| [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
+| [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |
+| [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |

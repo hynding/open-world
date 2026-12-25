@@ -278,9 +278,10 @@ impl Surroundings {
         self.around.ear = (east, north, up + EAR_ABOVE_M);
         self.around.shut = match activity {
             PlayerActivity::Diving | PlayerActivity::Submerged => Shut::Water,
-            PlayerActivity::Driving | PlayerActivity::OnBus | PlayerActivity::Flying => {
-                Shut::Vehicle
-            }
+            PlayerActivity::Driving
+            | PlayerActivity::OnBus
+            | PlayerActivity::Flying
+            | PlayerActivity::Helicopter => Shut::Vehicle,
             _ if self.is_indoors() => Shut::House,
             _ => Shut::Out,
         };

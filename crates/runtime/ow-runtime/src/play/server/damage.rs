@@ -974,7 +974,7 @@ impl PlayServer {
 
     /// The session as it would be saved now, for the first player.
     pub fn save_game(&self, simulated_seconds: f64) -> Option<SaveGame> {
-        let player = self.players.values().next()?;
+        let (peer, player) = self.players.iter().next()?;
         Some(SaveGame {
             world_seconds: self.world_time(simulated_seconds).unix_seconds,
             weather_seed: self.config.weather_seed,
@@ -998,19 +998,15 @@ impl PlayServer {
                 .as_ref()
                 .map(|errand| errand.kept(simulated_seconds)),
             regard: super::handover::kept_regard(&player.regard),
+            homes: player.homes.clone(),
+            company: self.company_of(*peer, simulated_seconds),
             damage: self.damage.book.clone(),
             car: self
                 .cars
                 .iter()
                 .find(|unit| !unit.gone)
-                .map(|unit| ow_session::SavedCar {
-                    latitude_rad: unit.place.latitude_rad,
-                    longitude_rad: unit.place.longitude_rad,
-                    height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
-                    heading_rad: unit.heading_rad,
-                    health: unit.health.clamp(0.0, 1.0) as f32,
-                    look: Some(unit.look),
-                }),
+                .map(|unit| self.saved_car(unit)),
+            other_cars: self.other_cars(player),
         })
     }
 

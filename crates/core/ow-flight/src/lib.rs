@@ -10,6 +10,8 @@
 //! - [`Canopy`]: an open parachute, settling to the speed and glide its
 //!   area and loading give.
 //! - [`Jetpack`]: a steerable thrust with a fuel budget.
+//! - [`Helicopter`]: a rotor that holds its machine up, with ground effect,
+//!   the lift of forward speed, and a glide without its engine.
 //! - [`Shot`]: something thrown or fired, with drag, wind and bounces.
 //!
 //! Everything is in a local frame in metres: X east, Y up, Z south, so a
@@ -21,6 +23,7 @@ mod air;
 mod canopy;
 mod fall;
 mod jetpack;
+mod rotor;
 mod shot;
 mod wing;
 
@@ -28,5 +31,6 @@ pub use air::{GRAVITY_M_S2, air_density_kg_m3, heading_of};
 pub use canopy::{Canopy, CanopyControls, CanopyRules};
 pub use fall::{Freefall, FreefallControls, FreefallRules};
 pub use jetpack::{Jetpack, JetpackControls, JetpackRules};
+pub use rotor::{Helicopter, HelicopterControls, HelicopterReport, HelicopterRules};
 pub use shot::{Shot, ShotRules, hits_person};
 pub use wing::{FlightControls, FlightReport, Flyer, PlaneRules, Wing, WingsuitRules};

@@ -12,7 +12,9 @@
 use ow_math::{DVec3, Quat, Vec3};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::PlayerInput;
-use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
+use ow_vehicles::{
+    Car, CarControls, CarRules, CarView, TuneRules, TuneStages, WHEELS, WheelContact,
+};
 use std::collections::VecDeque;
 
 /// Pulling back brakes above this speed and reverses below it, in metres
@@ -108,6 +110,12 @@ struct Heard {
 /// The lead of a client's own car.
 pub(crate) struct CarLead {
     car: Car,
+    /// The rules a car goes by as it was made.
+    made: CarRules,
+    /// What better parts do.
+    tune: TuneRules,
+    /// How far the car's parts have been made better.
+    stages: TuneStages,
     now: Pose,
     velocity: Vec3,
     /// How fast the shadow turns, in radians per second clockwise.
@@ -130,6 +138,9 @@ impl CarLead {
         car.compression_m = squeeze;
         Self {
             car,
+            made: rules,
+            tune: TuneRules::default(),
+            stages: TuneStages::default(),
             now: Pose::default(),
             velocity: Vec3::ZERO,
             turning_rad_s: 0.0,
@@ -145,14 +156,27 @@ impl CarLead {
     pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         let mut in_force = CarRules::realistic();
         in_force.apply(rules)?;
+        let mut tune = TuneRules::default();
+        tune.apply(rules)?;
         *self = Self::new(in_force);
+        self.tune = tune;
         Ok(())
     }
 
     /// Forgets everything: the player is not driving, or not led.
     pub(crate) fn rest(&mut self) {
         if self.heard.is_some() || !self.unanswered.is_empty() {
-            *self = Self::new(self.car.rules);
+            let tune = self.tune;
+            *self = Self::new(self.made);
+            self.tune = tune;
+        }
+    }
+
+    /// Goes on in a car with parts made better to these stages.
+    pub(crate) fn fitted_with(&mut self, stages: TuneStages) {
+        if stages != self.stages {
+            self.stages = stages;
+            self.car.rules = self.tune.tuned(&self.made, stages);
         }
     }
 

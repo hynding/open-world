@@ -37,6 +37,11 @@ const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
 /// in seconds.
 const SHADOWS_BACK_AFTER_S: f64 = 60.0;
 
+/// How far a player goes before the log says again where they are, in
+/// metres.
+const TOLD_EVERY_M: f64 = 50.0;
+/// The least time between two such lines, in seconds.
+const TOLD_EVERY_S: f64 = 2.0;
 /// How many times a second the view moves up and down in an earthquake.
 const SHAKE_HZ: f64 = 2.3;
 /// How far the view turns for each metre the ground travels in an
@@ -289,6 +294,9 @@ struct Play {
     cars_seen: BTreeMap<NetId, DVec3>,
     /// Where the followed entity was last seen.
     followed: Option<Geodetic>,
+    /// Where the player was when the log last said so, in Earth-centred
+    /// metres, and how many seconds ago that was.
+    told_at: Option<(DVec3, f64)>,
     /// What the player was last seen doing, so a change can be logged.
     activity: Option<PlayerActivity>,
     /// Whether the last line logged for `activity` could say how high the
@@ -416,6 +424,7 @@ impl EarthViewer {
                 speaking_told: Vec::new(),
                 cars_seen: BTreeMap::new(),
                 followed: None,
+                told_at: None,
                 activity: None,
                 height_logged: false,
                 guide: None,
@@ -919,6 +928,28 @@ impl EarthViewer {
                     place.longitude_rad.to_degrees(),
                 ),
             );
+        }
+        // So is how far they have come, every so often, for whoever reads
+        // the log of a run to see where it went.
+        let here = followed.transform.translation;
+        let since_s = play.told_at.map_or(0.0, |told| told.1) + context.elapsed_seconds;
+        let went_m = play.told_at.map_or(0.0, |told| told.0.distance(here));
+        if changed || play.told_at.is_none() {
+            play.told_at = Some((here, 0.0));
+        } else if went_m >= TOLD_EVERY_M && since_s >= TOLD_EVERY_S {
+            play.told_at = Some((here, 0.0));
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: still {} at {:.5}, {:.5}, {went_m:.0} m further on",
+                    status.activity.words(),
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees(),
+                ),
+            );
+        } else if let Some(told) = &mut play.told_at {
+            told.1 = since_s;
         }
         // Money changing hands is logged, as is what the player has open.
         if play

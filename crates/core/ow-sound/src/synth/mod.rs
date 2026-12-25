@@ -28,6 +28,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Motorcycle => machines::motorcycle(recipe.made_at()),
         Outboard => machines::outboard(recipe.made_at()),
         Propeller => machines::propeller(recipe.made_at()),
+        Rotor => machines::rotor(recipe.made_at()),
         Jet => machines::jet(),
         Thrusters => machines::thrusters(),
         Freewheel => machines::freewheel(),

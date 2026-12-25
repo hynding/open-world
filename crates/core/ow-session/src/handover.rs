@@ -11,7 +11,10 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
+use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::fit::CarFit;
+use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::opinion::{read_regard, write_regard};
@@ -119,6 +122,8 @@ pub struct HandedCar {
     pub health: f32,
     /// What colour it is.
     pub look: CarLook,
+    /// What is in its tank and what has been fitted to it.
+    pub fit: CarFit,
 }
 
 /// What a player may ride over an edge between servers.
@@ -134,16 +139,25 @@ pub enum RideKind {
     Submersible,
     /// An aeroplane.
     Aeroplane,
+    /// A helicopter.
+    Helicopter,
+    /// A sailing dinghy.
+    Dinghy,
+    /// A jet ski.
+    JetSki,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
         Self::Submersible,
         Self::Aeroplane,
+        Self::Helicopter,
+        Self::Dinghy,
+        Self::JetSki,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -154,6 +168,9 @@ impl RideKind {
             Self::Boat => 3,
             Self::Submersible => 4,
             Self::Aeroplane => 5,
+            Self::Helicopter => 6,
+            Self::Dinghy => 7,
+            Self::JetSki => 8,
         }
     }
 
@@ -166,6 +183,20 @@ impl RideKind {
     /// of the ground whatever height it left at.
     pub fn keeps_to_the_ground(self) -> bool {
         matches!(self, Self::Motorcycle | Self::Bicycle)
+    }
+
+    /// True for what lies on or in the water and can go astern there.
+    pub fn floats(self) -> bool {
+        matches!(
+            self,
+            Self::Boat | Self::Submersible | Self::Dinghy | Self::JetSki
+        )
+    }
+
+    /// True for what flies, and so can be told from what stands on the
+    /// ground.
+    pub fn flies(self) -> bool {
+        matches!(self, Self::Aeroplane | Self::Helicopter)
     }
 }
 
@@ -186,10 +217,12 @@ pub struct HandedRide {
     /// How fast it rises, in metres per second. Negative going down.
     pub climb_m_s: f32,
     /// How far its throttle is open, from 0 to 1. Only an aeroplane's
-    /// stays where it is put.
+    /// stays where it is put. A helicopter's is how fast its rotor turns.
     pub throttle: f32,
-    /// True for an aeroplane with its wheels on the ground.
+    /// True for an aeroplane or a helicopter that stands on the ground.
     pub on_ground: bool,
+    /// How full its tank is, from 0 to 1. Full for what has none.
+    pub fuel: f32,
 }
 
 /// The lowest a handed vehicle may be said to be, in metres.
@@ -227,6 +260,10 @@ pub struct Handover {
     /// What people think of them: the number each is known by, and from -1
     /// for the worst to 1.
     pub regard: Vec<(u64, f32)>,
+    /// The houses they own.
+    pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them.
+    pub company: Vec<KeptCompanion>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -257,6 +294,8 @@ impl Handover {
         }
         write_errand(&mut w, self.errand.as_ref());
         write_regard(&mut w, &self.regard);
+        write_homes(&mut w, &self.homes);
+        write_company(&mut w, &self.company);
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -265,6 +304,7 @@ impl Handover {
                 w.f32(car.speed_m_s);
                 w.f32(car.health);
                 car.look.write(&mut w);
+                car.fit.write(&mut w);
             }
         }
         match &self.ride {
@@ -277,6 +317,7 @@ impl Handover {
                 w.f32(ride.climb_m_s);
                 w.f32(ride.throttle);
                 w.u8(u8::from(ride.on_ground));
+                w.f32(ride.fuel);
             }
         }
         w.into_bytes()
@@ -319,6 +360,8 @@ impl Handover {
         }
         let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -327,6 +370,7 @@ impl Handover {
                     speed_m_s: r.f32()?,
                     health: r.f32()?,
                     look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
+                    fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
@@ -356,8 +400,9 @@ impl Handover {
                         1 => true,
                         _ => return Err(HandoverError::OutOfRange),
                     },
+                    fuel: r.f32()?,
                 };
-                let slowest = if matches!(kind, RideKind::Boat | RideKind::Submersible) {
+                let slowest = if kind.floats() {
                     -MAX_HANDED_SPEED_M_S
                 } else {
                     0.0
@@ -367,7 +412,8 @@ impl Handover {
                     || !(MIN_HANDED_HEIGHT_M..=MAX_HANDED_HEIGHT_M).contains(&ride.height_m)
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
                     || !(0.0..=1.0).contains(&ride.throttle)
-                    || (ride.on_ground && kind != RideKind::Aeroplane)
+                    || !(0.0..=1.0).contains(&ride.fuel)
+                    || (ride.on_ground && !kind.flies())
                     || car.is_some()
                 {
                     return Err(HandoverError::OutOfRange);
@@ -389,6 +435,8 @@ impl Handover {
                 in_use,
                 errand,
                 regard,
+                homes,
+                company,
                 car,
                 ride,
             },
@@ -546,6 +594,17 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
+            homes: vec![KeptHome {
+                latitude_rad: 0.59,
+                longitude_rad: -2.07,
+                height_m: 9.5,
+                paid_cents: 84_000,
+                stored: vec![("bat".to_owned(), 1)],
+            }],
             car: None,
             ride: None,
         }
@@ -562,7 +621,8 @@ mod tests {
                 height_m: 31.5,
                 climb_m_s: -2.0,
                 throttle: 0.75,
-                on_ground: kind == RideKind::Aeroplane,
+                on_ground: kind.flies(),
+                fuel: 0.4,
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -570,6 +630,7 @@ mod tests {
             );
             for spoil in [
                 |ride: &mut HandedRide| ride.speed_m_s = 400.0,
+                |ride: &mut HandedRide| ride.fuel = 1.5,
                 |ride: &mut HandedRide| ride.speed_m_s = -400.0,
                 |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
                 |ride: &mut HandedRide| ride.height_m = f64::NAN,
@@ -583,22 +644,16 @@ mod tests {
                 }
                 assert!(Handover::decode(&bad.encode(42)).is_err());
             }
-            // Only a boat or a submersible goes astern, and only an
-            // aeroplane has wheels to be on.
+            // Only what floats goes astern, and only what
+            // flies is told from what stands.
             let mut astern = rider.clone();
             let mut wheels = rider.clone();
             if let (Some(back), Some(down)) = (&mut astern.ride, &mut wheels.ride) {
                 back.speed_m_s = -1.0;
                 down.on_ground = true;
             }
-            assert_eq!(
-                Handover::decode(&astern.encode(42)).is_ok(),
-                matches!(kind, RideKind::Boat | RideKind::Submersible)
-            );
-            assert_eq!(
-                Handover::decode(&wheels.encode(42)).is_ok(),
-                kind == RideKind::Aeroplane
-            );
+            assert_eq!(Handover::decode(&astern.encode(42)).is_ok(), kind.floats());
+            assert_eq!(Handover::decode(&wheels.encode(42)).is_ok(), kind.flies());
             // Nobody both drives and rides.
             let mut both = rider.clone();
             both.car = Some(HandedCar {
@@ -606,6 +661,7 @@ mod tests {
                 speed_m_s: 0.0,
                 health: 1.0,
                 look: CarLook::as_made([0.3, 0.3, 0.3]),
+                fit: CarFit::default(),
             });
             assert!(Handover::decode(&both.encode(42)).is_err());
         }
@@ -622,6 +678,10 @@ mod tests {
                 made_rgb: [0.6, 0.1, 0.1],
                 now_rgb: [0.1, 0.2, 0.5],
             },
+            fit: CarFit {
+                fuel: 0.2,
+                stages: [0, 1, 2],
+            },
         });
         assert_eq!(
             Handover::decode(&driver.encode(42)).unwrap(),
@@ -630,6 +690,7 @@ mod tests {
         for spoil in [
             |car: &mut HandedCar| car.speed_m_s = 400.0,
             |car: &mut HandedCar| car.health = 1.5,
+            |car: &mut HandedCar| car.fit.fuel = -0.5,
             |car: &mut HandedCar| car.look.now_rgb[1] = 1.5,
             |car: &mut HandedCar| car.heading_rad = f64::NAN,
         ] {

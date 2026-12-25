@@ -15,8 +15,10 @@ mod grip;
 mod knock;
 mod law;
 mod onward;
+mod property;
 mod riders;
 mod shelves;
+mod sitters;
 mod work;
 
 pub(super) use aim::{Arrival, Target};
@@ -27,6 +29,8 @@ pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub(super) use knock::stumble;
 pub use law::LawWatch;
+pub use property::HouseWatch;
+pub(super) use property::{AtHome, House, Houses};
 pub use riders::RiderWatch;
 pub(super) use work::Errand;
 
@@ -69,6 +73,9 @@ const PANEL_REACH_M: f64 = 6.0;
 /// How far above or below a player someone may be and still be in reach,
 /// in metres: the next floor is out of reach.
 const REACH_HEIGHT_M: f64 = 2.5;
+/// How far above or below a filling station's door a car may stand and be
+/// filled up, in metres.
+const PUMP_HEIGHT_M: f64 = 6.0;
 /// How far inside the door the keeper stands, in metres, trying the
 /// deepest first so the counter fits in a shallow shop.
 const KEEPER_DEPTHS_M: [f64; 3] = [2.6, 2.0, 1.5];
@@ -149,6 +156,12 @@ pub(super) enum Panel {
     Talk { person: u64, said: String },
     /// A damaged car being looked over.
     Car { car: usize },
+    /// The door of a house, what is being done there, and what came of it.
+    House {
+        house: House,
+        doing: AtHome,
+        said: String,
+    },
 }
 
 struct ShopUnit {
@@ -224,6 +237,10 @@ struct Person {
     ends_met: u64,
     /// What they are doing about a bus.
     at_stop: Option<AtStop>,
+    /// Their place on a bench, if they are to sit or do.
+    rest: Option<sitters::Rest>,
+    /// The bench they last had to do with, until they are well away from it.
+    rested_at: Option<Geodetic>,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -674,6 +691,8 @@ impl Town {
                         || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
                         || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
+                        || self.people.iter().any(|person| person.id == slot.id)
+                        || self.passengers.iter().any(|along| along.is(slot.id))
                     {
                         continue;
                     }
@@ -710,6 +729,8 @@ impl Town {
                         onward: None,
                         ends_met: 0,
                         at_stop: None,
+                        rest: None,
+                        rested_at: None,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -840,7 +861,10 @@ impl Town {
             .iter()
             .filter(|person| {
                 // Whoever is along steps aside for whom they go with.
-                !person.composure.is_down() && !person.composure.is_held() && person.hired.is_none()
+                !person.composure.is_down()
+                    && !person.composure.is_held()
+                    && person.hired.is_none()
+                    && !person.sits()
             })
             .map(|person| person.place.to_ecef())
             .collect()
@@ -890,6 +914,7 @@ impl Town {
             if talking.contains(&person.id)
                 || person.hired.is_some()
                 || person.at_stop.is_some()
+                || person.rest.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
                 || person.composure.is_held()
@@ -965,6 +990,15 @@ impl Town {
                 *transform = PlayServer::person_transform(place, heading_rad);
             }
         }
+    }
+
+    /// Whether a shop of a kind has its door within `reach_m` metres of a
+    /// place, open or not.
+    pub(super) fn has_shop_near(&self, kind: ShopKind, place: Geodetic, reach_m: f64) -> bool {
+        self.shops.iter().any(|unit| {
+            let (flat, up) = apart(place, unit.door);
+            unit.shop.kind == kind && flat <= reach_m && up.abs() <= PUMP_HEIGHT_M
+        })
     }
 
     /// The open shop whose keeper is nearest a place and within reach.
@@ -1219,6 +1253,15 @@ impl PlayServer {
                 cars: &cars,
             },
         );
+        // With sitting down switched off there is no bench to sit on.
+        let benches: Vec<super::bench::Bench> = self
+            .damage
+            .benches()
+            .filter(|_| self.rest_rules.enabled >= 0.5)
+            .collect();
+        let taken = self.seats_taken();
+        self.town
+            .step_sitters(dt, &benches, &taken, &talking, &self.ground, context.world);
         let stops = std::mem::take(&mut self.town.bus_stops);
         self.town.step_riders(
             dt,
@@ -1237,6 +1280,7 @@ impl PlayServer {
         for player in self.players.values_mut() {
             let near = match &player.panel {
                 Panel::Closed | Panel::Bag { .. } => true,
+                Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
                         && apart(player.place, unit.place).0 <= super::CAR_REACH_M + 1.0
@@ -1374,7 +1418,7 @@ impl PlayServer {
             }
             return true;
         }
-        false
+        self.use_house(peer)
     }
 
     /// Opens and closes the list of what a player carries.
@@ -1407,6 +1451,9 @@ impl PlayServer {
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
+            Panel::House { house, doing, .. } => {
+                self.choose_at_house(peer, (house, doing), line, context);
+            }
         }
     }
 
@@ -1543,7 +1590,9 @@ impl PlayServer {
                 | Effect::Cut
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
-                | Effect::Paint { .. },
+                | Effect::Paint { .. }
+                | Effect::Petrol { .. }
+                | Effect::Tune(_),
             ) => {
                 format!("{name}: nothing to do with it here.")
             }
@@ -1639,6 +1688,7 @@ impl PlayServer {
         self.town
             .person_near(player.place, TALK_REACH_M)
             .map(|person| format!("Press E to talk to {}", given(&person.identity)))
+            .or_else(|| self.house_prompt(player))
     }
 
     /// The lines of the panel a player has open: a heading, what was last
@@ -1647,6 +1697,7 @@ impl PlayServer {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {
                 shop,
                 said,

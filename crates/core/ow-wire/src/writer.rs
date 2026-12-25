@@ -71,6 +71,13 @@ impl ByteWriter {
         self.bytes.extend_from_slice(&v.to_le_bytes());
     }
 
+    /// Writes a 32-bit float in one to five bytes: one for 0, three for 1 and
+    /// other round numbers, and five where every digit counts. It is for
+    /// numbers that are mostly 0 or 1.
+    pub fn short_f32(&mut self, v: f32) {
+        self.varint(u64::from(v.to_bits().swap_bytes()));
+    }
+
     /// Writes a 64-bit float.
     pub fn f64(&mut self, v: f64) {
         self.bytes.extend_from_slice(&v.to_le_bytes());
@@ -85,5 +92,32 @@ impl ByteWriter {
     /// Writes a length-prefixed UTF-8 string.
     pub fn string(&mut self, v: &str) {
         self.bytes(v.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{ByteReader, ByteWriter};
+
+    #[test]
+    fn a_short_float_is_the_very_same_and_short_when_it_is_round() {
+        for (value, bytes) in [
+            (0.0_f32, 1),
+            (1.0, 3),
+            (-1.0, 3),
+            (0.5, 2),
+            (0.123_456_79, 5),
+            (f32::MAX, 5),
+            (f32::INFINITY, 3),
+        ] {
+            let mut w = ByteWriter::new();
+            w.short_f32(value);
+            let written = w.into_bytes();
+            assert!(written.len() <= bytes, "{value} took {}", written.len());
+            let read = ByteReader::new(&written).short_f32().unwrap();
+            assert_eq!(read.to_bits(), value.to_bits());
+        }
+        let too_long = [0xFF; 9];
+        assert!(ByteReader::new(&too_long).short_f32().is_err());
     }
 }

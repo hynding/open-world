@@ -5,13 +5,15 @@
 //! set by. It plays as a plain player would who follows the marker: it
 //! heads straight for the next place on foot, in the water, in or on any
 //! vehicle and in the air, gets into the vehicle the scenario put out and
-//! out again when told to, and buys the first thing on the list at a
+//! out again when told to, flies a helicopter high over the roofs and sets it
+//! down at the last place before it is told to get out, and buys the first thing on the list at a
 //! counter. It knows nothing of walls, so the scenario's own places must
 //! lead it round them.
 
 use super::{RATE_HZ, Scripted, Shared, lock};
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientPorts, ServerPorts, Simulation};
+use ow_flight::HelicopterRules;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_scenario::{Goal, Scenario};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
@@ -63,6 +65,24 @@ const TURNS_AT_MOST_RAD_S: f64 = 0.15;
 /// still are, in metres.
 const OPENS_WITHIN_M: f64 = 100.0;
 
+/// How high above the ground a helicopter is flown, which clears all but the
+/// tallest towers of a city's middle, and how high it is before it goes
+/// anywhere, in metres.
+const CRUISES_AT_M: (f64, f64) = (150.0, 120.0);
+/// The fastest a helicopter is flown, in metres per second.
+const FLIES_AT_MOST_M_S: f64 = 45.0;
+/// How hard a helicopter is slowed for its place, in metres per second
+/// squared.
+const HOVERS_BY_M_S2: f64 = 1.2;
+/// How near its place a helicopter goes down, in metres, and how fast it may
+/// be going as it starts to, in metres per second.
+const LANDS_WITHIN: (f64, f64) = (1.5, 1.0);
+/// A helicopter that sinks more slowly than this while it is asked to go down
+/// has landed, in metres per second.
+const LANDED_BELOW_M_S: f64 = 0.05;
+/// How long it stands like that before the pilot gets out, in seconds.
+const LANDED_FOR_S: f64 = 2.0;
+
 /// How an attempt at a scenario went.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attempt {
@@ -96,6 +116,10 @@ struct Autopilot {
     another_way_s: f64,
     /// Which side it tries next.
     side: f32,
+    /// How long a helicopter has stood where it was to land, in seconds.
+    landed_s: f64,
+    /// Whether a helicopter is on its way down to its place.
+    goes_down: bool,
     frames: u32,
 }
 
@@ -186,7 +210,7 @@ impl Autopilot {
     fn decide(
         &mut self,
         status: &PlayerStatus,
-        at: Geodetic,
+        (at, facing_rad): (Geodetic, f64),
         traffic: &[Geodetic],
         input: &mut PlayerInput,
     ) {
@@ -239,6 +263,11 @@ impl Autopilot {
             self.fly(status, away_m, bearing, input);
             return;
         }
+        if activity == PlayerActivity::Helicopter {
+            self.fly_helicopter(status, step, at, facing_rad, input);
+            return;
+        }
+        self.goes_down = false;
         let in_vehicle = activity.in_vehicle();
         if goal == Some(Goal::Exit) && in_vehicle {
             input.jump = true;
@@ -339,6 +368,82 @@ impl Autopilot {
         };
     }
 
+    /// Flies a helicopter up over the roofs, to the place of a step and, when
+    /// the step is to get out, down onto the last place before it and out.
+    fn fly_helicopter(
+        &mut self,
+        status: &PlayerStatus,
+        step: usize,
+        at: Geodetic,
+        facing_rad: f64,
+        input: &mut PlayerInput,
+    ) {
+        let steps = &self.scenario.steps;
+        let lands = steps.get(step).map(|step| step.goal) == Some(Goal::Exit);
+        let place = if lands {
+            steps
+                .iter()
+                .take(step)
+                .rev()
+                .find_map(|step| match step.goal {
+                    Goal::Reach {
+                        latitude_deg,
+                        longitude_deg,
+                        ..
+                    } => Some((latitude_deg, longitude_deg)),
+                    _ => None,
+                })
+        } else {
+            self.heads_for(step, at)
+        };
+        let Some((east, north)) = place.map(|place| towards(at, place)) else {
+            return;
+        };
+        let away_m = east.hypot(north);
+        let (speed, above) = (f64::from(status.speed_m_s), f64::from(status.above_m));
+        let (within_m, below_m_s) = LANDS_WITHIN;
+        self.goes_down = lands && (self.goes_down || away_m < within_m && speed < below_m_s);
+        if self.goes_down {
+            input.crouch = true;
+            let stands = f64::from(status.climb_m_s).abs() < LANDED_BELOW_M_S;
+            self.landed_s = if stands {
+                self.landed_s + 1.0 / RATE_HZ
+            } else {
+                0.0
+            };
+            input.use_presses += u32::from(self.landed_s > LANDED_FOR_S && self.presses());
+            return;
+        }
+        self.landed_s = 0.0;
+        let (cruises_m, clear_m) = CRUISES_AT_M;
+        input.jump = above < cruises_m;
+        if above < clear_m && speed < below_m_s && away_m > within_m {
+            return;
+        }
+        // Near the place it goes ahead or back; from further off it turns
+        // there first.
+        let off = wrapped(east.atan2(north) - facing_rad);
+        let ahead_m = away_m * off.cos();
+        let wanted = (2.0 * HOVERS_BY_M_S2 * ahead_m.abs())
+            .sqrt()
+            .min(ahead_m.abs() * 0.5)
+            .min(FLIES_AT_MOST_M_S);
+        input.right = if away_m > within_m {
+            (off * 1.5).clamp(-1.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let rules = HelicopterRules::realistic();
+        let faces = off.abs() < 0.5 || away_m < within_m;
+        input.forward = if faces && ahead_m > 0.0 {
+            (wanted / rules.cruise_speed_m_s) as f32
+        } else if faces || ahead_m < 0.0 && away_m < LOOKS_AHEAD_M {
+            -(wanted / rules.back_speed_m_s).min(1.0) as f32
+        } else {
+            0.0
+        };
+    }
+
     /// Glides towards the place while it is far and comes down on it under
     /// the parachute.
     fn fly(&self, status: &PlayerStatus, away_m: f64, bearing: f64, input: &mut PlayerInput) {
@@ -386,6 +491,8 @@ pub fn attempt_scenario(
         stuck_s: 0.0,
         another_way_s: 0.0,
         side: -1.0,
+        landed_s: 0.0,
+        goes_down: false,
         frames: 0,
     };
     let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
@@ -456,7 +563,8 @@ pub fn attempt_scenario(
             break;
         }
         let traffic = std::mem::take(&mut shared.traffic);
-        pilot.decide(&status, at, &traffic, &mut shared.input);
+        let facing_rad = shared.facing_rad;
+        pilot.decide(&status, (at, facing_rad), &traffic, &mut shared.input);
     }
     let recording = simulation
         .server()
@@ -509,6 +617,19 @@ mod tests {
         assert!(seen.failures.is_empty(), "{seen:?}");
         assert!(seen.finished.unwrap().starts_with("Gold!"));
         assert!(seen.seconds.unwrap() > 8.0);
+    }
+
+    #[test]
+    fn it_flies_a_helicopter_and_sets_it_down_on_its_place() {
+        let seen = attempted(
+            "scenario hop\ntitle Hop\nlimit 110\nmedal gold 100\nplace helicopter {A} 0\n\
+             step reach {A} 4 | Go to the helicopter.\nstep enter | Get in.\n\
+             step reach {B} 5 | Fly there.\nstep exit | Land and get out.\n\
+             step stand {B} 6 | Stand there.\n",
+            &[(14.0, -8.0), (60.0, 300.0)],
+        );
+        assert_eq!(seen.steps.len(), 5, "{seen:?}");
+        assert!(seen.failures.is_empty(), "{seen:?}");
     }
 
     #[test]

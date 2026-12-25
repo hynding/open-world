@@ -22,6 +22,7 @@ use ow_session::{
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod aboard;
 mod beast;
 mod bench;
 mod breach;
@@ -31,6 +32,7 @@ mod damage;
 mod equipment;
 mod fire;
 mod fishing;
+mod garage;
 mod handover;
 mod haul;
 mod kerb;
@@ -53,6 +55,8 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
+mod open_ground;
+mod pads;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
@@ -83,7 +87,9 @@ pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
-pub use town::{CompanyWatch, ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
+pub use town::{
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StrikeWatch,
+};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use trains::TrainWatch;
@@ -297,6 +303,11 @@ struct Player {
     errand: Option<town::Errand>,
     /// What people think of them.
     regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// The attention of the law the player has drawn.
@@ -343,6 +354,8 @@ struct Player {
     seat: Option<rides::Seat>,
     /// The place on a train they are in, if they are in one.
     berth: Option<trains::Berth>,
+    /// The share of their speed that the weight of their bag leaves them.
+    bag_pace: f64,
     /// The bench they sit on, if they do.
     sits: Option<bench::Sits>,
     /// The bus they ride, if they ride one.
@@ -361,8 +374,8 @@ struct Player {
 
 impl Player {
     /// The share of their usual speed they can move at, 0 to 1: taking
-    /// someone along slows a player as a raised guard does, and so does a
-    /// load.
+    /// someone along slows a player as a raised guard does, and so do a load
+    /// and a heavy bag.
     fn pace(&self, strike: &ow_bodies::StrikeRules) -> f64 {
         let grip = if self.holds.is_some() {
             strike.guard_pace.clamp(0.0, 1.0)
@@ -370,7 +383,7 @@ impl Player {
             1.0
         };
         let load = self.lifts.as_ref().map_or(1.0, |load| load.pace);
-        self.fighter.pace(strike) * grip * load
+        self.fighter.pace(strike) * grip * load * self.bag_pace
     }
 }
 
@@ -387,6 +400,10 @@ struct CarUnit {
     health: f64,
     /// What colour it is.
     look: CarLook,
+    /// What is in its tank, in litres.
+    fuel_l: f64,
+    /// How far its engine, brakes and tyres have been made better.
+    stages: ow_vehicles::TuneStages,
     /// True while a mending that has been paid for is under way.
     mending: bool,
     /// True once the car has been driven off to a neighbouring server.
@@ -415,6 +432,11 @@ struct Parked {
     errand: Option<town::Errand>,
     /// What people think of them.
     regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
     /// The car they were driving, to be put back at its wheel.
     car: Option<usize>,
     /// The car a neighbouring server handed over with them, to be put
@@ -640,13 +662,14 @@ pub struct PlayServer {
     players: BTreeMap<PeerId, Player>,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
-    /// Whether the aeroplane, the motorcycle, the boat and the submersible have been dealt
-    /// with: put out, or found to have nowhere to go.
-    craft_spawned: [bool; 5],
+    /// Whether the aeroplane, the motorcycle, the boat, the submersible, the
+    /// bicycle and the helicopter have been dealt with: put out, or found to have nowhere to go.
+    craft_spawned: [bool; 6],
     gear: GearRules,
     town: Town,
     traffic: traffic::Traffic,
     trams: trams::Trams,
+    pads: pads::Pads,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
@@ -655,6 +678,8 @@ pub struct PlayServer {
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
+    garage: garage::Garage,
+    houses: town::Houses,
     haul: haul::Haul,
     surf: surf::Surfing,
     rides: rides::Rides,
@@ -723,6 +748,9 @@ pub struct PlayServer {
     /// How the motorcycle and the other vehicles have gone.
     craft_watch: CraftWatch,
     world_spawned: bool,
+    /// The cars of the save the session was carried on from, besides the
+    /// first, that wait for the ground they stand on.
+    cars_due: Vec<ow_session::SavedCar>,
     /// How many ticks the car has waited for the deck it is to stand on.
     spawn_waited: u32,
     origin: Option<DVec3>,
@@ -778,6 +806,11 @@ impl PlayServer {
             (CharacterRules::realistic(), CarRules::realistic())
         };
         let mut gear = GearRules::preset(config.arcade);
+        let cars_due = config
+            .load
+            .as_ref()
+            .map(|save| save.other_cars.clone())
+            .unwrap_or_default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
@@ -796,6 +829,8 @@ impl PlayServer {
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
+        let mut garage = garage::Garage::default();
+        let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
@@ -834,6 +869,9 @@ impl PlayServer {
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
+            .and_then(|()| garage.fuel.apply(&rules))
+            .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
@@ -869,7 +907,7 @@ impl PlayServer {
             players: BTreeMap::new(),
             cars: Vec::new(),
             crafts: Vec::new(),
-            craft_spawned: [false; 5],
+            craft_spawned: [false; 6],
             gear,
             town: Town::new(
                 economy,
@@ -884,6 +922,7 @@ impl PlayServer {
             ),
             traffic: traffic::Traffic::new(traffic_rules),
             trams: trams::Trams::new(tram_rules),
+            pads: pads::Pads::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -892,6 +931,8 @@ impl PlayServer {
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
+            garage,
+            houses: town::Houses::new(property_rules),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
             rides,
@@ -929,6 +970,7 @@ impl PlayServer {
             props: Vec::new(),
             craft_watch: CraftWatch::default(),
             world_spawned: false,
+            cars_due,
             spawn_waited: 0,
             origin: None,
             rule_problem,
@@ -961,6 +1003,9 @@ impl PlayServer {
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
+            self.garage.fuel.rule_set(),
+            self.garage.tune.rule_set(),
+            self.houses.rules.rule_set(),
             self.haul.rules.rule_set(),
             self.surf.rules.rule_set(),
             self.rides.rules.rule_set(),
@@ -1147,13 +1192,15 @@ impl PlayServer {
         let mut inventory = self.starting_inventory();
         let mut errand = None;
         let mut regard = ow_agents::Regard::default();
+        let mut homes = Vec::new();
+        let mut brings = Vec::new();
         let seconds = context.clock.simulated_seconds();
         // The first player of a session carried on from a save is the
         // one who saved it.
         if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
             character.health = f64::from(save.health) * self.character_rules.health;
-            // Whoever helped carry it does not come along, so it may be more
-            // than there is room for. Nothing of it is lost for that.
+            // It may be more than there is room for until whoever helps carry
+            // it is there. Nothing of it is lost for that.
             let room_kg = inventory.capacity_kg;
             inventory = Inventory::new(save.money_cents, f64::INFINITY);
             for (item, count) in &save.belongings {
@@ -1161,6 +1208,8 @@ impl PlayServer {
                 let _ = inventory.add(item, *count, &self.town.catalogue);
             }
             inventory.capacity_kg = room_kg;
+            homes = save.homes.clone();
+            brings = save.company.clone();
             regard = ow_agents::Regard::kept(
                 save.regard
                     .iter()
@@ -1200,6 +1249,8 @@ impl PlayServer {
             inventory = parked.inventory;
             errand = parked.errand;
             regard = parked.regard;
+            homes = parked.homes;
+            brings = parked.brings;
             handed = parked.handed;
             back = true;
         }
@@ -1248,6 +1299,8 @@ impl PlayServer {
                 lifts: None,
                 errand,
                 regard,
+                homes,
+                brings,
                 painted: None,
                 attention: ow_agents::Attention::default(),
                 inventory,
@@ -1273,6 +1326,7 @@ impl PlayServer {
                 surf: None,
                 seat: None,
                 berth: None,
+                bag_pace: 1.0,
                 sits: None,
                 bus: None,
                 surfed: None,
@@ -1346,6 +1400,8 @@ impl PlayServer {
                     inventory: player.inventory.clone(),
                     errand: player.errand.clone(),
                     regard: player.regard.clone(),
+                    homes: player.homes.clone(),
+                    brings: Vec::new(),
                     car: player.driving,
                     brought: None,
                     rode: None,
@@ -1442,6 +1498,8 @@ impl PlayServer {
             heading_rad,
             health,
             look: CarLook::as_made([color[0], color[1], color[2]]),
+            fuel_l: self.garage.fuel.tank(),
+            stages: [0; ow_vehicles::TUNED_PARTS],
             mending: false,
             gone: false,
         };
@@ -1517,6 +1575,9 @@ impl PlayServer {
         );
         if let (Some(index), Some(look)) = (index, look) {
             self.paint_car(index, look.now_rgb, context);
+        }
+        if let (Some(index), Some(car)) = (index, kept) {
+            self.fit_car(index, car.fit);
         }
         let physics = context.ports.physics.as_mut();
 
@@ -1691,8 +1752,13 @@ impl PlayServer {
                     |(_, controls)| *controls,
                 ),
                 Some(input) => {
-                    // A damaged car limps and a wrecked one does not go.
-                    let power = ow_destruction::power_left(unit.health, &self.damage.rules) as f32;
+                    // A damaged car limps. A wrecked one does not go, nor
+                    // does one with an empty tank.
+                    let power = if unit.has_fuel(&self.garage.fuel) {
+                        ow_destruction::power_left(unit.health, &self.damage.rules) as f32
+                    } else {
+                        0.0
+                    };
                     crate::play::lead::car_controls(&input, forward_speed, power)
                 }
             };
@@ -1715,6 +1781,10 @@ impl PlayServer {
                     force.force,
                     center + force.offset_m.as_dvec3(),
                 );
+            }
+
+            if unit.driver.is_some() {
+                unit.burn(f64::from(dt), &self.garage.fuel);
             }
 
             // A car must never end up under the ground it was driving on.
@@ -1881,10 +1951,16 @@ impl PlayServer {
         if let Some((index, distance)) = nearest_car
             && distance <= CAR_REACH_M
         {
-            // A sound car is got into. A damaged one is looked over
-            // first: get in, or have it mended.
-            if self.cars.get(index).is_some_and(|unit| unit.health < 1.0) {
-                player.panel = Panel::Car { car: index };
+            // A sound car is got into. A damaged one, or one by a filling
+            // station with room in its tank, is looked over first.
+            if self
+                .cars
+                .get(index)
+                .is_some_and(|unit| unit.health < 1.0 || self.can_fill_up(unit))
+            {
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Car { car: index };
+                }
             } else {
                 self.enter_car(peer, index, context);
             }
@@ -1932,90 +2008,6 @@ impl PlayServer {
         }
     }
 
-    /// What mending a car would cost now, in cents.
-    fn mending_cents(&self, unit: &CarUnit) -> i64 {
-        let tonnes = self.car_rules.mass_kg / 1_000.0;
-        (self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health) * 100.0)
-            .round()
-            .max(0.0) as i64
-    }
-
-    /// Acts on a choice made at a damaged car: 1 gets in, 2 has it mended.
-    fn choose_at_car(
-        &mut self,
-        peer: PeerId,
-        index: usize,
-        line: usize,
-        context: &mut ServerContext<'_>,
-    ) {
-        match line {
-            0 => self.enter_car(peer, index, context),
-            1 => {
-                let Some(unit) = self.cars.get(index) else {
-                    return;
-                };
-                let price = self.mending_cents(unit);
-                let (Some(player), Some(unit)) =
-                    (self.players.get_mut(&peer), self.cars.get_mut(index))
-                else {
-                    return;
-                };
-                if unit.mending || unit.health >= 1.0 {
-                    return;
-                }
-                if player.inventory.pay(price).is_ok() {
-                    unit.mending = true;
-                    context.ports.telemetry.log(
-                        Severity::Info,
-                        "play",
-                        &format!(
-                            "a player paid {} to have a car at {:.0}% mended",
-                            ow_inventory::money_text(price),
-                            unit.health * 100.0
-                        ),
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The lines of the panel a player sees at a damaged car.
-    fn car_panel_lines(&self, player: &Player, index: usize) -> Vec<String> {
-        let Some(unit) = self.cars.get(index) else {
-            return Vec::new();
-        };
-        let money = ow_inventory::money_text(player.inventory.money_cents);
-        let price = self.mending_cents(unit);
-        let state = if unit.health <= 0.0 {
-            "The car is wrecked".to_owned()
-        } else {
-            // Rounded down, so that it reads 100% only when it is whole.
-            format!(
-                "The car has {:.0}% of its strength",
-                (unit.health * 100.0).floor()
-            )
-        };
-        let mend = if unit.mending {
-            "2 It is being mended: stand clear".to_owned()
-        } else if unit.health >= 1.0 {
-            "2 It is as good as new".to_owned()
-        } else if player.inventory.money_cents < price {
-            format!(
-                "2 Mend it: {} (you cannot pay)",
-                ow_inventory::money_text(price)
-            )
-        } else {
-            format!("2 Mend it: {}", ow_inventory::money_text(price))
-        };
-        vec![
-            format!("{state}. You have {money}."),
-            "1 Get in".to_owned(),
-            mend,
-            "0 Leave".to_owned(),
-        ]
-    }
-
     fn prompt(
         &self,
         physics: &dyn PhysicsPort,
@@ -2027,7 +2019,11 @@ impl PlayServer {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
             return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
-                "Press E to get out".to_owned()
+                if unit.has_fuel(&self.garage.fuel) {
+                    "Press E to get out".to_owned()
+                } else {
+                    "The tank is empty. Press E to get out".to_owned()
+                }
             } else {
                 String::new()
             };
@@ -2518,6 +2514,10 @@ impl PlayServer {
                 injuries: player.fighter.injuries.to_bytes(),
                 slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
                     as f32,
+                stages: player
+                    .driving
+                    .and_then(|index| self.cars.get(index))
+                    .map_or([0; ow_vehicles::TUNED_PARTS], |unit| unit.stages),
                 growth: self.year.growth(),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
@@ -2654,6 +2654,8 @@ impl ServerModule for PlayServer {
 
         if !self.world_spawned {
             self.spawn_world(context);
+        } else if !self.cars_due.is_empty() {
+            self.stand_cars_due(context);
         }
         if self.craft_spawned.contains(&false) {
             self.spawn_crafts(context);
@@ -2733,8 +2735,10 @@ impl ServerModule for PlayServer {
 
         context.timed("play.vehicles", |context| {
             self.drive(&inputs, dt as f32, context);
+            self.step_pads(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
+            self.show_aboard(context.clock.simulated_seconds(), context);
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
@@ -2761,6 +2765,7 @@ impl ServerModule for PlayServer {
             self.step_trams(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
+            self.step_houses(context);
         });
         context.timed("play.animals", |context| {
             self.step_thicket(context);
