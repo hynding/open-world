@@ -47,4 +47,5 @@ pods that take no notice of anyone.
   any notice of other people, animals or the law.
 - Riding in anything but the car.
 - Other pets, other dogs, and dogs out with the people on the street.
-- A jointed body: it is a stiff figure that leans back to sit.
+- A jointed body: it is a stiff figure that leans back to sit, and falls
+  limb by limb since 0073.

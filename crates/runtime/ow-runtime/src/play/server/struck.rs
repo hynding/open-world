@@ -32,6 +32,10 @@ const STRUCK_LOW: f32 = -0.4;
 /// How wide and long a motorcycle with its rider is where it strikes, in
 /// metres.
 const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
+/// The same for an aeroplane: its nose and body, not its wings.
+const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
+/// The same for a boat.
+const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
 
 /// A moving vehicle as whoever is in its way meets it.
 pub(super) struct Oncoming {
@@ -117,23 +121,29 @@ impl PlayServer {
                     half_m: car_half(BODY_REACH_M),
                 })
             });
-        let bikes = self.crafts.iter().filter_map(|unit| {
-            let (Craft::Bike(bike) | Craft::Cycle(bike)) = &unit.craft else {
-                return None;
+        let crafts = self.crafts.iter().filter_map(|unit| {
+            let velocity = unit.craft.velocity();
+            // Under way they face the way they go.
+            let heading_rad = velocity.x.atan2(-velocity.z);
+            let size = match &unit.craft {
+                Craft::Bike(_) | Craft::Cycle(_) => BIKE_SIZE_M,
+                Craft::Plane { .. } => PLANE_SIZE_M,
+                Craft::Boat(_) => BOAT_SIZE_M,
+                Craft::Sub(_) => return None,
             };
-            let transform = Self::person_transform(unit.place, bike.heading_rad);
+            let transform = Self::person_transform(unit.place, heading_rad);
             Some(Oncoming {
                 by: unit.rider,
                 in_traffic: false,
                 middle: transform.translation,
                 rotation: transform.rotation,
                 velocity: LocalFrame::at(unit.place)
-                    .direction_to_world(bike.velocity())
+                    .direction_to_world(velocity)
                     .as_vec3(),
-                half_m: half(BIKE_SIZE_M.0, BIKE_SIZE_M.1, BODY_REACH_M),
+                half_m: half(size.0, size.1, BODY_REACH_M),
             })
         });
-        cars.chain(bikes)
+        cars.chain(crafts)
             .chain(self.traffic.oncoming(car_half(TRAFFIC_REACH_M)))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()

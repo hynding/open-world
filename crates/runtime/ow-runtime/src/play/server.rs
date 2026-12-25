@@ -20,6 +20,7 @@ use ow_session::{
 use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
 use std::collections::BTreeMap;
 
+mod beast;
 mod breach;
 pub(crate) mod craft;
 mod damage;
@@ -69,6 +70,7 @@ pub use traffic::TrafficWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
+pub use wildlife::WildlifeWatch;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";

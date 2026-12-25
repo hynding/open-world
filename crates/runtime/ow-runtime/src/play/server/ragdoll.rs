@@ -382,6 +382,8 @@ impl PlayServer {
                 .values()
                 .filter(|player| player.ragdoll.is_some())
                 .count()
+            + self.wildlife.limp_count()
+            + self.pets.limp_count()
     }
 
     /// True when the rules let one more body fall limp.

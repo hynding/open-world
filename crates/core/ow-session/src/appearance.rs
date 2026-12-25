@@ -76,11 +76,17 @@ pub enum StandIn {
     /// A person's head on its own, with a face on the -Z side. The size is
     /// width, height and depth; the origin is at its middle.
     Head,
+    /// A deer on its four legs. The size is width, height to the top of
+    /// the head and length; the origin is on the ground under its middle
+    /// and -Z is nose first.
+    Deer,
+    /// A coyote, measured as a deer is.
+    Coyote,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -97,6 +103,8 @@ impl StandIn {
         Self::TrafficLight,
         Self::Torso,
         Self::Head,
+        Self::Deer,
+        Self::Coyote,
     ];
 }
 

@@ -8,12 +8,15 @@
 //! ground, out of the water and in front of the players.
 
 use super::PlayServer;
+use super::beast::{Downed, Hurt, beast_transform, in_its_way};
 use crate::{ServerContext, spawn_replicated};
+use ow_bodies::BodyPlan;
 use ow_character::Mode;
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_wildlife::{Dog, DogMood, DogRules, DogSees};
@@ -33,6 +36,16 @@ const SIT_PITCH_RAD: f64 = 0.45;
 const COWER_PITCH_RAD: f64 = -0.3;
 /// Where the dog gets out of a car: metres to the car's left.
 const OUT_OF_CAR_M: f64 = 2.6;
+/// How much of its height its legs are, and what it weighs, in kilograms.
+const DOG_LEGS_SHARE: f32 = 0.42;
+const DOG_KG: f32 = 22.0;
+/// How high its middle is, in metres.
+const DOG_MIDDLE_M: f64 = 0.4;
+/// How near something solid its middle comes, in metres.
+const DOG_KEEPS_M: f64 = 0.5;
+/// Ground whose normal points up more than this is a slope to walk up, not
+/// a wall.
+const SLOPE_UP: f64 = 0.5;
 /// How long a player is told what the dog did, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 
@@ -53,6 +66,12 @@ pub struct PetWatch {
     pub from_owner_m: f64,
     /// The deepest water it has stood in, in metres.
     pub deepest_water_m: f64,
+    /// How many times a vehicle has knocked it over.
+    pub struck: u32,
+    /// Whether it lies where a vehicle has knocked it.
+    pub down: bool,
+    /// How many ticks it has gone round something solid.
+    pub rounded: u32,
 }
 
 struct DogUnit {
@@ -64,6 +83,11 @@ struct DogUnit {
     shown: bool,
     /// The mood last written to the log.
     told: DogMood,
+    /// Set while it lies where a vehicle has knocked it, or gets up.
+    down: Option<Downed>,
+    /// Which way round something solid it is going: 1 or -1 along it, or 0
+    /// with nothing in its way.
+    round_by: f64,
 }
 
 /// The pets of a session.
@@ -74,6 +98,8 @@ pub(super) struct Pets {
     /// nowhere to sit.
     placed: bool,
     deepest_water_m: f64,
+    struck: u32,
+    rounded: u32,
 }
 
 fn dog_transform(place: Geodetic, dog: &Dog) -> Transform {
@@ -82,11 +108,7 @@ fn dog_transform(place: Geodetic, dog: &Dog) -> Transform {
         mood if mood.is_resting() => SIT_PITCH_RAD,
         _ => 0.0,
     };
-    let frame = LocalFrame::at(place);
-    let rotation = frame.orientation()
-        * DQuat::from_rotation_y(-dog.heading_rad)
-        * DQuat::from_rotation_x(pitch);
-    Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
+    beast_transform(place, dog.heading_rad, pitch)
 }
 
 fn figure() -> Appearance {
@@ -98,13 +120,69 @@ fn figure() -> Appearance {
     }
 }
 
+impl DogUnit {
+    /// What it does about a wall in its way over a step of so many metres
+    /// east and south: goes along it, keeping to the side it chose, or
+    /// stands when it is in a corner. Gives the step it takes and whether
+    /// it had to go round.
+    fn round_walls(
+        &mut self,
+        step: DVec3,
+        physics: &dyn PhysicsPort,
+        ignore: Option<BodyId>,
+    ) -> (DVec3, bool) {
+        let frame = LocalFrame::at(self.place);
+        let from = self.place.to_ecef() + frame.up * DOG_MIDDLE_M;
+        let length = step.length();
+        let wall = |way: DVec3| {
+            let hit = in_its_way(
+                physics,
+                from,
+                frame.direction_to_world(way).as_vec3(),
+                length + DOG_KEEPS_M,
+                DOG_SIZE_M,
+                ignore,
+            )?;
+            let normal = frame.direction_to_local(hit.normal.as_dvec3());
+            (normal.y < SLOPE_UP).then_some(DVec3::new(normal.x, 0.0, normal.z))
+        };
+        let way = step.normalize_or(DVec3::ZERO);
+        let Some(normal) = wall(way) else {
+            self.round_by = 0.0;
+            return (step, false);
+        };
+        let along = DVec3::new(-normal.z, 0.0, normal.x).normalize_or(DVec3::X);
+        if self.round_by == 0.0 {
+            self.round_by = if along.dot(way) < 0.0 { -1.0 } else { 1.0 };
+        }
+        let along = along * self.round_by;
+        if wall(along).is_some() {
+            // A corner: the other way next time.
+            self.round_by = -self.round_by;
+            return (DVec3::ZERO, true);
+        }
+        self.dog.heading_rad = along.x.atan2(-along.z);
+        (along * length, true)
+    }
+}
+
 impl Pets {
+    /// How many pets lie limp or are getting up from it.
+    pub(super) fn limp_count(&self) -> usize {
+        self.dog
+            .iter()
+            .filter(|unit| unit.down.as_ref().is_some_and(Downed::is_limp))
+            .count()
+    }
+
     pub(super) fn new(rules: DogRules) -> Self {
         Self {
             rules,
             dog: None,
             placed: false,
             deepest_water_m: 0.0,
+            struck: 0,
+            rounded: 0,
         }
     }
 
@@ -122,6 +200,9 @@ impl Pets {
                 to.x.hypot(to.z)
             }),
             deepest_water_m: self.deepest_water_m,
+            struck: self.struck,
+            down: unit.down.is_some(),
+            rounded: self.rounded,
         }
     }
 }
@@ -228,12 +309,17 @@ impl PlayServer {
                             entity,
                             shown: true,
                             told: DogMood::Stray,
+                            down: None,
+                            round_by: 0.0,
                         });
                     }
                 }
             }
         }
         let shaking_m_s = self.quakes.shaking_m_s();
+        let conflict = self.town.conflict;
+        let room = self.may_go_limp();
+        let vehicles = self.oncoming(context.ports.physics.as_ref());
         let Some(unit) = self.pets.dog.as_mut() else {
             return;
         };
@@ -246,6 +332,48 @@ impl PlayServer {
             unit.dog = Dog::stray(unit.dog.heading_rad);
         }
         let owner = unit.owner.and_then(|owner| self.players.get(&owner));
+        if let Some(down) = &mut unit.down {
+            let mut hurt = Hurt {
+                rules: self.ragdoll_rules,
+                room,
+                sea_m: sea,
+                ground: &self.ground,
+                physics: context.ports.physics.as_mut(),
+                world: context.world,
+            };
+            let plan = BodyPlan::four_legged(DOG_SIZE_M, DOG_LEGS_SHARE, DOG_KG);
+            let up = down.step(dt, &plan, unit.entity, DOG_COLOR, &conflict, &mut hurt);
+            unit.place = down.place();
+            if up {
+                unit.down = None;
+            }
+            let owner_place = owner.map(|player| player.place);
+            context.world.insert_resource(self.pets.watch(owner_place));
+            return;
+        }
+        let struck = vehicles
+            .iter()
+            .filter(|_| self.wildlife.rules.harm >= 0.5 && unit.shown)
+            .find(|vehicle| vehicle.strikes(unit.place.to_ecef(), dt * 2.0));
+        if let Some(vehicle) = struck
+            && let Some(down) = Downed::by(vehicle, unit.place, unit.dog.heading_rad, &conflict)
+        {
+            unit.down = Some(down);
+            self.pets.struck += 1;
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a vehicle knocked the dog over; it will get up",
+            );
+            let until = seconds + TOLD_FOR_S;
+            for peer in [vehicle.by, unit.owner].into_iter().flatten() {
+                if let Some(player) = self.players.get_mut(&peer) {
+                    let said = format!("{DOG_NAME} was knocked over, and will get up.");
+                    player.said = Some((said, until));
+                }
+            }
+            return;
+        }
         let frame = LocalFrame::at(unit.place);
         let sees = DogSees {
             owner: owner.map(|player| {
@@ -265,7 +393,11 @@ impl PlayServer {
         let was = unit.dog.mood;
         let (east, north) = unit.dog.step(dt, &sees, &rules);
         if east != 0.0 || north != 0.0 {
-            let mut next = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            let physics = context.ports.physics.as_ref();
+            let its_owner = owner.and_then(|player| player.body);
+            let (step, round) = unit.round_walls(DVec3::new(east, 0.0, -north), physics, its_owner);
+            self.pets.rounded += u32::from(round);
+            let mut next = Geodetic::from_ecef(frame.to_world(step));
             match self.ground.height_m(next.latitude_rad, next.longitude_rad) {
                 Some(height) if height >= sea - rules.wades_m => {
                     next.height_m = height;

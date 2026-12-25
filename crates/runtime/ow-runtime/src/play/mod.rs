@@ -27,6 +27,6 @@ pub use server::{
     Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
     HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer,
     PowerWatch, QuakeWatch, Shake, SurfWatch, SurgeWatch, TimeRules, TrafficWatch, VolleyWatch,
-    WheelWatch,
+    WheelWatch, WildlifeWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};

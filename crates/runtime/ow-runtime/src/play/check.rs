@@ -23,6 +23,7 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod animals;
 mod blackout;
 mod body_lead;
 mod breach;
@@ -65,6 +66,7 @@ mod walls;
 mod waves;
 mod wheel;
 
+pub use animals::{AnimalsReport, check_animals};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};

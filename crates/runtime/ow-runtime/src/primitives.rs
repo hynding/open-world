@@ -593,6 +593,68 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 shade(color, 0.8),
             );
         }
+        StandIn::Coyote | StandIn::Deer => {
+            // Thin legs, a body, a neck that reaches forward and up, a
+            // head, ears and a tail, all as wide as the animal is.
+            let is_deer = kind == StandIn::Deer;
+            let legs = h * if is_deer { 0.5 } else { 0.45 };
+            let body_h = h * if is_deer { 0.27 } else { 0.3 };
+            for (x, z) in [(-0.32, -0.28), (0.32, -0.28), (-0.32, 0.33), (0.32, 0.33)] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * x, floor + legs * 0.5, l * z),
+                    Vec3::new(w * 0.2, legs, l * 0.06),
+                    shade(color, 0.7),
+                );
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + legs + body_h * 0.5, l * 0.03),
+                Vec3::new(w * 0.9, body_h, l * 0.7),
+                color,
+            );
+            let head_y = h * if is_deer { 0.87 } else { 0.8 };
+            // The neck, from the shoulders to the head.
+            let neck_low = legs + body_h * 0.4;
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + (neck_low + head_y) * 0.5, -l * 0.32),
+                Vec3::new(w * 0.38, head_y - neck_low, l * 0.13),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + head_y, -l * 0.4),
+                Vec3::new(w * 0.42, h * 0.13, l * 0.18),
+                color,
+            );
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + head_y - h * 0.02, -l * 0.49),
+                Vec3::new(w * 0.24, h * 0.07, l * 0.08),
+                shade(color, 0.45),
+            );
+            for side in [-0.26, 0.26] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(w * side, floor + h * 0.965, -l * 0.35),
+                    Vec3::new(w * 0.16, h * 0.07, l * 0.03),
+                    shade(color, 0.7),
+                );
+            }
+            let (tail_y, tail, tail_color) = if is_deer {
+                // A mule deer's rump is white.
+                (0.68, 0.14, [0.8, 0.78, 0.72, 1.0])
+            } else {
+                (0.55, 0.34, shade(color, 0.6))
+            };
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * tail_y, l * 0.42),
+                Vec3::new(w * 0.3, h * tail, l * 0.09),
+                tail_color,
+            );
+        }
         StandIn::Surfer => {
             // A board, pale, and someone standing on it.
             const BOARD: [f32; 4] = [0.93, 0.9, 0.8, 1.0];
@@ -778,6 +840,8 @@ mod figure_tests {
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),
+            (StandIn::Deer, Vec3::new(0.42, 1.45, 1.5), 0.0, 1.0),
+            (StandIn::Coyote, Vec3::new(0.26, 0.66, 1.1), 0.0, 1.0),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),
         ] {
