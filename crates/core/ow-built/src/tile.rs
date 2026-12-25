@@ -6,11 +6,11 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 4;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 5;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
-/// the streets.
+/// the streets, and versions before 5 have no barriers, poles or wires.
 const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
@@ -255,6 +255,54 @@ pub struct Standing {
     pub base_m: f32,
 }
 
+/// A kind of barrier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BarrierKind {
+    /// A wall of its own, with stone along the top.
+    Wall,
+    /// A wall that holds up the ground behind it.
+    RetainingWall,
+    /// Boards between posts.
+    Fence,
+    /// Bushes cut to a shape.
+    Hedge,
+    /// A steel rail on posts.
+    GuardRail,
+}
+
+/// A wall, a fence or a hedge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Barrier {
+    /// What it is.
+    pub kind: BarrierKind,
+    /// The line it runs along, with the height of the ground at each point.
+    pub points: Vec<RoadPoint>,
+    /// How high it stands above the ground, in metres.
+    pub height_m: f32,
+}
+
+/// A kind of pole that carries wires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PoleKind {
+    /// A timber pole beside a street.
+    Timber,
+    /// A lattice tower of steel.
+    Tower,
+}
+
+/// A pole that carries wires.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pole {
+    /// What it is.
+    pub kind: PoleKind,
+    /// Where it stands.
+    pub point: GeoPoint,
+    /// The height of the ground there, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// How high it stands above the ground, in metres.
+    pub height_m: f32,
+}
+
 /// Why a built tile could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuiltTileError {
@@ -311,6 +359,13 @@ pub struct BuiltTile {
     pub places: Vec<Place>,
     /// What the map knows to stand along the streets and in the parks.
     pub standing: Vec<Standing>,
+    /// Walls, fences and hedges.
+    pub barriers: Vec<Barrier>,
+    /// The poles that carry wires.
+    pub poles: Vec<Pole>,
+    /// Wires, each as the places it is held at, with the height of the wire
+    /// itself there.
+    pub wires: Vec<Vec<RoadPoint>>,
 }
 
 macro_rules! coded {
@@ -338,6 +393,8 @@ coded!(FittingKind {
     Bench = 0, Bin = 1, Hydrant = 2, LetterBox = 3, Meter = 4, BusShelter = 5, StopSign = 6,
     BusStop = 7, Fountain = 8, BicycleStand = 9,
 });
+coded!(BarrierKind { Wall = 0, RetainingWall = 1, Fence = 2, Hedge = 3, GuardRail = 4 });
+coded!(PoleKind { Timber = 0, Tower = 1 });
 coded!(TreeKind { Broadleaf = 0, Conifer = 1, Palm = 2 });
 coded!(LabelKind { City = 0, Neighbourhood = 1, Landmark = 2, Road = 3, Water = 4, Peak = 5 });
 
@@ -380,6 +437,40 @@ impl PointCoder {
             self.south_deg + north as f64 * DEGREES_PER_STEP,
         ))
     }
+
+    /// Writes a line of points with heights, each height as its step from the
+    /// one before.
+    fn write_line(&mut self, w: &mut ByteWriter, line: &[RoadPoint]) {
+        let points = line.get(..MAX_POINTS).unwrap_or(line);
+        w.varint(points.len() as u64);
+        self.restart();
+        let mut previous_height = 0_i64;
+        for point in points {
+            self.write(w, point.point);
+            let height = (f64::from(point.height_m) / METRES_PER_STEP).round() as i64;
+            w.signed_varint(height - previous_height);
+            previous_height = height;
+        }
+    }
+
+    fn read_line(&mut self, r: &mut ByteReader<'_>) -> Result<Vec<RoadPoint>, BuiltTileError> {
+        let count = r.count(3)?;
+        if count > MAX_POINTS {
+            return Err(BuiltTileError::TooLong);
+        }
+        self.restart();
+        let mut points = Vec::with_capacity(count);
+        let mut height = 0_i64;
+        for _ in 0..count {
+            let point = self.read(r)?;
+            height = height.saturating_add(r.signed_varint()?);
+            points.push(RoadPoint {
+                point,
+                height_m: (height as f64 * METRES_PER_STEP) as f32,
+            });
+        }
+        Ok(points)
+    }
 }
 
 fn write_height(w: &mut ByteWriter, metres: f32) {
@@ -416,6 +507,9 @@ impl BuiltTile {
             labels: Vec::new(),
             places: Vec::new(),
             standing: Vec::new(),
+            barriers: Vec::new(),
+            poles: Vec::new(),
+            wires: Vec::new(),
         }
     }
 
@@ -427,6 +521,9 @@ impl BuiltTile {
             && self.labels.is_empty()
             && self.places.is_empty()
             && self.standing.is_empty()
+            && self.barriers.is_empty()
+            && self.poles.is_empty()
+            && self.wires.is_empty()
     }
 
     /// The lowest and highest heights of anything in the tile, in metres
@@ -449,6 +546,14 @@ impl BuiltTile {
         }
         for thing in &self.standing {
             include(thing.base_m, thing.base_m + thing.kind.size_m().2 as f32);
+        }
+        for barrier in &self.barriers {
+            for point in &barrier.points {
+                include(point.height_m, point.height_m + barrier.height_m);
+            }
+        }
+        for pole in &self.poles {
+            include(pole.base_m, pole.base_m + pole.height_m);
         }
         for label in &self.labels {
             include(label.height_m, label.height_m);
@@ -524,16 +629,7 @@ impl BuiltTile {
 
         w.varint(self.roads.len() as u64);
         for road in &self.roads {
-            let points = road.points.get(..MAX_POINTS).unwrap_or(&road.points);
-            w.varint(points.len() as u64);
-            coder.restart();
-            let mut previous_height = 0_i64;
-            for point in points {
-                coder.write(&mut w, point.point);
-                let height = (f64::from(point.height_m) / METRES_PER_STEP).round() as i64;
-                w.signed_varint(height - previous_height);
-                previous_height = height;
-            }
+            coder.write_line(&mut w, &road.points);
             write_height(&mut w, road.width_m);
             w.u8(road.kind.code());
         }
@@ -601,6 +697,25 @@ impl BuiltTile {
             write_height(&mut w, thing.base_m);
             w.u8(thing.kind.code());
         }
+
+        w.varint(self.barriers.len() as u64);
+        for barrier in &self.barriers {
+            coder.write_line(&mut w, &barrier.points);
+            write_height(&mut w, barrier.height_m);
+            w.u8(barrier.kind.code());
+        }
+        w.varint(self.poles.len() as u64);
+        coder.restart();
+        for pole in &self.poles {
+            coder.write(&mut w, pole.point);
+            write_height(&mut w, pole.base_m);
+            write_height(&mut w, pole.height_m);
+            w.u8(pole.kind.code());
+        }
+        w.varint(self.wires.len() as u64);
+        for wire in &self.wires {
+            coder.write_line(&mut w, wire);
+        }
         w.into_bytes()
     }
 
@@ -657,20 +772,8 @@ impl BuiltTile {
 
         let mut roads = Vec::new();
         for _ in 0..r.count(4)? {
-            let count = short(r.count(3)?)?;
-            coder.restart();
-            let mut points = Vec::with_capacity(count);
-            let mut height = 0_i64;
-            for _ in 0..count {
-                let point = coder.read(&mut r)?;
-                height = height.saturating_add(r.signed_varint()?);
-                points.push(RoadPoint {
-                    point,
-                    height_m: (height as f64 * METRES_PER_STEP) as f32,
-                });
-            }
             roads.push(Road {
-                points,
+                points: coder.read_line(&mut r)?,
                 width_m: read_height(&mut r)?,
                 kind: RoadKind::from_code(r.u8()?)?,
                 ..Road::default()
@@ -762,6 +865,33 @@ impl BuiltTile {
                 });
             }
         }
+        let mut barriers = Vec::new();
+        let mut poles = Vec::new();
+        let mut wires = Vec::new();
+        if version >= 5 {
+            // At least 3 bytes each.
+            for _ in 0..r.count(3)? {
+                barriers.push(Barrier {
+                    points: coder.read_line(&mut r)?,
+                    height_m: read_height(&mut r)?,
+                    kind: BarrierKind::from_code(r.u8()?)?,
+                });
+            }
+            // At least 5 bytes each.
+            let poles_here = r.count(5)?;
+            coder.restart();
+            for _ in 0..poles_here {
+                poles.push(Pole {
+                    point: coder.read(&mut r)?,
+                    base_m: read_height(&mut r)?,
+                    height_m: read_height(&mut r)?,
+                    kind: PoleKind::from_code(r.u8()?)?,
+                });
+            }
+            for _ in 0..r.count(1)? {
+                wires.push(coder.read_line(&mut r)?);
+            }
+        }
         Ok(Self {
             id,
             buildings,
@@ -770,6 +900,9 @@ impl BuiltTile {
             labels,
             places,
             standing,
+            barriers,
+            poles,
+            wires,
         })
     }
 }
@@ -845,6 +978,40 @@ pub(crate) mod tests {
                 point: at(-10.0, -14.0),
                 base_m: 12.2,
             }],
+            barriers: vec![Barrier {
+                kind: BarrierKind::Hedge,
+                points: vec![
+                    RoadPoint {
+                        point: at(-10.0, 20.0),
+                        height_m: 12.6,
+                    },
+                    RoadPoint {
+                        point: at(10.0, 20.0),
+                        height_m: 12.9,
+                    },
+                ],
+                height_m: 1.4,
+            }],
+            poles: vec![Pole {
+                kind: PoleKind::Tower,
+                point: at(40.0, 30.0),
+                base_m: 13.0,
+                height_m: 30.0,
+            }],
+            wires: vec![vec![RoadPoint {
+                point: at(40.0, 30.0),
+                height_m: 42.6,
+            }]],
+        }
+    }
+
+    /// The same tile with nothing in it that came after version 4.
+    fn without_barriers() -> BuiltTile {
+        BuiltTile {
+            barriers: Vec::new(),
+            poles: Vec::new(),
+            wires: Vec::new(),
+            ..sample()
         }
     }
 
@@ -884,39 +1051,45 @@ pub(crate) mod tests {
         assert!((back.places[0].floor_m - 12.5).abs() < 0.006);
         assert_eq!(back.standing[0].kind, FittingKind::Bench);
         assert!((back.standing[0].base_m - 12.2).abs() < 0.006);
+        assert_eq!(back.barriers[0].kind, BarrierKind::Hedge);
+        assert!((back.barriers[0].height_m - 1.4).abs() < 0.006);
+        assert!((back.barriers[0].points[1].height_m - 12.9).abs() < 0.006);
+        assert_eq!(back.poles[0].kind, PoleKind::Tower);
+        assert!((back.poles[0].height_m - 30.0).abs() < 0.006);
+        assert!((back.wires[0][0].height_m - 42.6).abs() < 0.006);
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
     }
 
     #[test]
     fn a_version_one_tile_still_reads_and_has_no_places() {
-        let mut tile = sample();
+        let mut tile = without_barriers();
         tile.places.clear();
         tile.standing.clear();
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
-        // there is more to say of and of what stands along them, and says 1
-        // where version 4 says 4.
-        assert_eq!(bytes[4], 4);
+        // there is more to say of, of what stands along them and of barriers,
+        // poles and wires, and says 1 where version 5 says 5.
+        assert_eq!(bytes[4], 5);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 3), [0, 0, 0]);
+        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 5;
+        bytes[4] = 6;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(5)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(6)))
         ));
     }
 
     #[test]
     fn a_version_two_tile_still_reads_and_every_road_goes_both_ways() {
-        let mut tile = sample();
+        let mut tile = without_barriers();
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 2;
-        assert_eq!(bytes.split_off(bytes.len() - 2), [0, 0]);
+        assert_eq!(bytes.split_off(bytes.len() - 5), [0; 5]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.places.len(), 1);
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
@@ -924,14 +1097,23 @@ pub(crate) mod tests {
 
     #[test]
     fn a_version_three_tile_still_reads_with_nothing_on_the_map_along_it() {
-        let mut tile = sample();
+        let mut tile = without_barriers();
         tile.roads[0].one_way = true;
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 3;
-        assert_eq!(bytes.pop(), Some(0));
+        assert_eq!(bytes.split_off(bytes.len() - 4), [0; 4]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.roads[0].one_way && back.standing.is_empty());
+    }
+
+    #[test]
+    fn a_version_four_tile_still_reads_with_no_barriers() {
+        let mut bytes = without_barriers().encode();
+        bytes[4] = 4;
+        assert_eq!(bytes.split_off(bytes.len() - 3), [0; 3]);
+        let back = BuiltTile::decode(&bytes).unwrap();
+        assert!(back.barriers.is_empty() && back.standing.len() == 1);
     }
 
     #[test]
@@ -973,7 +1155,8 @@ pub(crate) mod tests {
     fn the_height_range_covers_everything() {
         let (low, high) = sample().height_range_m().unwrap();
         assert_eq!(low, 10.0);
-        assert!((high - 26.8).abs() < 1e-4);
+        // The top of the tower that carries wires.
+        assert!((high - 43.0).abs() < 1e-4);
         assert_eq!(BuiltTile::empty(sample_id()).height_range_m(), None);
         assert!(BuiltTile::empty(sample_id()).is_empty());
     }

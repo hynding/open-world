@@ -8,8 +8,8 @@ use crate::fairground::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
-    Tree, TreeLook, add_fittings, buildings_mesh_as, door_of, facade_pictures, fittings,
-    street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
+    Tree, TreeLook, add_fittings, barriers_mesh_with_wires, buildings_mesh_as, door_of,
+    facade_pictures, fittings, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -62,6 +62,8 @@ enum Part {
     Buildings,
     Roads,
     Trees,
+    /// Walls, fences and hedges, and the poles and wires that carry power.
+    Barriers,
     /// The posts of the street lights, with their lamps dark.
     Posts,
     /// The lamps of the street lights, lit.
@@ -377,7 +379,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
-            Part::Posts => (
+            Part::Posts | Part::Barriers => (
                 &mut self.posts,
                 MaterialDesc {
                     roughness: POST_ROUGHNESS,
@@ -441,7 +443,7 @@ impl BuiltContent {
                 mesh: handle,
                 material,
                 transform: Transform::from_translation(mesh.center),
-                casts_shadows: part == Part::Buildings,
+                casts_shadows: matches!(part, Part::Buildings | Part::Barriers),
                 visible: false,
             })
         };
@@ -596,6 +598,7 @@ impl TileContent for BuiltContent {
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
             (Part::Roads, streets_mesh(&tile, &marks)),
+            (Part::Barriers, barriers_mesh_with_wires(&tile)),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
