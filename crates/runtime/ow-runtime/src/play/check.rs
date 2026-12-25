@@ -282,7 +282,7 @@ fn coast_height_m(north_m: f64) -> f64 {
 }
 
 /// The made-up coast.
-struct Coast {
+pub(super) struct Coast {
     start: Geodetic,
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
@@ -388,13 +388,13 @@ impl Coast {
     }
 
     /// The place a distance east and north of the start, in metres.
-    fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
+    pub(super) fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
         let frame = LocalFrame::at(self.start);
         Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
     }
 
     /// The coast with a shop on it and a street with people.
-    fn with_town() -> Result<Self, String> {
+    pub(super) fn with_town() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.town = true;
         Ok(coast)
@@ -715,7 +715,7 @@ impl Coast {
         trees
     }
 
-    fn geodata(&self) -> NullGeodata {
+    pub(super) fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
         let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
         let mut geodata = NullGeodata::new();

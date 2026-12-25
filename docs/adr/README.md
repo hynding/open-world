@@ -88,3 +88,4 @@ core crate, and any exception to the engineering standards.
 | [0103](0103-radio-stations-are-written-as-they-play.md) | Radio stations compose their music and speech as they play; nothing is recorded or sent |
 | [0110](0110-timed-challenges.md) | Timed challenges |
 | [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |
+| [0120](0120-tiles-are-made-beside-the-frame.md) | Tiles are made beside the frame and the tick |

@@ -305,6 +305,8 @@ fn grain_of(id: TileId) -> Option<Grain> {
 
 impl TileContent for TerrainContent {
     type Made = MadeTile;
+    // Ground is quick to make; the number of tiles a frame is limit enough.
+    const BYTES_IN_FRAME: usize = usize::MAX;
     type Drawn = DrawnTile;
 
     fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {

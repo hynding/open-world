@@ -66,7 +66,7 @@ impl TileInbox {
     }
 
     /// Collects the jobs that have finished since the last time.
-    fn collect_jobs(&mut self, ports: &mut ClientPorts) {
+    pub(crate) fn collect_jobs(&mut self, ports: &mut ClientPorts) {
         let finished = ports.task.poll().into_iter();
         self.jobs
             .extend(finished.map(|(id, output)| (id, output, false)));
@@ -74,7 +74,7 @@ impl TileInbox {
 
     /// Takes one finished job for which `wanted` gives something, with what
     /// it gives.
-    fn take_job<T>(
+    pub(crate) fn take_job<T>(
         &mut self,
         mut wanted: impl FnMut(TaskId) -> Option<T>,
     ) -> Option<(T, TaskOutput)> {
@@ -148,6 +148,10 @@ pub(crate) trait TileContent {
     type Made: Send + 'static;
     /// What the layer keeps for each built tile.
     type Drawn;
+
+    /// How many bytes of tiles may be made in one frame when that cannot be
+    /// done beside it. A tile that passes it is still finished.
+    const BYTES_IN_FRAME: usize;
 
     /// How to make the tile with an address, as the world stands now.
     fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<Self::Made>;
@@ -427,17 +431,24 @@ impl<C: TileContent> TileLayer<C> {
     }
 
     /// Has arrived tiles made: all of them when that happens beside the
-    /// frame, and otherwise as many as the settings allow in one.
+    /// frame, and otherwise as many as the settings and the size of the tiles
+    /// allow in one.
     fn make_arrived(&mut self, ports: &mut ClientPorts) {
-        let most = if ports.task.capabilities().runs_inline {
-            self.settings.max_tile_builds_per_frame.max(1)
+        let (most, most_bytes) = if ports.task.capabilities().runs_inline {
+            let most = self.settings.max_tile_builds_per_frame.max(1);
+            (most, C::BYTES_IN_FRAME)
         } else {
-            usize::MAX
+            (usize::MAX, usize::MAX)
         };
+        let mut begun_bytes = 0;
         for _ in 0..most {
+            if begun_bytes >= most_bytes {
+                break;
+            }
             let Some((id, priority, bytes)) = self.arrived.pop_front() else {
                 break;
             };
+            begun_bytes = begun_bytes.saturating_add(bytes.len());
             let make = self.content.maker(ports, id);
             let job = ports
                 .task

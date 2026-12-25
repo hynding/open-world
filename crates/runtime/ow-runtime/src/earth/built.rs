@@ -23,7 +23,9 @@ use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
     RenderError, RenderPort, TextureData, TextureFormat, TextureHandle,
 };
+use ow_port_task::TaskId;
 use ow_world::{QualitySettings, View};
+use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
 pub const BUILT_LAYER: &str = "built";
@@ -71,6 +73,9 @@ const SIGN_ABOVE_DOOR_M: f64 = 0.6;
 /// The coarsest level of tiles whose buildings and trees are drawn with more
 /// to them from near: coarser ones leave out what is small anyway.
 const NEAR_FROM_LEVEL: u8 = 15;
+/// How soon the other look of a tile is made among the jobs that wait, larger
+/// first: after the tiles that are not there at all.
+const LOOK_PRIORITY: f32 = 0.0;
 /// How far from the eye the edge of a tile is to be drawn so, and how far it
 /// must be again to be drawn plainly, in metres.
 const NEAR_M: f64 = 180.0;
@@ -145,14 +150,14 @@ pub(crate) struct DrawnBuilt {
     parts: Vec<DrawnPart>,
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
-    trees: Vec<Tree>,
+    trees: Arc<Vec<Tree>>,
     /// The trees not drawn as they grew, by their place in the tile's
     /// list, with how each is drawn.
     felled: Vec<(u32, TreeLook)>,
     /// The tile's buildings and the places in them, kept so that they
     /// can be drawn again when a wall is knocked out or put back.
-    buildings: Vec<Building>,
-    places: Vec<Place>,
+    buildings: Arc<Vec<Building>>,
+    places: Arc<Vec<Place>>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -170,7 +175,7 @@ pub(crate) struct DrawnBuilt {
     labels: Vec<Label>,
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
-    roads: Vec<Road>,
+    roads: Arc<Vec<Road>>,
     /// The least rectangle that holds every point of those roads, when
     /// there are any.
     roads_extent: Option<GeoRect>,
@@ -645,29 +650,22 @@ impl BuiltContent {
         Ok(())
     }
 
-    /// Draws a tile's buildings and trees as they look from among them, or
-    /// as they look from further off. What cannot be made stays as it is
-    /// until it is drawn again.
-    fn redraw_near(
+    /// Draws a tile's buildings and trees with a look that has been made for
+    /// them, unless what is damaged has changed since. What cannot be made
+    /// stays as it is until it is drawn again.
+    fn place_look(
         &mut self,
         render: &mut dyn RenderPort,
-        id: TileId,
         drawn: &mut DrawnBuilt,
         shown: bool,
-        near: bool,
+        look: MadeLook,
     ) -> Result<(), RenderError> {
-        drawn.near = near;
-        let trees = trees_of(id, &drawn.trees, &drawn.felled, near);
-        self.redraw_part(render, Part::Trees, trees, drawn, shown)?;
-        let buildings = buildings_of(
-            id,
-            &drawn.buildings,
-            &drawn.places,
-            &drawn.roads,
-            &drawn.breached,
-            near,
-        );
-        self.redraw_part(render, Part::Buildings, buildings, drawn, shown)
+        if look.felled != drawn.felled || look.breached != drawn.breached {
+            return Ok(());
+        }
+        drawn.near = look.near;
+        self.redraw_part(render, Part::Trees, look.trees, drawn, shown)?;
+        self.redraw_part(render, Part::Buildings, look.buildings, drawn, shown)
     }
 
     /// Draws a tile's buildings again after a wall has been knocked out
@@ -695,6 +693,32 @@ impl BuiltContent {
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
         Ok(())
+    }
+}
+
+/// The buildings and the trees of a tile as they look from among them or from
+/// further off, with what was damaged when they were made.
+struct MadeLook {
+    near: bool,
+    felled: Vec<(u32, TreeLook)>,
+    breached: Vec<(u32, u32)>,
+    trees: BuiltMesh,
+    buildings: BuiltMesh,
+}
+
+impl DrawnBuilt {
+    /// How to make one look of the tile, as it is damaged now.
+    fn look(&self, id: TileId, near: bool) -> impl FnOnce() -> MadeLook + Send + 'static {
+        let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
+        let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
+        let (felled, breached) = (self.felled.clone(), self.breached.clone());
+        move || MadeLook {
+            near,
+            trees: trees_of(id, &trees, &felled, near),
+            buildings: buildings_of(id, &buildings, &places, &roads, &breached, near),
+            felled,
+            breached,
+        }
     }
 }
 
@@ -804,10 +828,10 @@ fn make(
     Ok(MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
-            trees: tile.trees,
+            trees: Arc::new(tile.trees),
             felled,
-            buildings: tile.buildings,
-            places: tile.places,
+            buildings: Arc::new(tile.buildings),
+            places: Arc::new(tile.places),
             breached,
             lights,
             fittings: things,
@@ -820,7 +844,7 @@ fn make(
             lights_down,
             labels: tile.labels,
             roads_extent: extent_of(&tile.roads),
-            roads: tile.roads,
+            roads: Arc::new(tile.roads),
             signs,
             rooms,
             near: false,
@@ -835,6 +859,8 @@ fn make(
 impl TileContent for BuiltContent {
     type Made = MadeBuilt;
     type Drawn = DrawnBuilt;
+    // Streets and walls take about a third of a millisecond a kilobyte.
+    const BYTES_IN_FRAME: usize = 16 * 1024;
 
     fn maker(&self, _ports: &ClientPorts, id: TileId) -> Maker<MadeBuilt> {
         let cleared = self.cleared.clone();
@@ -916,6 +942,8 @@ pub(crate) struct Standing<'a> {
 /// The layer is optional. A tileset without one is drawn as bare terrain.
 pub struct BuiltLayer {
     tiles: TileLayer<BuiltContent>,
+    /// The tile whose other look is being made, and the job that makes it.
+    looking: Option<(TileId, TaskId)>,
 }
 
 impl BuiltLayer {
@@ -931,6 +959,7 @@ impl BuiltLayer {
                 Self::share(settings),
                 BuiltContent::default(),
             ),
+            looking: None,
         }
     }
 
@@ -1013,30 +1042,61 @@ impl BuiltLayer {
 
     /// Draws the buildings and trees round `eye`, in Earth-centred metres,
     /// with their doors and their leaves, and those further off without. One
-    /// tile is drawn again at a time, the nearest first, so that no frame has
-    /// much to do. Says whether one was.
-    pub fn detail_near(&mut self, render: &mut dyn RenderPort, eye: DVec3) -> bool {
+    /// tile is drawn again at a time, the nearest first, and its new look is
+    /// made by a job. Finished jobs come out of `inbox`. Says whether a tile
+    /// was drawn again.
+    pub fn detail_near(
+        &mut self,
+        ports: &mut ClientPorts,
+        inbox: &mut TileInbox,
+        eye: DVec3,
+    ) -> bool {
+        if self.looking.is_none() {
+            self.looking = self.next_look(ports, eye);
+        }
+        let Some((wanted, job)) = self.looking else {
+            return false;
+        };
+        inbox.collect_jobs(ports);
+        let Some(((), output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+            return false;
+        };
+        self.looking = None;
+        let Ok(look) = output.downcast::<MadeLook>() else {
+            return false;
+        };
+        let mut look = Some(*look);
+        let mut done = false;
+        self.tiles.rework(|content, id, drawn, shown| {
+            if id == wanted
+                && let Some(look) = look.take()
+            {
+                done = content
+                    .place_look(ports.render.as_mut(), drawn, shown, look)
+                    .is_ok();
+            }
+        });
+        done
+    }
+
+    /// Begins making the look of the nearest tile that has the wrong one.
+    fn next_look(&self, ports: &mut ClientPorts, eye: DVec3) -> Option<(TileId, TaskId)> {
         let eye = Geodetic::from_ecef(eye);
-        let next = self
+        let (id, drawn, near, _) = self
             .tiles
             .held()
             .filter(|(id, _, _)| id.level >= NEAR_FROM_LEVEL)
             .filter_map(|(id, drawn, shown)| {
                 let away_m = away_m(id, eye);
                 let near = shown && away_m < if drawn.near { NOT_NEAR_M } else { NEAR_M };
-                (near != drawn.near).then_some((id, near, away_m))
+                (near != drawn.near).then_some((id, drawn, near, away_m))
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        let Some((wanted, near, _)) = next else {
-            return false;
-        };
-        let mut done = false;
-        self.tiles.rework(|content, id, drawn, shown| {
-            if id == wanted {
-                done = content.redraw_near(render, id, drawn, shown, near).is_ok();
-            }
-        });
-        done
+            .min_by(|a, b| a.3.total_cmp(&b.3))?;
+        let make = drawn.look(id, near);
+        let job = ports
+            .task
+            .spawn(LOOK_PRIORITY, Box::new(move || Box::new(make())));
+        Some((id, job))
     }
 
     /// Turns the street lights and the windows on or off, in the tiles held now and in
@@ -1396,11 +1456,13 @@ mod tests {
         };
         let plain = meshes(&drawn);
         assert!(!drawn.near);
-        assert!(
-            content
-                .redraw_near(render, id, &mut drawn, true, true)
-                .is_ok()
-        );
+        // A look made before a tree fell is not drawn.
+        let late = drawn.look(id, true)();
+        drawn.felled.push((0, TreeLook::Stump));
+        assert!(content.place_look(render, &mut drawn, true, late).is_ok());
+        assert!(!drawn.near && meshes(&drawn) == plain);
+        let look = drawn.look(id, true)();
+        assert!(content.place_look(render, &mut drawn, true, look).is_ok());
         assert!(drawn.near && meshes(&drawn) != plain);
         assert_eq!(meshes(&drawn).len(), plain.len());
         // The tile's own edge is what counts.
