@@ -538,6 +538,24 @@ fn ray(around: &Around<'_>, from: DVec3, direction: DVec3, reach_m: f64) -> Opti
     nearest
 }
 
+/// How fast someone goes sideways through the air when they are on their way
+/// somewhere and not just falling, in metres per second.
+const TRACKS_FROM_M_S: f64 = 8.0;
+
+/// A wingsuit opened by someone falling. Its nose goes along their way through
+/// the air if they have one, as after a jump from an aeroplane; else the way
+/// they face, wherever the wind carries them.
+fn suit_up(here: DVec3, velocity: DVec3, wind: DVec3, facing_rad: f64) -> Flyer {
+    let mut suit = Flyer::new(here, velocity, facing_rad);
+    let through = velocity - wind;
+    suit.heading_rad = if through.x.hypot(through.z) >= TRACKS_FROM_M_S {
+        heading_of(through).unwrap_or(facing_rad)
+    } else {
+        facing_rad
+    };
+    suit
+}
+
 impl PlayServer {
     /// What a player in the air or in one of these vehicles is doing.
     pub(super) fn special_activity(&self, player: &Player) -> Option<PlayerActivity> {
@@ -1054,6 +1072,7 @@ impl PlayServer {
         let has_wingsuit = self.carries_gear(peer, GearKind::Wingsuit);
         let has_parachute = self.carries_gear(peer, GearKind::Parachute);
         let has_jetpack = self.carries_gear(peer, GearKind::Jetpack);
+        let weather = self.weather;
         let gear = self.gear;
         let ground = &self.ground;
         let sea = self.config.ocean.level_m(0.0);
@@ -1072,9 +1091,10 @@ impl PlayServer {
             .height_m(player.place.latitude_rad, player.place.longitude_rad)
             .map_or(0.0, |height| player.place.height_m - height.max(sea));
         let facing = f64::from(input.heading_rad);
+        let wind = wind_of(&weather, above);
         player.air = match player.air.take() {
             Some(Air::Freefall(fall)) if has_wingsuit => {
-                Some(Air::Wingsuit(Flyer::new(here, fall.velocity, facing)))
+                Some(Air::Wingsuit(suit_up(here, fall.velocity, wind, facing)))
             }
             Some(Air::Freefall(fall)) if has_parachute => {
                 Some(Air::Parachute(Canopy::open(here, fall.velocity, facing)))
@@ -1103,7 +1123,7 @@ impl PlayServer {
                     Some(Air::Jetpack(pack))
                 }
                 Mode::Falling if above > WINGSUIT_FROM_M && has_wingsuit => Some(Air::Wingsuit(
-                    Flyer::new(here, player.character.velocity, facing),
+                    suit_up(here, player.character.velocity, wind, facing),
                 )),
                 Mode::Falling if has_parachute => Some(Air::Parachute(Canopy::open(
                     here,
@@ -1801,5 +1821,22 @@ impl PlayServer {
                 script_done: player.script_done,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wingsuit_opens_the_way_its_wearer_faces_whatever_the_wind() {
+        let (west_wind, south) = (DVec3::new(6.0, 0.0, 0.0), std::f64::consts::PI);
+        let falling = DVec3::new(6.0, -50.0, 0.0);
+        let suit = suit_up(DVec3::ZERO, falling, west_wind, south);
+        assert_eq!(suit.heading_rad, south);
+        // Just out of an aeroplane that flew east.
+        let thrown = DVec3::new(36.0, -5.0, 0.0);
+        let suit = suit_up(DVec3::ZERO, thrown, west_wind, south);
+        assert!((suit.heading_rad - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
     }
 }
