@@ -35,6 +35,11 @@ const PARKED_SECONDS: f64 = 120.0;
 /// How many cars must go round the parked car in that time.
 const PARKED_ROUNDED: u32 = 3;
 
+/// How near a car that is on the wrong side of the road, going round
+/// something, may come to one that comes the other way, in metres from
+/// middle to middle.
+const FACING_LEAST_M: f64 = 10.0;
+
 /// What the check of drivers going round measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RoundReport {
@@ -222,6 +227,10 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
     })?;
     expect(after.struck == before.struck, || {
         format!("a car going round the parked car ran into it: {after:?}")
+    })?;
+    let facing_m = after.nearest_facing_m.unwrap_or(f64::INFINITY);
+    expect(facing_m >= FACING_LEAST_M, || {
+        format!("a car on the wrong side of the road met one {facing_m:.1} m ahead: {after:?}")
     })?;
     // A car coming the other way can still make a driver wait a moment.
     expect(waited < rounded, || {

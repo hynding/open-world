@@ -121,6 +121,10 @@ pub struct TrafficWatch {
     /// How many cars are out of the middle of their lanes now, going
     /// round something.
     pub rounding: usize,
+    /// The nearest a car that comes the other way has been to one going
+    /// round something in its path, middle to middle along the road, in
+    /// metres. None when none has been in reach of one.
+    pub nearest_facing_m: Option<f64>,
     /// How many times a driver has stood and waited behind something
     /// standing in the lane until they pulled out round it.
     pub waited: u32,
@@ -210,6 +214,10 @@ const ROUND_MOST_M: f64 = 5.5;
 /// pull out this far before something parked in the lane, and once out
 /// stay out for whatever stands this near.
 const ROUND_AHEAD_M: f64 = 35.0;
+/// How long going round something is taken to last, in seconds. A driver
+/// does not pull out before a car that comes the other way and would be
+/// there by then.
+const ROUND_TAKES_S: f64 = 6.0;
 /// How far past what it went round a car's tail is before the car
 /// pulls back in, in metres.
 const ROUND_PAST_M: f64 = 1.5;
@@ -1342,6 +1350,9 @@ impl Traffic {
             // and how far right of the middle of the lane, for choosing
             // the side to pull out on.
             let mut around: Vec<(f64, f64)> = Vec::new();
+            // Cars that come the other way, as how far right of the middle of
+            // the lane each is.
+            let mut coming: Vec<f64> = Vec::new();
             let mut note = |at: DVec3| {
                 let (along, aside) = from_car(at);
                 if along > -half_length && along < ROUND_AHEAD_M {
@@ -1357,6 +1368,17 @@ impl Traffic {
                 // one that faces this one, or is going nowhere, stands.
                 let along = (placed.heading_rad - car.heading_rad).cos();
                 let standing = placed.stays || (along < 0.0 && placed.speed_m_s < STANDING_M_S);
+                if !standing && along < -0.5 {
+                    let (ahead_m, aside) = from_car(placed.at);
+                    let there_by_m = ROUND_AHEAD_M + placed.speed_m_s * ROUND_TAKES_S;
+                    if ahead_m > 0.0 && ahead_m < there_by_m {
+                        coming.push(aside + aside_now);
+                        if going_round && aside.abs() < NARROW_REACH_M * 2.0 {
+                            let nearest_m = self.watch.nearest_facing_m.unwrap_or(f64::MAX);
+                            self.watch.nearest_facing_m = Some(nearest_m.min(ahead_m));
+                        }
+                    }
+                }
                 let found = if standing {
                     seen_standing(placed.at, reach(Some(placed.heading_rad), placed.half_m))
                 } else {
@@ -1633,7 +1655,9 @@ impl Traffic {
                         !around.iter().any(|(_, beside)| {
                             (beside - in_lane).abs() >= IN_THE_WAY_M
                                 && (beside - wanted).abs() < ROUND_CLEAR_M
-                        })
+                        }) && !coming
+                            .iter()
+                            .any(|other| (other - wanted).abs() < ROUND_CLEAR_M)
                     };
                     [away, -away].into_iter().find(|side| clear(*side))
                 });
