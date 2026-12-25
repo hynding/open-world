@@ -124,3 +124,4 @@ core crate, and any exception to the engineering standards.
 | [0161](0161-people-have-bodies-and-walk.md) | People are drawn with rounded bodies and their own looks, and walk and run |
 | [0162](0162-white-water.md) | Boats leave wakes of foam, and breakers are drawn as waves |
 | [0163](0163-motorcycles-and-bicycles-in-traffic.md) | Motorcycles and bicycles go along with the traffic, and riders fall off when struck |
+| [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |

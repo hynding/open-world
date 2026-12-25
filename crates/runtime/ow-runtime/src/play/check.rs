@@ -475,7 +475,8 @@ impl Coast {
             building,
             edge: 0,
             along: 0.5,
-            floor_m: block.base_m,
+            // Over the ground, which climbs towards the back of its room.
+            floor_m: block.base_m + 0.3,
             kind: self.shop_kind.index(),
             seed: 41,
         };

@@ -4,6 +4,7 @@ use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::car_mesh::drawn_size;
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
+use ow_built::Roof;
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -122,6 +123,15 @@ const JOINING_ABREAST_M: f64 = 1.5;
 const JOINING_ROWS_APART_M: f64 = 1.6;
 /// How far ahead and to the right of the player the car is parked, in metres.
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
+/// How far from the walls of buildings its middle is, in metres.
+const CAR_ROOM_M: f64 = 2.6;
+/// Where the middle of the crates and balls is, as for the car, and how far
+/// from the walls of buildings that is, in metres.
+const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
+const LOOSE_ROOM_M: f64 = 2.2;
+/// Buildings that start farther north or south than this from where something
+/// is put out are not in its way, in degrees: some 550 m.
+const NEAR_BUILDING_DEG: f64 = 0.005;
 /// How near a player must be to a loose object to kick it, in metres.
 const KICK_REACH_M: f64 = 2.2;
 /// The speed a kick gives an object, in metres per second.
@@ -159,6 +169,15 @@ const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 pub(crate) const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
 /// The colours of what stands ready for players and never drives by itself.
 pub(crate) const OWN_COLORS: [[f32; 4]; 3] = [CAR_COLOR, craft::BIKE_COLOR, craft::BICYCLE_COLOR];
+
+/// How far the origin is from a wall that goes from one place to another, all
+/// in metres east and north.
+fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
+    let way = (to.0 - from.0, to.1 - from.1);
+    let along = -(from.0 * way.0 + from.1 * way.1);
+    let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
+    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+}
 
 /// How a play session starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -1529,6 +1548,65 @@ impl PlayServer {
         }
     }
 
+    /// Where to put something out that would go `at` metres ahead and to the
+    /// right of the start: there, or behind the start or on its other side when
+    /// a building is in the way within `room_m` metres. `spot` says where such
+    /// a place is on the map.
+    fn clear_of_buildings(
+        &self,
+        spot: &dyn Fn(f64, f64) -> Geodetic,
+        at: (f64, f64),
+        room_m: f64,
+    ) -> (f64, f64) {
+        let is_clear = |(ahead_m, right_m): (f64, f64)| {
+            let place = spot(ahead_m, right_m);
+            let frame = LocalFrame::at(place);
+            !self
+                .ground
+                .built_tiles()
+                .flat_map(|tile| &tile.buildings)
+                .filter(|building| building.roof != Roof::Deck)
+                .filter(|building| {
+                    building.footprint.first().is_some_and(|corner| {
+                        let away_deg = corner.latitude_deg - place.latitude_rad.to_degrees();
+                        away_deg.abs() < NEAR_BUILDING_DEG
+                    })
+                })
+                .any(|building| {
+                    let corners: Vec<(f64, f64)> = building
+                        .footprint
+                        .iter()
+                        .map(|corner| {
+                            let at = frame.to_local(
+                                Geodetic::from_degrees(
+                                    corner.latitude_deg,
+                                    corner.longitude_deg,
+                                    place.height_m,
+                                )
+                                .to_ecef(),
+                            );
+                            (at.x, -at.z)
+                        })
+                        .collect();
+                    let walls = corners.iter().zip(corners.iter().cycle().skip(1));
+                    town::inside(&corners, (0.0, 0.0))
+                        || walls
+                            .into_iter()
+                            .any(|(from, to)| origin_from_wall_m(*from, *to) < room_m)
+                })
+        };
+        let (ahead_m, right_m) = at;
+        [
+            at,
+            (-ahead_m, right_m),
+            (-ahead_m, -right_m),
+            (ahead_m, -right_m),
+        ]
+        .into_iter()
+        .find(|place| is_clear(*place))
+        .unwrap_or(at)
+    }
+
     /// Parks the car and sets out the loose objects, once the ground under
     /// the start has arrived.
     fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
@@ -1549,7 +1627,10 @@ impl PlayServer {
         // left, as it was left.
         let kept = self.config.load.as_ref().and_then(|save| save.car);
         let car_at = kept.map_or_else(
-            || spot(CAR_PARKED_AT_M.0, CAR_PARKED_AT_M.1),
+            || {
+                let at = self.clear_of_buildings(&spot, CAR_PARKED_AT_M, CAR_ROOM_M);
+                spot(at.0, at.1)
+            },
             |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
         );
         let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
@@ -1591,6 +1672,9 @@ impl PlayServer {
             self.fit_car(index, car.fit);
         }
         let starts_at_home = self.starts_at_home();
+        // They go to one side of the start or another together.
+        let pile = self.clear_of_buildings(&spot, LOOSE_AT_M, LOOSE_ROOM_M);
+        let side = (pile.0 / LOOSE_AT_M.0, pile.1 / LOOSE_AT_M.1);
         let physics = context.ports.physics.as_mut();
 
         // Loose objects need something to rest on, and do not lie about
@@ -1656,7 +1740,7 @@ impl PlayServer {
         for (index, (forward_m, right_m, shape, size, color, look, density)) in
             loose.into_iter().enumerate()
         {
-            let at = spot(forward_m, right_m);
+            let at = spot(forward_m * side.0, right_m * side.1);
             let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
                 continue;
             };

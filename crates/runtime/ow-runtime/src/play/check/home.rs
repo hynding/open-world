@@ -326,8 +326,43 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
 
 #[cfg(test)]
 mod tests {
+    use super::super::{HOUSE_EAST_M, HOUSE_HALF_DEPTH_M, HOUSE_HALF_WIDTH_M, HOUSE_NORTH_M};
     use super::*;
+    use ow_math::Transform;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn nothing_a_session_puts_out_stands_in_a_building() {
+        // The car and the motorcycle would go into the house from here.
+        let coast = Coast::new().unwrap();
+        let start = coast.place(HOUSE_EAST_M - 1.0, HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M - 4.0);
+        let physics = Box::new(NullPhysics::new());
+        let mut session = Session::start(physics, coast, |config| {
+            config.start = start;
+            let _ = config.rules.set("traffic.density", 0.0);
+        })
+        .unwrap();
+        session.run("the world being put out", 4.0).unwrap();
+        let world = session.simulation.server().unwrap().world();
+        let mut stood = Vec::new();
+        for (entity, looks) in world.iter::<Appearance>() {
+            let Appearance::Figure { kind, .. } = looks else {
+                continue;
+            };
+            if !matches!(kind, StandIn::Car | StandIn::Bike) {
+                continue;
+            }
+            let at = world.get::<Transform>(entity).unwrap().translation;
+            let at = session.frame.to_local(at);
+            let (east, north) = (at.x - HOUSE_EAST_M, -at.z - HOUSE_NORTH_M);
+            assert!(
+                east.abs() > HOUSE_HALF_WIDTH_M || north.abs() > HOUSE_HALF_DEPTH_M,
+                "a {kind:?} stands in the house"
+            );
+            stood.push(*kind);
+        }
+        assert!(stood.contains(&StandIn::Car) && stood.contains(&StandIn::Bike));
+    }
 
     #[test]
     fn a_house_is_bought_kept_used_and_sold() {

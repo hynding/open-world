@@ -59,6 +59,9 @@ const HELICOPTER_ROOM_M: f64 = 7.0;
 const ROOM_LOOKED_FOR_EVERY_TICKS: u64 = 15;
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
 const BIKE_PARKED_AT_M: (f64, f64) = (2.0, -5.5);
+/// How far from the walls of buildings a motorcycle or a bicycle is put out,
+/// in metres.
+const BIKE_ROOM_M: f64 = 1.3;
 /// Where the bicycle is parked: metres ahead and to the right of the start.
 const BICYCLE_PARKED_AT_M: (f64, f64) = (-2.0, -7.5);
 /// How far from the start a boat is looked for water to float in, in metres.
@@ -930,7 +933,8 @@ impl PlayServer {
         }
 
         if !self.craft_spawned[1] {
-            let at = spot(BIKE_PARKED_AT_M.0, BIKE_PARKED_AT_M.1);
+            let at = self.clear_of_buildings(&spot, BIKE_PARKED_AT_M, BIKE_ROOM_M);
+            let at = spot(at.0, at.1);
             if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
                 && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
             {
@@ -943,7 +947,8 @@ impl PlayServer {
         }
 
         if !self.craft_spawned[4] {
-            let at = spot(BICYCLE_PARKED_AT_M.0, BICYCLE_PARKED_AT_M.1);
+            let at = self.clear_of_buildings(&spot, BICYCLE_PARKED_AT_M, BIKE_ROOM_M);
+            let at = spot(at.0, at.1);
             if self.gear.bicycle.present < 0.5 {
                 self.craft_spawned[4] = true;
             } else if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)

@@ -455,21 +455,9 @@ fn doorway_of(
     let foot = hung.foot_m(Kind::Single)? + f64::from(steps) * DOOR_STEP_M;
     let index = corners.iter().position(|corner| *corner == wall.from)?;
     let half = size_m.0 / 2.0;
-    for step in 0..=steps + STEPS_DOWN {
-        let high = foot - f64::from(step) * DOOR_STEP_M;
-        hung.block(
-            mesh,
-            (
-                middle_m - half - STEP_ASIDE_M,
-                middle_m + half + STEP_ASIDE_M,
-                high - DOOR_STEP_M,
-                high,
-            ),
-            STEP_OUT_M + f64::from(step) * TREAD_M,
-            false,
-            linear(STEP_COLOR, 1.0),
-        );
-    }
+    let door = (middle_m - half, middle_m + half);
+    let at = |along: f64, up: f64, out: f64| hung.at(along, up, out);
+    add_steps(mesh, &at, door, foot, steps + STEPS_DOWN);
     Some((
         index,
         (middle_m - half, middle_m + half, foot, foot + size_m.1),
@@ -544,6 +532,89 @@ enum Kind {
     Garage,
 }
 
+/// A place by a wall: metres along it, up, and out from it.
+type ByWall<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
+
+/// A block that reaches out from a wall, seen from all sides but the wall's,
+/// and from below only when it hangs.
+fn add_block(
+    mesh: &mut BuiltMesh,
+    at: ByWall<'_>,
+    (start, end, low, high): (f64, f64, f64, f64),
+    out: f64,
+    hangs: bool,
+    color: [f32; 4],
+) {
+    mesh.quad(
+        [
+            at(start, low, out),
+            at(end, low, out),
+            at(end, high, out),
+            at(start, high, out),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(start, high, out),
+            at(end, high, out),
+            at(end, high, 0.0),
+            at(start, high, 0.0),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(start, low, 0.0),
+            at(start, low, out),
+            at(start, high, out),
+            at(start, high, 0.0),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(end, low, out),
+            at(end, low, 0.0),
+            at(end, high, 0.0),
+            at(end, high, out),
+        ],
+        color,
+    );
+    if hangs {
+        mesh.quad(
+            [
+                at(start, low, 0.0),
+                at(end, low, 0.0),
+                at(end, low, out),
+                at(start, low, out),
+            ],
+            color,
+        );
+    }
+}
+
+/// Adds steps before a doorway that starts and ends at `door` along its wall:
+/// the highest at `foot`, and `count` more below it.
+pub(crate) fn add_steps(mesh: &mut BuiltMesh, at: ByWall<'_>, door: Plan, foot: f64, count: u32) {
+    for step in 0..=count {
+        let high = foot - f64::from(step) * DOOR_STEP_M;
+        add_block(
+            mesh,
+            at,
+            (
+                door.0 - STEP_ASIDE_M,
+                door.1 + STEP_ASIDE_M,
+                high - DOOR_STEP_M,
+                high,
+            ),
+            STEP_OUT_M + f64::from(step) * TREAD_M,
+            false,
+            linear(STEP_COLOR, 1.0),
+        );
+    }
+}
+
 /// A door in a wall.
 struct Hung<'a> {
     site: &'a Site,
@@ -593,46 +664,8 @@ impl Hung<'_> {
         hangs: bool,
         color: [f32; 4],
     ) {
-        self.panel(mesh, (start, end, low, high), out, color);
         let at = |along: f64, up: f64, out: f64| self.at(along, up, out);
-        mesh.quad(
-            [
-                at(start, high, out),
-                at(end, high, out),
-                at(end, high, 0.0),
-                at(start, high, 0.0),
-            ],
-            color,
-        );
-        mesh.quad(
-            [
-                at(start, low, 0.0),
-                at(start, low, out),
-                at(start, high, out),
-                at(start, high, 0.0),
-            ],
-            color,
-        );
-        mesh.quad(
-            [
-                at(end, low, out),
-                at(end, low, 0.0),
-                at(end, high, 0.0),
-                at(end, high, out),
-            ],
-            color,
-        );
-        if hangs {
-            mesh.quad(
-                [
-                    at(start, low, 0.0),
-                    at(end, low, 0.0),
-                    at(end, low, out),
-                    at(start, low, out),
-                ],
-                color,
-            );
-        }
+        add_block(mesh, &at, (start, end, low, high), out, hangs, color);
     }
 
     /// How high the wall lets the foot of the door be above the building's

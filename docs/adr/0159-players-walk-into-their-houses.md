@@ -5,8 +5,8 @@ Date: 2026-12-25. Status: accepted. Builds on 0152.
 ## Decision
 
 - **The front door of a house that somebody owns stands open**, and there is a
-  room behind it: the whole ground floor, with its walls, floor, ceiling and
-  lamp, as shops have.
+  room behind it with its walls, floor, ceiling and lamp, as shops have. How big
+  it is, [0170](0170-rooms-are-a-box-behind-their-door.md) says.
 - **It is furnished** with a bed, a wardrobe, a kitchen counter and a table.
   The map knows nothing of a house's inside, so these are ours, placed by the
   same arithmetic for everyone, against walls with room for them and clear of

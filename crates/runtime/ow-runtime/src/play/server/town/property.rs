@@ -11,7 +11,7 @@ use crate::ServerContext;
 use crate::play::ground::Open;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
-use ow_built::DOOR_STEP_M;
+use ow_built::{DOOR_STEP_M, GeoPoint, room_places};
 use ow_destruction::{Condition, MOST_DOOR_STEPS, ObjectKey, ObjectKind};
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -20,6 +20,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::KeptHome;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
 /// How often tiles that have come are looked through for doors, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
@@ -188,17 +189,17 @@ impl PlayServer {
             .find(|held| held.id == tile)?
             .buildings
             .get(house.building as usize)?;
-        let corners = building.footprint.len().max(1) as f64;
-        let (mut north, mut east) = (0.0, 0.0);
+        let door = GeoPoint::new(
+            house.door.longitude_rad.to_degrees(),
+            house.door.latitude_rad.to_degrees(),
+        );
         let mut highest_m = f64::NEG_INFINITY;
-        for corner in &building.footprint {
+        for place in room_places(building, door, house.outward_rad + PI) {
             let (latitude, longitude) = (
-                corner.latitude_deg.to_radians(),
-                corner.longitude_deg.to_radians(),
+                place.latitude_deg.to_radians(),
+                place.longitude_deg.to_radians(),
             );
             highest_m = highest_m.max(self.ground.height_m(latitude, longitude)?);
-            north += latitude / corners;
-            east += longitude / corners;
         }
         let (out_east, out_north) = house.outward_rad.sin_cos();
         let before = super::offset(
@@ -210,9 +211,7 @@ impl PlayServer {
         let before_m = self
             .ground
             .height_m(before.latitude_rad, before.longitude_rad)?;
-        highest_m = highest_m
-            .max(self.ground.height_m(north, east)?)
-            .max(before_m);
+        highest_m = highest_m.max(before_m);
         let floor_m = house.door.height_m;
         let steps = ((highest_m - floor_m) / DOOR_STEP_M).ceil().max(0.0) as u32;
         let fits = steps <= MOST_DOOR_STEPS
