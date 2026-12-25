@@ -63,11 +63,16 @@ pub enum StandIn {
     /// the height of board and person, and the board's length; the
     /// origin is under the middle of the board and -Z is nose first.
     Surfer,
+    /// A traffic light on its post. The size is the head's width, the
+    /// height of it all and the head's depth; -Z faces the drivers it is
+    /// for. The colour is that of the lamp that is lit, and which lamp
+    /// that is follows from it: red at the top, green at the bottom.
+    TrafficLight,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -81,6 +86,7 @@ impl StandIn {
         Self::Submersible,
         Self::Dog,
         Self::Surfer,
+        Self::TrafficLight,
     ];
 }
 

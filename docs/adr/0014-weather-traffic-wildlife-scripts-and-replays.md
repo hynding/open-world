@@ -94,12 +94,12 @@ identically on the headless server".
 - Rain is told and felt but not drawn; the sea stays flat whatever the
   wind; clouds are a greyer sky and not shapes. These are owed to the
   renderer.
-- Cars in traffic do not overtake, signal, park or obey lights; at the
-  end of a lane each takes a road that leads on, chosen by its own
-  number. They stop for people and vehicles in their lane.
-- Cars do not give way where roads cross: two on crossing roads can pass
-  through each other. On the real streets of Santa Monica a day's
-  traffic came within half a metre, middle to middle.
+- Cars in traffic do not overtake, signal or park; at the end of a lane
+  each takes a road that leads on, chosen by its own number. They stop for
+  people and vehicles in their lane.
+- Cars did not give way where roads cross, and on the real streets of
+  Santa Monica a day's traffic came within half a metre, middle to middle.
+  Decision 0035 gives junctions lights and signs.
 - Shopkeepers stand at their counters through the night, though a closed
   shop sells nothing.
 - Animals have no bodies and nothing collides with them.

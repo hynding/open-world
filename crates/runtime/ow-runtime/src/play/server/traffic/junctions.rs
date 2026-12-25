@@ -1,0 +1,753 @@
+//! Where roads meet: the lights and stop lines there, who may go, and the
+//! way a car takes round a corner.
+
+use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar};
+use crate::play::GroundTiles;
+use crate::spawn_replicated;
+use ow_built::BuiltTile;
+use ow_entity::{Entity, World};
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_session::{Appearance, StandIn};
+use ow_traffic::{Arm, Control, Lamp, RoadClass, TrafficRules, controls, place_on};
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+/// How far along a road its direction out of a junction is taken, in
+/// metres.
+const HEADING_AT_M: f64 = 6.0;
+/// The room for people to cross between a stop line and the road across,
+/// in metres.
+const CROSSWALK_M: f64 = 2.5;
+/// How far before a junction a driver begins to mind it, in metres.
+const MINDS_WITHIN_M: f64 = 80.0;
+/// How near the stop line a stopped driver's bumper is for them to count as
+/// first in line, in metres.
+const FIRST_WITHIN_M: f64 = 4.5;
+/// How far from the stop line a driver turning left decides whether there
+/// is room to, in metres.
+const DECIDES_AT_M: f64 = 15.0;
+/// The speed below which a driver at a green light is only setting off, in
+/// metres per second.
+const SETTING_OFF_M_S: f64 = 1.0;
+/// How long a driver giving way waits before they settle for the smallest
+/// gap, in seconds.
+const EAGER_AFTER_S: f64 = 30.0;
+/// The smallest gap on the main road a waiting driver takes, in seconds.
+const GAP_LEAST_S: f64 = 2.5;
+/// How far apart the places are at which a way round a corner is looked
+/// along, in metres.
+const LOOK_EVERY_M: f64 = 1.5;
+/// How far past a corner a driver taking it looks, in metres.
+const LOOK_PAST_M: f64 = 12.0;
+/// How far a car turning right round swings out, in metres.
+const SWING_M: f64 = 7.0;
+/// A change of direction greater than this is a corner, in radians.
+const CORNER_FROM_RAD: f64 = 0.5;
+/// How near a player's light must be to be put up, in metres, and how far
+/// from every player it is taken down.
+const LIGHT_WITHIN_M: (f64, f64) = (230.0, 300.0);
+/// The width, height and depth of a traffic light, in metres.
+const LIGHT_SIZE_M: Vec3 = Vec3::new(0.4, 3.6, 0.4);
+/// How far beyond the edge of the road a light stands, and how far past
+/// the stop line, in metres.
+const LIGHT_ASIDE_M: f64 = 0.8;
+const LIGHT_PAST_M: f64 = 1.0;
+/// How thick a light's post is, in metres.
+const POST_M: f32 = 0.16;
+
+/// The colour a light is given for what it shows. The figure draws the
+/// lamp of that colour lit.
+fn lamp_color(lamp: Lamp) -> [f32; 4] {
+    match lamp {
+        Lamp::Red => [1.0, 0.08, 0.05, 1.0],
+        Lamp::Yellow => [1.0, 0.75, 0.05, 1.0],
+        Lamp::Green => [0.05, 1.0, 0.35, 1.0],
+    }
+}
+
+/// A road's end where it meets others.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Stop {
+    /// The junction's own number.
+    pub(super) junction: u64,
+    /// Its middle, in Earth-centred metres.
+    middle: DVec3,
+    control: Control,
+    /// How far from the middle the stop line is, in metres.
+    pub(super) back_m: f64,
+}
+
+impl Stop {
+    /// How far this junction's lights are ahead of the clock, in seconds.
+    fn offset_s(&self, rules: &TrafficRules) -> f64 {
+        (self.junction % 1_024) as f64 / 1_024.0 * rules.light_cycle_s
+    }
+}
+
+/// A traffic light: what it obeys and where it stands.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Light {
+    stop: Stop,
+    group: u8,
+    place: Geodetic,
+    /// The compass direction it faces, in radians.
+    heading_rad: f64,
+    shown: Option<(Entity, Option<BodyId>, Lamp)>,
+}
+
+/// One end of a road: the road's number in its tile and whether it is
+/// the road's last point.
+pub(super) type RoadEnd = (usize, bool);
+
+/// How a class of road is drawn from the map, if cars drive on it.
+pub(super) fn class_of(kind: ow_built::RoadKind) -> Option<RoadClass> {
+    match kind {
+        ow_built::RoadKind::Major => Some(RoadClass::Major),
+        ow_built::RoadKind::Minor => Some(RoadClass::Minor),
+        ow_built::RoadKind::Residential => Some(RoadClass::Street),
+        _ => None,
+    }
+}
+
+/// Finds where the roads of a tile meet and how each end there is run.
+pub(super) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, Stop> {
+    // A place on the map to about a tenth of a metre. Roads that meet
+    // share the very point.
+    let key = |point: &ow_built::RoadPoint| {
+        (
+            (point.point.latitude_deg * 1.0e6).round() as i64,
+            (point.point.longitude_deg * 1.0e6).round() as i64,
+        )
+    };
+    /// Road ends that share a point, with the width of each road.
+    #[derive(Default)]
+    struct Meeting {
+        ends: Vec<(RoadEnd, Arm, f64)>,
+        /// The widest road that goes straight through here, in metres.
+        through_m: f64,
+    }
+    let mut meetings: BTreeMap<(i64, i64), Meeting> = BTreeMap::new();
+    for (number, road) in tile.roads.iter().enumerate() {
+        let (Some(class), Some(first)) = (class_of(road.kind), road.points.first()) else {
+            continue;
+        };
+        let place = |point: &ow_built::RoadPoint| {
+            Geodetic::from_degrees(point.point.latitude_deg, point.point.longitude_deg, 0.0)
+        };
+        let frame = LocalFrame::at(place(first));
+        let line: Vec<(f64, f64)> = road
+            .points
+            .iter()
+            .map(|point| {
+                let local = frame.to_local(place(point).to_ecef());
+                (local.x, -local.z)
+            })
+            .collect();
+        let length_m = ow_traffic::length_of(&line);
+        let last = road.points.len().saturating_sub(1);
+        for (index, point) in road.points.iter().enumerate() {
+            let meeting = meetings.entry(key(point)).or_default();
+            if index != 0 && index != last {
+                meeting.through_m = meeting.through_m.max(f64::from(road.width_m));
+                continue;
+            }
+            let at_end = index == last;
+            let along_m = if at_end {
+                (length_m - HEADING_AT_M).max(0.0)
+            } else {
+                HEADING_AT_M.min(length_m)
+            };
+            // Out of the junction: on from the first point, or back from
+            // the last.
+            let Some((_, heading_rad)) = place_on(&line, along_m, !at_end, 0.0) else {
+                continue;
+            };
+            meeting.ends.push((
+                (number, at_end),
+                Arm { heading_rad, class },
+                f64::from(road.width_m),
+            ));
+        }
+    }
+    let mut stops = BTreeMap::new();
+    for ((latitude, longitude), meeting) in meetings {
+        let arms: Vec<Arm> = meeting.ends.iter().map(|(_, arm, _)| *arm).collect();
+        let run = if meeting.through_m > 0.0 {
+            // A road that is not cut here goes first.
+            vec![Control::GiveWay; arms.len()]
+        } else if let Some(run) = controls(&arms) {
+            run
+        } else {
+            continue;
+        };
+        let middle = Geodetic::from_degrees(latitude as f64 / 1.0e6, longitude as f64 / 1.0e6, 0.0)
+            .to_ecef();
+        let junction = ow_math::SeededRng::new(latitude as u64)
+            .fork(longitude as u64)
+            .next_u64();
+        for (index, (end, _, _)) in meeting.ends.iter().enumerate() {
+            let widest_m = meeting
+                .ends
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, (_, _, width_m))| *width_m)
+                .fold(meeting.through_m, f64::max);
+            stops.insert(
+                *end,
+                Stop {
+                    junction,
+                    middle,
+                    control: run[index],
+                    back_m: widest_m * 0.5 + CROSSWALK_M,
+                },
+            );
+        }
+    }
+    stops
+}
+
+/// The light for cars coming to `stop` along `line`, if it has one.
+pub(super) fn light_for(
+    stop: &Stop,
+    frame: &LocalFrame,
+    line: &[(f64, f64)],
+    length_m: f64,
+    forward: bool,
+    width_m: f64,
+) -> Option<Light> {
+    let Control::Lights(group) = stop.control else {
+        return None;
+    };
+    let left_m = (stop.back_m - LIGHT_PAST_M).clamp(0.0, length_m);
+    let along_m = if forward { length_m - left_m } else { left_m };
+    let ((east, north), heading) = place_on(line, along_m, forward, width_m * 0.5 + LIGHT_ASIDE_M)?;
+    Some(Light {
+        stop: *stop,
+        group,
+        place: Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north))),
+        heading_rad: heading + PI,
+        shown: None,
+    })
+}
+
+/// The way a car takes from the end of one lane to the start of another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Turn {
+    /// The junction it crosses, if the lane ended at one.
+    pub(super) junction: Option<u64>,
+    from: DVec3,
+    by: DVec3,
+    to: DVec3,
+    /// The way's length and how far along it the car is, in metres.
+    length_m: f64,
+    pub(super) at_m: f64,
+    /// How far it turns the car, in radians, either way.
+    turned_rad: f64,
+}
+
+impl Turn {
+    /// The way from one place and compass direction to another.
+    pub(super) fn between(
+        junction: Option<u64>,
+        from: (Geodetic, f64),
+        to: (Geodetic, f64),
+    ) -> Self {
+        let frame = LocalFrame::at(from.0);
+        let local = frame.to_local(to.0.to_ecef());
+        let to_m = DVec3::new(local.x, 0.0, local.z);
+        let ahead = |heading: f64| DVec3::new(heading.sin(), 0.0, -heading.cos());
+        let (out, into) = (ahead(from.1), ahead(to.1));
+        // The corner is where the line out meets the line in. Lines that
+        // run nearly the same way are joined through the middle, and a
+        // car turning right round swings out.
+        let cross = out.x * into.z - out.z * into.x;
+        let corner = if cross.abs() > 0.2 {
+            let reach = (to_m.x * into.z - to_m.z * into.x) / cross;
+            let back = (out.x * to_m.z - out.z * to_m.x) / cross;
+            (reach > 0.0 && back > 0.0).then(|| out * reach)
+        } else {
+            None
+        };
+        let by_m = corner.unwrap_or_else(|| {
+            if out.dot(into) < 0.0 {
+                to_m * 0.5 + out * SWING_M
+            } else {
+                to_m * 0.5
+            }
+        });
+        let mut turn = Self {
+            junction,
+            from: frame.origin,
+            by: frame.to_world(by_m),
+            to: frame.to_world(to_m),
+            length_m: 0.0,
+            at_m: 0.0,
+            turned_rad: ow_math::wrap_angle(to.1 - from.1).abs(),
+        };
+        const PIECES: u32 = 16;
+        turn.length_m = (0..PIECES)
+            .map(|piece| {
+                let share = |of: u32| f64::from(of) / f64::from(PIECES);
+                turn.at(share(piece)).distance(turn.at(share(piece + 1)))
+            })
+            .sum::<f64>()
+            .max(0.1);
+        turn
+    }
+
+    /// The place a share of the way along, in Earth-centred metres.
+    fn at(&self, share: f64) -> DVec3 {
+        let left = 1.0 - share;
+        self.from * (left * left) + self.by * (2.0 * left * share) + self.to * (share * share)
+    }
+
+    pub(super) fn length_m(&self) -> f64 {
+        self.length_m
+    }
+
+    pub(super) fn is_corner(&self) -> bool {
+        self.turned_rad > CORNER_FROM_RAD
+    }
+
+    /// Where the car is on its way, and the compass direction it faces.
+    pub(super) fn place(&self) -> (Geodetic, f64) {
+        let share = (self.at_m / self.length_m).clamp(0.0, 1.0);
+        let place = Geodetic::from_ecef(self.at(share));
+        let way = (self.by - self.from) * (1.0 - share) + (self.to - self.by) * share;
+        let facing = LocalFrame::at(place).direction_to_local(way);
+        (place, facing.x.atan2(-facing.z))
+    }
+
+    /// How far on along the way something at `at` is, in metres, if it is
+    /// in the way or close beyond its end.
+    pub(super) fn ahead_m(&self, at: DVec3) -> Option<f64> {
+        let near = |place: DVec3| {
+            // Heights differ on a slope, and the way is drawn flat.
+            let away = LocalFrame::at_ecef(place).to_local(at);
+            away.x.hypot(away.z) < IN_THE_WAY_M
+        };
+        let past = (self.to - self.by).normalize_or(DVec3::ZERO);
+        let mut on_m = LOOK_EVERY_M;
+        while self.at_m + on_m <= self.length_m + LOOK_PAST_M {
+            let along_m = self.at_m + on_m;
+            let place = if along_m <= self.length_m {
+                self.at(along_m / self.length_m)
+            } else {
+                self.to + past * (along_m - self.length_m)
+            };
+            if near(place) {
+                return Some(on_m);
+            }
+            on_m += LOOK_EVERY_M;
+        }
+        None
+    }
+}
+
+/// A car coming up to a junction.
+#[derive(Debug, Clone, Copy)]
+struct Coming {
+    id: u64,
+    control: Control,
+    /// The compass direction it comes in, in radians.
+    heading_rad: f64,
+    /// Whether it means to turn left.
+    left: bool,
+    /// How far its front bumper is from the stop line, in metres.
+    front_m: f64,
+    speed_m_s: f64,
+    waited_s: f64,
+}
+
+/// Who is at and near every junction this tick.
+#[derive(Debug, Default)]
+pub(super) struct Junctions {
+    coming: BTreeMap<u64, Vec<Coming>>,
+    /// The cars crossing, or let go to cross.
+    crossing: BTreeMap<u64, Vec<(u64, Control)>>,
+}
+
+impl Junctions {
+    /// Notes where the cars are. `half_length_m` is half a car's length.
+    pub(super) fn of(
+        cars: &[TrafficCar],
+        lanes: &BTreeMap<TileId, Vec<Lane>>,
+        half_length_m: f64,
+    ) -> Self {
+        let mut found = Self::default();
+        for car in cars {
+            if car.turn.is_some() {
+                if let Some(stop) = car.came_by {
+                    found.let_go(&stop, car.id);
+                }
+                continue;
+            }
+            let Some((lane, stop)) = lanes
+                .get(&car.tile)
+                .and_then(|list| list.get(car.lane))
+                .and_then(|lane| Some((lane, lane.stop?)))
+            else {
+                continue;
+            };
+            if car.let_go {
+                found.let_go(&stop, car.id);
+            }
+            let left_m = lane.left_m(car.driver.along_m);
+            if left_m < MINDS_WITHIN_M && car.wreck_s.is_none() {
+                let left = car
+                    .next
+                    .and_then(|(tile, number)| lanes.get(&tile)?.get(number))
+                    .and_then(|next| next.place(next.entry_m(), 0.0))
+                    .is_some_and(|(_, onward)| is_left(car.heading_rad, onward));
+                found.coming.entry(stop.junction).or_default().push(Coming {
+                    id: car.id,
+                    control: stop.control,
+                    heading_rad: car.heading_rad,
+                    left,
+                    front_m: left_m - half_length_m,
+                    speed_m_s: car.driver.speed_m_s,
+                    waited_s: car.waited_s,
+                });
+            }
+        }
+        found
+    }
+
+    /// Whether anyone but the car `id` is crossing a junction.
+    fn is_taken(&self, junction: u64, id: u64) -> bool {
+        self.crossing
+            .get(&junction)
+            .is_some_and(|cars| cars.iter().any(|(other, _)| *other != id))
+    }
+
+    /// Notes that a car has been let go, so that nobody else is.
+    pub(super) fn let_go(&mut self, stop: &Stop, id: u64) {
+        self.crossing
+            .entry(stop.junction)
+            .or_default()
+            .push((id, stop.control));
+    }
+
+    /// Whether someone from the road across is still crossing a junction
+    /// with lights.
+    fn is_not_clear(&self, stop: &Stop) -> bool {
+        self.crossing
+            .get(&stop.junction)
+            .is_some_and(|cars| cars.iter().any(|(_, control)| *control != stop.control))
+    }
+
+    /// Whether a car coming to `stop` in the direction `heading_rad` may
+    /// turn left across those who come the other way. `ending` is whether
+    /// the light is about to be red, when those who stand will stay.
+    fn may_turn_left(&self, stop: &Stop, heading_rad: f64, gap_s: f64, ending: bool) -> bool {
+        !self
+            .coming
+            .get(&stop.junction)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .any(|other| {
+                let standing = other.speed_m_s <= STANDING_M_S;
+                other.control == stop.control
+                    && (other.heading_rad - heading_rad).cos() < 0.0
+                    && !other.left
+                    && if standing {
+                        !ending && other.front_m < DECIDES_AT_M
+                    } else {
+                        other.front_m < (other.speed_m_s * gap_s).max(DECIDES_AT_M)
+                    }
+            })
+    }
+
+    /// Whether a car that has stopped at a sign may go. `players` are the
+    /// places of what players are driving, in Earth-centred metres, with
+    /// how fast each goes in metres per second.
+    pub(super) fn may_go(
+        &self,
+        stop: &Stop,
+        id: u64,
+        waited_s: f64,
+        rules: &TrafficRules,
+        players: &[(DVec3, f64)],
+    ) -> bool {
+        if self.is_taken(stop.junction, id) {
+            return false;
+        }
+        let eager = (waited_s / EAGER_AFTER_S).clamp(0.0, 1.0);
+        let wanted_s = rules.gap_wanted_s.max(GAP_LEAST_S);
+        let gap_s = wanted_s + (GAP_LEAST_S - wanted_s) * eager;
+        // A player is minded wherever they are going.
+        let frame = LocalFrame::at_ecef(stop.middle);
+        if players.iter().any(|(at, speed_m_s)| {
+            let from_middle = frame.to_local(*at);
+            let away_m = (from_middle.x.hypot(from_middle.z) - stop.back_m).max(0.0);
+            *speed_m_s > STANDING_M_S && away_m < speed_m_s * gap_s
+        }) {
+            return false;
+        }
+        let coming = self
+            .coming
+            .get(&stop.junction)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        !coming.iter().any(|other| {
+            if other.id == id {
+                return false;
+            }
+            match other.control {
+                Control::Free => {
+                    other.speed_m_s > STANDING_M_S && other.front_m < other.speed_m_s * gap_s
+                }
+                // Whoever came first, and of two who came at once the
+                // one with the lower number.
+                Control::AllStop => {
+                    other.waited_s > waited_s || (other.waited_s == waited_s && other.id < id)
+                }
+                Control::GiveWay | Control::Lights(_) => false,
+            }
+        })
+    }
+}
+
+/// What a driver coming to a junction does about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Order {
+    /// Drive on.
+    Go,
+    /// Stop at the line.
+    Stop,
+    /// They had stopped, and it is their turn.
+    LetGo,
+}
+
+/// What the driver of a car does whose bumper is `front_m` from a stop
+/// line, and who turns `left` there or not.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn order(
+    car: &TrafficCar,
+    stop: &Stop,
+    front_m: f64,
+    left: bool,
+    rules: &TrafficRules,
+    seconds: f64,
+    junctions: &Junctions,
+    players: &[(DVec3, f64)],
+) -> Order {
+    if rules.junctions <= 0.0 || car.let_go || front_m > MINDS_WITHIN_M {
+        return Order::Go;
+    }
+    // Someone turning left lets those who come the other way go first.
+    let blocked = |ending: bool| {
+        left && front_m > 0.0
+            && front_m < DECIDES_AT_M
+            && !junctions.may_turn_left(stop, car.heading_rad, rules.gap_wanted_s, ending)
+    };
+    match stop.control {
+        Control::Free if blocked(false) => Order::Stop,
+        Control::Free => Order::Go,
+        Control::Lights(group) => {
+            let lamp = rules.lamp(group, seconds, stop.offset_s(rules));
+            let speed_m_s = car.driver.speed_m_s;
+            let waited_to_turn =
+                left && lamp == Lamp::Yellow && front_m < FIRST_WITHIN_M && !blocked(true);
+            let stops = rules.stops_for(lamp, speed_m_s, front_m) && !waited_to_turn;
+            let waits = lamp == Lamp::Green
+                && front_m > 0.0
+                && speed_m_s < SETTING_OFF_M_S
+                && junctions.is_not_clear(stop);
+            if stops || waits || (lamp == Lamp::Green && blocked(false)) {
+                Order::Stop
+            } else {
+                Order::Go
+            }
+        }
+        Control::GiveWay | Control::AllStop => {
+            if car.waited_s > 0.0 && junctions.may_go(stop, car.id, car.waited_s, rules, players) {
+                Order::LetGo
+            } else {
+                Order::Stop
+            }
+        }
+    }
+}
+
+/// Whether a car has stopped first in line at a sign.
+pub(super) fn is_first(car: &TrafficCar, front_m: f64) -> bool {
+    car.driver.speed_m_s < STANDING_M_S && front_m < FIRST_WITHIN_M
+}
+
+/// The speed to hold `left_m` before a corner taken at `corner_m_s`, in
+/// metres per second.
+pub(super) fn before_corner_m_s(left_m: f64, corner_m_s: f64, rules: &TrafficRules) -> f64 {
+    let braking = rules.braking_m_s2.max(0.1) * 0.6;
+    (corner_m_s * corner_m_s + 2.0 * braking * left_m.max(0.0)).sqrt()
+}
+
+/// Whether going from one compass direction to another is a corner.
+pub(super) fn is_corner(from_rad: f64, to_rad: f64) -> bool {
+    ow_math::wrap_angle(to_rad - from_rad).abs() > CORNER_FROM_RAD
+}
+
+/// Whether going from one compass direction to another is a turn to the
+/// left.
+pub(super) fn is_left(from_rad: f64, to_rad: f64) -> bool {
+    ow_math::wrap_angle(to_rad - from_rad) < -CORNER_FROM_RAD
+}
+
+impl Traffic {
+    /// Puts up the lights near `players`, takes down those far from all
+    /// of them, and has every one show what it should.
+    pub(super) fn step_lights(
+        &mut self,
+        players: &[DVec3],
+        seconds: f64,
+        ground: &GroundTiles,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let rules = self.rules;
+        let with_bodies = physics.capabilities().collisions;
+        let mut up = 0;
+        for light in self.lights.values_mut().flatten() {
+            let at = light.place.to_ecef();
+            let away_m = players
+                .iter()
+                .map(|player| player.distance(at))
+                .fold(f64::MAX, f64::min);
+            let lamp = rules.lamp(light.group, seconds, light.stop.offset_s(&rules));
+            match &mut light.shown {
+                Some(_) if away_m > LIGHT_WITHIN_M.1 || rules.junctions <= 0.0 => {
+                    take_down(light, world, physics);
+                }
+                Some((entity, _, showing)) => {
+                    up += 1;
+                    if *showing != lamp {
+                        *showing = lamp;
+                        if let Some(Appearance::Figure { color, .. }) =
+                            world.get_mut::<Appearance>(*entity)
+                        {
+                            *color = lamp_color(lamp);
+                        }
+                    }
+                }
+                None if away_m <= LIGHT_WITHIN_M.0 && rules.junctions > 0.0 => {
+                    let Some(height_m) =
+                        ground.height_m(light.place.latitude_rad, light.place.longitude_rad)
+                    else {
+                        continue;
+                    };
+                    let half_m = LIGHT_SIZE_M.y * 0.5;
+                    let frame = LocalFrame::at(Geodetic::new(
+                        light.place.latitude_rad,
+                        light.place.longitude_rad,
+                        height_m + f64::from(half_m),
+                    ));
+                    let turned = frame.orientation() * DQuat::from_rotation_y(-light.heading_rad);
+                    let transform =
+                        Transform::from_translation(frame.origin).with_rotation(turned.as_quat());
+                    let body = if with_bodies {
+                        post_body(physics, transform, half_m)
+                    } else {
+                        None
+                    };
+                    let (entity, _) = spawn_replicated(
+                        world,
+                        transform,
+                        Appearance::Figure {
+                            kind: StandIn::TrafficLight,
+                            size: LIGHT_SIZE_M,
+                            color: lamp_color(lamp),
+                            ground_drop: half_m,
+                        },
+                    );
+                    light.shown = Some((entity, body, lamp));
+                    up += 1;
+                }
+                None => {}
+            }
+        }
+        self.watch.lights = up;
+    }
+
+    /// Takes down every light of a tile that has gone.
+    pub(super) fn lights_go(
+        &mut self,
+        tile: TileId,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        for mut light in self.lights.remove(&tile).unwrap_or_default() {
+            take_down(&mut light, world, physics);
+        }
+    }
+}
+
+fn take_down(light: &mut Light, world: &mut World, physics: &mut dyn PhysicsPort) {
+    if let Some((entity, body, _)) = light.shown.take() {
+        world.despawn(entity);
+        if let Some(body) = body {
+            let _ = physics.remove_body(body);
+        }
+    }
+}
+
+/// The solid post of a light whose middle is at `transform`.
+fn post_body(
+    physics: &mut dyn PhysicsPort,
+    transform: Transform,
+    half_height_m: f32,
+) -> Option<BodyId> {
+    let body = physics
+        .create_body(BodyDesc::new(BodyKind::Static, transform))
+        .ok()?;
+    let collider = ColliderDesc::new(Shape::Cuboid {
+        half_extents_m: Vec3::new(POST_M * 0.5, half_height_m, POST_M * 0.5),
+    });
+    let _ = physics.add_collider(body, collider);
+    Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::FRAC_PI_2;
+
+    /// A place this far east and north of a crossing, in metres.
+    fn place(east_m: f64, north_m: f64) -> Geodetic {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.01, -118.49, 0.0));
+        Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)))
+    }
+
+    #[test]
+    fn a_way_round_a_corner_begins_and_ends_in_line_with_the_lanes() {
+        // Coming north, then west, east, and straight on.
+        for (to, heading) in [
+            ((-8.0, 2.0), -FRAC_PI_2),
+            ((8.0, -2.0), FRAC_PI_2),
+            ((2.0, 8.0), 0.0),
+        ] {
+            let from = (place(2.0, -8.0), 0.0);
+            let mut turn = Turn::between(None, from, (place(to.0, to.1), heading));
+            let (at, faces) = turn.place();
+            assert!(at.to_ecef().distance(from.0.to_ecef()) < 0.01);
+            assert!(ow_math::wrap_angle(faces).abs() < 0.01, "{faces}");
+            turn.at_m = turn.length_m();
+            let (at, faces) = turn.place();
+            assert!(at.to_ecef().distance(place(to.0, to.1).to_ecef()) < 0.01);
+            assert!(ow_math::wrap_angle(faces - heading).abs() < 0.01, "{faces}");
+            assert!(turn.length_m() < 20.0, "{}", turn.length_m());
+        }
+    }
+
+    #[test]
+    fn a_driver_in_a_corner_minds_the_way_round_it_and_not_the_other_lane() {
+        let from = (place(2.0, -8.0), 0.0);
+        let turn = Turn::between(None, from, (place(-8.0, 2.0), -FRAC_PI_2));
+        assert!(turn.ahead_m(place(-14.0, 2.0).to_ecef()).is_some());
+        assert_eq!(turn.ahead_m(place(-12.0, -2.0).to_ecef()), None);
+        assert_eq!(turn.ahead_m(place(2.0, 8.0).to_ecef()), None);
+    }
+}

@@ -4,13 +4,16 @@
 //! [`Driver`] that keeps to a line, holds a speed that suits the road and
 //! the weather, and follows whatever is ahead at a safe distance by the
 //! Intelligent Driver Model (Treiber, Hennecke and Helbing, 2000). The
-//! hour of the day says how many are out. All of it is plain maths, the
+//! hour of the day says how many are out, and [`controls`] who goes first
+//! where roads meet. All of it is plain maths, the
 //! same on every machine.
 
 mod driver;
 mod flow;
+mod junction;
 mod line;
 
 pub use driver::{Ahead, Driver, DriverStep};
 pub use flow::{RoadClass, TrafficRules, share_on_road, weather_speed_factor};
+pub use junction::{Arm, Control, Lamp, controls};
 pub use line::{length_of, place_on};

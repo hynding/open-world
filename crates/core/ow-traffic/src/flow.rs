@@ -37,6 +37,21 @@ rule_struct! {
         /// How long a wreck stands in the road before it is towed
         /// away, in seconds.
         wreck_cleared_s: 180.0,
+        /// Drivers obey lights and signs and give way: 1 for yes, 0 for
+        /// no.
+        junctions: 1.0,
+        /// The time traffic lights take to come round again, in seconds.
+        light_cycle_s: 50.0,
+        /// How long a light is yellow, in seconds.
+        yellow_s: 3.5,
+        /// How long every light at a junction is red between one road's
+        /// turn and the other's, in seconds.
+        all_red_s: 1.5,
+        /// The clear time on the main road a driver who gives way waits
+        /// for, in seconds.
+        gap_wanted_s: 5.0,
+        /// The fastest a car takes a square corner, in metres per second.
+        corner_m_s: 5.0,
     }
 }
 

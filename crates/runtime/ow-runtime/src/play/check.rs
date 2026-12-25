@@ -33,6 +33,7 @@ mod drive_lead;
 mod fire;
 mod fishing;
 mod handover;
+mod junctions;
 mod knock;
 mod law;
 mod pet;
@@ -62,6 +63,7 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use handover::{HandoverReport, check_handover};
+pub use junctions::{JunctionReport, check_junctions};
 pub use knock::{KnockReport, check_knock};
 pub use law::{LawReport, check_law};
 pub use pet::{PetReport, check_pet};
@@ -204,6 +206,8 @@ struct Coast {
     /// A timber cabin, the size of the house with a pitched roof, across
     /// the way north with its middle this many metres north of the start.
     cabin_north_m: Option<f64>,
+    /// Whether four roads with junctions of every kind lie to the north.
+    crossroads: bool,
 }
 
 impl Coast {
@@ -251,6 +255,7 @@ impl Coast {
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
+            crossroads: false,
         })
     }
 
@@ -285,6 +290,53 @@ impl Coast {
             seed: 41,
         };
         (block, place)
+    }
+
+    /// The coast with roads that meet: a main road, with a road across it
+    /// and a street off it, and streets that cross each other behind.
+    fn with_crossroads() -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.crossroads = true;
+        Ok(coast)
+    }
+
+    /// The roads that meet, cut where they do, as the map's are.
+    fn crossing_roads(&self) -> Vec<Road> {
+        use RoadKind::{Major, Minor, Residential};
+        // Metres east and north of the start.
+        let (side, lit) = ((-80.0, 60.0), (40.0, 60.0));
+        let (middle, back) = ((-80.0, 140.0), (40.0, 140.0));
+        [
+            (Major, 14.0, (-200.0, 60.0), side),
+            (Major, 14.0, side, lit),
+            (Major, 14.0, lit, (200.0, 60.0)),
+            (Minor, 10.0, (40.0, 5.0), lit),
+            (Minor, 10.0, lit, back),
+            (Minor, 10.0, back, (40.0, 220.0)),
+            (Residential, 7.0, side, middle),
+            (Residential, 7.0, middle, (-80.0, 220.0)),
+            (Residential, 7.0, (-160.0, 140.0), middle),
+            (Residential, 7.0, middle, back),
+        ]
+        .into_iter()
+        .map(|(kind, width_m, from, to)| Road {
+            points: [from, to]
+                .into_iter()
+                .map(|(east_m, north_m)| {
+                    let at = self.place(east_m, north_m);
+                    RoadPoint {
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        height_m: coast_height_m(north_m) as f32,
+                    }
+                })
+                .collect(),
+            width_m,
+            kind,
+        })
+        .collect()
     }
 
     /// The made-up street: straight, east to west, north of the start.
@@ -436,6 +488,12 @@ impl Coast {
                             tree.point.longitude_deg.to_radians(),
                         )
                     }));
+            }
+            if self.crossroads
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.roads.extend(self.crossing_roads());
             }
             if self.town {
                 let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
