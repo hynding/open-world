@@ -21,13 +21,18 @@ above. All of them went through walls.
   landed on.
 - An aeroplane is swept as a person where its cabin is. Touching something
   at more than 3 m/s wrecks it and throws the pilot out; slower, it stops.
+- A boat and the submersible are swept as a box the size of the hull. They
+  stop short of a wall and keep the part of their speed that runs along it,
+  and do not turn into one. A boat that runs into something at more than
+  3 m/s hurts whoever is at the helm as a hard landing does.
 - An adapter without shape casts has no walls, as before.
 
 ## Consequences
 
 - `check_walls`: a jetpack is held at the wall of a house, and an aeroplane
-  driven at a building ends in front of it with its pilot hurt.
-- The wings of an aeroplane still pass through what its cabin clears, and
-  boats and the submersible still meet only the sea floor.
+  driven at a building ends in front of it with its pilot hurt. A boat and
+  the submersible driven at a block in the sea are held by it, and the boat
+  slides along it.
+- The wings of an aeroplane still pass through what its cabin clears.
 - The client's lead cannot feel walls, so a flier over a poor link is drawn
   up to a third of a second into one before being put back, as on foot.

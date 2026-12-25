@@ -380,6 +380,27 @@ impl Around<'_> {
     /// What the physics adapter has in the way of a move, and which
     /// body it is.
     fn sweep_body(&self, feet: DVec3, motion: DVec3) -> Option<(Blocked, BodyId)> {
+        // The body from step height up, so kerbs and low steps do not block.
+        let radius = self.rules.radius_m;
+        let lift = self.rules.step_height_m;
+        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
+        let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
+        let body = Shape::Capsule {
+            half_height_m: half as f32,
+            radius_m: radius as f32,
+        };
+        self.sweep_shape(&body, middle, self.frame.orientation(), motion)
+    }
+
+    /// What the physics adapter has in the way of a shape that is moved
+    /// from `middle` in the frame, turned as `rotation` in the world says.
+    fn sweep_shape(
+        &self,
+        shape: &Shape,
+        middle: DVec3,
+        rotation: DQuat,
+        motion: DVec3,
+    ) -> Option<(Blocked, BodyId)> {
         if !self.physics.capabilities().shape_casts {
             return None;
         }
@@ -387,24 +408,12 @@ impl Around<'_> {
         if distance <= f64::EPSILON {
             return None;
         }
-        // The body from step height up, so kerbs and low steps do not block.
-        let radius = self.rules.radius_m;
-        let lift = self.rules.step_height_m;
-        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
-        let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
         let from = Transform::from_translation(self.frame.to_world(middle))
-            .with_rotation(self.frame.orientation().as_quat());
+            .with_rotation(rotation.as_quat());
         let direction = self.frame.direction_to_world(motion).as_vec3();
-        let hit = self.physics.cast_shape(
-            &Shape::Capsule {
-                half_height_m: half as f32,
-                radius_m: radius as f32,
-            },
-            from,
-            direction,
-            distance,
-            self.ignore,
-        )?;
+        let hit = self
+            .physics
+            .cast_shape(shape, from, direction, distance, self.ignore)?;
         Some((
             Blocked {
                 distance_m: hit.distance_m,

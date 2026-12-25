@@ -107,6 +107,17 @@ impl Boat {
         DVec3::new(sin, 0.0, -cos) * self.speed_m_s + DVec3::new(cos, 0.0, sin) * self.drift_m_s
     }
 
+    /// Takes away the part of the boat's speed that runs into something
+    /// with this level unit normal. What runs along it is kept.
+    pub fn stop_against(&mut self, normal: DVec3) {
+        let velocity = self.velocity();
+        let into = velocity.dot(normal).min(0.0);
+        let left = velocity - normal * into;
+        let (sin, cos) = self.heading_rad.sin_cos();
+        self.speed_m_s = left.dot(DVec3::new(sin, 0.0, -cos));
+        self.drift_m_s = left.dot(DVec3::new(cos, 0.0, sin));
+    }
+
     /// Advances the boat by `dt_seconds`.
     ///
     /// `surface_m` is the height of the water under the boat and `depth_m`
@@ -181,6 +192,19 @@ mod tests {
         for _ in 0..(seconds / DT) as u32 {
             boat.step(DT, &rules, &controls, 0.0, depth_m);
         }
+    }
+
+    #[test]
+    fn a_wall_takes_only_the_speed_that_runs_into_it() {
+        let mut boat = Boat::new(DVec3::ZERO, std::f64::consts::FRAC_PI_4);
+        boat.speed_m_s = 10.0;
+        // North-east, at a wall that faces south.
+        boat.stop_against(DVec3::Z);
+        let left = boat.velocity();
+        assert!(left.z.abs() < 1e-9 && (left.x - 50.0_f64.sqrt()).abs() < 1e-9);
+        // Moving away from it costs nothing.
+        boat.stop_against(DVec3::X);
+        assert!((boat.velocity().x - left.x).abs() < 1e-9);
     }
 
     #[test]

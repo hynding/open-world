@@ -311,12 +311,12 @@ fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
     assert_eq!(built.finest_level_shown, BUILT_LEVELS.1, "{built:?}");
     assert!(built.shown >= 1, "{built:?}");
     let render = client(&simulation).ports().render.stats();
-    // Each loaded built level holds the block once: a mesh and an instance
-    // each for its buildings, roads and trees, drawn with three materials
-    // shared by every tile.
+    // Each loaded built level holds the block once: an instance each for its
+    // roads and trees and two for its buildings, with their windows dark and
+    // lit, drawn with four materials shared by every tile.
     let blocks = usize::from(BUILT_LEVELS.1 - BUILT_LEVELS.0) + 1;
-    assert_eq!(render.instances, terrain.loaded + 3 * blocks);
-    assert_eq!(render.materials, terrain.loaded + 3);
+    assert_eq!(render.instances, terrain.loaded + 4 * blocks);
+    assert_eq!(render.materials, terrain.loaded + 4);
 }
 
 #[test]

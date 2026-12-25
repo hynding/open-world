@@ -1,5 +1,6 @@
 //! Turning a built tile into triangles.
 
+use crate::facade::{BARE_WALL_UV, WallWindows};
 use crate::polygon::{signed_area_m2, triangulate};
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -86,6 +87,10 @@ pub struct BuiltMesh {
     pub normals: Vec<[f32; 3]>,
     /// Linear colours, one per vertex.
     pub colors: Vec<[f32; 4]>,
+    /// Texture coordinates in the pictures of
+    /// [`facade_pictures`](crate::facade_pictures), one per vertex, or none
+    /// at all for a mesh with no walls.
+    pub uvs: Vec<[f32; 2]>,
     /// Triangles as triples of vertex indices, counter-clockwise from outside.
     pub indices: Vec<u32>,
 }
@@ -97,6 +102,7 @@ impl BuiltMesh {
             positions: Vec::new(),
             normals: Vec::new(),
             colors: Vec::new(),
+            uvs: Vec::new(),
             indices: Vec::new(),
         }
     }
@@ -145,6 +151,26 @@ impl BuiltMesh {
             .push(normal.normalize_or(DVec3::Y).as_vec3().to_array());
         self.colors.push(color);
         Some(index)
+    }
+
+    /// Gives every vertex that has no texture coordinates yet those of
+    /// bare wall.
+    fn bare_from_here(&mut self) {
+        self.uvs.resize(self.positions.len(), BARE_WALL_UV);
+    }
+
+    /// A flat four-cornered piece of a wall, with the texture coordinates of
+    /// each corner.
+    fn wall_quad(&mut self, corners: [DVec3; 4], uvs: Option<[[f32; 2]; 4]>, color: [f32; 4]) {
+        self.bare_from_here();
+        let before = self.positions.len();
+        self.quad(corners, color);
+        if let Some(uvs) = uvs
+            && self.positions.len() == before + uvs.len()
+        {
+            self.uvs.extend(uvs);
+        }
+        self.bare_from_here();
     }
 
     /// Adds a triangle between vertices already in the mesh.
@@ -592,10 +618,28 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
     let bottom = |index: usize| site.world(corner(index).0, corner(index).1, 0.0);
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
+    let draw = f64::from(variation(first));
+    // The texture coordinates of a piece of a wall, from how far along it
+    // starts and ends and its foot and top, in metres.
+    let windows = |index: usize, start: f64, end: f64, low: f64, high: f64| {
+        let (from, to) = (corner(index), corner(index + 1));
+        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let on = WallWindows::on(length, wall_height, draw, index)?;
+        Some([
+            on.uv(start, low),
+            on.uv(end, low),
+            on.uv(end, high),
+            on.uv(start, high),
+        ])
+    };
+
     if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
-            mesh.quad(
+            let (from, to) = (corner(index), corner(index + 1));
+            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            mesh.wall_quad(
                 [bottom(index), bottom(index + 1), top(index + 1), top(index)],
+                windows(index, 0.0, length, 0.0, wall_height),
                 wall,
             );
         }
@@ -624,13 +668,14 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.quad(
+                mesh.wall_quad(
                     [
                         at(start, low, 0.0),
                         at(end, low, 0.0),
                         at(end, high, 0.0),
                         at(start, high, 0.0),
                     ],
+                    windows(index, start, end, low, high),
                     wall,
                 );
             }
@@ -710,13 +755,14 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.quad(
+                mesh.wall_quad(
                     [
                         at(start, low, 0.0),
                         at(end, low, 0.0),
                         at(end, high, 0.0),
                         at(start, high, 0.0),
                     ],
+                    windows(index, start, end, low, high),
                     wall,
                 );
             }
@@ -836,6 +882,7 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .collect();
         add_building(&mut mesh, building, &places, lost_walls(index as u32));
     }
+    mesh.bare_from_here();
     mesh
 }
 
