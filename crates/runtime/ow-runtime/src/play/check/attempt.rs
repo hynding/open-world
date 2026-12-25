@@ -65,9 +65,10 @@ const TURNS_AT_MOST_RAD_S: f64 = 0.15;
 /// still are, in metres.
 const OPENS_WITHIN_M: f64 = 100.0;
 
-/// How high above the ground a helicopter is flown, and how high it is before
-/// it goes anywhere, in metres.
-const CRUISES_AT_M: (f64, f64) = (95.0, 70.0);
+/// How high above the ground a helicopter is flown, which clears all but the
+/// tallest towers of a city's middle, and how high it is before it goes
+/// anywhere, in metres.
+const CRUISES_AT_M: (f64, f64) = (150.0, 120.0);
 /// The fastest a helicopter is flown, in metres per second.
 const FLIES_AT_MOST_M_S: f64 = 45.0;
 /// How hard a helicopter is slowed for its place, in metres per second
