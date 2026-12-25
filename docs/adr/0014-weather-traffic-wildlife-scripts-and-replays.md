@@ -91,9 +91,8 @@ identically on the headless server".
   there for when it is.
 - Weather is one sample for the whole session, taken where the first
   player is. Fronts that cross the map need a field, not a sample.
-- Rain is told and felt but not drawn; the sea stays flat whatever the
-  wind; clouds are a greyer sky and not shapes. These are owed to the
-  renderer.
+- The sea stays flat whatever the wind. Rain and clouds are drawn since
+  decision 0036.
 - Cars in traffic do not overtake, signal or park; at the end of a lane
   each takes a road that leads on, chosen by its own number. They stop for
   people and vehicles in their lane.

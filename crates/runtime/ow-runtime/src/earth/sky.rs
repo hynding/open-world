@@ -96,6 +96,11 @@ impl SkyLayer {
         self.weather = weather;
     }
 
+    /// The weather the sky is seen through, if any.
+    pub fn weather(&self) -> Option<&Weather> {
+        self.weather.as_ref()
+    }
+
     /// The current moment.
     pub fn time(&self) -> WorldTime {
         self.time

@@ -40,6 +40,12 @@ nor when lights change.
   crossings, 73 of them after stopping at a sign, the longest wait at a
   sign 24 s, no car moved more than 0.28 m in a tick, and no two were ever
   in the same place.
+- On the real streets around Wilshire Boulevard and in the Palisades
+  village, a simulated day with twice the usual cars: never nearer than
+  2.6 m, middle to middle, where without junctions it was 1.5 m. It drives
+  about a quarter less far, having stopped at the lights.
+- That day also showed cars being put out on top of others wherever the
+  ground is more than 9 m above sea level, which is mended.
 - Lights stand at the kerb on their own posts, solid, lit by colour alone:
   they cast no light at night. They are not broken by a crash.
 - The junctions with lights are not the real ones. The map source has some

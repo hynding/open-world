@@ -615,7 +615,16 @@ impl Traffic {
         if players.is_empty() {
             return;
         }
-        let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
+        // The places cars may appear at are kept at height 0, so where the
+        // cars are is set against them there: on high ground the height
+        // alone would count as room enough.
+        let mut taken: Vec<DVec3> = self
+            .cars
+            .iter()
+            .map(|car| {
+                Geodetic::new(car.place.latitude_rad, car.place.longitude_rad, 0.0).to_ecef()
+            })
+            .collect();
         let room = f64::from(shape.size.z) * 2.0;
         let with_bodies = physics.capabilities().collisions;
         for (tile, list) in lanes.iter_mut() {
@@ -636,6 +645,7 @@ impl Traffic {
                         continue;
                     }
                     let (id, along_m) = (slot.id, slot.along_m);
+                    let home = slot.home;
                     let Some((at, heading_rad)) = lane.place(along_m, lane.height_m) else {
                         continue;
                     };
@@ -658,6 +668,7 @@ impl Traffic {
                     if let Some(slot) = lane.slots.get_mut(place) {
                         slot.out = true;
                     }
+                    taken.push(home);
                     let mut rng = SeededRng::new(id);
                     self.cars.push(TrafficCar {
                         id,

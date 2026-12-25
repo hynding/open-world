@@ -1,8 +1,9 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::{
-    BuiltLayer, CameraPose, FlyCamera, Guide, LayerStats, SkyLayer, TerrainLayer, TerrainStats,
-    TileInbox, Tour, find, flat_distance_m, place_labels, place_names, place_signs, plan,
+    BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LayerStats, RainLayer, SkyLayer,
+    TerrainLayer, TerrainStats, TileInbox, Tour, find, flat_distance_m, place_labels, place_names,
+    place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds};
 use crate::{ClientContext, ClientModule};
@@ -163,6 +164,8 @@ pub struct EarthViewer {
     /// The heading and pitch to return to when the map view closes.
     before_map: Option<(f64, f64)>,
     sky: SkyLayer,
+    clouds: CloudLayer,
+    rain: RainLayer,
     governor: Governor,
     tier: QualityTier,
     touring: bool,
@@ -295,6 +298,8 @@ impl EarthViewer {
             tile_memory_bytes: 0,
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
+            clouds: CloudLayer::new(),
+            rain: RainLayer::new(),
             governor: Governor::new(60.0),
             tier: config.tier.unwrap_or(QualityTier::Medium),
             touring,
@@ -525,8 +530,10 @@ impl EarthViewer {
             // Not welcomed yet, or moving to another server of the map:
             // its welcome is news when it comes, and so is what the
             // player is doing there, even if it is what they did here.
-            play.session_told.0 = false;
-            play.activity = None;
+            // Play with no server has no welcome, and is never moved.
+            if std::mem::take(&mut play.session_told.0) {
+                play.activity = None;
+            }
         }
         if let (Some(welcome), false) = (&session.welcome, play.session_told.0) {
             play.session_told.0 = true;
@@ -1058,6 +1065,18 @@ impl ClientModule for EarthViewer {
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
+        // Nothing of the sky is seen from under the water.
+        let under = context.status.is_some_and(|status| {
+            matches!(
+                status.activity,
+                PlayerActivity::Diving | PlayerActivity::Submerged
+            )
+        });
+        let weather = self.sky.weather().filter(|_| !under);
+        let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
+        self.clouds
+            .update(context.ports, eye, elapsed, weather, &light);
+        self.rain.update(context.ports, eye, elapsed, weather);
         context.set_camera(self.camera.camera_desc(ground, light.exposure_ev100));
     }
 }
