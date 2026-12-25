@@ -75,3 +75,6 @@ core crate, and any exception to the engineering standards.
 | [0073](0073-animals-have-bodies.md) | Animals have bodies |
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
+| [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
+| [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
+| [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |

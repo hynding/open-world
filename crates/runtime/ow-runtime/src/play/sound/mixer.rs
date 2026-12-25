@@ -130,6 +130,8 @@ struct Caption {
 /// Plays what is heard. See the module.
 pub(super) struct Mixer {
     ear: Ear,
+    /// Whether everything is played in the middle.
+    mono: bool,
     loaded: BTreeMap<Recipe, Option<SoundHandle>>,
     /// Loaded when there is a frame to spare, so that the first of each does
     /// not come late.
@@ -150,13 +152,17 @@ pub(super) struct Mixer {
     /// What was played once, and how loud, for tests.
     #[cfg(test)]
     pub(super) played: Vec<(Recipe, f32)>,
+    /// How what goes on was last asked for, for tests.
+    #[cfg(test)]
+    pub(super) held: Vec<PlayDesc>,
 }
 
 impl Mixer {
-    pub(super) fn new(rules: EarRules) -> Self {
+    pub(super) fn new(rules: EarRules, mono: bool) -> Self {
         use Recipe::*;
         Self {
             ear: Ear::new(rules),
+            mono,
             loaded: BTreeMap::new(),
             // The last is made first: what takes longest, while the player
             // still waits for the world.
@@ -196,6 +202,8 @@ impl Mixer {
             captions: Vec::new(),
             #[cfg(test)]
             played: Vec::new(),
+            #[cfg(test)]
+            held: Vec::new(),
         }
     }
 
@@ -302,9 +310,9 @@ impl Mixer {
         }
     }
 
-    fn desc(sounding: &Sounding, arrives: &Arrives, gain: f32, looped: bool) -> PlayDesc {
+    fn desc(&self, sounding: &Sounding, arrives: &Arrives, gain: f32, looped: bool) -> PlayDesc {
         PlayDesc {
-            position: sounding.from.map(|(place, _)| place),
+            position: sounding.from.filter(|_| !self.mono).map(|(place, _)| place),
             velocity: sounding.from.map_or(Vec3::ZERO, |(_, velocity)| velocity),
             gain,
             pitch: sounding.pitch,
@@ -374,7 +382,7 @@ impl Mixer {
                 continue;
             };
             if let Some(sound) = self.sound(audio, sounding.recipe, false) {
-                let _ = audio.play(sound, Self::desc(&sounding, &arrives, gain, false));
+                let _ = audio.play(sound, self.desc(&sounding, &arrives, gain, false));
             }
             #[cfg(test)]
             self.played.push((sounding.recipe, gain));
@@ -402,8 +410,12 @@ impl Mixer {
         heard.sort_by(|a, b| b.0.total_cmp(&a.0));
         heard.truncate(MOST_LOOPS);
         let mut ending = std::mem::take(&mut self.loops);
+        #[cfg(test)]
+        self.held.clear();
         for (gain, key, sounding, arrives) in heard {
-            let desc = Self::desc(&sounding, &arrives, gain, true);
+            let desc = self.desc(&sounding, &arrives, gain, true);
+            #[cfg(test)]
+            self.held.push(desc);
             if let Some(voice) = ending.remove(&key)
                 && audio.update_voice(voice, desc).is_ok()
             {

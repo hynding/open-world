@@ -330,3 +330,26 @@ fn a_crowd_murmurs_and_walks() {
     assert!(listener.goes_on(Recipe::Murmur));
     assert!(listener.times(Recipe::StepPaving) >= 16);
 }
+
+#[test]
+fn for_one_ear_everything_is_in_the_middle_and_as_loud() {
+    let heard = |mono: bool| {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sound = WorldSound::new(Hearing {
+            mono,
+            ..Hearing::default()
+        });
+        listener.around.shore = Vec::new();
+        listener.fixed = vec![FixedSound {
+            recipe: Recipe::Organ,
+            at: Geodetic::from_ecef(aside(15.0)),
+            hours: (0.0, 24.0),
+        }];
+        listener.run(0.5);
+        listener.sound.mixer.held.clone()
+    };
+    let (both, one) = (heard(false), heard(true));
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].gain, one[0].gain);
+    assert!(both[0].position.is_some() && one[0].position.is_none());
+}

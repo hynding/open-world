@@ -33,6 +33,9 @@ pub struct Hearing {
     /// Shows a line for each sound that matters, for a player who cannot
     /// hear it.
     pub captions: bool,
+    /// Plays everything in the middle, for a player who hears with one ear or
+    /// has one speaker. What passes by is then not raised and lowered.
+    pub mono: bool,
     /// The volume of each group of sounds.
     pub volumes: Volumes,
 }
@@ -83,7 +86,7 @@ impl WorldSound {
     pub fn new(hearing: Hearing) -> Self {
         Self {
             hearing,
-            mixer: Mixer::new(hearing.ear),
+            mixer: Mixer::new(hearing.ear, hearing.mono),
             own: own::Own::default(),
             others: others::Others::default(),
             air: air::Air::default(),
