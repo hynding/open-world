@@ -12,6 +12,7 @@ mod carried;
 mod client;
 pub mod earth;
 mod fairground;
+mod helicopter_mesh;
 mod landmarks;
 mod lobby;
 mod origin;

@@ -119,16 +119,19 @@ pub enum PropKind {
     Boat,
     /// An aeroplane.
     Aeroplane,
+    /// A helicopter.
+    Helicopter,
 }
 
 impl PropKind {
     /// Every kind.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Car,
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
         Self::Aeroplane,
+        Self::Helicopter,
     ];
 
     /// The kind's name as a scenario file writes it.
@@ -139,6 +142,7 @@ impl PropKind {
             Self::Bicycle => "bicycle",
             Self::Boat => "boat",
             Self::Aeroplane => "aeroplane",
+            Self::Helicopter => "helicopter",
         }
     }
 

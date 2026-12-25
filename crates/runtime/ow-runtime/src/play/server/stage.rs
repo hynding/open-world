@@ -105,6 +105,10 @@ impl PlayServer {
             _ if ground_m < sea_m => return None,
             PropKind::Motorcycle => (Craft::Bike(Bike::new(heading)), ground_m),
             PropKind::Bicycle => (Craft::Cycle(Bike::new(heading)), ground_m),
+            PropKind::Helicopter => {
+                let height_m = ground_m + self.gear.helicopter.gear_height_m;
+                (Craft::parked_helicopter(height_m, heading), height_m)
+            }
             PropKind::Aeroplane => {
                 let height_m = ground_m + self.gear.plane.gear_height_m;
                 let flyer = Flyer {

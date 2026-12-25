@@ -148,7 +148,7 @@ impl Body {
 }
 
 /// Adds a flat face of four corners, counter-clockwise from where it is seen.
-fn push_face(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]) {
+pub(crate) fn push_face(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]) {
     let [a, b, c, d] = corners;
     let normal = (c - a).cross(d - b).normalize_or(Vec3::ZERO);
     if normal == Vec3::ZERO {
@@ -170,7 +170,7 @@ fn push_face(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]) {
 }
 
 /// Adds a straight post of a few centimetres between two places.
-fn push_post(mesh: &mut MeshData, from: Vec3, to: Vec3, color: [f32; 4]) {
+pub(crate) fn push_post(mesh: &mut MeshData, from: Vec3, to: Vec3, color: [f32; 4]) {
     let way = (to - from).normalize_or(Vec3::ZERO);
     let side = if way.x.abs() > 0.7 { Vec3::Z } else { Vec3::X };
     let across = way.cross(side).normalize_or(Vec3::ZERO) * (POST_M * 0.5);

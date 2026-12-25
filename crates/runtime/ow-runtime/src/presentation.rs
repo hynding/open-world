@@ -1,8 +1,9 @@
 //! Turning snapshots into a drawn scene.
 
 use crate::carried::{placed_on, torch_light};
+use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
-use ow_math::{Transform, Vec3};
+use ow_math::{Quat, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
     RenderError, RenderPort,
@@ -16,12 +17,17 @@ const SPHERE_SEGMENTS: u32 = 32;
 const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
 /// The most torches lit at once: each is a light the renderer pays for.
 const TORCHES_AT_MOST: usize = 6;
+/// How far a helicopter's rotor turns in one tick, in radians: about 400
+/// turns a minute at 60 ticks a second.
+const ROTOR_TURN_RAD: f64 = 0.7;
 
 struct Drawn {
     instance: InstanceHandle,
     appearance: Appearance,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
+    /// The rotor over it, if it is a helicopter.
+    rotor: Option<InstanceHandle>,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -37,6 +43,8 @@ enum Shape {
         /// share one mesh.
         key: [u32; 8],
     },
+    /// The rotor of a helicopter, by the bits of its width.
+    Rotor(u32),
 }
 
 /// The colour of the material figures share; their own colours are per vertex.
@@ -81,6 +89,7 @@ impl Presenter {
                     ..
                 },
             ) => figure_mesh(kind, *size, *color, *ground_drop),
+            (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
             (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
@@ -182,11 +191,65 @@ impl Presenter {
         Ok(())
     }
 
+    /// Draws the rotor over a helicopter, turned as far as it is by now if
+    /// it runs. `moved` says that the helicopter itself has.
+    fn turn_rotor(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        moved: bool,
+        tick: u64,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let Some(drawn) = self.drawn.get(&id) else {
+            return Ok(());
+        };
+        let Appearance::Figure {
+            kind: kind @ (StandIn::Helicopter | StandIn::HelicopterRunning),
+            size,
+            ground_drop,
+            ..
+        } = drawn.appearance
+        else {
+            return Ok(());
+        };
+        let runs = kind == StandIn::HelicopterRunning;
+        let rotor = drawn.rotor;
+        if rotor.is_some() && !moved && !runs {
+            return Ok(());
+        }
+        let angle = if runs {
+            (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU)
+        } else {
+            0.0
+        };
+        let over = placed.rotation.rotate(hub(size, ground_drop));
+        let transform = Transform {
+            translation: placed.translation + over.as_dvec3(),
+            rotation: placed.rotation * Quat::from_rotation_y(angle as f32),
+            scale: Vec3::ONE,
+        };
+        if let Some(rotor) = rotor {
+            return render.set_instance_transform(rotor, transform);
+        }
+        let shape = Shape::Rotor(size.x.to_bits());
+        let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
+        let material = self.material(FIGURE_MATERIAL, render)?;
+        let rotor = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+        if let Some(drawn) = self.drawn.get_mut(&id) {
+            drawn.rotor = Some(rotor);
+        }
+        Ok(())
+    }
+
     fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
         match self.drawn.remove(&id) {
             Some(drawn) => {
                 if let Some(light) = drawn.light {
                     render.despawn_light(light)?;
+                }
+                if let Some(rotor) = drawn.rotor {
+                    render.despawn_instance(rotor)?;
                 }
                 render.despawn_instance(drawn.instance)
             }
@@ -228,11 +291,13 @@ impl Presenter {
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
-                if drawn.transform != transform {
+                let moved = drawn.transform != transform;
+                if moved {
                     render.set_instance_transform(drawn.instance, transform)?;
                     drawn.transform = transform;
                 }
                 self.shine(entity.id, &transform, render)?;
+                self.turn_rotor(entity.id, &transform, moved, snapshot.tick, render)?;
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -245,10 +310,12 @@ impl Presenter {
                     instance,
                     appearance: entity.appearance.clone(),
                     light: None,
+                    rotor: None,
                     transform,
                 },
             );
             self.shine(entity.id, &transform, render)?;
+            self.turn_rotor(entity.id, &transform, true, snapshot.tick, render)?;
         }
         Ok(())
     }
@@ -359,6 +426,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!((render.stats().instances, presenter.drawn_count()), (0, 0));
+    }
+
+    #[test]
+    fn a_running_helicopter_turns_its_rotor_and_takes_it_along_when_it_goes() {
+        let craft = |kind, tick| Snapshot {
+            tick,
+            entities: vec![entity(
+                1,
+                0.0,
+                Appearance::Figure {
+                    kind,
+                    size: Vec3::new(10.0, 3.3, 9.0),
+                    color: [0.5, 0.1, 0.1, 1.0],
+                    ground_drop: 1.25,
+                },
+            )],
+        };
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        // What the renderer has after each: how many things, and how each is
+        // turned.
+        let mut turned = |kind, tick| {
+            presenter.sync(&craft(kind, tick), &mut render).unwrap();
+            render
+                .instances()
+                .map(|(_, instance)| instance.transform.rotation)
+                .collect::<Vec<_>>()
+        };
+        let still = turned(StandIn::Helicopter, 1);
+        assert_eq!(still.len(), 2);
+        assert_eq!(turned(StandIn::Helicopter, 2), still);
+        let running = turned(StandIn::HelicopterRunning, 3);
+        let later = turned(StandIn::HelicopterRunning, 4);
+        assert_eq!((running.len(), later.len()), (2, 2));
+        let moved = running.iter().zip(&later).filter(|(a, b)| a != b).count();
+        assert_eq!(moved, 1, "only the rotor turns");
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 5,
+                    entities: Vec::new(),
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!(render.instances().count(), 0);
     }
 
     #[test]

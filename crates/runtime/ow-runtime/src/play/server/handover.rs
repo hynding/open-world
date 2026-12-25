@@ -12,7 +12,7 @@ use super::craft::Craft;
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_entity::Entity;
-use ow_flight::Flyer;
+use ow_flight::{Flyer, Helicopter};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
 use ow_math::{DVec3, Transform, Vec3};
@@ -673,7 +673,7 @@ impl PlayServer {
             };
             // An aeroplane in the air flies on over whatever comes. All
             // else waits for the ground or the sea floor under it.
-            let flying = ride.kind == RideKind::Aeroplane && !ride.on_ground;
+            let flying = ride.kind.flies() && !ride.on_ground;
             let ground = self
                 .ground
                 .height_m(at.latitude_rad, at.longitude_rad)
@@ -827,6 +827,7 @@ impl PlayServer {
                             Some(RideKind::Boat) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane) => " flying",
+                            Some(RideKind::Helicopter) => " flying a helicopter",
                             None => "",
                         }
                     }
@@ -867,6 +868,25 @@ impl PlayServer {
             }
             self.moved.insert(peer, seconds);
         }
+    }
+}
+
+/// What a flying craft is as its pilot is passed on.
+fn handed_flyer(
+    kind: RideKind,
+    flyer: &Flyer,
+    throttle: f64,
+    on_ground: bool,
+    height_m: f64,
+) -> HandedRide {
+    HandedRide {
+        kind,
+        heading_rad: flyer.heading_rad,
+        speed_m_s: flyer.velocity.x.hypot(flyer.velocity.z) as f32,
+        height_m,
+        climb_m_s: flyer.velocity.y as f32,
+        throttle: throttle.clamp(0.0, 1.0) as f32,
+        on_ground,
     }
 }
 
@@ -916,15 +936,24 @@ fn handed_ride(craft: &Craft, height_m: f64) -> Option<HandedRide> {
             if *wrecked {
                 return None;
             }
-            HandedRide {
-                kind: RideKind::Aeroplane,
-                heading_rad: flyer.heading_rad,
-                speed_m_s: flyer.velocity.x.hypot(flyer.velocity.z) as f32,
-                climb_m_s: flyer.velocity.y as f32,
-                throttle: throttle.clamp(0.0, 1.0) as f32,
-                on_ground: *on_ground,
-                ..still
+            handed_flyer(RideKind::Aeroplane, flyer, *throttle, *on_ground, height_m)
+        }
+        Craft::Helicopter {
+            machine,
+            on_ground,
+            wrecked,
+        } => {
+            if *wrecked {
+                return None;
             }
+            let share = machine.rotor_share;
+            handed_flyer(
+                RideKind::Helicopter,
+                &machine.flyer,
+                share,
+                *on_ground,
+                height_m,
+            )
         }
     })
 }
@@ -954,11 +983,24 @@ fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             sub.climb_m_s = f64::from(ride.climb_m_s);
             Craft::Sub(sub)
         }
-        RideKind::Aeroplane => {
+        RideKind::Aeroplane | RideKind::Helicopter => {
             let (sin, cos) = ride.heading_rad.sin_cos();
             let velocity = DVec3::new(sin * speed_m_s, f64::from(ride.climb_m_s), -cos * speed_m_s);
             let mut flyer = Flyer::new(at, velocity, ride.heading_rad);
             flyer.heading_rad = ride.heading_rad;
+            if ride.kind == RideKind::Helicopter {
+                // It flies level whichever way it climbs.
+                flyer.pitch_rad = 0.0;
+                return Craft::Helicopter {
+                    machine: Helicopter {
+                        flyer,
+                        rotor_share: f64::from(ride.throttle),
+                        turning_rad_s: 0.0,
+                    },
+                    on_ground: ride.on_ground,
+                    wrecked: false,
+                };
+            }
             Craft::Plane {
                 flyer,
                 throttle: f64::from(ride.throttle),
@@ -993,6 +1035,15 @@ mod tests {
             Craft::Plane {
                 flyer,
                 throttle: 0.5,
+                on_ground: false,
+                wrecked: false,
+            },
+            Craft::Helicopter {
+                machine: Helicopter {
+                    flyer,
+                    rotor_share: 1.0,
+                    turning_rad_s: 0.0,
+                },
                 on_ground: false,
                 wrecked: false,
             },

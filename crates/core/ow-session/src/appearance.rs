@@ -99,11 +99,18 @@ pub enum StandIn {
     /// joins the other half at +Z. The size is width, height and length; the
     /// origin is on the rails under its middle.
     Tram,
+    /// A helicopter without its main rotor. The size is the rotor's width,
+    /// the height from the skids to the rotor and the length; the origin is
+    /// at the balance point, with the skids reaching `ground_drop` below it.
+    /// The client adds the rotor, standing still.
+    Helicopter,
+    /// A helicopter whose rotor turns, measured as one that stands still is.
+    HelicopterRunning,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -128,6 +135,8 @@ impl StandIn {
         Self::Rabbit,
         Self::Sitting,
         Self::Tram,
+        Self::Helicopter,
+        Self::HelicopterRunning,
     ];
 }
 

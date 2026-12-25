@@ -134,16 +134,19 @@ pub enum RideKind {
     Submersible,
     /// An aeroplane.
     Aeroplane,
+    /// A helicopter.
+    Helicopter,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
         Self::Submersible,
         Self::Aeroplane,
+        Self::Helicopter,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -154,6 +157,7 @@ impl RideKind {
             Self::Boat => 3,
             Self::Submersible => 4,
             Self::Aeroplane => 5,
+            Self::Helicopter => 6,
         }
     }
 
@@ -166,6 +170,12 @@ impl RideKind {
     /// of the ground whatever height it left at.
     pub fn keeps_to_the_ground(self) -> bool {
         matches!(self, Self::Motorcycle | Self::Bicycle)
+    }
+
+    /// True for what flies, and so can be told from what stands on the
+    /// ground.
+    pub fn flies(self) -> bool {
+        matches!(self, Self::Aeroplane | Self::Helicopter)
     }
 }
 
@@ -186,9 +196,9 @@ pub struct HandedRide {
     /// How fast it rises, in metres per second. Negative going down.
     pub climb_m_s: f32,
     /// How far its throttle is open, from 0 to 1. Only an aeroplane's
-    /// stays where it is put.
+    /// stays where it is put. A helicopter's is how fast its rotor turns.
     pub throttle: f32,
-    /// True for an aeroplane with its wheels on the ground.
+    /// True for an aeroplane or a helicopter that stands on the ground.
     pub on_ground: bool,
 }
 
@@ -367,7 +377,7 @@ impl Handover {
                     || !(MIN_HANDED_HEIGHT_M..=MAX_HANDED_HEIGHT_M).contains(&ride.height_m)
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
                     || !(0.0..=1.0).contains(&ride.throttle)
-                    || (ride.on_ground && kind != RideKind::Aeroplane)
+                    || (ride.on_ground && !kind.flies())
                     || car.is_some()
                 {
                     return Err(HandoverError::OutOfRange);
@@ -562,7 +572,7 @@ mod tests {
                 height_m: 31.5,
                 climb_m_s: -2.0,
                 throttle: 0.75,
-                on_ground: kind == RideKind::Aeroplane,
+                on_ground: kind.flies(),
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -583,8 +593,8 @@ mod tests {
                 }
                 assert!(Handover::decode(&bad.encode(42)).is_err());
             }
-            // Only a boat or a submersible goes astern, and only an
-            // aeroplane has wheels to be on.
+            // Only a boat or a submersible goes astern, and only what
+            // flies is told from what stands.
             let mut astern = rider.clone();
             let mut wheels = rider.clone();
             if let (Some(back), Some(down)) = (&mut astern.ride, &mut wheels.ride) {
@@ -595,10 +605,7 @@ mod tests {
                 Handover::decode(&astern.encode(42)).is_ok(),
                 matches!(kind, RideKind::Boat | RideKind::Submersible)
             );
-            assert_eq!(
-                Handover::decode(&wheels.encode(42)).is_ok(),
-                kind == RideKind::Aeroplane
-            );
+            assert_eq!(Handover::decode(&wheels.encode(42)).is_ok(), kind.flies());
             // Nobody both drives and rides.
             let mut both = rider.clone();
             both.car = Some(HandedCar {

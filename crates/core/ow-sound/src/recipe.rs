@@ -35,6 +35,8 @@ pub enum Recipe {
     Outboard,
     /// A light aeroplane's engine and propeller.
     Propeller,
+    /// A helicopter's engine and rotor.
+    Rotor,
     /// A jetpack.
     Jet,
     /// A submersible's electric motor, heard from inside.
@@ -183,7 +185,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 69] = [
+        const PLAIN: [Recipe; 70] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -198,6 +200,7 @@ impl Recipe {
             Motorcycle,
             Outboard,
             Propeller,
+            Rotor,
             Jet,
             Thrusters,
             Freewheel,
@@ -271,6 +274,7 @@ impl Recipe {
                 | Motorcycle
                 | Outboard
                 | Propeller
+                | Rotor
                 | Jet
                 | Thrusters
                 | Freewheel
@@ -316,6 +320,7 @@ impl Recipe {
             Motorcycle => 92.0,
             Outboard => 92.0,
             Propeller => 112.0,
+            Rotor => 110.0,
             Jet => 118.0,
             Thrusters => 60.0,
             Freewheel => 54.0,
@@ -396,6 +401,7 @@ impl Recipe {
             Motorcycle => 3_000.0,
             Outboard => 3_000.0,
             Propeller => 2_400.0,
+            Rotor => 410.0,
             Freewheel => 5.0,
             Tyres | TyresWet => 14.0,
             Coaster => 14.0,
@@ -461,6 +467,7 @@ impl Recipe {
             Motorcycle => engine((60.0, 700.0)),
             Outboard => engine((140.0, 1_200.0)),
             Propeller => engine((80.0, 700.0)),
+            Rotor => engine((40.0, 700.0)),
             Jet => like((1.5, 6.0), (250.0, 3_000.0), (0.1, 1.0)),
             Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
             Freewheel => like((1.0, 4.0), (1_500.0, 7_000.0), (0.02, 1.0)),
@@ -612,6 +619,7 @@ impl Recipe {
             Quake => "the ground rumbling",
             Jet => "a jetpack",
             Propeller => "an aeroplane",
+            Rotor => "a helicopter",
             _ => return None,
         })
     }
@@ -718,6 +726,7 @@ mod tests {
             Bark,
             Horn,
             Propeller,
+            Rotor,
             Jet,
             ThunderNear,
         ];

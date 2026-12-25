@@ -14,8 +14,8 @@ use crate::play::server::craft::{GRIP_HEIGHT_M, GearRules, attitude, frame_under
 use crate::play::server::weather::wind_of;
 use ow_character::Rope;
 use ow_flight::{
-    Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Jetpack,
-    JetpackControls, air_density_kg_m3, heading_of,
+    Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
+    HelicopterControls, Jetpack, JetpackControls, air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat};
@@ -70,6 +70,17 @@ pub(crate) fn plane_controls(input: &PlayerInput, throttle: &mut f64, dt: f64) -
         brake: key(input.forward < 0.0 && *throttle <= 0.0),
         pitch: KEY_PITCH * (key(input.jump) - key(input.crouch)),
         roll: f64::from(input.right),
+    }
+}
+
+/// What a pilot's keys ask of a helicopter: W and S lean it, A and D turn
+/// it, and Space and C work the collective.
+pub(crate) fn helicopter_controls(input: &PlayerInput) -> HelicopterControls {
+    HelicopterControls {
+        forward: f64::from(input.forward),
+        turn: f64::from(input.right),
+        climb: key(input.jump) - key(input.crouch),
+        engine: true,
     }
 }
 
@@ -159,6 +170,7 @@ enum Shadow {
         flyer: Flyer,
         throttle: f64,
     },
+    Helicopter(Helicopter),
     Wingsuit(Flyer),
     Canopy(Canopy),
     Freefall {
@@ -256,6 +268,13 @@ impl Shadow {
                 flyer,
                 throttle: 0.0,
             },
+            PlayerActivity::Helicopter => Self::Helicopter(Helicopter {
+                flyer,
+                // Off the ground it turns at full speed. On the ground the
+                // server says when it is up.
+                rotor_share: if status.above_m > 0.0 { 1.0 } else { 0.0 },
+                turning_rad_s: 0.0,
+            }),
             PlayerActivity::Wingsuit => Self::Wingsuit(flyer),
             PlayerActivity::Parachute => {
                 Self::Canopy(Canopy::open(position, velocity, heading_rad))
@@ -303,6 +322,7 @@ impl Shadow {
     fn is_for(&self, activity: PlayerActivity, now_pedalled: bool) -> bool {
         match (self, activity) {
             (Self::Plane { .. }, PlayerActivity::Flying)
+            | (Self::Helicopter(_), PlayerActivity::Helicopter)
             | (Self::Wingsuit(_), PlayerActivity::Wingsuit)
             | (Self::Canopy(_), PlayerActivity::Parachute)
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
@@ -318,6 +338,7 @@ impl Shadow {
     fn position(&self) -> DVec3 {
         match self {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => flyer.position,
+            Self::Helicopter(craft) => craft.flyer.position,
             Self::Canopy(canopy) => canopy.position,
             Self::Freefall { fall, .. } => fall.position,
             Self::Jetpack { pack, .. } => pack.position,
@@ -330,6 +351,9 @@ impl Shadow {
     fn turned(&self) -> Turned {
         match self {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
+                (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
+            }
+            Self::Helicopter(Helicopter { flyer, .. }) => {
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
             }
             Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
@@ -348,7 +372,9 @@ impl Shadow {
     fn put(&mut self, at: DVec3, to: Turned, faster: DVec3) {
         let along = faster.dot(ahead(to.0));
         match self {
-            Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
+            Self::Plane { flyer, .. }
+            | Self::Wingsuit(flyer)
+            | Self::Helicopter(Helicopter { flyer, .. }) => {
                 flyer.position = at;
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad) = to;
                 flyer.velocity += faster;
@@ -410,6 +436,13 @@ impl Shadow {
                 let wind = if grounded { DVec3::ZERO } else { wind };
                 let wing = rules.plane.wing();
                 flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
+            }
+            Self::Helicopter(craft) => {
+                let controls = helicopter_controls(input);
+                if around.rest_m.is_none() {
+                    craft.rotor_share = 1.0;
+                }
+                craft.step(dt, &rules.helicopter, &controls, wind, around.rest_m);
             }
             Self::Wingsuit(suit) => {
                 let controls = wingsuit_controls(input);
@@ -557,6 +590,7 @@ impl CraftLead {
         matches!(
             activity,
             PlayerActivity::Flying
+                | PlayerActivity::Helicopter
                 | PlayerActivity::Wingsuit
                 | PlayerActivity::Parachute
                 | PlayerActivity::Freefall

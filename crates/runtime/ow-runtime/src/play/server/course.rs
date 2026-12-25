@@ -107,6 +107,15 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
             *throttle,
             *on_ground,
         ),
+        Craft::Helicopter {
+            machine, on_ground, ..
+        } => (
+            machine.flyer.heading_rad,
+            machine.flyer.pitch_rad,
+            machine.flyer.bank_rad,
+            machine.rotor_share,
+            *on_ground,
+        ),
         Craft::Boat(boat) => (boat.heading_rad, 0.0, 0.0, 0.0, false),
         Craft::Bike(bike) | Craft::Cycle(bike) => {
             (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false)
@@ -130,6 +139,16 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
             flyer.pitch_rad = mark.pitch_rad;
             flyer.bank_rad = mark.bank_rad;
             *throttle = mark.throttle;
+            *on_ground = mark.on_ground;
+        }
+        Craft::Helicopter {
+            machine, on_ground, ..
+        } => {
+            machine.flyer.velocity = mark.velocity;
+            machine.flyer.heading_rad = mark.heading_rad;
+            machine.flyer.pitch_rad = mark.pitch_rad;
+            machine.flyer.bank_rad = mark.bank_rad;
+            machine.rotor_share = mark.throttle;
             *on_ground = mark.on_ground;
         }
         Craft::Boat(boat) => {

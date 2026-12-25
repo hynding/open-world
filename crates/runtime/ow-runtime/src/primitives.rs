@@ -1,6 +1,7 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
 use crate::car_mesh::push_car;
+use crate::helicopter_mesh::push_helicopter;
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -655,6 +656,9 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
+        StandIn::Helicopter | StandIn::HelicopterRunning => {
+            push_helicopter(&mut mesh, size, floor, color);
+        }
         StandIn::Plane => {
             let top = floor + h;
             let body_h = h * 0.45;
@@ -1216,6 +1220,7 @@ mod figure_tests {
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
+            (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 1.0),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),

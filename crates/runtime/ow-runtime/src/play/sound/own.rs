@@ -218,6 +218,13 @@ impl Own {
                 );
                 air_db = Some(-12.0);
             }
+            PlayerActivity::Helicopter => {
+                hold(
+                    "own engine",
+                    Sounding::here(Recipe::Rotor).louder(IN_PLANE_DB),
+                );
+                air_db = Some(-12.0);
+            }
             PlayerActivity::Boating => {
                 let recipe = Recipe::Outboard;
                 hold(

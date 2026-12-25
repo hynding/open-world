@@ -39,6 +39,8 @@ pub(super) const HURTS_MOST: f64 = 0.7;
 const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
 /// The same for an aeroplane: its nose and body, not its wings.
 const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
+/// The same for a helicopter: its cabin, not its tail or rotor.
+const HELICOPTER_SIZE_M: (f32, f32) = (1.6, 4.0);
 /// The same for a boat.
 const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
 
@@ -142,6 +144,7 @@ impl PlayServer {
                 Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
                 Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
+                Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
                 Craft::Sub(_) => return None,
             };

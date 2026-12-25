@@ -691,13 +691,19 @@ impl Hud {
             | PlayerActivity::OnCarousel => {
                 format!("{:.0} km/h", status.speed_m_s.abs() * 3.6)
             }
-            activity if activity == PlayerActivity::Flying || activity.airborne() => {
+            activity
+                if matches!(
+                    activity,
+                    PlayerActivity::Flying | PlayerActivity::Helicopter
+                ) || activity.airborne() =>
+            {
                 // Speed along the path, height over the ground or sea, and
                 // the rate of climb or descent.
                 let mut line = format!(
                     "{}  {:.0} km/h   {:.0} m up   {:+.1} m/s",
                     match activity {
                         PlayerActivity::Flying => "Flying",
+                        PlayerActivity::Helicopter => "Helicopter",
                         PlayerActivity::Freefall => "Freefall",
                         PlayerActivity::Wingsuit => "Wingsuit",
                         PlayerActivity::Parachute => "Parachute",

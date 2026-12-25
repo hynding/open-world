@@ -10,14 +10,16 @@ use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
     bike_controls, boat_controls, canopy_controls, freefall_controls, freefall_pitch_rad,
-    jetpack_controls, plane_controls, stand_on_jets, sub_controls, wingsuit_controls,
+    helicopter_controls, jetpack_controls, plane_controls, stand_on_jets, sub_controls,
+    wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
 use ow_entity::Entity;
 use ow_flight::{
-    Canopy, CanopyRules, FlightControls, Flyer, Freefall, FreefallRules, Jetpack, JetpackRules,
-    PlaneRules, WingsuitRules, air_density_kg_m3, heading_of,
+    Canopy, CanopyRules, FlightControls, Flyer, Freefall, FreefallRules, Helicopter,
+    HelicopterControls, HelicopterRules, Jetpack, JetpackRules, PlaneRules, WingsuitRules,
+    air_density_kg_m3, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::GearKind;
@@ -45,6 +47,9 @@ const PLANE_REACH_M: f64 = 7.0;
 const DISMOUNT_SPEED_M_S: f64 = 3.0;
 /// Where the aeroplane is parked: metres ahead and to the right of the start.
 const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
+/// Where the helicopter is parked: metres ahead and to the right of the
+/// start, a good way behind the aeroplane.
+const HELICOPTER_PARKED_AT_M: (f64, f64) = (-18.0, 32.0);
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
 const BIKE_PARKED_AT_M: (f64, f64) = (2.0, -5.5);
 /// Where the bicycle is parked: metres ahead and to the right of the start.
@@ -81,6 +86,18 @@ const RUNWAY_NORMAL_Y: f32 = 0.9;
 const LANDING_BANK_RAD: f64 = 0.45;
 /// The colour of the aeroplane.
 const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
+/// The colour of the helicopter.
+const HELICOPTER_COLOR: [f32; 4] = [0.55, 0.07, 0.06, 1.0];
+/// The share of its working speed from which a rotor is drawn turning and
+/// breaks on what it meets.
+const ROTOR_TURNS_SHARE: f64 = 0.05;
+/// Half the side of the square swept for a rotor, as a share of its radius.
+const ROTOR_SWEPT_SHARE: f64 = 0.8;
+/// Half the thickness of what is swept for a rotor, in metres.
+const ROTOR_THICK_M: f32 = 0.1;
+/// How hard someone in a helicopter is thrown about when its rotor hits
+/// something, as a speed in metres per second.
+const ROTOR_STRUCK_M_S: f64 = 9.0;
 /// The colour of the boat.
 const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The colour of the motorcycle.
@@ -277,6 +294,7 @@ pub(crate) struct GearRules {
     pub(crate) jetpack: JetpackRules,
     pub(crate) grapple: GrappleRules,
     pub(crate) plane: PlaneRules,
+    pub(crate) helicopter: HelicopterRules,
     pub(crate) boat: BoatRules,
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
@@ -294,6 +312,7 @@ impl GearRules {
                 jetpack: JetpackRules::arcade(),
                 grapple: GrappleRules::arcade(),
                 plane: PlaneRules::arcade(),
+                helicopter: HelicopterRules::arcade(),
                 boat: BoatRules::arcade(),
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
@@ -307,6 +326,7 @@ impl GearRules {
                 jetpack: JetpackRules::realistic(),
                 grapple: GrappleRules::realistic(),
                 plane: PlaneRules::realistic(),
+                helicopter: HelicopterRules::realistic(),
                 boat: BoatRules::realistic(),
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
@@ -323,6 +343,7 @@ impl GearRules {
         self.jetpack.apply(rules)?;
         self.grapple.apply(rules)?;
         self.plane.apply(rules)?;
+        self.helicopter.apply(rules)?;
         self.boat.apply(rules)?;
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
@@ -338,6 +359,7 @@ impl GearRules {
             self.jetpack.rule_set(),
             self.grapple.rule_set(),
             self.plane.rule_set(),
+            self.helicopter.rule_set(),
             self.boat.rule_set(),
             self.bike.rule_set(),
             self.bicycle.rule_set(),
@@ -411,6 +433,11 @@ pub(super) enum Craft {
         on_ground: bool,
         wrecked: bool,
     },
+    Helicopter {
+        machine: Helicopter,
+        on_ground: bool,
+        wrecked: bool,
+    },
     Boat(Boat),
     Bike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
@@ -422,6 +449,7 @@ impl Craft {
     fn activity(&self) -> PlayerActivity {
         match self {
             Self::Plane { .. } => PlayerActivity::Flying,
+            Self::Helicopter { .. } => PlayerActivity::Helicopter,
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Bike(_) | Self::Cycle(_) => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
@@ -431,6 +459,7 @@ impl Craft {
     pub(super) fn velocity(&self) -> DVec3 {
         match self {
             Self::Plane { flyer, .. } => flyer.velocity,
+            Self::Helicopter { machine, .. } => machine.flyer.velocity,
             Self::Boat(boat) => boat.velocity(),
             Self::Bike(bike) | Self::Cycle(bike) => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
@@ -440,12 +469,82 @@ impl Craft {
     fn name(&self) -> &'static str {
         match self {
             Self::Plane { .. } => "fly",
+            Self::Helicopter { .. } => "fly the helicopter",
             Self::Boat(_) => "take the boat",
             Self::Bike(_) => "ride",
             Self::Cycle(_) => "ride the bicycle",
             Self::Sub(_) => "take the submersible",
         }
     }
+}
+
+impl Craft {
+    /// A helicopter standing with its rotor still and its balance point
+    /// `height_m` metres up.
+    pub(super) fn parked_helicopter(height_m: f64, heading_rad: f64) -> Self {
+        Self::Helicopter {
+            machine: Helicopter::new(DVec3::new(0.0, height_m, 0.0), heading_rad),
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
+    /// The compass direction it points, in radians.
+    fn heading_rad(&self) -> f64 {
+        match self {
+            Self::Plane { flyer, .. } => flyer.heading_rad,
+            Self::Helicopter { machine, .. } => machine.flyer.heading_rad,
+            Self::Boat(boat) => boat.heading_rad,
+            Self::Bike(bike) | Self::Cycle(bike) => bike.heading_rad,
+            Self::Sub(sub) => sub.heading_rad,
+        }
+    }
+
+    /// How high its place is above the ground it stands on, in metres.
+    fn stands_m(&self, gear: &GearRules) -> f64 {
+        match self {
+            Self::Plane { .. } => gear.plane.gear_height_m,
+            Self::Helicopter { .. } => gear.helicopter.gear_height_m,
+            _ => 0.0,
+        }
+    }
+
+    /// Leaves the engine idling, for what keeps its throttle where it is
+    /// put.
+    fn close_throttle(&mut self) {
+        if let Self::Plane { throttle, .. } = self {
+            *throttle = 0.0;
+        }
+    }
+}
+
+/// The figure of a helicopter whose rotor turns, or stands still.
+fn running(turns: bool) -> StandIn {
+    if turns {
+        StandIn::HelicopterRunning
+    } else {
+        StandIn::Helicopter
+    }
+}
+
+/// Whether the rotor of a helicopter at `from` meets something solid as it
+/// moves by `motion`. Unlike the cabin it breaks on a ceiling too.
+fn rotor_strikes(
+    around: &Around<'_>,
+    rules: &HelicopterRules,
+    from: DVec3,
+    heading_rad: f64,
+    motion: DVec3,
+) -> bool {
+    let half = (rules.rotor_radius_m * ROTOR_SWEPT_SHARE) as f32;
+    let disc = Shape::Cuboid {
+        half_extents_m: Vec3::new(half, ROTOR_THICK_M, half),
+    };
+    let hub = from + DVec3::new(0.0, rules.rotor_above_m(), 0.0);
+    let rotation = Hull::rotation(&around.frame, heading_rad);
+    around
+        .sweep_shape(&disc, hub, rotation, motion)
+        .is_some_and(|(met, _)| met.distance_m > 0.0 && motion.dot(met.normal.as_dvec3()) < 0.0)
 }
 
 /// One such vehicle in the world.
@@ -599,7 +698,11 @@ impl PlayServer {
             // Only offered while it can be done: nobody steps off at speed.
             let slow = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
             return Some(match unit.craft {
-                Craft::Plane { on_ground, .. } if !on_ground => "Press E to jump out".to_owned(),
+                Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. }
+                    if !on_ground =>
+                {
+                    "Press E to jump out".to_owned()
+                }
                 Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
                 _ if slow => "Press E to get out".to_owned(),
                 _ => String::new(),
@@ -634,7 +737,7 @@ impl PlayServer {
             .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
             .filter(|(index, distance)| {
                 let reach = match self.crafts[*index].craft {
-                    Craft::Plane { .. } => PLANE_REACH_M,
+                    Craft::Plane { .. } | Craft::Helicopter { .. } => PLANE_REACH_M,
                     _ => CRAFT_REACH_M,
                 };
                 *distance <= reach
@@ -689,6 +792,28 @@ impl PlayServer {
                             on_ground: true,
                             wrecked: false,
                         },
+                        place,
+                        heading,
+                    );
+                }
+            }
+        }
+
+        if !self.craft_spawned[5] {
+            let at = spot(HELICOPTER_PARKED_AT_M.0, HELICOPTER_PARKED_AT_M.1);
+            let rules = self.gear.helicopter;
+            if rules.present < 0.5 {
+                self.craft_spawned[5] = true;
+            } else if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
+                && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            {
+                self.craft_spawned[5] = true;
+                if height > sea + 0.5 {
+                    let height_m = height + rules.gear_height_m;
+                    let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
+                    self.add_craft(
+                        context,
+                        Craft::parked_helicopter(height_m, heading),
                         place,
                         heading,
                     );
@@ -855,6 +980,7 @@ impl PlayServer {
                 color: PLANE_COLOR,
                 ground_drop: self.gear.plane.gear_height_m as f32,
             },
+            Craft::Helicopter { .. } => self.helicopter_look(false),
             Craft::Boat(_) => Appearance::Figure {
                 kind: StandIn::Boat,
                 size: Vec3::new(
@@ -912,6 +1038,21 @@ impl PlayServer {
             place,
         });
         self.crafts.len() - 1
+    }
+
+    /// How the helicopter is drawn.
+    fn helicopter_look(&self, turns: bool) -> Appearance {
+        let rules = &self.gear.helicopter;
+        Appearance::Figure {
+            kind: running(turns),
+            size: Vec3::new(
+                (rules.rotor_radius_m * 2.0) as f32,
+                rules.height_m as f32,
+                rules.length_m as f32,
+            ),
+            color: HELICOPTER_COLOR,
+            ground_drop: rules.gear_height_m as f32,
+        }
     }
 
     /// Takes a vehicle whose rider went to a neighbouring server out of
@@ -985,6 +1126,8 @@ impl PlayServer {
             return;
         };
         let velocity = unit.craft.velocity();
+        let heading_rad = unit.craft.heading_rad();
+        let stands_m = unit.craft.stands_m(&self.gear);
         let frame = frame_under(unit.place);
         let facing = player.character.facing_rad;
         let fresh = |player: &mut Player, rules| {
@@ -999,28 +1142,23 @@ impl PlayServer {
             player.character.air_s = air_s;
         };
         match &mut unit.craft {
-            Craft::Plane {
-                flyer,
-                throttle,
-                on_ground,
-                ..
-            } => {
+            Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. } => {
                 if *on_ground {
                     if velocity.length() > DISMOUNT_SPEED_M_S {
                         return;
                     }
                     // Out of the left-hand door, onto the ground.
-                    let (_, _, right) = flyer.axes();
+                    let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
                     let beside = DVec3::new(0.0, unit.place.height_m, 0.0) - right * 3.0;
                     let mut place = place_of(&frame, beside);
                     place.height_m = self
                         .ground
                         .height_m(place.latitude_rad, place.longitude_rad)
-                        .unwrap_or(place.height_m - self.gear.plane.gear_height_m);
+                        .unwrap_or(place.height_m - stands_m);
                     fresh(player, &self.character_rules);
                     player.place = place;
                 } else {
-                    // Out into the air, a little below the aeroplane.
+                    // Out into the air, a little below.
                     let mut place = unit.place;
                     place.height_m -= 1.5;
                     fresh(player, &self.character_rules);
@@ -1029,7 +1167,7 @@ impl PlayServer {
                         DVec3::new(0.0, place.height_m, 0.0),
                         velocity,
                     )));
-                    *throttle = 0.0;
+                    unit.craft.close_throttle();
                 }
             }
             Craft::Sub(sub) => {
@@ -1332,6 +1470,105 @@ impl PlayServer {
                         attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
                     )
                 }
+                Craft::Helicopter {
+                    machine,
+                    on_ground,
+                    wrecked,
+                } => {
+                    let rules = gear.helicopter;
+                    let from = DVec3::new(0.0, height, 0.0);
+                    machine.flyer.position = from;
+                    let under = surface(&around, 0.0, 0.0, height + 2.0);
+                    if under.is_none() && *on_ground {
+                        continue;
+                    }
+                    let water = under.and_then(|(_, water)| water);
+                    let rest =
+                        under.map(|(ground, water)| water.unwrap_or(ground) + rules.gear_height_m);
+                    let wind = wind_of(
+                        &weather,
+                        under.map_or(UNKNOWN_GROUND_WIND_HEIGHT_M, |(ground, water)| {
+                            height - water.unwrap_or(ground)
+                        }),
+                    );
+                    let controls = match input {
+                        Some(input) if !*wrecked => helicopter_controls(&input),
+                        // Nobody at the controls: the engine stops.
+                        _ => HelicopterControls::default(),
+                    };
+                    let was_flying = !*on_ground;
+                    let turning = machine.rotor_share > ROTOR_TURNS_SHARE;
+                    let report = machine.step(
+                        dt,
+                        &rules,
+                        &controls,
+                        if *on_ground { DVec3::ZERO } else { wind },
+                        rest,
+                    );
+                    *on_ground = report.on_ground;
+                    let motion = machine.flyer.position - from;
+                    let feet = from - DVec3::new(0.0, rules.gear_height_m, 0.0);
+                    let speed = machine.flyer.velocity.length();
+                    let heading_rad = machine.flyer.heading_rad;
+                    let mut broken = None;
+                    if let Some(met) = against_walls(&around, feet, motion) {
+                        machine.flyer.position = from + met.moved;
+                        machine.flyer.velocity =
+                            DVec3::new(0.0, machine.flyer.velocity.y.min(0.0), 0.0);
+                        if speed > PLANE_BUMP_M_S {
+                            broken = Some((format!("hit a wall at {speed:.0} m/s"), speed));
+                        }
+                    }
+                    if turning
+                        && !*wrecked
+                        && rotor_strikes(&around, &rules, from, heading_rad, motion)
+                    {
+                        machine.flyer.position = from;
+                        machine.flyer.velocity = DVec3::ZERO;
+                        broken = Some((
+                            "put its rotor into something".to_owned(),
+                            speed.max(ROTOR_STRUCK_M_S),
+                        ));
+                    }
+                    if report.on_ground && broken.is_none() {
+                        let level = around
+                            .ground(0.0, 0.0, height + 2.0)
+                            .map_or(1.0, |ground| ground.normal.y);
+                        if water.is_some() {
+                            broken = Some(("came down in the water".to_owned(), 0.0));
+                        } else if let Some(sink) = report
+                            .touchdown_m_s
+                            .filter(|sink| *sink > rules.safe_touchdown_m_s)
+                        {
+                            broken = Some((format!("came down at {sink:.0} m/s"), sink));
+                        } else if was_flying && level < RUNWAY_NORMAL_Y {
+                            broken = Some(("tipped over on a slope".to_owned(), speed));
+                        }
+                    }
+                    if let Some((how, felt_m_s)) = broken.filter(|_| !*wrecked) {
+                        *wrecked = true;
+                        machine.rotor_share = 0.0;
+                        machine.flyer.velocity = DVec3::ZERO;
+                        told.push(format!("a helicopter {how}"));
+                        if let Some(peer) = unit.rider {
+                            thrown.push((peer, index, felt_m_s));
+                        }
+                    }
+                    let turns = machine.rotor_share > ROTOR_TURNS_SHARE;
+                    if let Some(Appearance::Figure { kind, .. }) =
+                        context.world.get_mut::<Appearance>(unit.entity)
+                    {
+                        let wanted = running(turns);
+                        if *kind != wanted {
+                            *kind = wanted;
+                        }
+                    }
+                    let flyer = &machine.flyer;
+                    (
+                        flyer.position,
+                        attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
+                    )
+                }
                 Craft::Boat(boat) => {
                     boat.position = DVec3::new(0.0, height, 0.0);
                     let at = unit.place;
@@ -1578,10 +1815,7 @@ impl PlayServer {
                     .height_m(player.place.latitude_rad, player.place.longitude_rad)
                     .unwrap_or(player.place.height_m)
                     .max(self.config.ocean.level_m(seconds));
-                let drop = match unit.craft {
-                    Craft::Plane { .. } => gear.plane.gear_height_m,
-                    _ => 0.0,
-                };
+                let drop = unit.craft.stands_m(&gear);
                 player.above_m = (player.place.height_m - drop - floor).max(0.0) as f32;
                 if matches!(unit.craft, Craft::Sub(_)) {
                     // Under the surface it is a depth: below nothing.
