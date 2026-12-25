@@ -8,8 +8,11 @@
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
 use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
+use crate::play::ground::Open;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
+use ow_built::DOOR_STEP_M;
+use ow_destruction::{Condition, MOST_DOOR_STEPS, ObjectKey, ObjectKind};
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Inventory, money_text};
@@ -20,6 +23,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// How often tiles that have come are looked through for doors, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
+/// How far before a front door the ground its steps lead to is measured, and
+/// how far below the door that ground may be when the door is shut, in metres.
+const BEFORE_DOOR_M: f64 = 1.5;
+const FALL_BEFORE_DOOR_M: f64 = 0.7;
+/// A front door is not shut while somebody is within this of it, in metres:
+/// they may be inside.
+const SHUT_BEYOND_M: f64 = 35.0;
+/// Someone who carries on this near their own front door is at home, in
+/// metres.
+const AT_HOME_WITHIN_M: f64 = 25.0;
 /// Two doors nearer than this are the same one, in metres.
 const SAME_DOOR_M: f64 = 1.0;
 
@@ -32,6 +45,21 @@ pub(in crate::play::server) struct House {
     outward_rad: f64,
     /// How much floor it has, in square metres.
     floor_m2: f64,
+    /// Which building of its tile it is.
+    building: u32,
+    /// How much higher its doorway could be, in metres.
+    rises_m: f64,
+    /// How people walk in. `None` until the ground there has come.
+    way_in: Option<WayIn>,
+}
+
+/// How people walk into a house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WayIn {
+    /// Up this many steps more than its shut door has.
+    Up(u32),
+    /// Not at all: it stands on too steep ground.
+    None,
 }
 
 /// What a player is doing at the door of a house.
@@ -54,6 +82,8 @@ pub struct HouseWatch {
     pub doors: Vec<(Geodetic, f64)>,
     /// How many houses the players here own.
     pub owned: usize,
+    /// How many houses can be walked into.
+    pub open: usize,
 }
 
 /// The houses of the tiles the session holds.
@@ -122,10 +152,15 @@ impl PlayServer {
                         ),
                         outward_rad: door.outward_rad,
                         floor_m2: door.floor_m2,
+                        building: door.building,
+                        rises_m: door.rises_m,
+                        way_in: None,
                     })
                     .collect()
             });
         }
+        self.open_homes(context);
+        let found = &self.houses.found;
         context.world.insert_resource(HouseWatch {
             doors: found
                 .values()
@@ -133,7 +168,120 @@ impl PlayServer {
                 .map(|house| (house.door, house.outward_rad))
                 .collect(),
             owned: self.players.values().map(|player| player.homes.len()).sum(),
+            open: self
+                .houses
+                .found
+                .iter()
+                .flat_map(|(tile, houses)| houses.iter().map(|house| (*tile, house.building)))
+                .filter(|(tile, building)| self.ground.stands_open(*tile, *building))
+                .count(),
         });
+    }
+
+    /// How many steps the front door of a house must be higher for its floor
+    /// to lie over the ground, or that nobody could walk in. `None` while some
+    /// of that ground has not come.
+    fn steps_to(&self, tile: TileId, house: &House) -> Option<WayIn> {
+        let building = self
+            .ground
+            .built_tiles()
+            .find(|held| held.id == tile)?
+            .buildings
+            .get(house.building as usize)?;
+        let corners = building.footprint.len().max(1) as f64;
+        let (mut north, mut east) = (0.0, 0.0);
+        let mut highest_m = f64::NEG_INFINITY;
+        for corner in &building.footprint {
+            let (latitude, longitude) = (
+                corner.latitude_deg.to_radians(),
+                corner.longitude_deg.to_radians(),
+            );
+            highest_m = highest_m.max(self.ground.height_m(latitude, longitude)?);
+            north += latitude / corners;
+            east += longitude / corners;
+        }
+        let (out_east, out_north) = house.outward_rad.sin_cos();
+        let before = super::offset(
+            &LocalFrame::at(house.door),
+            out_east * BEFORE_DOOR_M,
+            out_north * BEFORE_DOOR_M,
+            house.door.height_m,
+        );
+        let before_m = self
+            .ground
+            .height_m(before.latitude_rad, before.longitude_rad)?;
+        highest_m = highest_m
+            .max(self.ground.height_m(north, east)?)
+            .max(before_m);
+        let floor_m = house.door.height_m;
+        let steps = ((highest_m - floor_m) / DOOR_STEP_M).ceil().max(0.0) as u32;
+        let fits = steps <= MOST_DOOR_STEPS
+            && f64::from(steps) * DOOR_STEP_M <= house.rises_m
+            && floor_m - before_m <= FALL_BEFORE_DOOR_M;
+        Some(if fits { WayIn::Up(steps) } else { WayIn::None })
+    }
+
+    /// Opens the front doors of the houses that players own, and shuts those
+    /// of the others once nobody is near.
+    fn open_homes(&mut self, context: &mut ServerContext<'_>) {
+        let owned: Vec<Geodetic> = self
+            .players
+            .values()
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .map(door_of_home)
+            .collect();
+        let mut open: BTreeMap<TileId, Open> = BTreeMap::new();
+        let mut found = std::mem::take(&mut self.houses.found);
+        for (tile, houses) in &mut found {
+            for house in houses {
+                let key = ObjectKey::new(ObjectKind::Building, house.building);
+                let mut condition = self.damage.book.condition(*tile, key);
+                let stands = condition.door_steps();
+                let is_owned = owned
+                    .iter()
+                    .any(|door| apart(*door, house.door).0 < SAME_DOOR_M);
+                if !is_owned && stands.is_none() {
+                    continue;
+                }
+                if house.way_in.is_none() {
+                    house.way_in = self.steps_to(*tile, house);
+                }
+                // Nobody is shut in.
+                let stays = is_owned
+                    || self
+                        .players
+                        .values()
+                        .any(|player| apart(player.place, house.door).0 < SHUT_BEYOND_M);
+                let wanted = match house.way_in {
+                    _ if !stays => None,
+                    Some(WayIn::Up(steps)) => Some(steps),
+                    Some(WayIn::None) => None,
+                    None => stands,
+                };
+                if let Some(steps) = wanted {
+                    let mut door = Condition::AS_BUILT;
+                    door.open_door(steps);
+                    let open = open.entry(*tile).or_default();
+                    open.push((house.building, door.lost_walls));
+                }
+                if wanted == stands {
+                    continue;
+                }
+                condition.shut_door();
+                if let Some(steps) = wanted {
+                    condition.open_door(steps);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "the front door of a player's house stands open",
+                    );
+                }
+                self.damage.book.set(*tile, key, condition);
+            }
+        }
+        self.houses.found = found;
+        self.ground.stand_open(open);
     }
 
     /// Whether a place, in Earth-centred metres, is by the house of someone
@@ -145,6 +293,15 @@ impl PlayServer {
             .flat_map(|player| &player.homes)
             .chain(self.parked.values().flat_map(|parked| &parked.homes))
             .any(|home| door_of_home(home).to_ecef().distance(at) <= within_m)
+    }
+
+    /// Whether the session is carried on from a save made at home.
+    pub(in crate::play::server) fn starts_at_home(&self) -> bool {
+        self.config.load.as_ref().is_some_and(|save| {
+            save.homes
+                .iter()
+                .any(|home| apart(door_of_home(home), self.config.start).0 <= AT_HOME_WITHIN_M)
+        })
     }
 
     /// Whether anyone but this player owns the house with this door.
@@ -161,7 +318,7 @@ impl PlayServer {
     pub(super) fn house_prompt(&self, player: &Player) -> Option<String> {
         let house = self.houses.near(player.place)?;
         Some(if home_at(player, house.door).is_some() {
-            "Press E to go in at home".to_owned()
+            "Press E to rest, store things or sell the house".to_owned()
         } else {
             "Press E to look this house over".to_owned()
         })

@@ -4,12 +4,14 @@
 //! coast. It must come down in pieces, the player must be told so by the
 //! light's number in its tile, and the car must carry on more slowly.
 
+use super::equipment::from_bag;
 use super::{Coast, LEVEL, RATE_HZ, Session, expect, lock};
 use crate::play::DamageWatch;
-use ow_destruction::ObjectKind;
+use ow_built::{BuiltTile, StreetLight, street_lights};
+use ow_destruction::{LAMP_GLASS, ObjectKind};
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, SaveGame};
 
 /// How far north of the start the light stands, in metres: room to get up
 /// to a speed at which posts shear off.
@@ -105,6 +107,86 @@ pub fn check_lamp(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LampRepo
     Ok(report)
 }
 
+/// How far from the foot of the light whoever shoots stands, in metres.
+const SHOOTS_FROM_M: f64 = 7.0;
+/// How high a player holds what they fire, in metres, roughly.
+const HELD_AT_M: f64 = 1.4;
+/// How many shots it may take to hit the lamp.
+const SHOTS_MOST: u32 = 40;
+
+/// Shoots at a street light with a slingshot on the adapter `physics` makes
+/// until its lamp goes out, and reports how many shots that took, or says what
+/// went wrong.
+pub fn check_lamp_shot(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut coast = Coast::new()?;
+    coast.lit_road_north_m = Some(LIGHT_NORTH_M);
+    let at = coast.place(super::LIT_ROAD_EAST_M, LIGHT_NORTH_M);
+    let tile = TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad);
+    let mut lit = BuiltTile::empty(tile);
+    lit.roads.push(coast.lit_road(LIGHT_NORTH_M));
+    let lamp = street_lights(&lit)
+        .first()
+        .map(StreetLight::lamp)
+        .ok_or("the short road has no light")?;
+    let start = coast.place(super::LIT_ROAD_EAST_M, LIGHT_NORTH_M - SHOOTS_FROM_M);
+    let save = SaveGame {
+        latitude_rad: start.latitude_rad,
+        longitude_rad: start.longitude_rad,
+        health: 1.0,
+        belongings: vec![
+            ("slingshot".to_owned(), 1),
+            ("rubber-balls".to_owned(), SHOTS_MOST),
+        ],
+        ..SaveGame::default()
+    };
+    let mut session = Session::start(physics(), coast, |config| {
+        config.start = start;
+        config.load = Some(save);
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.run("the street coming", 1.0)?;
+    from_bag(&mut session, "Slingshot", false)?;
+    let lamp = session.frame.to_local(lamp);
+    let mut shots = 0;
+    while watch(&session).lamps_broken == 0 {
+        expect(shots < SHOTS_MOST, || {
+            format!("{shots} shots did not put the lamp out")
+        })?;
+        let moment = session.run("aiming", 0.5)?;
+        let (east, north) = (lamp.x - moment.east_m, -lamp.z - moment.north_m);
+        let up = lamp.y - (moment.height_m - moment.clearance_m) - HELD_AT_M;
+        // A little higher from one shot to the next, and round again.
+        let above = f64::from(shots % 10) * 0.01;
+        session.set(|input| {
+            input.heading_rad = east.atan2(north) as f32;
+            input.pitch_rad = (up.atan2(east.hypot(north)) + above) as f32;
+        });
+        session.run("turning to it", 0.1)?;
+        session.set(|input| input.strike_presses += 1);
+        shots += 1;
+    }
+    session.run("the glass coming down", 1.0)?;
+    let after = watch(&session);
+    expect(after.lamps_broken == 1 && after.lights_down == 0, || {
+        format!("one lamp and nothing else should be broken: {after:?}")
+    })?;
+    let told = lock(&session.shared)
+        .damage
+        .tile(tile)
+        .is_some_and(|damage| {
+            damage.iter().any(|(key, condition)| {
+                key.kind == ObjectKind::Prop && condition.wall_is_lost(LAMP_GLASS)
+            })
+        });
+    expect(told, || {
+        "the player was not told that the lamp is out".to_owned()
+    })?;
+    Ok(shots)
+}
+
 /// How many things along the street the car must knock down.
 const THINGS_LEAST: u32 = 2;
 
@@ -182,6 +264,12 @@ pub fn check_street_things(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn a_shot_puts_a_street_lamp_out() {
+        let shots = check_lamp_shot(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(shots <= SHOTS_MOST, "{shots}");
+    }
 
     #[test]
     fn a_car_brings_a_street_light_down_and_drives_on() {

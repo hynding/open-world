@@ -11,8 +11,18 @@ pub const DAMAGE_FORMAT_VERSION: u32 = 1;
 /// The four bytes a damage record starts with.
 pub const DAMAGE_MAGIC: [u8; 4] = *b"OWDM";
 use DAMAGE_MAGIC as MAGIC;
-/// The most wall sections a thing's record can name as lost.
-const MOST_WALLS: u32 = 32;
+/// The section of a building's record that says its front door stands open: the
+/// one after its thirty-two sections of wall.
+pub const FRONT_DOOR: u32 = 32;
+/// The most steps up to a front door that a building's record can name.
+pub const MOST_DOOR_STEPS: u32 = 7;
+/// The section of a street light's record that says its lamp is broken.
+pub const LAMP_GLASS: u32 = 0;
+/// The most sections a thing's record can name as lost.
+const MOST_WALLS: u32 = FRONT_DOOR + 1;
+/// How many bits a building's record has: its sections of wall, its front
+/// door, and the steps up to that.
+const RECORD_BITS: u32 = MOST_WALLS + MOST_DOOR_STEPS.count_ones();
 /// A thing with less strength left than this is destroyed, 0 to 1.
 const DESTROYED_BELOW: f32 = 0.01;
 /// The least bytes one thing's record takes.
@@ -88,8 +98,10 @@ pub struct Condition {
     /// True while it is on fire.
     pub burning: bool,
     /// The wall sections that have been knocked out, one bit each,
-    /// counted round the outline from its first corner.
-    pub lost_walls: u32,
+    /// counted round the outline from its first corner; then
+    /// [`FRONT_DOOR`], and in the three bits after it how many steps lead up
+    /// to that. A street light has only [`LAMP_GLASS`].
+    pub lost_walls: u64,
 }
 
 impl Default for Condition {
@@ -155,11 +167,31 @@ impl Condition {
     }
 
     /// Marks wall section `section` as knocked out; sections past the
-    /// thirty-second are not recorded.
+    /// front door are not recorded.
     pub fn lose_wall(&mut self, section: u32) {
         if section < MOST_WALLS {
             self.lost_walls |= 1 << section;
         }
+    }
+
+    /// Has the front door of a building stand open, with this many steps up
+    /// to it from where it was, at most [`MOST_DOOR_STEPS`].
+    pub fn open_door(&mut self, steps: u32) {
+        self.shut_door();
+        self.lose_wall(FRONT_DOOR);
+        self.lost_walls |= u64::from(steps.min(MOST_DOOR_STEPS)) << MOST_WALLS;
+    }
+
+    /// Undoes [`Condition::open_door`].
+    pub fn shut_door(&mut self) {
+        self.lost_walls &= (1 << FRONT_DOOR) - 1;
+    }
+
+    /// How many steps lead up to the front door of a building, if that
+    /// stands open.
+    pub fn door_steps(&self) -> Option<u32> {
+        self.wall_is_lost(FRONT_DOOR)
+            .then_some((self.lost_walls >> MOST_WALLS) as u32 & MOST_DOOR_STEPS)
     }
 
     /// True when wall section `section` has been knocked out.
@@ -171,15 +203,19 @@ impl Condition {
         to.f32(self.integrity);
         to.f32(self.burnt);
         to.bool(self.burning);
-        to.varint(u64::from(self.lost_walls));
+        to.varint(self.lost_walls);
     }
 
     fn read(from: &mut ByteReader<'_>) -> Result<Self, DamageError> {
         let integrity = from.f32()?;
         let burnt = from.f32()?;
         let burning = from.bool()?;
-        let lost_walls = u32::try_from(from.varint()?)
-            .map_err(|_| DamageError::BadValue("a wall record wider than thirty-two sections"))?;
+        let lost_walls = from.varint()?;
+        if lost_walls >> RECORD_BITS != 0 {
+            return Err(DamageError::BadValue(
+                "a wall record wider than thirty-two sections and a door",
+            ));
+        }
         if !(0.0..=1.0).contains(&integrity) || !(0.0..=1.0).contains(&burnt) {
             return Err(DamageError::BadValue("a share outside 0 to 1"));
         }
@@ -490,9 +526,29 @@ mod tests {
         let mut state = Condition::AS_BUILT;
         state.lose_wall(0);
         state.lose_wall(31);
-        state.lose_wall(32);
+        state.lose_wall(33);
         assert!(state.wall_is_lost(0) && state.wall_is_lost(31));
-        assert!(!state.wall_is_lost(1) && !state.wall_is_lost(32));
+        assert!(!state.wall_is_lost(1) && !state.wall_is_lost(33));
+    }
+
+    #[test]
+    fn a_front_door_stands_open_with_its_steps_until_it_is_shut() {
+        let mut state = Condition::AS_BUILT;
+        state.lose_wall(4);
+        assert_eq!(state.door_steps(), None);
+        state.open_door(5);
+        assert_eq!(state.door_steps(), Some(5));
+        state.open_door(2);
+        assert_eq!(state.door_steps(), Some(2));
+        let mut written = ByteWriter::new();
+        state.write(&mut written);
+        let bytes = written.into_bytes();
+        let read = Condition::read(&mut ByteReader::new(&bytes));
+        assert_eq!(read, Ok(state));
+        state.open_door(9);
+        assert_eq!(state.door_steps(), Some(MOST_DOOR_STEPS));
+        state.shut_door();
+        assert!(state.door_steps().is_none() && state.wall_is_lost(4));
     }
 
     #[test]

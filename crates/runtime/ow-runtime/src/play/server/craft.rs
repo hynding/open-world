@@ -845,6 +845,11 @@ impl PlayServer {
         };
         let sea = self.config.ocean.level_m(context.clock.simulated_seconds());
 
+        if self.starts_at_home() {
+            // Nothing but what they left there stands in their doorway.
+            self.craft_spawned[1] = true;
+            self.craft_spawned[4] = true;
+        }
         if !self.craft_spawned[0] {
             let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
             if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)

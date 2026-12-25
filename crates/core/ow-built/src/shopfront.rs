@@ -79,7 +79,7 @@ pub(crate) fn add_shopfronts(
     mesh: &mut BuiltMesh,
     building: &Building,
     places: &[&Place],
-    lost_walls: u32,
+    lost_walls: u64,
 ) {
     let Some(first) = building.footprint.first().copied() else {
         return;

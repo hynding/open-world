@@ -9,7 +9,7 @@
 
 use super::server::{Post, posts_of};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, barriers_mesh, bridges_mesh, buildings_mesh,
+    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, barriers_mesh, bridges_mesh, buildings_solid,
     deck_height_m, house_doors,
 };
 use ow_geo::{Geodetic, TileId};
@@ -96,15 +96,7 @@ impl Collidable for BuiltTile {
     }
 
     fn solid(&self) -> Option<Solid> {
-        let mut mesh = buildings_mesh(self);
-        // Each is measured from the same middle of the tile.
-        for more in [bridges_mesh(self), barriers_mesh(self)] {
-            let first = u32::try_from(mesh.positions.len()).ok()?;
-            mesh.positions.extend(more.positions);
-            let corners = more.indices.iter();
-            mesh.indices.extend(corners.map(|index| index + first));
-        }
-        (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
+        solid_with(self, &[])
     }
 
     fn work_out(&self) -> BuiltWork {
@@ -112,6 +104,43 @@ impl Collidable for BuiltTile {
             posts: posts_of(self),
             parking: Arc::new(ParkingRoom::new(self)),
             doors: house_doors(self),
+        }
+    }
+}
+
+/// What there is to run into in a tile whose houses in `open` have their front
+/// doors standing open.
+fn solid_with(tile: &BuiltTile, open: &[(u32, u64)]) -> Option<Solid> {
+    let mut mesh = buildings_solid(tile, &|index| {
+        let mut open = open.iter().filter(|(building, _)| *building == index);
+        open.next().map_or(0, |(_, record)| *record)
+    });
+    // Each is measured from the same middle of the tile.
+    for more in [bridges_mesh(tile), barriers_mesh(tile)] {
+        let first = u32::try_from(mesh.positions.len()).ok()?;
+        mesh.positions.extend(more.positions);
+        let corners = more.indices.iter();
+        mesh.indices.extend(corners.map(|index| index + first));
+    }
+    (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
+}
+
+/// Gives the physics adapter something that stands where it is, about
+/// `center` in Earth-centred metres.
+fn stand(center: ow_math::DVec3, shape: Shape, physics: &mut dyn PhysicsPort) -> Option<BodyId> {
+    let body = physics
+        .create_body(BodyDesc::new(
+            BodyKind::Static,
+            Transform::from_translation(center),
+        ))
+        .ok()?;
+    let mut collider = ColliderDesc::new(shape);
+    collider.friction = WORLD_FRICTION;
+    match physics.add_collider(body, collider) {
+        Ok(_) => Some(body),
+        Err(_) => {
+            let _ = physics.remove_body(body);
+            None
         }
     }
 }
@@ -414,23 +443,7 @@ impl<T: Collidable> Layer<T> {
             return;
         };
         let physics = &mut *ports.physics;
-        let body = solid.and_then(|(center, shape)| {
-            let body = physics
-                .create_body(BodyDesc::new(
-                    BodyKind::Static,
-                    Transform::from_translation(center),
-                ))
-                .ok()?;
-            let mut collider = ColliderDesc::new(shape);
-            collider.friction = WORLD_FRICTION;
-            match physics.add_collider(body, collider) {
-                Ok(_) => Some(body),
-                Err(_) => {
-                    let _ = physics.remove_body(body);
-                    None
-                }
-            }
-        });
+        let body = solid.and_then(|(center, shape)| stand(center, shape, physics));
         held.0 = Slot::Ready { tile, worked, body };
     }
 
@@ -518,7 +531,24 @@ pub struct GroundTiles {
     built: Layer<BuiltTile>,
     /// The blocks that something else stands in place of.
     cleared: Arc<[crate::Cleared]>,
+    doors: OpenDoors,
     tick: u64,
+}
+
+/// The houses of a tile whose front doors stand open: their numbers, and what
+/// a damage record says of those doors.
+pub(super) type Open = Vec<(u32, u64)>;
+/// What there is to run into in a tile as it is now, with those open.
+type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
+
+/// The front doors that stand open, so that people can walk in.
+#[derive(Default)]
+struct OpenDoors {
+    wanted: BTreeMap<TileId, Open>,
+    /// What the physics adapter has.
+    stand: BTreeMap<TileId, Open>,
+    /// The jobs that are working tiles over.
+    making: BTreeMap<TaskId, TileId>,
 }
 
 impl GroundTiles {
@@ -529,6 +559,7 @@ impl GroundTiles {
             terrain: Layer::new(terrain_layer, state),
             built: Layer::new(built_layer, state),
             cleared: Arc::new([]),
+            doors: OpenDoors::default(),
             tick: 0,
         }
     }
@@ -536,6 +567,89 @@ impl GroundTiles {
     /// Leaves these blocks out of the tiles still to come.
     pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
         self.cleared = cleared.into();
+    }
+
+    /// Has the front doors of these houses, and no others, stand open.
+    pub(super) fn stand_open(&mut self, wanted: BTreeMap<TileId, Open>) {
+        self.doors.wanted = wanted;
+    }
+
+    /// Whether the front door of a house stands open, for whoever would walk
+    /// in.
+    pub(super) fn stands_open(&self, tile: TileId, building: u32) -> bool {
+        let open = self.doors.stand.get(&tile);
+        open.is_some_and(|open| open.iter().any(|(open, _)| *open == building))
+    }
+
+    /// Works the tiles over in which a door is to be opened or shut. Each
+    /// stays as it was until that is done.
+    fn step_doors(
+        &mut self,
+        how: MakeTiles,
+        finished: &mut Vec<(TaskId, TaskOutput)>,
+        ports: &mut GroundPorts<'_>,
+    ) {
+        let mut made: Vec<(TileId, Reworked)> = Vec::new();
+        for (job, output) in std::mem::take(finished) {
+            match self.doors.making.remove(&job) {
+                Some(id) => made.extend(output.downcast::<Reworked>().ok().map(|it| (id, *it))),
+                None => finished.push((job, output)),
+            }
+        }
+        let (tiles, doors) = (&mut self.built.tiles, &mut self.doors);
+        doors.stand.retain(|id, _| {
+            tiles
+                .get(id)
+                .is_some_and(|held| matches!(held.0, Slot::Ready { .. }))
+        });
+        if ports.physics.capabilities().triangle_meshes {
+            let make_ready = ports.physics.shape_maker();
+            let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
+            for (id, (slot, _)) in tiles.iter() {
+                let Slot::Ready { tile, .. } = slot else {
+                    continue;
+                };
+                let none = Open::new();
+                let wanted = doors.wanted.get(id).unwrap_or(&none);
+                if wanted == doors.stand.get(id).unwrap_or(&none)
+                    || doors.making.values().any(|making| making == id)
+                    || made.iter().any(|(ready, _)| ready == id)
+                {
+                    continue;
+                }
+                let (tile, open, make_ready) = (tile.clone(), wanted.clone(), make_ready.clone());
+                let work = move || -> Reworked {
+                    let solid = solid_with(&tile, &open).map(|(center, vertices, indices)| {
+                        let shape = Shape::TriangleMesh { vertices, indices };
+                        (center, make_ready(shape))
+                    });
+                    (open, solid)
+                };
+                if beside {
+                    let job = Box::new(move || Box::new(work()) as TaskOutput);
+                    let job = ports.task.spawn(MAKING_PRIORITY, job);
+                    doors.making.insert(job, *id);
+                } else {
+                    made.push((*id, work()));
+                }
+            }
+        } else {
+            // Nothing is solid, so every door is as good as open.
+            doors.stand.clone_from(&doors.wanted);
+        }
+        for (id, (open, solid)) in made {
+            let Some((Slot::Ready { body, .. }, _)) = tiles.get_mut(&id) else {
+                continue;
+            };
+            let old = std::mem::replace(
+                body,
+                solid.and_then(|(center, shape)| stand(center, shape, ports.physics)),
+            );
+            if let Some(old) = old {
+                let _ = ports.physics.remove_body(old);
+            }
+            doors.stand.insert(id, open);
+        }
     }
 
     /// Streams the tiles around each of `places` and drops the ones no
@@ -570,6 +684,7 @@ impl GroundTiles {
             &mut ports,
             Arc::new(move |tile| crate::landmarks::make_room(tile, &cleared)),
         );
+        self.step_doors(how, &mut finished, &mut ports);
         self.terrain
             .forget_old(self.tick, ports.geodata, ports.physics);
         self.built

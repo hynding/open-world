@@ -1588,10 +1588,12 @@ impl PlayServer {
         if let (Some(index), Some(car)) = (index, kept) {
             self.fit_car(index, car.fit);
         }
+        let starts_at_home = self.starts_at_home();
         let physics = context.ports.physics.as_mut();
 
-        // Loose objects need something to rest on.
-        if !physics.capabilities().collisions {
+        // Loose objects need something to rest on, and do not lie about
+        // where people live.
+        if !physics.capabilities().collisions || starts_at_home {
             return;
         }
         let crate_color = [0.55, 0.38, 0.2, 1.0];

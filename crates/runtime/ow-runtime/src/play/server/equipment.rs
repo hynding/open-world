@@ -8,6 +8,7 @@
 //! whoever it hits is in `town::aim`.
 
 use super::craft::GRIP_HEIGHT_M;
+use super::damage::StandingKey;
 use super::town::{Arrival, Target};
 use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
@@ -274,6 +275,8 @@ enum Met {
     Someone(Target, f64),
     /// An animal, which nothing hurts.
     Animal,
+    /// The lamp of a street light.
+    Lamp(StandingKey),
     /// A surface with a unit normal in the shot's frame, and whose it is
     /// when it is a body's.
     Surface(DVec3, Option<BodyId>),
@@ -418,6 +421,12 @@ impl PlayServer {
             .wildlife
             .shot_meets(&flying.frame, (from, to))
             .map(|share| (share, Met::Animal));
+        let lamp = flying
+            .strike
+            .is_some()
+            .then(|| self.damage.lamp_met(&flying.frame, (from, to)))
+            .flatten()
+            .map(|(share, key)| (share, Met::Lamp(key)));
         let way = to - from;
         let far = way.length();
         let physics = context.ports.physics.as_ref();
@@ -462,7 +471,7 @@ impl PlayServer {
                     )
                 })
         };
-        [someone, animal, solid, ground]
+        [someone, animal, lamp, solid, ground]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -541,6 +550,15 @@ impl PlayServer {
                     if flying.strike.take() == Some(Strike::Paint) {
                         return false;
                     }
+                    flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                    flying.shot.position =
+                        at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
+                Met::Lamp(key) => {
+                    let blow = (flying.mass_kg, going.length());
+                    self.lamp_is_hit(flying.by, key, blow, context);
+                    // It has met the one lamp it could break.
+                    flying.strike = None;
                     flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
                     flying.shot.position =
                         at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
