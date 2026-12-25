@@ -89,3 +89,7 @@ core crate, and any exception to the engineering standards.
 | [0110](0110-timed-challenges.md) | Timed challenges |
 | [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |
 | [0120](0120-tiles-are-made-beside-the-frame.md) | Tiles are made beside the frame and the tick |
+| [0130](0130-what-can-be-held-worn-and-fired-is-in-the-catalogue.md) | What can be held, worn, thrown and fired is in the catalogue |
+| [0131](0131-what-someone-holds-is-placed-by-whoever-draws-it.md) | What someone holds is placed by whoever draws it |
+| [0132](0132-shots-are-points-that-the-core-flies.md) | Shots are points that the core flies |
+| [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |

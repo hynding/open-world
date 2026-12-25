@@ -1,14 +1,18 @@
 //! Items and what a person carries.
 //!
 //! An item is a definition in text: its name, mass, price, what using it
-//! does and which kinds of shop sell it. A [`Catalogue`] holds the
+//! does, how it is held, worn, thrown or fired, and which kinds of shop
+//! sell it. A [`Catalogue`] holds the
 //! definitions; an [`Inventory`] holds counts of them, and money. New items
 //! are added as text, without new code.
 
 mod catalogue;
 mod inventory;
 
-pub use catalogue::{BUILT_IN_ITEMS, Catalogue, CatalogueError, Effect, GearKind, Item};
+pub use catalogue::{
+    BUILT_IN_ITEMS, Catalogue, CatalogueError, Effect, Flight, GearKind, Item, Launcher, Look,
+    Strike, Swing, Worn, WornAt,
+};
 pub use inventory::{Inventory, InventoryError, Stack};
 
 /// Money as text: whole cents written as dollars and cents, such as

@@ -29,10 +29,10 @@ pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, Ti
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
-    Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
-    HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig,
-    PlayServer, PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch,
-    TimeRules, TrafficWatch, TrainWatch, VolleyWatch, WheelWatch, WildlifeWatch,
+    Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, EquipmentWatch, FishingWatch,
+    Flood, HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, NoiseWatch, PetWatch, PlacedCourt,
+    PlayConfig, PlayServer, PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch,
+    SurgeWatch, TimeRules, TrafficWatch, TrainWatch, VolleyWatch, WheelWatch, WildlifeWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

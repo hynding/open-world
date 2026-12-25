@@ -1,9 +1,11 @@
 //! Turning snapshots into a drawn scene.
 
+use crate::carried::{placed_on, torch_light};
 use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
 use ow_math::{Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
+    InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
+    RenderError, RenderPort,
 };
 use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
 use std::collections::{BTreeMap, HashMap};
@@ -12,10 +14,14 @@ use std::collections::{BTreeMap, HashMap};
 const SPHERE_SEGMENTS: u32 = 32;
 /// The colour of the box drawn in place of a model that is not loaded.
 const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
+/// The most torches lit at once: each is a light the renderer pays for.
+const TORCHES_AT_MOST: usize = 6;
 
 struct Drawn {
     instance: InstanceHandle,
     appearance: Appearance,
+    /// The light it gives, if it is a torch.
+    light: Option<LightHandle>,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -104,9 +110,10 @@ impl Presenter {
     fn look(appearance: &Appearance) -> Option<(Shape, Vec3, [f32; 4])> {
         match appearance {
             Appearance::Hidden => None,
-            Appearance::Primitive { shape, size, color } => {
-                Some((Shape::Solid(*shape), *size, *color))
-            }
+            Appearance::Primitive { shape, size, color }
+            | Appearance::Carried {
+                shape, size, color, ..
+            } => Some((Shape::Solid(*shape), *size, *color)),
             Appearance::Figure {
                 kind,
                 size,
@@ -138,16 +145,51 @@ impl Presenter {
         }
     }
 
-    fn placed(entity: &ReplicatedEntity, size: Vec3) -> Transform {
-        Transform {
+    /// Where to draw an entity. What someone holds or wears goes where
+    /// they are, and nowhere while they are not drawn on their feet.
+    fn placed(entity: &ReplicatedEntity, size: Vec3, snapshot: &Snapshot) -> Option<Transform> {
+        if let Appearance::Carried { by, at, .. } = &entity.appearance {
+            return placed_on(snapshot, *by, *at, size);
+        }
+        Some(Transform {
             scale: entity.transform.scale.mul_elements(size),
             ..entity.transform
+        })
+    }
+
+    /// Lights a torch, moves its light with it, or leaves it dark when
+    /// enough are lit already.
+    fn shine(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let reach_m = match self.drawn.get(&id).map(|drawn| &drawn.appearance) {
+            Some(Appearance::Carried { lights_m, .. }) if *lights_m > 0.0 => *lights_m,
+            _ => return Ok(()),
+        };
+        let lit = self.drawn.values().filter(|d| d.light.is_some()).count();
+        let Some(drawn) = self.drawn.get_mut(&id) else {
+            return Ok(());
+        };
+        let desc = torch_light(placed, reach_m);
+        match drawn.light {
+            Some(light) => render.update_light(light, desc)?,
+            None if lit < TORCHES_AT_MOST => drawn.light = Some(render.spawn_light(desc)?),
+            None => {}
         }
+        Ok(())
     }
 
     fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
         match self.drawn.remove(&id) {
-            Some(drawn) => render.despawn_instance(drawn.instance),
+            Some(drawn) => {
+                if let Some(light) = drawn.light {
+                    render.despawn_light(light)?;
+                }
+                render.despawn_instance(drawn.instance)
+            }
             None => Ok(()),
         }
     }
@@ -177,7 +219,10 @@ impl Presenter {
                 self.remove(entity.id, render)?;
                 continue;
             };
-            let transform = Self::placed(entity, size);
+            let Some(transform) = Self::placed(entity, size, snapshot) else {
+                self.remove(entity.id, render)?;
+                continue;
+            };
             if let Some(drawn) = self.drawn.get_mut(&entity.id)
                 && drawn.appearance == entity.appearance
             {
@@ -187,6 +232,7 @@ impl Presenter {
                     render.set_instance_transform(drawn.instance, transform)?;
                     drawn.transform = transform;
                 }
+                self.shine(entity.id, &transform, render)?;
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -198,9 +244,11 @@ impl Presenter {
                 Drawn {
                     instance,
                     appearance: entity.appearance.clone(),
+                    light: None,
                     transform,
                 },
             );
+            self.shine(entity.id, &transform, render)?;
         }
         Ok(())
     }
@@ -311,6 +359,38 @@ mod tests {
             )
             .unwrap();
         assert_eq!((render.stats().instances, presenter.drawn_count()), (0, 0));
+    }
+
+    #[test]
+    fn a_torch_is_drawn_and_lit_while_whoever_holds_it_is_seen() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let person = |kind| Appearance::Figure {
+            kind,
+            size: Vec3::new(0.5, 1.8, 0.3),
+            color: [1.0; 4],
+            ground_drop: 0.0,
+        };
+        let torch = Appearance::Carried {
+            by: NetId(1),
+            at: ow_session::CarriedAt::Hand,
+            shape: PrimitiveShape::Cuboid,
+            size: Vec3::new(0.05, 0.05, 0.2),
+            color: [0.1, 0.1, 0.1, 1.0],
+            lights_m: 26.0,
+        };
+        let mut lit = |holder: Appearance| {
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(1, 0.0, holder), entity(2, 900.0, torch.clone())],
+            };
+            presenter.sync(&snapshot, &mut render).unwrap();
+            presenter.sync(&snapshot, &mut render).unwrap();
+            (render.stats().instances, render.stats().lights)
+        };
+        assert_eq!(lit(person(StandIn::Person)), (2, 1));
+        assert_eq!(lit(Appearance::Hidden), (0, 0));
+        assert_eq!(lit(person(StandIn::Guarding)), (2, 1));
     }
 
     #[test]

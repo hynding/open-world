@@ -249,7 +249,9 @@ impl Update {
 /// How large an entity is drawn, in metres across.
 fn extent_m(entity: &ReplicatedEntity) -> f64 {
     let size = match &entity.appearance {
-        Appearance::Primitive { size, .. } | Appearance::Figure { size, .. } => *size,
+        Appearance::Primitive { size, .. }
+        | Appearance::Figure { size, .. }
+        | Appearance::Carried { size, .. } => *size,
         Appearance::Hidden | Appearance::Model { .. } => Vec3::ONE,
     };
     let scale = entity.transform.scale;

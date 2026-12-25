@@ -225,9 +225,11 @@ rule_struct! {
 pub struct Stock {
     /// The item's identifier.
     pub item: String,
-    /// The shop's price for one, in cents.
+    /// The shop's price for a pack, in cents.
     pub price_cents: i64,
-    /// How many are left.
+    /// How many are in a pack: 1 for most things.
+    pub pack: u32,
+    /// How many packs are left.
     pub count: u32,
 }
 
@@ -294,10 +296,12 @@ impl Shop {
             .sold_by(kind.word())
             .map(|item| {
                 let factor = rules.markup.max(0.0) * (1.0 + rng.range(-spread, spread));
+                let pack_cents = item.price_cents as f64 * f64::from(item.pack);
                 Stock {
                     item: item.id.clone(),
                     // Whole cents, and never free.
-                    price_cents: ((item.price_cents as f64 * factor).round() as i64).max(1),
+                    price_cents: ((pack_cents * factor).round() as i64).max(1),
+                    pack: item.pack,
                     count: rules.stock_count.max(0.0) as u32,
                 }
             })
@@ -314,7 +318,7 @@ impl Shop {
         rules.keep_hours < 0.5 || self.kind.is_open(hour)
     }
 
-    /// Sells one of the stock line `line`, counted from 0, to `customer`.
+    /// Sells a pack of the stock line `line`, counted from 0, to `customer`.
     /// Nothing changes unless the whole trade can happen.
     pub fn sell_to(
         &mut self,
@@ -334,7 +338,7 @@ impl Shop {
             .into());
         }
         let (item, price_cents) = (stock.item.clone(), stock.price_cents);
-        customer.add(&item, 1, catalogue)?;
+        customer.add(&item, stock.pack, catalogue)?;
         customer.pay(price_cents)?;
         self.stock[line].count -= 1;
         Ok(Receipt {
@@ -343,24 +347,34 @@ impl Shop {
         })
     }
 
+    /// What the shop would pay for one of an item, in cents, if it deals in
+    /// it: the buy-back share of its own price.
+    pub fn offers_for(&self, item: &str, rules: &EconomyRules) -> Option<i64> {
+        let stock = self.stock.iter().find(|stock| stock.item == item)?;
+        let one_cents = stock.price_cents as f64 / f64::from(stock.pack.max(1));
+        Some((one_cents * rules.buy_back.clamp(0.0, 1.0)).floor() as i64)
+    }
+
     /// Buys one of an item from `customer`, if the shop deals in it, for
-    /// the buy-back share of the shop's own price.
+    /// what it offers for it. Only a whole pack goes back on the shelf.
     pub fn buy_from(
         &mut self,
         item: &str,
         customer: &mut Inventory,
         rules: &EconomyRules,
     ) -> Result<Receipt, TradeError> {
-        let line = self
-            .stock
-            .iter()
-            .position(|stock| stock.item == item)
+        let paid = self
+            .offers_for(item, rules)
             .ok_or_else(|| TradeError::NotWanted(item.to_owned()))?;
         customer.remove(item, 1)?;
-        let paid =
-            (self.stock[line].price_cents as f64 * rules.buy_back.clamp(0.0, 1.0)).floor() as i64;
         customer.money_cents += paid;
-        self.stock[line].count = self.stock[line].count.saturating_add(1);
+        if let Some(stock) = self
+            .stock
+            .iter_mut()
+            .find(|stock| stock.item == item && stock.pack == 1)
+        {
+            stock.count = stock.count.saturating_add(1);
+        }
         Ok(Receipt {
             item: item.to_owned(),
             paid_cents: -paid,
@@ -408,7 +422,8 @@ mod tests {
         assert!(a.stock.iter().all(|stock| stock.item != "coffee"));
         // Prices stay within the spread of the usual price.
         for stock in &a.stock {
-            let usual = catalogue.get(&stock.item).unwrap().price_cents as f64;
+            let usual =
+                catalogue.get(&stock.item).unwrap().price_cents as f64 * f64::from(stock.pack);
             let ratio = stock.price_cents as f64 / usual;
             assert!((0.89..1.11).contains(&ratio), "{stock:?}");
         }
@@ -452,6 +467,32 @@ mod tests {
             Err(TradeError::Inventory(InventoryError::TooHeavy { .. }))
         ));
         assert_eq!(full.money_cents, 10_000);
+    }
+
+    #[test]
+    fn small_things_are_sold_by_the_pack_and_bought_back_one_by_one() {
+        let catalogue = Catalogue::built_in();
+        let rules = EconomyRules {
+            price_spread: 0.0,
+            ..EconomyRules::default()
+        };
+        let mut shop = Shop::stocked(ShopKind::Sport, 3, &catalogue, &rules);
+        let line = shop
+            .stock
+            .iter()
+            .position(|stock| stock.item == "rubber-balls")
+            .unwrap();
+        let mut bag = Inventory::new(1_000, 60.0);
+        assert_eq!(
+            shop.sell_to(line, &mut bag, &catalogue).unwrap().paid_cents,
+            500
+        );
+        assert_eq!((bag.money_cents, bag.count("rubber-balls")), (500, 20));
+        let packs = shop.stock[line].count;
+        shop.buy_from("rubber-balls", &mut bag, &rules).unwrap();
+        assert_eq!((bag.money_cents, bag.count("rubber-balls")), (510, 19));
+        assert_eq!(shop.stock[line].count, packs);
+        assert_eq!(shop.offers_for("coffee", &rules), None);
     }
 
     #[test]

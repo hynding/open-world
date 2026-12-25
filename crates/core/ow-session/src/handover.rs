@@ -215,6 +215,8 @@ pub struct Handover {
     pub money_cents: i64,
     /// What they carry: each thing's identifier and how many.
     pub belongings: Vec<(String, u32)>,
+    /// Which of those things they wear and hold.
+    pub in_use: Vec<String>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -238,6 +240,10 @@ impl Handover {
         for (item, count) in &self.belongings {
             w.string(item);
             w.varint(u64::from(*count));
+        }
+        w.varint(self.in_use.len() as u64);
+        for item in &self.in_use {
+            w.string(item);
         }
         match &self.car {
             None => w.u8(0),
@@ -289,6 +295,14 @@ impl Handover {
             let item = r.string()?.to_owned();
             let held = r.varint()?.min(u64::from(u32::MAX)) as u32;
             belongings.push((item, held));
+        }
+        let count = r.count(1)?;
+        if count > MAX_BELONGINGS {
+            return Err(HandoverError::OutOfRange);
+        }
+        let mut in_use = Vec::with_capacity(count);
+        for _ in 0..count {
+            in_use.push(r.string()?.to_owned());
         }
         let car = match r.u8()? {
             0 => None,
@@ -356,6 +370,7 @@ impl Handover {
                 health,
                 money_cents,
                 belongings,
+                in_use,
                 car,
                 ride,
             },
@@ -502,6 +517,7 @@ mod tests {
             health: 0.75,
             money_cents: -250,
             belongings: vec![("water".to_owned(), 2), ("rod".to_owned(), 1)],
+            in_use: vec!["rod".to_owned()],
             car: None,
             ride: None,
         }

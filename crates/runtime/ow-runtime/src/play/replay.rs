@@ -25,10 +25,12 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 3;
+pub const REPLAY_FORMAT_VERSION: u32 = 4;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
+/// The first version that says what players started with.
+const CARRIES_SINCE_VERSION: u32 = 4;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -121,6 +123,9 @@ pub struct Recording {
     pub start_unix_seconds: f64,
     /// The seed of the weather.
     pub weather_seed: u64,
+    /// What players had with them besides the usual: items and how many.
+    /// None in an old recording.
+    pub carries: Vec<(String, u32)>,
     /// The players present on each tick and their controls.
     pub ticks: Vec<TickInputs>,
     /// The digest of the world after some of the ticks: the number of
@@ -150,6 +155,7 @@ impl Recording {
             deck_m: config.deck_m,
             start_unix_seconds: config.start_time.unix_seconds,
             weather_seed: config.weather_seed,
+            carries: config.carries.clone(),
             ticks: Vec::new(),
             digests: Vec::new(),
             maker: Maker {
@@ -183,6 +189,7 @@ impl Recording {
             start_time: WorldTime::from_unix_seconds(self.start_unix_seconds),
             climate: Climate::santa_monica(),
             weather_seed: self.weather_seed,
+            carries: self.carries.clone(),
             lockstep: true,
             record: false,
             load: None,
@@ -241,6 +248,11 @@ impl Recording {
         w.varint(self.marks.len() as u64);
         for mark in &self.marks {
             mark.write(&mut w);
+        }
+        w.varint(self.carries.len() as u64);
+        for (item, count) in &self.carries {
+            w.string(item);
+            w.varint(u64::from(*count));
         }
         w.into_bytes()
     }
@@ -309,6 +321,14 @@ impl Recording {
                 marks.push(Mark::read(&mut r)?);
             }
         }
+        let mut carries = Vec::new();
+        if version >= u64::from(CARRIES_SINCE_VERSION) {
+            for _ in 0..r.count(2)? {
+                let item = r.string()?.to_owned();
+                let count = r.varint()?;
+                carries.push((item, count.min(u64::from(u32::MAX)) as u32));
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -321,6 +341,7 @@ impl Recording {
             deck_m,
             start_unix_seconds,
             weather_seed,
+            carries,
             ticks,
             digests,
             maker,
@@ -388,6 +409,7 @@ mod tests {
         recording.rules = "time.speed 30\n".to_owned();
         recording.aloft_m = Some(800.0);
         recording.deck_m = Some(7.2);
+        recording.carries = vec![("bat".to_owned(), 1)];
         let input = PlayerInput {
             sequence: 7,
             forward: 1.0,
@@ -418,6 +440,7 @@ mod tests {
         assert_eq!(config.rules.get("time.speed"), Some(30.0));
         assert_eq!(config.aloft_m, Some(800.0));
         assert_eq!(config.deck_m, Some(7.2));
+        assert_eq!(config.carries, vec![("bat".to_owned(), 1)]);
         assert!(config.lockstep);
     }
 
@@ -426,9 +449,11 @@ mod tests {
         let mut old = recording();
         old.maker = Maker::default();
         old.marks = Vec::new();
+        old.carries = Vec::new();
         let mut bytes = old.encode();
-        // Two empty strings and a count of none are what version 3 added.
-        bytes.truncate(bytes.len() - 3);
+        // Two empty strings and a count of none are what version 3 added,
+        // and one more count of none is what version 4 did.
+        bytes.truncate(bytes.len() - 4);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }
