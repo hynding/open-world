@@ -2,6 +2,7 @@
 
 use crate::facade::{BARE_WALL_UV, WallWindows};
 use crate::polygon::{signed_area_m2, triangulate};
+use crate::shopfront::add_shopfronts;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
@@ -155,13 +156,18 @@ impl BuiltMesh {
 
     /// Gives every vertex that has no texture coordinates yet those of
     /// bare wall.
-    fn bare_from_here(&mut self) {
+    pub(crate) fn bare_from_here(&mut self) {
         self.uvs.resize(self.positions.len(), BARE_WALL_UV);
     }
 
     /// A flat four-cornered piece of a wall, with the texture coordinates of
     /// each corner.
-    fn wall_quad(&mut self, corners: [DVec3; 4], uvs: Option<[[f32; 2]; 4]>, color: [f32; 4]) {
+    pub(crate) fn wall_quad(
+        &mut self,
+        corners: [DVec3; 4],
+        uvs: Option<[[f32; 2]; 4]>,
+        color: [f32; 4],
+    ) {
         self.bare_from_here();
         let before = self.positions.len();
         self.quad(corners, color);
@@ -181,7 +187,7 @@ impl BuiltMesh {
     }
 
     /// A flat four-cornered face whose two triangles share its corners.
-    fn quad(&mut self, corners: [DVec3; 4], color: [f32; 4]) {
+    pub(crate) fn quad(&mut self, corners: [DVec3; 4], color: [f32; 4]) {
         let [a, b, c, d] = corners;
         // The normal comes from whichever half has area, so a face with
         // two corners together is still drawn.
@@ -283,12 +289,33 @@ pub struct Door {
 /// along the wall, the wall's length, the distance of the door's middle
 /// along it, and the door's width, all in metres east and north of the
 /// building's first corner.
-struct DoorInWall {
-    from: (f64, f64),
-    along: (f64, f64),
-    length: f64,
-    middle: f64,
-    width: f64,
+pub(crate) struct DoorInWall {
+    pub(crate) from: (f64, f64),
+    pub(crate) along: (f64, f64),
+    pub(crate) length: f64,
+    pub(crate) middle: f64,
+    pub(crate) width: f64,
+}
+
+/// How much brighter or darker than its own colour a building's paint is
+/// drawn, by where it stands.
+pub(crate) fn tone_of(point: GeoPoint) -> f32 {
+    0.92 + 0.16 * variation(point)
+}
+
+/// Whether any of the sections of a building's wall `edge` is knocked in,
+/// `lost_walls` naming those that are, one bit each. `corners` are the
+/// building's, in metres.
+pub(crate) fn is_knocked_in(
+    corners: &[(f64, f64)],
+    wall_height: f64,
+    edge: usize,
+    lost_walls: u32,
+) -> bool {
+    (0..WALL_SECTIONS)
+        .filter(|section| lost_walls & (1 << section) != 0)
+        .filter_map(|section| breach_in_wall(corners, wall_height, section))
+        .any(|hole| hole.wall == edge)
 }
 
 /// A hole knocked in a wall.
@@ -437,7 +464,7 @@ pub fn breach_of(building: &Building, section: u32) -> Option<Breach> {
 
 /// The building's corners in metres east and north of its first corner,
 /// in the order stored.
-fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
+pub(crate) fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
     let base = f64::from(building.base_m);
     building
         .footprint
@@ -449,7 +476,7 @@ fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
         .collect()
 }
 
-fn door_in_wall(corners: &[(f64, f64)], place: &Place) -> Option<DoorInWall> {
+pub(crate) fn door_in_wall(corners: &[(f64, f64)], place: &Place) -> Option<DoorInWall> {
     let count = corners.len();
     let from = *corners.get(usize::from(place.edge))?;
     let to = *corners.get((usize::from(place.edge) + 1) % count)?;
@@ -617,7 +644,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
             ))
         })
         .collect();
-    let tone = 0.92 + 0.16 * variation(first);
+    let tone = tone_of(first);
     let wall = linear(building.wall_color, tone);
     let roof = linear(building.roof_color, tone);
     let count = corners.len();
@@ -887,7 +914,9 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .iter()
             .filter(|place| place.building as usize == index)
             .collect();
-        add_building(&mut mesh, building, &places, lost_walls(index as u32));
+        let lost = lost_walls(index as u32);
+        add_building(&mut mesh, building, &places, lost);
+        add_shopfronts(&mut mesh, building, &places, lost);
     }
     mesh.bare_from_here();
     mesh

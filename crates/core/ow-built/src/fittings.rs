@@ -4,7 +4,7 @@
 //! None of it is on the map. It is put where a street of its kind would
 //! have it, the same for everybody who holds the same tile.
 
-use crate::lights::{Clear, add_box, street_lights};
+use crate::lights::{Clear, street_lights};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -360,7 +360,7 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
         for ((out, right, up), (long, deep, high), color) in blocks(fitting.kind) {
             let foot = site.moved(sin * out + cos * right, cos * out - sin * right);
             let size = (*deep, *long, *high);
-            add_box(mesh, &foot, (heading, 0.0, *up), size, linear(*color, 1.0));
+            add_block(mesh, &foot, (heading, 0.0, *up), size, linear(*color, 1.0));
         }
         match fitting.kind {
             FittingKind::StopSign => {
@@ -372,6 +372,34 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
             _ => {}
         }
     }
+}
+
+/// A box about a place `up_m` metres above a site and `out_m` metres along
+/// the way `heading_rad`, with its depth along that way, its length across
+/// it and its height, in metres. Its faces are flat to the light.
+fn add_block(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (heading_rad, out_m, up_m): (f64, f64, f64),
+    (deep, long, high): (f64, f64, f64),
+    color: [f32; 4],
+) {
+    let (sin, cos) = heading_rad.sin_cos();
+    let at = |(out, right): (f64, f64), up: f64| {
+        let out = out_m + out * deep * 0.5;
+        let right = right * long * 0.5;
+        site.world(
+            sin * out + cos * right,
+            cos * out - sin * right,
+            up_m + up * high * 0.5,
+        )
+    };
+    // Round the sides, each from its left foot as seen from outside.
+    let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)];
+    for (a, b) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+        mesh.quad([at(a, -1.0), at(b, -1.0), at(b, 1.0), at(a, 1.0)], color);
+    }
+    mesh.quad(corners.map(|corner| at(corner, 1.0)), color);
 }
 
 /// An eight-sided plate that faces the way `heading_rad`, `out_m` metres
@@ -421,8 +449,8 @@ fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
         }
     }
     let caps = (turn, 0.0, 0.42);
-    add_box(mesh, site, caps, (0.12, 0.4, 0.12), color);
-    add_box(mesh, site, (turn, 0.15, 0.42), (0.1, 0.14, 0.14), color);
+    add_block(mesh, site, caps, (0.12, 0.4, 0.12), color);
+    add_block(mesh, site, (turn, 0.15, 0.42), (0.1, 0.14, 0.14), color);
 }
 
 #[cfg(test)]

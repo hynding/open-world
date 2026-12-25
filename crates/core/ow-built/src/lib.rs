@@ -17,6 +17,7 @@ mod mesh;
 mod paint;
 mod parking;
 mod polygon;
+mod shopfront;
 mod tile;
 
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
