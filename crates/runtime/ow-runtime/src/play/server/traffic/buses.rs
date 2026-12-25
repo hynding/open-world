@@ -3,7 +3,7 @@
 
 use super::super::{PlayServer, Player};
 use super::junctions::road_marks;
-use super::{CarShape, Lane, Slot, TrafficCar, Way};
+use super::{CarShape, Lane, Slot, Traffic, TrafficCar, Way};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::{BuiltTile, FittingKind, fittings};
 use ow_character::{Character, Mode};
@@ -264,13 +264,13 @@ impl Lane {
 impl TrafficCar {
     /// Where someone stands who has just got off a bus by its front door.
     fn door(&self) -> Geodetic {
-        let (ahead, right) = (
-            self.half_m.1 * 2.0 * DOOR_AHEAD,
+        let ahead_m = self.half_m.1 * 2.0 * DOOR_AHEAD;
+        beside(
+            self.place,
+            self.heading_rad,
+            ahead_m,
             self.half_m.0 + OFF_ASIDE_M,
-        );
-        let (sin, cos) = self.heading_rad.sin_cos();
-        let offset = DVec3::new(sin * ahead + cos * right, 0.0, -cos * ahead + sin * right);
-        Geodetic::from_ecef(LocalFrame::at(self.place).to_world(offset))
+        )
     }
 
     /// Whether someone may get on or off it now.
@@ -422,4 +422,68 @@ impl PlayServer {
                 .log(Severity::Info, "play", "a player got off a bus");
         }
     }
+}
+
+/// A bus that stands at a stop with its doors open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct OpenBus {
+    /// Which bus.
+    pub(in crate::play::server) id: u64,
+    /// Where someone stands who has just got off by its front door.
+    pub(in crate::play::server) door: Geodetic,
+}
+
+impl Traffic {
+    /// The buses that stand at a stop now.
+    pub(in crate::play::server) fn open_buses(&self) -> Vec<OpenBus> {
+        self.cars
+            .iter()
+            .filter(|car| car.is_open())
+            .map(|car| OpenBus {
+                id: car.id,
+                door: car.door(),
+            })
+            .collect()
+    }
+
+    /// Whether a bus is still in service.
+    pub(in crate::play::server) fn is_running(&self, bus: u64) -> bool {
+        self.cars
+            .iter()
+            .any(|car| car.id == bus && car.wreck_s.is_none())
+    }
+
+    /// Where people wait for buses: by the front door of one that stands at
+    /// each stop.
+    pub(in crate::play::server) fn waiting_places(&self) -> Vec<Geodetic> {
+        let (half_wide_m, long_m) = (f64::from(BUS_SIZE_M.x) * 0.5, f64::from(BUS_SIZE_M.z));
+        self.lanes
+            .values()
+            .flatten()
+            .flat_map(|lane| {
+                lane.bus_stops.iter().filter_map(move |stop_m| {
+                    let door_m = stop_m - long_m * (0.5 - DOOR_AHEAD);
+                    let along_m = if lane.forward {
+                        door_m
+                    } else {
+                        lane.length_m - door_m
+                    };
+                    let (at, heading_rad) = lane.place(along_m, lane.height_m(along_m))?;
+                    Some(beside(at, heading_rad, 0.0, half_wide_m + OFF_ASIDE_M))
+                })
+            })
+            .collect()
+    }
+}
+
+/// The place some metres ahead of another and to the right of it, facing
+/// `heading_rad`.
+fn beside(at: Geodetic, heading_rad: f64, ahead_m: f64, right_m: f64) -> Geodetic {
+    let (sin, cos) = heading_rad.sin_cos();
+    let offset = DVec3::new(
+        sin * ahead_m + cos * right_m,
+        0.0,
+        -cos * ahead_m + sin * right_m,
+    );
+    Geodetic::from_ecef(LocalFrame::at(at).to_world(offset))
 }

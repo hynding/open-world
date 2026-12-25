@@ -65,7 +65,7 @@ pub use rides::WheelWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
-pub use town::{ConflictWatch, CrossingWatch, LawWatch, StrikeWatch};
+pub use town::{ConflictWatch, CrossingWatch, LawWatch, RiderWatch, StrikeWatch};
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
 pub use volley::{PlacedCourt, VolleyWatch};

@@ -17,8 +17,8 @@ use super::struck::Oncoming;
 use super::weather::clock_text;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
-pub(super) use buses::BusSeat;
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
+pub(super) use buses::{BusSeat, OpenBus};
 pub(crate) use junctions::road_marks;
 use junctions::{
     Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,

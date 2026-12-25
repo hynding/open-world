@@ -2,7 +2,7 @@
 //! that pulls up there, rides it to the next stop and gets off.
 
 use super::{BUS_ROAD_EAST_M, BUS_ROAD_WIDTH_M, BUS_STOPS_NORTH_M, Coast, Session, expect};
-use crate::play::server::TrafficWatch;
+use crate::play::server::{RiderWatch, TrafficWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{OnBus, OnFoot};
 
@@ -11,6 +11,9 @@ use ow_session::PlayerActivity::{OnBus, OnFoot};
 const WAIT_SECONDS: f64 = 240.0;
 /// The longest the ride may take, in seconds.
 const RIDE_SECONDS: f64 = 90.0;
+/// The longest it may take until one of the townspeople has ridden, in
+/// seconds.
+const TOWN_SECONDS: f64 = 900.0;
 /// How far from the stop they asked for someone may be let off, in metres.
 const OFF_WITHIN_M: f64 = 9.0;
 /// How far from the edge of the road they may be let off, in metres.
@@ -25,6 +28,8 @@ pub struct BusReport {
     pub top_speed_m_s: f64,
     /// How many times a bus has set off from a stop.
     pub stops: u32,
+    /// How many times one of the townspeople has got on a bus, and off one.
+    pub townspeople: (u32, u32),
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -34,6 +39,15 @@ fn traffic(session: &Session) -> TrafficWatch {
         .simulation
         .server()
         .and_then(|server| server.world().resource::<TrafficWatch>())
+        .copied()
+        .unwrap_or_default()
+}
+
+fn riding(session: &Session) -> RiderWatch {
+    session
+        .simulation
+        .server()
+        .and_then(|server| server.world().resource::<RiderWatch>())
         .copied()
         .unwrap_or_default()
 }
@@ -83,11 +97,26 @@ pub fn check_bus(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BusReport
         m.activity == OnFoot
     })?;
     let stood = session.run("standing where the bus was", 1.0)?;
+    // The townspeople take the bus too.
+    let mut riders = riding(&session);
+    let mut watched_s = 0.0;
+    while riders.got_on == 0 || riders.got_off == 0 {
+        expect(watched_s < TOWN_SECONDS, || {
+            format!(
+                "nobody else took the bus: {riders:?} {:?}",
+                traffic(&session)
+            )
+        })?;
+        session.run("the townspeople riding", 1.0)?;
+        watched_s += 1.0;
+        riders = riding(&session);
+    }
     let watch = traffic(&session);
     let report = BusReport {
         rode_m: off.distance_m(&on),
         top_speed_m_s,
         stops: watch.bus_stops,
+        townspeople: (riders.got_on, riders.got_off),
         frames: session.frames,
     };
     expect(
@@ -113,6 +142,7 @@ mod tests {
     fn a_player_rides_a_bus_from_stop_to_stop() {
         let report = check_bus(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.rode_m > 80.0, "{report:?}");
+        assert!(report.townspeople.1 > 0, "{report:?}");
         assert!(report.top_speed_m_s > 6.0, "{report:?}");
     }
 }
