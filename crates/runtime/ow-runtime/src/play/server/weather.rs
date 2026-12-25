@@ -6,6 +6,7 @@
 
 use super::PlayServer;
 use crate::ServerContext;
+use ow_ecology::Creature;
 use ow_math::DVec3;
 use ow_port_telemetry::Severity;
 use ow_rules::rule_struct;
@@ -94,10 +95,32 @@ impl PlayServer {
         wind_of(&self.weather, above_ground_m)
     }
 
+    /// Writes how the land stands to the log, once a day.
+    fn tell_season(&self, context: &mut ServerContext<'_>) {
+        let (growth, numbers) = (self.year.growth(), self.year.numbers());
+        let percent = |share: f64| (share * 100.0).round();
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "the land: water in the soil {}%, grass {}% green, scrub {}% in leaf; \
+                 against a usual year, deer {}%, coyotes {}%",
+                percent(0.3 * growth.topsoil + 0.7 * growth.subsoil),
+                percent(growth.grass),
+                percent(growth.scrub),
+                percent(numbers.of(Creature::Deer)),
+                percent(numbers.of(Creature::Coyote)),
+            ),
+        );
+    }
+
     /// Reads the weather of this tick and writes each change of its kind
     /// to the log.
     pub(super) fn step_weather(&mut self, context: &mut ServerContext<'_>) {
         let time = self.world_time(context.clock.simulated_seconds());
+        if self.year.advance(&self.weather_model, time) {
+            self.tell_season(context);
+        }
         let height_m = self
             .players
             .values()

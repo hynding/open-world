@@ -25,6 +25,7 @@ mod server_board;
 mod simulation;
 pub mod test_scene;
 mod voice_relay;
+mod wild;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;

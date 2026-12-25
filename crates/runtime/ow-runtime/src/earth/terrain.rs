@@ -421,6 +421,14 @@ impl TerrainLayer {
         })
     }
 
+    /// The level of the finest tile loaded at a place.
+    pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
+        (0..=self.tiles.finest_level_held()?).rev().find(|level| {
+            let id = TileId::containing(*level, latitude_rad, longitude_rad);
+            self.tiles.get(id).is_some()
+        })
+    }
+
     /// Runs one frame of streaming for `view`, taking this layer's answers
     /// from `inbox`. `error_scale` multiplies the allowed screen error; pass
     /// the governor's scale, or 1 for the tier's own detail.

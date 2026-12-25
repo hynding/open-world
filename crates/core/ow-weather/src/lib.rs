@@ -17,5 +17,5 @@ mod state;
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
 pub use kind::WeatherKind;
-pub use model::{Site, WeatherModel, WeatherRules};
+pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use state::Weather;

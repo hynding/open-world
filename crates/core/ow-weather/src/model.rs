@@ -157,6 +157,19 @@ impl Conditions {
     }
 }
 
+/// A whole local day's weather on the coast, for what follows it slowly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DayWeather {
+    /// The day of the year, from 0 on 1 January.
+    pub day_of_year: f64,
+    /// The day's rain, in millimetres.
+    pub rain_mm: f64,
+    /// The day's highest temperature, in degrees Celsius.
+    pub high_c: f64,
+    /// The day's lowest temperature, in degrees Celsius.
+    pub low_c: f64,
+}
+
 /// A region's weather for all time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeatherModel {
@@ -200,6 +213,40 @@ impl WeatherModel {
     /// The hour of the local solar day at a moment, 0 up to 24.
     pub fn local_hour(&self, time: WorldTime) -> f64 {
         self.local_seconds(time).rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR
+    }
+
+    /// The number of the local solar day a moment is in, counted from
+    /// 1 January 1970.
+    pub fn local_day(&self, time: WorldTime) -> i64 {
+        (self.local_seconds(time) / SECONDS_PER_DAY).floor() as i64
+    }
+
+    /// The weather of a whole local day, by its number. With `held`, a kind
+    /// of weather the rules hold lasts all of it; without, the day has the
+    /// weather the climate gave it.
+    pub fn day(&self, day: i64, held: bool) -> DayWeather {
+        let month = self.averages(day);
+        let spans = match self.held_span().filter(|_| held) {
+            Some(span) => vec![span],
+            None => self.plan(day),
+        };
+        let (mut rain_mm, mut warmer_c) = (0.0, 0.0);
+        for (index, span) in spans.iter().enumerate() {
+            let ends = spans.get(index + 1).map_or(24.0, |next| next.start_hour);
+            let hours = (ends.min(24.0) - span.start_hour).max(0.0);
+            rain_mm += span.rain_mm_h * hours;
+            warmer_c += self.conditions(*span).warmer_c * hours / 24.0;
+        }
+        let date = civil_date(day);
+        let months: u32 = (1..date.month)
+            .map(|month| days_in_month(date.year, month))
+            .sum();
+        DayWeather {
+            day_of_year: f64::from(months + date.day - 1),
+            rain_mm: rain_mm * self.rules.rain_scale.max(0.0),
+            high_c: month.high_c + warmer_c,
+            low_c: month.low_c + warmer_c,
+        }
     }
 
     /// The month's averages on a local day.
@@ -432,20 +479,8 @@ impl WeatherModel {
 
     /// The conditions and the named kind at a local time.
     fn conditions_at(&self, local_seconds: f64) -> (Conditions, WeatherKind) {
-        if let Some(kind) = self.fixed_kind() {
-            let rain_mm_h = match kind {
-                WeatherKind::Drizzle => 0.8,
-                WeatherKind::Rain => 4.0,
-                WeatherKind::Storm => 14.0,
-                _ => 0.0,
-            };
-            let span = Span {
-                start_hour: 0.0,
-                kind,
-                rain_mm_h,
-                strength: 1.0,
-            };
-            return (self.conditions(span), kind);
+        if let Some(span) = self.held_span() {
+            return (self.conditions(span), span.kind);
         }
         let day = (local_seconds / SECONDS_PER_DAY).floor() as i64;
         let hour = local_seconds.rem_euclid(SECONDS_PER_DAY) / SECONDS_PER_HOUR;
@@ -484,6 +519,23 @@ impl WeatherModel {
             start_hour: 0.0,
             kind: WeatherKind::Clear,
             rain_mm_h: 0.0,
+            strength: 1.0,
+        })
+    }
+
+    /// The weather the rules hold, if they hold any, as a span of a plan.
+    fn held_span(&self) -> Option<Span> {
+        let kind = self.fixed_kind()?;
+        let rain_mm_h = match kind {
+            WeatherKind::Drizzle => 0.8,
+            WeatherKind::Rain => 4.0,
+            WeatherKind::Storm => 14.0,
+            _ => 0.0,
+        };
+        Some(Span {
+            start_hour: 0.0,
+            kind,
+            rain_mm_h,
             strength: 1.0,
         })
     }
@@ -740,6 +792,31 @@ mod tests {
             "winter rain days {winter:.1}"
         );
         assert!(summer < 3.0, "summer rain days {summer:.1}");
+    }
+
+    #[test]
+    fn a_whole_day_adds_up_to_its_moments() {
+        let a = model(2024);
+        let (mut days_mm, mut moments_mm) = (0.0, 0.0);
+        for day in 0..90 {
+            let midnight = local(2024, 1, 1, 0.0).plus_seconds(f64::from(day) * 86_400.0);
+            let whole = a.day(a.local_day(midnight.plus_seconds(60.0)), true);
+            assert_eq!(whole.day_of_year, f64::from(day));
+            assert!(whole.low_c < whole.high_c);
+            days_mm += whole.rain_mm;
+            for quarter in 0..96 {
+                let time = midnight.plus_seconds(f64::from(quarter) * 900.0 + 450.0);
+                moments_mm += a.at(time, Site::default()).rain_mm_h * 0.25;
+            }
+        }
+        assert!(
+            (days_mm - moments_mm).abs() < 0.05 * days_mm,
+            "{days_mm:.0} mm by days, {moments_mm:.0} mm by moments"
+        );
+        let stormy = held(WeatherKind::Storm);
+        let day = stormy.local_day(local(2024, 7, 1, 12.0));
+        assert!(stormy.day(day, true).rain_mm > 300.0);
+        assert!(stormy.day(day, false).rain_mm < 50.0);
     }
 
     #[test]

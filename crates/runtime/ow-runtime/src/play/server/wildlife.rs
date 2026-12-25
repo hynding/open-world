@@ -340,8 +340,13 @@ impl PlayServer {
                 .map(|player| player.to_ecef().distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        let plenty: BTreeMap<Species, f64> = Species::ALL
+            .into_iter()
+            .map(|species| (species, self.plenty_of(species)))
+            .collect();
         let out = |species: Species, share: f64| {
-            share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * density
+            let there_are = density * plenty.get(&species).copied().unwrap_or(1.0);
+            share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * there_are
         };
 
         // Take away the groups that are far off or whose time is over.

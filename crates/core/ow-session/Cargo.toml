@@ -14,6 +14,7 @@ ow-rules.workspace = true
 ow-assembly.workspace = true
 ow-entity.workspace = true
 ow-weather.workspace = true
+ow-ecology.workspace = true
 ow-destruction.workspace = true
 
 [dev-dependencies]

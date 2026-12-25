@@ -29,8 +29,8 @@ pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     Blackout, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, FishingWatch, Flood,
     HOST_FUNCTIONS, Ignite, KerbWatch, LawWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer,
-    PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch, TimeRules,
-    TrafficWatch, VolleyWatch, WheelWatch, WildlifeWatch,
+    PowerWatch, QuakeWatch, RiderWatch, Shake, StrikeWatch, SurfWatch, SurgeWatch, ThicketWatch,
+    TimeRules, TrafficWatch, VolleyWatch, WheelWatch, WildlifeWatch,
 };
 pub use sounds::{PlaySounds, SoundKind, synthesize};
 pub use voice::{VoiceChat, VoiceMode};

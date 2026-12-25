@@ -1,0 +1,644 @@
+//! Drawing plants as triangles.
+
+use crate::{Detail, Look, Plant, PlantForm, PlantKind, Season};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, SeededRng, lerp};
+use std::f64::consts::TAU;
+
+/// The colours of bark, as linear red, green and blue: most trees', and a
+/// sycamore's, which is nearly white.
+const BARK: [f32; 3] = [0.07, 0.05, 0.035];
+const PALE_BARK: [f32; 3] = [0.42, 0.39, 0.32];
+/// How dark leaf is at the foot of a plant, where little light gets in,
+/// against its top.
+const SHADE_AT_FOOT: f32 = 0.45;
+/// How far below the ground a plant starts, in metres, so that none hangs
+/// over a slope.
+const ROOTED_M: f64 = 0.25;
+/// Scrub with less leaf than this shows its twigs.
+const TWIGGY_BELOW: f64 = 0.8;
+
+/// Triangles for the plants of a cell.
+///
+/// Positions are metres east, up and south of the frame they were made in.
+/// Colour is carried on the vertices, so one plain material that draws both
+/// faces is enough. A colour's alpha says how freely the vertex moves in
+/// the wind: 0 at the foot, up to 1 at the tip of a blade.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlantMesh {
+    /// Vertex positions, in metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit normals, one per vertex.
+    pub normals: Vec<[f32; 3]>,
+    /// Linear colours with the share of sway as alpha, one per vertex.
+    pub colors: Vec<[f32; 4]>,
+    /// Triangles as triples of vertex indices.
+    pub indices: Vec<u32>,
+}
+
+impl PlantMesh {
+    /// The number of triangles.
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    fn vertex(&mut self, at: DVec3, normal: DVec3, color: [f32; 3], sway: f64) -> u32 {
+        let index = self.positions.len() as u32;
+        self.positions.push(at.as_vec3().to_array());
+        self.normals
+            .push(normal.normalize_or(DVec3::Y).as_vec3().to_array());
+        let [r, g, b] = color;
+        self.colors.push([r, g, b, sway.clamp(0.0, 1.0) as f32]);
+        index
+    }
+
+    fn triangle(&mut self, a: u32, b: u32, c: u32) {
+        self.indices.extend([a, b, c]);
+    }
+
+    /// A rounded mass from `low_m` up, `sides` round and with `rings` rings,
+    /// each vertex moved in or out by up to `rough` of the radius.
+    fn blob(&mut self, blob: &Blob, detail: Detail, look: &Paint, rng: &mut SeededRng) {
+        let (sides, rings) = match detail {
+            Detail::Far => (4, 1),
+            Detail::Middle => (5, 1),
+            Detail::Near => (8, 3),
+        };
+        let middle = blob.middle;
+        let turn = rng.range(0.0, TAU);
+        let paint = |at: DVec3, rng: &mut SeededRng| {
+            let up = ((at.y - blob.foot_m) / (blob.top_m - blob.foot_m).max(0.01)).clamp(0.0, 1.0);
+            look.at(up, rng)
+        };
+        let mut below: Vec<u32> = Vec::new();
+        for ring in 0..=rings {
+            // From a little under the widest place to near the top.
+            let tilt = lerp(-0.55, 1.05, ring as f64 / (rings as f64 + 0.35));
+            let mut row = Vec::with_capacity(sides);
+            for side in 0..sides {
+                let around =
+                    turn + TAU * (side as f64 + 0.5 * f64::from(ring as u32 % 2)) / sides as f64;
+                let out = DVec3::new(
+                    around.sin() * tilt.cos(),
+                    tilt.sin(),
+                    -around.cos() * tilt.cos(),
+                );
+                let far = 1.0 + blob.rough * rng.range(-1.0, 1.0);
+                let at = middle
+                    + DVec3::new(
+                        out.x * blob.radius_m,
+                        out.y * blob.half_m,
+                        out.z * blob.radius_m,
+                    ) * far;
+                let color = paint(at, rng);
+                row.push(self.vertex(at, out + DVec3::Y * 0.3, color, blob.sway));
+            }
+            if ring > 0 {
+                for side in 0..sides {
+                    let next = (side + 1) % sides;
+                    let pick = |row: &[u32], i: usize| row.get(i).copied().unwrap_or(0);
+                    let (a, b) = (pick(&below, side), pick(&below, next));
+                    let (c, d) = (pick(&row, side), pick(&row, next));
+                    self.triangle(a, b, c);
+                    self.triangle(b, d, c);
+                }
+            }
+            below = row;
+        }
+        let top = middle + DVec3::Y * blob.half_m * (1.0 + 0.5 * blob.rough * rng.range(-1.0, 1.0));
+        let color = paint(top, rng);
+        let tip = self.vertex(top, DVec3::Y, color, blob.sway);
+        for side in 0..sides {
+            let pick = |i: usize| below.get(i).copied().unwrap_or(0);
+            self.triangle(pick(side), pick((side + 1) % sides), tip);
+        }
+    }
+
+    /// Loose leaves or flowers over a rounded mass: small triangles standing
+    /// out from it.
+    fn sprinkle(
+        &mut self,
+        blob: &Blob,
+        count: usize,
+        size_m: f64,
+        look: &Paint,
+        rng: &mut SeededRng,
+    ) {
+        for _ in 0..count {
+            let around = rng.range(0.0, TAU);
+            let tilt: f64 = rng.range(-0.35, 1.35);
+            let out = DVec3::new(
+                around.sin() * tilt.cos(),
+                tilt.sin(),
+                -around.cos() * tilt.cos(),
+            );
+            let foot = blob.middle
+                + DVec3::new(
+                    out.x * blob.radius_m,
+                    out.y * blob.half_m,
+                    out.z * blob.radius_m,
+                ) * rng.range(0.86, 1.02);
+            let aside = out.cross(DVec3::Y).normalize_or(DVec3::X);
+            let way = (out + DVec3::Y * rng.range(0.0, 0.9) + aside * rng.range(-0.8, 0.8))
+                .normalize_or(DVec3::Y);
+            let up =
+                ((foot.y - blob.foot_m) / (blob.top_m - blob.foot_m).max(0.01)).clamp(0.0, 1.0);
+            let color = look.at(up, rng);
+            let normal = out + DVec3::Y * 0.4;
+            let width = aside * (size_m * 0.45);
+            let a = self.vertex(foot - width, normal, color, blob.sway);
+            let b = self.vertex(foot + width, normal, color, blob.sway);
+            let c = self.vertex(
+                foot + way * size_m,
+                normal,
+                color,
+                (blob.sway * 1.4).min(1.0),
+            );
+            self.triangle(a, b, c);
+        }
+    }
+
+    /// A round limb from one place to another, thinner at the end.
+    fn limb(&mut self, from: DVec3, to: DVec3, radii_m: (f64, f64), color: [f32; 3], sides: usize) {
+        let way = (to - from).normalize_or(DVec3::Y);
+        let across = way.cross(DVec3::new(0.3, 0.1, 1.0)).normalize_or(DVec3::X);
+        let other = way.cross(across);
+        let mut ends = [Vec::new(), Vec::new()];
+        for (end, (place, radius)) in ends.iter_mut().zip([(from, radii_m.0), (to, radii_m.1)]) {
+            for side in 0..sides {
+                let around = TAU * side as f64 / sides as f64;
+                let out = across * around.cos() + other * around.sin();
+                end.push(self.vertex(place + out * radius, out, color, 0.0));
+            }
+        }
+        let [low, high] = &ends;
+        for side in 0..sides {
+            let next = (side + 1) % sides;
+            let pick = |row: &Vec<u32>, i: usize| row.get(i).copied().unwrap_or(0);
+            self.triangle(pick(low, side), pick(low, next), pick(high, next));
+            self.triangle(pick(low, side), pick(high, next), pick(high, side));
+        }
+    }
+
+    /// A blade from `foot`, leaning `lean` of its length outward and bending
+    /// over at its tip.
+    fn blade(&mut self, foot: DVec3, tip: DVec3, width_m: f64, colors: [[f32; 3]; 2], bends: bool) {
+        let aside = (tip - foot).cross(DVec3::Y).normalize_or(DVec3::X) * (width_m / 2.0);
+        // Lit as the ground is, not as a wall, so that a field is even.
+        let normal = DVec3::Y + (tip - foot).normalize_or(DVec3::Y) * 0.3;
+        let [low, high] = colors;
+        let a = self.vertex(foot - aside, normal, low, 0.0);
+        let b = self.vertex(foot + aside, normal, low, 0.0);
+        if bends {
+            let knee = foot + (tip - foot) * 0.6 + DVec3::Y * (tip.y - foot.y) * 0.18;
+            let c = self.vertex(knee, normal, high, 0.5);
+            let d = self.vertex(tip, normal, high, 1.0);
+            self.triangle(a, b, c);
+            self.triangle(b, d, c);
+        } else {
+            let c = self.vertex(tip, normal, high, 1.0);
+            self.triangle(a, b, c);
+        }
+    }
+}
+
+/// A rounded mass of leaf.
+struct Blob {
+    middle: DVec3,
+    radius_m: f64,
+    half_m: f64,
+    /// How uneven its surface is, as a share of its radius.
+    rough: f64,
+    /// Where the plant's own leaf starts and ends, for its shade.
+    foot_m: f64,
+    top_m: f64,
+    sway: f64,
+}
+
+/// What a surface is painted with.
+struct Paint {
+    leaf: [f32; 3],
+    /// What is mixed in, with how much, 0 to 1.
+    speckle: ([f32; 3], f64),
+    /// The plant's own shade, around 1.
+    tone: f32,
+}
+
+impl Paint {
+    /// The colour at a share of the way up the plant.
+    fn at(&self, up: f64, rng: &mut SeededRng) -> [f32; 3] {
+        let shade = SHADE_AT_FOOT + (1.0 - SHADE_AT_FOOT) * up as f32;
+        let tone = self.tone * shade * rng.range(0.88, 1.12) as f32;
+        let mut color = self.leaf.map(|channel| channel * tone);
+        // Flowers are at the ends of the shoots: on top, in the light.
+        let share = self.speckle.1 * (0.3 + 0.7 * up) * rng.range(0.5, 1.5);
+        for (channel, other) in color.iter_mut().zip(self.speckle.0) {
+            *channel = lerp(f64::from(*channel), f64::from(other), share.clamp(0.0, 1.0)) as f32;
+        }
+        color
+    }
+}
+
+/// The plants as triangles, each as it looks in `season`, in the frame
+/// given.
+pub fn plants_mesh(
+    frame: &LocalFrame,
+    plants: &[Plant],
+    detail: Detail,
+    season: &Season,
+) -> PlantMesh {
+    let looks: Vec<(PlantKind, Look)> = PlantKind::ALL
+        .into_iter()
+        .map(|kind| (kind, kind.look(season)))
+        .collect();
+    let mut mesh = PlantMesh::default();
+    for plant in plants {
+        let Some((_, look)) = looks.iter().find(|(kind, _)| *kind == plant.kind) else {
+            continue;
+        };
+        let foot = frame.to_local(
+            Geodetic::new(plant.latitude_rad, plant.longitude_rad, plant.base_m).to_ecef(),
+        );
+        let mut rng = SeededRng::new(plant.own.to_bits());
+        add_plant(&mut mesh, plant, foot, look, detail, &mut rng);
+    }
+    mesh
+}
+
+fn add_plant(
+    mesh: &mut PlantMesh,
+    plant: &Plant,
+    foot: DVec3,
+    look: &Look,
+    detail: Detail,
+    rng: &mut SeededRng,
+) {
+    let (height, radius) = (plant.height_m, plant.radius_m);
+    let near = detail == Detail::Near;
+    // Flowers drawn one by one near by are a tint farther off.
+    let tint = if near { 0.12 } else { 0.42 };
+    let paint = Paint {
+        leaf: look.leaf,
+        speckle: (look.bloom, look.blooming * tint),
+        tone: 0.82 + 0.36 * plant.own as f32,
+    };
+    let flowers = Paint {
+        leaf: look.bloom,
+        speckle: (look.bloom, 0.0),
+        tone: 1.5,
+    };
+    match plant.kind.form() {
+        PlantForm::Tree => add_tree(mesh, plant, foot, look, (&paint, &flowers), detail, rng),
+        PlantForm::Shrub => {
+            let leaf = 0.55 + 0.45 * look.leafiness;
+            let twigs;
+            let paint = if look.leafiness < TWIGGY_BELOW {
+                // Twigs show where leaf has gone.
+                twigs = Paint {
+                    speckle: (
+                        BARK.map(|channel| channel * 1.8),
+                        0.6 * (1.0 - look.leafiness),
+                    ),
+                    ..paint
+                };
+                &twigs
+            } else {
+                &paint
+            };
+            let half = height * 0.62;
+            let blob = Blob {
+                middle: foot + DVec3::Y * (height - half),
+                radius_m: radius * leaf,
+                half_m: half,
+                rough: 0.2,
+                foot_m: foot.y,
+                top_m: foot.y + height,
+                sway: 0.12,
+            };
+            mesh.blob(&blob, detail, paint, rng);
+            if near {
+                let leaves = (20.0 * look.leafiness + 4.0) as usize;
+                mesh.sprinkle(&blob, leaves, 0.12 + 0.16 * height.min(2.0), paint, rng);
+                let blooms = (22.0 * look.blooming) as usize;
+                mesh.sprinkle(&blob, blooms, 0.1 + 0.03 * height, &flowers, rng);
+            }
+        }
+        PlantForm::Mat => {
+            let blob = Blob {
+                middle: foot - DVec3::Y * 0.02,
+                radius_m: radius,
+                half_m: height,
+                rough: 0.25,
+                foot_m: foot.y - height,
+                top_m: foot.y + height,
+                sway: 0.0,
+            };
+            mesh.blob(&blob, Detail::Far, &paint, rng);
+            if near {
+                let blooms = (16.0 * look.blooming) as usize;
+                mesh.sprinkle(&blob, blooms, 0.08, &flowers, rng);
+            }
+        }
+        PlantForm::Tuft | PlantForm::Reed => {
+            let reed = plant.kind.form() == PlantForm::Reed;
+            let blades = match (detail, reed) {
+                (Detail::Near, false) => 7,
+                (Detail::Near, true) => 6,
+                _ => 3,
+            };
+            let low = paint.at(0.1, rng);
+            let high = paint.at(1.0, rng);
+            let turn = rng.range(0.0, TAU);
+            for blade in 0..blades {
+                let around =
+                    turn + TAU * f64::from(blade) / f64::from(blades) + rng.range(-0.3, 0.3);
+                let out = DVec3::new(around.sin(), 0.0, -around.cos());
+                let long = height * rng.range(0.65, 1.0);
+                let lean = if reed { 0.15 } else { 0.9 } * radius * rng.range(0.5, 1.0);
+                let root = foot + out * (radius * 0.18) - DVec3::Y * ROOTED_M * 0.3;
+                let tip = foot + out * lean + DVec3::Y * long;
+                let width = if near {
+                    0.05 + 0.04 * height
+                } else {
+                    0.2 * radius + 0.05
+                };
+                mesh.blade(root, tip, width, [low, high], near);
+                // A flower head on every other stem.
+                if near && look.blooming > 0.15 && blade % 2 == 0 {
+                    let head = Blob {
+                        middle: tip,
+                        radius_m: 0.07 + 0.06 * height,
+                        half_m: 0.07 + 0.06 * height,
+                        rough: 0.2,
+                        foot_m: foot.y,
+                        top_m: foot.y + height,
+                        sway: 1.0,
+                    };
+                    let count = (6.0 * look.blooming).ceil() as usize;
+                    mesh.sprinkle(&head, count, 0.09, &flowers, rng);
+                }
+            }
+        }
+        PlantForm::Rosette => {
+            let spikes = if near { 26 } else { 8 };
+            let low = paint.at(0.2, rng);
+            let high = paint.at(1.0, rng);
+            for spike in 0..spikes {
+                let around = TAU * f64::from(spike) * 0.618_034;
+                let tilt = lerp(0.15, 1.35, f64::from(spike) / f64::from(spikes));
+                let out = DVec3::new(
+                    around.sin() * tilt.cos(),
+                    tilt.sin(),
+                    -around.cos() * tilt.cos(),
+                );
+                let width = if near { 0.05 } else { 0.14 };
+                let tip = foot + out * radius.max(height);
+                mesh.blade(foot - DVec3::Y * 0.05, tip, width, [low, high], false);
+            }
+            if look.blooming > 0.1 {
+                // The stalk goes up in a fortnight, to twice a person's height.
+                let tall = 1.0 + 2.4 * look.blooming * (0.7 + 0.6 * plant.own);
+                let sides = if near { 5 } else { 3 };
+                mesh.limb(foot, foot + DVec3::Y * tall, (0.04, 0.02), look.leaf, sides);
+                let plume = Blob {
+                    middle: foot + DVec3::Y * tall * 0.78,
+                    radius_m: 0.24,
+                    half_m: tall * 0.3,
+                    rough: 0.2,
+                    foot_m: foot.y,
+                    top_m: foot.y + tall,
+                    sway: 0.4,
+                };
+                mesh.blob(&plume, Detail::Far, &flowers, rng);
+            }
+        }
+    }
+}
+
+fn add_tree(
+    mesh: &mut PlantMesh,
+    plant: &Plant,
+    foot: DVec3,
+    look: &Look,
+    (paint, _flowers): (&Paint, &Paint),
+    detail: Detail,
+    rng: &mut SeededRng,
+) {
+    let (height, radius) = (plant.height_m, plant.radius_m);
+    let bark = if plant.kind == PlantKind::Sycamore {
+        PALE_BARK
+    } else {
+        BARK
+    };
+    // An oak branches low and spreads; a sycamore goes up first.
+    let fork_m = height
+        * match plant.kind {
+            PlantKind::Sycamore => 0.36,
+            PlantKind::Willow => 0.14,
+            _ => 0.24,
+        };
+    let trunk_m = (height * 0.034).max(0.09);
+    let lean = DVec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * (height * 0.05);
+    let fork = foot + lean + DVec3::Y * fork_m;
+    let sides = if detail == Detail::Near { 7 } else { 3 };
+    mesh.limb(
+        foot - DVec3::Y * ROOTED_M * 2.0,
+        fork,
+        (trunk_m * 1.25, trunk_m * 0.85),
+        bark,
+        sides,
+    );
+
+    let bare = look.leafiness < 0.3;
+    let lobes = match detail {
+        Detail::Far => 1,
+        Detail::Middle => 3,
+        Detail::Near => 6,
+    };
+    let crown_foot = foot.y + fork_m * 0.8;
+    let turn = rng.range(0.0, TAU);
+    // Limbs are drawn near by, and wherever there is no leaf to hide them.
+    let limbs = if detail == Detail::Far { 3 } else { lobes };
+    for limb in 0..limbs.max(lobes) {
+        let around =
+            turn + TAU * f64::from(limb) / f64::from(limbs.max(lobes)) + rng.range(-0.3, 0.3);
+        let last = limb + 1 == lobes;
+        // One lobe on top, the rest around it.
+        let (out_share, up_share, size) = if lobes == 1 {
+            (0.0, 0.5, 1.0)
+        } else if last {
+            (0.08, 0.74, 0.62)
+        } else {
+            (0.52, rng.range(0.34, 0.6), 0.56)
+        };
+        let out = DVec3::new(around.sin(), 0.0, -around.cos());
+        let crown_m = height - fork_m;
+        let spread = if lobes == 1 { 0.5 } else { out_share };
+        let end = fork + out * (radius * spread) + DVec3::Y * crown_m * up_share.max(0.45);
+        if (detail == Detail::Near || bare) && limb < limbs {
+            mesh.limb(
+                fork - DVec3::Y * 0.1,
+                end,
+                (trunk_m * 0.62, trunk_m * 0.2),
+                bark,
+                sides.min(5),
+            );
+            if bare {
+                // Twigs, as a few long thin blades.
+                let twigs = if detail == Detail::Near { 9 } else { 4 };
+                for _ in 0..twigs {
+                    let way = DVec3::new(
+                        rng.range(-1.0, 1.0),
+                        rng.range(0.1, 1.2),
+                        rng.range(-1.0, 1.0),
+                    );
+                    let from = fork + (end - fork) * rng.range(0.4, 1.0);
+                    let width = if detail == Detail::Near { 0.05 } else { 0.14 };
+                    mesh.blade(
+                        from,
+                        from + way * (radius * 0.42),
+                        width,
+                        [bark, bark],
+                        false,
+                    );
+                }
+            }
+        }
+        if limb >= lobes || look.leafiness <= 0.02 {
+            continue;
+        }
+        let leaf = 0.5 + 0.5 * look.leafiness;
+        let blob = Blob {
+            middle: fork + out * (radius * out_share) + DVec3::Y * crown_m * up_share,
+            radius_m: radius * size * leaf,
+            half_m: if lobes == 1 {
+                crown_m * 0.52
+            } else {
+                crown_m * 0.36
+            } * leaf,
+            rough: 0.16,
+            foot_m: crown_foot,
+            top_m: foot.y + height,
+            sway: 0.25,
+        };
+        mesh.blob(&blob, detail, paint, rng);
+        if detail == Detail::Near {
+            let leaves = (22.0 * look.leafiness) as usize;
+            mesh.sprinkle(&blob, leaves, 0.5, paint, rng);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CELL_LEVEL, Ground, Growth, plants_in};
+    use ow_geo::TileId;
+    use ow_math::Vec3;
+
+    fn frame() -> LocalFrame {
+        LocalFrame::at(Geodetic::from_degrees(34.05, -118.53, 0.0))
+    }
+
+    fn one(kind: PlantKind) -> Plant {
+        let (_, height_m) = kind.height_m();
+        let at = Geodetic::from_ecef(frame().origin);
+        Plant {
+            kind,
+            latitude_rad: at.latitude_rad,
+            longitude_rad: at.longitude_rad,
+            base_m: 0.0,
+            height_m,
+            radius_m: height_m * kind.spread(),
+            own: 0.4,
+        }
+    }
+
+    const DETAILS: [Detail; 3] = [Detail::Far, Detail::Middle, Detail::Near];
+
+    #[test]
+    fn every_plant_is_sound_all_year_and_about_its_size() {
+        for kind in PlantKind::ALL {
+            let plant = one(kind);
+            for detail in DETAILS {
+                for day in [15.0, 100.0, 200.0, 330.0] {
+                    let season = Season {
+                        day_of_year: day,
+                        growth: Growth::SPRING,
+                    };
+                    let mesh = plants_mesh(&frame(), &[plant], detail, &season);
+                    assert!(mesh.triangle_count() > 0, "{kind:?} {detail:?}");
+                    assert_eq!(mesh.positions.len(), mesh.normals.len());
+                    assert_eq!(mesh.positions.len(), mesh.colors.len());
+                    assert!(
+                        mesh.indices
+                            .iter()
+                            .all(|i| (*i as usize) < mesh.positions.len())
+                    );
+                    for normal in &mesh.normals {
+                        assert!((Vec3::from_array(*normal).length() - 1.0).abs() < 1e-3);
+                    }
+                    let top = mesh.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+                    let tall = f64::from(top) / plant.height_m;
+                    let stalk = kind == PlantKind::Yucca;
+                    assert!(
+                        (0.6..1.45).contains(&tall) || stalk,
+                        "{kind:?} {detail:?} on day {day} stands {tall} of its height"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plants_cost_less_the_farther_they_are() {
+        for kind in PlantKind::ALL {
+            let cost = DETAILS.map(|detail| {
+                plants_mesh(&frame(), &[one(kind)], detail, &Season::SPRING).triangle_count()
+            });
+            assert!(
+                cost[0] <= cost[1] && cost[1] <= cost[2],
+                "{kind:?} {cost:?}"
+            );
+            assert!(cost[0] <= 40 && cost[2] <= 900, "{kind:?} {cost:?}");
+        }
+    }
+
+    #[test]
+    fn a_bare_tree_shows_its_limbs_and_the_foot_never_sways() {
+        let winter = Season {
+            day_of_year: 15.0,
+            growth: Growth::SPRING,
+        };
+        let mesh = plants_mesh(&frame(), &[one(PlantKind::Sycamore)], Detail::Near, &winter);
+        assert!(
+            mesh.colors.iter().all(|color| color[0] >= color[1]),
+            "no green"
+        );
+        let grass = plants_mesh(&frame(), &[one(PlantKind::WildOats)], Detail::Near, &winter);
+        for (position, color) in grass.positions.iter().zip(&grass.colors) {
+            assert!(position[1] > 0.1 || color[3] == 0.0);
+        }
+    }
+
+    #[test]
+    fn a_whole_cell_stays_within_its_budget() {
+        let cell = TileId::containing(CELL_LEVEL, 0.594_6, -2.068_7);
+        for (hollow_m, slope_rad) in [(0.0, 0.4), (0.0, 0.05), (6.0, 0.4), (15.0, 0.1)] {
+            let ground = Ground {
+                height_m: 350.0,
+                slope_rad,
+                north: 0.0,
+                hollow_m,
+                coast_m: 5_000.0,
+            };
+            let cost = DETAILS.map(|detail| {
+                let plants = plants_in(cell, detail, 1.0, 0.0, &|_, _| Some(ground));
+                plants_mesh(&frame(), &plants, detail, &Season::SPRING).triangle_count()
+            });
+            assert!(cost[0] < 3_000, "far {cost:?}");
+            assert!(cost[1] < 36_000, "middle {cost:?}");
+            assert!(cost[2] < 215_000, "near {cost:?}");
+        }
+    }
+}

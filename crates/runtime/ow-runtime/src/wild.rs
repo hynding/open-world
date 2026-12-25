@@ -1,0 +1,434 @@
+//! Reading the land for wild plants.
+//!
+//! The client that draws plants and the server that makes trunks solid read
+//! the same tiles through the same [`LandSurvey`], so both have the same
+//! tree in the same place without a word between them.
+
+use ow_built::{Building, GeoPoint, Road};
+use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
+use ow_math::{DVec3, lerp};
+
+/// The level of the sea's surface, in metres above the ellipsoid.
+const SEA_LEVEL_M: f64 = 0.0;
+/// The spacing of the heights read, in metres, and how far past the cell
+/// they reach, in steps.
+const STEP_M: f64 = 6.0;
+const MARGIN_STEPS: usize = 8;
+/// How many steps to each side the ground is compared with to tell a hollow
+/// from a ridge: about 48 m.
+const HOLLOW_STEPS: usize = MARGIN_STEPS;
+/// How far away the sea is looked for, in metres, and in how many
+/// directions.
+const SEA_LOOKS_M: [f64; 9] = [
+    40.0, 90.0, 160.0, 260.0, 420.0, 700.0, 1_200.0, 2_000.0, 3_000.0,
+];
+const SEA_DIRECTIONS: u32 = 12;
+/// What is given for the distance of a sea that was not found, in metres.
+const NO_SEA_M: f64 = 1.0e6;
+/// Ground this far below the sea's surface is the sea, in metres.
+const SEA_BELOW_M: f64 = 0.3;
+/// How far from a building wild growth is cleared, as the fire code of the
+/// hills asks, in metres.
+const CLEARED_M: f64 = 30.0;
+/// How far from the edge of a road plants keep, in metres.
+const VERGE_M: f64 = 1.5;
+/// The side of the squares barred ground is noted in, in metres.
+const BAR_M: f64 = 2.5;
+/// The metres in a radian of latitude, near enough to lay a grid by.
+const METRES_PER_RAD: f64 = 6_371_009.0;
+
+/// Ground kept clear: all that is within so many metres of a line between
+/// two places.
+type Bar = (GeoPoint, GeoPoint, f64);
+
+/// What people have built near a cell, as far as it bars plants.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Bars(Vec<Bar>);
+
+/// A cell's bounds with room around for what reaches in from outside.
+pub(crate) fn around(cell: TileId) -> GeoRect {
+    cell.bounds().expanded(2.0 * CLEARED_M / METRES_PER_RAD)
+}
+
+fn touches(area: &GeoRect, a: GeoPoint, b: GeoPoint) -> bool {
+    let (west, east) = (
+        a.longitude_deg.min(b.longitude_deg).to_radians(),
+        a.longitude_deg.max(b.longitude_deg).to_radians(),
+    );
+    let (south, north) = (
+        a.latitude_deg.min(b.latitude_deg).to_radians(),
+        a.latitude_deg.max(b.latitude_deg).to_radians(),
+    );
+    west <= area.east_rad
+        && east >= area.west_rad
+        && south <= area.north_rad
+        && north >= area.south_rad
+}
+
+impl Bars {
+    /// Takes in the buildings and roads of a tile that reach near `cell`.
+    pub(crate) fn add(&mut self, cell: TileId, buildings: &[Building], roads: &[Road]) {
+        let area = around(cell);
+        for building in buildings {
+            let corners = &building.footprint;
+            for (index, a) in corners.iter().enumerate() {
+                let Some(b) = corners.get((index + 1) % corners.len()) else {
+                    continue;
+                };
+                if touches(&area, *a, *b) {
+                    self.0.push((*a, *b, CLEARED_M));
+                }
+            }
+        }
+        for road in roads {
+            for pair in road.points.windows(2) {
+                let [a, b] = pair else { continue };
+                let (a, b) = (a.point, b.point);
+                if touches(&area, a, b) {
+                    let half_m = f64::from(road.width_m) / 2.0;
+                    self.0.push((a, b, half_m + VERGE_M));
+                }
+            }
+        }
+    }
+}
+
+/// The lie of the land over one cell of plants.
+pub(crate) struct LandSurvey {
+    cell: TileId,
+    frame: LocalFrame,
+    /// The cell's half sizes east and north, in metres.
+    half_m: (f64, f64),
+    columns: usize,
+    rows: usize,
+    /// Heights above the sea, row by row from the south-west.
+    heights_m: Vec<f64>,
+    /// How far the sea is from the cell's corners: south-west, south-east,
+    /// north-west, north-east.
+    coast_m: [f64; 4],
+    /// The squares nothing grows in.
+    barred: Vec<bool>,
+    barred_columns: usize,
+}
+
+impl LandSurvey {
+    /// Surveys a cell, a tile of [`CELL_LEVEL`], from the heights
+    /// `height_m` gives at a latitude and longitude in radians. `None`
+    /// where some of them are not there yet.
+    pub(crate) fn of(
+        cell: TileId,
+        bars: &Bars,
+        height_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) -> Option<Self> {
+        debug_assert_eq!(cell.level, CELL_LEVEL);
+        let bounds = cell.bounds();
+        let center = bounds.center();
+        let frame = LocalFrame::at(center);
+        let half_m = (
+            bounds.width_rad() * METRES_PER_RAD * center.latitude_rad.cos() / 2.0,
+            bounds.height_rad() * METRES_PER_RAD / 2.0,
+        );
+        let columns = (2.0 * half_m.0 / STEP_M).ceil() as usize + 2 * MARGIN_STEPS + 1;
+        let rows = (2.0 * half_m.1 / STEP_M).ceil() as usize + 2 * MARGIN_STEPS + 1;
+        let mut survey = Self {
+            cell,
+            frame,
+            half_m,
+            columns,
+            rows,
+            heights_m: Vec::with_capacity(columns * rows),
+            coast_m: [0.0; 4],
+            barred: Vec::new(),
+            barred_columns: (2.0 * half_m.0 / BAR_M).ceil() as usize + 1,
+        };
+        let at = |east_m: f64, north_m: f64| {
+            height_m(
+                center.latitude_rad + north_m / METRES_PER_RAD,
+                center.longitude_rad
+                    + east_m / (METRES_PER_RAD * center.latitude_rad.cos().max(0.01)),
+            )
+        };
+        let edge = MARGIN_STEPS as f64 * STEP_M;
+        for row in 0..rows {
+            for column in 0..columns {
+                let height = at(
+                    column as f64 * STEP_M - edge - half_m.0,
+                    row as f64 * STEP_M - edge - half_m.1,
+                )?;
+                survey.heights_m.push(height - SEA_LEVEL_M);
+            }
+        }
+        for (corner, coast_m) in survey.coast_m.iter_mut().enumerate() {
+            let from = (
+                if corner % 2 == 0 { -half_m.0 } else { half_m.0 },
+                if corner < 2 { -half_m.1 } else { half_m.1 },
+            );
+            *coast_m = SEA_LOOKS_M
+                .into_iter()
+                .find(|away_m| {
+                    (0..SEA_DIRECTIONS).any(|direction| {
+                        let around = std::f64::consts::TAU * f64::from(direction)
+                            / f64::from(SEA_DIRECTIONS);
+                        at(
+                            from.0 + around.sin() * away_m,
+                            from.1 + around.cos() * away_m,
+                        )
+                        .is_some_and(|height| height < SEA_LEVEL_M - SEA_BELOW_M)
+                    })
+                })
+                .unwrap_or(NO_SEA_M);
+        }
+        survey.note(bars);
+        Some(survey)
+    }
+
+    /// Notes the squares of the cell that are barred.
+    fn note(&mut self, bars: &Bars) {
+        let rows = (2.0 * self.half_m.1 / BAR_M).ceil() as usize + 1;
+        self.barred = vec![false; self.barred_columns * rows];
+        let local = |point: GeoPoint| {
+            let at = self.frame.to_local(
+                Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
+            );
+            (at.x + self.half_m.0, -at.z + self.half_m.1)
+        };
+        for (a, b, reach_m) in &bars.0 {
+            let (a, b) = (local(*a), local(*b));
+            let square = |value: f64, count: usize| {
+                ((value / BAR_M).floor().max(0.0) as usize).min(count.saturating_sub(1))
+            };
+            if a.0.max(b.0) + reach_m < 0.0
+                || a.1.max(b.1) + reach_m < 0.0
+                || a.0.min(b.0) - reach_m > 2.0 * self.half_m.0
+                || a.1.min(b.1) - reach_m > 2.0 * self.half_m.1
+            {
+                continue;
+            }
+            let (x0, x1) = (
+                square(a.0.min(b.0) - reach_m, self.barred_columns),
+                square(a.0.max(b.0) + reach_m, self.barred_columns),
+            );
+            let (y0, y1) = (
+                square(a.1.min(b.1) - reach_m, rows),
+                square(a.1.max(b.1) + reach_m, rows),
+            );
+            let way = (b.0 - a.0, b.1 - a.1);
+            let length2 = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let middle = ((x as f64 + 0.5) * BAR_M, (y as f64 + 0.5) * BAR_M);
+                    let from = (middle.0 - a.0, middle.1 - a.1);
+                    let t = ((from.0 * way.0 + from.1 * way.1) / length2).clamp(0.0, 1.0);
+                    let away = (from.0 - way.0 * t).hypot(from.1 - way.1 * t);
+                    if away <= *reach_m
+                        && let Some(square) = self.barred.get_mut(y * self.barred_columns + x)
+                    {
+                        *square = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The frame the cell's plants are drawn in.
+    pub(crate) fn frame(&self) -> &LocalFrame {
+        &self.frame
+    }
+
+    /// The height at a place in steps from the grid's south-west corner.
+    fn height(&self, column: f64, row: f64) -> f64 {
+        let column = column.clamp(0.0, (self.columns - 1) as f64);
+        let row = row.clamp(0.0, (self.rows - 1) as f64);
+        let (c, r) = (
+            (column as usize).min(self.columns.saturating_sub(2)),
+            (row as usize).min(self.rows.saturating_sub(2)),
+        );
+        let at = |c: usize, r: usize| {
+            self.heights_m
+                .get(r * self.columns + c)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let (u, v) = (column - c as f64, row - r as f64);
+        lerp(
+            lerp(at(c, r), at(c + 1, r), u),
+            lerp(at(c, r + 1), at(c + 1, r + 1), u),
+            v,
+        )
+    }
+
+    /// The ground at a latitude and longitude in the cell, in radians, or
+    /// `None` where people keep it clear.
+    fn ground(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Ground> {
+        let bounds = self.cell.bounds();
+        let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
+        let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
+        let (east_m, north_m) = (u * 2.0 * self.half_m.0, v * 2.0 * self.half_m.1);
+        let square = (north_m / BAR_M) as usize * self.barred_columns + (east_m / BAR_M) as usize;
+        if self.barred.get(square).copied().unwrap_or(false) {
+            return None;
+        }
+        let edge = MARGIN_STEPS as f64;
+        let (column, row) = (east_m / STEP_M + edge, north_m / STEP_M + edge);
+        let height_m = self.height(column, row);
+        let slope = DVec3::new(
+            self.height(column + 1.0, row) - self.height(column - 1.0, row),
+            0.0,
+            self.height(column, row + 1.0) - self.height(column, row - 1.0),
+        ) / (2.0 * STEP_M);
+        let steep = slope.length();
+        let far = HOLLOW_STEPS as f64;
+        let beside = [(far, 0.0), (-far, 0.0), (0.0, far), (0.0, -far)]
+            .into_iter()
+            .map(|(east, north)| self.height(column + east, row + north))
+            .sum::<f64>()
+            / 4.0;
+        let [sw, se, nw, ne] = self.coast_m;
+        Some(Ground {
+            height_m,
+            slope_rad: steep.atan(),
+            // Downhill is against the slope.
+            north: if steep > 1e-6 { -slope.z / steep } else { 0.0 },
+            hollow_m: beside - height_m,
+            coast_m: lerp(lerp(sw, se, u), lerp(nw, ne, u), v),
+        })
+    }
+
+    /// The plants of `tile`, the cell surveyed or a part of it.
+    pub(crate) fn plants(&self, tile: TileId, detail: Detail, density: f64) -> Vec<Plant> {
+        plants_in(
+            tile,
+            detail,
+            density,
+            SEA_LEVEL_M,
+            &|latitude, longitude| self.ground(latitude, longitude),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::Roof;
+    use ow_ecology::PlantKind;
+
+    fn cell() -> TileId {
+        TileId::containing(
+            CELL_LEVEL,
+            34.06_f64.to_radians(),
+            (-118.53_f64).to_radians(),
+        )
+    }
+
+    /// Land that rises to the north and falls away to a canyon in the
+    /// middle of the cell.
+    fn canyon(latitude: f64, longitude: f64) -> Option<f64> {
+        let center = cell().bounds().center();
+        let east_m = (longitude - center.longitude_rad) * METRES_PER_RAD * 0.83;
+        let north_m = (latitude - center.latitude_rad) * METRES_PER_RAD;
+        Some(200.0 + 0.1 * north_m + 0.5 * east_m.abs())
+    }
+
+    #[test]
+    fn trees_stand_in_the_canyon_and_scrub_on_its_sides() {
+        let survey = LandSurvey::of(cell(), &Bars::default(), &canyon).unwrap();
+        let center = cell().bounds().center().longitude_rad;
+        let plants = survey.plants(cell(), Detail::Far, 1.0);
+        let away_m = |plant: &Plant| (plant.longitude_rad - center).abs() * METRES_PER_RAD * 0.83;
+        let trees: Vec<&Plant> = plants
+            .iter()
+            .filter(|plant| matches!(plant.kind, PlantKind::LiveOak | PlantKind::Sycamore))
+            .collect();
+        assert!(trees.len() > 10, "{}", trees.len());
+        assert!(trees.iter().all(|tree| away_m(tree) < 45.0));
+        assert!(plants.iter().any(|plant| away_m(plant) > 50.0));
+        for plant in &plants {
+            let height = canyon(plant.latitude_rad, plant.longitude_rad).unwrap();
+            assert!((plant.base_m - height).abs() < 1.6);
+        }
+    }
+
+    #[test]
+    fn houses_and_roads_are_kept_clear() {
+        let center = cell().bounds().center();
+        let (latitude, longitude) = (center.latitude_deg(), center.longitude_deg());
+        let point = |east: f64, north: f64| {
+            GeoPoint::new(longitude + east / 92_200.0, latitude + north / 111_200.0)
+        };
+        let block = |footprint: Vec<GeoPoint>| Building {
+            footprint,
+            base_m: 200.0,
+            height_m: 5.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [120; 3],
+        };
+        let house = block(vec![
+            point(0.0, 0.0),
+            point(12.0, 0.0),
+            point(12.0, 9.0),
+            point(0.0, 9.0),
+        ]);
+        let mut bars = Bars::default();
+        bars.add(cell(), &[house], &[]);
+        assert!(!bars.0.is_empty());
+        let open = LandSurvey::of(cell(), &Bars::default(), &canyon).unwrap();
+        let kept = LandSurvey::of(cell(), &bars, &canyon).unwrap();
+        let near = |survey: &LandSurvey| {
+            survey
+                .plants(cell(), Detail::Near, 1.0)
+                .iter()
+                .filter(|plant| {
+                    let east = (plant.longitude_rad.to_degrees() - longitude) * 92_200.0 - 6.0;
+                    let north = (plant.latitude_rad.to_degrees() - latitude) * 111_200.0 - 4.5;
+                    east.hypot(north) < CLEARED_M - 2.0
+                })
+                .count()
+        };
+        assert!(near(&open) > 50);
+        assert_eq!(near(&kept), 0);
+        // A house in another part of town bars nothing.
+        let mut far = Bars::default();
+        let next = TileId::new(CELL_LEVEL, cell().x + 4, cell().y).unwrap();
+        far.add(
+            next,
+            &[block(vec![
+                point(0.0, 0.0),
+                point(9.0, 0.0),
+                point(0.0, 9.0),
+            ])],
+            &[],
+        );
+        assert_eq!(far, Bars::default());
+    }
+
+    #[test]
+    fn a_survey_waits_for_the_ground() {
+        let edge = cell().bounds().center().longitude_rad;
+        let half = |latitude: f64, longitude: f64| {
+            canyon(latitude, longitude).filter(|_| longitude < edge)
+        };
+        assert!(LandSurvey::of(cell(), &Bars::default(), &half).is_none());
+    }
+
+    #[test]
+    fn beaches_carry_dune_plants() {
+        let center = cell().bounds().center();
+        // The sea to the west, and sand rising slowly from it.
+        let beach = |_: f64, longitude: f64| {
+            let east_m = (longitude - center.longitude_rad) * METRES_PER_RAD * 0.83;
+            Some((east_m + 30.0) * 0.04)
+        };
+        let survey = LandSurvey::of(cell(), &Bars::default(), &beach).unwrap();
+        let plants = survey.plants(cell(), Detail::Near, 1.0);
+        assert!(!plants.is_empty());
+        assert!(plants.iter().all(|plant| {
+            matches!(
+                plant.kind,
+                PlantKind::DuneGrass | PlantKind::SandVerbena | PlantKind::IcePlant
+            ) && plant.base_m > 1.0
+        }));
+    }
+}

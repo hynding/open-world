@@ -1,16 +1,18 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::flora::Land;
 use crate::earth::lamps::StreetLamps;
 use crate::earth::terrain::SEA_BREEZE_M_S;
 use crate::earth::{
-    BuiltLayer, CameraPose, CloudLayer, FlyCamera, Guide, LandmarkLayer, LayerStats, Moment,
-    RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find,
+    BuiltLayer, CameraPose, CloudLayer, FloraLayer, FlyCamera, Guide, LandmarkLayer, LayerStats,
+    Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour, WheelLayer, find,
     flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::{Hud, PlayControls, PlaySounds, VoiceChat, VoiceMode};
 use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
-use ow_geo::Geodetic;
+use ow_built::{Building, Road};
+use ow_geo::{GeoRect, Geodetic};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_ocean::{SeaRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
@@ -185,6 +187,7 @@ pub struct EarthViewer {
     /// The time the waves are drawn at when there is no server's to go
     /// by, in seconds.
     sea_seconds: f64,
+    flora: FloraLayer,
     clouds: CloudLayer,
     rain: RainLayer,
     wheels: WheelLayer,
@@ -202,6 +205,8 @@ pub struct EarthViewer {
     tour_seconds: f64,
     pointer_captured: bool,
     announced_settled: bool,
+    /// Whether the log has been told what the wild plants come to.
+    flora_told: bool,
     frames: u64,
 }
 
@@ -216,6 +221,32 @@ fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> 
         .filter_map(|who| session.roster.name_of(who))
         .map(str::to_owned)
         .collect()
+}
+
+/// The land wild plants grow on, read from the layers drawn.
+struct DrawnLand<'a> {
+    terrain: &'a TerrainLayer,
+    built: Option<&'a BuiltLayer>,
+}
+
+impl Land for DrawnLand<'_> {
+    fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        self.terrain.ground_height_m(latitude_rad, longitude_rad)
+    }
+
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8) {
+        let ground = self.terrain.level_at(latitude_rad, longitude_rad);
+        let built = self
+            .built
+            .and_then(|built| built.level_at(latitude_rad, longitude_rad));
+        (ground.unwrap_or(0), built.unwrap_or(0))
+    }
+
+    fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road])) {
+        if let Some(built) = self.built {
+            built.built_in(area, take);
+        }
+    }
 }
 
 /// What the viewer keeps while the player plays.
@@ -381,6 +412,7 @@ impl EarthViewer {
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
+            flora: FloraLayer::new(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wheels: WheelLayer::new(config.wheels.clone()),
@@ -398,6 +430,7 @@ impl EarthViewer {
             tour_seconds: 0.0,
             pointer_captured: false,
             announced_settled: false,
+            flora_told: false,
             frames: 0,
             config,
         }
@@ -960,6 +993,50 @@ impl EarthViewer {
         true
     }
 
+    /// Draws the wild plants near the camera as the season has them.
+    fn grow_plants(&mut self, context: &mut ClientContext<'_>) {
+        // A map shows the land, not what grows on it, and without a built
+        // layer there is no telling where the streets are.
+        let Some(terrain) = self.terrain.as_ref().filter(|_| self.config.built) else {
+            return;
+        };
+        // The server knows the rain there has been; without one it is
+        // worked out for the date.
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.world_seconds > 0.0);
+        self.flora
+            .set_season(self.sky.time(), told.map(|status| status.growth));
+        let density = told.map_or(1.0, |status| f64::from(status.plants));
+        self.flora
+            .set_density(context.ports.render.as_mut(), density);
+        let land = DrawnLand {
+            terrain,
+            built: self.built.as_ref(),
+        };
+        self.flora.update(context.ports, self.camera.eye(), &land);
+        let stats = self.flora.stats();
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("flora.plants", stats.plants as f64);
+        telemetry.gauge("flora.triangles", stats.triangles as f64);
+        telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
+        if self.settled_at.is_some() && self.flora.is_settled() && !self.flora_told {
+            self.flora_told = true;
+            telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "wild plants grown after {} frames: {} plants in {} cells, {} triangles, {:.1} MB",
+                    self.frames,
+                    stats.plants,
+                    stats.cells,
+                    stats.triangles,
+                    stats.bytes as f64 / 1_048_576.0,
+                ),
+            );
+        }
+    }
+
     /// How the sea is at the moment drawn: the server's when playing, and
     /// that of a light breeze, on the viewer's own clock, when not.
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
@@ -1056,6 +1133,7 @@ impl ClientModule for EarthViewer {
             self.built = Some(built);
             self.damage_shown = None;
         }
+        self.flora.set_tier(self.tier);
         if self.config.map {
             self.set_map(true);
         }
@@ -1258,6 +1336,7 @@ impl ClientModule for EarthViewer {
                 PlayerActivity::Diving | PlayerActivity::Submerged
             )
         });
+        self.grow_plants(context);
         let weather = self.sky.weather().filter(|_| !under);
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         self.clouds

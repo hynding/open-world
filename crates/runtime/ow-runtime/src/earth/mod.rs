@@ -10,6 +10,7 @@
 mod built;
 mod camera;
 mod clouds;
+mod flora;
 mod guide;
 mod labels;
 mod lamps;
@@ -30,6 +31,7 @@ pub const BASE_STATE: &str = "base";
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub use camera::{CameraPose, FlyCamera};
 pub use clouds::CloudLayer;
+pub use flora::{FloraLayer, FloraStats};
 pub use guide::{Guide, ShopSign, find, flat_distance_m, plan};
 pub use labels::{MAX_LABELS, place_labels, place_names, place_signs, project, visible_distance_m};
 pub use landmarks::{LandmarkLayer, Moment};
