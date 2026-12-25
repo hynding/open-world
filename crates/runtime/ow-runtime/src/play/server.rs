@@ -39,6 +39,7 @@ mod swell;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+pub(crate) use traffic::road_marks;
 mod trail;
 mod volley;
 pub(crate) mod weather;

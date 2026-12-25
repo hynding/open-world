@@ -29,5 +29,4 @@ from an alley but its width.
   lanes, bus lanes and medians are not in the tiles.
 - A road in the next tile is not seen, so a pavement can run across the mouth
   of a side street that lies wholly past the edge of a tile.
-- Crossings are not painted: where people cross is decided by the traffic
-  lights, which the mesh does not know of.
+- Crossings and stop lines follow the traffic: see 0051.

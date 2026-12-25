@@ -5,7 +5,7 @@ use crate::PlacedWheel;
 use crate::earth::guide::ShopSign;
 use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, TileInbox, TileLayer};
 use crate::fairground::make_room;
-use crate::play::inside_footprint;
+use crate::play::{inside_footprint, road_marks};
 use ow_built::{
     Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Label, Place, Road, Roof, StreetLight, Tree,
     TreeLook, buildings_mesh_as, door_of, facade_pictures, street_lights, street_lights_meshes,
@@ -583,7 +583,7 @@ impl TileContent for BuiltContent {
                 Part::Buildings,
                 buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
-            (Part::Roads, streets_mesh(&tile)),
+            (Part::Roads, streets_mesh(&tile, &road_marks(&tile))),
             (
                 Part::Trees,
                 trees_mesh_as(&tile, &|index| look_of(&felled, index)),
