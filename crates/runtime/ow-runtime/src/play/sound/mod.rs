@@ -2,9 +2,9 @@
 //!
 //! Every sound comes from [`ow_sound`], which makes each from arithmetic and
 //! says how loud the real thing is. This module says what sounds in each
-//! frame: the player's own steps and engine ([`own`]), everyone and
-//! everything else that moves ([`others`]), the air, the sea and the town
-//! ([`air`]), and what the server says was heard. A mixer turns that into
+//! frame: the player's own steps and engine (`own`), everyone and
+//! everything else that moves (`others`), the air, the sea and the town
+//! (`air`), and what the server says was heard. A mixer turns that into
 //! what the audio port plays.
 
 mod air;
