@@ -10,9 +10,10 @@ use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_ocean::Ocean;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_port_script::ScriptValue;
 use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
-use ow_scenario::{Activity, Observation, Runner, Scenario};
+use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
 use ow_session::{
     Appearance, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
     ServerArea, StandIn,
@@ -22,6 +23,7 @@ use std::collections::BTreeMap;
 
 mod beast;
 mod breach;
+mod course;
 pub(crate) mod craft;
 mod damage;
 mod fire;
@@ -36,6 +38,7 @@ mod ragdoll;
 mod replay;
 mod rides;
 mod script;
+mod stage;
 mod struck;
 mod surf;
 mod surge;
@@ -144,6 +147,9 @@ pub struct PlayConfig {
     pub state: String,
     /// The scenario each player follows.
     pub scenario: Scenario,
+    /// What tells this build of the application from another, kept in
+    /// recordings: a version, a revision and a processor, say.
+    pub build: String,
     /// Rules laid over the presets, under the scenario's own.
     pub rules: RuleSet,
     /// Start from the arcade presets rather than the realistic ones.
@@ -201,13 +207,11 @@ impl PlayConfig {
             start,
             heading_rad,
             state: "base".to_owned(),
+            build: String::new(),
             scenario: Scenario {
                 id: "free-play".to_owned(),
                 title: "Free play".to_owned(),
-                start: None,
-                rules: RuleSet::new(),
-                steps: Vec::new(),
-                script: String::new(),
+                ..Scenario::default()
             },
             rules: RuleSet::new(),
             arcade: false,
@@ -290,6 +294,10 @@ struct Player {
     /// True from when they are handed over in or on a vehicle until it
     /// is put under them.
     awaits_vehicle: bool,
+    /// What has happened in the scenario and has not been told yet.
+    news: Vec<ScenarioEvent>,
+    /// What the scenario's script keeps for this player, by name.
+    kept: BTreeMap<String, ScriptValue>,
     /// Whether the scenario's script says the step in progress is done.
     script_done: bool,
     /// The step the script was last told about; it starts at the first.
@@ -629,6 +637,8 @@ pub struct PlayServer {
     /// when, in seconds of play.
     waiting: BTreeMap<PeerId, f64>,
     script: script::ScenarioScript,
+    /// What the scenario has put into the world.
+    stage: stage::Stage,
     playback: Option<replay::Playback>,
     /// The configuration as it was given, for a recording's first lines.
     config_at_start: PlayConfig,
@@ -807,6 +817,7 @@ impl PlayServer {
             ceded: Vec::new(),
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
+            stage: stage::Stage::new(&config_at_start.scenario.props),
             playback: None,
             config_at_start,
             time_rules,
@@ -1117,6 +1128,8 @@ impl PlayServer {
                 deck_m,
                 deck_waited: 0,
                 awaits_vehicle: false,
+                news: Vec::new(),
+                kept: BTreeMap::new(),
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
@@ -1308,6 +1321,10 @@ impl PlayServer {
     /// Parks the car and sets out the loose objects, once the ground under
     /// the start has arrived.
     fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
+        if self.scenario_brings_its_own() {
+            self.world_spawned = true;
+            return;
+        }
         let start = self.config.start;
         let frame = LocalFrame::at(Geodetic::new(start.latitude_rad, start.longitude_rad, 0.0));
         let ahead = ow_character::heading_vector(self.config.heading_rad);
@@ -2178,7 +2195,7 @@ impl PlayServer {
                 (false, Mode::Swimming) => Activity::Swimming,
                 (false, _) => Activity::OnFoot,
             };
-            player.runner.observe(&Observation {
+            let news = player.runner.observe(&Observation {
                 dt_seconds: dt,
                 activity,
                 // A jump in place is not travel; a teleport is not either,
@@ -2196,6 +2213,7 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
+            player.news.extend(news);
         }
         for (peer, ridden_m, came_off) in rides_ended {
             self.end_ride(peer, ridden_m, came_off, context);
@@ -2268,7 +2286,10 @@ impl PlayServer {
                     }
                 },
                 scenario_title: player.runner.scenario().title.clone(),
-                scenario_text: player.runner.text().unwrap_or_default().to_owned(),
+                scenario_text: player.runner.told(
+                    player.place.latitude_rad.to_degrees(),
+                    player.place.longitude_rad.to_degrees(),
+                ),
                 scenario_progress: player.runner.progress() as f32,
                 scenario_step: (
                     player
@@ -2372,6 +2393,7 @@ impl ServerModule for PlayServer {
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         places.extend(self.car_spots());
         places.extend(self.crafts.iter().map(|unit| unit.place));
+        places.extend(self.stage.awaited());
         // And around the neighbours' players who can see over the edge:
         // what goes about on this side of it is put out for them too.
         places.extend(self.viewers.iter().copied());
@@ -2517,6 +2539,7 @@ impl ServerModule for PlayServer {
                 transform.rotation = state.transform.rotation;
             }
         }
+        self.step_stage(context);
         self.hand_over(context);
         self.show_across(context.clock.tick().0, context);
         self.tell(context.clock.tick().0, context);
