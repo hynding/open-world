@@ -164,11 +164,16 @@ impl Town {
             let Some((_, facing)) = person.walker.place(&person.line) else {
                 continue;
             };
+            // Someone in the middle of the road runs on across it.
+            if person.crossing.is_some_and(|crossing| crossing.walking) {
+                continue;
+            }
+            person.crossing = None;
             let trouble = person.frame.to_local(at.to_ecef());
             let (east, north) = person.local();
             let away = (east - trouble.x, north + trouble.z);
             if away.0 * facing.sin() + away.1 * facing.cos() < 0.0 {
-                person.walker.forward = !person.walker.forward;
+                person.walker.turn_back();
             }
         }
         ran

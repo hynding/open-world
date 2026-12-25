@@ -17,6 +17,8 @@ pub struct Walker {
     /// How far to the right of the line, in their direction of travel,
     /// they walk, in metres. People keep to the right.
     pub side_m: f64,
+    /// How far short of the line's start and end they stop, in metres.
+    pub short_m: (f64, f64),
     /// The speed they walk at when nothing is in the way, in metres per
     /// second.
     pub speed_m_s: f64,
@@ -87,6 +89,18 @@ impl Walker {
         ))
     }
 
+    /// Turns to go the other way along the same side of the line.
+    pub fn turn_back(&mut self) {
+        self.forward = !self.forward;
+        self.side_m = -self.side_m;
+    }
+
+    /// Goes the other way along the other side of the line, as after
+    /// crossing it.
+    pub fn cross_over(&mut self) {
+        self.forward = !self.forward;
+    }
+
     /// Walks for `dt` seconds along `line`, given in metres east and
     /// north. Anything in `others`, also in metres east and north, that is
     /// close ahead makes the walker wait. `None` for a line with no length.
@@ -105,18 +119,21 @@ impl Walker {
             ahead > 0.05 && ahead < STOP_WITHIN_M && aside < BODY_WIDTH_M
         });
         let total = length_of(line);
+        let first_m = self.short_m.0.clamp(0.0, total * 0.5);
+        let last_m = total - self.short_m.1.clamp(0.0, total * 0.5);
         if !waiting {
             let step = self.speed_m_s.max(0.0) * dt.max(0.0);
+            // Whoever is already past where they stop stays there.
             self.along_m = if self.forward {
-                (self.along_m + step).min(total)
+                (self.along_m + step).min(last_m.max(self.along_m))
             } else {
-                (self.along_m - step).max(0.0)
+                (self.along_m - step).max(first_m.min(self.along_m))
             };
         }
         let at_end = if self.forward {
-            self.along_m >= total - 1e-9
+            self.along_m >= last_m - 1e-9
         } else {
-            self.along_m <= 1e-9
+            self.along_m <= first_m + 1e-9
         };
         let (position, heading_rad) = self.place(line)?;
         Some(WalkerStep {
@@ -142,6 +159,7 @@ mod tests {
             along_m: 0.0,
             forward: true,
             side_m: 3.0,
+            short_m: (0.0, 0.0),
             speed_m_s: 1.4,
         };
         let first = walker.step(10.0, &LINE, &[]).unwrap();
@@ -166,6 +184,7 @@ mod tests {
             along_m: 150.0,
             forward: false,
             side_m: 3.0,
+            short_m: (0.0, 0.0),
             speed_m_s: 1.0,
         };
         let step = walker.step(60.0, &LINE, &[]).unwrap();
@@ -183,6 +202,7 @@ mod tests {
             along_m: 10.0,
             forward: true,
             side_m: 0.0,
+            short_m: (0.0, 0.0),
             speed_m_s: 1.4,
         };
         let blocked = walker.step(1.0, &LINE, &[(11.0, 0.2)]).unwrap();
@@ -193,5 +213,29 @@ mod tests {
             assert!(!step.waiting, "{other:?}");
         }
         assert_eq!(walker.step(1.0, &[(5.0, 5.0)], &[]), None);
+    }
+
+    #[test]
+    fn a_walker_stops_short_and_turns_without_changing_sides() {
+        let mut walker = Walker {
+            along_m: 90.0,
+            forward: true,
+            side_m: 3.0,
+            short_m: (4.0, 6.0),
+            speed_m_s: 1.0,
+        };
+        let end = walker.step(100.0, &LINE, &[]).unwrap();
+        assert!(end.at_end);
+        assert!((walker.along_m - 144.0).abs() < 1e-9);
+        let before = walker.place(&LINE).unwrap().0;
+        walker.turn_back();
+        let after = walker.place(&LINE).unwrap().0;
+        assert!((before.0 - after.0).hypot(before.1 - after.1) < 1e-9);
+        assert!(walker.step(1_000.0, &LINE, &[]).unwrap().at_end);
+        assert!((walker.along_m - 4.0).abs() < 1e-9);
+        let near = walker.place(&LINE).unwrap().0;
+        walker.cross_over();
+        let far = walker.place(&LINE).unwrap().0;
+        assert!(((near.1 - far.1).abs() - 6.0).abs() < 1e-9);
     }
 }

@@ -16,9 +16,10 @@ use super::weather::clock_text;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use junctions::{
-    Junctions, Light, Order, Stop, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,
-    light_for, order, stops_of,
+    Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,
+    light_for, order,
 };
+pub(super) use junctions::{Stop, stops_of};
 use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -404,6 +405,11 @@ impl Traffic {
             watch: TrafficWatch::default(),
             last_struck: None,
         }
+    }
+
+    /// The rules traffic keeps, and whether its lights are out.
+    pub(super) fn lights_rules(&self) -> (TrafficRules, bool) {
+        (self.rules, self.dark)
     }
 
     /// How many cars are out.
@@ -1371,6 +1377,21 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             heading_rad: None,
         }));
+        // Whoever is crossing the road, where they are and where they are
+        // about to be.
+        in_the_way.extend(
+            self.town
+                .people_crossing()
+                .into_iter()
+                .map(|place| InTheWay {
+                    place,
+                    parked: false,
+                    driven: false,
+                    moving: true,
+                    speed_m_s: 0.0,
+                    heading_rad: None,
+                }),
+        );
         // And what the neighbours show near the edge.
         in_the_way.extend(self.across_in_the_way().map(|held| {
             let place = Geodetic::from_ecef(held.transform.translation);

@@ -106,6 +106,19 @@ impl TrafficRules {
         }
     }
 
+    /// How long the arms numbered `group` will go on having red, in
+    /// seconds: zero unless their light is red now. It is how long people
+    /// have to walk across those arms.
+    pub fn red_left_s(&self, group: u8, seconds: f64, offset_s: f64) -> f64 {
+        if self.lamp(group, seconds, offset_s) != Lamp::Red {
+            return 0.0;
+        }
+        let (yellow_s, all_red_s) = (self.yellow_s.max(0.0), self.all_red_s.max(0.0));
+        let half_s = (self.light_cycle_s * 0.5).max(yellow_s + all_red_s + 1.0);
+        let at_s = (seconds + offset_s + f64::from(group) * half_s).rem_euclid(half_s * 2.0);
+        half_s * 2.0 - at_s
+    }
+
     /// Whether a driver going at `speed_m_s` with `to_line_m` metres
     /// between their front bumper and the stop line stops for a lamp.
     pub fn stops_for(&self, lamp: Lamp, speed_m_s: f64, to_line_m: f64) -> bool {
@@ -173,6 +186,25 @@ mod tests {
         // Both roads get the same share of green, and most of their half.
         assert_eq!(shown[0], shown[1]);
         assert!(shown[0][Lamp::Green as usize] > 4_000, "{shown:?}");
+    }
+
+    #[test]
+    fn red_lasts_until_the_light_is_green_again() {
+        let rules = TrafficRules::default();
+        let mut reds = 0;
+        for tenth in 0..500 {
+            let now = f64::from(tenth) * 0.1;
+            let left = rules.red_left_s(1, now, 7.0);
+            if rules.lamp(1, now, 7.0) == Lamp::Red {
+                reds += 1;
+                assert!(left > 0.0);
+                assert_eq!(rules.lamp(1, now + left - 0.01, 7.0), Lamp::Red);
+                assert_eq!(rules.lamp(1, now + left + 0.01, 7.0), Lamp::Green);
+            } else {
+                assert_eq!(left, 0.0);
+            }
+        }
+        assert!(reds > 200, "{reds}");
     }
 
     #[test]

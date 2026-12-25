@@ -73,7 +73,7 @@ const NO_LAMP: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 
 /// A road's end where it meets others.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Stop {
+pub(in crate::play::server) struct Stop {
     /// The junction's own number.
     pub(super) junction: u64,
     /// Its middle, in Earth-centred metres.
@@ -91,6 +91,39 @@ impl Stop {
             self.control = Control::AllStop;
         }
         self
+    }
+
+    /// How far from the end of the road people cross it, in metres:
+    /// between the stop line and the road across.
+    pub(in crate::play::server) fn crosswalk_m(&self) -> f64 {
+        self.back_m - CROSSWALK_M * 0.5
+    }
+
+    /// Whether there are lights here.
+    pub(in crate::play::server) fn has_lights(&self) -> bool {
+        matches!(self.control, Control::Lights(_))
+    }
+
+    /// What the light shows the cars that come to this stop, if there is
+    /// one.
+    pub(in crate::play::server) fn lamp(&self, rules: &TrafficRules, seconds: f64) -> Option<Lamp> {
+        match self.control {
+            Control::Lights(group) => Some(rules.lamp(group, seconds, self.offset_s(rules))),
+            _ => None,
+        }
+    }
+
+    /// How long the cars that come to this stop still have red, in
+    /// seconds, if there are lights.
+    pub(in crate::play::server) fn red_left_s(
+        &self,
+        rules: &TrafficRules,
+        seconds: f64,
+    ) -> Option<f64> {
+        match self.control {
+            Control::Lights(group) => Some(rules.red_left_s(group, seconds, self.offset_s(rules))),
+            _ => None,
+        }
     }
 
     /// How far this junction's lights are ahead of the clock, in seconds.
@@ -113,7 +146,7 @@ pub(super) struct Light {
 
 /// One end of a road: the road's number in its tile and whether it is
 /// the road's last point.
-pub(super) type RoadEnd = (usize, bool);
+pub(in crate::play::server) type RoadEnd = (usize, bool);
 
 /// How a class of road is drawn from the map, if cars drive on it.
 pub(super) fn class_of(kind: ow_built::RoadKind) -> Option<RoadClass> {
@@ -126,7 +159,7 @@ pub(super) fn class_of(kind: ow_built::RoadKind) -> Option<RoadClass> {
 }
 
 /// Finds where the roads of a tile meet and how each end there is run.
-pub(super) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, Stop> {
+pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, Stop> {
     // A place on the map to about a tenth of a metre. Roads that meet
     // share the very point.
     let key = |point: &ow_built::RoadPoint| {

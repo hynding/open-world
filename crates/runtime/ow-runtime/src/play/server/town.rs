@@ -7,18 +7,22 @@
 //! tiles. Both are put out when a tile arrives and taken away when it
 //! goes, while a shop's stock is remembered for the whole session.
 
+mod crossing;
 mod knock;
 mod law;
 
+pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
 pub use law::LawWatch;
 
+use super::traffic::{Stop, stops_of};
 use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
+use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use ow_agents::{
-    Composure, ConflictRules, Identity, LawRules, Thrown, Topic, Walker, identity, say,
+    Composure, ConflictRules, Crossing, Identity, LawRules, Thrown, Topic, Walker, identity, say,
     share_outdoors,
 };
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
@@ -149,6 +153,8 @@ struct Stretch {
     /// The height of the road where it starts, in metres, for where the
     /// ground is not known.
     height_m: f64,
+    /// The junctions at the line's start and end, where there are any.
+    stops: (Option<Stop>, Option<Stop>),
     slots: Vec<Slot>,
 }
 
@@ -164,6 +170,10 @@ struct Person {
     /// The road's centre line, in metres east and north.
     line: Vec<(f64, f64)>,
     walker: Walker,
+    /// The junctions at the line's start and end, where there are any.
+    stops: (Option<Stop>, Option<Stop>),
+    /// The road they are crossing or waiting to cross.
+    crossing: Option<Crossing>,
     place: Geodetic,
     /// The compass direction they face, in radians.
     heading_rad: f64,
@@ -191,6 +201,8 @@ pub(super) struct Town {
     officers: Vec<law::Officer>,
     /// What the law has done in this session.
     law_watch: LawWatch,
+    /// What people have done about the roads in this session.
+    crossing_watch: CrossingWatch,
     /// How many times someone has been knocked down in this session.
     knocked: u32,
     /// What drivers have been fined in this session, in cents.
@@ -261,6 +273,7 @@ impl Town {
             law,
             officers: Vec::new(),
             law_watch: LawWatch::default(),
+            crossing_watch: CrossingWatch::default(),
             knocked: 0,
             fines_cents: 0,
             last_thrown_m: 0.0,
@@ -359,6 +372,7 @@ impl Town {
         let tile_seed =
             (u64::from(tile.id.level) << 56) ^ (u64::from(tile.id.x) << 28) ^ u64::from(tile.id.y);
         let mut stretches = Vec::new();
+        let stops = stops_of(tile);
         for (number, road) in tile.roads.iter().enumerate() {
             let walked = matches!(
                 road.kind,
@@ -415,6 +429,7 @@ impl Town {
                         along_m,
                         forward: true,
                         side_m,
+                        short_m: (0.0, 0.0),
                         speed_m_s: 0.0,
                     };
                     let ((east, north), _) = walker.place(&line)?;
@@ -432,6 +447,10 @@ impl Town {
                 line,
                 side_m,
                 height_m,
+                stops: (
+                    stops.get(&(number, false)).copied(),
+                    stops.get(&(number, true)).copied(),
+                ),
                 slots,
             });
         }
@@ -496,6 +515,10 @@ impl Town {
                         along_m: slot.along_m,
                         forward: slot.id.is_multiple_of(2),
                         side_m: stretch.side_m,
+                        short_m: (
+                            stretch.stops.0.map_or(0.0, |stop| stop.crosswalk_m()),
+                            stretch.stops.1.map_or(0.0, |stop| stop.crosswalk_m()),
+                        ),
                         speed_m_s: who.walking_m_s,
                     };
                     let Some(((east, north), heading)) = walker.place(&stretch.line) else {
@@ -522,6 +545,8 @@ impl Town {
                         frame: stretch.frame,
                         line: stretch.line.clone(),
                         walker,
+                        stops: stretch.stops,
+                        crossing: None,
                         place: at,
                         heading_rad: heading,
                         composure: Composure::Calm,
@@ -640,6 +665,23 @@ impl Town {
             .collect()
     }
 
+    /// Where the people who are walking across a road are, and where they
+    /// will be in a moment, so that drivers let them pass.
+    pub(super) fn people_crossing(&self) -> Vec<Geodetic> {
+        self.people
+            .iter()
+            .filter_map(|person| {
+                let crossing = person.crossing.filter(|crossing| crossing.walking)?;
+                let (east, north) = crossing.place(person.walker.speed_m_s * EXPECTED_AFTER_S);
+                Some([
+                    person.place,
+                    offset(&person.frame, east, north, person.place.height_m),
+                ])
+            })
+            .flatten()
+            .collect()
+    }
+
     /// Walks everyone on the streets for `dt` seconds. People stop for
     /// anything in `in_the_way` and stand still while they are `talking`.
     fn walk(
@@ -649,8 +691,14 @@ impl Town {
         world: &mut World,
         in_the_way: &[Geodetic],
         talking: &[u64],
+        streets: &Streets<'_>,
     ) {
+        let watch = &mut self.crossing_watch;
+        watch.waiting = 0;
         for person in &mut self.people {
+            if person.composure.is_down() || person.composure == Composure::Returning {
+                person.crossing = None;
+            }
             if talking.contains(&person.id)
                 || person.composure.is_down()
                 || person.composure == Composure::Returning
@@ -673,25 +721,37 @@ impl Town {
             } else {
                 1.0
             };
-            let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
-                continue;
+            let before = person.place;
+            let (position, heading_rad) = if let Some(crossing) = person.crossing {
+                let speed_m_s = person.walker.speed_m_s * pace;
+                match person.cross(dt, speed_m_s, fleeing, streets, watch) {
+                    Crossed::NotYet => {}
+                    Crossed::Over => person.walker.cross_over(),
+                    Crossed::GaveUp => person.walker.turn_back(),
+                }
+                let at = person.crossing.unwrap_or(Crossing {
+                    across_m: crossing.across_m,
+                    ..crossing
+                });
+                (at.place(0.0), at.heading_rad())
+            } else {
+                let Some(step) = person.walker.step(dt * pace, &person.line, &others) else {
+                    continue;
+                };
+                if step.at_end && !person.come_to_edge() {
+                    person.walker.turn_back();
+                }
+                (step.position, step.heading_rad)
             };
-            if step.at_end {
-                person.walker.forward = !person.walker.forward;
-            }
-            let mut place = offset(
-                &person.frame,
-                step.position.0,
-                step.position.1,
-                person.place.height_m,
-            );
+            let mut place = offset(&person.frame, position.0, position.1, person.place.height_m);
             if let Some(height) = ground.height_m(place.latitude_rad, place.longitude_rad) {
                 place.height_m = height;
             }
+            watch.largest_step_m = watch.largest_step_m.max(apart(before, place).0);
             person.place = place;
-            person.heading_rad = step.heading_rad;
+            person.heading_rad = heading_rad;
             if let Some(transform) = world.get_mut::<Transform>(person.entity) {
-                *transform = PlayServer::person_transform(place, step.heading_rad);
+                *transform = PlayServer::person_transform(place, heading_rad);
             }
         }
     }
@@ -896,8 +956,28 @@ impl PlayServer {
                 _ => None,
             })
             .collect();
-        self.town
-            .walk(dt, &self.ground, context.world, &in_the_way, &talking);
+        let (rules, dark) = self.traffic.lights_rules();
+        let mut cars = self.traffic.cars();
+        cars.extend(
+            self.cars
+                .iter()
+                .filter(|unit| !unit.gone && unit.driver.is_some())
+                .map(|unit| (unit.place, unit.heading_rad, f64::from(unit.car.speed_m_s))),
+        );
+        self.town.walk(
+            dt,
+            &self.ground,
+            context.world,
+            &in_the_way,
+            &talking,
+            &Streets {
+                rules,
+                dark,
+                seconds: context.clock.simulated_seconds(),
+                cars: &cars,
+            },
+        );
+        context.world.insert_resource(self.town.crossing_watch);
         self.town.mark_trails(context.clock.tick().0);
 
         for player in self.players.values_mut() {
