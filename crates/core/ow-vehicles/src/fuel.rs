@@ -6,7 +6,7 @@ use ow_rules::rule_struct;
 const PETROL_J_PER_L: f64 = 34.2e6;
 
 rule_struct! {
-    /// How cars, motorcycles and boats use fuel.
+    /// How cars, motorcycles, boats and aircraft use fuel.
     pub struct FuelRules under "fuel" {
         /// How many times faster than in life an engine burns fuel: 1 is as
         /// in life, 0 never burns any and nothing needs filling up.
@@ -17,6 +17,10 @@ rule_struct! {
         bike_tank_l: 16.0,
         /// How much a boat's tank holds, in litres.
         boat_tank_l: 90.0,
+        /// How much an aeroplane's tanks hold, in litres.
+        plane_tank_l: 100.0,
+        /// How much a helicopter's tanks hold, in litres.
+        helicopter_tank_l: 180.0,
         /// The share of the energy in petrol an engine turns into work, 0 to 1.
         engine_share: 0.25,
         /// What an engine burns standing still, in litres per hour.
@@ -29,6 +33,9 @@ rule_struct! {
         /// How near a filling station's door a car must stand to be filled
         /// up, in metres.
         pump_reach_m: 30.0,
+        /// How near the middle of a helipad an aircraft must stand to be
+        /// filled up there, in metres.
+        pad_reach_m: 10.0,
     }
 }
 
@@ -51,9 +58,15 @@ impl FuelRules {
         self.burns.max(0.0) * (working + idling) * dt.max(0.0)
     }
 
-    /// What filling up a tank with `has_l` litres in it costs, in cents.
+    /// What `litres` cost at a filling station, in cents.
+    pub fn price_cents(&self, litres: f64) -> i64 {
+        (litres.max(0.0) * self.dollars_per_litre.max(0.0) * 100.0).round() as i64
+    }
+
+    /// What filling up a car's tank with `has_l` litres in it costs, in
+    /// cents.
     pub fn filling_cents(&self, has_l: f64) -> i64 {
-        ((self.tank() - has_l).max(0.0) * self.dollars_per_litre.max(0.0) * 100.0).round() as i64
+        self.price_cents(self.tank() - has_l)
     }
 }
 

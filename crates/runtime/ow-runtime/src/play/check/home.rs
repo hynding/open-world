@@ -13,7 +13,10 @@ use super::{Coast, Session, expect};
 use crate::play::HouseWatch;
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
-use ow_session::{Appearance, CarFit, PlayerActivity, PlayerStatus, SaveGame, SavedCar, StandIn};
+use ow_session::{
+    Appearance, CarFit, KeptCraft, PlayerActivity, PlayerStatus, RideKind, SaveGame, SavedCar,
+    StandIn,
+};
 
 /// What the player starts with, in dollars.
 const MONEY: f64 = 5_000.0;
@@ -144,6 +147,16 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
         },
     };
     save.other_cars = vec![second];
+    // So does a motorcycle, on the reserve.
+    let bike = KeptCraft {
+        kind: RideKind::Motorcycle,
+        latitude_rad: left_at.latitude_rad,
+        longitude_rad: left_at.longitude_rad,
+        height_m: None,
+        heading_rad: 1.0,
+        fuel: 0.25,
+    };
+    save.crafts = vec![bike];
     let save = SaveGame::decode(&save.encode()).map_err(|error| error.to_string())?;
     let mut frames = session.frames;
     drop(session);
@@ -176,6 +189,15 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
                 kept.other_cars
             )
         },
+    )?;
+    let bikes: Vec<&KeptCraft> = kept
+        .crafts
+        .iter()
+        .filter(|craft| craft.kind == RideKind::Motorcycle)
+        .collect();
+    expect(
+        bikes.len() == 1 && bikes.iter().all(|kept| kept.fuel == bike.fuel),
+        || format!("the motorcycle that was kept is not the one there: {bikes:?}"),
     )?;
     session.set(|input| input.use_presses += 1);
     session.run("going in", 0.2)?;

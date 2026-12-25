@@ -1007,6 +1007,7 @@ impl PlayServer {
                 .find(|unit| !unit.gone)
                 .map(|unit| self.saved_car(unit)),
             other_cars: self.other_cars(player),
+            crafts: self.kept_crafts(player),
         })
     }
 

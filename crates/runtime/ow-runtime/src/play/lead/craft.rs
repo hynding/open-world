@@ -160,17 +160,17 @@ pub(crate) fn boat_controls(input: &PlayerInput) -> BoatControls {
     }
 }
 
-/// What is left of a rider's or a helmsman's keys once the tank is empty: a
-/// motorcycle only rolls and brakes, and a boat is paddled.
-pub(crate) fn run_dry(input: &PlayerInput, on_water: bool) -> PlayerInput {
-    PlayerInput {
-        forward: if on_water {
-            input.forward * PADDLED_SHARE
-        } else {
-            input.forward.min(0.0)
-        },
-        ..*input
+/// What is left of the keys of someone doing `activity` once the tank is
+/// empty: a motorcycle only rolls and brakes, a boat is paddled, an aeroplane
+/// glides, and a helicopter comes down on what is left in its pipes.
+pub(crate) fn run_dry(input: &PlayerInput, activity: PlayerActivity) -> PlayerInput {
+    let mut left = *input;
+    match activity {
+        PlayerActivity::Boating => left.forward *= PADDLED_SHARE,
+        PlayerActivity::Helicopter => (left.jump, left.crouch) = (false, true),
+        _ => left.forward = left.forward.min(0.0),
     }
+    left
 }
 
 /// What a pilot's keys ask of a submersible.
@@ -659,6 +659,24 @@ impl CraftLead {
     pub(crate) fn rest(&mut self) {
         if self.now.is_some() {
             *self = Self::by(self.rules);
+        }
+    }
+
+    /// Whether what someone doing `activity` moves in runs on petrol.
+    pub(crate) fn has_tank(activity: PlayerActivity) -> bool {
+        matches!(
+            activity,
+            PlayerActivity::Flying
+                | PlayerActivity::Helicopter
+                | PlayerActivity::Boating
+                | PlayerActivity::Riding
+        )
+    }
+
+    /// The engine has stopped for want of fuel.
+    pub(crate) fn cut_engine(&mut self) {
+        if let Some(Shadow::Plane { throttle, .. }) = &mut self.now {
+            *throttle = 0.0;
         }
     }
 

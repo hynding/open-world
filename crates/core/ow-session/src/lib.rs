@@ -9,6 +9,7 @@ mod about;
 mod appearance;
 mod bans;
 mod company;
+mod craft;
 mod errand;
 mod fit;
 mod handover;
@@ -28,6 +29,7 @@ pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
 pub use company::KeptCompanion;
+pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};
 pub use errand::KeptErrand;
 pub use fit::CarFit;
 pub use handover::{

@@ -1,6 +1,7 @@
 //! What is done to a car while it stands: mending, filling up, painting and
 //! fitting better parts.
 
+use super::craft::{Craft, CraftUnit, DISMOUNT_SPEED_M_S};
 use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, opaque};
 use crate::ServerContext;
 use ow_economy::ShopKind;
@@ -14,8 +15,8 @@ use ow_vehicles::{FuelRules, TuneRules};
 
 /// A tank this full is not worth filling up, as a share.
 const FULL_ENOUGH: f64 = 0.98;
-/// A car this near a player when the game is saved is kept with it, in metres.
-const THEIRS_WITHIN_M: f64 = 60.0;
+/// What stands this near a player when the game is saved is kept with it, in metres.
+pub(super) const THEIRS_WITHIN_M: f64 = 60.0;
 
 /// The rules of what goes into a car.
 #[derive(Default)]
@@ -177,6 +178,61 @@ impl PlayServer {
         );
     }
 
+    /// Whether what a player rides or flies stands where it can be filled up
+    /// and has room for it: by a filling station, or an aircraft on a pad.
+    pub(super) fn can_fill_craft_up(&self, unit: &CraftUnit) -> bool {
+        let rules = &self.garage.fuel;
+        if unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH {
+            return false;
+        }
+        let flies = matches!(unit.craft, Craft::Plane { .. } | Craft::Helicopter { .. });
+        self.town
+            .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
+            || flies && self.pads.has_one_near(unit.place, rules.pad_reach_m)
+    }
+
+    /// What filling up a motorcycle, a boat or an aircraft costs now, in
+    /// cents.
+    pub(super) fn craft_filling_cents(&self, unit: &CraftUnit) -> i64 {
+        let rules = &self.garage.fuel;
+        rules.price_cents(unit.tank_l(rules).unwrap_or(0.0) * (1.0 - unit.fuel))
+    }
+
+    /// Acts on a line chosen with no panel open: 3 fills up what a player
+    /// sits on, if it stands still at a pump and they can pay.
+    pub(super) fn choose_aboard(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let index = self.players.get(&peer).and_then(|player| player.riding);
+        let Some((index, unit)) = index.and_then(|i| Some((i, self.crafts.get(i)?))) else {
+            return;
+        };
+        let stands = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
+        if line != 2 || !stands || !self.can_fill_craft_up(unit) {
+            return;
+        }
+        let price = self.craft_filling_cents(unit);
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.crafts.get_mut(index))
+        else {
+            return;
+        };
+        if player.inventory.pay(price).is_err() {
+            return;
+        }
+        unit.fuel = 1.0;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a player paid {} to fill up what they ride",
+                ow_inventory::money_text(price)
+            ),
+        );
+    }
+
     /// The car a player with their hands free stands nearest and can reach.
     /// One parked at the kerb becomes a car like the player's own.
     fn car_at_hand(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> Option<usize> {
@@ -213,7 +269,7 @@ impl PlayServer {
         })
     }
 
-    /// The motorcycle or boat a player rides, or the nearest one with a tank
+    /// What with a tank a player rides or flies, or the nearest
     /// that they stand by when no car is nearer.
     fn tank_at_hand(&self, player: &Player) -> Option<usize> {
         if player.riding.is_some() {
@@ -237,7 +293,8 @@ impl PlayServer {
         (far < car_m).then_some(index)
     }
 
-    /// Pours a can of petrol into the motorcycle or boat with a number.
+    /// Pours a can of petrol into the motorcycle, boat or aircraft with a
+    /// number.
     /// Returns what to say about it.
     fn pour_into_craft(&mut self, peer: PeerId, index: usize, item: &Item, litres: f64) -> String {
         let name = &item.name;
@@ -277,9 +334,7 @@ impl PlayServer {
             return self.pour_into_craft(peer, index, item, litres);
         }
         let Some(index) = self.car_at_hand(peer, context) else {
-            return format!(
-                "{name}: for a car, a motorcycle or a boat. Stand by one with your hands free."
-            );
+            return format!("{name}: for anything with a tank. Stand by one with your hands free.");
         };
         let rules = self.garage.fuel;
         if self

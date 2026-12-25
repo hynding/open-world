@@ -1,6 +1,7 @@
 //! A saved game: what must be kept to carry on a session another day.
 
 use crate::company::{KeptCompanion, read_company, write_company};
+use crate::craft::{KeptCraft, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
 use crate::home::{KeptHome, read_homes, write_homes};
@@ -11,7 +12,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 7;
+pub const SAVE_FORMAT_VERSION: u32 = 8;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -106,6 +107,9 @@ pub struct SaveGame {
     /// The other cars that are theirs: by the houses they own and near them.
     /// Empty in a save from before those were kept.
     pub other_cars: Vec<SavedCar>,
+    /// The motorcycles, boats and aircraft by the houses they own and near
+    /// them. Empty in a save from before those were kept.
+    pub crafts: Vec<KeptCraft>,
 }
 
 /// Why a save could not be read.
@@ -194,6 +198,7 @@ impl SaveGame {
         write_homes(&mut to, &self.homes);
         write_company(&mut to, &self.company);
         write_cars(&mut to, &self.other_cars);
+        write_crafts(&mut to, &self.crafts);
         to.into_bytes()
     }
 
@@ -308,6 +313,12 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let crafts = if version >= 8 {
+            read_crafts(&mut from)?
+                .ok_or(SaveError::BadValue("something to ride that cannot be"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -338,6 +349,7 @@ impl SaveGame {
             damage,
             car,
             other_cars,
+            crafts,
         })
     }
 }
@@ -417,6 +429,7 @@ fn read_height(from: &mut ByteReader<'_>) -> Result<Option<f64>, SaveError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handover::RideKind;
     use ow_destruction::{Condition, ObjectKey, ObjectKind};
     use ow_geo::TileId;
 
@@ -467,6 +480,14 @@ mod tests {
                 stored: vec![("bat".to_owned(), 1)],
             }],
             damage,
+            crafts: vec![KeptCraft {
+                kind: RideKind::Motorcycle,
+                latitude_rad: 0.5937,
+                longitude_rad: -2.0681,
+                height_m: Some(12.0),
+                heading_rad: 0.5,
+                fuel: 0.6,
+            }],
             other_cars: vec![SavedCar {
                 latitude_rad: 0.5937,
                 longitude_rad: -2.068,
@@ -524,18 +545,31 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
+    /// The byte the count of nothing to ride takes, which came with version 8.
+    const CRAFT_BYTES: usize = 1;
     /// The bytes the counts of nobody along and of no other cars take, which
-    /// came with version 7.
-    const COMPANY_BYTES: usize = 2;
+    /// came with version 7, and all that has come since.
+    const COMPANY_BYTES: usize = 2 + CRAFT_BYTES;
     /// The bytes a car's tank and its parts take, and the count of no houses,
     /// which came with version 6, and all that has come since.
     const FIT_BYTES: usize = 8 + COMPANY_BYTES;
+
+    #[test]
+    fn a_save_from_before_motorcycles_were_kept_still_reads() {
+        let mut save = sample();
+        save.crafts.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - CRAFT_BYTES);
+        bytes[4..8].copy_from_slice(&7_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
 
     #[test]
     fn a_save_from_before_company_was_kept_still_reads() {
         let mut save = sample();
         save.company.clear();
         save.other_cars.clear();
+        save.crafts.clear();
         let mut bytes = save.encode();
         bytes.truncate(bytes.len() - COMPANY_BYTES);
         bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());
@@ -548,6 +582,7 @@ mod tests {
         save.homes.clear();
         save.company.clear();
         save.other_cars.clear();
+        save.crafts.clear();
         if let Some(car) = &mut save.car {
             car.fit = CarFit::default();
         }
@@ -575,6 +610,7 @@ mod tests {
         save.homes.clear();
         save.company.clear();
         save.other_cars.clear();
+        save.crafts.clear();
         if let Some(car) = &mut save.car {
             car.look = None;
             car.fit = CarFit::default();
@@ -634,12 +670,13 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last eight bytes,
+        // A version 1 save is a newer one without the last nine bytes,
         // which say whether there is a car, whether the height is known, what
         // is in use, whether there is an errand, what people think, what
-        // houses there are, who is along and what other cars there are.
+        // houses there are, who is along, what other cars there are and what there is to
+        // ride.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 8);
+        bytes.truncate(bytes.len() - 9);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -656,6 +693,7 @@ mod tests {
         let bytes = SaveGame {
             car: None,
             other_cars: Vec::new(),
+            crafts: Vec::new(),
             height_m: None,
             in_use: Vec::new(),
             errand: None,

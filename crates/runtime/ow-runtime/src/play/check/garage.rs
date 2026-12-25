@@ -8,16 +8,18 @@
 //! engine, and must be faster. In a third it stands by a filling station and
 //! is filled up there for money. In a last one a motorcycle and a boat run dry
 //! too: the one rolls to a halt until a can is poured in, the other is
-//! paddled.
+//! paddled. A helicopter whose tank runs dry in the air comes down by itself
+//! without harm. A motorcycle is filled up at the filling station, and a
+//! helicopter on a helipad.
 
 use super::equipment::from_bag;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
+use super::{Coast, HELIPADS_NORTH_M, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
-use ow_session::{CarFit, PlayerActivity, SaveGame, SavedCar};
+use ow_session::{CarFit, KeptCraft, PlayerActivity, RideKind, SaveGame, SavedCar};
 
 /// How long the car's pull is measured for, in seconds.
 const PULLS_FOR_S: f64 = 4.0;
@@ -39,6 +41,9 @@ pub struct GarageReport {
     pub filled_cents: i64,
     /// How fast a boat with an empty tank was paddled, in metres per second.
     pub paddled_m_s: f64,
+    /// How fast a helicopter with an empty tank met the ground, in metres per
+    /// second.
+    pub came_down_m_s: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -106,6 +111,105 @@ fn run_others_dry(session: &mut Session) -> Result<f64, String> {
         format!("a boat is paddled at {paddled:.1} m/s")
     })?;
     Ok(paddled)
+}
+
+/// How high the helicopter is when its tank runs dry at the least, in metres.
+const DRY_AT_M: f64 = 8.0;
+
+/// Gets into what a save has standing beside the player.
+fn seated_in(
+    physics: Box<dyn PhysicsPort>,
+    mut coast: Coast,
+    at_m: (f64, f64),
+    kept: (RideKind, f32),
+    rules: &[(&str, f64)],
+) -> Result<Session, String> {
+    let craft = coast.place(at_m.0, at_m.1);
+    let here = coast.place(at_m.0, at_m.1 - 3.0);
+    coast.helipads = 1;
+    let save = SaveGame {
+        latitude_rad: here.latitude_rad,
+        longitude_rad: here.longitude_rad,
+        health: 1.0,
+        money_cents: 100_000,
+        crafts: vec![KeptCraft {
+            kind: kept.0,
+            latitude_rad: craft.latitude_rad,
+            longitude_rad: craft.longitude_rad,
+            height_m: None,
+            heading_rad: 0.0,
+            fuel: kept.1,
+        }],
+        ..SaveGame::default()
+    };
+    let mut session = Session::start(physics, coast, |config| {
+        config.load = Some(save);
+        for (rule, value) in rules {
+            let _ = config.rules.set(rule, *value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.run("the town settling", 1.0)?;
+    session.set(|input| input.use_presses += 1);
+    let seat = if kept.0 == RideKind::Helicopter {
+        PlayerActivity::Helicopter
+    } else {
+        PlayerActivity::Riding
+    };
+    session.until("getting on", 3.0, |m| m.activity == seat)?;
+    Ok(session)
+}
+
+/// Fills up what the player sits in and returns what it cost, in cents.
+fn fill_up_aboard(session: &mut Session) -> Result<i64, String> {
+    session.run("looking at the gauge", 0.3)?;
+    let before = session.status();
+    expect(before.prompt.contains("Press 3 to fill it up"), || {
+        format!("nothing offers to fill it up: {before:?}")
+    })?;
+    let paid = choose(session, 3)?;
+    let cents = before.money_cents - paid.money_cents;
+    expect(cents > 0 && paid.fuel > 0.99, || {
+        format!("{cents} cents did not fill it up: {paid:?}")
+    })?;
+    Ok(cents)
+}
+
+/// Flies a helicopter until its tank is empty and lets it come down. Returns
+/// how fast it did just before the ground, in metres per second.
+fn come_down_dry(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
+    let rules = [("fuel.burns", 100.0), ("fuel.helicopter_tank_l", 40.0)];
+    let mut session = seated_in(
+        physics,
+        Coast::new()?,
+        (0.0, -20.0),
+        (RideKind::Helicopter, 1.0),
+        &rules,
+    )?;
+    session.set(|input| input.jump = true);
+    let dry = session.until("its tank running dry", 90.0, |m| m.fuel == 0.0)?;
+    expect(dry.above_m > DRY_AT_M, || {
+        format!("the tank ran dry before it was up: {dry:?}")
+    })?;
+    let mut sank_m_s = 0.0;
+    let down = session.until("coming down", 120.0, |m| {
+        if m.above_m > 0.1 {
+            sank_m_s = -m.climb_m_s;
+        }
+        m.above_m < 0.05
+    })?;
+    session.run("standing", 1.0)?;
+    let after = session.status();
+    expect(
+        after.activity == PlayerActivity::Helicopter && after.health > 0.99,
+        || format!("a helicopter with an empty tank came down hard: {down:?}, {after:?}"),
+    )?;
+    expect(after.prompt.contains("tank is empty"), || {
+        format!("the pilot is not told: {:?}", after.prompt)
+    })?;
+    Ok(sank_m_s)
 }
 
 /// Uses up a tank, a can of petrol and an engine kit on the adapter
@@ -267,12 +371,26 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
     })?;
     let paddled_m_s = run_others_dry(&mut others)?;
     frames += others.frames;
+    drop(others);
+
+    let came_down_m_s = come_down_dry(physics())?;
+    let mut coast = Coast::with_town()?;
+    coast.shop_kind = ShopKind::Fuel;
+    let pump = (SHOP_EAST_M, SHOP_NORTH_M - 12.0);
+    let mut session = seated_in(physics(), coast, pump, (RideKind::Motorcycle, 0.5), &[])?;
+    fill_up_aboard(&mut session)?;
+    // The first of the row.
+    let pad = (80.0, HELIPADS_NORTH_M);
+    let on_pad = (RideKind::Helicopter, 0.5);
+    let mut session = seated_in(physics(), Coast::new()?, pad, on_pad, &[])?;
+    fill_up_aboard(&mut session)?;
     Ok(GarageReport {
         weighed,
         made_m_s: made.speed_m_s,
         tuned_m_s: tuned.speed_m_s,
         filled_cents,
         paddled_m_s,
+        came_down_m_s,
         frames,
     })
 }
