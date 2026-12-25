@@ -25,7 +25,7 @@ const MAX_LABEL_BYTES: usize = 200;
 
 /// How long a degree of latitude is, in metres, near enough for telling
 /// what a building covers.
-const METRES_PER_DEGREE: f64 = 111_320.0;
+pub(crate) const METRES_PER_DEGREE: f64 = 111_320.0;
 
 /// A place on the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -1,7 +1,10 @@
 //! Turning a built tile into triangles.
 
-use crate::facade::{BARE_WALL_UV, WallWindows};
+use crate::entrance::{add_entrances, add_roof_machines};
+use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
+use crate::paint::PAINT_FROM_LEVEL;
 use crate::polygon::{signed_area_m2, triangulate};
+use crate::roof::Wings;
 use crate::shopfront::add_shopfronts;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -118,7 +121,7 @@ impl BuiltMesh {
         self.indices.len() / 3
     }
 
-    fn triangle(&mut self, corners: [DVec3; 3], color: [f32; 4]) {
+    pub(crate) fn triangle(&mut self, corners: [DVec3; 3], color: [f32; 4]) {
         let [a, b, c] = corners;
         let Some(normal) = (b - a).cross(c - a).try_normalize() else {
             // A triangle with no area draws nothing.
@@ -179,6 +182,28 @@ impl BuiltMesh {
         self.bare_from_here();
     }
 
+    /// A piece of a wall with the windows `on` it, if it has any. `at` gives
+    /// the place a distance along the wall and a height above its foot, in
+    /// metres.
+    pub(crate) fn windowed_wall(
+        &mut self,
+        on: Option<WallWindows>,
+        at: &dyn Fn(f64, f64) -> DVec3,
+        whole: Piece,
+        color: [f32; 4],
+    ) {
+        let corners = |(start, end, low, high): Piece| {
+            [at(start, low), at(end, low), at(end, high), at(start, high)]
+        };
+        let Some(on) = on else {
+            self.wall_quad(corners(whole), None, color);
+            return;
+        };
+        for (piece, uvs) in on.pieces(whole) {
+            self.wall_quad(corners(piece), Some(uvs), color);
+        }
+    }
+
     /// Adds a triangle between vertices already in the mesh.
     pub(crate) fn join(&mut self, corners: [Option<u32>; 3]) {
         if let [Some(a), Some(b), Some(c)] = corners {
@@ -225,7 +250,7 @@ pub(crate) fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
 
 /// A number from 0 to 1 that depends only on a place, for small natural
 /// differences between neighbours that are the same on every machine.
-fn variation(point: GeoPoint) -> f32 {
+pub(crate) fn variation(point: GeoPoint) -> f32 {
     let mut bits = point.longitude_deg.to_bits() ^ point.latitude_deg.to_bits().rotate_left(29);
     bits ^= bits >> 33;
     bits = bits.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -573,7 +598,13 @@ fn wall_pieces(
     pieces
 }
 
-fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lost_walls: u32) {
+fn add_building(
+    mesh: &mut BuiltMesh,
+    building: &Building,
+    places: &[&Place],
+    lost_walls: u32,
+    is_near: bool,
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -649,33 +680,28 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
     let roof = linear(building.roof_color, tone);
     let count = corners.len();
     let corner = |index: usize| corners.get(index % count).copied().unwrap_or((0.0, 0.0));
-    let bottom = |index: usize| site.world(corner(index).0, corner(index).1, 0.0);
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
     let draw = f64::from(variation(first));
-    // The texture coordinates of a piece of a wall, from how far along it
-    // starts and ends and its foot and top, in metres.
-    let windows = |index: usize, start: f64, end: f64, low: f64, high: f64| {
+    let front = Front::of(wall_height, signed_area_m2(&corners).abs(), draw);
+    // The windows of a wall, if it has any.
+    let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
         let length = (to.0 - from.0).hypot(to.1 - from.1);
-        let on = WallWindows::on(length, wall_height, draw, index)?;
-        Some([
-            on.uv(start, low),
-            on.uv(end, low),
-            on.uv(end, high),
-            on.uv(start, high),
-        ])
+        WallWindows::on(front, length, wall_height, draw, index)
     };
 
     if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
             let length = (to.0 - from.0).hypot(to.1 - from.1);
-            mesh.wall_quad(
-                [bottom(index), bottom(index + 1), top(index + 1), top(index)],
-                windows(index, 0.0, length, 0.0, wall_height),
-                wall,
-            );
+            let at = |distance: f64, up: f64| {
+                let share = distance / length.max(1e-9);
+                let mix = |a: f64, b: f64| a + (b - a) * share;
+                site.world(mix(from.0, to.0), mix(from.1, to.1), up)
+            };
+            let whole = (0.0, length, 0.0, wall_height);
+            mesh.windowed_wall(windows(index), &at, whole, wall);
         }
     } else if doorways.is_empty() {
         // A building nobody goes into, with holes knocked in it: the
@@ -702,16 +728,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.wall_quad(
-                    [
-                        at(start, low, 0.0),
-                        at(end, low, 0.0),
-                        at(end, high, 0.0),
-                        at(start, high, 0.0),
-                    ],
-                    windows(index, start, end, low, high),
-                    wall,
-                );
+                let outside = |distance: f64, up: f64| at(distance, up, 0.0);
+                mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
             for (start, end, low, high) in here {
                 let (start, end) = (start.max(0.0), end.min(length));
@@ -789,16 +807,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.wall_quad(
-                    [
-                        at(start, low, 0.0),
-                        at(end, low, 0.0),
-                        at(end, high, 0.0),
-                        at(start, high, 0.0),
-                    ],
-                    windows(index, start, end, low, high),
-                    wall,
-                );
+                let outside = |distance: f64, up: f64| at(distance, up, 0.0);
+                mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
             for (start, end, low, high) in wall_pieces(length, floor, ceiling, &here) {
                 mesh.quad(
@@ -839,6 +849,15 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
 
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
+    let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
+    if shaped
+        && is_ridged
+        && let Some(wings) = Wings::of(&corners)
+    {
+        let hipped = building.roof == Roof::Hipped;
+        wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (roof, wall));
+        return;
+    }
     match building.roof {
         Roof::Gabled | Roof::Hipped if shaped && count == 4 => {
             let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
@@ -894,6 +913,9 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
             for [a, b, c] in triangulate(&corners) {
                 mesh.join([pick(a), pick(b), pick(c)]);
             }
+            if is_near {
+                add_roof_machines(mesh, &site, &corners, wall_height, draw);
+            }
         }
     }
 }
@@ -915,9 +937,20 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
-        add_building(&mut mesh, building, &places, lost);
+        let is_near = tile.id.level >= PAINT_FROM_LEVEL;
+        add_building(&mut mesh, building, &places, lost, is_near);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
+    mesh.bare_from_here();
+    mesh
+}
+
+/// The mesh of the buildings in a tile as they are drawn: as
+/// [`buildings_mesh_as`] makes them, with the doors and garages that nobody
+/// can go in by, which are too flat to run into.
+pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+    let mut mesh = buildings_mesh_as(tile, lost_walls);
+    add_entrances(&mut mesh, tile, lost_walls);
     mesh.bare_from_here();
     mesh
 }
@@ -1225,8 +1258,9 @@ mod tests {
         tile.places.clear();
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
-        // Four walls and two slopes of two triangles each, and two gable ends.
-        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 * 2 + 2);
+        // Four walls, two slopes and the underside of the eaves, of two
+        // triangles each, and two gable ends.
+        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 * 2 + 2 + 2);
         let (low, high) = heights(&mesh);
         assert!((low - 12.5).abs() < 0.01, "{low}");
         assert!((high - 20.5).abs() < 0.01, "{high}");
@@ -1239,11 +1273,58 @@ mod tests {
             .count();
         // Four walls of four shared corners each and two gable ends.
         assert_eq!(level, 4 * 4 + 2 * 3);
-        assert!(
-            mesh.normals
+        // Only the underside of the eaves looks down, and nothing looks
+        // partly down.
+        let down = |least: f32, most: f32| {
+            let looks = mesh.normals.iter().map(|n| Vec3::from_array(*n).dot(up));
+            looks.filter(|n| (least..most).contains(n)).count()
+        };
+        assert_eq!((down(-1.1, -0.99), down(-0.99, -1e-3)), (4, 0));
+    }
+
+    #[test]
+    fn a_house_round_a_corner_has_a_ridge_over_each_wing() {
+        for roof in [Roof::Gabled, Roof::Hipped] {
+            let mut tile = sample();
+            tile.places.clear();
+            let building = &mut tile.buildings[0];
+            building.roof = roof;
+            let [a, b, c, d] = building.footprint[..] else {
+                panic!("the sample has four corners");
+            };
+            let mix = |from: GeoPoint, to: GeoPoint, share: f64| {
+                GeoPoint::new(
+                    from.longitude_deg + (to.longitude_deg - from.longitude_deg) * share,
+                    from.latitude_deg + (to.latitude_deg - from.latitude_deg) * share,
+                )
+            };
+            // The north-east corner is left out.
+            let half = mix(b, c, 0.5);
+            let inner = mix(mix(a, d, 0.5), half, 0.4);
+            building.footprint = vec![a, b, half, inner, mix(d, c, 0.4), d];
+            let mesh = buildings_mesh(&tile);
+            check_sound(&mesh);
+            // Two wings, each of three faces of two triangles and two ends.
+            let walls = buildings_mesh(&{
+                let mut tile = tile.clone();
+                tile.buildings[0].roof = Roof::Flat;
+                tile
+            })
+            .triangle_count()
+                - 4;
+            assert_eq!(mesh.triangle_count() - walls, 2 * (3 * 2 + 2));
+            let (_, high) = heights(&mesh);
+            assert!((high - 20.5).abs() < 0.02, "{high}");
+            // Seen from above it is covered: slopes and only the undersides
+            // of the eaves look down.
+            let up = up(&tile);
+            let down = mesh
+                .normals
                 .iter()
-                .all(|n| Vec3::from_array(*n).dot(up) > -1e-3)
-        );
+                .filter(|n| Vec3::from_array(**n).dot(up) < -0.1)
+                .count();
+            assert_eq!(down, 2 * 4);
+        }
     }
 
     #[test]
@@ -1265,10 +1346,17 @@ mod tests {
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
         let up = up(&tile);
+        // The eaves of the two gabled and the two hipped roofs have an
+        // underside each, of four corners. Nothing else looks down.
+        let is_underside = |n: &[f32; 3]| Vec3::from_array(*n).dot(up) < -0.99;
+        assert_eq!(
+            mesh.normals.iter().filter(|n| is_underside(n)).count(),
+            4 * 4
+        );
         assert!(
             mesh.normals
                 .iter()
-                .all(|n| Vec3::from_array(*n).dot(up) > -1e-3),
+                .all(|n| is_underside(n) || Vec3::from_array(*n).dot(up) > -1e-3),
             "no face of a building on the ground looks down"
         );
         // Every face looks away from the middle of its building.
@@ -1280,6 +1368,9 @@ mod tests {
             sum * (1.0 / mesh.positions.len() as f32)
         };
         for triangle in mesh.indices.chunks(3) {
+            if is_underside(&mesh.normals[triangle[0] as usize]) {
+                continue;
+            }
             let centre = triangle.iter().fold(Vec3::ZERO, |sum, i| {
                 sum + Vec3::from_array(mesh.positions[*i as usize])
             }) * (1.0 / 3.0);

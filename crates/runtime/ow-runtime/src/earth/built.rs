@@ -7,13 +7,14 @@ use crate::earth::tiles::{Built, LayerStats, Need, ProblemLog, TileContent, Tile
 use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use ow_built::{
-    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Fitting, Label, Place, Road, Roof, StreetLight,
-    Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_mesh_as, door_of, facade_pictures,
-    fittings, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_mesh_as,
+    Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, Door, Fitting, Label, Place, ROOM_HEIGHT_M,
+    Road, Roof, StreetLight, Tree, TreeLook, add_fittings, barriers_mesh_as, buildings_look_as,
+    door_of, facade_pictures, fittings, is_of_a_line, street_lights, street_lights_meshes,
+    streets_mesh, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{Geodetic, TileId};
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
@@ -55,6 +56,10 @@ const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
 const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
 /// How far above the top of its doorway a shop's name is shown, in metres.
 const SIGN_ABOVE_DOOR_M: f64 = 0.6;
+/// How far in from its door the lamp of a shop's room hangs, and how far
+/// under the ceiling, in metres.
+const ROOM_LAMP_IN_M: f64 = 2.4;
+const ROOM_LAMP_UNDER_CEILING_M: f64 = 0.45;
 
 /// The kinds of surface in a built tile, each with its own material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +148,9 @@ pub(crate) struct DrawnBuilt {
     roads: Vec<Road>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
+    /// Where the lamps of the rooms of its shops are, in Earth-centred
+    /// metres.
+    rooms: Vec<DVec3>,
 }
 
 /// How built tiles are built. The materials are shared by every tile
@@ -277,18 +285,36 @@ fn lost_walls_of(breached: &[(u32, u32)], index: u32) -> u32 {
         .map_or(0, |(_, lost)| *lost)
 }
 
+/// Where the lamp of the room behind a door is, in Earth-centred metres:
+/// under the ceiling, a little way in.
+fn room_lamp(door: &Door) -> DVec3 {
+    let frame = LocalFrame::at(Geodetic::from_degrees(
+        door.point.latitude_deg,
+        door.point.longitude_deg,
+        f64::from(door.floor_m),
+    ));
+    frame.to_world(DVec3::new(
+        door.inward_rad.sin() * ROOM_LAMP_IN_M,
+        ROOM_HEIGHT_M - ROOM_LAMP_UNDER_CEILING_M,
+        -door.inward_rad.cos() * ROOM_LAMP_IN_M,
+    ))
+}
+
 /// The mesh of a tile's buildings, with the holes that have been knocked
 /// in their walls.
 fn buildings_of(
     id: TileId,
     buildings: &[Building],
     places: &[Place],
+    roads: &[Road],
     breached: &[(u32, u32)],
 ) -> BuiltMesh {
     let mut tile = BuiltTile::empty(id);
+    // The doors of those without a place look on the roads.
+    tile.roads = roads.to_vec();
     tile.buildings = buildings.to_vec();
     tile.places = places.to_vec();
-    buildings_mesh_as(&tile, &|index| lost_walls_of(breached, index))
+    buildings_look_as(&tile, &|index| lost_walls_of(breached, index))
 }
 
 /// How the tree at a place in a tile's list is drawn.
@@ -559,7 +585,7 @@ impl BuiltContent {
         if breached == drawn.breached {
             return Ok(());
         }
-        let mesh = buildings_of(id, &drawn.buildings, &drawn.places, &breached);
+        let mesh = buildings_of(id, &drawn.buildings, &drawn.places, &drawn.roads, &breached);
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
         Ok(())
@@ -607,12 +633,13 @@ impl TileContent for BuiltContent {
             labels: Vec::new(),
             roads: Vec::new(),
             signs: Vec::new(),
+            rooms: Vec::new(),
         };
         let mut size = bytes.len() as u64;
         let parts = [
             (
                 Part::Buildings,
-                buildings_mesh_as(&tile, &|index| lost_walls_of(&breached, index)),
+                buildings_look_as(&tile, &|index| lost_walls_of(&breached, index)),
             ),
             (Part::Roads, streets_mesh(&tile, &marks)),
             (
@@ -654,6 +681,12 @@ impl TileContent for BuiltContent {
                     ),
                 })
             })
+            .collect();
+        drawn.rooms = tile
+            .places
+            .iter()
+            .filter_map(|place| door_of(&tile, place))
+            .map(|door| room_lamp(&door))
             .collect();
         drawn.labels = tile.labels;
         drawn.roads = tile.roads;
@@ -800,6 +833,28 @@ impl BuiltLayer {
         });
     }
 
+    /// The lamps of the rooms of shops nearest `eye`, with the power on, at
+    /// most `most` of them and none farther than `within_m` metres, nearest
+    /// first, as places in Earth-centred metres.
+    pub fn rooms_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let mut lit = false;
+        self.tiles.rework_content(|content| lit = content.lit);
+        if !lit {
+            return Vec::new();
+        }
+        let mut near: Vec<(f64, DVec3)> = self
+            .tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| &drawn.rooms)
+            .map(|lamp| (lamp.distance(eye), *lamp))
+            .filter(|(away_m, _)| *away_m < within_m)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(most);
+        near.into_iter().map(|(_, lamp)| lamp).collect()
+    }
+
     /// The street lamps nearest `eye` that are on, at most `most` of them
     /// and none farther than `within_m` metres, nearest first, as places in
     /// Earth-centred metres.
@@ -938,6 +993,84 @@ mod tests {
         // Below it, and beside it.
         assert_eq!(under(0.0005, 2.0), None);
         assert_eq!(under(0.002, 8.0), None);
+    }
+
+    #[test]
+    fn a_house_keeps_its_door_when_a_wall_beside_it_falls_and_a_shop_has_a_lamp() {
+        let id = TileId::containing(16, 34.0_f64.to_radians(), (-118.5_f64).to_radians());
+        let middle = id.bounds().center();
+        let at = |east: f64, north: f64| {
+            GeoPoint::new(
+                middle.longitude_rad.to_degrees() + east * 1.08e-5,
+                middle.latitude_rad.to_degrees() + north * 0.9e-5,
+            )
+        };
+        let house = |east: f64| Building {
+            footprint: [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0)]
+                .map(|(x, y)| at(east + x, y))
+                .to_vec(),
+            base_m: 10.0,
+            height_m: 6.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [90; 3],
+        };
+        let mut tile = BuiltTile::empty(id);
+        tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
+        tile.places = vec![Place {
+            building: 2,
+            edge: 0,
+            along: 0.5,
+            floor_m: 10.0,
+            kind: 0,
+            seed: 5,
+        }];
+        tile.roads = vec![Road {
+            points: [-20.0, 60.0]
+                .map(|east| ow_built::RoadPoint {
+                    point: at(east, -8.0),
+                    height_m: 10.0,
+                })
+                .to_vec(),
+            width_m: 8.0,
+            ..Road::default()
+        }];
+        let corners = |tile: &BuiltTile, breached: &[(u32, u32)]| {
+            buildings_of(id, &tile.buildings, &tile.places, &tile.roads, breached)
+                .positions
+                .len()
+        };
+        let mut bare = tile.clone();
+        bare.roads.clear();
+        let doors = |breached: &[(u32, u32)]| corners(&tile, breached) - corners(&bare, breached);
+        // Two houses with a door each, then the one whose walls stand.
+        assert!(doors(&[]) > 0);
+        assert_eq!(doors(&[(0, 1)]) * 2, doors(&[]));
+
+        let mut ports = ClientPorts::null();
+        let mut problems = ProblemLog::new("test");
+        let built = BuiltContent::default().build(&mut ports, id, &tile.encode(), &mut problems);
+        let Ok(built) = built else {
+            panic!("the tile is sound");
+        };
+        let [lamp] = built.drawn.rooms[..] else {
+            panic!("one shop has one lamp");
+        };
+        let place = Geodetic::from_ecef(lamp);
+        assert!((place.height_m - 12.55).abs() < 0.01, "{}", place.height_m);
+        let outline: Vec<(f64, f64)> = tile.buildings[2]
+            .footprint
+            .iter()
+            .map(|corner| {
+                let from = (
+                    place.longitude_rad.to_degrees(),
+                    place.latitude_rad.to_degrees(),
+                );
+                (corner.longitude_deg - from.0, corner.latitude_deg - from.1)
+            })
+            .collect();
+        assert!(inside_footprint(&outline, (0.0, 0.0)));
     }
 
     #[test]
