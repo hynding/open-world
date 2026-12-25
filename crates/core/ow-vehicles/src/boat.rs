@@ -3,6 +3,8 @@
 use ow_math::DVec3;
 use ow_rules::rule_struct;
 
+/// The share of an engine's power a propeller turns into thrust.
+const PROPELLER_SHARE: f64 = 0.5;
 /// How quickly a boat that has run aground stops, per second.
 const AGROUND_DRAG_PER_S: f64 = 6.0;
 /// The speed at which the rudder has its full effect, in metres per second.
@@ -99,6 +101,13 @@ impl Boat {
             drift_m_s: 0.0,
             aground: false,
         }
+    }
+
+    /// What its engine gives now under these controls, in watts. A propeller
+    /// turns only a part of that into thrust.
+    pub fn power_w(&self, controls: &BoatControls, rules: &BoatRules) -> f64 {
+        let throttle = controls.throttle.abs().min(1.0);
+        throttle * rules.thrust_n.max(0.0) * self.speed_m_s.abs() / PROPELLER_SHARE
     }
 
     /// How the boat is moving over the ground, in metres per second.

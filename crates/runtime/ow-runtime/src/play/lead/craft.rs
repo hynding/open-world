@@ -59,6 +59,10 @@ const SLOPE_TOLD_M: f64 = 0.1;
 /// The steepest slope believed, in metres up for each metre along.
 const SLOPE_MOST: f64 = 0.5;
 
+/// How hard a boat with an empty tank is paddled, as a share of its engine's
+/// thrust.
+const PADDLED_SHARE: f32 = 0.03;
+
 fn key(pressed: bool) -> f64 {
     f64::from(u8::from(pressed))
 }
@@ -153,6 +157,19 @@ pub(crate) fn boat_controls(input: &PlayerInput) -> BoatControls {
     BoatControls {
         throttle: f64::from(input.forward),
         helm: f64::from(input.right),
+    }
+}
+
+/// What is left of a rider's or a helmsman's keys once the tank is empty: a
+/// motorcycle only rolls and brakes, and a boat is paddled.
+pub(crate) fn run_dry(input: &PlayerInput, on_water: bool) -> PlayerInput {
+    PlayerInput {
+        forward: if on_water {
+            input.forward * PADDLED_SHARE
+        } else {
+            input.forward.min(0.0)
+        },
+        ..*input
     }
 }
 

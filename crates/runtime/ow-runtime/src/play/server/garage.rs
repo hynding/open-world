@@ -1,17 +1,21 @@
 //! What is done to a car while it stands: mending, filling up, painting and
 //! fitting better parts.
 
-use super::{CAR_REACH_M, CarUnit, PlayServer, Player};
+use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, opaque};
 use crate::ServerContext;
 use ow_economy::ShopKind;
+use ow_geo::Geodetic;
 use ow_inventory::{CarPart, Item};
+use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, CarFit};
+use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
 use ow_vehicles::{FuelRules, TuneRules};
 
 /// A tank this full is not worth filling up, as a share.
 const FULL_ENOUGH: f64 = 0.98;
+/// A car this near a player when the game is saved is kept with it, in metres.
+const THEIRS_WITHIN_M: f64 = 60.0;
 
 /// The rules of what goes into a car.
 #[derive(Default)]
@@ -49,6 +53,68 @@ impl CarUnit {
 }
 
 impl PlayServer {
+    /// A car as a save has it.
+    pub(super) fn saved_car(&self, unit: &CarUnit) -> SavedCar {
+        SavedCar {
+            latitude_rad: unit.place.latitude_rad,
+            longitude_rad: unit.place.longitude_rad,
+            height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
+            heading_rad: unit.heading_rad,
+            health: unit.health.clamp(0.0, 1.0) as f32,
+            look: Some(unit.look),
+            fit: unit.fit(&self.garage.fuel),
+        }
+    }
+
+    /// The cars besides the first that a player would miss: those by houses
+    /// that are owned, those near the player, and those of the save they
+    /// carried on from that nobody has come near yet.
+    pub(super) fn other_cars(&self, player: &Player) -> Vec<SavedCar> {
+        let here = player.place.to_ecef();
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .skip(1)
+            .filter(|unit| {
+                let at = unit.place.to_ecef();
+                at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at)
+            })
+            .map(|unit| self.saved_car(unit))
+            .chain(self.cars_due.iter().copied())
+            .take(MAX_OTHER_CARS)
+            .collect()
+    }
+
+    /// Stands the other cars of the save a session was carried on from where
+    /// they were left, once the ground there has come.
+    pub(super) fn stand_cars_due(&mut self, context: &mut ServerContext<'_>) {
+        let (ready, due): (Vec<SavedCar>, Vec<SavedCar>) = std::mem::take(&mut self.cars_due)
+            .into_iter()
+            .partition(|car| self.ground.is_ready_at(car.latitude_rad, car.longitude_rad));
+        self.cars_due = due;
+        for car in ready {
+            let made_rgb = car.look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
+            let index = self.put_car(
+                Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
+                car.height_m,
+                car.heading_rad,
+                f64::from(car.health),
+                made_rgb,
+                context,
+            );
+            let Some(index) = index else {
+                self.cars_due.push(car);
+                continue;
+            };
+            if let Some(look) = car.look {
+                self.paint_car(index, look.now_rgb, context);
+            }
+            self.fit_car(index, car.fit);
+            self.car_put_down_going(index, Vec3::ZERO);
+            self.goes_when_left(index);
+        }
+    }
+
     /// Gives a car the tank and the parts that were kept of it.
     pub(super) fn fit_car(&mut self, index: usize, fit: CarFit) {
         let garage = &self.garage;
@@ -147,8 +213,57 @@ impl PlayServer {
         })
     }
 
-    /// Pours a can of petrol into the car a player stands by. Returns what
-    /// to say about it.
+    /// The motorcycle or boat a player rides, or the nearest one with a tank
+    /// that they stand by when no car is nearer.
+    fn tank_at_hand(&self, player: &Player) -> Option<usize> {
+        if player.riding.is_some() {
+            return player.riding;
+        }
+        let rules = &self.garage.fuel;
+        let here = player.place.to_ecef();
+        let (index, far) = self
+            .crafts
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| unit.rider.is_none() && unit.tank_l(rules).is_some())
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M && Self::has_hands_free(player))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let own = self.cars.iter().filter(|unit| !unit.gone);
+        let car_m = own
+            .map(|unit| unit.place.to_ecef().distance(here))
+            .chain(self.kerb.in_reach(here).map(|(_, far)| far))
+            .fold(f64::INFINITY, f64::min);
+        (far < car_m).then_some(index)
+    }
+
+    /// Pours a can of petrol into the motorcycle or boat with a number.
+    /// Returns what to say about it.
+    fn pour_into_craft(&mut self, peer: PeerId, index: usize, item: &Item, litres: f64) -> String {
+        let name = &item.name;
+        let rules = self.garage.fuel;
+        let unit = self.crafts.get(index);
+        let Some(holds_l) = unit.and_then(|unit| unit.tank_l(&rules)) else {
+            return format!("{name}: this burns no petrol.");
+        };
+        if unit.is_none_or(|unit| unit.fuel >= FULL_ENOUGH) {
+            return format!("{name}: the tank is full already.");
+        }
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        let Some(unit) = self.crafts.get_mut(index) else {
+            return String::new();
+        };
+        unit.fuel = (unit.fuel + litres.max(0.0) / holds_l).min(1.0);
+        format!(
+            "{name}: poured in. The tank is {:.0}% full.",
+            unit.fuel * 100.0
+        )
+    }
+
+    /// Pours a can of petrol into what a player rides, or the car, motorcycle
+    /// or boat they stand by. Returns what to say about it.
     pub(super) fn pour_by_hand(
         &mut self,
         peer: PeerId,
@@ -157,8 +272,14 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let name = &item.name;
+        let craft = self.players.get(&peer).and_then(|p| self.tank_at_hand(p));
+        if let Some(index) = craft {
+            return self.pour_into_craft(peer, index, item, litres);
+        }
         let Some(index) = self.car_at_hand(peer, context) else {
-            return format!("{name}: for a car. Stand by one with your hands free.");
+            return format!(
+                "{name}: for a car, a motorcycle or a boat. Stand by one with your hands free."
+            );
         };
         let rules = self.garage.fuel;
         if self

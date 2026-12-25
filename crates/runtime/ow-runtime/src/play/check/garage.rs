@@ -6,7 +6,9 @@
 //! lighter. The parts and the tank are in the game that is kept. In a second
 //! session the same car pulls away from the same place with its better
 //! engine, and must be faster. In a third it stands by a filling station and
-//! is filled up there for money.
+//! is filled up there for money. In a last one a motorcycle and a boat run dry
+//! too: the one rolls to a halt until a can is poured in, the other is
+//! paddled.
 
 use super::equipment::from_bag;
 use super::strike::resource;
@@ -35,6 +37,8 @@ pub struct GarageReport {
     pub tuned_m_s: f64,
     /// What filling up half a tank cost, in cents.
     pub filled_cents: i64,
+    /// How fast a boat with an empty tank was paddled, in metres per second.
+    pub paddled_m_s: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -56,6 +60,52 @@ fn pull_away(session: &mut Session) -> Result<Moment, String> {
     session.until("getting in", 3.0, |m| m.activity == PlayerActivity::Driving)?;
     session.set(|input| input.forward = 1.0);
     session.run("pulling away", PULLS_FOR_S)
+}
+
+/// Where the motorcycle is, in metres east and north of the start.
+const BIKE_AT_M: (f64, f64) = (-5.5, 2.0);
+/// Where the boat is, in metres east and north of the start.
+const BOAT_AT_M: (f64, f64) = (0.0, -78.0);
+/// How fast a boat may be paddled, from and to, in metres per second.
+const PADDLED_M_S: std::ops::Range<f64> = 0.5..4.0;
+
+/// Rides a motorcycle and sails a boat until their tanks are empty. Returns
+/// how fast the boat was paddled, in metres per second.
+fn run_others_dry(session: &mut Session) -> Result<f64, String> {
+    use PlayerActivity::{Boating, OnFoot, Riding};
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    walk_to(session, "walking to the motorcycle", BIKE_AT_M, 2.5, 60.0)?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting on the motorcycle", 3.0, |m| m.activity == Riding)?;
+    session.set(|input| input.forward = 1.0);
+    session.until("its tank running dry", 60.0, |m| m.fuel == 0.0)?;
+    session.until("it rolling to a halt", 120.0, |m| m.speed_m_s < 0.2)?;
+    let told = session.status().prompt;
+    expect(told.contains("tank is empty"), || {
+        format!("the rider is not told that the tank is empty: {told:?}")
+    })?;
+    let poured = from_bag(session, "Can of petrol", false)?;
+    let again = session.run("riding on", 2.0)?;
+    expect(again.speed_m_s > 5.0, || {
+        format!("a can did not get the motorcycle going: {:?}", poured.panel)
+    })?;
+    session.set(|input| (input.forward, input.jump) = (0.0, true));
+    session.until("braking", 15.0, |m| m.speed_m_s < 0.2)?;
+    session.set(|input| {
+        input.jump = false;
+        input.use_presses += 1;
+    });
+    session.until("getting off", 3.0, |m| m.activity == OnFoot)?;
+    walk_to(session, "going down to the boat", BOAT_AT_M, 2.5, 240.0)?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting into the boat", 3.0, |m| m.activity == Boating)?;
+    session.set(|input| input.forward = 1.0);
+    session.until("its tank running dry", 60.0, |m| m.fuel == 0.0)?;
+    let paddled = session.run("slowing down and paddling", 60.0)?.speed_m_s;
+    expect(PADDLED_M_S.contains(&paddled), || {
+        format!("a boat is paddled at {paddled:.1} m/s")
+    })?;
+    Ok(paddled)
 }
 
 /// Uses up a tank, a can of petrol and an engine kit on the adapter
@@ -203,11 +253,26 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
         || format!("the car that was filled up is not full: {driving:?}"),
     )?;
     frames += pump.frames;
+    drop(pump);
+
+    let mut others = Session::start(physics(), Coast::new()?, |config| {
+        config.carries = vec![("petrol-can".to_owned(), 1)];
+        for (rule, value) in [
+            ("fuel.bike_tank_l", 2.0),
+            ("fuel.boat_tank_l", 8.0),
+            ("fuel.burns", 100.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    let paddled_m_s = run_others_dry(&mut others)?;
+    frames += others.frames;
     Ok(GarageReport {
         weighed,
         made_m_s: made.speed_m_s,
         tuned_m_s: tuned.speed_m_s,
         filled_cents,
+        paddled_m_s,
         frames,
     })
 }

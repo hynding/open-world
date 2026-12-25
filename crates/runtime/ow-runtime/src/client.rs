@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::{ClientPorts, OriginTracker, Presenter};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
@@ -136,7 +136,13 @@ impl ClientContext<'_> {
             self.car_lead.fitted_with(status.stages);
             self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
-        self.craft_lead.sent(input, self.elapsed_seconds);
+        let dry = self.status.filter(|status| status.fuel == 0.0);
+        let ridden = match dry.map(|status| status.activity) {
+            Some(PlayerActivity::Riding) => run_dry(input, false),
+            Some(PlayerActivity::Boating) => run_dry(input, true),
+            _ => *input,
+        };
+        self.craft_lead.sent(&ridden, self.elapsed_seconds);
         let _ = self
             .ports
             .net

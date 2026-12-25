@@ -8,6 +8,7 @@
 mod about;
 mod appearance;
 mod bans;
+mod company;
 mod errand;
 mod fit;
 mod handover;
@@ -26,6 +27,7 @@ mod voice;
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
+pub use company::KeptCompanion;
 pub use errand::KeptErrand;
 pub use fit::CarFit;
 pub use handover::{
@@ -45,7 +47,7 @@ pub use play::{
     PlayerInput, PlayerStatus, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
-pub use save::{SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
+pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use view::{
     ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,

@@ -342,8 +342,10 @@ mod tests {
             errand: None,
             regard: Vec::new(),
             homes: Vec::new(),
+            company: Vec::new(),
             damage: ow_destruction::DamageBook::new(),
             car: None,
+            other_cars: Vec::new(),
         })
     }
 

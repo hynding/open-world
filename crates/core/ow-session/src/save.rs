@@ -1,5 +1,6 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
 use crate::home::{KeptHome, read_homes, write_homes};
@@ -10,11 +11,16 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 6;
+pub const SAVE_FORMAT_VERSION: u32 = 7;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
 const MAX_STACKS: usize = 4_096;
+/// The most cars besides the first a save may hold.
+pub const MAX_OTHER_CARS: usize = 32;
+/// The least bytes one of them takes: its place, its heading, its health, two
+/// bytes for what may not be known, and its tank and parts.
+const LEAST_CAR_BYTES: usize = 37;
 /// The least bytes one kind of belonging takes.
 const LEAST_STACK_BYTES: usize = 2;
 /// The least bytes the name of one thing in use takes.
@@ -39,6 +45,15 @@ pub struct SavedCar {
     /// What is in its tank and what has been fitted. As made in a save from
     /// before that was kept.
     pub fit: CarFit,
+}
+
+impl SavedCar {
+    fn is_sound(&self) -> bool {
+        self.latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
+            && self.longitude_rad.abs() <= std::f64::consts::PI
+            && self.heading_rad.is_finite()
+            && (0.0..=1.0).contains(&self.health)
+    }
 }
 
 /// A session as it was when it was saved.
@@ -80,11 +95,17 @@ pub struct SaveGame {
     pub regard: Vec<(u64, f32)>,
     /// The houses they own. Empty in a save from before that was kept.
     pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them. Empty in a save from
+    /// before that was kept.
+    pub company: Vec<KeptCompanion>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
     /// the car is then parked afresh beside the player.
     pub car: Option<SavedCar>,
+    /// The other cars that are theirs: by the houses they own and near them.
+    /// Empty in a save from before those were kept.
+    pub other_cars: Vec<SavedCar>,
 }
 
 /// Why a save could not be read.
@@ -171,6 +192,8 @@ impl SaveGame {
             car.fit.write(&mut to);
         }
         write_homes(&mut to, &self.homes);
+        write_company(&mut to, &self.company);
+        write_cars(&mut to, &self.other_cars);
         to.into_bytes()
     }
 
@@ -219,11 +242,7 @@ impl SaveGame {
                         look: None,
                         fit: CarFit::default(),
                     };
-                    let sound = car.latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
-                        && car.longitude_rad.abs() <= std::f64::consts::PI
-                        && car.heading_rad.is_finite()
-                        && (0.0..=1.0).contains(&car.health);
-                    if !sound {
+                    if !car.is_sound() {
                         return Err(SaveError::BadValue("a car that cannot be"));
                     }
                     Some(car)
@@ -279,6 +298,16 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let company = if version >= 7 {
+            read_company(&mut from)?.ok_or(SaveError::BadValue("company that cannot be"))?
+        } else {
+            Vec::new()
+        };
+        let other_cars = if version >= 7 {
+            read_cars(&mut from)?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -305,10 +334,60 @@ impl SaveGame {
             errand,
             regard,
             homes,
+            company,
             damage,
             car,
+            other_cars,
         })
     }
+}
+
+/// Writes the cars that are someone's besides the first.
+fn write_cars(to: &mut ByteWriter, cars: &[SavedCar]) {
+    let cars = &cars[..cars.len().min(MAX_OTHER_CARS)];
+    to.varint(cars.len() as u64);
+    for car in cars {
+        to.f64(car.latitude_rad);
+        to.f64(car.longitude_rad);
+        write_height(to, car.height_m);
+        to.f64(car.heading_rad);
+        to.f32(car.health);
+        to.u8(u8::from(car.look.is_some()));
+        if let Some(look) = &car.look {
+            look.write(to);
+        }
+        car.fit.write(to);
+    }
+}
+
+/// Reads the cars that are someone's besides the first.
+fn read_cars(from: &mut ByteReader<'_>) -> Result<Vec<SavedCar>, SaveError> {
+    const CANNOT_BE: SaveError = SaveError::BadValue("a car that cannot be");
+    let count = from.count(LEAST_CAR_BYTES)?;
+    if count > MAX_OTHER_CARS {
+        return Err(SaveError::BadValue("more cars than anyone keeps"));
+    }
+    let mut cars = Vec::with_capacity(count);
+    for _ in 0..count {
+        let car = SavedCar {
+            latitude_rad: from.f64()?,
+            longitude_rad: from.f64()?,
+            height_m: read_height(from)?,
+            heading_rad: from.f64()?,
+            health: from.f32()?,
+            look: match from.u8()? {
+                0 => None,
+                1 => Some(CarLook::read(from)?.ok_or(CANNOT_BE)?),
+                _ => return Err(CANNOT_BE),
+            },
+            fit: CarFit::read(from)?.ok_or(CANNOT_BE)?,
+        };
+        if !car.is_sound() {
+            return Err(CANNOT_BE);
+        }
+        cars.push(car);
+    }
+    Ok(cars)
 }
 
 /// Writes a height that may not be known.
@@ -376,6 +455,10 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
             homes: vec![KeptHome {
                 latitude_rad: 0.5936,
                 longitude_rad: -2.0684,
@@ -384,6 +467,15 @@ mod tests {
                 stored: vec![("bat".to_owned(), 1)],
             }],
             damage,
+            other_cars: vec![SavedCar {
+                latitude_rad: 0.5937,
+                longitude_rad: -2.068,
+                height_m: Some(12.5),
+                heading_rad: 1.0,
+                health: 0.9,
+                look: None,
+                fit: CarFit::default(),
+            }],
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
                 longitude_rad: -2.0683,
@@ -432,14 +524,30 @@ mod tests {
         assert!(SaveGame::decode(&ill.encode()).is_err());
     }
 
+    /// The bytes the counts of nobody along and of no other cars take, which
+    /// came with version 7.
+    const COMPANY_BYTES: usize = 2;
     /// The bytes a car's tank and its parts take, and the count of no houses,
-    /// which came with version 6.
-    const FIT_BYTES: usize = 8;
+    /// which came with version 6, and all that has come since.
+    const FIT_BYTES: usize = 8 + COMPANY_BYTES;
+
+    #[test]
+    fn a_save_from_before_company_was_kept_still_reads() {
+        let mut save = sample();
+        save.company.clear();
+        save.other_cars.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - COMPANY_BYTES);
+        bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
 
     #[test]
     fn a_save_from_before_tanks_were_kept_still_reads() {
         let mut save = sample();
         save.homes.clear();
+        save.company.clear();
+        save.other_cars.clear();
         if let Some(car) = &mut save.car {
             car.fit = CarFit::default();
         }
@@ -447,6 +555,11 @@ mod tests {
         bytes.truncate(bytes.len() - FIT_BYTES);
         bytes[4..8].copy_from_slice(&5_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
+        let mut odd = sample();
+        for car in &mut odd.other_cars {
+            car.health = -0.5;
+        }
+        assert!(SaveGame::decode(&odd.encode()).is_err());
         let mut odd = sample();
         if let Some(car) = &mut odd.car {
             car.fit.fuel = 1.5;
@@ -460,6 +573,8 @@ mod tests {
     fn forget_the_rest(save: &mut SaveGame) {
         save.regard.clear();
         save.homes.clear();
+        save.company.clear();
+        save.other_cars.clear();
         if let Some(car) = &mut save.car {
             car.look = None;
             car.fit = CarFit::default();
@@ -519,12 +634,12 @@ mod tests {
         forget_the_rest(&mut save);
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a newer one without the last six bytes,
+        // A version 1 save is a newer one without the last eight bytes,
         // which say whether there is a car, whether the height is known, what
-        // is in use, whether there is an errand, what people think and what
-        // houses there are.
+        // is in use, whether there is an errand, what people think, what
+        // houses there are, who is along and what other cars there are.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 6);
+        bytes.truncate(bytes.len() - 8);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -540,11 +655,13 @@ mod tests {
         assert!(SaveGame::decode(&save.encode()).is_err());
         let bytes = SaveGame {
             car: None,
+            other_cars: Vec::new(),
             height_m: None,
             in_use: Vec::new(),
             errand: None,
             regard: Vec::new(),
             homes: Vec::new(),
+            company: Vec::new(),
             ..sample()
         }
         .encode();

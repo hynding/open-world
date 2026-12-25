@@ -377,6 +377,18 @@ impl PlayServer {
         });
     }
 
+    /// Has a car taken away once everyone has left it far behind, unless it
+    /// stands by its owner's house.
+    pub(super) fn goes_when_left(&mut self, index: usize) {
+        if let Some(unit) = self.cars.get(index) {
+            self.kerb.awake.push(Awake {
+                index,
+                net_id: unit.net_id,
+                run_into: None,
+            });
+        }
+    }
+
     /// Turns a parked car into one like the player's own, standing where it
     /// stood. Gives its number among the cars.
     pub(super) fn wake(&mut self, key: PlaceKey, context: &mut ServerContext<'_>) -> Option<usize> {
@@ -400,12 +412,8 @@ impl PlayServer {
             let seed = tile_seed(key.0) ^ TANK_SALT ^ (u64::from(key.1) << 32);
             let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
             unit.fuel_l = self.garage.fuel.tank() * (least + (1.0 - least) * share);
-            self.kerb.awake.push(Awake {
-                index,
-                net_id: unit.net_id,
-                run_into: None,
-            });
         }
+        self.goes_when_left(index);
         Some(index)
     }
 

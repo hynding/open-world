@@ -23,6 +23,9 @@ rule_struct! {
         /// How long something that was thrown or put down lies about
         /// before it is tidied away, in seconds.
         lies_s: 600.0,
+        /// Animals within this of where something comes down hard flee from
+        /// it, in metres.
+        startles_m: 18.0,
     }
 }
 

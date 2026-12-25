@@ -11,14 +11,19 @@ use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
 use crate::play::HouseWatch;
+use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, PlayerStatus, SaveGame};
+use ow_session::{Appearance, CarFit, PlayerActivity, PlayerStatus, SaveGame, SavedCar, StandIn};
 
 /// What the player starts with, in dollars.
 const MONEY: f64 = 5_000.0;
 /// What is put away and taken out again: its name, and what the catalogue
 /// calls it.
 const PUT_AWAY: (&str, &str) = ("Jetpack", "jetpack");
+
+/// Where the player's second car was left, in metres east and north of the
+/// start.
+const SECOND_CAR_AT_M: (f64, f64) = (-25.0, 5.0);
 
 /// What the check of a house measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +128,22 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     expect(stored(&save) && !carries(&save), || {
         format!("what was put away is not in the house: {:?}", save.homes)
     })?;
+    // A second car stands down the street, with its tank half empty.
+    let mut save = save;
+    let left_at = Coast::with_town()?.place(SECOND_CAR_AT_M.0, SECOND_CAR_AT_M.1);
+    let second = SavedCar {
+        latitude_rad: left_at.latitude_rad,
+        longitude_rad: left_at.longitude_rad,
+        height_m: None,
+        heading_rad: 1.0,
+        health: 0.8,
+        look: None,
+        fit: CarFit {
+            fuel: 0.5,
+            stages: [0, 0, 1],
+        },
+    };
+    save.other_cars = vec![second];
     let save = SaveGame::decode(&save.encode()).map_err(|error| error.to_string())?;
     let mut frames = session.frames;
     drop(session);
@@ -132,6 +153,30 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
     expect(offered.prompt == "Press E to go in at home", || {
         format!("the house is no longer the player's: {offered:?}")
     })?;
+    let cars = session.simulation.server().map_or(0, |server| {
+        server
+            .world()
+            .iter::<Appearance>()
+            .filter(|(_, looks)| {
+                matches!(looks, Appearance::Figure { kind, .. } if *kind == StandIn::Car)
+            })
+            .count()
+    });
+    let kept: SaveGame = resource(&session);
+    expect(
+        cars == 2
+            && kept.other_cars.len() == 1
+            && kept.other_cars.iter().all(|car| {
+                let at = Geodetic::new(car.latitude_rad, car.longitude_rad, left_at.height_m);
+                car.fit == second.fit && at.to_ecef().distance(left_at.to_ecef()) < 1.0
+            }),
+        || {
+            format!(
+                "{cars} cars stand there, and besides the first {:?} are kept",
+                kept.other_cars
+            )
+        },
+    )?;
     session.set(|input| input.use_presses += 1);
     session.run("going in", 0.2)?;
     let door = session.status();

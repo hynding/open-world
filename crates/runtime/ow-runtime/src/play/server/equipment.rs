@@ -66,6 +66,10 @@ pub struct EquipmentWatch {
     pub fired: u32,
     /// How many people a thrown or fired thing has smarted.
     pub hits: u32,
+    /// How many animals a thrown or fired thing has hit.
+    pub animals_hit: u32,
+    /// How many times an animal has fled from where one came down.
+    pub startled: u32,
     /// How many people have been painted.
     pub painted: u32,
     /// How many marks of paint are on things now.
@@ -268,6 +272,8 @@ impl Equipment {
 /// What a shot met first.
 enum Met {
     Someone(Target, f64),
+    /// An animal, which nothing hurts.
+    Animal,
     /// A surface with a unit normal in the shot's frame, and whose it is
     /// when it is a body's.
     Surface(DVec3, Option<BodyId>),
@@ -408,6 +414,10 @@ impl PlayServer {
             .strike
             .and_then(|strike| self.shot_meets(flying.by, &flying.frame, (from, to), strike))
             .map(|(share, target, up)| (share, Met::Someone(target, up)));
+        let animal = self
+            .wildlife
+            .shot_meets(&flying.frame, (from, to))
+            .map(|share| (share, Met::Animal));
         let way = to - from;
         let far = way.length();
         let physics = context.ports.physics.as_ref();
@@ -429,6 +439,7 @@ impl PlayServer {
                     .players
                     .values()
                     .any(|player| player.body == Some(hit.body))
+                    && !self.wildlife.is_an_animal(hit.body)
             })
             .map(|hit| {
                 let normal = flying.frame.direction_to_local(hit.normal.as_dvec3());
@@ -451,10 +462,16 @@ impl PlayServer {
                     )
                 })
         };
-        [someone, solid, ground]
+        [someone, animal, solid, ground]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Has the animals near where something has come down hard flee from it.
+    fn startle(&mut self, at: DVec3) {
+        let within_m = self.equipment.rules.startles_m;
+        self.equipment.watch.startled += self.wildlife.startle(at, within_m);
     }
 
     /// Whether something at a place is under the sea.
@@ -518,7 +535,20 @@ impl PlayServer {
                     flying.shot.position =
                         at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
                 }
+                Met::Animal => {
+                    self.equipment.watch.animals_hit += 1;
+                    self.startle(flying.frame.to_world(at));
+                    if flying.strike.take() == Some(Strike::Paint) {
+                        return false;
+                    }
+                    flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                    flying.shot.position =
+                        at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
                 Met::Surface(normal, body) => {
+                    if going.length() > HEARD_ABOVE_M_S {
+                        self.startle(flying.frame.to_world(at));
+                    }
                     if let Some(body) = body {
                         let push = going * flying.mass_kg;
                         let push = flying.frame.direction_to_world(push).as_vec3();
@@ -685,6 +715,29 @@ impl PlayServer {
         equipment.watch.shown = equipment.shown.values().map(Vec::len).sum();
         equipment.watch.lying = equipment.lying.iter().map(|lying| lying.place).collect();
         world.insert_resource(equipment.watch.clone());
+    }
+
+    /// What is drawn on a player: what they hold and wear.
+    pub(super) fn drawn_on(&self, peer: PeerId) -> impl Iterator<Item = Entity> + '_ {
+        let shown = self.equipment.shown.get(&peer);
+        shown.into_iter().flatten().map(|thing| thing.entity)
+    }
+
+    /// The nets round people within `within_m` metres of any of `viewers`,
+    /// given in Earth-centred metres.
+    pub(super) fn nets_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+        within_m: f64,
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.equipment
+            .wrapped
+            .iter()
+            .filter(move |net| {
+                let at = net.place.to_ecef();
+                viewers.iter().any(|eye| eye.distance(at) <= within_m)
+            })
+            .map(|net| net.entity)
     }
 
     /// Keeps what is drawn on each player in step with what they hold and

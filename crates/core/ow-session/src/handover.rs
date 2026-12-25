@@ -11,6 +11,7 @@
 //! carries a key both servers were started with; a server takes no
 //! handover without it.
 
+use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::CarFit;
 use crate::home::{KeptHome, read_homes, write_homes};
@@ -213,6 +214,8 @@ pub struct HandedRide {
     pub throttle: f32,
     /// True for an aeroplane or a helicopter that stands on the ground.
     pub on_ground: bool,
+    /// How full its tank is, from 0 to 1. Full for what has none.
+    pub fuel: f32,
 }
 
 /// The lowest a handed vehicle may be said to be, in metres.
@@ -252,6 +255,8 @@ pub struct Handover {
     pub regard: Vec<(u64, f32)>,
     /// The houses they own.
     pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them.
+    pub company: Vec<KeptCompanion>,
     /// The car they are driving, which stands where they are.
     pub car: Option<HandedCar>,
     /// What they are riding, which is where they are. Nobody both
@@ -283,6 +288,7 @@ impl Handover {
         write_errand(&mut w, self.errand.as_ref());
         write_regard(&mut w, &self.regard);
         write_homes(&mut w, &self.homes);
+        write_company(&mut w, &self.company);
         match &self.car {
             None => w.u8(0),
             Some(car) => {
@@ -304,6 +310,7 @@ impl Handover {
                 w.f32(ride.climb_m_s);
                 w.f32(ride.throttle);
                 w.u8(u8::from(ride.on_ground));
+                w.f32(ride.fuel);
             }
         }
         w.into_bytes()
@@ -347,6 +354,7 @@ impl Handover {
         let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let car = match r.u8()? {
             0 => None,
             1 => {
@@ -385,6 +393,7 @@ impl Handover {
                         1 => true,
                         _ => return Err(HandoverError::OutOfRange),
                     },
+                    fuel: r.f32()?,
                 };
                 let slowest = if kind.floats() {
                     -MAX_HANDED_SPEED_M_S
@@ -396,6 +405,7 @@ impl Handover {
                     || !(MIN_HANDED_HEIGHT_M..=MAX_HANDED_HEIGHT_M).contains(&ride.height_m)
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&ride.climb_m_s)
                     || !(0.0..=1.0).contains(&ride.throttle)
+                    || !(0.0..=1.0).contains(&ride.fuel)
                     || (ride.on_ground && !kind.flies())
                     || car.is_some()
                 {
@@ -419,6 +429,7 @@ impl Handover {
                 errand,
                 regard,
                 homes,
+                company,
                 car,
                 ride,
             },
@@ -576,6 +587,10 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
             homes: vec![KeptHome {
                 latitude_rad: 0.59,
                 longitude_rad: -2.07,
@@ -600,6 +615,7 @@ mod tests {
                 climb_m_s: -2.0,
                 throttle: 0.75,
                 on_ground: kind.flies(),
+                fuel: 0.4,
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),
@@ -607,6 +623,7 @@ mod tests {
             );
             for spoil in [
                 |ride: &mut HandedRide| ride.speed_m_s = 400.0,
+                |ride: &mut HandedRide| ride.fuel = 1.5,
                 |ride: &mut HandedRide| ride.speed_m_s = -400.0,
                 |ride: &mut HandedRide| ride.heading_rad = f64::INFINITY,
                 |ride: &mut HandedRide| ride.height_m = f64::NAN,

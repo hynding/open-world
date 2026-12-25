@@ -327,7 +327,7 @@ impl Pair {
 
     /// Gets the crossing player, standing by a car on the given
     /// server, to its wheel.
-    fn get_in(&mut self, server: usize) -> Result<(), String> {
+    pub(super) fn get_in(&mut self, server: usize) -> Result<(), String> {
         self.get_on(server, PlayerActivity::Driving)
     }
 
@@ -339,6 +339,16 @@ impl Pair {
         self.until("getting into or onto the vehicle", 3.0, |pair| {
             pair.told_on(server)
                 .is_some_and(|(activity, _)| activity == doing)
+        })
+        .map_err(|error| {
+            let status = self
+                .crosser()
+                .and_then(|(_, seat)| lock(&seat.shared).status.clone());
+            format!(
+                "{error}: they are told {:?}, {:?}",
+                self.told_on(server),
+                status.map(|status| status.prompt)
+            )
         })
         .map(|_| ())
     }
@@ -364,7 +374,7 @@ impl Pair {
 
     /// Stops the car the crossing player drives on the given server
     /// and gets them out of it.
-    fn stop_and_get_out(&mut self, server: usize) -> Result<(), String> {
+    pub(super) fn stop_and_get_out(&mut self, server: usize) -> Result<(), String> {
         if let Some((_, seat)) = self.crosser() {
             let mut shared = lock(&seat.shared);
             shared.input.forward = 0.0;
@@ -391,7 +401,7 @@ impl Pair {
     /// them at its wheel: forwards and steered to the east, or straight
     /// back in reverse. Returns how long they were away, in seconds,
     /// and the share of its speed the car still had on arrival.
-    fn drive_across(&mut self, to: usize, reverse: bool) -> Result<(f64, f32), String> {
+    pub(super) fn drive_across(&mut self, to: usize, reverse: bool) -> Result<(f64, f32), String> {
         self.go_across(to, reverse, PlayerActivity::Driving)
     }
 
@@ -565,7 +575,7 @@ impl Pair {
 
     /// Walks the crossing player to a place, in metres east and north
     /// of the first server's start.
-    fn walk_to(&mut self, place: (f64, f64), within_m: f64) -> Result<(), String> {
+    pub(super) fn walk_to(&mut self, place: (f64, f64), within_m: f64) -> Result<(), String> {
         let frame = self.servers[0].frame;
         self.until("walking to the car", 30.0, |pair| {
             let Some((_, seat)) = pair.crosser() else {
@@ -964,6 +974,7 @@ pub fn check_handover(
         errand: None,
         regard: Vec::new(),
         homes: Vec::new(),
+        company: Vec::new(),
         car: None,
         ride: None,
     };

@@ -15,6 +15,7 @@ use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_bodies::BodyPlan;
 use ow_entity::{Entity, World};
+use ow_flight::hits_person;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
@@ -61,6 +62,9 @@ const LOOK_FROM_M: f64 = 350.0;
 const OVER_ROOFS_M: f64 = 4.0;
 /// How much of a deer's or a coyote's height its legs are.
 const LEGS_SHARE: f32 = 0.48;
+/// How wide an animal is to something small that flies at it, as a share of
+/// its length: about halfway between its flank and its chest.
+const SHOT_WIDTH_SHARE: f64 = 0.35;
 /// How long a player is told they hit an animal, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into a cell's number to seed what lives there.
@@ -212,6 +216,54 @@ impl Wildlife {
             .flat_map(|unit| &unit.beasts)
             .filter(|beast| beast.down.as_ref().is_some_and(Downed::is_limp))
             .count()
+    }
+
+    /// How far along the way from `from` to `to` in `frame` something small
+    /// first meets an animal, as a share of the way.
+    pub(super) fn shot_meets(&self, frame: &LocalFrame, (from, to): (DVec3, DVec3)) -> Option<f64> {
+        self.groups
+            .iter()
+            .filter(|unit| !unit.group.species.swims())
+            .flat_map(|unit| {
+                let (_, height_m, length_m) = unit.group.species.size_m();
+                unit.beasts
+                    .iter()
+                    .filter(|beast| beast.down.is_none())
+                    .map(move |beast| (beast.place, height_m, length_m * SHOT_WIDTH_SHARE))
+            })
+            .filter_map(|(place, height_m, radius_m)| {
+                let feet = frame.to_local(place.to_ecef());
+                hits_person(from, to, feet, height_m, radius_m)
+            })
+            .map(|(share, _)| share)
+            .min_by(f64::total_cmp)
+    }
+
+    /// Whether a body is an animal's.
+    pub(super) fn is_an_animal(&self, body: BodyId) -> bool {
+        self.groups
+            .iter()
+            .flat_map(|unit| &unit.beasts)
+            .any(|beast| beast.body == Some(body))
+    }
+
+    /// Has the animals within `within_m` metres of a place in the world flee
+    /// from it. Returns how many do that were not fleeing.
+    pub(super) fn startle(&mut self, at: DVec3, within_m: f64) -> u32 {
+        let mut fled = 0;
+        for unit in &mut self.groups {
+            if unit.group.species.swims() {
+                continue;
+            }
+            for (animal, beast) in unit.group.animals.iter_mut().zip(&unit.beasts) {
+                let away = beast.place.to_ecef() - at;
+                if beast.down.is_none() && away.length() <= within_m {
+                    fled += u32::from(!animal.is_fleeing());
+                    animal.flee(unit.frame.direction_to_local(away));
+                }
+            }
+        }
+        fled
     }
 
     /// Where every animal is, with its species.

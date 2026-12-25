@@ -25,6 +25,7 @@ use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod along;
 mod animals;
 mod attempt;
 mod bench;
@@ -92,6 +93,7 @@ mod walls;
 mod waves;
 mod wheel;
 
+pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
 pub use attempt::{Attempt, attempt_scenario};
 pub use bench::{BenchReport, check_bench};
