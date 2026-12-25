@@ -1,0 +1,252 @@
+//! What the ear needs to know of the world to hear it.
+
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Transform};
+use ow_port_audio::Space;
+use ow_session::{NetId, PlayerStatus, Snapshot};
+use ow_sound::{Noise, Recipe};
+
+/// What lies under someone's feet, as it sounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Underfoot {
+    /// A road, a pavement or a floor.
+    #[default]
+    Paving,
+    /// The deck of a pier.
+    Boards,
+    /// A beach.
+    Sand,
+    /// Open ground.
+    Grass,
+}
+
+/// What shuts the player off from the sounds of the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shut {
+    /// Nothing: they are in the open.
+    #[default]
+    Out,
+    /// The walls of a building.
+    House,
+    /// The windows of a car or a bus.
+    Vehicle,
+    /// The sea.
+    Water,
+}
+
+/// A building as it stands in the way of sound: its outline in metres east
+/// and north of [`Around::frame`], and the heights of its foot and its top
+/// in metres above the ellipsoid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// The corners of its outline, in order.
+    pub corners: Vec<(f64, f64)>,
+    /// Where its walls begin and end.
+    pub height_m: (f64, f64),
+}
+
+/// What stands and grows around the player. It is worked out now and then,
+/// not every frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Around {
+    /// The frame that [`Block`] is measured in: near the player, and at
+    /// height 0 on the ellipsoid.
+    pub frame: LocalFrame,
+    /// Where the player was, in metres east and north of the frame and
+    /// above the ellipsoid.
+    pub ear: (f64, f64, f64),
+    /// The buildings near enough to stand in the way.
+    pub blocks: Vec<Block>,
+    /// How much the walls about give sounds back, 0 to 1.
+    pub echo: f32,
+    /// What it sounds like when they do.
+    pub space: Space,
+    /// What shuts the player off.
+    pub shut: Shut,
+    /// What is under their feet.
+    pub underfoot: Underfoot,
+    /// Places along the shore where waves break, in Earth-centred metres.
+    pub shore: Vec<DVec3>,
+    /// How far the nearest shore of the sea is, in metres; infinite when
+    /// there is none about.
+    pub sea_m: f64,
+    /// Trees near by, in Earth-centred metres.
+    pub trees: Vec<DVec3>,
+    /// How much of a town this is, from 0 for none to 1 for its middle.
+    pub town: f32,
+    /// What is on fire, in Earth-centred metres.
+    pub fires: Vec<DVec3>,
+}
+
+impl Default for Around {
+    fn default() -> Self {
+        Self {
+            frame: LocalFrame::at(Geodetic::new(0.0, 0.0, 0.0)),
+            ear: (0.0, 0.0, 0.0),
+            blocks: Vec::new(),
+            echo: 0.0,
+            space: Space::default(),
+            shut: Shut::Out,
+            underfoot: Underfoot::Paving,
+            shore: Vec::new(),
+            sea_m: f64::INFINITY,
+            trees: Vec::new(),
+            town: 0.0,
+            fires: Vec::new(),
+        }
+    }
+}
+
+/// Where along the way from `a` to `b` a wall from `c` to `d` crosses it, 0
+/// to 1, if it does.
+fn crosses(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> Option<f64> {
+    let (way, wall) = ((b.0 - a.0, b.1 - a.1), (d.0 - c.0, d.1 - c.1));
+    let across = way.0 * wall.1 - way.1 * wall.0;
+    if across.abs() < 1e-9 {
+        return None;
+    }
+    let from = (c.0 - a.0, c.1 - a.1);
+    let along = (from.0 * wall.1 - from.1 * wall.0) / across;
+    let on_wall = (from.0 * way.1 - from.1 * way.0) / across;
+    ((0.0..=1.0).contains(&along) && (0.0..=1.0).contains(&on_wall)).then_some(along)
+}
+
+impl Around {
+    /// A place as metres east and north of the frame and above the
+    /// ellipsoid.
+    pub fn local(&self, place: DVec3) -> (f64, f64, f64) {
+        let local = self.frame.to_local(place);
+        (local.x, -local.z, local.y)
+    }
+
+    /// Whether a wall stands between the player and a place.
+    pub fn is_behind_wall(&self, place: DVec3) -> bool {
+        let to = self.local(place);
+        self.blocks.iter().any(|block| {
+            block.walls().any(|(from, until)| {
+                crosses((self.ear.0, self.ear.1), (to.0, to.1), from, until).is_some_and(|along| {
+                    let height_m = self.ear.2 + (to.2 - self.ear.2) * along;
+                    (block.height_m.0..block.height_m.1).contains(&height_m)
+                })
+            })
+        })
+    }
+
+    /// How far from the player the nearest wall towards a compass direction
+    /// in radians is, in metres, if one is within `within_m`.
+    pub fn wall_towards_m(&self, heading_rad: f64, within_m: f64) -> Option<f64> {
+        let (sin, cos) = heading_rad.sin_cos();
+        let to = (self.ear.0 + sin * within_m, self.ear.1 + cos * within_m);
+        self.blocks
+            .iter()
+            .filter(|block| (block.height_m.0..block.height_m.1).contains(&self.ear.2))
+            .flat_map(Block::walls)
+            .filter_map(|(from, until)| crosses((self.ear.0, self.ear.1), to, from, until))
+            .min_by(f64::total_cmp)
+            .map(|along| along * within_m)
+    }
+}
+
+impl Block {
+    /// Its walls, each from one corner to the next.
+    fn walls(&self) -> impl Iterator<Item = ((f64, f64), (f64, f64))> {
+        let next = self.corners.iter().cycle().skip(1);
+        self.corners
+            .iter()
+            .zip(next)
+            .map(|(from, until)| (*from, *until))
+    }
+}
+
+/// Something that stands somewhere and sounds while there is power, such as
+/// a carousel's organ.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FixedSound {
+    /// What it plays.
+    pub recipe: Recipe,
+    /// Where it stands.
+    pub at: Geodetic,
+    /// The hours it plays between, in local solar time, such as 10 to 22.
+    pub hours: (f64, f64),
+}
+
+/// A ride's train or a big wheel, as it is heard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ride {
+    /// A train of a roller coaster: where its middle is, in Earth-centred
+    /// metres.
+    Train(DVec3),
+    /// A big wheel: its hub, and how fast it turns in radians per second.
+    Wheel(DVec3, f64),
+}
+
+/// Everything there is to hear in one frame.
+#[derive(Clone, Copy)]
+pub struct SoundScene<'a> {
+    /// What the server shows.
+    pub snapshot: &'a Snapshot,
+    /// What the server says of this player.
+    pub status: &'a PlayerStatus,
+    /// The entity the player is: themselves, or what they ride.
+    pub own: NetId,
+    /// Where the player hears from and which way they face.
+    pub ear: Transform,
+    /// The time everyone shares, in seconds of play.
+    pub seconds: f64,
+    /// Seconds since the frame before.
+    pub elapsed_s: f64,
+    /// What the server said was heard since then.
+    pub noises: &'a [Noise],
+    /// What stands and grows around.
+    pub around: &'a Around,
+    /// The rides near by.
+    pub rides: &'a [Ride],
+    /// What plays by itself.
+    pub fixed: &'a [FixedSound],
+    /// How high the sun is, in radians.
+    pub sun_rad: f64,
+    /// The hour of the day by the sun, 0 to 24.
+    pub hour: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A house ten metres square, twenty to thirty metres north.
+    fn beside_a_house() -> Around {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 0.0));
+        Around {
+            frame,
+            ear: (0.0, 0.0, 11.7),
+            blocks: vec![Block {
+                corners: vec![(-5.0, 20.0), (5.0, 20.0), (5.0, 30.0), (-5.0, 30.0)],
+                height_m: (10.0, 17.0),
+            }],
+            ..Around::default()
+        }
+    }
+
+    fn at(around: &Around, east: f64, north: f64, up: f64) -> DVec3 {
+        around.frame.to_world(DVec3::new(east, up, -north))
+    }
+
+    #[test]
+    fn a_house_stands_in_the_way_of_what_is_behind_it_only() {
+        let around = beside_a_house();
+        assert!(around.is_behind_wall(at(&around, 0.0, 40.0, 11.0)));
+        assert!(!around.is_behind_wall(at(&around, 0.0, 15.0, 11.0)));
+        assert!(!around.is_behind_wall(at(&around, 20.0, 20.0, 11.0)));
+        // Nor of what flies over it.
+        assert!(!around.is_behind_wall(at(&around, 0.0, 40.0, 60.0)));
+    }
+
+    #[test]
+    fn walls_are_found_the_way_one_looks() {
+        let around = beside_a_house();
+        let ahead = around.wall_towards_m(0.0, 50.0).unwrap();
+        assert!((ahead - 20.0).abs() < 1e-6, "{ahead}");
+        assert_eq!(around.wall_towards_m(0.0, 15.0), None);
+        assert_eq!(around.wall_towards_m(std::f64::consts::PI, 50.0), None);
+    }
+}

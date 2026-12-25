@@ -7,8 +7,9 @@
 //! whose car has gone stays empty for the session, and a car left far from
 //! everyone is taken away.
 
-use super::traffic::{COLORS, car_body, car_transform, tile_seed};
+use super::traffic::{car_body, car_paint, car_transform, tile_seed};
 use super::{CAR_REACH_M, Panel, PlayServer};
+use crate::car_mesh::drawn_size;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
 use ow_entity::Entity;
@@ -20,6 +21,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId, StandIn};
 use ow_vehicles::Car;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How often the kerbs are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
@@ -119,7 +121,7 @@ struct Awake {
 #[derive(Default)]
 pub(super) struct Kerb {
     /// The places with cars in them, of the tiles the session holds.
-    kept: BTreeMap<TileId, (ParkingRoom, Vec<Kept>)>,
+    kept: BTreeMap<TileId, (Arc<ParkingRoom>, Vec<Kept>)>,
     out: BTreeMap<PlaceKey, Out>,
     /// The places whose cars have gone.
     empty: BTreeSet<PlaceKey>,
@@ -175,13 +177,13 @@ impl PlayServer {
         let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
         self.kerb.kept.retain(|tile, _| held.contains(tile));
         // One new tile at a time: there are hundreds of places to a tile.
-        if let Some(tile) = self
+        if let Some((tile, worked)) = self
             .ground
-            .built_tiles()
-            .find(|tile| !self.kerb.kept.contains_key(&tile.id))
+            .built_worked()
+            .find(|(tile, _)| !self.kerb.kept.contains_key(&tile.id))
         {
             let seed = tile_seed(tile.id) ^ PARKED_SALT;
-            let room = ParkingRoom::new(tile);
+            let room = Arc::clone(&worked.parking);
             // Nor may a car stand in the way of what is over the edge in
             // the next tile.
             let next: Vec<TileId> = self
@@ -213,7 +215,7 @@ impl PlayServer {
                     let mut rng = draw(place.number);
                     // The first number drawn said that there is a car.
                     let _ = rng.next_f64();
-                    let color = COLORS[(rng.next_u64() % COLORS.len() as u64) as usize];
+                    let color = car_paint(rng.next_u64());
                     let at = Geodetic::from_degrees(
                         place.point.latitude_deg,
                         place.point.longitude_deg,
@@ -309,7 +311,7 @@ impl PlayServer {
                 transform,
                 Appearance::Figure {
                     kind: StandIn::Car,
-                    size,
+                    size: drawn_size(size, kept.color),
                     color: kept.color,
                     ground_drop,
                 },

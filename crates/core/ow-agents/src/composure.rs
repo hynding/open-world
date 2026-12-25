@@ -51,6 +51,9 @@ rule_struct! {
         push_down_seconds: 2.0,
         /// People this near a push hurry away, in metres.
         push_seen_within_m: 8.0,
+        /// How long a player keeps hold of someone of middling boldness
+        /// before they struggle free, in seconds. 0 lets nobody be held.
+        hold_seconds: 8.0,
     }
 }
 
@@ -86,6 +89,12 @@ pub enum Composure {
     /// unless they are struck again.
     Fighting {
         /// The seconds of it left.
+        left_s: f64,
+    },
+    /// On their feet and kept where they are, by somebody's hands or by a
+    /// net, for this many more seconds.
+    Held {
+        /// The seconds until they work themselves free.
         left_s: f64,
     },
     /// On their feet and walking back to where they were going.
@@ -127,6 +136,26 @@ impl Composure {
     /// True while they stand up to whoever struck them.
     pub fn is_fighting(self) -> bool {
         matches!(self, Self::Fighting { .. })
+    }
+
+    /// True while something or somebody keeps them where they are.
+    pub fn is_held(self) -> bool {
+        matches!(self, Self::Held { .. })
+    }
+
+    /// Has them kept where they are for `seconds`, if the rules allow
+    /// anyone to be. Someone held already is held for the longer of the
+    /// two. Returns true when they are held.
+    pub fn hold(&mut self, seconds: f64, rules: &ConflictRules) -> bool {
+        if rules.enabled < 0.5 || self.is_down() || !seconds.is_finite() || seconds <= 0.0 {
+            return false;
+        }
+        let left_s = match self {
+            Self::Held { left_s } => left_s.max(seconds),
+            _ => seconds,
+        };
+        *self = Self::Held { left_s };
+        true
     }
 
     /// True when they can be knocked down: anyone on their feet.
@@ -227,6 +256,10 @@ impl Composure {
                 left_s: left_s - dt,
             },
             Self::Fighting { .. } => Self::Returning,
+            Self::Held { left_s } if left_s > dt => Self::Held {
+                left_s: left_s - dt,
+            },
+            Self::Held { .. } => Self::Returning,
             other => other,
         };
     }
@@ -318,6 +351,26 @@ mod tests {
         assert_eq!(person, Composure::Returning);
         let mut struck = Composure::Fighting { left_s: 1.0 };
         assert!(struck.knock(8.0, &rules) && struck.is_flat());
+    }
+
+    #[test]
+    fn someone_held_stays_until_they_are_free_and_can_still_be_knocked_down() {
+        let rules = ConflictRules::default();
+        let mut person = Composure::Calm;
+        assert!(person.hold(2.0, &rules) && person.hold(1.0, &rules));
+        assert_eq!(person, Composure::Held { left_s: 2.0 });
+        assert!(!person.frighten(&rules), "they cannot run");
+        person.pass(1.5, &rules);
+        assert!(person.is_held());
+        person.pass(1.0, &rules);
+        assert_eq!(person, Composure::Returning);
+        assert!(person.hold(2.0, &rules) && person.knock(8.0, &rules));
+        assert!(!person.hold(2.0, &rules), "nobody on the ground is held");
+        let off = ConflictRules {
+            enabled: 0.0,
+            ..rules
+        };
+        assert!(!Composure::Calm.hold(2.0, &off));
     }
 
     #[test]

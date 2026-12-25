@@ -20,6 +20,7 @@ repository = "https://github.com/hynding/open-world"
 [workspace.dependencies]
 ow-math = { path = "crates/core/ow-math", version = "0.1.0" }
 ow-destruction = { path = "crates/core/ow-destruction", version = "0.1.0" }
+ow-sound = { path = "crates/core/ow-sound", version = "0.1.0" }
 ow-geo = { path = "crates/core/ow-geo", version = "0.1.0" }
 ow-terrain = { path = "crates/core/ow-terrain", version = "0.1.0" }
 ow-built = { path = "crates/core/ow-built", version = "0.1.0" }

@@ -5,13 +5,15 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 3;
+pub const SAVE_FORMAT_VERSION: u32 = 4;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
 const MAX_STACKS: usize = 4_096;
 /// The least bytes one kind of belonging takes.
 const LEAST_STACK_BYTES: usize = 2;
+/// The least bytes the name of one thing in use takes.
+const LEAST_NAME_BYTES: usize = 1;
 
 /// The player's car as it was when the game was saved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,6 +59,9 @@ pub struct SaveGame {
     pub money_cents: i64,
     /// What the player carries: each kind of thing and how many.
     pub belongings: Vec<(String, u32)>,
+    /// Which of those things they wear and hold. Empty in a save from
+    /// before that was kept.
+    pub in_use: Vec<String>,
     /// Everything in the world that is not as built.
     pub damage: DamageBook,
     /// The player's car, or `None` in a save from before cars were kept:
@@ -132,6 +137,10 @@ impl SaveGame {
         if let Some(car) = &self.car {
             write_height(&mut to, car.height_m);
         }
+        to.varint(self.in_use.len() as u64);
+        for item in &self.in_use {
+            to.string(item);
+        }
         to.into_bytes()
     }
 
@@ -199,6 +208,16 @@ impl SaveGame {
                 car.height_m = read_height(&mut from)?;
             }
         }
+        let mut in_use = Vec::new();
+        if version >= 4 {
+            let count = from.count(LEAST_NAME_BYTES)?;
+            if count > MAX_STACKS {
+                return Err(SaveError::BadValue("more in use than anyone can wear"));
+            }
+            for _ in 0..count {
+                in_use.push(from.string()?.to_owned());
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -221,6 +240,7 @@ impl SaveGame {
             health,
             money_cents,
             belongings,
+            in_use,
             damage,
             car,
         })
@@ -281,6 +301,7 @@ mod tests {
             health: 0.75,
             money_cents: -1_250,
             belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
+            in_use: vec!["sun-hat".to_owned()],
             damage,
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
@@ -323,16 +344,27 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_things_were_in_use_still_reads() {
+        let mut save = sample();
+        save.in_use.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 1);
+        bytes[4..8].copy_from_slice(&3_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
     fn a_save_from_before_heights_were_kept_still_reads() {
         let mut save = sample();
+        save.in_use.clear();
         save.height_m = None;
         if let Some(car) = &mut save.car {
             car.height_m = None;
         }
-        // A version 2 save is a version 3 save without the last two bytes,
-        // which say whether the heights are known.
+        // A version 2 save is a version 4 save without the last three bytes,
+        // which say whether the heights are known and what is in use.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 2);
+        bytes.truncate(bytes.len() - 3);
         bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
         let mut odd = sample();
@@ -343,12 +375,14 @@ mod tests {
     #[test]
     fn a_save_from_before_cars_were_kept_still_reads() {
         let mut save = sample();
+        save.in_use.clear();
         save.car = None;
         save.height_m = None;
-        // A version 1 save is a version 3 save without the last two bytes,
-        // which say whether there is a car and whether the height is known.
+        // A version 1 save is a version 4 save without the last three bytes,
+        // which say whether there is a car, whether the height is known and
+        // what is in use.
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - 2);
+        bytes.truncate(bytes.len() - 3);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         // A car with more than its whole strength is refused.
@@ -363,10 +397,11 @@ mod tests {
         let bytes = SaveGame {
             car: None,
             height_m: None,
+            in_use: Vec::new(),
             ..sample()
         }
         .encode();
-        assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
+        assert_eq!(bytes[bytes.len() - 3..], [0, 0, 0]);
         assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
     }
 }

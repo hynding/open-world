@@ -159,6 +159,21 @@ pub struct Swell {
     pub phase_rad: f32,
 }
 
+/// The fine pattern of ground seen from near, which no picture of it from
+/// above can show: blades of grass where the base colour is greener than it
+/// is red, and grains and clods of soil elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grain {
+    /// How many metres of the surface one unit of u and one of v are.
+    pub metres_per_uv: [f32; 2],
+    /// The most the pattern makes the base colour darker or lighter, as a
+    /// share of it, 0 to 1.
+    pub depth: f32,
+    /// How far from the camera the pattern starts to be left out, and where
+    /// it is gone, in metres.
+    pub fades_m: [f32; 2],
+}
+
 /// A physically based surface, following the glTF material model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialDesc {
@@ -206,6 +221,9 @@ pub struct MaterialDesc {
     /// How far from the camera the swell starts to be left out, and where
     /// it is gone, in metres.
     pub swell_fades_m: [f32; 2],
+    /// The fine pattern of ground seen from near. A renderer that cannot do
+    /// this, or that has a material with waves as well, leaves it out.
+    pub grain: Option<Grain>,
 }
 
 impl Default for MaterialDesc {
@@ -225,6 +243,7 @@ impl Default for MaterialDesc {
             swell: Vec::new(),
             swell_room_m: 0.0,
             swell_fades_m: [1_000.0, 2_000.0],
+            grain: None,
         }
     }
 }
@@ -238,7 +257,8 @@ impl MaterialDesc {
         }
     }
 
-    /// Checks that the ripples and the swell are few enough and make sense.
+    /// Checks that the ripples and the swell are few enough, and that they
+    /// and the grain make sense.
     pub fn validate(&self) -> Result<(), RenderError> {
         if self.ripples.len() > MAX_RIPPLES {
             return Err(RenderError::InvalidData(format!(
@@ -279,6 +299,20 @@ impl MaterialDesc {
         {
             return Err(RenderError::InvalidData(
                 "the swell of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        let is_sound = self.grain.is_none_or(|grain| {
+            let [from, to] = grain.fades_m;
+            grain
+                .metres_per_uv
+                .iter()
+                .all(|metres| metres.is_finite() && *metres > 0.0)
+                && (0.0..=1.0).contains(&grain.depth)
+                && (from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
+        });
+        if !is_sound {
+            return Err(RenderError::InvalidData(
+                "the grain of a material has a number that cannot be".to_owned(),
             ));
         }
         Ok(())

@@ -1,5 +1,6 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
+use crate::car_mesh::push_car;
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -129,7 +130,7 @@ mod tests {
 }
 
 /// Adds a box of one colour to a mesh.
-fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
+pub(crate) fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
     let unit = cuboid_mesh();
     let base = mesh.positions.len() as u32;
     for (position, normal) in unit.positions.iter().zip(&unit.normals) {
@@ -146,7 +147,13 @@ fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
 }
 
 /// Adds a wheel to a mesh: a short cylinder with its axle along X.
-fn push_wheel(mesh: &mut MeshData, center: Vec3, radius: f32, width: f32, color: [f32; 4]) {
+pub(crate) fn push_wheel(
+    mesh: &mut MeshData,
+    center: Vec3,
+    radius: f32,
+    width: f32,
+    color: [f32; 4],
+) {
     const SIDES: u32 = 12;
     let half = width * 0.5;
     // The tread: one quad per side, with normals pointing outward.
@@ -192,7 +199,7 @@ fn push_wheel(mesh: &mut MeshData, center: Vec3, radius: f32, width: f32, color:
     }
 }
 
-fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
+pub(crate) fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
     [color[0] * by, color[1] * by, color[2] * by, color[3]]
 }
 
@@ -364,54 +371,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
         StandIn::Person | StandIn::Striking | StandIn::Guarding => {
             push_posed(&mut mesh, w, h, l, floor, color, kind);
         }
-        StandIn::Car => {
-            let wheel_radius = (h * 0.215).min(ground_drop);
-            let clearance = wheel_radius * 0.55;
-            let body_h = h * 0.42;
-            let body_y = floor + clearance + body_h * 0.5;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_y, 0.0),
-                Vec3::new(w, body_h, l),
-                color,
-            );
-            let cabin_h = h - clearance - body_h;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_y + body_h * 0.5 + cabin_h * 0.5, l * 0.06),
-                Vec3::new(w * 0.86, cabin_h, l * 0.5),
-                GLASS,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_y + body_h * 0.5 + cabin_h + 0.01, l * 0.06),
-                Vec3::new(w * 0.84, 0.03, l * 0.44),
-                shade(color, 0.85),
-            );
-            for side in [-1.0, 1.0] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.33, body_y + body_h * 0.15, -l * 0.5),
-                    Vec3::new(w * 0.2, body_h * 0.22, 0.04),
-                    LAMP,
-                );
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.33, body_y + body_h * 0.2, l * 0.5),
-                    Vec3::new(w * 0.2, body_h * 0.18, 0.04),
-                    TAIL,
-                );
-                for end in [-0.31, 0.29] {
-                    push_wheel(
-                        &mut mesh,
-                        Vec3::new(side * (w * 0.5 - 0.1), floor + wheel_radius, l * end),
-                        wheel_radius,
-                        0.21,
-                        DARK,
-                    );
-                }
-            }
-        }
+        StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Plane => {
             let top = floor + h;
@@ -938,6 +898,9 @@ mod figure_tests {
         for (kind, size, drop, tall) in [
             (StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Car, Vec3::new(1.8, 1.45, 4.4), 0.52, 1.0),
+            (StandIn::Car, Vec3::new(1.8, 1.54, 4.09), 0.52, 1.0),
+            (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52, 1.0),
+            (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),

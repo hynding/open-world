@@ -75,3 +75,21 @@ core crate, and any exception to the engineering standards.
 | [0073](0073-animals-have-bodies.md) | Animals have bodies |
 | [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
 | [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
+| [0081](0081-riding-a-train-of-a-landmark.md) | Players ride the trains of landmarks |
+| [0082](0082-decks-stand-on-piles.md) | A deck is open underneath and stands on piles |
+| [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
+| [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |
+| [0092](0092-cars-of-four-kinds-and-trees-with-leaves.md) | Cars of four kinds, and trees that have clumps and fronds |
+| [0093](0093-detail-only-near-by-and-meshes-packed.md) | Doors and leaves only near by, and meshes counted as packed |
+| [0094](0094-the-sun-casts-shadows.md) | The sun casts shadows where the device can draw them |
+| [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
+| [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
+| [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
+| [0103](0103-radio-stations-are-written-as-they-play.md) | Radio stations compose their music and speech as they play; nothing is recorded or sent |
+| [0110](0110-timed-challenges.md) | Timed challenges |
+| [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |
+| [0120](0120-tiles-are-made-beside-the-frame.md) | Tiles are made beside the frame and the tick |
+| [0130](0130-what-can-be-held-worn-and-fired-is-in-the-catalogue.md) | What can be held, worn, thrown and fired is in the catalogue |
+| [0131](0131-what-someone-holds-is-placed-by-whoever-draws-it.md) | What someone holds is placed by whoever draws it |
+| [0132](0132-shots-are-points-that-the-core-flies.md) | Shots are points that the core flies |
+| [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |

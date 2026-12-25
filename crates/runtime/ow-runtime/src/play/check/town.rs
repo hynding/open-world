@@ -28,7 +28,7 @@ pub struct TownReport {
 }
 
 /// The number at the start of the panel line that names `thing`.
-fn choice_for(status: &PlayerStatus, thing: &str) -> Result<u8, String> {
+pub(super) fn choice_for(status: &PlayerStatus, thing: &str) -> Result<u8, String> {
     status
         .panel
         .iter()
@@ -39,7 +39,7 @@ fn choice_for(status: &PlayerStatus, thing: &str) -> Result<u8, String> {
 }
 
 /// Chooses a line of the open panel and lets the server act on it.
-fn choose(session: &mut Session, choice: u8) -> Result<PlayerStatus, String> {
+pub(super) fn choose(session: &mut Session, choice: u8) -> Result<PlayerStatus, String> {
     session.set(|input| {
         input.choice = choice;
         input.choice_presses += 1;

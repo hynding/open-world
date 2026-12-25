@@ -6,8 +6,12 @@
 //! comes to the same world. To prove it, the recording also carries a
 //! [`digest`](Digest) of the world every so many ticks, and a server
 //! playing it back compares its own.
+//!
+//! The same recording on another build, or on another physics engine, does
+//! not come to the same world bit for bit. There the replay is held to the
+//! [`Mark`]s the recording carries, and the outcome says how well.
 
-use super::PlayConfig;
+use super::{Mark, PlayConfig};
 use ow_geo::Geodetic;
 use ow_ocean::Ocean;
 use ow_port_net::PeerId;
@@ -21,9 +25,17 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 2;
+pub const REPLAY_FORMAT_VERSION: u32 = 4;
+/// The oldest version of the format this build still reads: one without
+/// marks or a maker.
+const OLDEST_FORMAT_VERSION: u32 = 2;
+/// The first version that says what players started with.
+const CARRIES_SINCE_VERSION: u32 = 4;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
+/// A replay has kept to the course when a player was astray at no more than
+/// one in this many marks.
+const ASTRAY_ONE_IN: u64 = 20;
 /// The most players one tick of a recording may name.
 const MAX_PLAYERS: u64 = 4_096;
 
@@ -73,6 +85,16 @@ impl Digest {
 /// The controls of the players present on one tick, by player.
 pub type TickInputs = Vec<(PeerId, Option<PlayerInput>)>;
 
+/// What a recording was made with. Two sessions made with the same come to
+/// the same world bit for bit; where any part differs they need not.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Maker {
+    /// The build of the application, as [`PlayConfig::build`] says.
+    pub build: String,
+    /// The name of the physics adapter.
+    pub physics: String,
+}
+
 /// A session that can be run again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recording {
@@ -101,11 +123,18 @@ pub struct Recording {
     pub start_unix_seconds: f64,
     /// The seed of the weather.
     pub weather_seed: u64,
+    /// What players had with them besides the usual: items and how many.
+    /// None in an old recording.
+    pub carries: Vec<(String, u32)>,
     /// The players present on each tick and their controls.
     pub ticks: Vec<TickInputs>,
     /// The digest of the world after some of the ticks: the number of
     /// ticks run, then the digest.
     pub digests: Vec<(u64, u64)>,
+    /// What the session was recorded with; empty in an old recording.
+    pub maker: Maker,
+    /// The course the session took, in the order of its ticks.
+    pub marks: Vec<Mark>,
 }
 
 impl Recording {
@@ -126,8 +155,14 @@ impl Recording {
             deck_m: config.deck_m,
             start_unix_seconds: config.start_time.unix_seconds,
             weather_seed: config.weather_seed,
+            carries: config.carries.clone(),
             ticks: Vec::new(),
             digests: Vec::new(),
+            maker: Maker {
+                build: config.build.clone(),
+                physics: String::new(),
+            },
+            marks: Vec::new(),
         }
     }
 
@@ -144,6 +179,7 @@ impl Recording {
             start: Geodetic::from_degrees(self.start_deg.0, self.start_deg.1, 0.0),
             heading_rad: self.heading_rad,
             state: self.state.clone(),
+            build: self.maker.build.clone(),
             scenario,
             rules,
             arcade: self.arcade,
@@ -153,6 +189,7 @@ impl Recording {
             start_time: WorldTime::from_unix_seconds(self.start_unix_seconds),
             climate: Climate::santa_monica(),
             weather_seed: self.weather_seed,
+            carries: self.carries.clone(),
             lockstep: true,
             record: false,
             load: None,
@@ -206,6 +243,17 @@ impl Recording {
             w.varint(*tick);
             w.u64(*digest);
         }
+        w.string(&self.maker.build);
+        w.string(&self.maker.physics);
+        w.varint(self.marks.len() as u64);
+        for mark in &self.marks {
+            mark.write(&mut w);
+        }
+        w.varint(self.carries.len() as u64);
+        for (item, count) in &self.carries {
+            w.string(item);
+            w.varint(u64::from(*count));
+        }
         w.into_bytes()
     }
 
@@ -218,7 +266,8 @@ impl Recording {
             }
         }
         let version = r.varint()?;
-        if version != u64::from(REPLAY_FORMAT_VERSION) {
+        let read = u64::from(OLDEST_FORMAT_VERSION)..=u64::from(REPLAY_FORMAT_VERSION);
+        if !read.contains(&version) {
             return Err(WireError::UnsupportedVersion(
                 version.min(u64::from(u32::MAX)) as u32,
             ));
@@ -263,6 +312,23 @@ impl Recording {
         for _ in 0..digest_count {
             digests.push((r.varint()?, r.u64()?));
         }
+        let mut maker = Maker::default();
+        let mut marks = Vec::new();
+        if version > u64::from(OLDEST_FORMAT_VERSION) {
+            maker.build = r.string()?.to_owned();
+            maker.physics = r.string()?.to_owned();
+            for _ in 0..r.count(4)? {
+                marks.push(Mark::read(&mut r)?);
+            }
+        }
+        let mut carries = Vec::new();
+        if version >= u64::from(CARRIES_SINCE_VERSION) {
+            for _ in 0..r.count(2)? {
+                let item = r.string()?.to_owned();
+                let count = r.varint()?;
+                carries.push((item, count.min(u64::from(u32::MAX)) as u32));
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -275,15 +341,18 @@ impl Recording {
             deck_m,
             start_unix_seconds,
             weather_seed,
+            carries,
             ticks,
             digests,
+            maker,
+            marks,
         })
     }
 }
 
 /// What playing a recording back found. A server playing a recording
 /// keeps this as a resource of its world.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReplayOutcome {
     /// How many ticks have been played back.
     pub ticks: u64,
@@ -294,12 +363,39 @@ pub struct ReplayOutcome {
     pub first_difference: Option<(u64, u64, u64)>,
     /// True once every tick of the recording has been played.
     pub finished: bool,
+    /// What the recording was made with.
+    pub recorded_with: Maker,
+    /// What it is played back with.
+    pub played_with: Maker,
+    /// How many of the recording's marks the replay has passed.
+    pub marks: u64,
+    /// The furthest a player was from where the recording had them as a
+    /// mark was passed, in metres. They were then put back.
+    pub strayed_m: f64,
+    /// How many times a player or a vehicle was put back on the course.
+    pub put_back: u64,
+    /// How many times a player was doing something else than recorded and
+    /// could not be put right, such as riding a bus that did not come.
+    pub astray: u64,
 }
 
 impl ReplayOutcome {
     /// True when the whole recording was played and every digest matched.
     pub fn matched(&self) -> bool {
         self.finished && self.compared > 0 && self.first_difference.is_none()
+    }
+
+    /// True when the whole recording was played and the players were kept
+    /// on the recorded course: at one mark in twenty at most was
+    /// one of them doing something else.
+    pub fn kept_course(&self) -> bool {
+        self.finished && self.marks > 0 && self.astray * ASTRAY_ONE_IN <= self.marks
+    }
+
+    /// True when the recording was made with what it is played back with,
+    /// and so should come to the same world bit for bit.
+    pub fn should_match(&self) -> bool {
+        self.recorded_with == self.played_with
     }
 }
 
@@ -313,6 +409,7 @@ mod tests {
         recording.rules = "time.speed 30\n".to_owned();
         recording.aloft_m = Some(800.0);
         recording.deck_m = Some(7.2);
+        recording.carries = vec![("bat".to_owned(), 1)];
         let input = PlayerInput {
             sequence: 7,
             forward: 1.0,
@@ -326,6 +423,11 @@ mod tests {
             vec![(PeerId(3), Some(input)), (PeerId(9), None)],
         ];
         recording.digests = vec![(60, 0xdead_beef), (120, u64::MAX)];
+        recording.maker = Maker {
+            build: "0.1.0 abc on x86_64".to_owned(),
+            physics: "null".to_owned(),
+        };
+        recording.marks = vec![Mark::default(), crate::play::course::sample_mark()];
         recording
     }
 
@@ -338,7 +440,35 @@ mod tests {
         assert_eq!(config.rules.get("time.speed"), Some(30.0));
         assert_eq!(config.aloft_m, Some(800.0));
         assert_eq!(config.deck_m, Some(7.2));
+        assert_eq!(config.carries, vec![("bat".to_owned(), 1)]);
         assert!(config.lockstep);
+    }
+
+    #[test]
+    fn a_recording_from_before_there_were_marks_still_reads() {
+        let mut old = recording();
+        old.maker = Maker::default();
+        old.marks = Vec::new();
+        old.carries = Vec::new();
+        let mut bytes = old.encode();
+        // Two empty strings and a count of none are what version 3 added,
+        // and one more count of none is what version 4 did.
+        bytes.truncate(bytes.len() - 4);
+        bytes[4] = 2;
+        assert_eq!(Recording::decode(&bytes).unwrap(), old);
+    }
+
+    #[test]
+    fn a_replay_keeps_to_the_course_unless_someone_is_often_astray() {
+        let mut outcome = ReplayOutcome {
+            finished: true,
+            marks: 40,
+            astray: 2,
+            ..ReplayOutcome::default()
+        };
+        assert!(outcome.kept_course() && !outcome.matched());
+        outcome.astray = 3;
+        assert!(!outcome.kept_course());
     }
 
     #[test]

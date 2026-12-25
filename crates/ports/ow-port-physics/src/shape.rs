@@ -1,6 +1,45 @@
 //! Collision shapes.
 
 use ow_math::{Quat, Vec3};
+use std::any::Any;
+use std::fmt;
+use std::sync::Arc;
+
+/// A shape already worked out by the adapter that will collide with it.
+///
+/// What is inside is the adapter's own and nobody else looks at it.
+#[derive(Clone)]
+pub struct ReadyShape(Arc<dyn Any + Send + Sync>);
+
+impl ReadyShape {
+    /// Wraps what an adapter worked out.
+    pub fn new<T: Any + Send + Sync>(inner: T) -> Self {
+        Self(Arc::new(inner))
+    }
+
+    /// What the adapter worked out, or `None` when it was another adapter
+    /// that did.
+    pub fn get<T: Any + Send + Sync>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl fmt::Debug for ReadyShape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadyShape")
+    }
+}
+
+impl PartialEq for ReadyShape {
+    /// Two are equal when they are the same one.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Works a shape out ahead of adding it to the world. It can be sent to
+/// another thread and holds nothing of the world.
+pub type ShapeMaker = Arc<dyn Fn(Shape) -> Shape + Send + Sync>;
 
 /// The geometry of a collider, in the body's local space.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +80,10 @@ pub enum Shape {
         /// The full extent on X and Z, in metres.
         size_m: [f32; 2],
     },
+    /// Any of the others, worked out ahead by the adapter's
+    /// [`shape_maker`](crate::PhysicsPort::shape_maker). It is for adding to
+    /// a body only, and cannot be swept through the world.
+    Ready(ReadyShape),
 }
 
 /// A collider to attach to a body.

@@ -3,7 +3,7 @@
 //! Every lamp of the streets is drawn lit after dark, with the ground
 //! under it, as part of its tile. The few nearest the eye are given real
 //! lights as well, so that people, cars and walls that pass under them are
-//! lit.
+//! lit. So are the rooms of the nearest shops.
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
@@ -17,6 +17,15 @@ const LIT_BELOW_RAD: f64 = 0.03;
 const LIGHTS: usize = 6;
 /// How far from the eye a lamp may be to have a real light, in metres.
 const WITHIN_M: f64 = 90.0;
+/// How many rooms of shops have a real light at one time, and how far from
+/// the eye they may be, in metres.
+const ROOM_LIGHTS: usize = 2;
+const ROOMS_WITHIN_M: f64 = 30.0;
+/// How strong the light of a room is, in lumens, how far it reaches, in
+/// metres, and its colour, as linear red, green and blue.
+const ROOM_LUMENS: f32 = 2_500.0;
+const ROOM_REACH_M: f32 = 11.0;
+const ROOM_COLOR: [f32; 3] = [1.0, 0.86, 0.66];
 /// How far the eye moves before the nearest lamps are looked for again,
 /// in metres.
 const LOOK_AGAIN_M: f64 = 2.0;
@@ -41,6 +50,18 @@ pub(crate) struct StreetLamps {
     on: bool,
 }
 
+fn room_light_at(lamp: DVec3) -> LightDesc {
+    LightDesc {
+        kind: LightKind::Point {
+            power_lumens: ROOM_LUMENS,
+            range_m: ROOM_REACH_M,
+        },
+        color: ROOM_COLOR,
+        transform: Transform::from_translation(lamp),
+        shadows_to_m: 0.0,
+    }
+}
+
 fn light_at(lamp: DVec3) -> LightDesc {
     let down = lamp.normalize_or(DVec3::Y) * -UNDER_LAMP_M;
     LightDesc {
@@ -50,7 +71,7 @@ fn light_at(lamp: DVec3) -> LightDesc {
         },
         color: COLOR,
         transform: Transform::from_translation(lamp + down),
-        casts_shadows: false,
+        shadows_to_m: 0.0,
     }
 }
 
@@ -80,21 +101,29 @@ impl StreetLamps {
             return;
         }
         (self.on, self.looked_from, self.frames) = (on, Some(eye), 0);
+        // The rooms come first, so that one whose light the renderer has no
+        // room for is that of a street lamp.
+        let rooms = built.rooms_near(eye, ROOMS_WITHIN_M, ROOM_LIGHTS);
         let lamps = built.lamps_near(eye, WITHIN_M, LIGHTS);
-        self.place(render, &lamps);
+        let lights: Vec<LightDesc> = rooms
+            .into_iter()
+            .map(room_light_at)
+            .chain(lamps.into_iter().map(light_at))
+            .collect();
+        self.place(render, &lights);
     }
 
-    /// Has a light at each of `lamps` and nowhere else.
-    fn place(&mut self, render: &mut dyn RenderPort, lamps: &[DVec3]) {
+    /// Has the lights of `lamps` and no others.
+    fn place(&mut self, render: &mut dyn RenderPort, lamps: &[LightDesc]) {
         for (index, lamp) in lamps.iter().enumerate() {
             match self.lights.get(index) {
                 Some(light) => {
-                    let _ = render.update_light(*light, light_at(*lamp));
+                    let _ = render.update_light(*light, *lamp);
                 }
                 None => {
                     // A renderer that has no room for another light goes
                     // on with those it has.
-                    let Ok(light) = render.spawn_light(light_at(*lamp)) else {
+                    let Ok(light) = render.spawn_light(*lamp) else {
                         return;
                     };
                     self.lights.push(light);

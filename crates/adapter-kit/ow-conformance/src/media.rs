@@ -3,7 +3,7 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_animation::{AnimationPort, ClipHandle, PlaybackDesc};
-use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
+use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, Space, VoiceHandle};
 use ow_port_models::{ModelLimits, ModelPort};
 use ow_port_render::InstanceHandle;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, UiPort, Widget};
@@ -80,6 +80,35 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
             port.play(sound, PlayDesc::default()),
             "playing an unloaded sound",
         )
+    });
+
+    report.check("a sound may be muffled, echo and come nearer", || {
+        let sound = must(port.load_sound(&silent_wav()), "load_sound")?;
+        port.set_space(Space {
+            dies_s: 1.4,
+            dulls: 0.3,
+        });
+        let near = PlayDesc {
+            looped: true,
+            position: Some(DVec3::new(6.4e6, 0.0, 5.0)),
+            velocity: Vec3::new(0.0, 0.0, -30.0),
+            ..PlayDesc::default()
+        };
+        let muffled = PlayDesc {
+            clear_below_hz: 700.0,
+            echo: 0.6,
+            ..near
+        };
+        // From clear to muffled and back, in one voice.
+        let voice = must(port.play(sound, near), "play")?;
+        must(port.update_voice(voice, muffled), "muffling a voice")?;
+        must(port.update_voice(voice, near), "clearing a voice")?;
+        must(port.stop(voice, 0.0), "stop")?;
+        let voice = must(port.play(sound, muffled), "playing a muffled sound")?;
+        port.set_space(Space::default());
+        must(port.stop(voice, 0.0), "stop")?;
+        ensure_eq(port.active_voices(), 0, "active voices after stopping")?;
+        must(port.unload_sound(sound), "unload_sound")
     });
 
     report.check("a stream plays what it is fed until it is stopped", || {

@@ -6,11 +6,12 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 5;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 6;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
-/// the streets, and versions before 5 have no barriers, poles or wires.
+/// the streets, versions before 5 have no barriers, poles or wires, and
+/// versions before 6 have no decks.
 const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
@@ -25,7 +26,7 @@ const MAX_LABEL_BYTES: usize = 200;
 
 /// How long a degree of latitude is, in metres, near enough for telling
 /// what a building covers.
-const METRES_PER_DEGREE: f64 = 111_320.0;
+pub(crate) const METRES_PER_DEGREE: f64 = 111_320.0;
 
 /// A place on the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +60,9 @@ pub enum Roof {
     Hipped,
     /// Slopes meeting at a point over the middle.
     Pyramid,
+    /// Level, and open underneath: the deck of a pier. The walls are only
+    /// the deck's edge, and it stands on piles.
+    Deck,
 }
 
 /// One building.
@@ -75,6 +79,7 @@ pub struct Building {
     /// The shape of the roof.
     pub roof: Roof,
     /// How far the roof rises above the walls, in metres. Ignored when flat.
+    /// For a deck, how far its piles go down from its underside instead.
     pub roof_height_m: f32,
     /// The colour of the walls, as sRGB red, green and blue.
     pub wall_color: [u8; 3],
@@ -384,7 +389,7 @@ macro_rules! coded {
     };
 }
 
-coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3 });
+coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3, Deck = 4 });
 coded!(RoadKind {
     Motorway = 0, Major = 1, Minor = 2, Residential = 3, Service = 4, Path = 5, Rail = 6,
     Runway = 7,
@@ -535,8 +540,13 @@ impl BuiltTile {
             range = Some((min.min(low), max.max(high)));
         };
         for building in &self.buildings {
-            let top = building.base_m + building.height_m + building.roof_height_m.max(0.0);
-            include(building.base_m, top);
+            let top = building.base_m + building.height_m;
+            let more = building.roof_height_m.max(0.0);
+            if building.roof == Roof::Deck {
+                include(building.base_m - more, top);
+            } else {
+                include(building.base_m, top + more);
+            }
         }
         for point in self.roads.iter().flat_map(|road| &road.points) {
             include(point.height_m, point.height_m);
@@ -1057,6 +1067,10 @@ pub(crate) mod tests {
         assert_eq!(back.poles[0].kind, PoleKind::Tower);
         assert!((back.poles[0].height_m - 30.0).abs() < 0.006);
         assert!((back.wires[0][0].height_m - 42.6).abs() < 0.006);
+        let mut pier = tile.clone();
+        pier.buildings[0].roof = Roof::Deck;
+        let back_again = BuiltTile::decode(&pier.encode()).unwrap();
+        assert_eq!(back_again.buildings[0].roof, Roof::Deck);
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
     }
@@ -1069,17 +1083,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 5 says 5.
-        assert_eq!(bytes[4], 5);
+        // poles and wires, and says 1 where version 6 says 6.
+        assert_eq!(bytes[4], 6);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 6;
+        bytes[4] = 7;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(6)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(7)))
         ));
     }
 

@@ -73,7 +73,8 @@ pub struct PlayDesc {
     /// Where the sound comes from in world metres, or `None` to play it
     /// without position, as for music and interface sounds.
     pub position: Option<DVec3>,
-    /// The source's velocity in metres per second, for the Doppler effect.
+    /// The source's velocity in metres per second, for the Doppler effect: a
+    /// sound with a position that comes nearer is heard higher.
     pub velocity: Vec3,
     /// Volume as a linear gain, where 1 is the recorded level.
     pub gain: f32,
@@ -85,6 +86,13 @@ pub struct PlayDesc {
     pub reference_distance_m: f32,
     /// The distance in metres beyond which the sound is silent.
     pub max_distance_m: f32,
+    /// The pitch in hertz above which nothing of it is left, for a sound that
+    /// came a long way, through a wall or through water. Infinite for one
+    /// that is as clear as it was recorded.
+    pub clear_below_hz: f32,
+    /// How much of it the space around gives back as an echo, from 0 for
+    /// none to 1 for as much again. See [`Space`].
+    pub echo: f32,
     /// The mixing group.
     pub bus: AudioBus,
 }
@@ -99,7 +107,29 @@ impl Default for PlayDesc {
             looped: false,
             reference_distance_m: 1.0,
             max_distance_m: 200.0,
+            clear_below_hz: f32::INFINITY,
+            echo: 0.0,
             bus: AudioBus::Effects,
+        }
+    }
+}
+
+/// What the listener is surrounded by, which gives sounds back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Space {
+    /// How long an echo takes to die to a thousandth, in seconds: half a
+    /// second in a room, one or two between tall buildings, more in a hall.
+    pub dies_s: f32,
+    /// How much duller each return is, from 0 for bare concrete to 1 for
+    /// curtains and carpets.
+    pub dulls: f32,
+}
+
+impl Default for Space {
+    fn default() -> Self {
+        Self {
+            dies_s: 0.8,
+            dulls: 0.5,
         }
     }
 }
@@ -143,6 +173,8 @@ pub trait AudioPort: Send {
     fn stop(&mut self, voice: VoiceHandle, fade_out_seconds: f32) -> Result<(), AudioError>;
     /// Sets where the listener is and which way they face.
     fn set_listener(&mut self, transform: Transform, velocity: Vec3);
+    /// Sets what the listener is surrounded by, for sounds with an echo.
+    fn set_space(&mut self, space: Space);
     /// Sets the volume of one mixing group as a linear gain.
     fn set_bus_gain(&mut self, bus: AudioBus, gain: f32);
     /// Starts or stops keeping what goes to the loudspeakers, for

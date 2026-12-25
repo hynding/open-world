@@ -10,11 +10,13 @@ use ow_geo::{Geodetic, TileId};
 use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
 use ow_port_platform::FrameControl;
+use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
 use ow_runtime::earth::{CameraPose, EarthViewer, EarthViewerConfig, Tour, TourStop};
 use ow_runtime::{Client, ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_sky::WorldTime;
 use ow_terrain::TerrainTile;
 use ow_world::{QualityTier, TilesetIndex};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -136,6 +138,64 @@ fn near_the_ground_the_finest_tiles_are_drawn_and_the_camera_stands_on_them() {
         (height - (f64::from(GROUND_M) + 1.7)).abs() < 0.05,
         "the camera rests at eye height on the ground, not at {height}"
     );
+}
+
+/// Jobs that are finished some polls after they are asked for, and not in
+/// the order they were asked for, as on threads.
+#[derive(Default)]
+struct SlowTasks {
+    next: u64,
+    waiting: VecDeque<(u32, TaskId, Job)>,
+}
+
+impl TaskPort for SlowTasks {
+    fn capabilities(&self) -> TaskCapabilities {
+        TaskCapabilities {
+            adapter_name: "slow".to_owned(),
+            parallelism: 4,
+            runs_inline: false,
+        }
+    }
+
+    fn spawn(&mut self, _priority: f32, job: Job) -> TaskId {
+        self.next += 1;
+        let polls = 1 + (self.next % 3) as u32 * 4;
+        self.waiting.push_back((polls, TaskId(self.next), job));
+        TaskId(self.next)
+    }
+
+    fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
+        let (done, waiting) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .map(|(polls, id, job)| (polls - 1, id, job))
+            .partition(|(polls, _, _)| *polls == 0);
+        self.waiting = waiting;
+        let done: VecDeque<(u32, TaskId, Job)> = done;
+        done.into_iter().map(|(_, id, job)| (id, job())).collect()
+    }
+
+    fn pending(&self) -> usize {
+        self.waiting.len()
+    }
+}
+
+#[test]
+fn tiles_made_beside_the_frame_come_to_the_same_picture() {
+    let (mut simulation, at_once) =
+        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+    run_until_settled(&mut simulation, &at_once);
+    let inline = client(&simulation).ports().render.stats();
+
+    let (mut simulation, beside) =
+        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+    simulation.client_mut().unwrap().ports_mut().task = Box::new(SlowTasks::default());
+    run_until_settled(&mut simulation, &beside);
+    assert_eq!(client(&simulation).ports().render.stats(), inline);
+    let shown = |viewer: &Arc<Mutex<EarthViewer>>| {
+        let viewer = viewer.lock().unwrap();
+        (viewer.terrain_stats(), viewer.built_stats())
+    };
+    assert_eq!(shown(&beside), shown(&at_once));
 }
 
 #[test]

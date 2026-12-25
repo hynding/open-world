@@ -391,7 +391,7 @@ impl Air {
         into_m_s
     }
 
-    fn velocity(&self) -> DVec3 {
+    pub(super) fn velocity(&self) -> DVec3 {
         match self {
             Self::Freefall(fall) => fall.velocity,
             Self::Wingsuit(suit) => suit.velocity,
@@ -645,6 +645,9 @@ impl PlayServer {
     /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and
     /// the submersible, each once the ground where it goes has arrived.
     pub(super) fn spawn_crafts(&mut self, context: &mut ServerContext<'_>) {
+        if self.scenario_brings_its_own() {
+            return;
+        }
         let start = self.config.start;
         let frame = frame_under(start);
         let ahead = heading_vector(self.config.heading_rad);
@@ -1591,7 +1594,7 @@ impl PlayServer {
                     *appearance = Appearance::Hidden;
                 }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
-                player.runner.observe(&Observation {
+                let news = player.runner.observe(&Observation {
                     dt_seconds: dt,
                     activity: Activity::Driving,
                     moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
@@ -1603,6 +1606,7 @@ impl PlayServer {
                     longitude_deg: player.place.longitude_rad.to_degrees(),
                     script_done: player.script_done,
                 });
+                player.news.extend(news);
                 continue;
             }
 
@@ -1808,9 +1812,9 @@ impl PlayServer {
                 *appearance = look;
             }
             let moved_m = before.to_ecef().distance(player.place.to_ecef());
-            player.runner.observe(&Observation {
+            let news = player.runner.observe(&Observation {
                 dt_seconds: dt,
-                activity: Activity::OnFoot,
+                activity: Activity::Airborne,
                 moved_m: if moved_m < 100.0 { moved_m } else { 0.0 },
                 speed_m_s: f64::from(player.speed_m_s),
                 sprinting: false,
@@ -1820,6 +1824,7 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
             });
+            player.news.extend(news);
         }
     }
 }

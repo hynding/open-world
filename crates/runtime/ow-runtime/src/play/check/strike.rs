@@ -63,7 +63,7 @@ pub struct StrikeReport {
     pub frames: u32,
 }
 
-fn resource<T: Clone + Default + ow_entity::Component>(session: &Session) -> T {
+pub(super) fn resource<T: Clone + Default + ow_entity::Component>(session: &Session) -> T {
     session
         .simulation
         .server()
@@ -73,7 +73,7 @@ fn resource<T: Clone + Default + ow_entity::Component>(session: &Session) -> T {
 }
 
 /// The way to the nearest of some places on the street: metres east and north.
-fn nearest(session: &Session, from: &Moment, places: &[Geodetic]) -> Option<(f64, f64)> {
+pub(super) fn nearest(session: &Session, from: &Moment, places: &[Geodetic]) -> Option<(f64, f64)> {
     places
         .iter()
         .map(|place| {

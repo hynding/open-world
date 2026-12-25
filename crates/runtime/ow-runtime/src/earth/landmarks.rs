@@ -6,7 +6,7 @@
 
 use crate::pieces::pieces_mesh;
 use crate::{ClientPorts, LandmarkModel, PlacedLandmark};
-use ow_assembly::Piece;
+use ow_assembly::{Piece, TrainRun};
 use ow_math::{DVec3, Quat, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError, RenderPort,
@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// How far away a landmark is drawn from, in metres.
 const SHOWN_WITHIN_M: f64 = 12_000.0;
+/// How many models that have not been drawn yet are made in one frame.
+const MODELS_IN_FRAME: usize = 1;
 /// A landmark is drawn whole from nearer than this many times its own
 /// reach, and always from nearer than `WHOLE_LEAST_M` metres.
 const WHOLE_WITHIN_REACHES: f64 = 14.0;
@@ -60,10 +62,9 @@ enum Look {
 /// A train as drawn.
 struct Running {
     cars: Vec<InstanceHandle>,
-    /// How far from the station it was last drawn, in metres, and whether
-    /// it is standing there until the power comes back.
+    /// How far from the station it was last drawn, in metres.
     at_m: Option<f32>,
-    waits: bool,
+    run: TrainRun,
 }
 
 /// One landmark as drawn.
@@ -113,13 +114,33 @@ impl LandmarkLayer {
         }
     }
 
+    /// Where the middle of each train that runs was last drawn, in
+    /// Earth-centred metres.
+    pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {
+        self.landmarks
+            .iter()
+            .zip(&self.drawn)
+            .filter_map(|(landmark, drawn)| Some((landmark, drawn.as_ref()?)))
+            .flat_map(|(landmark, drawn)| {
+                landmark.model.trains.iter().zip(&drawn.trains).filter_map(
+                    move |(train, running)| {
+                        let middle = train.cars.len() / 2;
+                        let at = train.cars_at(running.at_m?).nth(middle)?.at;
+                        Some(landmark.place(at, Quat::IDENTITY).translation)
+                    },
+                )
+            })
+    }
+
     /// Shows the landmarks as they are at a moment.
     pub fn update(&mut self, ports: &mut ClientPorts, moment: &Moment) {
         if self.failed {
             return;
         }
+        // All the models at once would hold up the first frame.
+        let most = self.meshes.len() + MODELS_IN_FRAME;
         for index in 0..self.landmarks.len() {
-            if let Err(error) = self.show(ports.render.as_mut(), index, moment) {
+            if let Err(error) = self.show(ports.render.as_mut(), index, most, moment) {
                 self.failed = true;
                 let name = self.landmarks.get(index).map_or("", |it| it.name.as_str());
                 ports.telemetry.log(
@@ -136,6 +157,7 @@ impl LandmarkLayer {
         &mut self,
         render: &mut dyn RenderPort,
         index: usize,
+        most: usize,
         moment: &Moment,
     ) -> Result<(), RenderError> {
         let Some((landmark, held)) = self.landmarks.get(index).zip(self.drawn.get_mut(index))
@@ -159,6 +181,8 @@ impl LandmarkLayer {
                     .position(|meshes| Arc::ptr_eq(&meshes.model, &landmark.model));
                 let meshes = match known {
                     Some(meshes) => meshes,
+                    // Its turn comes in a later frame.
+                    None if self.meshes.len() >= most => return Ok(()),
                     None => {
                         self.meshes.push(make_meshes(render, &landmark.model)?);
                         self.meshes.len() - 1
@@ -206,14 +230,9 @@ impl LandmarkLayer {
             if running.at_m.is_some() && away > RUNS_WITHIN_M {
                 continue;
             }
-            let wanted_m = train.track.distance_m(moment.seconds);
-            // A train that is out when the power goes comes in by its own
-            // weight and the lift's standby engine, and then stays there.
-            let in_station = wanted_m >= train.track.length_m() || wanted_m < 1e-3;
-            if in_station {
-                running.waits = !moment.powered;
-            }
-            let at_m = if running.waits { 0.0 } else { wanted_m };
+            let at_m = running
+                .run
+                .step(&train.track, moment.seconds, moment.powered);
             if running.at_m == Some(at_m) {
                 continue;
             }
@@ -312,7 +331,7 @@ fn stand(
         trains.push(Running {
             cars: cars?,
             at_m: None,
-            waits: false,
+            run: TrainRun::default(),
         });
     }
     Ok(Drawn {
@@ -361,6 +380,8 @@ mod tests {
                 track,
                 cars: vec![vec![block(1.0)]; 2],
                 spacing_m: 2.0,
+                seats: Vec::new(),
+                door: Vec3::ZERO,
             }],
         })
     }

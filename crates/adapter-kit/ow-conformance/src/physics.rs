@@ -358,6 +358,82 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
             })
         });
 
+        if capabilities.triangle_meshes {
+            report.check("a mesh worked out ahead holds what the mesh would", || {
+                let rests_at_m = |port: &mut dyn PhysicsPort, shape: Shape, east_m: f64| {
+                    let at = FAR_ORIGIN + DVec3::new(east_m, 0.0, -200.0);
+                    let place =
+                        |up_m: f64| Transform::from_translation(at + DVec3::new(0.3, up_m, 0.2));
+                    let ground = must(
+                        port.create_body(BodyDesc::new(
+                            BodyKind::Static,
+                            Transform::from_translation(at),
+                        )),
+                        "create the mesh's body",
+                    )?;
+                    must(
+                        port.add_collider(ground, ColliderDesc::new(shape)),
+                        "add the mesh",
+                    )?;
+                    let ball = must(
+                        port.create_body(BodyDesc::new(BodyKind::Dynamic, place(2.0))),
+                        "create a ball",
+                    )?;
+                    must(
+                        port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
+                        "add the ball's shape",
+                    )?;
+                    step_for(port, 3.0);
+                    let rests = must(port.body_state(ball), "body_state")?;
+                    must(port.remove_body(ball), "remove the ball")?;
+                    must(port.remove_body(ground), "remove the mesh")?;
+                    Ok::<f64, String>(rests.transform.translation.y - at.y)
+                };
+                let mesh = Shape::TriangleMesh {
+                    vertices: vec![
+                        [-5.0, 0.0, -5.0],
+                        [-5.0, 0.0, 5.0],
+                        [5.0, 0.0, 5.0],
+                        [5.0, 0.0, -5.0],
+                    ],
+                    indices: vec![0, 1, 2, 0, 2, 3],
+                };
+                let maker = port.shape_maker();
+                let given = mesh.clone();
+                // On another thread, as it is meant to be used.
+                let ready = std::thread::spawn(move || maker(given))
+                    .join()
+                    .map_err(|_| "the shape maker panicked".to_owned())?;
+                let plain_m = rests_at_m(port, mesh, 0.0)?;
+                let ready_m = rests_at_m(port, ready, 0.0)?;
+                ensure((plain_m - 0.5).abs() < 0.05, || {
+                    format!("the ball rests {plain_m} m up on the plain mesh")
+                })?;
+                ensure((plain_m - ready_m).abs() < 1e-3, || {
+                    format!("{plain_m} m up on the plain mesh, {ready_m} m on the ready one")
+                })
+            });
+            report.check("a bad mesh is refused after the maker as before it", || {
+                let bad = Shape::TriangleMesh {
+                    vertices: vec![[0.0; 3]; 3],
+                    indices: vec![0, 1, 7],
+                };
+                let made = port.shape_maker()(bad);
+                let body = must(
+                    port.create_body(BodyDesc::new(
+                        BodyKind::Static,
+                        Transform::from_translation(FAR_ORIGIN),
+                    )),
+                    "create a body",
+                )?;
+                ensure_err(
+                    port.add_collider(body, ColliderDesc::new(made)),
+                    "add_collider",
+                )?;
+                must(port.remove_body(body), "remove_body")
+            });
+        }
+
         report.check("a ray finds the surface it points at", || {
             let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);
             let wall = must(

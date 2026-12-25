@@ -27,6 +27,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, SaveGame};
+use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How often the trees around the players are looked over, in ticks.
@@ -73,6 +74,9 @@ const FITTING_FOOT_SHARE: f64 = 0.4;
 const FITTING_KEEP_SPEED: f32 = 1.2;
 const FITTING_LIFT_M_S: f32 = 2.5;
 const FITTING_AHEAD_M: f32 = 0.4;
+/// How fast it goes off to one side, as a share of the same speed. Without
+/// that a post stays before the car, which rides up on it.
+const FITTING_ASIDE_SHARE: f32 = 0.3;
 /// The most of it that has to, in kilograms: a bus shelter is mostly roof and
 /// glass on thin posts.
 const FITTING_FOOT_MOST_KG: f64 = 70.0;
@@ -138,7 +142,7 @@ type StandingKey = (TileId, ObjectKey);
 
 /// What stands on a trunk or a post.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Top {
+pub(in crate::play) enum Top {
     /// The crown of a tree, with its radius in metres.
     Crown(TreeKind, f64),
     /// The lamp of a street light.
@@ -153,7 +157,7 @@ enum Top {
 
 /// The shape of a panel of fence or hedge.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Side {
+pub(in crate::play) struct Side {
     kind: BarrierKind,
     /// From its middle to its end on the level, in metres east and north.
     half_m: (f64, f64),
@@ -206,10 +210,10 @@ impl Top {
 
 /// Something on a post: its key in its tile, where its foot is and how
 /// high that is, its radius, bare height and whole height, and what it is.
-type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
+pub(in crate::play) type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
 
 /// The street lights of a tile and the other things along its streets.
-fn posts_of(tile: &BuiltTile) -> Vec<Post> {
+pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
     let lights = street_lights(tile).into_iter().map(|light| {
         let height_m = f64::from(light.height_m);
         (
@@ -356,6 +360,7 @@ impl Trunk {
 /// A loose piece of something broken.
 struct PieceUnit {
     body: Option<BodyId>,
+    material: Material,
     entity: Entity,
     life: Debris,
 }
@@ -372,8 +377,6 @@ pub(super) struct Damage {
     /// log was last told.
     pub(super) fire_told: (usize, usize),
     trunks: BTreeMap<StandingKey, Trunk>,
-    /// The street lights of the tiles the session holds.
-    lights: BTreeMap<TileId, Vec<Post>>,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
@@ -402,7 +405,6 @@ impl Damage {
             fire_steps: 0,
             fire_told: (0, 0),
             trunks: BTreeMap::new(),
-            lights: BTreeMap::new(),
             pieces: VecDeque::new(),
             against: BTreeSet::new(),
             car_velocity: Vec::new(),
@@ -428,7 +430,7 @@ impl Damage {
     fn look(
         &mut self,
         places: &[Geodetic],
-        tiles: &[&BuiltTile],
+        tiles: &[(&BuiltTile, &[Post])],
         cars: &[(DVec3, Quat, (f64, f64))],
         physics: &mut dyn PhysicsPort,
     ) {
@@ -449,14 +451,7 @@ impl Damage {
         for key in far {
             self.drop_trunk(key, physics);
         }
-        self.lights
-            .retain(|tile, _| tiles.iter().any(|held| held.id == *tile));
-        for tile in tiles {
-            let lights = self
-                .lights
-                .entry(tile.id)
-                .or_insert_with(|| posts_of(tile))
-                .clone();
+        for (tile, posts) in tiles {
             // A tile none of whose corners or middle is in reach has no
             // tree in reach either; its trees are not looked at one by one.
             let bounds = tile.id.bounds();
@@ -477,7 +472,7 @@ impl Damage {
                     Top::Crown(tree.kind, f64::from(tree.crown_radius_m)),
                 ))
             });
-            let posts = lights.into_iter();
+            let posts = posts.iter().copied();
             for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
                 let key = (tile.id, object);
                 let foot =
@@ -551,12 +546,25 @@ impl Damage {
         self.trunks.len()
     }
 
+    /// What each body of what stands or lies loose is made of.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
+        let trunks = self.trunks.values();
+        trunks
+            .filter_map(|trunk| Some((trunk.body?, trunk.top.material())))
+            .chain(
+                self.pieces
+                    .iter()
+                    .filter_map(|piece| Some((piece.body?, piece.material))),
+            )
+    }
+
     /// How many loose pieces are lying about or still falling.
     pub(super) fn piece_count(&self) -> usize {
         self.pieces.len()
     }
 
-    /// Puts one loose piece into the world.
+    /// Puts one loose piece into the world, made of a material and as heavy
+    /// for its size as said, in kilograms per cubic metre.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn throw(
         &mut self,
@@ -564,7 +572,7 @@ impl Damage {
         transform: Transform,
         shape: Shape,
         look: (PrimitiveShape, Vec3, [f32; 4]),
-        density_kg_m3: f32,
+        (material, density_kg_m3): (Material, f32),
         velocity: Vec3,
         spin: Vec3,
     ) {
@@ -593,6 +601,7 @@ impl Damage {
         );
         self.pieces.push_back(PieceUnit {
             body,
+            material,
             entity,
             life: Debris::new(),
         });
@@ -627,11 +636,17 @@ impl Damage {
                 let value = f32::from(value) / 255.0;
                 value * value
             });
-            // Something light goes off ahead of the car that hit it rather
-            // than under it.
+            // Something light goes off ahead of the car that hit it, and to
+            // one side, rather than under it.
+            let aside = if ow_math::SeededRng::new(seed).range(0.0, 1.0) < 0.5 {
+                -FITTING_ASIDE_SHARE
+            } else {
+                FITTING_ASIDE_SHARE
+            };
             let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
             let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
-            let velocity = along * FITTING_KEEP_SPEED + up * FITTING_LIFT_M_S;
+            let velocity =
+                along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
             self.throw(
                 context,
                 Transform::from_translation(clear).with_rotation(rotation),
@@ -639,7 +654,10 @@ impl Damage {
                     half_extents_m: whole * 0.5,
                 },
                 (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
-                (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                (
+                    trunk.top.material(),
+                    (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                ),
                 velocity,
                 spin,
             );
@@ -659,7 +677,10 @@ impl Damage {
                     half_extents_m: whole * 0.5,
                 },
                 (PrimitiveShape::Cuboid, whole, POST_COLOR),
-                POST_MASS_KG as f32 / (whole.x * whole.y * whole.z).max(1e-3),
+                (
+                    Material::Aluminium,
+                    POST_MASS_KG as f32 / (whole.x * whole.y * whole.z).max(1e-3),
+                ),
                 velocity,
                 spin,
             );
@@ -671,7 +692,7 @@ impl Damage {
                     half_extents_m: LAMP_SIZE_M * 0.5,
                 },
                 (PrimitiveShape::Cuboid, LAMP_SIZE_M, LAMP_COLOR),
-                LAMP_DENSITY_KG_M3,
+                (Material::Glass, LAMP_DENSITY_KG_M3),
                 velocity,
                 spin,
             );
@@ -691,7 +712,7 @@ impl Damage {
                     half_extents_m: log.size * 0.5,
                 },
                 (PrimitiveShape::Cuboid, log.size, BARK_COLOR),
-                Material::Plant.density_kg_m3() as f32,
+                (Material::Wood, Material::Plant.density_kg_m3() as f32),
                 velocity,
                 spin,
             );
@@ -716,7 +737,7 @@ impl Damage {
                     Vec3::splat(crown_m * 2.0),
                     LEAF_COLOR,
                 ),
-                CROWN_DENSITY_KG_M3,
+                (Material::Plant, CROWN_DENSITY_KG_M3),
                 velocity,
                 Vec3::ZERO,
             );
@@ -763,7 +784,7 @@ impl Damage {
                     half_extents_m: size * 0.5,
                 },
                 (PrimitiveShape::Cuboid, size, color),
-                density_kg_m3,
+                (trunk.top.material(), density_kg_m3),
                 along * FITTING_KEEP_SPEED + up * PIECES_LIFT_M_S,
                 up.cross(way) * TOPPLE_RAD_S,
             );
@@ -858,6 +879,7 @@ impl PlayServer {
                 .iter()
                 .map(|stack| (stack.item.clone(), stack.count))
                 .collect(),
+            in_use: player.inventory.in_use().map(str::to_owned).collect(),
             damage: self.damage.book.clone(),
             car: self
                 .cars
@@ -892,7 +914,11 @@ impl PlayServer {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
-            let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
+            let built: Vec<(&BuiltTile, &[Post])> = self
+                .ground
+                .built_worked()
+                .map(|(tile, worked)| (tile, worked.posts.as_slice()))
+                .collect();
             let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
             let standing: Vec<(DVec3, Quat, (f64, f64))> = self
                 .cars
@@ -907,6 +933,7 @@ impl PlayServer {
             self.damage
                 .look(&places, &built, &standing, context.ports.physics.as_mut());
             let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
+            let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
             self.damage.walls.look(&cars, &built);
         }
 
@@ -1030,6 +1057,11 @@ impl PlayServer {
                     struck_at *= keeps;
                     if let Some(trunk) = self.damage.drop_trunk(key, context.ports.physics.as_mut())
                     {
+                        self.noise.make(
+                            NoiseKind::Broke(top.material()),
+                            trunk.foot_ecef,
+                            to_fell_j,
+                        );
                         self.damage.fell(key, &trunk, struck_at, context);
                     }
                     context.ports.telemetry.log(
@@ -1075,6 +1107,11 @@ impl PlayServer {
             if share <= 0.0 {
                 continue;
             }
+            self.noise.make(
+                NoiseKind::Broke(Material::Steel),
+                unit.place.to_ecef(),
+                impact_energy_j(car_mass_kg, lost_m_s),
+            );
             let was = unit.health;
             unit.health = (unit.health - share).max(0.0);
             unit.mending = false;
@@ -1118,11 +1155,6 @@ impl PlayServer {
         {
             self.step_fire(dt * super::fire::FIRE_EVERY_TICKS as f64, context);
         }
-        // Blows are counted above from where things are, the same on every
-        // adapter. Nothing reads the adapter's own list of contacts yet;
-        // taking it each tick keeps it from growing for ever.
-        let _ = context.ports.physics.drain_contacts();
-
         // Tell each player what is not as built, whole, whenever it has
         // changed and once when they join.
         let change = self.damage.book.revision();

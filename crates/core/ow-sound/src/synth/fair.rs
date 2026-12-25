@@ -1,0 +1,194 @@
+//! The pier: its rides, its organ, its games. And the sounds of lists and
+//! money, which are played to one player alone.
+
+use crate::tape::{Tape, wander};
+use std::f32::consts::TAU;
+
+pub(super) fn lift() -> Tape {
+    // The catch that would hold the train drops over tooth after tooth.
+    let seconds = 2.0;
+    let teeth = 15;
+    let mut out = Tape::noise(seconds + 0.2, 1_001)
+        .band(380.0, 0.7)
+        .seamless(0.2)
+        .shaped(|_| 0.12);
+    let motor = Tape::of(seconds, |t| {
+        (TAU * 118.0 * t).sin() + 0.6 * (TAU * 236.0 * t).sin() + 0.3 * (TAU * 354.0 * t).sin()
+    });
+    out = out.with(&motor, 0.06);
+    let clack = Tape::ring(
+        0.1,
+        &[
+            (480.0, 0.014, 0.8),
+            (1_240.0, 0.012, 1.0),
+            (2_380.0, 0.008, 0.7),
+        ],
+    )
+    .with(
+        &Tape::noise(0.1, 1_002)
+            .band(2_200.0, 0.7)
+            .struck(0.0006, 0.005),
+        0.8,
+    );
+    for tooth in 0..teeth {
+        let loud = if tooth % 2 == 0 { 1.0 } else { 0.8 };
+        out = out.round(&clack, tooth as f32 * seconds / teeth as f32, loud);
+    }
+    out
+}
+
+pub(super) fn coaster() -> Tape {
+    // Wheels on steel tube, and the steel answering.
+    let seconds = 3.0;
+    Tape::noise(seconds + 0.4, 1_011)
+        .band(340.0, 0.6)
+        .with(&Tape::noise(seconds + 0.4, 1_012).band(760.0, 3.0), 0.9)
+        .with(&Tape::noise(seconds + 0.4, 1_013).band(1_900.0, 1.0), 0.25)
+        .with(&Tape::noise(seconds + 0.4, 1_014).low(120.0), 0.6)
+        .seamless(0.4)
+        .shaped(|t| {
+            // Over a joint four times a second.
+            let joint = (t * 12.0 / seconds).fract();
+            0.65 + 0.6 * (-joint * 9.0).exp() + 0.2 * wander(t, seconds, 3.0, 1_011)
+        })
+}
+
+pub(super) fn big_wheel() -> Tape {
+    let seconds = 5.0;
+    let motor = Tape::of(seconds, |t| {
+        [(120.0, 1.0), (180.0, 0.5), (240.0, 0.6), (480.0, 0.25)]
+            .iter()
+            .map(|(hz, loud)| (TAU * hz * t).sin() * loud)
+            .sum()
+    });
+    let creak = Tape::noise(0.8, 1_021)
+        .sweeping(|t| 520.0 + 240.0 * t, 9.0)
+        .shaped(|t| (t / 0.2).min(1.0) * (1.0 - t / 0.8));
+    motor
+        .with(
+            &Tape::noise(seconds + 0.4, 1_022)
+                .band(260.0, 0.6)
+                .seamless(0.4),
+            1.4,
+        )
+        .round(&creak, 1.1, 5.0)
+        .round(&creak, 3.7, 3.5)
+}
+
+/// How high a key of a piano is, counted from middle C, in hertz.
+fn key(from_middle_c: i32) -> f32 {
+    261.626 * 2.0_f32.powf(from_middle_c as f32 / 12.0)
+}
+
+/// One pipe of the organ.
+fn pipe(from_middle_c: i32, seconds: f32) -> Tape {
+    let hz = key(from_middle_c);
+    Tape::tone(
+        seconds,
+        move |t| hz * (1.0 + 0.004 * (TAU * 5.5 * t).sin()),
+        &[1.0, 0.45, 0.3, 0.12, 0.1, 0.04],
+    )
+    .shaped(move |t| (t / 0.012).min(1.0) * ((seconds - t) / 0.04).clamp(0.0, 1.0))
+}
+
+pub(super) fn organ() -> Tape {
+    // A waltz made up for this carousel: sixteen bars that go round. Each
+    // bar is its bass, its chord, and its tune as keys and beats.
+    const BEAT_S: f32 = 0.36;
+    type Bar = (i32, [i32; 3], &'static [(i32, f32)]);
+    const G: [i32; 3] = [-1, 2, 7];
+    const C: [i32; 3] = [0, 4, 7];
+    const D7: [i32; 3] = [0, 2, 6];
+    const E_MINOR: [i32; 3] = [-1, 4, 7];
+    const BARS: [Bar; 16] = [
+        (-17, G, &[(14, 2.0), (11, 1.0)]),
+        (-22, G, &[(14, 1.0), (16, 1.0), (14, 1.0)]),
+        (-12, C, &[(12, 2.0), (16, 1.0)]),
+        (-17, C, &[(19, 3.0)]),
+        (-22, D7, &[(18, 1.0), (16, 1.0), (14, 1.0)]),
+        (-15, D7, &[(12, 2.0), (9, 1.0)]),
+        (-17, G, &[(11, 1.0), (14, 1.0), (19, 1.0)]),
+        (-22, G, &[(14, 3.0)]),
+        (-20, E_MINOR, &[(16, 2.0), (19, 1.0)]),
+        (-13, E_MINOR, &[(23, 2.0), (19, 1.0)]),
+        (-12, C, &[(24, 1.0), (23, 1.0), (21, 1.0)]),
+        (-17, C, &[(19, 2.0), (16, 1.0)]),
+        (-22, D7, &[(14, 1.0), (18, 1.0), (21, 1.0)]),
+        (-15, D7, &[(24, 1.0), (21, 1.0), (18, 1.0)]),
+        (-17, G, &[(19, 2.0), (14, 0.5), (16, 0.5)]),
+        (-17, G, &[(19, 2.0), (18, 1.0)]),
+    ];
+    let mut out = Tape::blank(BARS.len() as f32 * 3.0 * BEAT_S);
+    let tap = Tape::noise(0.05, 1_031)
+        .band(5_200.0, 1.0)
+        .struck(0.001, 0.01);
+    for (bar, (bass, chord, tune)) in BARS.into_iter().enumerate() {
+        let start = bar as f32 * 3.0 * BEAT_S;
+        out = out.round(&pipe(bass, BEAT_S * 0.9), start, 0.9);
+        for beat in [1.0, 2.0] {
+            let at = start + beat * BEAT_S;
+            for note in chord {
+                out = out.round(&pipe(note, BEAT_S * 0.55), at, 0.24);
+            }
+            out = out.round(&tap, at, 0.5);
+        }
+        let mut at = start;
+        for (note, beats) in tune {
+            let held = beats * BEAT_S;
+            out = out.round(&pipe(*note, held * 0.94), at, 0.75);
+            out = out.round(&pipe(note + 12, held * 0.94), at, 0.2);
+            at += held;
+        }
+    }
+    out
+}
+
+pub(super) fn whistle() -> Tape {
+    // The pea goes round inside it and chops the note.
+    Tape::tone(
+        0.75,
+        |t| 2_950.0 + 90.0 * (TAU * 38.0 * t).sin(),
+        &[1.0, 0.1],
+    )
+    .shaped(|t| {
+        let chopped = 0.62 + 0.38 * (TAU * 38.0 * t).sin();
+        (t / 0.02).min(1.0) * ((0.75 - t) / 0.05).min(1.0) * chopped
+    })
+    .with(&Tape::noise(0.75, 1_041).band(3_000.0, 1.0), 0.08)
+}
+
+pub(super) fn tick() -> Tape {
+    Tape::ring(0.05, &[(1_700.0, 0.006, 1.0), (2_600.0, 0.004, 0.5)])
+}
+
+pub(super) fn open() -> Tape {
+    Tape::ring(0.2, &[(660.0, 0.03, 1.0), (1_320.0, 0.015, 0.3)]).with_at(
+        &Tape::ring(0.14, &[(990.0, 0.035, 1.0)]),
+        0.06,
+        0.9,
+    )
+}
+
+pub(super) fn coins() -> Tape {
+    let coin = |hz: f32| {
+        Tape::ring(
+            0.35,
+            &[
+                (hz, 0.05, 1.0),
+                (hz * 1.52, 0.04, 0.7),
+                (hz * 2.21, 0.02, 0.4),
+            ],
+        )
+    };
+    Tape::blank(0.7)
+        .with(&coin(3_350.0), 1.0)
+        .with_at(&coin(3_900.0), 0.09, 0.8)
+        .with_at(&coin(3_600.0), 0.21, 0.6)
+}
+
+pub(super) fn notice() -> Tape {
+    let bell = |hz: f32| Tape::ring(0.6, &[(hz, 0.16, 1.0), (hz * 2.0, 0.07, 0.25)]);
+    Tape::blank(0.8)
+        .with(&bell(784.0), 1.0)
+        .with_at(&bell(1_046.5), 0.14, 1.0)
+}

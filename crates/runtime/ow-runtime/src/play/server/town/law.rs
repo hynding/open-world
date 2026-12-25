@@ -73,14 +73,13 @@ pub(in crate::play::server) struct Officer {
 }
 
 impl Town {
-    /// Pushes over whoever stands nearest in front of someone at
-    /// `from` facing `heading_rad`, as things stood at the tick `seen`, or
-    /// now when it is 0. Returns where that person stands.
-    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<Geodetic> {
+    /// Whoever on their feet stands nearest in front of someone at `from`
+    /// facing `heading_rad`, within reach of a push, as things stood at the
+    /// tick `seen`, or now when it is 0.
+    pub(super) fn in_front(&self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<usize> {
         let rules = self.conflict;
         let (ahead_east, ahead_north) = heading_rad.sin_cos();
-        let (index, _) = self
-            .people
+        self.people
             .iter()
             .enumerate()
             .filter(|(_, person)| person.composure.can_be_knocked())
@@ -96,7 +95,17 @@ impl Town {
                 let ahead = (east - pusher.x) * ahead_east + (north + pusher.z) * ahead_north;
                 (ahead > 0.0).then_some((index, over_m))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    }
+
+    /// Pushes over whoever stands nearest in front of someone at
+    /// `from` facing `heading_rad`, as things stood at the tick `seen`, or
+    /// now when it is 0. Returns where that person stands.
+    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<Geodetic> {
+        let rules = self.conflict;
+        let (ahead_east, ahead_north) = heading_rad.sin_cos();
+        let index = self.in_front(from, heading_rad, seen)?;
         let person = self.people.get_mut(index)?;
         if !person.composure.push(&rules) {
             return None;

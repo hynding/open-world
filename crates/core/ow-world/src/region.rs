@@ -1,6 +1,7 @@
 //! The space a tile occupies on the globe.
 
 use crate::View;
+use crate::view::Frustum;
 use ow_geo::{Geodetic, TileId, WGS84_A_M, WGS84_B_M};
 use ow_math::DVec3;
 
@@ -74,73 +75,133 @@ impl TileRegion {
         (center, radius)
     }
 
-    /// The point of the tile's rectangle nearest to `eye`, at `eye`'s own
-    /// height limited to the given range.
-    fn nearest(&self, eye: DVec3, min_height_m: f64, max_height_m: f64) -> DVec3 {
-        let position = Geodetic::from_ecef(eye);
+    /// The point of the tile's rectangle nearest to a place, at the place's
+    /// own height limited to the given range.
+    fn nearest(&self, place: Geodetic, min_height_m: f64, max_height_m: f64) -> DVec3 {
         let bounds = self.id.bounds();
         // Compare longitudes the short way round, so a tile just across the
         // antimeridian is near, not a whole turn away.
         let middle = (bounds.west_rad + bounds.east_rad) / 2.0;
-        let longitude = middle + ow_math::wrap_angle(position.longitude_rad - middle);
-        let (latitude, longitude) = bounds.clamp(position.latitude_rad, longitude);
-        let height = position.height_m.clamp(min_height_m, max_height_m);
+        let longitude = middle + ow_math::wrap_angle(place.longitude_rad - middle);
+        let (latitude, longitude) = bounds.clamp(place.latitude_rad, longitude);
+        let height = place.height_m.clamp(min_height_m, max_height_m);
         Geodetic::new(latitude, longitude, height).to_ecef()
-    }
-
-    /// The point of the tile's rectangle nearest to `eye`, at a given height.
-    fn nearest_point(&self, eye: DVec3, height_m: f64) -> DVec3 {
-        self.nearest(eye, height_m, height_m)
     }
 
     /// The distance from a point to the nearest part of the region, in
     /// metres. Zero when the point is inside it.
     pub fn distance_m(&self, eye: DVec3) -> f64 {
-        self.nearest(eye, self.min_height_m, self.max_height_m)
-            .distance(eye)
+        self.distance_from_m(&Eye::new(eye))
+    }
+
+    /// The same as [`TileRegion::distance_m`], for an eye that many regions
+    /// are measured from.
+    pub(crate) fn distance_from_m(&self, eye: &Eye) -> f64 {
+        self.nearest(eye.place, self.min_height_m, self.max_height_m)
+            .distance(eye.position)
     }
 
     /// Whether the curve of the Earth hides the whole region from a point.
     pub fn is_below_horizon(&self, eye: DVec3) -> bool {
-        if self.id.level < ALWAYS_VISIBLE_BELOW_LEVEL {
-            return false;
-        }
-        // Work in a space where the shrunken ellipsoid is a unit sphere.
-        let scale = DVec3::new(
-            1.0 / (WGS84_A_M - OCCLUDER_SHRINK_M),
-            1.0 / (WGS84_A_M - OCCLUDER_SHRINK_M),
-            1.0 / (WGS84_B_M - OCCLUDER_SHRINK_M),
-        );
-        let camera = eye.mul_elements(scale);
-        let horizon = camera.length_squared() - 1.0;
-        if horizon <= 0.0 {
-            // The eye is inside the occluder; nothing can be ruled out.
-            return false;
-        }
-        let hidden = |point: DVec3| {
-            let to_point = point.mul_elements(scale) - camera;
-            let along = -to_point.dot(camera);
-            along > horizon && along * along / to_point.length_squared() > horizon
-        };
-        // The part of the tile nearest the eye is the part most likely to be
-        // in view, and for a large tile no corner or midpoint stands in for it.
-        hidden(self.nearest_point(eye, self.max_height_m))
-            && self
-                .sample_points(self.max_height_m)
-                .into_iter()
-                .all(hidden)
+        TileShape::new(*self).is_below_horizon(&Eye::new(eye))
     }
 
     /// Whether any of the region could appear in the picture.
     pub fn is_visible(&self, view: &View) -> bool {
-        if self.id.level < ALWAYS_VISIBLE_BELOW_LEVEL {
-            return true;
+        TileShape::new(*self).is_visible(&Eye::new(view.position), &view.frustum())
+    }
+}
+
+/// How Earth-centred metres are scaled so that the shrunken ellipsoid is a
+/// sphere of radius 1.
+fn occluder_scale() -> DVec3 {
+    DVec3::new(
+        1.0 / (WGS84_A_M - OCCLUDER_SHRINK_M),
+        1.0 / (WGS84_A_M - OCCLUDER_SHRINK_M),
+        1.0 / (WGS84_B_M - OCCLUDER_SHRINK_M),
+    )
+}
+
+/// The eye that regions are seen from, with what is the same for every
+/// region worked out once.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Eye {
+    /// Where it is, in Earth-centred metres.
+    position: DVec3,
+    /// The same place by latitude, longitude and height.
+    place: Geodetic,
+    /// Where it is in the space where the shrunken ellipsoid is a sphere of
+    /// radius 1.
+    scaled: DVec3,
+    /// The square of its distance to the horizon in that space; not above 0
+    /// when it is inside the sphere.
+    horizon: f64,
+}
+
+impl Eye {
+    pub(crate) fn new(position: DVec3) -> Self {
+        let scaled = position.mul_elements(occluder_scale());
+        Self {
+            position,
+            place: Geodetic::from_ecef(position),
+            scaled,
+            horizon: scaled.length_squared() - 1.0,
         }
-        if self.is_below_horizon(view.position) {
+    }
+
+    /// Whether the curve of the Earth hides a point, given in Earth-centred
+    /// metres.
+    fn is_hidden(&self, point: DVec3) -> bool {
+        let to_point = point.mul_elements(occluder_scale()) - self.scaled;
+        let along = -to_point.dot(self.scaled);
+        along > self.horizon && along * along / to_point.length_squared() > self.horizon
+    }
+}
+
+/// A region with what tells whether it can be seen worked out. That takes
+/// far longer to work out than to use, and changes only with the region.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TileShape {
+    pub(crate) region: TileRegion,
+    /// Points that stand in for the top of the region.
+    tops: [DVec3; 9],
+    /// The middle of a sphere that contains it, in Earth-centred metres.
+    center: DVec3,
+    /// The radius of that sphere, in metres.
+    radius_m: f64,
+}
+
+impl TileShape {
+    pub(crate) fn new(region: TileRegion) -> Self {
+        let (center, radius_m) = region.bounding_sphere();
+        Self {
+            region,
+            tops: region.sample_points(region.max_height_m),
+            center,
+            radius_m,
+        }
+    }
+
+    fn is_below_horizon(&self, eye: &Eye) -> bool {
+        if self.region.id.level < ALWAYS_VISIBLE_BELOW_LEVEL {
             return false;
         }
-        let (center, radius) = self.bounding_sphere();
-        view.sees_sphere(center, radius)
+        if eye.horizon <= 0.0 {
+            // The eye is inside the occluder; nothing can be ruled out.
+            return false;
+        }
+        // The part of the tile nearest the eye is the part most likely to be
+        // in view, and for a large tile no corner or midpoint stands in for
+        // it. It is asked last, as the only one that is not worked out yet.
+        let top_m = self.region.max_height_m;
+        self.tops.iter().all(|point| eye.is_hidden(*point))
+            && eye.is_hidden(self.region.nearest(eye.place, top_m, top_m))
+    }
+
+    /// Whether any of the region could appear in the picture.
+    pub(crate) fn is_visible(&self, eye: &Eye, frustum: &Frustum) -> bool {
+        self.region.id.level < ALWAYS_VISIBLE_BELOW_LEVEL
+            || (frustum.sees_sphere(self.center, self.radius_m) && !self.is_below_horizon(eye))
     }
 }
 

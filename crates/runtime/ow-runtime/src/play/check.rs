@@ -20,17 +20,21 @@ use ow_null::NullGeodata;
 use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
+use ow_sound::Noise;
 use ow_terrain::TerrainTile;
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 mod animals;
+mod attempt;
 mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
 mod bus;
+mod challenge;
 mod collide;
+mod course;
 mod craft_lead;
 mod crossing;
 mod crowd;
@@ -39,6 +43,7 @@ mod damage;
 mod day;
 mod deck;
 mod drive_lead;
+mod equipment;
 mod fence;
 mod fire;
 mod fishing;
@@ -59,6 +64,7 @@ mod session;
 mod shared;
 mod shove;
 mod solid;
+mod sound;
 mod strike;
 mod sub;
 mod surf;
@@ -66,6 +72,7 @@ mod surge;
 mod swim_lead;
 mod together;
 mod town;
+mod train;
 mod traversal;
 mod voice;
 mod volley;
@@ -74,12 +81,15 @@ mod waves;
 mod wheel;
 
 pub use animals::{AnimalsReport, check_animals};
+pub use attempt::{Attempt, attempt_scenario};
 pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
+pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
+pub use course::{CourseReport, check_course};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
 pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
@@ -88,6 +98,7 @@ pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use equipment::{EquipmentReport, check_equipment};
 pub use fence::{FenceReport, check_fence, check_power_pole};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
@@ -108,6 +119,7 @@ pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
 pub use solid::{SolidReport, check_solid};
+pub use sound::{SoundReport, check_sound};
 pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
@@ -115,6 +127,7 @@ pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use together::{TogetherReport, check_together};
 pub use town::{TownReport, check_town};
+pub use train::{TrainReport, check_train};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -271,7 +284,7 @@ fn coast_height_m(north_m: f64) -> f64 {
 }
 
 /// The made-up coast.
-struct Coast {
+pub(super) struct Coast {
     start: Geodetic,
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
@@ -377,13 +390,13 @@ impl Coast {
     }
 
     /// The place a distance east and north of the start, in metres.
-    fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
+    pub(super) fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
         let frame = LocalFrame::at(self.start);
         Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
     }
 
     /// The coast with a shop on it and a street with people.
-    fn with_town() -> Result<Self, String> {
+    pub(super) fn with_town() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.town = true;
         Ok(coast)
@@ -704,7 +717,7 @@ impl Coast {
         trees
     }
 
-    fn geodata(&self) -> NullGeodata {
+    pub(super) fn geodata(&self) -> NullGeodata {
         let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
         let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
         let mut geodata = NullGeodata::new();
@@ -899,6 +912,8 @@ struct Shared {
     keepers: usize,
     /// What the server has said is not as built.
     damage: DamageBook,
+    /// Every noise the server has told of, in order.
+    noises: Vec<Noise>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -926,6 +941,7 @@ impl ClientModule for Scripted {
         if shared.damage != *context.damage.0 {
             shared.damage = context.damage.0.clone();
         }
+        shared.noises.extend(context.noises);
         let followed = context
             .status
             .and_then(|status| status.follow)

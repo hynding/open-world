@@ -1,15 +1,19 @@
 //! Turning a built tile into triangles.
 
-use crate::facade::{BARE_WALL_UV, WallWindows};
-use crate::polygon::{signed_area_m2, triangulate};
+use crate::entrance::{add_entrances, add_roof_machines};
+use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
+use crate::paint::PAINT_FROM_LEVEL;
+use crate::polygon::{holds_origin, signed_area_m2, triangulate};
+use crate::roof::Wings;
 use crate::shopfront::add_shopfronts;
+use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
-pub const ROAD_LIFT_M: f64 = 0.25;
+pub const ROAD_LIFT_M: f64 = 0.08;
 /// The sharpest a road corner is widened to keep its width, as a multiple
 /// of the half width. Sharper corners are cut off instead of spiking.
 const MAX_MITER: f64 = 2.5;
@@ -52,22 +56,32 @@ const BREACH_UNDER_EAVES_M: f64 = 0.3;
 const BREACH_DEPTH_M: f64 = 0.9;
 /// The colour of the unlit inside seen through a hole, as sRGB.
 const BREACH_DARK: [u8; 3] = [34, 31, 28];
+/// How far apart the piles under a deck are, in metres.
+const PILES_APART_M: f64 = 6.0;
+/// The most piles one deck has. A larger one has them further apart.
+const MOST_PILES: f64 = 1_200.0;
+/// How thick a pile is, in metres.
+const PILE_M: f64 = 0.45;
+/// How far in from the edge of the deck the piles are at least, in metres.
+const PILE_INSET_M: f64 = 0.6;
+/// The colour of piles, as sRGB: old wood, dark with water.
+const PILE_COLOR: [u8; 3] = [78, 64, 50];
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
 const TRUNK_SIDES: usize = 3;
 /// A trunk's radius at the foot as a share of the tree's height.
-const TRUNK_RADIUS_SHARE: f64 = 0.025;
+pub(crate) const TRUNK_RADIUS_SHARE: f64 = 0.025;
 /// The thinnest a trunk is drawn, as a radius in metres.
-const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
+pub(crate) const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
 /// How much of a felled tree's trunk is left standing, in metres.
 const STUMP_HEIGHT_M: f64 = 0.4;
 /// The colour of burnt wood.
-const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
+pub(crate) const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
 /// The colour of flame.
-const FLAME_COLOR: [u8; 3] = [255, 120, 20];
+pub(crate) const FLAME_COLOR: [u8; 3] = [255, 120, 20];
 /// How many times brighter than a sunlit white surface flame is drawn.
-const FLAME_GLOW: f32 = 6.0;
+pub(crate) const FLAME_GLOW: f32 = 6.0;
 
 /// Triangles for part of a built tile.
 ///
@@ -118,7 +132,7 @@ impl BuiltMesh {
         self.indices.len() / 3
     }
 
-    fn triangle(&mut self, corners: [DVec3; 3], color: [f32; 4]) {
+    pub(crate) fn triangle(&mut self, corners: [DVec3; 3], color: [f32; 4]) {
         let [a, b, c] = corners;
         let Some(normal) = (b - a).cross(c - a).try_normalize() else {
             // A triangle with no area draws nothing.
@@ -179,6 +193,28 @@ impl BuiltMesh {
         self.bare_from_here();
     }
 
+    /// A piece of a wall with the windows `on` it, if it has any. `at` gives
+    /// the place a distance along the wall and a height above its foot, in
+    /// metres.
+    pub(crate) fn windowed_wall(
+        &mut self,
+        on: Option<WallWindows>,
+        at: &dyn Fn(f64, f64) -> DVec3,
+        whole: Piece,
+        color: [f32; 4],
+    ) {
+        let corners = |(start, end, low, high): Piece| {
+            [at(start, low), at(end, low), at(end, high), at(start, high)]
+        };
+        let Some(on) = on else {
+            self.wall_quad(corners(whole), None, color);
+            return;
+        };
+        for (piece, uvs) in on.pieces(whole) {
+            self.wall_quad(corners(piece), Some(uvs), color);
+        }
+    }
+
     /// Adds a triangle between vertices already in the mesh.
     pub(crate) fn join(&mut self, corners: [Option<u32>; 3]) {
         if let [Some(a), Some(b), Some(c)] = corners {
@@ -225,7 +261,7 @@ pub(crate) fn linear(color: [u8; 3], brightness: f32) -> [f32; 4] {
 
 /// A number from 0 to 1 that depends only on a place, for small natural
 /// differences between neighbours that are the same on every machine.
-fn variation(point: GeoPoint) -> f32 {
+pub(crate) fn variation(point: GeoPoint) -> f32 {
     let mut bits = point.longitude_deg.to_bits() ^ point.latitude_deg.to_bits().rotate_left(29);
     bits ^= bits >> 33;
     bits = bits.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -573,7 +609,101 @@ fn wall_pieces(
     pieces
 }
 
-fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lost_walls: u32) {
+/// Adds what is under a deck: its underside and the piles it stands on,
+/// which go `deep_m` metres down. `corners` run counter-clockwise, in
+/// metres from the site, which is as high as the underside.
+fn add_underside(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[(f64, f64)],
+    deep_m: f64,
+    color: [f32; 4],
+) {
+    let down = site.world(0.0, 0.0, 0.0) - site.world(0.0, 0.0, 1.0);
+    let ring: Vec<Option<u32>> = corners
+        .iter()
+        .map(|(east, north)| mesh.vertex(site.world(*east, *north, 0.0), down, color))
+        .collect();
+    let pick = |index: usize| ring.get(index).copied().flatten();
+    for [a, b, c] in triangulate(corners) {
+        mesh.join([pick(a), pick(c), pick(b)]);
+    }
+    if !positive(deep_m) {
+        return;
+    }
+    // The piles stand in rows along the deck's longest side.
+    let longest = (0..corners.len())
+        .filter_map(|index| {
+            let from = corners.get(index)?;
+            let to = corners.get((index + 1) % corners.len())?;
+            let (east, north) = (to.0 - from.0, to.1 - from.1);
+            Some((east.hypot(north), east, north))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((length, east, north)) = longest.filter(|(length, ..)| positive(*length)) else {
+        return;
+    };
+    let (along, aside) = (
+        (east / length, north / length),
+        (-north / length, east / length),
+    );
+    let by_rows = |(east, north): &(f64, f64)| {
+        (
+            east * along.0 + north * along.1,
+            east * aside.0 + north * aside.1,
+        )
+    };
+    let turned: Vec<(f64, f64)> = corners.iter().map(by_rows).collect();
+    let area = signed_area_m2(corners).abs();
+    let apart = PILES_APART_M.max((area / MOST_PILES).sqrt());
+    let steps = |of: fn(&(f64, f64)) -> f64| {
+        let low = turned.iter().map(of).fold(f64::INFINITY, f64::min);
+        let high = turned.iter().map(of).fold(f64::NEG_INFINITY, f64::max);
+        (low, ((high - low) / apart) as usize)
+    };
+    let ((from_x, count_x), (from_y, count_y)) = (steps(|c| c.0), steps(|c| c.1));
+    let holds = |x: f64, y: f64| {
+        let around: Vec<(f64, f64)> = turned.iter().map(|c| (c.0 - x, c.1 - y)).collect();
+        holds_origin(&around)
+    };
+    let wood = linear(PILE_COLOR, 1.0);
+    let half = PILE_M / 2.0;
+    for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
+        let x = from_x + PILE_INSET_M + i as f64 * apart;
+        let y = from_y + PILE_INSET_M + j as f64 * apart;
+        let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        if !square
+            .iter()
+            .all(|(a, b)| holds(x + a * PILE_INSET_M * 0.9, y + b * PILE_INSET_M * 0.9))
+        {
+            continue;
+        }
+        let at = |side: usize, up: f64| {
+            let (a, b) = square[side % square.len()];
+            let (x, y) = (x + a * half, y + b * half);
+            site.world(x * along.0 + y * aside.0, x * along.1 + y * aside.1, up)
+        };
+        for side in 0..square.len() {
+            mesh.quad(
+                [
+                    at(side, -deep_m),
+                    at(side + 1, -deep_m),
+                    at(side + 1, 0.0),
+                    at(side, 0.0),
+                ],
+                wood,
+            );
+        }
+    }
+}
+
+fn add_building(
+    mesh: &mut BuiltMesh,
+    building: &Building,
+    places: &[&Place],
+    lost_walls: u32,
+    is_near: bool,
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -649,33 +779,28 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
     let roof = linear(building.roof_color, tone);
     let count = corners.len();
     let corner = |index: usize| corners.get(index % count).copied().unwrap_or((0.0, 0.0));
-    let bottom = |index: usize| site.world(corner(index).0, corner(index).1, 0.0);
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
     let draw = f64::from(variation(first));
-    // The texture coordinates of a piece of a wall, from how far along it
-    // starts and ends and its foot and top, in metres.
-    let windows = |index: usize, start: f64, end: f64, low: f64, high: f64| {
+    let front = Front::of(wall_height, signed_area_m2(&corners).abs(), draw);
+    // The windows of a wall, if it has any.
+    let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
         let length = (to.0 - from.0).hypot(to.1 - from.1);
-        let on = WallWindows::on(length, wall_height, draw, index)?;
-        Some([
-            on.uv(start, low),
-            on.uv(end, low),
-            on.uv(end, high),
-            on.uv(start, high),
-        ])
+        WallWindows::on(front, length, wall_height, draw, index)
     };
 
     if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
             let length = (to.0 - from.0).hypot(to.1 - from.1);
-            mesh.wall_quad(
-                [bottom(index), bottom(index + 1), top(index + 1), top(index)],
-                windows(index, 0.0, length, 0.0, wall_height),
-                wall,
-            );
+            let at = |distance: f64, up: f64| {
+                let share = distance / length.max(1e-9);
+                let mix = |a: f64, b: f64| a + (b - a) * share;
+                site.world(mix(from.0, to.0), mix(from.1, to.1), up)
+            };
+            let whole = (0.0, length, 0.0, wall_height);
+            mesh.windowed_wall(windows(index), &at, whole, wall);
         }
     } else if doorways.is_empty() {
         // A building nobody goes into, with holes knocked in it: the
@@ -702,16 +827,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.wall_quad(
-                    [
-                        at(start, low, 0.0),
-                        at(end, low, 0.0),
-                        at(end, high, 0.0),
-                        at(start, high, 0.0),
-                    ],
-                    windows(index, start, end, low, high),
-                    wall,
-                );
+                let outside = |distance: f64, up: f64| at(distance, up, 0.0);
+                mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
             for (start, end, low, high) in here {
                 let (start, end) = (start.max(0.0), end.min(length));
@@ -789,16 +906,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
                 )
             };
             for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
-                mesh.wall_quad(
-                    [
-                        at(start, low, 0.0),
-                        at(end, low, 0.0),
-                        at(end, high, 0.0),
-                        at(start, high, 0.0),
-                    ],
-                    windows(index, start, end, low, high),
-                    wall,
-                );
+                let outside = |distance: f64, up: f64| at(distance, up, 0.0);
+                mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
             for (start, end, low, high) in wall_pieces(length, floor, ceiling, &here) {
                 mesh.quad(
@@ -839,6 +948,15 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
 
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
+    let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
+    if shaped
+        && is_ridged
+        && let Some(wings) = Wings::of(&corners)
+    {
+        let hipped = building.roof == Roof::Hipped;
+        wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (roof, wall));
+        return;
+    }
     match building.roof {
         Roof::Gabled | Roof::Hipped if shaped && count == 4 => {
             let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
@@ -885,6 +1003,9 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
             }
         }
         _ => {
+            if building.roof == Roof::Deck {
+                add_underside(mesh, &site, &corners, rise, wall);
+            }
             // A flat roof: its triangles share the outline's corners.
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
             let ring: Vec<Option<u32>> = (0..count)
@@ -893,6 +1014,10 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], lo
             let pick = |index: usize| ring.get(index).copied().flatten();
             for [a, b, c] in triangulate(&corners) {
                 mesh.join([pick(a), pick(b), pick(c)]);
+            }
+            // Nothing stands on a deck but what people put there.
+            if is_near && building.roof != Roof::Deck {
+                add_roof_machines(mesh, &site, &corners, wall_height, draw);
             }
         }
     }
@@ -915,9 +1040,20 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> B
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
-        add_building(&mut mesh, building, &places, lost);
+        let is_near = tile.id.level >= PAINT_FROM_LEVEL;
+        add_building(&mut mesh, building, &places, lost, is_near);
         add_shopfronts(&mut mesh, building, &places, lost);
     }
+    mesh.bare_from_here();
+    mesh
+}
+
+/// The mesh of the buildings in a tile as they look to someone among them: as
+/// [`buildings_mesh_as`] makes them, with the doors and garages that nobody
+/// can go in by, which are too flat to run into.
+pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u32) -> BuiltMesh {
+    let mut mesh = buildings_mesh_as(tile, lost_walls);
+    add_entrances(&mut mesh, tile, lost_walls);
     mesh.bare_from_here();
     mesh
 }
@@ -997,10 +1133,14 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
     }
 }
 
-/// The mesh of every road in a tile.
+/// The mesh of every road in a tile. In a tile fine enough for painted lines
+/// the footpaths are left to [`streets_mesh`](crate::streets_mesh), which
+/// knows where they meet a road.
 pub fn roads_mesh(tile: &BuiltTile) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    for road in &tile.roads {
+    let is_painted = tile.id.level >= PAINT_FROM_LEVEL;
+    let kept = |road: &&Road| !(is_painted && road.kind == RoadKind::Path);
+    for road in tile.roads.iter().filter(kept) {
         add_road(&mut mesh, road);
     }
     mesh
@@ -1104,6 +1244,7 @@ fn add_trunk_only(mesh: &mut BuiltMesh, tree: &Tree, charred: bool) {
     }
 }
 
+/// A tree as it looks from far off.
 fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
@@ -1169,13 +1310,29 @@ pub fn trees_mesh(tile: &BuiltTile) -> BuiltMesh {
 }
 
 /// The mesh of the trees in a tile, each drawn the way `look` says when
-/// asked with the tree's place in the tile's list.
+/// asked with the tree's place in the tile's list. For trees seen from near
+/// there is [`trees_look_as`].
 pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
+    trees_grown_as(tile, look, add_tree)
+}
+
+/// The mesh of the trees in a tile as they look to someone among them: as
+/// [`trees_mesh_as`], but with leaves in clumps, tiers and fronds. It has
+/// some ten times as many vertices.
+pub fn trees_look_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
+    trees_grown_as(tile, look, add_near_tree)
+}
+
+fn trees_grown_as(
+    tile: &BuiltTile,
+    look: &dyn Fn(u32) -> TreeLook,
+    grow: fn(&mut BuiltMesh, &Tree, bool),
+) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
         match look(index as u32) {
-            TreeLook::Standing => add_tree(&mut mesh, tree, false),
-            TreeLook::Burning => add_tree(&mut mesh, tree, true),
+            TreeLook::Standing => grow(&mut mesh, tree, false),
+            TreeLook::Burning => grow(&mut mesh, tree, true),
             TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
             TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
@@ -1225,8 +1382,9 @@ mod tests {
         tile.places.clear();
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
-        // Four walls and two slopes of two triangles each, and two gable ends.
-        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 * 2 + 2);
+        // Four walls, two slopes and the underside of the eaves, of two
+        // triangles each, and two gable ends.
+        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 * 2 + 2 + 2);
         let (low, high) = heights(&mesh);
         assert!((low - 12.5).abs() < 0.01, "{low}");
         assert!((high - 20.5).abs() < 0.01, "{high}");
@@ -1239,11 +1397,58 @@ mod tests {
             .count();
         // Four walls of four shared corners each and two gable ends.
         assert_eq!(level, 4 * 4 + 2 * 3);
-        assert!(
-            mesh.normals
+        // Only the underside of the eaves looks down, and nothing looks
+        // partly down.
+        let down = |least: f32, most: f32| {
+            let looks = mesh.normals.iter().map(|n| Vec3::from_array(*n).dot(up));
+            looks.filter(|n| (least..most).contains(n)).count()
+        };
+        assert_eq!((down(-1.1, -0.99), down(-0.99, -1e-3)), (4, 0));
+    }
+
+    #[test]
+    fn a_house_round_a_corner_has_a_ridge_over_each_wing() {
+        for roof in [Roof::Gabled, Roof::Hipped] {
+            let mut tile = sample();
+            tile.places.clear();
+            let building = &mut tile.buildings[0];
+            building.roof = roof;
+            let [a, b, c, d] = building.footprint[..] else {
+                panic!("the sample has four corners");
+            };
+            let mix = |from: GeoPoint, to: GeoPoint, share: f64| {
+                GeoPoint::new(
+                    from.longitude_deg + (to.longitude_deg - from.longitude_deg) * share,
+                    from.latitude_deg + (to.latitude_deg - from.latitude_deg) * share,
+                )
+            };
+            // The north-east corner is left out.
+            let half = mix(b, c, 0.5);
+            let inner = mix(mix(a, d, 0.5), half, 0.4);
+            building.footprint = vec![a, b, half, inner, mix(d, c, 0.4), d];
+            let mesh = buildings_mesh(&tile);
+            check_sound(&mesh);
+            // Two wings, each of three faces of two triangles and two ends.
+            let walls = buildings_mesh(&{
+                let mut tile = tile.clone();
+                tile.buildings[0].roof = Roof::Flat;
+                tile
+            })
+            .triangle_count()
+                - 4;
+            assert_eq!(mesh.triangle_count() - walls, 2 * (3 * 2 + 2));
+            let (_, high) = heights(&mesh);
+            assert!((high - 20.5).abs() < 0.02, "{high}");
+            // Seen from above it is covered: slopes and only the undersides
+            // of the eaves look down.
+            let up = up(&tile);
+            let down = mesh
+                .normals
                 .iter()
-                .all(|n| Vec3::from_array(*n).dot(up) > -1e-3)
-        );
+                .filter(|n| Vec3::from_array(**n).dot(up) < -0.1)
+                .count();
+            assert_eq!(down, 2 * 4);
+        }
     }
 
     #[test]
@@ -1265,10 +1470,17 @@ mod tests {
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
         let up = up(&tile);
+        // The eaves of the two gabled and the two hipped roofs have an
+        // underside each, of four corners. Nothing else looks down.
+        let is_underside = |n: &[f32; 3]| Vec3::from_array(*n).dot(up) < -0.99;
+        assert_eq!(
+            mesh.normals.iter().filter(|n| is_underside(n)).count(),
+            4 * 4
+        );
         assert!(
             mesh.normals
                 .iter()
-                .all(|n| Vec3::from_array(*n).dot(up) > -1e-3),
+                .all(|n| is_underside(n) || Vec3::from_array(*n).dot(up) > -1e-3),
             "no face of a building on the ground looks down"
         );
         // Every face looks away from the middle of its building.
@@ -1280,12 +1492,60 @@ mod tests {
             sum * (1.0 / mesh.positions.len() as f32)
         };
         for triangle in mesh.indices.chunks(3) {
+            if is_underside(&mesh.normals[triangle[0] as usize]) {
+                continue;
+            }
             let centre = triangle.iter().fold(Vec3::ZERO, |sum, i| {
                 sum + Vec3::from_array(mesh.positions[*i as usize])
             }) * (1.0 / 3.0);
             let normal = Vec3::from_array(mesh.normals[triangle[0] as usize]);
             assert!(normal.dot(centre - middle) > -0.5, "a face looks inwards");
         }
+    }
+
+    #[test]
+    fn a_deck_is_open_underneath_and_stands_on_piles() {
+        let mut tile = sample();
+        tile.places.clear();
+        tile.buildings.truncate(1);
+        let deck = &mut tile.buildings[0];
+        let start = deck.footprint[0];
+        let corner = |east: f64, north: f64| {
+            GeoPoint::new(
+                start.longitude_deg + east / 92_300.0,
+                start.latitude_deg + north / 110_900.0,
+            )
+        };
+        deck.footprint = vec![
+            corner(0.0, 0.0),
+            corner(0.0, 20.0),
+            corner(60.0, 20.0),
+            corner(60.0, 0.0),
+        ];
+        (deck.base_m, deck.height_m) = (6.0, 1.0);
+        (deck.roof, deck.roof_height_m) = (Roof::Deck, 9.0);
+        let mesh = buildings_mesh(&tile);
+        check_sound(&mesh);
+        let (low, high) = heights(&mesh);
+        assert!((low + 3.0).abs() < 0.02 && (high - 7.0).abs() < 0.02);
+        // The edge, the top, the underside, and ten rows of four piles.
+        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 + 2 + 10 * 4 * 4 * 2);
+        let up = up(&tile);
+        let level = |way: f32| {
+            mesh.normals
+                .iter()
+                .filter(|n| Vec3::from_array(**n).dot(up) * way > 0.99)
+                .count()
+        };
+        assert_eq!((level(1.0), level(-1.0)), (4, 4));
+        tile.roads.clear();
+        tile.trees.clear();
+        tile.barriers.clear();
+        tile.poles.clear();
+        tile.standing.clear();
+        tile.wires.clear();
+        let range = tile.height_range_m().unwrap();
+        assert!((range.0 + 3.0).abs() < 1e-3, "{range:?}");
     }
 
     #[test]

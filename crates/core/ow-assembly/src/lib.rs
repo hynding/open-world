@@ -25,5 +25,5 @@ mod wheel;
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
 pub use lettering::{lettering, lettering_width_m};
 pub use power::{Mains, PowerRules};
-pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
+pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train, TrainRules, TrainRun};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};
