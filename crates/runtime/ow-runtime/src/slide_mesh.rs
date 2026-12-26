@@ -144,8 +144,61 @@ pub(crate) fn push_hole(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
     }
 }
 
+/// The rings of a round pile from its foot to its top: how far out each is and how high,
+/// as shares of its radius and its height. Loose sand keeps one slope, and only the top is
+/// blunt.
+const PILE: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (0.7, 0.33),
+    (0.4, 0.66),
+    (0.17, 0.92),
+    (0.0, 1.0),
+];
+/// How many sides it has, and how far its rings are from round, as a share.
+const PILE_SIDES: u32 = 14;
+const PILE_UNEVEN: f64 = 0.16;
+
+/// Adds a round pile of what somebody has dug, `size` metres large.
+fn push_pile(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let mut rng = SeededRng::new(0x7069_6c65);
+    let rings: Vec<Vec<(Vec3, [f32; 4])>> = PILE
+        .into_iter()
+        .map(|(out, up)| {
+            (0..PILE_SIDES)
+                .map(|side| {
+                    let turn = side as f32 / PILE_SIDES as f32 * std::f32::consts::TAU;
+                    let uneven = rng.next_f64();
+                    let reach = out * (1.0 - (uneven * PILE_UNEVEN) as f32) * 0.5;
+                    let at = Vec3::new(
+                        turn.sin() * reach * size.x,
+                        floor + up * size.y,
+                        turn.cos() * reach * size.z,
+                    );
+                    (at, shade(color, 1.0 - (1.0 - DAMP) * uneven as f32))
+                })
+                .collect()
+        })
+        .collect();
+    for pair in rings.windows(2) {
+        let [outer, inner] = pair else { continue };
+        let along = outer.iter().zip(outer.iter().cycle().skip(1));
+        let above = inner.iter().zip(inner.iter().cycle().skip(1));
+        for ((a, b), (c, d)) in along.zip(above) {
+            facet(mesh, [a.0, b.0, d.0], [a.1, b.1, d.1]);
+            // The last ring is a point.
+            if c.0 != d.0 {
+                facet(mesh, [a.0, d.0, c.0], [a.1, d.1, c.1]);
+            }
+        }
+    }
+}
+
 /// Adds a heap of earth `size` metres large, highest towards +Z.
 pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    if size.x == size.z {
+        push_pile(mesh, size, floor, color);
+        return;
+    }
     let quads = |long_m: f32, (least, most): (u32, u32)| {
         // An even number, for one row to run along the middle.
         ((long_m * HEAP_PER_M) as u32 / 2 * 2).clamp(least, most)

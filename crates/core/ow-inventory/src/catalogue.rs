@@ -148,12 +148,23 @@ impl Effect {
 /// How an item looks when it is held, worn or lying about: a plain solid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
-    /// Whether it is round rather than a box.
-    pub round: bool,
+    /// What shape it is.
+    pub shape: LookShape,
     /// Its width, its height and its length away from the hand, in metres.
     pub size_m: [f32; 3],
     /// Its colour as linear red, green and blue, each 0 to 1.
     pub color: [f32; 3],
+}
+
+/// The shape something that is held or lies about is drawn as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LookShape {
+    /// A box.
+    Box,
+    /// A ball, or a ball pressed flat.
+    Round,
+    /// A blade on the end of a shaft with a grip across it.
+    Spade,
 }
 
 /// Where on the body something is worn. One thing is worn in each place.
@@ -471,7 +482,7 @@ name Spade
 mass 1.9
 price 28.00
 effect dig
-look box 0.17 0.05 1 0.5 0.36 0.2
+look spade 0.18 0.06 1 0.42 0.43 0.45
 held
 swing 1.7 0.7 2.2
 sold-by hardware general
@@ -716,10 +727,11 @@ fn ends<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<(), String> {
 
 fn look(words: &str) -> Result<Look, String> {
     let mut words = words.split_whitespace();
-    let round = match words.next() {
-        Some("box") => false,
-        Some("round") => true,
-        other => return Err(format!("a look is box or round, not {other:?}")),
+    let shape = match words.next() {
+        Some("box") => LookShape::Box,
+        Some("round") => LookShape::Round,
+        Some("spade") => LookShape::Spade,
+        other => return Err(format!("a look is box, round or spade, not {other:?}")),
     };
     let mut three = |what: &str| -> Result<[f32; 3], String> {
         let mut values = [0.0; 3];
@@ -729,7 +741,7 @@ fn look(words: &str) -> Result<Look, String> {
         Ok(values)
     };
     let look = Look {
-        round,
+        shape,
         size_m: three("a size in metres")?,
         color: three("a share of a colour")?,
     };
@@ -894,7 +906,7 @@ impl Catalogue {
     /// BLUE`, `petrol LITRES` and `tune engine|brakes|tyres`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
-    /// `look box|round WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
+    /// `look box|round|spade WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
     /// head|body|legs SHARE_GUARDED`, `swing HARM_TIMES REACH_METRES
     /// WAIT_TIMES`, `flies RADIUS_METRES DRAG BOUNCE` followed by `strikes
     /// smart HARM_TIMES|paint|hold SECONDS`, and `fires ITEM SPEED_M_S

@@ -8,7 +8,7 @@ use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
-use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
+use crate::{cuboid_mesh, plane_mesh, spade_mesh, sphere_mesh};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
@@ -195,6 +195,7 @@ impl Presenter {
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
+            (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
             (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
         };
         let handle = render.create_mesh(data)?;

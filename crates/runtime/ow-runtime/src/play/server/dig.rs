@@ -49,7 +49,7 @@ const TOLD_FOR_S: f64 = 3.0;
 /// How hard a spade goes into the ground, in joules.
 const BLOW_J: f64 = 25.0;
 /// Dry sand and earth, as linear red, green, blue and alpha.
-const SAND: [f32; 4] = [0.56, 0.45, 0.3, 1.0];
+const SAND: [f32; 4] = [0.6, 0.52, 0.36, 1.0];
 const EARTH: [f32; 4] = [0.17, 0.11, 0.065, 1.0];
 /// Mixed into the session's number for what is found.
 const DIG_SALT: u64 = 0x6469_6767_696e;
@@ -300,7 +300,6 @@ impl PlayServer {
         let color = if self.is_sand(at) { SAND } else { EARTH };
         let [hole, heap] = [
             (at, hole_look(0.0, color), heading_rad),
-            // Its steeper side is towards the hole.
             (beside, heap_look(0.0, color), heading_rad + FRAC_PI_2),
         ]
         .map(|(place, look, turned_rad)| {

@@ -13,6 +13,9 @@ pub enum PrimitiveShape {
     Sphere,
     /// A flat rectangle facing up. Its size is the X and Z length; Y is ignored.
     Plane,
+    /// A spade with its blade towards -Z. Its size is how wide the blade is, how thick
+    /// the shaft is and how long it is altogether; the blade has its colour.
+    Spade,
 }
 
 /// A simple figure the client builds from a few solids, standing in for a
@@ -169,7 +172,8 @@ pub enum StandIn {
     /// An orange sign on legs that warns of works, which faces -Z.
     WorksSign,
     /// Earth that has come down in a heap, highest towards +Z. The size is
-    /// width, height and depth; the origin is under its middle.
+    /// width, height and depth; the origin is under its middle. One as wide as it is
+    /// deep is a round pile, highest in the middle.
     Heap,
     /// A whale, measured as a dolphin is, across its flippers.
     Whale,
@@ -417,7 +421,7 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Every solid, in the order of their codes on the wire.
-    const ALL: [Self; 3] = [Self::Cuboid, Self::Sphere, Self::Plane];
+    const ALL: [Self; 4] = [Self::Cuboid, Self::Sphere, Self::Plane, Self::Spade];
 
     fn code(self) -> u8 {
         self as u8

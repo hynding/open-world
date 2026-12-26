@@ -16,7 +16,7 @@ use ow_built::ROAD_LIFT_M;
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_inventory::{Effect, Item, Look, Strike, WornAt};
+use ow_inventory::{Effect, Item, Look, LookShape, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
@@ -64,7 +64,7 @@ const TOLD_FOR_S: f64 = 4.0;
 const NET_ROOM_M: (f32, f32, f32) = (0.35, 0.1, 0.45);
 /// What an item with no look of its own looks like: a small brown parcel.
 const PARCEL: Look = Look {
-    round: false,
+    shape: LookShape::Box,
     size_m: [0.22, 0.14, 0.16],
     color: [0.45, 0.32, 0.18],
 };
@@ -184,10 +184,10 @@ fn color_of_look(look: &Look) -> [f32; 4] {
 }
 
 fn shape_of_look(look: &Look) -> PrimitiveShape {
-    if look.round {
-        PrimitiveShape::Sphere
-    } else {
-        PrimitiveShape::Cuboid
+    match look.shape {
+        LookShape::Box => PrimitiveShape::Cuboid,
+        LookShape::Round => PrimitiveShape::Sphere,
+        LookShape::Spade => PrimitiveShape::Spade,
     }
 }
 

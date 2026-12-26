@@ -147,6 +147,25 @@ mod tests {
     }
 }
 
+/// The wood of a spade against the metal of its blade, as linear red, green and blue.
+const SPADE_WOOD: [f32; 4] = [0.95, 0.55, 0.26, 1.0];
+
+/// A spade one metre wide, thick and long, about its middle, with its blade towards -Z.
+pub fn spade_mesh() -> MeshData {
+    let mut mesh = MeshData::default();
+    let metal = [1.0; 4];
+    for (center, size, color) in [
+        // The blade, the shaft and the grip across its end.
+        ((0.0, 0.0, -0.36), (1.0, 0.3, 0.28), metal),
+        ((0.0, 0.0, 0.11), (0.2, 0.6, 0.68), SPADE_WOOD),
+        ((0.0, 0.0, 0.475), (0.65, 0.8, 0.05), SPADE_WOOD),
+    ] {
+        let at = |(x, y, z): (f32, f32, f32)| Vec3::new(x, y, z);
+        push_box(&mut mesh, at(center), at(size), color);
+    }
+    mesh
+}
+
 /// Adds a box of one colour to a mesh.
 pub(crate) fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
     let unit = cuboid_mesh();
@@ -1279,6 +1298,7 @@ mod figure_tests {
             (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),
             (StandIn::WorksSign, Vec3::new(1.1, 1.75, 0.7), 0.875, 1.0),
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
+            (StandIn::Heap, Vec3::new(1.2, 0.4, 1.2), 0.0, 1.0),
             (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
