@@ -22,6 +22,23 @@ rule_struct! {
     }
 }
 
+rule_struct! {
+    /// Water mains that burst under the road.
+    pub struct MainRules under "water_main" {
+        /// 1 has water mains burst; 0 has none do.
+        enabled: 1.0,
+        /// How many burst near the players a day by themselves.
+        a_day: 0.3,
+        /// How fast an earthquake has to move the ground for one to burst, in metres
+        /// per second.
+        quake_m_s: 0.35,
+        /// How high the water goes, in metres.
+        jet_m: 4.5,
+        /// How long it runs until somebody has turned it off, in seconds.
+        runs_s: 600.0,
+    }
+}
+
 /// How fast water leaves a pipe, in metres per second, to go `high_m` metres up under
 /// a gravity in metres per second squared.
 pub fn leaves_m_s(high_m: f64, gravity_m_s2: f64) -> f64 {

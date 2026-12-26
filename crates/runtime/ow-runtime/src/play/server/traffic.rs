@@ -2426,8 +2426,9 @@ impl PlayServer {
         }));
         in_the_way.extend(self.traffic.riders_in_the_way());
         in_the_way.extend(self.works.in_the_way());
-        // Earth and stones that have come down in the road.
-        in_the_way.extend(self.slides.in_the_way().into_iter().map(|place| InTheWay {
+        // Earth and stones that have come down in the road, and water that comes up.
+        let lies = self.slides.in_the_way().into_iter();
+        in_the_way.extend(lies.chain(self.hydrants.in_roads()).map(|place| InTheWay {
             place,
             track: Track::None,
             parked: true,

@@ -41,6 +41,8 @@ const MOST_SEEN_WINDOWS: u32 = 12;
 const WINDOW_J: f64 = 60.0;
 /// The share of the shaking's time at which people lose their footing.
 const PEOPLE_FALL_AT: f64 = 0.2;
+/// The same at which a water main bursts.
+const MAINS_GO_AT: f64 = 0.6;
 /// How long people run for after an earthquake, in seconds.
 const RUN_SECONDS: f64 = 20.0;
 /// How long a player is told about an earthquake, in seconds.
@@ -277,6 +279,9 @@ impl PlayServer {
             }
             to_come.reverse();
             self.quakes.to_come = to_come;
+        }
+        if peak_m_s >= self.water_mains.rules.quake_m_s {
+            self.water_mains.ask(now + quake.seconds * MAINS_GO_AT);
         }
         let watch = &mut self.quakes.watch;
         if is_after {

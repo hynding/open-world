@@ -41,6 +41,8 @@ const CARS_CLEAR_M: f64 = 14.0;
 const SLOWS_WITHIN_M: f64 = 45.0;
 /// A cone this near a player or lifted by one is left with them, in metres.
 const LEFT_WITH_M: f64 = 30.0;
+/// How far inside the edge of the road a water main bursts, in metres.
+const KERB_INSIDE_M: f64 = 0.8;
 /// How often works are looked after, in ticks.
 const LOOK_EVERY_TICKS: u64 = 30;
 /// The sizes of what stands there, in metres, and its weight in kilograms.
@@ -166,6 +168,48 @@ impl Traffic {
             .filter(|closure| closure.middle.distance(at) < SLOWS_WITHIN_M)
             .map(|closure| closure.past_m_s.max(2.0))
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// A place at the edge of a road and the way traffic goes there, in radians
+    /// clockwise from north: the one that is nearest to `likes_m` from one of some
+    /// places in Earth-centred metres and at most so far off as the second of them,
+    /// with none of them nearer than `clear_m` and no car on it.
+    pub(in crate::play::server) fn kerb_near(
+        &self,
+        players: &[DVec3],
+        (likes_m, within_m): (f64, f64),
+        clear_m: f64,
+    ) -> Option<(Geodetic, f64)> {
+        let mut best: Option<(f64, Geodetic, f64)> = None;
+        for lane in self.lanes.values().flatten() {
+            if lane.index + 1 != lane.of {
+                continue;
+            }
+            let first_m = lane.start_back_m + FROM_ENDS_M;
+            let last_m = lane.length_m - lane.end_back_m - FROM_ENDS_M;
+            let steps = ((last_m - first_m) / CONES_EVERY_M).max(-1.0);
+            for step in 0..(steps + 1.0) as u32 {
+                let gone_m = first_m + f64::from(step) * CONES_EVERY_M;
+                let aside_m = lane.half_wide_m - KERB_INSIDE_M;
+                let Some((at, heading_rad)) = on_lane(lane, gone_m, aside_m) else {
+                    continue;
+                };
+                let away_m = nearest_m(players, at.to_ecef());
+                let off_m = (away_m - likes_m).abs();
+                if away_m > within_m
+                    || away_m < clear_m
+                    || best.is_some_and(|(least_m, ..)| least_m <= off_m)
+                    || self
+                        .cars
+                        .iter()
+                        .any(|car| car.place.to_ecef().distance(at.to_ecef()) < clear_m)
+                {
+                    continue;
+                }
+                best = Some((off_m, at, heading_rad));
+            }
+        }
+        best.map(|(_, at, heading_rad)| (at, heading_rad))
     }
 
     /// The stretches that have works in a week and could be set up near the

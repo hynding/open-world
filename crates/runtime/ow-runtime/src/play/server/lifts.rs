@@ -29,6 +29,8 @@ pub(super) struct LiftRide {
     /// How long it has gone on and how long it takes, in seconds.
     gone_s: f64,
     takes_s: f64,
+    /// How long it has been without power, in seconds, if it is.
+    dark_s: Option<f64>,
 }
 
 /// What lifts have done in a session, kept as a resource of the server's world for
@@ -81,7 +83,16 @@ impl PlayServer {
     /// What someone in a lift or before the door of one is told.
     pub(super) fn lift_prompt(&self, player: &super::Player) -> Option<String> {
         if let Some(ride) = player.hoist {
-            return Some(if ride.is_up { "Going up" } else { "Going down" }.to_owned());
+            let words = match (ride.dark_s, ride.is_up) {
+                (Some(dark_s), _) if dark_s < self.lift_rules.standby_after_s => {
+                    "The power has gone and the lift has stopped"
+                }
+                (Some(_), true) => "Going up slowly, on standby power",
+                (Some(_), false) => "Going down slowly, on standby power",
+                (None, true) => "Going up",
+                (None, false) => "Going down",
+            };
+            return Some(words.to_owned());
         }
         let (lift, is_up) = self.lift_in_reach(player)?;
         let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
@@ -115,6 +126,7 @@ impl PlayServer {
                     is_up,
                     gone_s: 0.0,
                     takes_s,
+                    dark_s: None,
                 });
                 player.surf = None;
             }
@@ -129,11 +141,13 @@ impl PlayServer {
         inputs: &PlayerInputs,
         context: &mut ServerContext<'_>,
     ) {
+        let is_dark = !self.power.is_on();
         for (peer, player) in &mut self.players {
             let Some(ride) = &mut player.hoist else {
                 continue;
             };
-            ride.gone_s += dt;
+            ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
+            ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
             let ride = *ride;
             let (street, out_rad) = ride.lift.street;
             let (roof, roof_rad) = ride.lift.roof;

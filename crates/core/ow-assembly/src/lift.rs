@@ -14,6 +14,11 @@ rule_struct! {
         longest_s: 18.0,
         /// How near its door someone has to stand to get in, in metres.
         reach_m: 2.2,
+        /// How long one stands still between floors after the power has gone, in
+        /// seconds.
+        standby_after_s: 6.0,
+        /// How fast it goes on then without the mains, as a share of the usual.
+        standby_share: 0.3,
     }
 }
 
@@ -27,6 +32,17 @@ impl LiftRules {
         let at_speed = rise_m.abs() / self.speed_m_s.max(0.1);
         (at_speed + STARTS_AND_STOPS_S).min(self.longest_s.max(STARTS_AND_STOPS_S))
     }
+
+    /// How fast a ride goes on, as a share of the usual, `dark_s` seconds after the
+    /// power has gone; `None` while there is power.
+    pub fn goes_on(&self, dark_s: Option<f64>) -> f64 {
+        match dark_s {
+            None => 1.0,
+            Some(dark_s) if dark_s < self.standby_after_s => 0.0,
+            // Nobody stays in one for good.
+            Some(_) => self.standby_share.clamp(0.05, 1.0),
+        }
+    }
 }
 
 /// The share of the way a lift has come, 0 to 1, after a share of its time: slowly at
@@ -39,6 +55,14 @@ pub fn lift_share(time_share: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lift_stands_still_and_then_creeps_on_without_power() {
+        let rules = LiftRules::default();
+        assert_eq!(rules.goes_on(None), 1.0);
+        assert_eq!(rules.goes_on(Some(1.0)), 0.0);
+        assert_eq!(rules.goes_on(Some(7.0)), 0.3);
+    }
 
     #[test]
     fn a_ride_takes_longer_in_a_taller_building_up_to_a_limit() {

@@ -99,7 +99,18 @@ pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftRepo
     session.until("getting into the lift again", 1.0, |m| {
         m.activity == PlayerActivity::OnLift
     })?;
-    session.until("riding down", WITHIN_S, |m| {
+    // The power goes while it is on its way, and it brings them down all the same.
+    session.run("setting off down", 1.0)?;
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server
+        .world_mut()
+        .insert_resource(Blackout { seconds: 60.0 });
+    let halted = session.run("the lift stopping", 2.0)?;
+    let still = session.run("the lift standing still", 2.0)?;
+    expect((halted.height_m - still.height_m).abs() < 0.05, || {
+        format!("a lift goes on without power: {halted:?} then {still:?}")
+    })?;
+    session.until("being brought down", WITHIN_S + WITHIN_S, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
     let back = session.run("standing in the street", 1.0)?;

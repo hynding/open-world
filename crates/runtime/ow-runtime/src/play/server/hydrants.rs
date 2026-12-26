@@ -18,7 +18,7 @@ use ow_session::{Appearance, StandIn};
 /// The stub of the pipe that is left, across and up, in metres.
 const STUB_M: f32 = 0.32;
 /// The colour of the pipe, as linear red, green, blue and alpha.
-const IRON: [f32; 4] = [0.12, 0.11, 0.1, 1.0];
+pub(super) const IRON: [f32; 4] = [0.12, 0.11, 0.1, 1.0];
 /// How fast the water sends someone up and aside, in metres per second.
 const THROWS_M_S: (f32, f32) = (6.5, 3.0);
 /// How often it is looked which trees burn beside one, in ticks.
@@ -40,17 +40,46 @@ pub struct HydrantWatch {
     pub put_out: u32,
 }
 
-/// One that runs.
-struct Jet {
-    entity: Entity,
+/// Water that comes up out of a pipe.
+pub(super) struct Jet {
+    /// What is seen of it.
+    entities: Vec<Entity>,
     place: Geodetic,
+    /// How high it goes, in metres.
+    high_m: f64,
+    /// Whether drivers have to go round it.
+    is_in_road: bool,
     left_s: f64,
     /// The burning trees beside it, and how long it has wetted them, in seconds.
     trees: Vec<(TileId, u32)>,
     wetted_s: f64,
 }
 
-/// The broken hydrants of a session.
+impl Jet {
+    /// Water at a place that goes `high_m` metres up for `runs_s` seconds, seen as some
+    /// entities, which go when it stops.
+    pub(super) fn new(entities: Vec<Entity>, place: Geodetic, high_m: f64, runs_s: f64) -> Self {
+        Self {
+            entities,
+            place,
+            high_m,
+            is_in_road: false,
+            left_s: runs_s,
+            trees: Vec::new(),
+            wetted_s: 0.0,
+        }
+    }
+
+    /// The same water, in the way of drivers.
+    pub(super) fn in_the_road(self) -> Self {
+        Self {
+            is_in_road: true,
+            ..self
+        }
+    }
+}
+
+/// The broken hydrants of a session, and what else water shoots out of.
 #[derive(Default)]
 pub(super) struct Hydrants {
     pub(super) rules: HydrantRules,
@@ -64,6 +93,19 @@ impl Hydrants {
             rules,
             ..Self::default()
         }
+    }
+
+    /// Has water come up.
+    pub(super) fn run(&mut self, jet: Jet) {
+        self.jets.push(jet);
+    }
+
+    /// Where it comes up in the way of drivers.
+    pub(super) fn in_roads(&self) -> impl Iterator<Item = Geodetic> {
+        self.jets
+            .iter()
+            .filter(|jet| jet.is_in_road)
+            .map(|jet| jet.place)
     }
 }
 
@@ -94,20 +136,17 @@ impl PlayServer {
                 "play",
                 "water shoots out of a broken hydrant",
             );
-            self.hydrants.jets.push(Jet {
-                entity,
-                place,
-                left_s: rules.runs_s,
-                trees: Vec::new(),
-                wetted_s: 0.0,
-            });
+            self.hydrants
+                .run(Jet::new(vec![entity], place, rules.jet_m, rules.runs_s));
         }
         let looks = context.clock.tick().0.is_multiple_of(LOOK_EVERY_TICKS);
         let mut jets = std::mem::take(&mut self.hydrants.jets);
         jets.retain_mut(|jet| {
             jet.left_s -= dt;
             if jet.left_s <= 0.0 {
-                context.world.despawn(jet.entity);
+                for entity in jet.entities.drain(..) {
+                    context.world.despawn(entity);
+                }
                 return false;
             }
             if looks {
@@ -129,7 +168,7 @@ impl PlayServer {
             }
             self.damage.lift_pieces(
                 LocalFrame::at(jet.place),
-                (rules.throws_within_m, rules.jet_m * 0.5),
+                (rules.throws_within_m, jet.high_m * 0.5),
                 rules.lifts_n,
                 context.ports.physics.as_mut(),
             );
