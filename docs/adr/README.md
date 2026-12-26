@@ -137,3 +137,4 @@ core crate, and any exception to the engineering standards.
 | [0180](0180-road-works-close-a-lane.md) | Road works close a lane |
 | [0181](0181-edges-in-reach-are-climbed.md) | Edges in reach are climbed |
 | [0182](0182-gamepads-and-touch-screens-press-keys.md) | Gamepads and touch screens press keys |
+| [0183](0183-a-few-buildings-are-unfinished.md) | A few buildings are unfinished |
