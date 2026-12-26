@@ -1272,11 +1272,13 @@ impl PlayServer {
         }
         // A car being mended gets its strength back while nobody drives it.
         let mend_s = self.damage.rules.repair_seconds.max(1e-3);
-        for unit in &mut self.cars {
+        let mut tyres = Vec::new();
+        for (index, unit) in self.cars.iter_mut().enumerate() {
             if unit.mending && unit.driver.is_none() {
                 unit.health = (unit.health + dt / mend_s).min(1.0);
                 if unit.health >= 1.0 {
                     unit.mending = false;
+                    tyres.push(index);
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
@@ -1284,6 +1286,10 @@ impl PlayServer {
                     );
                 }
             }
+        }
+
+        for index in tyres {
+            self.set_tyres_flat(index, false);
         }
 
         self.damage.step_pieces(dt, context);

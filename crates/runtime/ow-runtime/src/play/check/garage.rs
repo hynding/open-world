@@ -19,9 +19,11 @@ use super::traversal::walk_to;
 use super::{
     Coast, DECK_HALF_M, HELIPADS_NORTH_M, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect,
 };
+use crate::play::EquipmentWatch;
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, KeptCraft, PlayerActivity, RideKind, SaveGame, SavedCar};
+use ow_vehicles::has_flat_tyres;
 
 /// How long the car's pull is measured for, in seconds.
 const PULLS_FOR_S: f64 = 4.0;
@@ -212,6 +214,135 @@ fn come_down_dry(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
         format!("the pilot is not told: {:?}", after.prompt)
     })?;
     Ok(sank_m_s)
+}
+
+/// Where the car stands and where the spikes are laid across its way, in
+/// metres east and north of the start.
+const CAR_AT_M: (f64, f64) = (3.5, 7.0);
+const SPIKES_NORTH_M: f64 = 20.0;
+/// How long the car goes on for after the spikes, in seconds: long enough to
+/// go as fast as it can on flat tyres.
+const LIMPS_FOR_S: f64 = 12.0;
+
+/// What a check of spikes measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpikesReport {
+    /// How fast the car went on flat tyres, in metres per second.
+    pub flat_m_s: f64,
+    /// How fast it went with them mended, after as long, in metres per
+    /// second.
+    pub mended_m_s: f64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Lays a spike strip before a car on the adapter `physics` makes, drives
+/// over it, and has the flat tyres mended with a repair kit. Reports how the
+/// car went, or says what went wrong.
+pub fn check_spikes(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SpikesReport, String> {
+    use PlayerActivity::{Driving, OnFoot};
+    let mut session = Session::start(physics(), Coast::new()?, |config| {
+        config.carries = vec![("spike-strip".to_owned(), 1), ("repair-kit".to_owned(), 1)];
+        let _ = config.rules.set("traffic.density", 0.0);
+        let _ = config.rules.set("economy.starter_gear", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.run("the car being put out", 2.0)?;
+    // Round the car, and up to the place from the south.
+    let (east_m, north_m) = CAR_AT_M;
+    walk_to(
+        &mut session,
+        "walking past the car",
+        (east_m - 3.5, north_m + 6.0),
+        0.5,
+        20.0,
+    )?;
+    walk_to(
+        &mut session,
+        "walking in front of it",
+        (east_m, SPIKES_NORTH_M - 4.0),
+        0.3,
+        20.0,
+    )?;
+    walk_to(
+        &mut session,
+        "walking on north",
+        (east_m, SPIKES_NORTH_M),
+        0.4,
+        20.0,
+    )?;
+    let laid = from_bag(&mut session, "Spike strip", false)?;
+    expect(
+        laid.panel.iter().any(|line| line.contains("on the ground")),
+        || format!("the strip was not laid: {:?}", laid.panel),
+    )?;
+    walk_to(
+        &mut session,
+        "stepping aside",
+        (east_m - 3.5, north_m + 6.0),
+        0.5,
+        30.0,
+    )?;
+    walk_to(
+        &mut session,
+        "walking to the car",
+        (east_m - 1.6, north_m),
+        0.6,
+        20.0,
+    )?;
+    session.set(|input| {
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    session.until("getting in", 3.0, |m| m.activity == Driving)?;
+    expect(!has_flat_tyres(session.status().stages), || {
+        "the tyres are flat before the spikes".to_owned()
+    })?;
+    session.set(|input| input.forward = 1.0);
+    session.until("driving over the spikes", 20.0, |m| {
+        m.north_m > SPIKES_NORTH_M + 6.0
+    })?;
+    let told = session.status();
+    expect(
+        has_flat_tyres(told.stages) && told.prompt.contains("tyres are flat"),
+        || {
+            format!(
+                "the spikes did nothing: {:?}, {:?}",
+                told.stages, told.prompt
+            )
+        },
+    )?;
+    let flat_m_s = session.run("going on flat tyres", LIMPS_FOR_S)?.speed_m_s;
+    session.set(|input| (input.forward, input.jump) = (0.0, true));
+    session.until("braking", 30.0, |m| m.speed_m_s.abs() < 0.2)?;
+    session.set(|input| {
+        input.jump = false;
+        input.use_presses += 1;
+    });
+    session.until("getting out", 3.0, |m| m.activity == OnFoot)?;
+    session.run("standing by the car", 0.5)?;
+    from_bag(&mut session, "Repair kit", false)?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting in again", 3.0, |m| m.activity == Driving)?;
+    session.run("sitting", 0.2)?;
+    let stages = session.status().stages;
+    expect(!has_flat_tyres(stages), || {
+        "a repair kit did not mend the tyres".to_owned()
+    })?;
+    session.set(|input| input.forward = 1.0);
+    let mended_m_s = session.run("going on again", LIMPS_FOR_S)?.speed_m_s;
+    expect(flat_m_s > 3.0 && flat_m_s < mended_m_s * 0.8, || {
+        format!("{flat_m_s:.1} m/s on flat tyres and {mended_m_s:.1} m/s on whole ones")
+    })?;
+    let seen: EquipmentWatch = resource(&session);
+    expect(seen.tyres_let_down == 1, || {
+        format!("{} cars went over the spikes", seen.tyres_let_down)
+    })?;
+    Ok(SpikesReport {
+        flat_m_s,
+        mended_m_s,
+        frames: session.frames,
+    })
 }
 
 /// Uses up a tank, a can of petrol and an engine kit on the adapter
@@ -417,6 +548,12 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn spikes_let_a_cars_tyres_down_and_a_kit_mends_them() {
+        let report = check_spikes(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(report.mended_m_s > report.flat_m_s, "{report:?}");
+    }
 
     #[test]
     fn a_car_runs_dry_is_filled_up_and_goes_better_with_better_parts() {
