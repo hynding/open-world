@@ -192,11 +192,20 @@ pub enum StandIn {
     /// Someone in the water on their back, head towards +Z, measured as one who
     /// swims is.
     Floating,
+    /// A fire engine, driving as others do. It faces -Z.
+    FireEngine,
+    /// A fire engine with its siren and its lights going.
+    FireEngineHurrying,
+    /// A fire engine that stands with its lights going and its siren off.
+    FireEngineThere,
+    /// A person who holds a fire hose before them, with water coming out of it
+    /// toward -Z.
+    Hosing,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 64] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -257,6 +266,10 @@ impl StandIn {
         Self::OnLadder,
         Self::Struggling,
         Self::Floating,
+        Self::FireEngine,
+        Self::FireEngineHurrying,
+        Self::FireEngineThere,
+        Self::Hosing,
     ];
 }
 

@@ -39,6 +39,10 @@ const DIESEL_SHARE: f32 = 0.55;
 /// How much faster the siren of a police car goes up and down than that of an
 /// ambulance.
 const YELP: f32 = 1.35;
+/// How much slower that of a fire engine does.
+const WAIL: f32 = 0.78;
+/// How much higher water sounds in a jet than along a hull.
+const HISS: f32 = 1.6;
 /// The speeds, in turns a minute, between which a car's low sound gives way
 /// to its high one.
 const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
@@ -389,6 +393,22 @@ fn vehicle(
                 hold("siren", Sounding::here(Recipe::Siren).pitched(YELP));
             }
         }
+        StandIn::FireEngine | StandIn::FireEngineHurrying | StandIn::FireEngineThere
+            if runs || kind != StandIn::FireEngine =>
+        {
+            let pitch = turns_at(speed) * DIESEL_SHARE / Recipe::Diesel.made_at();
+            hold("engine", Sounding::here(Recipe::Diesel).pitched(pitch));
+            if let Some(tyres) = tyres(speed, wetness) {
+                hold("tyres", tyres.louder(3.0));
+            }
+            if kind == StandIn::FireEngineHurrying {
+                hold(
+                    "siren",
+                    Sounding::here(Recipe::Siren).louder(2.0).pitched(WAIL),
+                );
+            }
+        }
+        StandIn::Hosing => hold("hose", Sounding::here(Recipe::HullWash).pitched(HISS)),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere
             if runs || kind != StandIn::Ambulance =>
         {

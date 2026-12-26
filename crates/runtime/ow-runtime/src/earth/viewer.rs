@@ -7,6 +7,7 @@ use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::hoses::HoseLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::spouts::SpoutLayer;
@@ -227,6 +228,7 @@ pub struct EarthViewer {
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
+    hoses: HoseLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -426,6 +428,9 @@ impl Play {
                     | StandIn::Ambulance
                     | StandIn::AmbulanceHurrying
                     | StandIn::AmbulanceThere
+                    | StandIn::FireEngine
+                    | StandIn::FireEngineHurrying
+                    | StandIn::FireEngineThere
                     | StandIn::PoliceCar
                     | StandIn::PoliceCarHurrying
                     | StandIn::PoliceCarThere
@@ -499,6 +504,7 @@ impl EarthViewer {
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
+            hoses: HoseLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1842,6 +1848,8 @@ impl ClientModule for EarthViewer {
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
+        self.hoses
+            .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

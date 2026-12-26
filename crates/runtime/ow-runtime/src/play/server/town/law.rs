@@ -15,7 +15,7 @@ use super::{Town, apart, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
-use crate::play::server::traffic::{Responder, Service};
+use crate::play::server::traffic::{BESIDE_ROAD_M, Responder, Service};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Deed, SearchEnd, Standing, Thrown};
 use ow_entity::{Entity, World};
@@ -378,7 +378,7 @@ impl PlayServer {
         let shapes = self.traffic_shapes();
         let car = self.traffic.send_responder(
             Service::Police,
-            (number, to.to_ecef()),
+            (number, to.to_ecef(), BESIDE_ROAD_M),
             &players,
             &shapes,
             context.world,

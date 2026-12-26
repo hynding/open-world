@@ -1,9 +1,10 @@
-//! The flashing lights of ambulances and police cars, on their way and where
+//! The flashing lights of ambulances, fire engines and police cars, on their way and where
 //! they are wanted: red and blue in turn, on
 //! the bar over the cab and on the street round it.
 
 use crate::ClientPorts;
 use crate::car_mesh::police_lights;
+use crate::fire_engine_mesh::fire_engine_lights;
 use crate::primitives::{ambulance_lights, push_box};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
@@ -82,6 +83,8 @@ impl BeaconLayer {
                 kind:
                     kind @ (StandIn::AmbulanceHurrying
                     | StandIn::AmbulanceThere
+                    | StandIn::FireEngineHurrying
+                    | StandIn::FireEngineThere
                     | StandIn::PoliceCarHurrying
                     | StandIn::PoliceCarThere),
                 size,
@@ -101,6 +104,9 @@ impl BeaconLayer {
             let bar = match kind {
                 StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
                     police_lights(size, ground_drop)
+                }
+                StandIn::FireEngineHurrying | StandIn::FireEngineThere => {
+                    fire_engine_lights(size, ground_drop)
                 }
                 _ => ambulance_lights(size, ground_drop),
             };
@@ -221,6 +227,7 @@ mod tests {
         assert_eq!(drawn(StandIn::AmbulanceHurrying, 0.33), (1, 1));
         assert_eq!(drawn(StandIn::AmbulanceThere, 0.33), (1, 1));
         assert_eq!(drawn(StandIn::PoliceCarHurrying, 0.33), (1, 1));
+        assert_eq!(drawn(StandIn::FireEngineThere, 0.33), (1, 1));
         assert_eq!(drawn(StandIn::Ambulance, 0.34), (0, 0));
     }
 }

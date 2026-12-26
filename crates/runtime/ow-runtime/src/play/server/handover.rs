@@ -425,6 +425,9 @@ impl PlayServer {
                             | StandIn::Ambulance
                             | StandIn::AmbulanceHurrying
                             | StandIn::AmbulanceThere
+                            | StandIn::FireEngine
+                            | StandIn::FireEngineHurrying
+                            | StandIn::FireEngineThere
                             | StandIn::PoliceCar
                             | StandIn::PoliceCarHurrying
                             | StandIn::PoliceCarThere

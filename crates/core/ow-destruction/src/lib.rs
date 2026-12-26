@@ -21,6 +21,7 @@
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
+mod brigade;
 mod condition;
 mod debris;
 mod fire;
@@ -30,6 +31,7 @@ mod material;
 mod quake;
 mod slide;
 
+pub use brigade::BrigadeRules;
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,

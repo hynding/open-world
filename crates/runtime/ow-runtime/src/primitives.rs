@@ -4,6 +4,7 @@ use crate::bike_mesh::push_bike;
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_police_car};
+use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
@@ -749,6 +750,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
+        | StandIn::Hosing
         | StandIn::Swimming => {
             let looks = looks.with_guitar(kind == StandIn::Strumming);
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
@@ -760,6 +762,9 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
             push_ambulance(&mut mesh, size, floor, color)
+        }
+        StandIn::FireEngine | StandIn::FireEngineHurrying | StandIn::FireEngineThere => {
+            push_fire_engine(&mut mesh, size, floor, color);
         }
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
         StandIn::Helicopter | StandIn::HelicopterRunning => {
@@ -1252,6 +1257,7 @@ mod figure_tests {
             (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
             (StandIn::Ambulance, Vec3::new(2.3, 2.75, 6.2), 0.52, 1.0),
+            (StandIn::FireEngine, Vec3::new(2.5, 3.1, 9.2), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),

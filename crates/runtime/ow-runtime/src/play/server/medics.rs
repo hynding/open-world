@@ -8,7 +8,7 @@
 
 use super::PlayServer;
 use super::town::apart;
-use super::traffic::Service;
+use super::traffic::{BESIDE_ROAD_M, Service};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
@@ -22,8 +22,8 @@ use ow_traffic::EmergencyRules;
 /// What the crew wears.
 const CREW_COLOR: [f32; 4] = [0.05, 0.09, 0.2, 1.0];
 /// How fast the crew goes to someone, and back, in metres per second.
-const CREW_RUNS_M_S: f64 = 3.2;
-const CREW_WALKS_M_S: f64 = 1.5;
+pub(super) const CREW_RUNS_M_S: f64 = 3.2;
+pub(super) const CREW_WALKS_M_S: f64 = 1.5;
 /// How near their place one of them is when they are there, in metres.
 const THERE_M: f64 = 0.15;
 /// How far from the middle of someone lying they kneel, in metres.
@@ -78,10 +78,10 @@ pub struct MedicsWatch {
 }
 
 /// One of an ambulance's crew.
-struct Medic {
-    entity: Entity,
-    place: Geodetic,
-    heading_rad: f64,
+pub(super) struct Medic {
+    pub(super) entity: Entity,
+    pub(super) place: Geodetic,
+    pub(super) heading_rad: f64,
 }
 
 /// How far a call has come.
@@ -134,7 +134,13 @@ impl Medics {
 impl Medic {
     /// Goes towards a place over the ground for `dt` seconds. Returns whether
     /// they are there.
-    fn goes(&mut self, to: Geodetic, speed_m_s: f64, dt: f64, ground: &GroundTiles) -> bool {
+    pub(super) fn goes(
+        &mut self,
+        to: Geodetic,
+        speed_m_s: f64,
+        dt: f64,
+        ground: &GroundTiles,
+    ) -> bool {
         let frame = LocalFrame::at(self.place);
         let way = frame.to_local(to.to_ecef());
         let left_m = way.x.hypot(way.z);
@@ -152,7 +158,7 @@ impl Medic {
         false
     }
 
-    fn show(&self, pose: StandIn, world: &mut World) {
+    pub(super) fn show(&self, pose: StandIn, world: &mut World) {
         if let Some(transform) = world.get_mut::<Transform>(self.entity) {
             *transform = PlayServer::person_transform(self.place, self.heading_rad);
         }
@@ -165,14 +171,14 @@ impl Medic {
 }
 
 /// A place so far east and north of another, in metres, at the same height.
-fn from_here(place: Geodetic, east_m: f64, north_m: f64) -> Geodetic {
+pub(super) fn from_here(place: Geodetic, east_m: f64, north_m: f64) -> Geodetic {
     let at = Geodetic::from_ecef(LocalFrame::at(place).to_world(DVec3::new(east_m, 0.0, -north_m)));
     Geodetic::new(at.latitude_rad, at.longitude_rad, place.height_m)
 }
 
 /// Where one of a crew gets out of an ambulance: behind it, on the side `side`
 /// of its middle, 1 for the right.
-fn gets_out_at(ambulance: &super::traffic::Responder, side: f64) -> Geodetic {
+pub(super) fn gets_out_at(ambulance: &super::traffic::Responder, side: f64) -> Geodetic {
     let (sin, cos) = ambulance.heading_rad.sin_cos();
     let back_m = ambulance.half_m.1 + GETS_OUT_BEHIND_M;
     let right_m = side * GETS_OUT_APART_M;
@@ -240,7 +246,7 @@ impl PlayServer {
     }
 
     /// Tells the players near a place something.
-    fn tell_near(&mut self, place: Geodetic, words: &str, context: &ServerContext<'_>) {
+    pub(super) fn tell_near(&mut self, place: Geodetic, words: &str, context: &ServerContext<'_>) {
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         for player in self.players.values_mut() {
             if apart(player.place, place).0 <= TOLD_WITHIN_M {
@@ -298,7 +304,7 @@ impl PlayServer {
                         self.medics.watch.arrived += 1;
                         self.medics.watch.last_took_s = took_s;
                         let crew = [1.0, -1.0]
-                            .map(|side| self.gets_out(&car, side, context))
+                            .map(|side| self.gets_out(&car, side, CREW_COLOR, context))
                             .into();
                         context.ports.telemetry.log(
                             Severity::Info,
@@ -396,7 +402,7 @@ impl PlayServer {
         let number = AMBULANCE_IDS + u64::from(self.medics.watch.taken_ill);
         let sent = self.traffic.send_responder(
             Service::Ambulance,
-            (number, call.place.to_ecef()),
+            (number, call.place.to_ecef(), BESIDE_ROAD_M),
             &players,
             &shapes,
             context.world,
@@ -416,17 +422,18 @@ impl PlayServer {
     }
 
     /// Has one of a crew get out.
-    fn gets_out(
+    pub(super) fn gets_out(
         &self,
         car: &super::traffic::Responder,
         side: f64,
+        color: [f32; 4],
         context: &mut ServerContext<'_>,
     ) -> Medic {
         let place = gets_out_at(car, side);
         let look = Appearance::Figure {
             kind: StandIn::Person,
             size: self.person_size(),
-            color: CREW_COLOR,
+            color,
             ground_drop: 0.0,
         };
         let at = Self::person_transform(place, car.heading_rad);
@@ -512,7 +519,7 @@ impl PlayServer {
 }
 
 /// Whether the crew of an ambulance that is held up goes on by foot.
-fn is_near_enough(car: &super::traffic::Responder, to: Geodetic) -> bool {
+pub(super) fn is_near_enough(car: &super::traffic::Responder, to: Geodetic) -> bool {
     car.stood_s > HELD_UP_S && apart(car.place, to).0 < ON_FOOT_WITHIN_M
 }
 

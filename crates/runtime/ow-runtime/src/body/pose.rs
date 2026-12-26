@@ -372,6 +372,7 @@ impl Pose {
             StandIn::OnLadder => Self::on_ladder(0.0),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
+            StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -613,6 +614,24 @@ impl Pose {
             leans_rad: 0.5,
             twists_rad: 0.0,
             hips_up_m: Some(SITS_UP_M),
+        }
+    }
+
+    /// Braced with one foot ahead and both hands on a hose at the hip.
+    pub(crate) fn hosing() -> Self {
+        let side = |hip_rad: f32, shoulder_rad: f32, in_rad: f32| Side {
+            hip_rad,
+            knee_rad: 0.3,
+            shoulder_rad,
+            elbow_rad: 0.75,
+            in_rad,
+            ..Side::default()
+        };
+        Self {
+            sides: [side(0.45, 0.75, 0.45), side(-0.25, 0.4, 0.15)],
+            leans_rad: 0.16,
+            twists_rad: 0.0,
+            hips_up_m: None,
         }
     }
 

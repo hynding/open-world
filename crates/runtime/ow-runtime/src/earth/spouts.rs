@@ -119,7 +119,7 @@ impl Breath {
 }
 
 /// Adds a drop with four sides round `at`, `radius_m` metres from its middle.
-fn push_drop(mesh: &mut MeshData, at: Vec3, radius_m: f32) {
+pub(crate) fn push_drop(mesh: &mut MeshData, at: Vec3, radius_m: f32) {
     const CORNERS: [Vec3; 4] = [
         Vec3::new(1.0, 1.0, 1.0),
         Vec3::new(-1.0, -1.0, 1.0),

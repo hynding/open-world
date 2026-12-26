@@ -24,8 +24,8 @@ use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
+pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
-pub(super) use emergency::{Responder, Service};
 pub(crate) use junctions::road_marks;
 use junctions::{
     GOES_ON_RAD, Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first,
@@ -817,6 +817,7 @@ fn put_out(
                 Ride::Motorcycle | Ride::Bicycle => StandIn::Bike,
                 Ride::Ambulance => StandIn::Ambulance,
                 Ride::PoliceCar => StandIn::PoliceCar,
+                Ride::FireEngine => StandIn::FireEngine,
             },
             size: if ride == Ride::Car {
                 drawn_size(shape.size, ride.paint(id))
@@ -1248,7 +1249,7 @@ impl Traffic {
                         Ride::Motorcycle => shapes.motorcycle,
                         Ride::Bicycle => shapes.bicycle,
                         // None waits at a place on a lane.
-                        Ride::Ambulance | Ride::PoliceCar => continue,
+                        Ride::Ambulance | Ride::PoliceCar | Ride::FireEngine => continue,
                     };
                     let room = room.max(f64::from(shape.size.z) * 1.5);
                     if slot.out

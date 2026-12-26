@@ -18,6 +18,7 @@ mod grunion;
 mod guide;
 mod hearing;
 mod heavens;
+mod hoses;
 mod labels;
 mod lamps;
 mod landmarks;

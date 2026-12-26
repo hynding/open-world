@@ -33,6 +33,7 @@ mod blackout;
 mod body_lead;
 mod breach;
 mod bridge;
+mod brigade;
 mod bus;
 mod buskers;
 mod carousel;
@@ -117,6 +118,7 @@ pub use blackout::{BlackoutReport, check_blackout};
 pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
+pub use brigade::{BrigadeReport, check_brigade};
 pub use bus::{BusReport, check_bus};
 pub use buskers::{BuskerReport, check_buskers};
 pub use carousel::{CarouselReport, check_carousel};
@@ -1230,6 +1232,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Kneeling
+                                | StandIn::Hosing
                                 | StandIn::Riding
                                 | StandIn::Strumming
                                 | StandIn::Dancing

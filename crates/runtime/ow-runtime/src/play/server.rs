@@ -27,6 +27,7 @@ mod aboard;
 mod beast;
 mod bench;
 mod breach;
+mod brigade;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -76,6 +77,7 @@ pub(crate) mod weather;
 mod wildlife;
 
 pub use bench::BenchWatch;
+pub use brigade::BrigadeWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -759,6 +761,7 @@ pub struct PlayServer {
     quakes: quake::Quakes,
     slides: slide::Slides,
     works: traffic::Works,
+    brigade: brigade::Brigade,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     rescues: rescue::Rescues,
@@ -920,6 +923,7 @@ impl PlayServer {
         let mut weather_rules = WeatherRules::default();
         let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
+        let mut brigade_rules = ow_destruction::BrigadeRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
         let mut law_rules = ow_agents::LawRules::default();
@@ -977,6 +981,7 @@ impl PlayServer {
             .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
+            .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
@@ -1038,6 +1043,7 @@ impl PlayServer {
                 },
             ),
             traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
+            brigade: brigade::Brigade::new(brigade_rules),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             rescues: rescue::Rescues::new(rescue_rules),
@@ -1129,6 +1135,7 @@ impl PlayServer {
             self.quakes.rules.rule_set(),
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
+            self.brigade.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.rescues.rules.rule_set(),
@@ -3035,6 +3042,7 @@ impl ServerModule for PlayServer {
         context.timed("play.traffic", |context| {
             self.step_trams(dt, context);
             self.step_works(context);
+            self.step_brigade(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
             self.step_rescues(dt, context);

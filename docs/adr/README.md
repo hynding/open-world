@@ -150,3 +150,4 @@ core crate, and any exception to the engineering standards.
 | [0193](0193-lifeguards-fetch-swimmers-in-trouble.md) | Lifeguards fetch swimmers in trouble |
 | [0194](0194-a-phone-that-calls-cabs.md) | A phone that calls cabs |
 | [0195](0195-whales-leap-and-sea-lions-haul-out.md) | Whales leap and sea lions haul out |
+| [0196](0196-fire-engines-come-to-burning-trees.md) | Fire engines come to burning trees |

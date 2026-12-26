@@ -1,4 +1,4 @@
-//! Ambulances and police cars in traffic: a car that has a place to get to, takes the
+//! Ambulances, fire engines and police cars in traffic: a car that has a place to get to, takes the
 //! shortest way there along the lanes, and hurries with its siren on; and the
 //! drivers who pull over for it.
 
@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 /// The size of an ambulance: width, height and length, in metres.
 const AMBULANCE_SIZE_M: Vec3 = Vec3::new(2.3, 2.75, 6.2);
-/// What it is painted.
+/// The size of a fire engine: width, height and length, in metres, and its paint.
+const FIRE_ENGINE_SIZE_M: Vec3 = Vec3::new(2.5, 3.1, 9.2);
+pub(super) const FIRE_ENGINE_PAINT: [f32; 4] = [0.5, 0.018, 0.014, 1.0];
+/// What an ambulance is painted.
 pub(super) const AMBULANCE_PAINT: [f32; 4] = [0.9, 0.9, 0.91, 1.0];
 /// What a police car is painted under its pale doors.
 pub(super) const POLICE_PAINT: [f32; 4] = [0.02, 0.022, 0.028, 1.0];
@@ -31,7 +34,7 @@ const THERE_M: f64 = 8.0;
 const STANDS_BELOW_M_S: f64 = 0.3;
 /// How far from the middle of a road someone may lie for an ambulance to come
 /// to them along it, in metres.
-const BESIDE_ROAD_M: f64 = 16.0;
+pub(in crate::play::server) const BESIDE_ROAD_M: f64 = 16.0;
 /// How many lanes beside someone are looked at, nearest first, for one that
 /// leads there from far enough away.
 const LANES_TRIED: usize = 4;
@@ -57,6 +60,7 @@ type LaneKey = (TileId, usize);
 pub(in crate::play::server) enum Service {
     Ambulance,
     Police,
+    Fire,
 }
 
 impl Service {
@@ -64,6 +68,7 @@ impl Service {
         match self {
             Self::Ambulance => Ride::Ambulance,
             Self::Police => Ride::PoliceCar,
+            Self::Fire => Ride::FireEngine,
         }
     }
 
@@ -72,6 +77,7 @@ impl Service {
         match self {
             Self::Ambulance => AMBULANCE_SIZE_M,
             Self::Police => car,
+            Self::Fire => FIRE_ENGINE_SIZE_M,
         }
     }
 }
@@ -281,12 +287,13 @@ impl Traffic {
         ways
     }
 
-    /// The lane an ambulance would come to `to` along, how far along it that is,
+    /// The lane an ambulance would come to `to` along, at most `beside_m` metres
+    /// from the middle of it, how far along it that is,
     /// in metres, and the ways to there. It is the nearest lane whose ways
     /// `will_do`.
     fn lane_beside(
         &self,
-        to: DVec3,
+        (to, beside_m): (DVec3, f64),
         will_do: impl Fn(LaneKey, &BTreeMap<LaneKey, f64>) -> bool,
     ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
         let mut beside: Vec<(f64, LaneKey, f64)> = self
@@ -300,7 +307,7 @@ impl Traffic {
             .filter_map(|(key, lane)| {
                 let (gone_m, right_m) = lane.beside(to)?;
                 let off_m = (right_m - lane.side_m).abs();
-                (off_m < BESIDE_ROAD_M).then_some((off_m, key, gone_m))
+                (off_m < beside_m).then_some((off_m, key, gone_m))
             })
             .collect();
         beside.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -315,9 +322,12 @@ impl Traffic {
     }
 
     /// The same for one who sets out: it can be reached from far enough away.
-    fn lane_from_afar(&self, to: DVec3) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+    fn lane_from_afar(
+        &self,
+        (to, beside_m): (DVec3, f64),
+    ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
         let least_m = self.emergency.comes_from_m;
-        self.lane_beside(to, |goal, ways| {
+        self.lane_beside((to, beside_m), |goal, ways| {
             ways.iter()
                 .any(|(from, from_m)| *from != goal && *from_m >= least_m)
         })
@@ -332,8 +342,10 @@ impl Traffic {
         }) else {
             return false;
         };
-        let Some((goal, gone_m, ways)) =
-            self.lane_beside(to.to_ecef(), |_, ways| ways.contains_key(&from))
+        let Some((goal, gone_m, ways)) = self
+            .lane_beside((to.to_ecef(), BESIDE_ROAD_M), |_, ways| {
+                ways.contains_key(&from)
+            })
         else {
             return false;
         };
@@ -355,7 +367,13 @@ impl Traffic {
 
     /// Whether an ambulance can come to somebody at a place.
     pub(in crate::play::server) fn can_reach(&self, to: Geodetic) -> bool {
-        self.lane_from_afar(to.to_ecef()).is_some()
+        self.can_come_near(to, BESIDE_ROAD_M)
+    }
+
+    /// Whether one can come to within `beside_m` metres of a place, from far enough
+    /// away.
+    pub(in crate::play::server) fn can_come_near(&self, to: Geodetic, beside_m: f64) -> bool {
+        self.lane_from_afar((to.to_ecef(), beside_m)).is_some()
     }
 
     /// Sends an ambulance or a police car to someone at `to`, from out of sight of `players`.
@@ -364,13 +382,13 @@ impl Traffic {
     pub(in crate::play::server) fn send_responder(
         &mut self,
         service: Service,
-        (id, to): (u64, DVec3),
+        (id, to, beside_m): (u64, DVec3, f64),
         players: &[DVec3],
         shapes: &Shapes,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) -> Option<u64> {
-        let (goal, gone_m, ways) = self.lane_from_afar(to)?;
+        let (goal, gone_m, ways) = self.lane_from_afar((to, beside_m))?;
         let rules = self.emergency;
         let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
         // The nearest lane that is far enough, and where on it.
@@ -486,6 +504,11 @@ impl Traffic {
                     StandIn::PoliceCar,
                     StandIn::PoliceCarThere,
                     StandIn::PoliceCarHurrying,
+                ],
+                Ride::FireEngine => [
+                    StandIn::FireEngine,
+                    StandIn::FireEngineThere,
+                    StandIn::FireEngineHurrying,
                 ],
                 _ => continue,
             };
