@@ -64,6 +64,7 @@ mod knock;
 mod lamp;
 mod landmark;
 mod law;
+mod market;
 mod pass;
 mod pet;
 mod quake;
@@ -138,6 +139,7 @@ pub use knock::{KnockReport, check_knock};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
+pub use market::{MarketReport, check_market};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
@@ -217,9 +219,10 @@ const SHOP_EAST_M: f64 = 40.0;
 const SHOP_NORTH_M: f64 = 30.0;
 /// The made-up street runs east and west this many metres north of the start.
 const STREET_NORTH_M: f64 = 14.0;
-/// The footpath before the made-up shop: how far north of the start it runs,
-/// and its width, in metres.
+/// How far north of the start a footpath before the made-up shop runs, and
+/// one behind it, far from the street, and their width, in metres.
 const FOOTPATH_NORTH_M: f64 = 21.0;
+const BACK_PATH_NORTH_M: f64 = 48.0;
 const FOOTPATH_WIDTH_M: f32 = 3.0;
 /// How far the made-up street reaches east and west of the start, in metres.
 const STREET_REACH_M: f64 = 120.0;
@@ -339,8 +342,9 @@ pub(super) struct Coast {
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
-    /// Whether a footpath runs before the shop, along its side of the street.
-    footpath: bool,
+    /// How far north of the start a footpath runs along the street, in
+    /// metres.
+    footpath_north_m: Option<f64>,
     /// A row of trees across the way north: how many metres north of the
     /// start it stands, how tall its trees are in metres, and how far
     /// apart they stand in metres.
@@ -436,7 +440,7 @@ impl Coast {
             start,
             tiles,
             town: false,
-            footpath: false,
+            footpath_north_m: None,
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
@@ -999,9 +1003,9 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
                 {
                     things.roads.push(self.street());
-                    if self.footpath {
+                    if let Some(north_m) = self.footpath_north_m {
                         things.roads.push(self.street_like(
-                            FOOTPATH_NORTH_M,
+                            north_m,
                             FOOTPATH_WIDTH_M,
                             RoadKind::Path,
                         ));
@@ -1072,6 +1076,8 @@ struct Shared {
     dogs: Vec<Geodetic>,
     /// Where everyone who plays the guitar is.
     guitars: Vec<Geodetic>,
+    /// Where every stall of a market is.
+    stalls: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
     parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
@@ -1209,6 +1215,21 @@ impl ClientModule for Scripted {
                     entity.appearance,
                     Appearance::Figure {
                         kind: StandIn::Strumming,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.stalls = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Stall,
                         ..
                     }
                 )
@@ -1377,6 +1398,19 @@ impl Session {
     fn dogs(&self) -> Vec<(f64, f64)> {
         lock(&self.shared)
             .dogs
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// Where every stall of a market is, in metres east and north
+    /// of the start.
+    fn stalls(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .stalls
             .iter()
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());

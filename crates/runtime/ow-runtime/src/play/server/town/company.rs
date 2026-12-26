@@ -303,6 +303,7 @@ impl Town {
             rested_at: None,
             music: None,
             heard: None,
+            at_market: false,
             done_with: None,
             place: at,
             heading_rad: facing_rad,

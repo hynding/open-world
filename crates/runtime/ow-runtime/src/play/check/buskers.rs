@@ -7,7 +7,7 @@
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
-use super::{Coast, SHOP_EAST_M, SHOP_NORTH_M, Session, expect, lock};
+use super::{Coast, FOOTPATH_NORTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect, lock};
 use crate::play::StreetWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -50,7 +50,7 @@ pub fn check_buskers(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Buske
     use PlayerActivity::OnFoot;
     let start = |hour: f64, speed: f64| {
         let mut coast = Coast::with_town()?;
-        coast.footpath = true;
+        coast.footpath_north_m = Some(FOOTPATH_NORTH_M);
         Session::start(physics(), coast, |config| {
             for (rule, value) in [
                 ("traffic.density", 0.0),

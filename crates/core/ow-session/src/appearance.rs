@@ -137,11 +137,15 @@ pub enum StandIn {
     Breaker,
     /// A person standing with a guitar, playing it, measured as a person is.
     Strumming,
+    /// A market stall: a tent open towards -Z, with crates of goods where its
+    /// table stands. The size is width, height and depth; the origin is on the
+    /// ground under its middle.
+    Stall,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -179,6 +183,7 @@ impl StandIn {
         Self::Shin,
         Self::Breaker,
         Self::Strumming,
+        Self::Stall,
     ];
 }
 

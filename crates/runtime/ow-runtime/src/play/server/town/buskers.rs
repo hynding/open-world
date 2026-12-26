@@ -48,6 +48,10 @@ const LISTENS_AT: [(f64, f64); 8] = [
 /// How far off a building's first corner may be for its walls to be looked at,
 /// in degrees: a few hundred metres.
 const LOOKED_AT_DEG: f64 = 0.003;
+/// Where those who look a stall over stand, likewise from its keeper.
+const STANDS_AT: [(f64, f64); 3] = [(-0.3, 2.0), (0.32, 2.05), (0.0, 1.95)];
+/// How near a stall those who walk by see what it has, in metres.
+const SEES_WITHIN_M: f64 = 6.5;
 /// The case for coins: where its middle is before their feet, in metres, its
 /// size and its colours: the leather and the lining.
 const CASE_AHEAD_M: f64 = 1.05;
@@ -62,9 +66,9 @@ const LINING: [f32; 4] = [0.35, 0.03, 0.05, 1.0];
 pub(super) enum Music {
     /// They play, in the turn of this number, with these things before them.
     Plays { turn: u64, things: Vec<Entity> },
-    /// They listen to someone.
-    Listens {
-        /// The number of whoever plays.
+    /// They listen to someone, or look a stall over.
+    Stops {
+        /// The number of whoever plays, or of the stall.
         to: u64,
         /// Which of the places before them is theirs.
         place: usize,
@@ -75,12 +79,67 @@ pub(super) enum Music {
         left_s: f64,
         /// What they leave as they go, in cents.
         leaves_cents: i64,
+        is_stall: bool,
     },
     /// Going back to the path they walk along.
     Leaves,
 }
 
-/// What there has been of music on the streets of a session, for checks and
+/// Someone who plays, or a stall: what people stop for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Stage {
+    pub(super) id: u64,
+    pub(super) at: Geodetic,
+    /// The compass direction it faces, in radians.
+    pub(super) faces_rad: f64,
+    pub(super) is_stall: bool,
+}
+
+impl Stage {
+    /// The places before it, by how far to the side of straight ahead, in
+    /// radians, and how far off, in metres.
+    fn places(&self) -> &'static [(f64, f64)] {
+        if self.is_stall {
+            &STANDS_AT
+        } else {
+            &LISTENS_AT
+        }
+    }
+
+    /// Where the place of a number before it is, and which way to look there.
+    pub(super) fn spot(&self, place: usize) -> (Geodetic, f64) {
+        let (aside_rad, away_m) = self.places().get(place).copied().unwrap_or((0.0, 2.0));
+        let way = self.faces_rad + aside_rad;
+        let frame = LocalFrame::at(self.at);
+        let (east, north) = (way.sin() * away_m, way.cos() * away_m);
+        let at = offset(&frame, east, north, self.at.height_m);
+        (at, way + std::f64::consts::PI)
+    }
+}
+
+impl Music {
+    /// Someone stops before a stage, at the place of a number, for so many
+    /// seconds, and leaves so many cents.
+    pub(super) fn stops(
+        stage: &Stage,
+        place: usize,
+        (at, faces_rad): (Geodetic, f64),
+        left_s: f64,
+        leaves_cents: i64,
+    ) -> Self {
+        Self::Stops {
+            to: stage.id,
+            place,
+            at,
+            faces_rad,
+            left_s,
+            leaves_cents,
+            is_stall: stage.is_stall,
+        }
+    }
+}
+
+/// What there has been of music and markets on the streets of a session, for checks and
 /// tools.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StreetWatch {
@@ -96,6 +155,14 @@ pub struct StreetWatch {
     pub left_cents: i64,
     /// What players have given, in cents.
     pub given_cents: i64,
+    /// How many times a market was set up.
+    pub markets: u32,
+    /// How many stalls are out now.
+    pub stalls: usize,
+    /// How many stand before a stall now.
+    pub browsing: usize,
+    /// How many times someone from the street has stopped at a stall.
+    pub browsed: u32,
 }
 
 /// A moment on the streets, as it matters to whoever plays there.
@@ -103,15 +170,17 @@ pub(super) struct Turn {
     /// Which turn at playing it is, and whether anyone plays in it.
     pub(super) number: u64,
     pub(super) plays: bool,
+    /// Whether markets are held.
+    pub(super) has_market: bool,
 }
 
 /// The number of a shop that buskers are chosen by.
-fn number_of(unit: &ShopUnit) -> u64 {
+pub(super) fn number_of(unit: &ShopUnit) -> u64 {
     u64::from(unit.seed) ^ (u64::from(unit.tile.x) << 32) ^ (u64::from(unit.tile.y) << 48)
 }
 
 /// Whether a place is on the part of a road that cars use.
-fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodetic) -> bool {
+pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodetic) -> bool {
     let place = at.to_ecef();
     stretches
         .values()
@@ -178,7 +247,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(door))
                 .fold(f64::MAX, f64::min);
-            if unit.entities.is_empty() || near_m > APPEAR_WITHIN_M {
+            if unit.is_stall || unit.entities.is_empty() || near_m > APPEAR_WITHIN_M {
                 // Whoever comes here later finds them playing.
                 unit.busked = None;
                 continue;
@@ -296,17 +365,20 @@ impl Town {
             person.music = Some(Music::Leaves);
             self.street_watch.ended += 1;
         }
-        let playing: Vec<(u64, Geodetic, f64)> = self
-            .people
-            .iter()
-            .filter(|person| person.plays())
-            .map(|person| (person.id, person.place, person.heading_rad))
-            .collect();
+        let mut stages: Vec<Stage> = self.stalls_out().collect();
+        self.street_watch.stalls = stages.len();
+        let playing = self.people.iter().filter(|person| person.plays());
+        stages.extend(playing.map(|person| Stage {
+            id: person.id,
+            at: person.place,
+            faces_rad: person.heading_rad,
+            is_stall: false,
+        }));
         let mut taken: Vec<(u64, usize)> = self
             .people
             .iter()
             .filter_map(|person| match person.music {
-                Some(Music::Listens { to, place, .. }) => Some((to, place)),
+                Some(Music::Stops { to, place, .. }) => Some((to, place)),
                 _ => None,
             })
             .collect();
@@ -330,7 +402,7 @@ impl Town {
                         person.music = None;
                     }
                 }
-                Some(Music::Listens {
+                Some(Music::Stops {
                     to,
                     at,
                     faces_rad,
@@ -338,7 +410,7 @@ impl Town {
                     leaves_cents,
                     ..
                 }) => {
-                    let there = playing.iter().any(|(id, ..)| id == to);
+                    let there = stages.iter().any(|stage| stage.id == *to);
                     if there && talking.contains(&person.id) {
                         continue;
                     }
@@ -361,59 +433,65 @@ impl Town {
                         && person.crossing.is_none()
                         && person.at_stop.is_none()
                         && person.rest.is_none();
-                    if !free || playing.is_empty() {
+                    if !free || stages.is_empty() {
                         continue;
                     }
                     let here = person.place;
-                    let near = playing.iter().find(|(id, at, _)| {
-                        let (away_m, up_m) = apart(here, *at);
-                        person.heard != Some(*id)
-                            && away_m < rules.gathers_within_m
+                    let near = stages.iter().find(|stage| {
+                        let (away_m, up_m) = apart(here, stage.at);
+                        let within_m = if stage.is_stall {
+                            SEES_WITHIN_M
+                        } else {
+                            rules.gathers_within_m
+                        };
+                        person.heard != Some(stage.id)
+                            && away_m < within_m
                             && up_m.abs() < REACH_HEIGHT_M
                     });
-                    let Some((id, stage, ahead_rad)) = near else {
+                    let Some(stage) = near else {
                         continue;
                     };
-                    person.heard = Some(*id);
-                    let Some((for_s, leaves_cents)) = rules.listens(person.id, *id) else {
+                    person.heard = Some(stage.id);
+                    let stops = if stage.is_stall {
+                        rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
+                    } else {
+                        rules.listens(person.id, stage.id)
+                    };
+                    let Some((for_s, leaves_cents)) = stops else {
                         continue;
                     };
-                    let there = taken.iter().filter(|(to, _)| to == id).count();
-                    if there as f64 >= rules.listeners_most {
+                    let there = taken.iter().filter(|(to, _)| *to == stage.id).count();
+                    if !stage.is_stall && there as f64 >= rules.listeners_most {
                         continue;
                     }
-                    let frame = LocalFrame::at(*stage);
-                    let spot = LISTENS_AT
-                        .iter()
-                        .enumerate()
-                        .filter(|(place, _)| !taken.contains(&(*id, *place)))
-                        .map(|(place, (aside_rad, away_m))| {
-                            let way = ahead_rad + aside_rad;
-                            let (east, north) = (way.sin() * away_m, way.cos() * away_m);
-                            (place, offset(&frame, east, north, here.height_m), way)
-                        })
-                        .find(|(_, at, _)| {
+                    let spot = (0..stage.places().len())
+                        .filter(|place| !taken.contains(&(stage.id, *place)))
+                        .map(|place| (place, stage.spot(place)))
+                        .find(|(_, (at, _))| {
                             // Nobody crosses a road for it.
                             let halfway = midway(here, *at);
                             [halfway, *at].iter().all(|at| !is_on_road(stretches, *at))
                                 && !is_in_building(ground, *at)
                         });
-                    if let Some((place, at, way)) = spot {
-                        taken.push((*id, place));
-                        person.music = Some(Music::Listens {
-                            to: *id,
-                            place,
-                            at,
-                            faces_rad: way + std::f64::consts::PI,
-                            left_s: for_s,
-                            leaves_cents,
-                        });
+                    if let Some((place, spot)) = spot {
+                        taken.push((stage.id, place));
+                        self.street_watch.browsed += u32::from(stage.is_stall);
+                        person.music = Some(Music::stops(stage, place, spot, for_s, leaves_cents));
                     }
                 }
             }
         }
-        self.street_watch.playing = playing.len();
-        self.street_watch.listening = taken.len();
+        let stops_at = |stall: bool| {
+            let stops = self.people.iter().filter(|person| {
+                matches!(person.music, Some(Music::Stops { is_stall, .. }) if is_stall == stall)
+            });
+            stops.count()
+        };
+        let (listening, browsing) = (stops_at(false), stops_at(true));
+        let plays = self.people.iter().filter(|person| person.plays()).count();
+        self.street_watch.playing = plays;
+        self.street_watch.listening = listening;
+        self.street_watch.browsing = browsing;
     }
 
     /// Whether the person of a number plays on the street now.
@@ -434,7 +512,7 @@ fn midway(from: Geodetic, to: Geodetic) -> Geodetic {
 }
 
 /// Whether a place is within the walls of a building.
-fn is_in_building(ground: &GroundTiles, at: Geodetic) -> bool {
+pub(super) fn is_in_building(ground: &GroundTiles, at: Geodetic) -> bool {
     let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
     ground.built_tiles().any(|tile| {
         let near = tile.buildings.iter().filter(|building| {
@@ -469,11 +547,13 @@ impl PlayServer {
         let time = self.world_time(simulated_seconds);
         let day_hours = self.weather_model.local_day(time) as f64 * 24.0;
         let local_hours = day_hours + self.weather_model.local_hour(time);
-        let (number, plays) = self
-            .town
-            .street
-            .turn(local_hours, self.weather.outdoor_share());
-        Turn { number, plays }
+        let outdoors = self.weather.outdoor_share();
+        let (number, plays) = self.town.street.turn(local_hours, outdoors);
+        Turn {
+            number,
+            plays,
+            has_market: self.town.street.market_is_held(local_hours, outdoors),
+        }
     }
 
     /// The line of a talk that gives whoever plays a coin.

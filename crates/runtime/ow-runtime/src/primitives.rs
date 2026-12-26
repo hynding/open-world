@@ -8,6 +8,7 @@ use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::stall_mesh::push_stall;
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -707,6 +708,7 @@ pub(crate) fn figure_mesh_of(
             );
         }
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
+        StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1083,6 +1085,10 @@ pub(crate) fn figure_mesh_of(
             }
         }
     }
+    // A picture's places are for all of a mesh or for none of it.
+    if !mesh.uvs.is_empty() {
+        mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
+    }
     mesh
 }
 
@@ -1122,6 +1128,7 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
@@ -1137,6 +1144,7 @@ mod figure_tests {
                     .all(|i| (*i as usize) < mesh.positions.len())
             );
             assert_eq!(mesh.indices.len() % 3, 0);
+            assert_eq!(mesh.validate(), Ok(()), "{kind:?}");
             let low = mesh.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
             let high = mesh.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
             assert!((low + drop).abs() < 1e-4, "{kind:?} floor at {low}");

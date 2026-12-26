@@ -581,6 +581,8 @@ fn push_blob(
 fn add(mesh: &mut MeshData, part: &MeshData, at: (Vec3, Quat), scale: Vec3, color: [f32; 4]) {
     let base = mesh.positions.len() as u32;
     let (from, turned) = at;
+    // What came before may have none: they are for faces only.
+    mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
     for (position, normal) in part.positions.iter().zip(&part.normals) {
         let here = Vec3::new(position[0], position[1], position[2]).mul_elements(scale);
         let placed = from + turned.rotate(here);

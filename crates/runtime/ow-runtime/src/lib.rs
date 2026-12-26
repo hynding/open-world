@@ -32,6 +32,7 @@ mod seats;
 mod server;
 mod server_board;
 mod simulation;
+mod stall_mesh;
 pub mod test_scene;
 mod voice_relay;
 mod wild;

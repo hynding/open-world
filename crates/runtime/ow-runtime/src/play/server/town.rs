@@ -15,6 +15,7 @@ mod crossing;
 mod grip;
 mod knock;
 mod law;
+mod market;
 mod onward;
 mod property;
 mod riders;
@@ -45,6 +46,7 @@ use crate::{ServerContext, spawn_replicated};
 use buskers::Music;
 use company::{Hired, Passenger};
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
+use market::Market;
 use onward::Onward;
 use ow_agents::{
     Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, StreetRules,
@@ -181,6 +183,8 @@ struct ShopUnit {
     /// The last turn in which it was seen to whether someone plays outside,
     /// since a player came near.
     busked: Option<u64>,
+    /// Whether it is a stall of a market.
+    is_stall: bool,
 }
 
 /// A place on a road where someone may be out walking.
@@ -249,8 +253,10 @@ struct Person {
     rested_at: Option<Geodetic>,
     /// What they have to do with music on the street.
     music: Option<Music>,
-    /// Whoever they last heard play.
+    /// Whoever they last heard play, or the stall they last looked at.
     heard: Option<u64>,
+    /// Whether they came for a market.
+    at_market: bool,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -291,6 +297,10 @@ pub(super) struct Town {
     street: StreetRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
+    /// The markets that can be held.
+    markets: Vec<Market>,
+    /// The tiles that were looked over for where one can be.
+    looked_for_markets: BTreeSet<TileId>,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
@@ -443,6 +453,8 @@ impl Town {
             regard,
             street,
             street_watch: StreetWatch::default(),
+            markets: Vec::new(),
+            looked_for_markets: BTreeSet::new(),
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
@@ -688,7 +700,7 @@ impl Town {
                 .map_or(person.place.to_ecef(), |slot| slot.home);
             let stays = !PlayServer::is_ceded(ceded, home)
                 && away <= VANISH_BEYOND_M
-                && (wanted_out || person.plays() || away <= INDOORS_BEYOND_M);
+                && (wanted_out || person.plays() || person.at_market || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
                 if let Some(slot) = slot {
@@ -749,6 +761,7 @@ impl Town {
                         rested_at: None,
                         music: None,
                         heard: None,
+                        at_market: false,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -789,6 +802,11 @@ impl Town {
                 }
             }
         }
+        for market in &mut self.markets {
+            if gone.contains(&market.tile) {
+                market.clear(physics);
+            }
+        }
         self.people.retain_mut(|person| {
             let leaves = gone.contains(&person.tile) && person.hired.is_none();
             if leaves {
@@ -826,6 +844,7 @@ impl Town {
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
                             entities: Vec::new(),
                             busked: None,
+                            is_stall: false,
                         });
                         self.shops.len() - 1
                     }
@@ -837,6 +856,9 @@ impl Town {
         for tile in &gone {
             self.stretches.remove(tile);
         }
+        // What has arrived may be the shops or the houses beside a footpath
+        // that was looked over before.
+        self.looked_for_markets = self.markets.iter().map(|market| market.tile).collect();
         self.since_populated = POPULATE_EVERY_TICKS;
         self.settled = here;
         true
@@ -1222,6 +1244,25 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
+            let market = self.town.set_markets_out(
+                turn.has_market,
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some((stalls, at)) = market {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a market of {stalls} stalls is held at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
             self.town
                 .set_buskers_out(&turn, &players, &self.ceded, &self.ground, context.world);
         }

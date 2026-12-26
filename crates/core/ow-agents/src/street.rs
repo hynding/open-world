@@ -34,13 +34,41 @@ rule_struct! {
         tip_share: 0.4,
         /// What they leave, in dollars, and what a player does.
         tip_dollars: 1.0,
+        /// 1 has markets held; 0 has none.
+        markets: 1.0,
+        /// How many days a week they are held: Saturday first, then Wednesday,
+        /// Sunday, Friday, Thursday, Tuesday and Monday.
+        market_days_a_week: 2.0,
+        /// The hour of the day from which stalls are out.
+        market_from_hour: 8.0,
+        /// The hour of the day at which they are taken in.
+        market_until_hour: 14.0,
+        /// They are held while at least this share of those who would be out
+        /// are not kept in by the weather, from 0 to 1.
+        market_weather: 0.5,
+        /// The fewest shops there are along the street of a market.
+        market_shops_least: 5.0,
+        /// The share of those who walk by a stall that stop at it, from 0 to
+        /// 1.
+        browser_share: 0.4,
+        /// The shortest that someone looks a stall over, in seconds.
+        browses_least_s: 8.0,
+        /// The longest that someone looks a stall over, in seconds.
+        browses_most_s: 35.0,
+        /// The share of stalls with somebody at them who came for the market,
+        /// from 0 to 1.
+        visitors_per_stall: 0.8,
     }
 }
+
+/// How early each day of the week becomes a market day as there are more of
+/// them, from Thursday on.
+const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
 
 impl StreetRules {
     /// Which turn at playing it is, counted from long ago, and whether anyone
     /// plays then. `local_hours` counts the hours of local time from the same
-    /// moment always, and `outdoor_share` is how many the weather lets out, 0
+    /// moment always, 1 January 1970, and `outdoor_share` is how many the weather lets out, 0
     /// to 1.
     pub fn turn(&self, local_hours: f64, outdoor_share: f64) -> (u64, bool) {
         let turn = (local_hours / self.busker_hours.max(0.1)).floor().max(0.0) as u64;
@@ -71,6 +99,28 @@ impl StreetRules {
         Some((for_s, cents))
     }
 
+    /// Whether markets are held at a moment of local time, given as in
+    /// [`Self::turn`].
+    pub fn market_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        // The days are counted from a Thursday.
+        let weekday = (local_hours / 24.0).floor().rem_euclid(7.0) as usize;
+        let place = MARKET_DAYS.get(weekday).copied().unwrap_or(f64::MAX);
+        let hour = local_hours.rem_euclid(24.0);
+        self.markets >= 0.5
+            && place < self.market_days_a_week
+            && (self.market_from_hour..self.market_until_hour).contains(&hour)
+            && outdoor_share >= self.market_weather
+    }
+
+    /// Whether someone with a number stops at the stall of another, and if so
+    /// for how long, in seconds.
+    pub fn browses(&self, who: u64, stall: u64) -> Option<f64> {
+        let mut rng = SeededRng::new(who).fork(stall);
+        let least_s = self.browses_least_s.max(0.0);
+        (rng.next_f64() < self.browser_share)
+            .then(|| rng.range(least_s, self.browses_most_s.max(least_s + 1.0)))
+    }
+
     /// What one coin is worth, in cents.
     pub fn tip_cents(&self) -> i64 {
         (self.tip_dollars.max(0.0) * 100.0).round() as i64
@@ -96,6 +146,23 @@ mod tests {
             ..rules
         };
         assert!(!quiet.turn(noon, 1.0).1);
+    }
+
+    #[test]
+    fn markets_are_held_on_saturday_and_wednesday_mornings() {
+        let rules = StreetRules::default();
+        // 21 December 2024 was a Saturday, 20,078 days after the first.
+        let days: Vec<bool> = (20_078..20_085)
+            .map(|day| rules.market_is_held(f64::from(day) * 24.0 + 10.0, 1.0))
+            .collect();
+        assert_eq!(days, [true, false, false, false, true, false, false]);
+        assert!(!rules.market_is_held(20_078.0 * 24.0 + 15.0, 1.0));
+        assert!(!rules.market_is_held(20_078.0 * 24.0 + 10.0, 0.2));
+        let daily = StreetRules {
+            market_days_a_week: 7.0,
+            ..rules
+        };
+        assert!((0..7).all(|day| daily.market_is_held(f64::from(day) * 24.0 + 9.0, 1.0)));
     }
 
     #[test]
