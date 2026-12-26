@@ -54,6 +54,7 @@ mod drive_lead;
 mod equipment;
 mod fence;
 mod fetch;
+mod film;
 mod fire;
 mod fishing;
 mod garage;
@@ -147,6 +148,7 @@ pub use fence::{
     check_power_pole,
 };
 pub use fetch::{FetchReport, check_fetch};
+pub use film::{FilmReport, check_film};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};

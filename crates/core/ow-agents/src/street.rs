@@ -75,6 +75,24 @@ rule_struct! {
         /// The share of those who walk by a concert that stay for some of it,
         /// from 0 to 1.
         concert_share: 0.4,
+        /// 1 has films shot in the streets that have markets; 0 has none.
+        films: 1.0,
+        /// How many days a week one is shot: Tuesday first, then Monday, Friday,
+        /// Wednesday, Thursday, Sunday and Saturday.
+        film_days_a_week: 2.0,
+        /// The hour of the day from which the crew is there.
+        film_from_hour: 9.0,
+        /// The hour of the day at which it leaves.
+        film_until_hour: 16.0,
+        /// One is shot while at least this share of those who would be out are not
+        /// kept in by the weather, from 0 to 1.
+        film_weather: 0.7,
+        /// How many people have stopped to watch when it begins.
+        film_crowd: 10.0,
+        /// How long a take is that a player is in, in seconds.
+        film_take_s: 20.0,
+        /// What a player gets for it, in dollars.
+        film_pays_dollars: 60.0,
         /// The shortest that someone stays, in seconds.
         stays_least_s: 60.0,
         /// The longest that someone stays, in seconds.
@@ -87,6 +105,8 @@ rule_struct! {
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
 /// The same for the days of concerts.
 const CONCERT_DAYS: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 6.0, 5.0, 4.0];
+/// The same for the days films are shot.
+const FILM_DAYS: [f64; 7] = [4.0, 2.0, 6.0, 5.0, 1.0, 0.0, 3.0];
 
 /// Whether the day of a moment is among so many a week, by their order.
 fn is_one_of_the_days(local_hours: f64, order: &[f64; 7], days_a_week: f64) -> bool {
@@ -147,6 +167,19 @@ impl StreetRules {
             && (self.concert_from_hour..self.concert_until_hour)
                 .contains(&local_hours.rem_euclid(24.0))
             && outdoor_share >= self.concert_weather
+    }
+
+    /// Whether films are shot at a moment of local time, given as in [`Self::turn`].
+    pub fn film_is_shot(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.films >= 0.5
+            && is_one_of_the_days(local_hours, &FILM_DAYS, self.film_days_a_week)
+            && (self.film_from_hour..self.film_until_hour).contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.film_weather
+    }
+
+    /// What a player gets for being in one, in cents.
+    pub fn film_pay_cents(&self) -> i64 {
+        (self.film_pays_dollars.max(0.0) * 100.0).round() as i64
     }
 
     /// Whether someone with a number stays for some of the concert of another,
@@ -223,6 +256,19 @@ mod tests {
         assert!(!held(20_076, 12.0) && !held(20_077, 18.0));
         let stay = (0..1_000).filter_map(|who| rules.stays(who, 7)).count();
         assert!((330..470).contains(&stay), "{stay}");
+    }
+
+    #[test]
+    fn films_are_shot_on_mondays_and_tuesdays() {
+        let rules = StreetRules::default();
+        // 23 December 2024 was a Monday, 20,080 days after the first.
+        let days: Vec<bool> = (20_078..20_085)
+            .map(|day| rules.film_is_shot(f64::from(day) * 24.0 + 10.0, 1.0))
+            .collect();
+        assert_eq!(days, [false, false, true, true, false, false, false]);
+        assert!(!rules.film_is_shot(20_080.0 * 24.0 + 20.0, 1.0));
+        assert!(!rules.film_is_shot(20_080.0 * 24.0 + 10.0, 0.1));
+        assert_eq!(rules.film_pay_cents(), 6_000);
     }
 
     #[test]

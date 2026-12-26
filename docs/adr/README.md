@@ -161,3 +161,4 @@ core crate, and any exception to the engineering standards.
 | [0204](0204-measures-are-turned-as-they-are-drawn.md) | Measures are turned into feet and miles as they are drawn |
 | [0205](0205-water-mains-burst-under-the-road.md) | Water mains burst under the road, and lifts go on without the mains |
 | [0206](0206-tsunamis-and-phones-without-a-signal.md) | Tsunami advisories, and phones without a signal |
+| [0207](0207-film-crews-take-the-place-of-a-stage.md) | Film crews take the place of a stage |

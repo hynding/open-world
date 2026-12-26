@@ -16,6 +16,7 @@ mod client;
 mod devices;
 pub mod earth;
 mod fairground;
+mod film_set_mesh;
 mod fire_engine_mesh;
 mod helicopter_mesh;
 mod jet_ski_mesh;

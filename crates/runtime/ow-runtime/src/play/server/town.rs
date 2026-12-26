@@ -13,6 +13,7 @@ mod buskers;
 mod company;
 mod concert;
 mod crossing;
+mod film;
 mod grip;
 mod knock;
 mod law;
@@ -30,6 +31,7 @@ pub use brawl::StrikeWatch;
 pub use buskers::StreetWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
+pub(super) use film::Extra;
 pub use knock::ConflictWatch;
 pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
@@ -1333,7 +1335,8 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
-            if turn.has_market || turn.has_concert {
+            let on_stage = turn.on_stage();
+            if turn.has_market || on_stage.is_some() {
                 self.town
                     .look_for_markets(&players, &self.ceded, &self.ground);
             }
@@ -1355,7 +1358,7 @@ impl PlayServer {
                 );
             }
             let concert = self.town.set_concerts_up(
-                turn.has_concert,
+                on_stage,
                 &players,
                 &self.ceded,
                 &self.ground,
@@ -1367,7 +1370,11 @@ impl PlayServer {
                     Severity::Info,
                     "play",
                     &format!(
-                        "a band plays to {people} people at {:.5}, {:.5}",
+                        "{} {people} people at {:.5}, {:.5}",
+                        match on_stage {
+                            Some(buskers::StageKind::Film) => "a film crew shoots a scene before",
+                            _ => "a band plays to",
+                        },
                         at.latitude_deg(),
                         at.longitude_deg()
                     ),

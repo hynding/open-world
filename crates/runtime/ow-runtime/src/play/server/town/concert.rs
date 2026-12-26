@@ -1,13 +1,16 @@
 //! Concerts: on some evenings a band plays on a stage in a street that has
 //! markets on other days.
 //!
-//! Many have come when it begins. Others who walk by stay for some of it.
+//! Many have come when it begins. Others who walk by stay for some of it. A film crew
+//! sets up in the same place on other days.
 
 use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road};
+use super::film::SET_M;
 use super::market::{LEVEL_WITHIN_M, is_by_tree, solid_of};
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, offset, on_the_street,
 };
+use crate::film_set_mesh::film_set_solids;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::spawn_replicated;
@@ -65,7 +68,7 @@ impl Concert {
 }
 
 impl Town {
-    /// The bands that play now.
+    /// The bands that play and the films that are shot now.
     pub(super) fn concerts_on(&self) -> impl Iterator<Item = Stage> {
         self.concerts
             .iter()
@@ -73,19 +76,19 @@ impl Town {
             .map(|concert| concert.stage)
     }
 
-    /// Puts the stages near `players` up when concerts are to be held, and
+    /// Puts the stages near `players` up when there is something `on`, and
     /// takes them down after. Nobody sees either happen. Returns where one was
     /// put up and how many came, if one was.
     pub(super) fn set_concerts_up(
         &mut self,
-        is_held: bool,
+        on: Option<StageKind>,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Option<(usize, Geodetic)> {
-        if is_held {
+        if on.is_some() {
             self.look_for_stages(ceded, ground);
         }
         let mut put_up = None;
@@ -99,6 +102,7 @@ impl Town {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
             let is_up = !concert.entities.is_empty();
+            let is_held = on.is_some_and(|kind| !is_up || kind == concert.stage.kind);
             let first_seen = concert.seen.is_none();
             concert.seen = (near_m < APPEAR_WITHIN_M).then_some(is_held);
             let is_there = self.stretches.contains_key(&concert.tile);
@@ -111,10 +115,20 @@ impl Town {
                 && near_m < APPEAR_WITHIN_M
                 && (first_seen || unseen)
             {
+                concert.stage.kind = on.unwrap_or(concert.stage.kind);
                 let stage = concert.stage;
-                concert.solid =
-                    solid_of(physics, stage.at, stage.faces_rad, &stage_solids(STAGE_M));
-                let shown = self.put_up(&stage, world);
+                let is_film = stage.kind == StageKind::Film;
+                let solids: &[(Vec3, Vec3)] = if is_film {
+                    &film_set_solids(SET_M)
+                } else {
+                    &stage_solids(STAGE_M)
+                };
+                concert.solid = solid_of(physics, stage.at, stage.faces_rad, solids);
+                let shown = if is_film {
+                    self.set_scene(&stage, world)
+                } else {
+                    self.put_up(&stage, world)
+                };
                 if let Some(concert) = self.concerts.get_mut(index) {
                     concert.entities = shown;
                 }
@@ -242,7 +256,11 @@ impl Town {
     /// Puts those who have come before a stage. Returns how many there are.
     fn crowd_comes(&mut self, stage: &Stage, ground: &GroundTiles, world: &mut World) -> usize {
         let mut came: Vec<Person> = Vec::new();
-        for place in 0..self.street.concert_crowd.max(0.0) as usize {
+        let come = match stage.kind {
+            StageKind::Film => self.street.film_crowd,
+            _ => self.street.concert_crowd,
+        };
+        for place in 0..come.max(0.0) as usize {
             // Not every place is taken.
             let mut rng = SeededRng::new(stage.id).fork(place as u64 + 100);
             let (id, is_taken) = (rng.next_u64(), rng.next_f64() < 0.85);

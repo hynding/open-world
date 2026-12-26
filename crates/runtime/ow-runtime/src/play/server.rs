@@ -450,6 +450,8 @@ struct Player {
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
     hoist: Option<lifts::LiftRide>,
+    /// The film they are or were in last.
+    extra: Option<town::Extra>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -1528,6 +1530,7 @@ impl PlayServer {
                 sits: None,
                 bus: None,
                 hoist: None,
+                extra: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 fall: None,
@@ -2101,6 +2104,10 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_lift(peer) {
             return;
         }
+        let seconds = context.clock.simulated_seconds();
+        if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
+            return;
+        }
         if self.use_bus(peer, context) {
             return;
         }
@@ -2318,6 +2325,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.lift_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.film_prompt(player, seconds) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player) {
@@ -3091,6 +3101,7 @@ impl ServerModule for PlayServer {
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);
             self.step_lifts(dt, &inputs, context);
+            self.step_extras(dt, context);
         });
         context.timed("play.walk", |context| {
             self.settle_ladders();

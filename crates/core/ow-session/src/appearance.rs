@@ -208,11 +208,15 @@ pub enum StandIn {
     /// The stub of a hydrant that has been knocked off, with water shooting up out of
     /// it. Its height is that of the water.
     BrokenHydrant,
+    /// What a film crew has set up in a street, open towards -Z: a painted wall, a
+    /// camera on rails, lamps and a screen. The size is width, height and depth; the
+    /// origin is on the ground under its middle.
+    FilmSet,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 68] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -280,6 +284,7 @@ impl StandIn {
         Self::Snake,
         Self::SnakeRattling,
         Self::BrokenHydrant,
+        Self::FilmSet,
     ];
 }
 

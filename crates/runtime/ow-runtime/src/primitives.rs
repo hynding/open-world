@@ -4,6 +4,7 @@ use crate::bike_mesh::push_bike;
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_police_car};
+use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
@@ -897,6 +898,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
+        StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
         StandIn::Cone => push_cone(&mut mesh, size, floor, color),
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),

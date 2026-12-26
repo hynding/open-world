@@ -112,6 +112,8 @@ pub(super) enum StageKind {
     Stall,
     /// A band.
     Concert,
+    /// A film crew at work.
+    Film,
 }
 
 /// Someone who plays, a stall or a band: what people stop for.
@@ -130,7 +132,7 @@ impl Stage {
         match self.kind {
             StageKind::Guitar => LISTENS_AT.len(),
             StageKind::Stall => STANDS_AT.len(),
-            StageKind::Concert => CROWD_ROWS * CROWD_ACROSS,
+            StageKind::Concert | StageKind::Film => CROWD_ROWS * CROWD_ACROSS,
         }
     }
 
@@ -140,7 +142,7 @@ impl Stage {
         let known: &[(f64, f64)] = match self.kind {
             StageKind::Guitar => &LISTENS_AT,
             StageKind::Stall => &STANDS_AT,
-            StageKind::Concert => return in_the_crowd(place),
+            StageKind::Concert | StageKind::Film => return in_the_crowd(place),
         };
         known.get(place).copied().unwrap_or((0.0, 2.0))
     }
@@ -222,6 +224,12 @@ pub struct StreetWatch {
     pub crowd: usize,
     /// How many times someone from the street has joined them.
     pub joined: u32,
+    /// How many times a film crew has set up.
+    pub shoots: u32,
+    /// How many stand and watch one now.
+    pub watching: usize,
+    /// How many times a player was in the scene to its end.
+    pub extras: u32,
 }
 
 /// A moment on the streets, as it matters to whoever plays there.
@@ -233,6 +241,20 @@ pub(super) struct Turn {
     pub(super) has_market: bool,
     /// Whether concerts are.
     pub(super) has_concert: bool,
+    /// Whether films are shot.
+    pub(super) has_film: bool,
+}
+
+impl Turn {
+    /// What stands in the streets that have markets, if anything does.
+    pub(super) fn on_stage(&self) -> Option<StageKind> {
+        if self.has_concert {
+            Some(StageKind::Concert)
+        } else {
+            // The stalls are where the crew would be.
+            (self.has_film && !self.has_market).then_some(StageKind::Film)
+        }
+    }
 }
 
 /// The number of a shop that buskers are chosen by.
@@ -499,7 +521,7 @@ impl Town {
                         let within_m = match stage.kind {
                             StageKind::Guitar => rules.gathers_within_m,
                             StageKind::Stall => SEES_WITHIN_M,
-                            StageKind::Concert => HEARS_WITHIN_M,
+                            StageKind::Concert | StageKind::Film => HEARS_WITHIN_M,
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
@@ -514,7 +536,7 @@ impl Town {
                         StageKind::Stall => {
                             rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
-                        StageKind::Concert => {
+                        StageKind::Concert | StageKind::Film => {
                             rules.stays(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
                     };
@@ -552,6 +574,7 @@ impl Town {
         self.street_watch.listening = stops_at(StageKind::Guitar);
         self.street_watch.browsing = stops_at(StageKind::Stall);
         self.street_watch.crowd = stops_at(StageKind::Concert);
+        self.street_watch.watching = stops_at(StageKind::Film);
         let plays = self.people.iter().filter(|person| person.plays()).count();
         self.street_watch.playing = plays;
     }
@@ -639,6 +662,7 @@ impl PlayServer {
             plays,
             has_market: self.town.street.market_is_held(local_hours, outdoors),
             has_concert: self.town.street.concert_is_held(local_hours, outdoors),
+            has_film: self.town.street.film_is_shot(local_hours, outdoors),
         }
     }
 
