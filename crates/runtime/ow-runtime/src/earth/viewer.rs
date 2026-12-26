@@ -2207,7 +2207,9 @@ impl ClientModule for EarthViewer {
                 context.ports,
                 eye,
                 elapsed,
-                weather.map_or((0.0, 0.0), |now| (now.wetness, now.rain_mm_h)),
+                weather.map_or((0.0, 0.0, light.haze_color), |now| {
+                    (now.wetness, now.rain_mm_h, light.haze_color)
+                }),
                 (
                     &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
