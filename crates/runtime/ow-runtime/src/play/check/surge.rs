@@ -101,6 +101,8 @@ fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
     expect(warned.tsunamis == 1 && warned.rise_m == 0.0, || {
         format!("the sea should be at its level yet: {warned:?}")
     })?;
+    let before_m = session.status().sea_level_m;
+    let mut shown_m = before_m;
     let (mut least_m, mut most_m) = (0.0_f64, 0.0_f64);
     let parts = 60;
     for _ in 0..parts {
@@ -110,9 +112,13 @@ fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
         )?;
         let rise_m = watch(&session).rise_m;
         (least_m, most_m) = (least_m.min(rise_m), most_m.max(rise_m));
+        shown_m = shown_m.min(session.status().sea_level_m);
     }
     expect(least_m < -0.8 && (1.8..2.01).contains(&most_m), || {
         format!("the sea went from {least_m:.2} m to {most_m:.2} m")
+    })?;
+    expect(before_m - shown_m > 0.8, || {
+        format!("the sea is shown at {shown_m:.2} m, and at {before_m:.2} m before")
     })?;
     let after = watch(&session);
     expect(after.rise_m == 0.0 && !after.shown, || {
