@@ -30,8 +30,10 @@ const OVER_M: f64 = 0.03;
 /// Someone on the way up or over something.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Climb {
-    from: DVec3,
-    to: DVec3,
+    /// How far it goes from beginning to end, in metres. Where it began is
+    /// not kept, because whoever climbs may be given a new place to measure
+    /// from at every step.
+    go: DVec3,
     /// The unit direction over the edge, level.
     pub(crate) way: DVec3,
     lasts_s: f64,
@@ -96,10 +98,8 @@ impl Climb {
         }
         let is_vault = rise_m <= rules.vault_height_m;
         let speed_m_s = rules.climb_speed_m_s.max(0.1) * if is_vault { VAULT_FASTER } else { 1.0 };
-        let to = from + way * on_m + DVec3::new(0.0, rise_m, 0.0);
         Some(Self {
-            from,
-            to,
+            go: way * on_m + DVec3::new(0.0, rise_m, 0.0),
             way,
             lasts_s: (rise_m / speed_m_s).max(SHORTEST_S),
             for_s: 0.0,
@@ -110,12 +110,19 @@ impl Climb {
 
     /// How much higher its end is than its beginning, in metres.
     pub(crate) fn rise_m(&self) -> f64 {
-        self.to.y - self.from.y
+        self.go.y
     }
 
-    /// Goes on for `dt` seconds, and returns where the feet are then.
-    pub(crate) fn after(&mut self, dt: f64) -> DVec3 {
+    /// Goes on for `dt` seconds, and returns how far that takes someone, in
+    /// metres.
+    pub(crate) fn step(&mut self, dt: f64) -> DVec3 {
+        let before = self.gone();
         self.for_s = (self.for_s + dt).min(self.lasts_s);
+        self.gone() - before
+    }
+
+    /// How far someone has come since it began, in metres.
+    fn gone(&self) -> DVec3 {
         let share = self.for_s / self.lasts_s;
         let eased = |share: f64| {
             let share = share.clamp(0.0, 1.0);
@@ -123,8 +130,7 @@ impl Climb {
         };
         let up = eased(share / IS_UP_AT);
         let over = eased((share - GOES_OVER_AT) / (1.0 - GOES_OVER_AT));
-        let go = self.to - self.from;
-        self.from + flat(go) * over + DVec3::new(0.0, go.y * up, 0.0)
+        flat(self.go) * over + DVec3::new(0.0, self.go.y * up, 0.0)
     }
 
     pub(crate) fn is_done(&self) -> bool {

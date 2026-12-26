@@ -11,8 +11,10 @@ const FACE: u32 = 4;
 const ROUNDED: f32 = 0.72;
 /// How far a corner may be knocked in, as a share of the way to the middle.
 const KNOCKED: f32 = 0.2;
-/// How many quads a heap has along its width and its depth.
-const HEAP: (u32, u32) = (18, 10);
+/// How many quads a heap has for each metre along its width and its depth, and
+/// the fewest and the most there are along each.
+const HEAP_PER_M: f32 = 1.4;
+const HEAP: ((u32, u32), (u32, u32)) = ((8, 18), (6, 10));
 /// How far the lumps of a heap stand out, as a share of its height.
 const LUMPS: f32 = 0.16;
 /// How much less far its toe reaches at the sides, as a share of its depth.
@@ -97,7 +99,11 @@ fn heap_height(across: f32, back: f32) -> f32 {
 
 /// Adds a heap of earth `size` metres large, highest towards +Z.
 pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
-    let (wide, deep) = HEAP;
+    let quads = |long_m: f32, (least, most): (u32, u32)| {
+        // An even number, for one row to run along the middle.
+        ((long_m * HEAP_PER_M) as u32 / 2 * 2).clamp(least, most)
+    };
+    let (wide, deep) = (quads(size.x, HEAP.0), quads(size.z, HEAP.1));
     let mut rng = SeededRng::new(u64::from(size.x.to_bits()));
     let mut places = Vec::new();
     for row in 0..=deep {

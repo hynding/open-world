@@ -319,9 +319,9 @@ impl Character {
             self.mode = Mode::Falling;
             return;
         }
-        let before = self.position;
-        self.position = climb.after(dt);
-        self.velocity = (self.position - before) / dt;
+        let went = climb.step(dt);
+        self.position += went;
+        self.velocity = went / dt;
         self.turn_toward(climb.way, dt);
         if !climb.is_done() {
             self.climb = Some(climb);

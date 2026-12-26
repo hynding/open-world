@@ -55,6 +55,9 @@ fn goes_at_it(session: &mut Session) -> Result<(Option<StandIn>, f64, f64), Stri
         if moment.activity == PlayerActivity::Climbing {
             drawn = moment.figure;
             steps += 1;
+        } else if steps > 0 && moment.activity == PlayerActivity::OnFoot {
+            // Up: no farther, or they run off the other side.
+            session.set(|input| input.forward = 0.0);
         }
         last = moment;
     }

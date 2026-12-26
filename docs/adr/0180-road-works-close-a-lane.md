@@ -11,7 +11,7 @@ The map says nothing of where works are, and they change by the week.
 
 - Works are put on main roads that have a lane to spare each way, so that no
   road is ever shut. Each such road has works in 6 of 100 weeks, chosen by its
-  number and the week, so that every player and every server sees the same.
+  number and the week. Of two within 350 metres only one is set up.
 - The lane by the edge is closed for 36 metres: a slanting row of cones, a
   barrier with lamps, cones along the lane, new asphalt and gravel behind them,
   and a sign 22 metres before. They keep off junctions and bus stops.
