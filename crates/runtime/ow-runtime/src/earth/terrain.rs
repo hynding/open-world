@@ -58,6 +58,16 @@ const MEAN_TIDE_M: f64 = 0.79;
 /// Water that goes with the tide is drawn over ground lower than this far above
 /// that level, in metres: the highest tides reach 1.4 m over it.
 const TIDE_REACH_M: f64 = 1.7;
+/// The ground between so low and so high is drawn as sand the sea has wetted, in
+/// metres above the ellipsoid, and it takes so many metres up or down to fade in.
+const WET_SAND_M: (f64, f64) = (-4.0, 1.7);
+const WET_FADES_M: f64 = 0.7;
+/// The colour of that sand, as a picture has it: red, green, blue, and nothing.
+const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
+/// It lies no farther than this from ground as low as the open sea's, both in
+/// metres.
+const SEA_WITHIN_M: f64 = 60.0;
+const SEA_BESIDE_M: f64 = -0.9;
 /// A change of the tide smaller than this is not worth drawing, in metres.
 const TIDE_SEEN_M: f64 = 0.005;
 /// Ground this near the sea's level, in metres, with only such ground around
@@ -229,17 +239,65 @@ pub(crate) struct MadeTile {
     file_bytes: u64,
 }
 
+/// Colours the strand of a tile, where the tide comes and goes, as wet sand. The
+/// picture from above was taken with the sea over it, and shows water there.
+fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
+    let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
+    let last = i32::from(tile.samples().max(2)) - 1;
+    let step_m = across_m / f64::from(last);
+    let (lowest, _) = tile.height_range_m();
+    if tile.id().level < TIDE_FROM_LEVEL || f64::from(lowest) > SEA_BESIDE_M {
+        return;
+    }
+    // Only beside the open sea: a marsh that lies as low is no strand.
+    let reach = (SEA_WITHIN_M / step_m).ceil().max(1.0) as i32;
+    let side = last + 1;
+    let by_sea: Vec<bool> = (0..side * side)
+        .map(|at| {
+            let (column, row) = (at % side, at / side);
+            (row - reach..=row + reach).any(|row| {
+                (column - reach..=column + reach)
+                    .any(|column| f64::from(tile.height_m(column, row)) < SEA_BESIDE_M)
+            })
+        })
+        .collect();
+    let (width, height) = (picture.width.max(1), picture.height.max(1));
+    let pixels = picture.pixels.as_chunks_mut::<4>().0;
+    for (at, pixel) in pixels.iter_mut().enumerate() {
+        let (x, y) = (at as u32 % width, at as u32 / width);
+        let u = (f64::from(x) + 0.5) / f64::from(width);
+        let v = 1.0 - (f64::from(y) + 0.5) / f64::from(height);
+        let cell = |share: f64| (share * f64::from(last)).round() as i32;
+        if !by_sea
+            .get((cell(v) * side + cell(u)) as usize)
+            .is_some_and(|by_sea| *by_sea)
+        {
+            continue;
+        }
+        let ground_m = tile.sample_height_m(u, v);
+        let (from, to) = WET_SAND_M;
+        let wet = ((ground_m - from) / WET_FADES_M)
+            .min((to - ground_m) / WET_FADES_M)
+            .clamp(0.0, 1.0);
+        for (channel, sand) in pixel.iter_mut().zip(WET_SAND) {
+            let was = f64::from(*channel);
+            *channel = (was + (sand - was) * wet).round() as u8;
+        }
+    }
+}
+
 /// The picture of a tile as the land looks with this growth, or why it could
 /// not be read.
 fn picture_of(
     codec: &dyn CodecPort,
-    imagery: &[u8],
+    tile: &TerrainTile,
     growth: Growth,
 ) -> Result<TextureData, String> {
     let mut picture = codec
-        .decode_image(imagery, MAX_PICTURE_SIZE_PX)
+        .decode_image(tile.imagery(), MAX_PICTURE_SIZE_PX)
         .map_err(|error| error.to_string())?;
     color_ground(&mut picture.pixels, growth);
+    color_strand(&mut picture, tile);
     Ok(picture)
 }
 
@@ -265,8 +323,8 @@ fn make(
     let water = water_of(drawn);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
-        let picture = (!tile.imagery().is_empty())
-            .then(|| picture_of(codec.as_ref(), tile.imagery(), growth));
+        let picture =
+            (!tile.imagery().is_empty()).then(|| picture_of(codec.as_ref(), &tile, growth));
         Step::Done(Ok(MadeTile {
             ground: Placeable {
                 center: mesh.center,
@@ -699,12 +757,12 @@ impl TerrainLayer {
             .held()
             .filter(|(_, drawn, _)| drawn.is_faded(growth))
             .max_by_key(|(_, _, is_shown)| *is_shown)
-            .map(|(id, drawn, _)| (id, drawn.tile.imagery().to_vec()));
-        if let Some((id, imagery)) = next {
+            .map(|(id, drawn, _)| (id, drawn.tile.clone()));
+        if let Some((id, tile)) = next {
             let codec = Arc::clone(&ports.codec);
             let job = ports.task.spawn(
                 REPAINT_PRIORITY,
-                Box::new(move || Box::new(picture_of(codec.as_ref(), &imagery, growth))),
+                Box::new(move || Box::new(picture_of(codec.as_ref(), &tile, growth))),
             );
             self.repainting = Some((job, id, growth.grass));
         }
@@ -793,6 +851,44 @@ mod tests {
                 assert_eq!(one.turns.map(|turns| turns * times), other.turns);
                 assert_eq!(one.period_s, other.period_s);
             }
+        }
+    }
+
+    /// The middle of the picture of a tile near the coast whose ground is at
+    /// `middle_m` there and falls to the west to `west_m`, blue all over before.
+    fn middle_of_strand(west_m: f32, middle_m: f32) -> [u8; 4] {
+        const SAMPLES: u16 = 17;
+        const PIXELS: u32 = 33;
+        let tile = TerrainTile::new(
+            TileId::containing(PATCH_LEVEL, 0.594, -2.068),
+            SAMPLES,
+            (0..19 * 19)
+                .map(|at| (at % 19 - 1) as f32 / 8.0)
+                .map(|along| west_m + (middle_m - west_m) * along)
+                .collect(),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut picture = TextureData {
+            width: PIXELS,
+            height: PIXELS,
+            format: ow_port_render::TextureFormat::Rgba8Srgb,
+            pixels: [20, 40, 90, 255].repeat((PIXELS * PIXELS) as usize),
+            repeat: false,
+        };
+        color_strand(&mut picture, &tile);
+        let middle = (PIXELS * PIXELS / 2 * 4) as usize;
+        [0, 1, 2, 3].map(|channel| picture.pixels[middle + channel])
+    }
+
+    #[test]
+    fn the_strand_is_sand_where_the_picture_shows_the_sea() {
+        let [red, _, blue, _] = middle_of_strand(-6.0, 0.4);
+        assert!(red > 130 && blue < 110, "{red} {blue}");
+        // The land behind the beach, the deep sea and a marsh stay as they are.
+        for (west_m, middle_m) in [(-6.0, 3.0), (-20.0, -12.0), (0.2, 0.6)] {
+            let kept = middle_of_strand(west_m, middle_m);
+            assert_eq!(kept, [20, 40, 90, 255], "{west_m} {middle_m}");
         }
     }
 }
