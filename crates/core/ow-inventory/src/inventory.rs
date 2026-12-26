@@ -113,7 +113,8 @@ impl Inventory {
                     .get(&stack.item)
                     .map(|item| item.mass_kg * f64::from(stack.count))
             })
-            .sum()
+            // A sum of nothing would be a zero below zero, and be shown so.
+            .fold(0.0, |all, mass_kg| all + mass_kg)
     }
 
     /// Adds `count` of an item, if the catalogue knows it and it can be
@@ -310,6 +311,7 @@ mod tests {
     fn items_are_added_counted_weighed_and_removed() {
         let catalogue = Catalogue::built_in();
         let mut bag = Inventory::new(0, 20.0);
+        assert_eq!(format!("{:.1}", bag.mass_kg(&catalogue)), "0.0");
         bag.add("water", 2, &catalogue).unwrap();
         bag.add("rope", 1, &catalogue).unwrap();
         bag.add("water", 1, &catalogue).unwrap();
