@@ -5,7 +5,7 @@
 //! they can walk on up.
 
 use super::traversal::walk_to;
-use super::{Coast, RATE_HZ, STAIR_STEPS, Session, expect};
+use super::{Coast, RATE_HZ, STAIR_STEPS, Session, coast_height_m, expect};
 use crate::play::Blackout;
 use ow_built::ESCALATOR_STEP_M;
 use ow_port_physics::PhysicsPort;
@@ -17,14 +17,17 @@ const STAIR_NORTH_M: f64 = 12.0;
 const ON_IT_M: f64 = 0.8;
 /// The longest any part of it may take, in seconds.
 const WITHIN_S: f64 = 40.0;
+/// How long the speed of it is measured, in seconds.
+const CARRIED_S: f64 = 5.0;
 /// How far from a height someone may stand, in metres.
 const HEIGHT_SLACK_M: f64 = 0.3;
 
 /// What the check of escalators measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EscalatorReport {
-    /// How long being carried up took, in seconds.
-    pub up_s: f64,
+    /// How fast someone who stands still is carried along over the ground, in metres
+    /// per second.
+    pub carried_m_s: f64,
     /// The most the player was lifted between two pictures, in metres.
     pub jolt_m: f64,
     /// How many frames the sessions took.
@@ -32,12 +35,12 @@ pub struct EscalatorReport {
 }
 
 /// Walks a session's player on to the foot of the stair and has them stand still.
-fn steps_on(session: &mut Session) -> Result<f64, String> {
-    let ground = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+fn steps_on(session: &mut Session) -> Result<(), String> {
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     let on = (0.0, STAIR_NORTH_M + ON_IT_M);
     walk_to(session, "stepping on", on, 0.3, WITHIN_S)?;
     session.set(|input| input.forward = 0.0);
-    Ok(ground.height_m)
+    Ok(())
 }
 
 /// Rides an escalator on `physics` and reports how it went, or says what went wrong.
@@ -46,7 +49,7 @@ pub fn check_escalator(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<EscalatorReport, String> {
     let mut report = EscalatorReport {
-        up_s: 0.0,
+        carried_m_s: 0.0,
         jolt_m: 0.0,
         frames: 0,
     };
@@ -67,12 +70,15 @@ pub fn check_escalator(
         })
     };
     let (deep_m, rise_m) = ESCALATOR_STEP_M;
-    let platform_m = f64::from(STAIR_STEPS + 1) * rise_m;
+    let platform_m = coast_height_m(STAIR_NORTH_M) + f64::from(STAIR_STEPS + 1) * rise_m;
     let top_m = STAIR_NORTH_M + f64::from(STAIR_STEPS) * deep_m;
 
     let mut session = start()?;
-    let ground_m = steps_on(&mut session)?;
+    steps_on(&mut session)?;
+    let from = session.run("coming to a stand", 1.0)?;
     let before = session.frames;
+    let to = session.run("being carried", CARRIED_S)?;
+    report.carried_m_s = (to.north_m - from.north_m) * RATE_HZ / f64::from(session.frames - before);
     let mut last_m = f64::NAN;
     let mut jolt_m: f64 = 0.0;
     session.until("being carried up", WITHIN_S, |m| {
@@ -83,14 +89,12 @@ pub fn check_escalator(
         }
         m.north_m > top_m
     })?;
-    report.up_s = f64::from(session.frames - before) / RATE_HZ;
     report.jolt_m = jolt_m;
     let up = session.run("standing on the platform", 2.0)?;
     let later = session.run("standing there still", 2.0)?;
-    expect(
-        (up.height_m - ground_m - platform_m).abs() < HEIGHT_SLACK_M,
-        || format!("not on the platform but at {:.2} m", up.height_m - ground_m),
-    )?;
+    expect((up.height_m - platform_m).abs() < HEIGHT_SLACK_M, || {
+        format!("not at {platform_m:.2} m on the platform: {up:?}")
+    })?;
     expect((later.north_m - up.north_m).abs() < 0.1, || {
         format!("still carried on the platform: {up:?}, then {later:?}")
     })?;

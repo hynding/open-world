@@ -726,10 +726,11 @@ impl Surroundings for Around<'_> {
                 }
             }
         }
-        // The steps of an escalator are as good as a slope.
+        // The steps of an escalator are as good as a slope to whoever is on them.
         if let Some((_, over_m)) = escalators::under(self, DVec3::new(east_m, below_m, south_m))
             && over_m <= 0.0
-            && (below_m + over_m - best.height_m).abs() < escalators::STEP_M
+            && over_m > -escalators::WITHIN_M
+            && best.height_m - (below_m + over_m) < escalators::STEP_M
         {
             best.height_m = below_m + over_m;
         }

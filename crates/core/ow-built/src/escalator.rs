@@ -19,12 +19,20 @@ pub const ESCALATOR_STEP_M: (f64, f64) = (0.4, 0.25);
 const SLACK_M: f64 = 0.06;
 /// The narrowest and the widest a stair is, in metres.
 const WIDE_M: (f64, f64) = (1.2, 2.6);
+/// One that climbs this way, east and north, or less than a quarter turn from it, goes
+/// up. Hardly any street or track runs square to it.
+const UP_BY: (f64, f64) = (0.97, 0.24);
 /// How high the sides of an escalator are over its steps, how far they go below them,
 /// how thick they are, and how much wider the handrail is, in metres.
 const SIDE_M: f64 = 0.92;
 const SIDE_DOWN_M: f64 = 0.45;
 const SIDE_THICK_M: f64 = 0.08;
 const RAIL_M: f64 = 0.05;
+/// How far the plate at its upper end goes on over the platform, in metres. The end of a
+/// platform is seldom quite square to its stair, and the plate bridges the gap.
+const PLATE_M: f64 = 0.4;
+/// How far over the platform the plate lies, in metres.
+const PLATE_OVER_M: f64 = 0.01;
 /// Brushed steel and the black of the rail, as sRGB.
 const STEEL: [u8; 3] = [168, 172, 174];
 const RAIL: [u8; 3] = [28, 28, 30];
@@ -58,8 +66,8 @@ impl Escalator {
         self.slope().cross(self.up).normalize_or(DVec3::ZERO)
     }
 
-    /// How far above a place its slope is, in metres, if the place is over or under
-    /// it, given in Earth-centred metres.
+    /// How far above a place its slope, or the plate at its upper end, is, in metres, if
+    /// the place is over or under it, given in Earth-centred metres.
     pub fn over_m(&self, at: DVec3) -> Option<f64> {
         let from = at - self.foot;
         let rise = self.head - self.foot;
@@ -67,9 +75,14 @@ impl Escalator {
         let run_m = level.length();
         let way = level.try_normalize()?;
         let along_m = from.dot(way);
-        let within =
-            (0.0..=run_m).contains(&along_m) && from.dot(self.aside()).abs() <= self.half_wide_m;
-        within.then(|| rise.dot(self.up) * along_m / run_m - from.dot(self.up))
+        let within = (0.0..=run_m + PLATE_M).contains(&along_m)
+            && from.dot(self.aside()).abs() <= self.half_wide_m;
+        let floor_m = if along_m > run_m {
+            rise.dot(self.up) + ESCALATOR_STEP_M.1 * 0.5
+        } else {
+            rise.dot(self.up) * along_m / run_m
+        };
+        within.then(|| floor_m - from.dot(self.up))
     }
 
     /// How its steps move at a speed along the slope in metres per second.
@@ -179,7 +192,7 @@ fn found(tile: &BuiltTile) -> Vec<(Escalator, Vec<usize>)> {
             up: middle(1.0) - middle(0.0),
             half_wide_m: low.wide_m * 0.5,
             steps: run.len() as u32,
-            is_up: way.0 > 0.0 || (way.0 >= 0.0 && way.1 > 0.0),
+            is_up: way.0 * UP_BY.0 + way.1 * UP_BY.1 > 0.0,
         };
         found.push((escalator, run.iter().map(|step| step.index).collect()));
     }
@@ -213,7 +226,7 @@ pub(crate) fn add_escalators(mesh: &mut BuiltMesh, tile: &BuiltTile) {
         let (up, aside) = (escalator.up, escalator.aside());
         // Out over the ends, for those who step on and off.
         let slope = escalator.slope();
-        let past = (slope - up * slope.dot(up)) * ESCALATOR_STEP_M.0;
+        let past = (slope - up * slope.dot(up)).normalize_or(DVec3::ZERO) * PLATE_M;
         let ends = [
             escalator.foot - past,
             escalator.foot,
@@ -227,6 +240,9 @@ pub(crate) fn add_escalators(mesh: &mut BuiltMesh, tile: &BuiltTile) {
         let [a, b, c, d] = sheet;
         mesh.quad(sheet, steel);
         mesh.quad([d, c, b, a], steel);
+        let near = escalator.head + up * (ESCALATOR_STEP_M.1 * 0.5 + PLATE_OVER_M);
+        let far = near + past;
+        mesh.quad([near - wide, near + wide, far + wide, far - wide], steel);
         for side in [-1.0, 1.0] {
             let inner = aside * (escalator.half_wide_m * side);
             let outer = aside * ((escalator.half_wide_m + SIDE_THICK_M) * side);
@@ -341,6 +357,8 @@ mod tests {
         assert!(escalator.over_m(middle).unwrap().abs() < 1e-6);
         assert!((escalator.over_m(middle - escalator.up).unwrap() - 1.0).abs() < 1e-6);
         assert_eq!(escalator.over_m(middle + escalator.aside() * 1.2), None);
+        let plate = escalator.over_m(escalator.head + escalator.slope() * 0.2);
+        assert!((plate.unwrap() - 0.02).abs() < 0.03, "{plate:?}");
         assert_eq!(escalator.over_m(escalator.head + escalator.slope()), None);
     }
 }
