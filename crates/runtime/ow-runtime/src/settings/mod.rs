@@ -37,6 +37,19 @@ const NEEDS_PX: (f32, f32) = (640.0, 380.0);
 /// How often a store is asked for an answer before it is given up on.
 const ASKS: u32 = 4;
 
+/// Which hand is on the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hands {
+    /// One on the keys and one on the mouse.
+    Both,
+    /// The left alone, without a mouse.
+    Left,
+    /// The right alone, without a mouse.
+    Right,
+    /// The player's own choice of keys.
+    Own,
+}
+
 /// What a player has chosen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -58,6 +71,10 @@ pub struct Settings {
     pub inverted: bool,
     /// The key to run with is pressed to begin and pressed again to stop.
     pub run_toggles: bool,
+    /// So are the keys to crouch, to guard and to speak.
+    pub holds_toggle: bool,
+    /// The keys for left and right turn someone on foot, who then needs no mouse.
+    pub sides_turn: bool,
     /// A gamepad shakes with what happens to the player.
     pub rumble: bool,
     /// How fast lists and what the player is told are read aloud, in percent of the
@@ -79,6 +96,8 @@ impl Default for Settings {
             look_percent: 100,
             inverted: false,
             run_toggles: false,
+            holds_toggle: false,
+            sides_turn: false,
             rumble: true,
             narration_percent: 0,
             keys: KeyMap::default(),
@@ -112,6 +131,34 @@ impl Settings {
         (self.text_percent as f32 / 100.0).clamp(1.0, 2.0).min(room)
     }
 
+    /// Which hand the keys are set for.
+    pub fn hands(&self) -> Hands {
+        let alone = self.sides_turn && self.run_toggles && self.holds_toggle;
+        if self.keys == KeyMap::right_hand() && alone {
+            Hands::Right
+        } else if !self.keys.is_usual() {
+            Hands::Own
+        } else if alone {
+            Hands::Left
+        } else {
+            Hands::Both
+        }
+    }
+
+    /// Sets the keys for other hands: one alone turns with the keys, and presses once
+    /// for what two would hold down.
+    pub fn set_hands(&mut self, hands: Hands) {
+        let alone = matches!(hands, Hands::Left | Hands::Right);
+        self.keys = match hands {
+            Hands::Right => KeyMap::right_hand(),
+            Hands::Both | Hands::Left => KeyMap::default(),
+            Hands::Own => return,
+        };
+        self.run_toggles = alone;
+        self.holds_toggle = alone;
+        self.sides_turn = alone;
+    }
+
     /// The settings as text.
     pub fn to_text(&self) -> String {
         let mut text = String::from("# Open World settings: a name and a value to a line.\n");
@@ -126,6 +173,8 @@ impl Settings {
             ("look_percent", self.look_percent),
             ("look_inverted", bit(self.inverted)),
             ("run_toggles", bit(self.run_toggles)),
+            ("holds_toggle", bit(self.holds_toggle)),
+            ("sides_turn", bit(self.sides_turn)),
             ("rumble", bit(self.rumble)),
             ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
@@ -171,6 +220,8 @@ impl Settings {
                 "look_percent" => self.look_percent = number.clamp(10, 400),
                 "look_inverted" => self.inverted = on,
                 "run_toggles" => self.run_toggles = on,
+                "holds_toggle" => self.holds_toggle = on,
+                "sides_turn" => self.sides_turn = on,
                 "rumble" => self.rumble = on,
                 "narration_percent" => {
                     let (_, fastest) = NARRATION_PERCENT;

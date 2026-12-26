@@ -169,3 +169,4 @@ core crate, and any exception to the engineering standards.
 | [0212](0212-the-client-decides-what-is-read-aloud.md) | The client decides what is read aloud |
 | [0213](0213-gas-leaks-until-the-brigade-comes.md) | Gas leaks until the fire brigade shuts it off |
 | [0214](0214-cars-look-as-hard-as-they-were-hit.md) | Cars look as hard as they were hit |
+| [0215](0215-keys-for-one-hand.md) | Keys for one hand |

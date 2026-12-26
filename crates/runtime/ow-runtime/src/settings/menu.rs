@@ -1,7 +1,7 @@
 //! The settings as lists to choose from, like every other list in the game.
 
 use super::{
-    ACTIONS, LOOK_PERCENT, NARRATOR_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG,
+    ACTIONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG,
     VOLUME_PERCENT, after, percent,
 };
 use ow_port_platform::Key;
@@ -144,6 +144,20 @@ impl Menu {
                     format!("Up looks down: {}", on(settings.inverted)),
                     format!("Press once to run: {}", on(settings.run_toggles)),
                     format!("Gamepad shakes: {}", on(settings.rumble)),
+                    format!(
+                        "Press once to crouch, guard and speak: {}",
+                        on(settings.holds_toggle)
+                    ),
+                    format!("Left and right turn you: {}", on(settings.sides_turn)),
+                    format!(
+                        "Keys for: {}",
+                        match settings.hands() {
+                            Hands::Both => "both hands",
+                            Hands::Left => "the left hand alone",
+                            Hands::Right => "the right hand alone",
+                            Hands::Own => "your own choice",
+                        }
+                    ),
                 ],
             ),
             Page::Keys(from) => (
@@ -291,6 +305,13 @@ impl Menu {
             (Page::Controls, 2) => settings.inverted = !settings.inverted,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
             (Page::Controls, 4) => settings.rumble = !settings.rumble,
+            (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
+            (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
+            (Page::Controls, 7) => settings.set_hands(match settings.hands() {
+                Hands::Both => Hands::Left,
+                Hands::Left => Hands::Right,
+                Hands::Right | Hands::Own => Hands::Both,
+            }),
             (Page::Keys(from), number) => {
                 let shown = ACTIONS.len().saturating_sub(from).min(KEYS_A_PAGE);
                 if number <= shown {
@@ -360,6 +381,20 @@ mod tests {
         assert_eq!(settings.keys.key_for(Key::E), Key::J);
         press(&mut menu, &mut settings, &[Key::Digit7]);
         assert!(settings.keys.is_usual());
+    }
+
+    #[test]
+    fn the_keys_go_from_hand_to_hand_and_back_and_are_kept() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit3]);
+        for hands in [Hands::Left, Hands::Right, Hands::Both] {
+            press(&mut menu, &mut settings, &[Key::Digit7]);
+            assert_eq!(settings.hands(), hands);
+            let mut kept = Settings::default();
+            kept.read(&settings.to_text());
+            assert_eq!(kept, settings);
+        }
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]

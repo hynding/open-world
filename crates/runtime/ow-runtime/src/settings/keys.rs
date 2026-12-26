@@ -46,6 +46,32 @@ fn is_fixed(key: Key) -> bool {
     ) || crate::play::digit(key).is_some()
 }
 
+/// The keys that are elsewhere when the right hand plays alone: what each usually does is
+/// on the key after it. Whatever is held or wanted at once lies round the hand; the
+/// numbers are on the block of them at the right.
+const RIGHT_HAND: [(Key, Key); 20] = [
+    (Key::W, Key::I),
+    (Key::S, Key::K),
+    (Key::A, Key::J),
+    (Key::D, Key::L),
+    (Key::ShiftLeft, Key::ShiftRight),
+    (Key::E, Key::U),
+    (Key::R, Key::O),
+    (Key::X, Key::P),
+    (Key::F, Key::H),
+    (Key::G, Key::Y),
+    (Key::C, Key::N),
+    (Key::Q, Key::M),
+    (Key::V, Key::Slash),
+    (Key::I, Key::BracketLeft),
+    (Key::N, Key::BracketRight),
+    (Key::M, Key::Minus),
+    (Key::O, Key::Equal),
+    (Key::L, Key::G),
+    (Key::K, Key::V),
+    (Key::P, Key::F),
+];
+
 /// Which key does what. Two that are changed for each other stay two, so
 /// nothing is ever left without a key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,6 +82,15 @@ pub struct KeyMap {
 }
 
 impl KeyMap {
+    /// The keys for someone who plays with their right hand alone.
+    pub fn right_hand() -> Self {
+        let mut map = Self::default();
+        for (usual, key) in RIGHT_HAND {
+            map.bind(usual, key);
+        }
+        map
+    }
+
     /// Whether every key does what it usually does.
     pub fn is_usual(&self) -> bool {
         self.moved.is_empty()
@@ -150,6 +185,15 @@ mod tests {
         map.bind(Key::E, Key::E);
         map.bind(Key::F, Key::F);
         assert!(map.is_usual(), "{map:?}");
+    }
+
+    #[test]
+    fn the_right_hand_has_every_key_where_it_says() {
+        let map = KeyMap::right_hand();
+        for (usual, key) in RIGHT_HAND {
+            assert_eq!(map.key_for(usual), key);
+            assert_eq!(map.meant(key), usual);
+        }
     }
 
     #[test]

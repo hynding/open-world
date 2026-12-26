@@ -207,8 +207,8 @@ pub struct Devices {
     /// The keys that are down on the keyboard, with what each was pressed as:
     /// it is let go as the same, whatever was changed meanwhile.
     held: Vec<(Key, Key)>,
-    /// Running, until the key for it is pressed again.
-    running: bool,
+    /// What goes on until its key is pressed again.
+    going: Vec<Key>,
 }
 
 impl Devices {
@@ -243,6 +243,10 @@ impl Devices {
         let turn = f64::from(settings.look_percent) / 100.0;
         let tilt = if settings.inverted { -turn } else { turn };
         let mut out = Vec::with_capacity(input.len());
+        let on_foot = !moment.picturing
+            && moment
+                .activity
+                .is_some_and(|activity| Way::of(activity) == Way::OnFoot);
         for event in input {
             match *event {
                 InputEvent::GamepadButton {
@@ -278,13 +282,13 @@ impl Devices {
                             self.pad.let_go();
                             self.touches.let_go();
                             self.held.clear();
-                            self.running = false;
+                            self.going.clear();
                         }
                         _ => {}
                     }
                     match other {
                         InputEvent::Key { key, pressed } => {
-                            out.extend(self.key(key, pressed, settings, raw_keys));
+                            out.extend(self.key(key, pressed, settings, raw_keys, on_foot));
                         }
                         InputEvent::PointerMoved { dx, dy } => out.push(InputEvent::PointerMoved {
                             dx: dx * turn as f32,
@@ -340,27 +344,49 @@ impl Devices {
         pressed: bool,
         settings: &Settings,
         raw: bool,
+        on_foot: bool,
     ) -> Option<InputEvent> {
+        let sides_turn = settings.sides_turn && on_foot;
         let was = self.held.iter().position(|(held, _)| *held == key);
         let meant = match (was, pressed) {
             (Some(at), false) => self.held.swap_remove(at).1,
             (Some(at), true) => self.held.get(at).map_or(key, |(_, meant)| *meant),
             (None, _) if raw => key,
-            (None, _) => settings.keys.meant(key),
+            (None, _) => match (settings.keys.meant(key), sides_turn) {
+                (Key::A, true) => Key::ArrowLeft,
+                (Key::D, true) => Key::ArrowRight,
+                (meant, _) => meant,
+            },
         };
         if pressed && was.is_none() {
             self.held.push((key, meant));
         }
-        let runs = matches!(meant, Key::ShiftLeft | Key::ShiftRight);
-        if runs && settings.run_toggles && !raw {
+        let meant = if meant == Key::ShiftRight {
+            Key::ShiftLeft
+        } else {
+            meant
+        };
+        let toggles = match meant {
+            Key::ShiftLeft => settings.run_toggles,
+            Key::C | Key::X | Key::B => settings.holds_toggle && on_foot,
+            _ => false,
+        };
+        // What goes on is stopped by its key, whatever the player does by now.
+        if (toggles || self.going.contains(&meant)) && !raw {
             // Pressed to begin and pressed again to stop.
             if !pressed || was.is_some() {
                 return None;
             }
-            self.running = !self.running;
+            let goes = self.going.iter().position(|going| *going == meant);
+            match goes {
+                Some(at) => {
+                    self.going.swap_remove(at);
+                }
+                None => self.going.push(meant),
+            }
             return Some(InputEvent::Key {
-                key: Key::ShiftLeft,
-                pressed: self.running,
+                key: meant,
+                pressed: goes.is_none(),
             });
         }
         Some(InputEvent::Key {
@@ -927,6 +953,29 @@ mod tests {
             let out = typed(&mut devices, &settings, false, &tap);
             assert_eq!(out, [(Key::ShiftLeft, running)]);
         }
+    }
+
+    #[test]
+    fn one_hand_turns_with_its_keys_and_holds_nothing_down() {
+        let mut settings = Settings::default();
+        settings.set_hands(crate::settings::Hands::Right);
+        let mut devices = Devices::default();
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let driving = status(PlayerActivity::Driving, "", &[]);
+        let aside = Aside::default();
+        let mut tap = |status: &PlayerStatus, tapped: Key| {
+            let moment = Moment::of(Some(status), Viewport::default(), &aside);
+            let input = [key(tapped, true), key(tapped, false)];
+            devices.read(&input, &moment, 0.02, &settings, false).0
+        };
+        let turned = [key(Key::ArrowLeft, true), key(Key::ArrowLeft, false)];
+        assert_eq!(tap(&walking, Key::J), turned);
+        let steered = [key(Key::A, true), key(Key::A, false)];
+        assert_eq!(tap(&driving, Key::J), steered);
+        // Crouched until it is pressed again, even from a car.
+        assert_eq!(tap(&walking, Key::N), [key(Key::C, true)]);
+        assert_eq!(tap(&driving, Key::N).first(), Some(&key(Key::C, false)));
+        assert_eq!(tap(&walking, Key::ShiftRight), [key(Key::ShiftLeft, true)]);
     }
 
     #[test]
