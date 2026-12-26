@@ -15,6 +15,15 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "Pulsa la palanca izquierda para saltar",
         ),
         ("Wait. Do you smell that?", "Espera. ¿Hueles eso?"),
+        (
+            "2 Dark ground behind text: off",
+            "2 Fondo oscuro tras el texto: no",
+        ),
+        ("2 Sun hat: off.", "2 Sombrero: fuera."),
+        (
+            "12:36  partly cloudy, 22 C",
+            "12:36  parcialmente nublado, 22 C",
+        ),
         ("1 How are you?", "1 ¿Cómo estás?"),
         ("> 2 Sound", "> 2 Sonido"),
         (

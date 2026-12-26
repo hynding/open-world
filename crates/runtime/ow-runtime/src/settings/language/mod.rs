@@ -19,7 +19,7 @@ const GAP: &str = "{}";
 /// How deep a phrase inside a phrase is looked up.
 const DEEPEST: usize = 6;
 /// Where a line may be cut between sentences, the widest cut first.
-const SENTENCES: [&str; 5] = ["\n", "   ", ". ", "! ", "? "];
+const SENTENCES: [&str; 6] = ["\n", "   ", "  ", ". ", "! ", "? "];
 /// Where a sentence may be cut to look its parts up, the widest cut first.
 const CLAUSES: [&str; 4] = ["; ", ": ", ", ", " and "];
 /// How many lines already looked up are remembered.
@@ -227,6 +227,14 @@ impl Phrasebook {
         // The book leaves out the full stop at the end of a sentence.
         if let Some(sentence) = text.strip_suffix('.').filter(|rest| !rest.ends_with('.')) {
             return self.say(sentence, depth).map(|said| said + ".");
+        }
+        // The number of a line in a list is not part of what the line says.
+        if let Some((number, line)) = text
+            .split_once(' ')
+            .filter(|(number, _)| number.parse::<u32>().is_ok())
+            && let Some(said) = self.known(line, depth)
+        {
+            return Some(format!("{number} {said}"));
         }
         self.known(text, depth)
             .or_else(|| {
