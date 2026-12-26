@@ -373,6 +373,21 @@ fn vehicle(
                 hold("tyres", tyres.louder(3.0));
             }
         }
+        StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere
+            if runs || kind != StandIn::Ambulance =>
+        {
+            let pitch = turns_at(speed * 1.2) * DIESEL_SHARE / Recipe::Diesel.made_at();
+            hold(
+                "engine",
+                Sounding::here(Recipe::Diesel).louder(-4.0).pitched(pitch),
+            );
+            if let Some(tyres) = tyres(speed, wetness) {
+                hold("tyres", tyres);
+            }
+            if kind == StandIn::AmbulanceHurrying {
+                hold("siren", Sounding::here(Recipe::Siren));
+            }
+        }
         // The hum of its motors, and its wheels on the rails.
         StandIn::Tram if runs => {
             let pitch = 0.6 + 0.8 * (speed / 16.0).min(1.0);

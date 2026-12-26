@@ -69,6 +69,7 @@ pub(super) enum Ride {
     Bus,
     Motorcycle,
     Bicycle,
+    Ambulance,
 }
 
 /// How big each of them is, and whoever rides one.
@@ -111,6 +112,7 @@ impl Ride {
             Self::Bus => super::BUS_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
             Self::Bicycle => BICYCLE_WEIGHS,
+            Self::Ambulance => super::emergency::AMBULANCE_WEIGHS,
         }
     }
 
@@ -121,15 +123,16 @@ impl Ride {
             Self::Bus => "a bus",
             Self::Motorcycle => "a motorcycle",
             Self::Bicycle => "a bicycle",
+            Self::Ambulance => "an ambulance",
         }
     }
 
     /// Its paint, from its number.
     pub(super) fn paint(self, id: u64) -> [f32; 4] {
-        if self == Self::Bus {
-            super::BUS_PAINT
-        } else {
-            car_paint(id)
+        match self {
+            Self::Bus => super::BUS_PAINT,
+            Self::Ambulance => super::emergency::AMBULANCE_PAINT,
+            Self::Car | Self::Motorcycle | Self::Bicycle => car_paint(id),
         }
     }
 
@@ -468,7 +471,7 @@ impl Traffic {
 
 impl PlayServer {
     /// The sizes of what goes along the roads: what players drive and ride.
-    pub(super) fn traffic_shapes(&self) -> Shapes {
+    pub(in crate::play::server) fn traffic_shapes(&self) -> Shapes {
         let car = &self.car_rules;
         let (motorcycle, bicycle) = (&self.gear.bike, &self.gear.bicycle);
         let shape = |width: f64, height: f64, length: f64, ground_drop: f32| CarShape {

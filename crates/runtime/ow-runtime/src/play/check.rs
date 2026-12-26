@@ -67,6 +67,7 @@ mod lamp;
 mod landmark;
 mod law;
 mod market;
+mod medics;
 mod pass;
 mod pet;
 mod quake;
@@ -147,6 +148,7 @@ pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, che
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
 pub use market::{MarketReport, check_market};
+pub use medics::{MedicsReport, check_medics};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
@@ -1215,6 +1217,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Striking
                                 | StandIn::Guarding
                                 | StandIn::Sitting
+                                | StandIn::Kneeling
                                 | StandIn::Riding
                                 | StandIn::Strumming
                                 | StandIn::Dancing

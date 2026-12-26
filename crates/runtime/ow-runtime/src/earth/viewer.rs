@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
@@ -222,6 +223,7 @@ pub struct EarthViewer {
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
+    beacons: BeaconLayer,
     glow: GlowLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
@@ -412,7 +414,14 @@ impl Play {
         let mut marks = Vec::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::Car | StandIn::Bus | StandIn::Tram | StandIn::Bike,
+                kind:
+                    StandIn::Car
+                    | StandIn::Bus
+                    | StandIn::Ambulance
+                    | StandIn::AmbulanceHurrying
+                    | StandIn::AmbulanceThere
+                    | StandIn::Tram
+                    | StandIn::Bike,
                 color,
                 ..
             } = entity.appearance
@@ -480,6 +489,7 @@ impl EarthViewer {
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
+            beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
@@ -1763,6 +1773,8 @@ impl ClientModule for EarthViewer {
         self.wakes
             .update(context.ports, context.snapshot, eye, (&sea, glow), elapsed);
         self.glow.update(context.ports, context.snapshot, eye, glow);
+        self.beacons
+            .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
         let wheels = self.wheel_states(context);

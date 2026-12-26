@@ -312,6 +312,7 @@ impl Town {
             thrown: None,
             fall: None,
             ragdoll: None,
+            is_ill: false,
             fighter: Fighter::default(),
             foe: None,
             hired: None,
@@ -324,7 +325,7 @@ impl Town {
 impl PlayServer {
     /// Has someone remember what a player did to them. Nobody goes on with
     /// a player who does them harm.
-    pub(super) fn note_deed(&mut self, peer: PeerId, id: u64, deed: Deed) {
+    pub(in crate::play::server) fn note_deed(&mut self, peer: PeerId, id: u64, deed: Deed) {
         if let Some(player) = self.players.get_mut(&peer) {
             player.regard.note(id, deed, &self.town.regard);
         }

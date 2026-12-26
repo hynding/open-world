@@ -40,6 +40,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Flutter => machines::flutter(),
         Horn => machines::horn(0.55, [415.0, 520.0]),
         BusHorn => machines::horn(0.8, [277.0, 349.0]),
+        Siren => machines::siren(),
         AirBrake => machines::air_brake(),
         Door => machines::door(),
         Starter => machines::starter(),

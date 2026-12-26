@@ -17,10 +17,13 @@ use ow_bodies::{BodyPlan, RagdollRules, Region};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, Transform};
+use ow_math::{DQuat, DVec3, SeededRng, Transform};
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::Appearance;
+
+/// How many people are looked at, at most, for one whom an ambulance can reach.
+const TRIES_TO_FALL_ILL: usize = 6;
 
 /// How far off the ground someone lying down is drawn, in metres: half
 /// the depth of a body.
@@ -301,6 +304,63 @@ impl Town {
         (fell, ran)
     }
 
+    /// Has somebody on their feet within `within_m` metres of a place, where
+    /// help `can_reach` them, go down
+    /// and stay down until they feel better. Returns their number and where
+    /// they are, or nothing when there is nobody about.
+    pub(in crate::play::server) fn fall_ill(
+        &mut self,
+        near: Geodetic,
+        within_m: f64,
+        can_reach: impl Fn(Geodetic) -> bool,
+        rng: &mut SeededRng,
+    ) -> Option<(u64, Geodetic)> {
+        let rules = self.conflict;
+        let mut able: Vec<usize> = self
+            .people
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| {
+                person.composure == Composure::Calm
+                    && person.composure.can_be_knocked()
+                    && person.hired.is_none()
+                    && person.crossing.is_none()
+                    && person.at_stop.is_none()
+                    && person.music.is_none()
+                    && !person.sits()
+                    && apart(near, person.place).0 <= within_m
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let index = (0..TRIES_TO_FALL_ILL).find_map(|_| {
+            let drawn = rng.index(able.len().max(1));
+            let index = (drawn < able.len()).then(|| able.swap_remove(drawn))?;
+            can_reach(self.people.get(index)?.place).then_some(index)
+        })?;
+        let person = self.people.get_mut(index)?;
+        if !person.composure.fall(&rules) {
+            return None;
+        }
+        person.is_ill = true;
+        person.fall = Some(stumble(&person.frame, person.heading_rad, person.id));
+        Some((person.id, person.place))
+    }
+
+    /// Where somebody taken ill lies, while they do.
+    pub(in crate::play::server) fn lies_ill(&self, who: u64) -> Option<Geodetic> {
+        self.people
+            .iter()
+            .find(|person| person.id == who && person.is_ill)
+            .map(|person| person.place)
+    }
+
+    /// Has somebody who was taken ill be well, so that they get up.
+    pub(in crate::play::server) fn feels_better(&mut self, who: u64) {
+        for person in self.people.iter_mut().filter(|person| person.id == who) {
+            person.is_ill = false;
+        }
+    }
+
     /// Moves the people who are down, getting up or walking back.
     /// Returns how far each person who came to rest in this step was
     /// thrown, in metres.
@@ -323,7 +383,10 @@ impl Town {
                 .as_ref()
                 .is_some_and(|ragdoll| !ragdoll.is_still());
             // Nobody gets up before they have come to rest.
-            if !(tumbles && person.composure.is_about_to_rise(dt)) {
+            // Nor before they are well.
+            if !(person.is_ill && person.composure.is_flat())
+                && !(tumbles && person.composure.is_about_to_rise(dt))
+            {
                 person.composure.pass(dt, rules);
             }
             if person.ragdoll.is_some() {

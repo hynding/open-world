@@ -170,11 +170,19 @@ pub enum StandIn {
     SeaLion,
     /// A shark, measured as a dolphin is.
     Shark,
+    /// An ambulance, standing or on its way without its siren. It faces -Z.
+    Ambulance,
+    /// An ambulance with its siren and its lights going.
+    AmbulanceHurrying,
+    /// An ambulance that stands with its lights going and its siren off.
+    AmbulanceThere,
+    /// A person on one knee, bent over something on the ground.
+    Kneeling,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 54] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -225,6 +233,10 @@ impl StandIn {
         Self::Whale,
         Self::SeaLion,
         Self::Shark,
+        Self::Ambulance,
+        Self::AmbulanceHurrying,
+        Self::AmbulanceThere,
+        Self::Kneeling,
     ];
 }
 

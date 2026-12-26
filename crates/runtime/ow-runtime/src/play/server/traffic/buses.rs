@@ -122,7 +122,11 @@ impl TrafficCar {
     /// Whether it is going nowhere for now: a wreck, stopped after a crash,
     /// without its rider, or a bus at a stop.
     pub(super) fn goes_nowhere(&self) -> bool {
-        self.wreck_s.is_some() || self.halted_s > 0.0 || self.is_riderless() || self.at_stop()
+        self.wreck_s.is_some()
+            || self.halted_s > 0.0
+            || self.is_riderless()
+            || self.at_stop()
+            || self.is_at_errand()
     }
 
     /// The next stop a bus is to stand at on the lane it is on, and how far
@@ -265,7 +269,7 @@ impl Lane {
     /// How far from the start of the lane, and how far to the right of the
     /// middle of the road as its cars go, a place is, in metres. `None` for one
     /// that is not beside it.
-    fn beside(&self, at: DVec3) -> Option<(f64, f64)> {
+    pub(super) fn beside(&self, at: DVec3) -> Option<(f64, f64)> {
         let local = self.frame.to_local(at);
         let (east, north) = (local.x, -local.z);
         let mut gone_m = 0.0;

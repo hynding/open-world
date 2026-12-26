@@ -958,7 +958,14 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                     })
                 }
                 Appearance::Figure {
-                    kind: StandIn::Car | StandIn::Bus | StandIn::Tram | StandIn::Bike,
+                    kind:
+                        StandIn::Car
+                        | StandIn::Bus
+                        | StandIn::Ambulance
+                        | StandIn::AmbulanceHurrying
+                        | StandIn::AmbulanceThere
+                        | StandIn::Tram
+                        | StandIn::Bike,
                     size,
                     ground_drop,
                     ..

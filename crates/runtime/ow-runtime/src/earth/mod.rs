@@ -7,6 +7,7 @@
 //! render port, so the same code runs on a desktop, in a browser and in tests
 //! with null adapters.
 
+mod beacons;
 mod built;
 mod camera;
 mod clouds;

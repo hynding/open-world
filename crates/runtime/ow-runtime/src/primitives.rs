@@ -309,6 +309,169 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     }
 }
 
+/// Where the light bar of an ambulance of a size is, from its origin
+/// `ground_drop` above the road: the middle of its left and its right half, and
+/// how large each half is, in metres.
+pub(crate) fn ambulance_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3) {
+    let y = size.y * 0.97 - ground_drop;
+    let z = -size.z * 0.17;
+    let half = Vec3::new(size.x * 0.36, size.y * 0.055, 0.24);
+    (
+        [-1.0, 1.0].map(|side| Vec3::new(side * size.x * 0.2, y, z)),
+        half,
+    )
+}
+
+/// An ambulance: a cab like a van's and a square box behind it with a stripe
+/// round it, a star on its sides and a bar of lights over the cab.
+fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
+    const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
+    const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
+    const STRIPE: [f32; 4] = [0.75, 0.09, 0.05, 1.0];
+    const STAR: [f32; 4] = [0.04, 0.16, 0.55, 1.0];
+    const LIGHTS: [[f32; 4]; 2] = [[0.45, 0.02, 0.02, 1.0], [0.02, 0.06, 0.45, 1.0]];
+    let (w, h, l) = (size.x, size.y, size.z);
+    let radius = h * 0.145;
+    let foot = floor + h * 0.12;
+    let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, long: f32, color: [f32; 4]| {
+        push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, long), color);
+    };
+    // From the front: the bonnet, the cab, the box.
+    let cab_w = w * 0.88;
+    part(
+        0.0,
+        foot + h * 0.15,
+        -l * 0.41,
+        cab_w,
+        h * 0.3,
+        l * 0.18,
+        color,
+    );
+    part(
+        0.0,
+        foot + h * 0.31,
+        -l * 0.235,
+        cab_w,
+        h * 0.62,
+        l * 0.19,
+        color,
+    );
+    part(0.0, foot + h * 0.4, l * 0.17, w, h * 0.8, l * 0.62, color);
+    part(0.0, foot - h * 0.01, 0.0, w * 0.8, h * 0.06, l * 0.96, DARK);
+    // The screen, the side windows and those of the back doors.
+    part(
+        0.0,
+        foot + h * 0.45,
+        -l * 0.331,
+        cab_w * 0.9,
+        h * 0.24,
+        0.04,
+        GLASS,
+    );
+    for side in [-1.0, 1.0] {
+        part(
+            side * cab_w * 0.5,
+            foot + h * 0.45,
+            -l * 0.235,
+            0.04,
+            h * 0.2,
+            l * 0.12,
+            GLASS,
+        );
+        part(
+            side * w * 0.22,
+            foot + h * 0.55,
+            l * 0.48,
+            w * 0.26,
+            h * 0.2,
+            0.04,
+            GLASS,
+        );
+        // The stripe round the box and along the cab.
+        part(
+            side * w * 0.5,
+            foot + h * 0.3,
+            l * 0.17,
+            0.03,
+            h * 0.1,
+            l * 0.62,
+            STRIPE,
+        );
+        part(
+            side * cab_w * 0.5,
+            foot + h * 0.24,
+            -l * 0.32,
+            0.03,
+            h * 0.08,
+            l * 0.36,
+            STRIPE,
+        );
+        // The star, of three bars.
+        for turn in 0..3 {
+            let (sin, cos) = (turn as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+            for step in -2..=2 {
+                let out = step as f32 * h * 0.04;
+                let at = (foot + h * 0.58 + cos * out, l * 0.2 + sin * out);
+                part(side * w * 0.505, at.0, at.1, 0.02, h * 0.05, h * 0.05, STAR);
+            }
+        }
+        part(
+            side * cab_w * 0.4,
+            foot + h * 0.17,
+            -l * 0.5,
+            w * 0.14,
+            h * 0.06,
+            0.04,
+            LAMP,
+        );
+        part(
+            side * w * 0.43,
+            foot + h * 0.12,
+            l * 0.482,
+            w * 0.09,
+            h * 0.1,
+            0.04,
+            STRIPE,
+        );
+        // The mirrors.
+        part(
+            side * w * 0.52,
+            foot + h * 0.42,
+            -l * 0.31,
+            0.12,
+            h * 0.1,
+            0.06,
+            DARK,
+        );
+    }
+    part(0.0, foot + h * 0.3, l * 0.482, w, h * 0.1, 0.03, STRIPE);
+    part(
+        0.0,
+        foot + h * 0.16,
+        -l * 0.502,
+        w * 0.5,
+        h * 0.1,
+        0.03,
+        DARK,
+    );
+    let (halves, half) = ambulance_lights(size, -floor);
+    for (at, color) in halves.into_iter().zip(LIGHTS) {
+        part(at.x, at.y, at.z, half.x, half.y, half.z, color);
+    }
+    for side in [-1.0, 1.0] {
+        for end in [-0.34, 0.27] {
+            push_wheel(
+                mesh,
+                Vec3::new(side * (cab_w * 0.5 - 0.1), floor + radius, l * end),
+                radius,
+                0.26,
+                DARK,
+            );
+        }
+    }
+}
+
 /// What is inside a bus of that size whose floor is at `foot`: two seats a
 /// row on each side of an aisle, poles to hold on to, and the driver.
 fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) {
@@ -582,12 +745,16 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Dancing
         | StandIn::Climbing
         | StandIn::Vaulting
+        | StandIn::Kneeling
         | StandIn::Swimming => {
             let looks = looks.with_guitar(kind == StandIn::Strumming);
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
+        StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
+            push_ambulance(&mut mesh, size, floor, color)
+        }
         StandIn::Tram => push_tram(&mut mesh, size, floor, color),
         StandIn::Helicopter | StandIn::HelicopterRunning => {
             push_helicopter(&mut mesh, size, floor, color);
@@ -1078,6 +1245,7 @@ mod figure_tests {
             (StandIn::Car, Vec3::new(1.8, 1.74, 4.58), 0.52, 1.0),
             (StandIn::Car, Vec3::new(1.84, 1.72, 4.93), 0.52, 1.0),
             (StandIn::Bus, Vec3::new(2.55, 3.05, 12.0), 0.52, 1.0),
+            (StandIn::Ambulance, Vec3::new(2.3, 2.75, 6.2), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
@@ -1113,6 +1281,7 @@ mod figure_tests {
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
+            (StandIn::Kneeling, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.805),
             (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
             (StandIn::Head, Vec3::new(0.23, 0.28, 0.23), 0.14, 1.0),

@@ -365,6 +365,7 @@ impl Pose {
             StandIn::Dancing => Self::dancing(0.0),
             StandIn::Climbing => Self::climbing(0.0),
             StandIn::Vaulting => Self::vaulting(),
+            StandIn::Kneeling => Self::kneeling(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -520,6 +521,25 @@ impl Pose {
             leans_rad: 0.45,
             twists_rad: -0.25,
             hips_up_m: Some(HIPS_UP_M),
+        }
+    }
+
+    /// On the right knee, bent forward with both hands low in front.
+    pub(crate) fn kneeling() -> Self {
+        let legs = |hip_rad: f32, knee_rad: f32, foot_rad: f32| Side {
+            hip_rad,
+            knee_rad,
+            foot_rad,
+            shoulder_rad: 0.75,
+            elbow_rad: 0.45,
+            in_rad: 0.2,
+            ..Side::default()
+        };
+        Self {
+            sides: [legs(1.5, 1.5, 0.0), legs(0.05, 1.55, -0.9)],
+            leans_rad: 0.5,
+            twists_rad: 0.0,
+            hips_up_m: Some(SITS_UP_M),
         }
     }
 

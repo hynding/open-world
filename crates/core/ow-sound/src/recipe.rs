@@ -59,6 +59,8 @@ pub enum Recipe {
     Horn,
     /// A bus's horn.
     BusHorn,
+    /// The siren of an ambulance, rising and falling.
+    Siren,
     /// A bus letting the air out of its brakes.
     AirBrake,
     /// A car door closing.
@@ -189,7 +191,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 72] = [
+        const PLAIN: [Recipe; 73] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -216,6 +218,7 @@ impl Recipe {
             Flutter,
             Horn,
             BusHorn,
+            Siren,
             AirBrake,
             Door,
             Starter,
@@ -290,6 +293,7 @@ impl Recipe {
                 | HullWash
                 | AirRush
                 | Flutter
+                | Siren
                 | Rain
                 | RainOnRoof
                 | Wind
@@ -337,6 +341,7 @@ impl Recipe {
             AirRush => 80.0,
             Flutter => 78.0,
             Horn | BusHorn => 108.0,
+            Siren => 112.0,
             AirBrake => 88.0,
             Door => 74.0,
             Starter => 76.0,
@@ -487,6 +492,7 @@ impl Recipe {
             Flutter => like((1.0, 5.0), (300.0, 2_500.0), (0.05, 1.0)),
             Horn => pitched((0.3, 1.0), (380.0, 2_200.0), (380.0, 2_200.0), (0.0, 0.05)),
             BusHorn => pitched((0.4, 1.4), (250.0, 1_600.0), (250.0, 1_600.0), (0.0, 0.05)),
+            Siren => like((3.0, 6.0), (600.0, 2_600.0), (0.0, 0.1)),
             AirBrake => like((0.4, 1.8), (2_500.0, 9_000.0), (0.2, 1.0)),
             Door => like((0.15, 0.8), (70.0, 700.0), (0.0, 0.4)),
             Starter => like((0.6, 1.8), (150.0, 2_000.0), (0.0, 0.5)),
@@ -609,6 +615,7 @@ impl Recipe {
         use Recipe::*;
         Some(match self {
             Horn | BusHorn => "horn",
+            Siren => "a siren",
             Skid => "tyres screeching",
             ThunderNear | ThunderFar => "thunder",
             Bark => "dog barking",
@@ -745,6 +752,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 70 + 24);
+        assert_eq!(Recipe::all().count(), 70 + 25);
     }
 }

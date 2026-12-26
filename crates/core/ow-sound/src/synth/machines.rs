@@ -350,6 +350,23 @@ pub(super) fn horn(seconds: f32, notes: [f32; 2]) -> Tape {
     })
 }
 
+pub(super) fn siren() -> Tape {
+    // A wail: up quickly and down slowly, through a horn that favours the
+    // middle of its range. One whole wail, so that it goes round.
+    let (seconds, rises_s) = (4.5, 1.5);
+    let pitch = move |t: f32| {
+        let t = t % seconds;
+        let up = if t < rises_s {
+            t / rises_s
+        } else {
+            1.0 - (t - rises_s) / (seconds - rises_s)
+        };
+        let up = up.clamp(0.0, 1.0);
+        650.0 * 2.0_f32.powf(1.1 * up * up * (3.0 - 2.0 * up))
+    };
+    Tape::tone(seconds + 0.06, pitch, &[1.0, 0.6, 0.45, 0.25, 0.18, 0.1]).seamless(0.06)
+}
+
 pub(super) fn air_brake() -> Tape {
     Tape::noise(1.0, 241)
         .band(5_200.0, 0.5)

@@ -338,6 +338,8 @@ struct Person {
     fall: Option<Fall>,
     /// Their parts while they lie limp or get up from it.
     ragdoll: Option<Ragdoll>,
+    /// Whether they were taken ill and lie until they are better.
+    is_ill: bool,
     /// What hurts, and their blows and guard.
     fighter: Fighter,
     /// The player they strike back at.
@@ -447,7 +449,7 @@ fn offset(frame: &LocalFrame, east_m: f64, north_m: f64, height_m: f64) -> Geode
 
 /// How far apart two places are over the ground, and how far the second
 /// is above the first, in metres.
-fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
+pub(super) fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
     let level = Geodetic::new(to.latitude_rad, to.longitude_rad, from.height_m);
     (
         from.to_ecef().distance(level.to_ecef()),
@@ -845,6 +847,7 @@ impl Town {
                         thrown: None,
                         fall: None,
                         ragdoll: None,
+                        is_ill: false,
                         fighter: Fighter::default(),
                         foe: None,
                         hired: None,
