@@ -53,7 +53,7 @@ pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
 pub use room::room_places;
-pub use shopfront::{ShopWindow, shop_windows};
+pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,

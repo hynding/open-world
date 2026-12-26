@@ -102,6 +102,16 @@ struct Layout {
     windows: [Option<(f64, f64)>; 2],
 }
 
+impl Layout {
+    /// How far to the left and to the right of the door's middle the front
+    /// goes, in metres.
+    fn reach_m(&self) -> [f64; 2] {
+        self.windows.map(|window| {
+            window.map_or(self.door.width * 0.5, |(from, to)| from.abs().max(to.abs()))
+        })
+    }
+}
+
 /// The fronts of the shops in a building, at `places`, with the number of the
 /// place each is of. Whatever knocks a wall in takes the shop windows in it
 /// too: `lost_walls` names the sections that are, one bit each.
@@ -244,10 +254,9 @@ pub struct ShopWindow {
     pub up: DVec3,
 }
 
-/// The shop windows in a tile. Only the first shop of a building has any that
-/// break.
-pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
-    let mut found = Vec::new();
+/// Gives `take` each building of a tile that has shops, with its site and how
+/// the fronts of its shops are laid out while nothing of them is broken.
+fn each_front(tile: &BuiltTile, mut take: impl FnMut(u32, &Site, &[(usize, Layout)])) {
     let mut seen = BTreeSet::new();
     for place in &tile.places {
         let Some(building) = tile.buildings.get(place.building as usize) else {
@@ -265,11 +274,17 @@ pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
             .filter(|other| other.building == place.building)
             .collect();
         let site = Site::at(first, f64::from(building.base_m));
-        for (_, layout) in layouts(building, &places, 0)
-            .iter()
-            .filter(|(index, _)| *index == 0)
-        {
-            let front = layout.front(&site);
+        take(place.building, &site, &layouts(building, &places, 0));
+    }
+}
+
+/// The shop windows in a tile. Only the first shop of a building has any that
+/// break.
+pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
+    let mut found = Vec::new();
+    each_front(tile, |building, site, fronts| {
+        for (_, layout) in fronts.iter().filter(|(index, _)| *index == 0) {
+            let front = layout.front(site);
             for (section, window) in (SHOP_GLASS..).zip(layout.windows) {
                 let Some((from, to)) = window else {
                     continue;
@@ -281,7 +296,7 @@ pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
                 );
                 let middle = at(across, high);
                 found.push(ShopWindow {
-                    building: place.building,
+                    building,
                     section,
                     middle,
                     right: at(to - FRAME_M, high) - middle,
@@ -289,7 +304,66 @@ pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
                 });
             }
         }
+    });
+    found
+}
+
+/// The room an awning takes up over the pavement: a box from the wall to its
+/// outer edge and from the foot of its cloth to where it hangs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Awning {
+    /// The middle of the box, in Earth-centred metres.
+    pub middle: DVec3,
+    /// From there to the middle of its right end, of its top and of its outer
+    /// side, in metres.
+    pub half: [DVec3; 3],
+}
+
+impl Awning {
+    /// How far along the way from one place to another, 0 to 1, the box is
+    /// first met, or `None` when the way misses it. Places are in
+    /// Earth-centred metres.
+    pub fn met(&self, from: DVec3, to: DVec3) -> Option<f64> {
+        let (start, way) = (from - self.middle, to - from);
+        let (mut enters, mut leaves) = (0.0_f64, 1.0_f64);
+        for half in self.half {
+            let reach = half.length_squared();
+            let (at, goes) = (start.dot(half), way.dot(half));
+            if goes == 0.0 {
+                if at.abs() > reach {
+                    return None;
+                }
+                continue;
+            }
+            let (one, other) = ((-reach - at) / goes, (reach - at) / goes);
+            enters = enters.max(one.min(other));
+            leaves = leaves.min(one.max(other));
+        }
+        (enters <= leaves).then_some(enters)
     }
+}
+
+/// The awnings over the shops of a tile.
+pub fn shop_awnings(tile: &BuiltTile) -> Vec<Awning> {
+    let mut found = Vec::new();
+    each_front(tile, |_, site, fronts| {
+        for (_, layout) in fronts {
+            let front = layout.front(site);
+            let (high, low, out, hangs) = AWNING_M;
+            let [left, right] = layout.reach_m();
+            let half = |least: f64, most: f64| f64::midpoint(least, most);
+            let (across, up) = (half(-left, right), half(low - hangs, high));
+            let middle = front.at(across, up, out * 0.5);
+            found.push(Awning {
+                middle,
+                half: [
+                    front.at(right, up, out * 0.5) - middle,
+                    front.at(across, high, out * 0.5) - middle,
+                    front.at(across, up, out) - middle,
+                ],
+            });
+        }
+    });
     found
 }
 
@@ -316,13 +390,12 @@ pub(crate) fn add_shopfronts(
             WallWindows::on(FacadeFront::Stucco, door.length, wall_height, 0.0, 0)
                 .map_or((1.0, 0.0), |w| w.cell_m());
         let plain_top_m = (AWNING_M.0).max(storey_m - floor_m);
-        let mut reach = [door.width * 0.5; 2];
+        let reach = layout.reach_m();
         for (side, window) in layout.windows.into_iter().enumerate() {
             let Some((from, to)) = window else {
                 continue;
             };
-            let outer = from.abs().max(to.abs());
-            reach[side] = outer;
+            let outer = reach[side];
             // From this side's end of the wall, a whole number of bays.
             let end_m = layout.ends_m[side];
             let bays = ((end_m - outer) / bay_m).max(0.0).floor();
@@ -463,6 +536,34 @@ mod tests {
         let here = turned.center + Vec3::from_array(turned.positions[glass]).as_dvec3();
         let ahead = Geodetic::from_ecef(here + normal);
         assert!(ahead.latitude_rad < Geodetic::from_ecef(here).latitude_rad);
+    }
+
+    #[test]
+    fn an_awning_is_met_from_behind_and_from_below_and_not_from_the_street() {
+        let tile = sample();
+        let awnings = shop_awnings(&tile);
+        assert_eq!(awnings.len(), tile.places.len());
+        let awning = awnings[0];
+        let [right, up, out] = awning.half;
+        assert!((out.length() - AWNING_M.2 * 0.5).abs() < 1e-6);
+        assert!(right.dot(out).abs() < 1e-3 && right.length() > 1.0);
+        let place = Geodetic::from_ecef(awning.middle + out);
+        let north_m = (place.latitude_rad.to_degrees() - 34.0086) * 110_900.0;
+        assert!((north_m + AWNING_M.2).abs() < 0.05, "{north_m}");
+        // Somebody in the street four times as far out as it reaches.
+        let street = awning.middle + out * 7.0 - up * 3.0;
+        let met = awning.met(street, awning.middle).unwrap();
+        assert!((0.7..0.9).contains(&met), "{met}");
+        assert!(awning.met(street, street + out).is_none());
+        assert!(awning.met(street, street - out * 6.0).is_none());
+        let under = awning.middle - up * 3.0;
+        let met = awning.met(under, awning.middle).unwrap();
+        assert!((met - 2.0 / 3.0).abs() < 1e-6);
+        assert!(
+            awning
+                .met(street + right * 3.0, awning.middle + right * 3.0)
+                .is_none()
+        );
     }
 
     #[test]

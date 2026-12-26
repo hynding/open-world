@@ -13,12 +13,12 @@ use crate::landmarks::make_room;
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
-    BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door, Fitting,
-    GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree, TreeLook,
-    add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
+    Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
+    Fitting, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree,
+    TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
     buildings_look_as, buildings_mesh_as, door_of, door_steps, facade_pictures, fittings,
-    house_doors, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_look_as,
-    trees_mesh_as,
+    house_doors, is_of_a_line, shop_awnings, street_lights, street_lights_meshes, streets_mesh,
+    trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -194,6 +194,8 @@ pub(crate) struct DrawnBuilt {
     roads_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
+    /// The awnings over its shops.
+    awnings: Vec<Awning>,
     /// The rooms of its shops.
     rooms: Vec<Room>,
     /// Those of the houses whose doors stand open.
@@ -1115,6 +1117,7 @@ fn made_of(making: Making) -> MadeBuilt {
             })
         })
         .collect();
+    let awnings = shop_awnings(&tile);
     let rooms = tile
         .places
         .iter()
@@ -1156,6 +1159,7 @@ fn made_of(making: Making) -> MadeBuilt {
             roads_extent: extent_of(&tile.roads),
             roads: Arc::new(tile.roads),
             signs,
+            awnings,
             rooms,
             home_rooms,
             fronts,
@@ -1525,13 +1529,18 @@ impl BuiltLayer {
             .max_by(f64::total_cmp)
     }
 
-    /// How far from one place towards another the first wall or roof of the
-    /// buildings being drawn is, in metres, when one is in the way.
+    /// How far from one place towards another the first wall, roof or awning
+    /// of the buildings being drawn is, in metres, when one is in the way.
     pub fn wall_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        let (start, end) = (from.to_ecef(), to.to_ecef());
         self.tiles
             .held()
             .filter(|(_, _, shown)| *shown)
-            .filter_map(|(_, drawn, _)| wall_between(&drawn.buildings, from, to))
+            .flat_map(|(_, drawn, _)| {
+                let met = drawn.awnings.iter().filter_map(|it| it.met(start, end));
+                met.map(|share| share * start.distance(end))
+                    .chain(wall_between(&drawn.buildings, from, to))
+            })
             .min_by(f64::total_cmp)
     }
 
