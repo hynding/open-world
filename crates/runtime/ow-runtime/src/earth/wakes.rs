@@ -5,11 +5,14 @@
 //! runs outward as it is left behind. A fleck lies on the swell, grows as it
 //! spreads and shrinks to nothing. They are drawn whole, not see-through, so
 //! that they need no place in the order see-through water is drawn in.
+//! An aeroplane on floats leaves two such trails while its floats are in the
+//! water.
 //! An animal that leaps out of the water throws up a splash where it leaves it and
 //! a larger one where it falls back, whose drops fly up and come down.
 //! Nothing of this is sent: it follows from where the boats are.
 
 use crate::ClientPorts;
+use crate::plane_mesh::FLOAT_OUT_M;
 use crate::sea::{sea_map, swell_trains, waves};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -28,6 +31,11 @@ const BOATS_AT_MOST: usize = 8;
 /// A boat's middle is no farther than this from the level of the sea, in
 /// metres, or it is ashore or aboard something.
 const AFLOAT_WITHIN_M: f64 = 6.0;
+/// How wide and long a float of an aeroplane is where it is in the water, in
+/// metres, and how far over the level of the sea its keel may be and still
+/// touch the swell.
+const FLOAT_M: (f32, f32) = (0.7, 5.5);
+const SKIMS_WITHIN_M: f64 = 0.4;
 /// The slowest a boat goes that leaves a wake, and the speed it is at its
 /// whitest from, in metres per second.
 const WHITE_FROM_M_S: (f32, f32) = (1.2, 8.0);
@@ -151,6 +159,9 @@ struct Hull {
     size: Vec3,
     /// How long one that leaps is, in metres; 0 for all else.
     leaper_m: f32,
+    /// How far out to each side its floats are, in metres; 0 for a boat,
+    /// which has the one hull.
+    floats_out_m: f32,
 }
 
 /// The step a glow from 0 to 1 is drawn at.
@@ -177,8 +188,28 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
                     at: entity.transform,
                     size,
                     leaper_m: 0.0,
+                    floats_out_m: 0.0,
                 },
             )),
+            Appearance::Figure {
+                kind: StandIn::Seaplane,
+                size,
+                ground_drop,
+                ..
+            } => {
+                let at = entity.transform.translation;
+                let keel_m = Geodetic::from_ecef(at).height_m - f64::from(ground_drop);
+                (keel_m < level_m + SKIMS_WITHIN_M).then_some((
+                    at.distance(eye),
+                    Hull {
+                        id: entity.id,
+                        at: entity.transform,
+                        size: Vec3::new(FLOAT_M.0, size.y, FLOAT_M.1),
+                        leaper_m: 0.0,
+                        floats_out_m: FLOAT_OUT_M,
+                    },
+                ))
+            }
             _ => None,
         })
         .chain(snapshot.entities.iter().filter_map(|entity| {
@@ -208,6 +239,7 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
                     } else {
                         0.0
                     },
+                    floats_out_m: 0.0,
                 },
             ))
         }))
@@ -271,24 +303,32 @@ impl Wake {
             let share = 1.0 - (left_m / went_m).clamp(0.0, 1.0);
             let middle = from + went * share;
             let already_s = dt * (1.0 - share as f32);
-            let stern = middle - (ahead * half_m.z).as_dvec3();
-            for _ in 0..BEHIND {
-                let aside = right * ((self.share() - 0.5) * half_m.x * 1.5)
-                    - ahead * (self.share() * apart_m as f32);
-                // Most of the churn is gone soon.
-                let lasts = self.share();
-                self.throw(
-                    stern + aside.as_dvec3(),
-                    Vec3::ZERO,
-                    TRAIL_S * (0.05 + 0.95 * lasts.powi(4)),
-                    white,
-                    already_s,
-                );
-            }
-            for side in [-1.0, 1.0] {
-                let out = right * side;
-                let bow = middle + (ahead * (half_m.z * 0.35) + out * (half_m.x * 0.9)).as_dvec3();
-                self.throw(bow, out * (speed * OUTWARD), LINE_S, white, already_s);
+            let out_m = hull.floats_out_m;
+            let each = [-out_m, out_m];
+            // A boat has the one hull, in its middle.
+            let floats = if out_m > 0.0 { &each[..] } else { &each[..1] };
+            for float_m in floats {
+                let middle = middle + (right * *float_m).as_dvec3();
+                let stern = middle - (ahead * half_m.z).as_dvec3();
+                for _ in 0..BEHIND / floats.len() {
+                    let aside = right * ((self.share() - 0.5) * half_m.x * 1.5)
+                        - ahead * (self.share() * apart_m as f32);
+                    // Most of the churn is gone soon.
+                    let lasts = self.share();
+                    self.throw(
+                        stern + aside.as_dvec3(),
+                        Vec3::ZERO,
+                        TRAIL_S * (0.05 + 0.95 * lasts.powi(4)),
+                        white,
+                        already_s,
+                    );
+                }
+                for side in [-1.0, 1.0] {
+                    let out = right * side;
+                    let bow =
+                        middle + (ahead * (half_m.z * 0.35) + out * (half_m.x * 0.9)).as_dvec3();
+                    self.throw(bow, out * (speed * OUTWARD), LINE_S, white, already_s);
+                }
             }
         }
         self.came_m = left_m.min(apart_m);
@@ -579,12 +619,54 @@ mod tests {
     }
 
     #[test]
+    fn a_seaplane_leaves_two_trails_until_its_floats_are_out_of_the_water() {
+        let mut ports = ClientPorts::null();
+        let mut layer = WakeLayer::default();
+        let sea = SeaDesc::default();
+        let start = LocalFrame::at(Geodetic::from_degrees(34.0, -118.52, 0.0));
+        let ground_drop = 2.1;
+        let mut goes = |layer: &mut WakeLayer, along_m: f64, keel_m: f64| {
+            let mut snapshot = at_sea(along_m);
+            let there = Geodetic::from_ecef(snapshot.entities[0].transform.translation);
+            snapshot.entities[0].transform = upright(Geodetic {
+                height_m: keel_m + f64::from(ground_drop),
+                ..there
+            });
+            snapshot.entities[0].appearance = Appearance::Figure {
+                kind: StandIn::Seaplane,
+                size: Vec3::new(11.0, 3.54, 8.3),
+                color: [1.0; 4],
+                ground_drop,
+                dents: ow_session::Dents::NONE,
+            };
+            let eye = snapshot.entities[0].transform.translation;
+            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0, 0.0), 0.1);
+        };
+        for frame in 0..20 {
+            goes(&mut layer, f64::from(frame) * 1.5, -0.4);
+        }
+        let flecks = &layer.wakes[&NetId(7)].flecks;
+        assert!(flecks.len() > 100, "{}", flecks.len());
+        // The churn is behind each float and none of it between them.
+        let churned = flecks.iter().filter(|fleck| fleck.drift == Vec3::ZERO);
+        let aside: Vec<f64> = churned.map(|it| start.to_local(it.at).x).collect();
+        assert!(aside.iter().any(|m| *m > 0.8) && aside.iter().any(|m| *m < -0.8));
+        assert!(aside.iter().all(|m| (0.8..1.9).contains(&m.abs())));
+        // Ten metres up it leaves nothing, and what it left fades.
+        for frame in 20..100 {
+            goes(&mut layer, f64::from(frame) * 1.5, 10.0);
+        }
+        assert!(layer.wakes.is_empty());
+    }
+
+    #[test]
     fn a_whale_that_falls_back_throws_up_a_splash() {
         let hull = |height_m: f64| Hull {
             id: NetId(3),
             at: upright(Geodetic::from_degrees(34.0, -118.52, height_m)),
             size: Vec3::new(5.0, 2.6, 12.5) * SWIMMER_FOAM,
             leaper_m: 12.5,
+            floats_out_m: 0.0,
         };
         let mut wake = Wake::new(&hull(2.0));
         wake.splashes(&hull(0.4), 0.0, 0.2);

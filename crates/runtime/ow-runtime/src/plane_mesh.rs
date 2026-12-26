@@ -47,7 +47,7 @@ const HULL: [Cut; 6] = [
     (2.6, 0.12, 0.36, 0.52),
 ];
 /// How far out from the middle the floats are.
-const FLOAT_OUT_M: f32 = 1.35;
+pub(crate) const FLOAT_OUT_M: f32 = 1.35;
 
 /// Adds a hull of eight sides through `cuts`, its middle at `middle`, with the faces at
 /// its shoulders painted `side` and those at its top and foot `top` and `foot`.
