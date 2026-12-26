@@ -65,6 +65,7 @@ impl Listener {
                 size,
                 color: [0.9, 0.9, 0.9, 1.0],
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         });
     }

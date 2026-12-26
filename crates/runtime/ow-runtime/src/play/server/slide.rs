@@ -362,6 +362,7 @@ impl PlayServer {
             size: Vec3::new(ALONG_M as f32, HEAP_HIGH_M, HEAP_DEEP_M),
             color: EARTH,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let (heap, _) = spawn_replicated(context.world, sunk(&lies, &frame, 0.0), heap);
         let mut rng = SeededRng::new(seed);
@@ -391,6 +392,7 @@ impl PlayServer {
                 size,
                 color: STONE,
                 ground_drop: size.y * 0.5,
+                dents: ow_session::Dents::NONE,
             };
             let at = Transform::from_translation(at).with_rotation(rotation);
             let (entity, _) = spawn_replicated(context.world, at, look);

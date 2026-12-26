@@ -26,7 +26,7 @@ mod view;
 mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
-pub use appearance::{Appearance, CarriedAt, PrimitiveShape, StandIn};
+pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
 pub use bans::{Ban, BanError, BanList};
 pub use company::KeptCompanion;
 pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};

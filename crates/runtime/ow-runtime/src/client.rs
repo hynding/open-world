@@ -1088,6 +1088,7 @@ mod tests {
             size,
             color: [1.0; 4],
             ground_drop,
+            dents: ow_session::Dents::NONE,
         };
         let car = |tilt_rad: f32| {
             let turn = frame.orientation().as_quat() * Quat::from_axis_angle(Vec3::Z, tilt_rad);

@@ -13,6 +13,7 @@ mod breaker_mesh;
 mod car_mesh;
 mod carried;
 mod client;
+mod dents;
 mod devices;
 pub mod earth;
 mod fairground;

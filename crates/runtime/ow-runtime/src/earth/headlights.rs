@@ -482,6 +482,7 @@ mod tests {
                     size: Vec3::new(1.8, 1.45, 4.4),
                     color: [0.5; 4],
                     ground_drop: 0.5,
+                    dents: ow_session::Dents::NONE,
                 },
             }],
         }

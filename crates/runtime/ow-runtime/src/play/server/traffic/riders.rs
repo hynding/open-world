@@ -217,6 +217,7 @@ impl Rider {
             size: person_m,
             color: shirt,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let (entity, _) = crate::spawn_replicated(world, aboard(at, &seat), look);
         Some(Self {

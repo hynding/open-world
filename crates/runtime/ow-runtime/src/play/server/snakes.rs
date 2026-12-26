@@ -107,6 +107,7 @@ fn look_of(mood: SnakeMood) -> Appearance {
         size,
         color: COLOR,
         ground_drop: 0.0,
+        dents: ow_session::Dents::NONE,
     }
 }
 

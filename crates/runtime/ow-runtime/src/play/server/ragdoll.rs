@@ -110,6 +110,7 @@ fn looks(kind: LimbKind, size: Vec3, tone: Tone, color: [f32; 4], person: bool) 
             size,
             color: own(1.0),
             ground_drop: size.y * 0.5,
+            dents: ow_session::Dents::NONE,
         },
         None => Appearance::Primitive {
             shape: PrimitiveShape::Cuboid,

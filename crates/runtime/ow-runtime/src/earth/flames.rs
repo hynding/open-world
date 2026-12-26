@@ -66,6 +66,8 @@ const WISP_HIDES: f32 = 0.16;
 const WISPS: usize = 16;
 const WISP_S: f32 = 2.6;
 const WISP_M: f32 = 0.55;
+/// How much more of what is behind it steam hides than gas does.
+const STEAM_HIDES: f32 = 2.8;
 
 /// What burns, or does not yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +78,8 @@ pub(crate) enum Burns {
     Gas,
     /// Gas that does not burn: only the air trembles over it.
     Unlit,
+    /// Nothing: steam comes out of a broken engine.
+    Engine,
 }
 
 /// Something on fire, as it is drawn.
@@ -140,7 +144,7 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
                 Vec3::new(turn.cos() * out, up * 0.7 + age * 0.45, turn.sin() * out) * radius
             }
             // Out of one hole, and up.
-            Burns::Gas | Burns::Unlit => {
+            Burns::Gas | Burns::Unlit | Burns::Engine => {
                 let spreads = GAS_WIDE_SHARE * (0.3 + age);
                 Vec3::new(
                     turn.cos() * out * spreads,
@@ -206,7 +210,7 @@ fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
     (0..PUFFS).map(one).collect()
 }
 
-/// The wisps over gas that does not burn, `lit` as a share of by day.
+/// The wisps over gas that does not burn or an engine that steams, `lit` as a share of by day.
 fn wisps(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piece> {
     let mut rng = rng_of(fire).fork(2);
     let one = |number| {
@@ -216,7 +220,12 @@ fn wisps(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
         let at = Vec3::new(share() - 0.5, 0.0, share() - 0.5) * (0.4 + age)
             + Vec3::Y * (0.1 + gone_s * (0.9 + 0.5 * share()))
             + wind * (DRIFTS_SHARE * gone_s);
-        let hides = WISP_HIDES * (1.0 - age) * (age * 8.0).min(1.0);
+        let thick = if fire.burns == Burns::Engine {
+            STEAM_HIDES
+        } else {
+            1.0
+        };
+        let hides = thick * WISP_HIDES * (1.0 - age) * (age * 8.0).min(1.0);
         let grey = lit * WISP;
         let size = WISP_M * (0.3 + 0.7 * age.sqrt());
         puff(at, eye, size, [grey, grey, grey, hides], &mut share)
@@ -333,7 +342,7 @@ impl FlameLayer {
                     pieces
                 }
                 Burns::Gas => flames(&fire, from, wind, seconds),
-                Burns::Unlit => wisps(&fire, from, wind, seconds, light),
+                Burns::Unlit | Burns::Engine => wisps(&fire, from, wind, seconds, light),
             };
             let Ok(mesh) = render.create_mesh(as_one(pieces)) else {
                 continue;

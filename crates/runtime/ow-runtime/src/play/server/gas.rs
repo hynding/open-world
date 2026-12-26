@@ -300,5 +300,6 @@ fn looks(kind: StandIn, rules: &GasRules) -> Appearance {
         size: Vec3::new(CRACK_M, rules.flame_m.max(0.5) as f32, CRACK_M),
         color: EARTH,
         ground_drop: 0.0,
+        dents: ow_session::Dents::NONE,
     }
 }

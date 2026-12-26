@@ -401,6 +401,7 @@ impl PlayServer {
             size: thing.size,
             color: ORANGE,
             ground_drop: thing.size.y * 0.5,
+            dents: ow_session::Dents::NONE,
         };
         let (entity, _) = spawn_replicated(context.world, place, look);
         let physics = context.ports.physics.as_mut();
@@ -427,6 +428,7 @@ impl PlayServer {
                         size,
                         color: VEST,
                         ground_drop: 0.0,
+                        dents: ow_session::Dents::NONE,
                     };
                     let place = Self::person_transform(*at, *faces_rad);
                     site.crew
@@ -597,6 +599,7 @@ fn lies_there(lane: &Lane, closure: &Closure) -> Vec<(Transform, Appearance)> {
                 size: GRAVEL_M,
                 color: GRAVEL,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         ));
     }

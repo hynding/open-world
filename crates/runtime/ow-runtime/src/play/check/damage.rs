@@ -12,7 +12,7 @@ use crate::play::DamageWatch;
 use ow_destruction::DamageBook;
 use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, SaveGame};
+use ow_session::{Appearance, PlayerActivity, SaveGame};
 
 /// The radius of the Earth used to turn angles into metres on the ground.
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
@@ -39,6 +39,21 @@ pub struct DamageReport {
     pub save_bytes: usize,
     /// How many frames both sessions took.
     pub frames: u32,
+}
+
+/// How dented the front, back, left and right are of the car that is worst off.
+fn car_dents(session: &Session) -> [u8; 4] {
+    let world = session.simulation.server().map(|server| server.world());
+    let looks = world
+        .into_iter()
+        .flat_map(|world| world.iter::<Appearance>());
+    looks
+        .filter_map(|(_, look)| match look {
+            Appearance::Figure { dents, .. } => Some(dents.sides()),
+            _ => None,
+        })
+        .max_by_key(|sides| sides.iter().map(|side| u32::from(*side)).sum::<u32>())
+        .unwrap_or_default()
 }
 
 fn watch(session: &Session) -> DamageWatch {
@@ -377,6 +392,11 @@ pub fn check_crash(physics: Box<dyn PhysicsPort>) -> Result<CrashReport, String>
         )
     })?;
 
+    let [front, back, left, right] = car_dents(&session);
+    expect(front > 0 && front >= back.max(left).max(right), || {
+        format!("a car driven into trees is dented {front}, {back}, {left} and {right}")
+    })?;
+
     // Stop, get out, look the car over and pay to have it mended.
     session.set(|input| {
         input.forward = 0.0;
@@ -426,6 +446,9 @@ pub fn check_crash(physics: Box<dyn PhysicsPort>) -> Result<CrashReport, String>
     }
     expect(mended, || {
         format!("the car was never mended: {:?}", session.status().panel)
+    })?;
+    expect(car_dents(&session) == [0; 4], || {
+        format!("a mended car is dented {:?}", car_dents(&session))
     })?;
     expect(session.status().money_cents == paid.money_cents, || {
         "the mending was paid for twice".to_owned()

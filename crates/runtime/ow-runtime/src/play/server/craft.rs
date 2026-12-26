@@ -1135,6 +1135,7 @@ impl PlayServer {
                 ),
                 color: PLANE_COLOR,
                 ground_drop: self.gear.plane.gear_height_m as f32,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Helicopter { .. } => self.helicopter_look(false),
             Craft::Boat(_) => Appearance::Figure {
@@ -1146,6 +1147,7 @@ impl PlayServer {
                 ),
                 color: BOAT_COLOR,
                 ground_drop: self.gear.boat.draught_m as f32,
+                dents: ow_session::Dents::NONE,
             },
             Craft::JetSki(_) => Appearance::Figure {
                 kind: StandIn::JetSki,
@@ -1156,6 +1158,7 @@ impl PlayServer {
                 ),
                 color: JET_SKI_COLOR,
                 ground_drop: self.gear.jet_ski.draught_m as f32,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Dinghy(_) => Appearance::Figure {
                 kind: StandIn::Dinghy,
@@ -1166,6 +1169,7 @@ impl PlayServer {
                 ),
                 color: DINGHY_COLOR,
                 ground_drop: self.gear.dinghy.draught_m as f32,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Sub(_) => Appearance::Figure {
                 kind: StandIn::Submersible,
@@ -1176,6 +1180,7 @@ impl PlayServer {
                 ),
                 color: SUB_COLOR,
                 ground_drop: (self.gear.sub.height_m * 0.5) as f32,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Bike(_) => Appearance::Figure {
                 kind: StandIn::Bike,
@@ -1186,6 +1191,7 @@ impl PlayServer {
                 ),
                 color: BIKE_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Scooter(_) => Appearance::Figure {
                 kind: StandIn::Bike,
@@ -1196,6 +1202,7 @@ impl PlayServer {
                 ),
                 color: SCOOTER_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Skateboard(_) => Appearance::Figure {
                 kind: StandIn::Bike,
@@ -1206,6 +1213,7 @@ impl PlayServer {
                 ),
                 color: SKATEBOARD_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
             Craft::Cycle(_) => Appearance::Figure {
                 kind: StandIn::Bike,
@@ -1216,6 +1224,7 @@ impl PlayServer {
                 ),
                 color: BICYCLE_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         };
         let frame = LocalFrame::at(place);
@@ -1279,6 +1288,7 @@ impl PlayServer {
             ),
             color: HELICOPTER_COLOR,
             ground_drop: rules.gear_height_m as f32,
+            dents: ow_session::Dents::NONE,
         }
     }
 
@@ -2389,6 +2399,7 @@ impl PlayServer {
                 },
                 color: super::PERSON_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             };
             let at = LocalFrame::at(player.place);
             if let Some(held) = context.world.get_mut::<Transform>(player.entity) {

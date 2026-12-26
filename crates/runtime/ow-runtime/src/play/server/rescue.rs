@@ -332,6 +332,7 @@ impl PlayServer {
             size: self.person_size(),
             color,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let transform = Self::person_transform(place_of(frame, at, 0.0), 0.0);
         let (entity, _) = spawn_replicated(context.world, transform, look);

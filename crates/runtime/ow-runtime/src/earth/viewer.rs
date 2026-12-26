@@ -37,12 +37,15 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
-use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
+use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
 use std::collections::BTreeMap;
 
+/// Where the engine of a car steams, in shares of its height above its balance point and
+/// of its length ahead of it.
+const BONNET: (f32, f32) = (0.3, 0.33);
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
@@ -2019,16 +2022,29 @@ impl ClientModule for EarthViewer {
             .map(BuiltLayer::fires)
             .unwrap_or_default();
         fires.extend(context.snapshot.entities.iter().filter_map(|entity| {
-            let Appearance::Figure { kind, size, .. } = entity.appearance else {
+            let Appearance::Figure {
+                kind, size, dents, ..
+            } = entity.appearance
+            else {
                 return None;
             };
+            let mut crown = entity.transform.translation;
+            if kind == StandIn::Car && dents.sides()[0] == Dents::WORST {
+                let bonnet = Vec3::new(0.0, size.y * BONNET.0, -size.z * BONNET.1);
+                crown += entity.transform.rotation.rotate(bonnet).as_dvec3();
+                return Some(Fire {
+                    burns: Burns::Engine,
+                    crown,
+                    radius_m: 1.0,
+                });
+            }
             Some(Fire {
                 burns: match kind {
                     StandIn::GasLeak => Burns::Unlit,
                     StandIn::GasFlame => Burns::Gas,
                     _ => return None,
                 },
-                crown: entity.transform.translation,
+                crown,
                 radius_m: size.y / 3.0,
             })
         }));

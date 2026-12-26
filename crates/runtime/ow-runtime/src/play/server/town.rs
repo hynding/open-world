@@ -485,6 +485,7 @@ fn on_the_street(id: u64, size: Vec3) -> Appearance {
         size,
         color: STREET_COLORS[(id % STREET_COLORS.len() as u64) as usize],
         ground_drop: 0.0,
+        dents: ow_session::Dents::NONE,
     }
 }
 
@@ -632,6 +633,7 @@ impl Town {
                 size,
                 color: KEEPER_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         );
         unit.entities.push(keeper);

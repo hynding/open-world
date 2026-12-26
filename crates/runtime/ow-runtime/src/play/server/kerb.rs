@@ -317,6 +317,7 @@ impl PlayServer {
                     size: drawn_size(size, kept.color),
                     color: kept.color,
                     ground_drop,
+                    dents: ow_session::Dents::NONE,
                 },
             );
             arrived.push((

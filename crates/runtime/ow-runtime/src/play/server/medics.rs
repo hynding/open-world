@@ -435,6 +435,7 @@ impl PlayServer {
             size: self.person_size(),
             color,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let at = Self::person_transform(place, car.heading_rad);
         let (entity, _) = spawn_replicated(context.world, at, look);

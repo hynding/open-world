@@ -16,7 +16,7 @@ use ow_port_render::{
     RenderError, RenderPort,
 };
 use ow_session::{
-    Appearance, CarriedAt, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+    Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
 };
 use ow_vehicles::boom_rad;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -67,6 +67,8 @@ enum Shape {
         key: [u32; 8],
         /// The looks of a person. Nothing else has any.
         looks: Option<Looks>,
+        /// How knocked in a car is.
+        dents: Dents,
     },
     /// A breaking wave, stretched to size, by the colour of its water in
     /// steps of [`WATER_STEPS`]: it changes as the wave runs in.
@@ -172,7 +174,9 @@ impl Presenter {
         }
         let data = match (shape, appearance) {
             (
-                Shape::Figure { kind, looks, .. },
+                Shape::Figure {
+                    kind, looks, dents, ..
+                },
                 Appearance::Figure {
                     size,
                     color,
@@ -181,7 +185,7 @@ impl Presenter {
                 },
             ) => {
                 let looks = looks.unwrap_or(Looks::of(0));
-                figure_mesh_of(kind, *size, *color, *ground_drop, looks)
+                figure_mesh_of(kind, *size, *color, *ground_drop, looks, dents)
             }
             (Shape::Breaker(steps), _) => {
                 let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
@@ -238,6 +242,7 @@ impl Presenter {
                 size,
                 color,
                 ground_drop,
+                dents,
             } => {
                 let key = [
                     size.x,
@@ -256,6 +261,7 @@ impl Presenter {
                         key,
                         looks: looks_of(entity, *kind, snapshot)
                             .map(|looks| looks.under_umbrella(umbrella)),
+                        dents: *dents,
                     },
                     Vec3::ONE,
                     FIGURE_MATERIAL,
@@ -416,6 +422,7 @@ impl Presenter {
                 size,
                 color,
                 ground_drop,
+                ..
             } if self.people.is_near(id, entity.transform.translation) => Body {
                 at: entity.transform,
                 kind: *kind,
@@ -769,6 +776,7 @@ mod tests {
                     size: Vec3::new(1.5, 5.0, 4.2),
                     color: [0.9, 0.9, 0.9, 1.0],
                     ground_drop: 0.0,
+                    dents: ow_session::Dents::NONE,
                 },
             )],
         };
@@ -802,6 +810,7 @@ mod tests {
                     size: Vec3::new(10.0, 3.3, 9.0),
                     color: [0.5, 0.1, 0.1, 1.0],
                     ground_drop: 1.25,
+                    dents: ow_session::Dents::NONE,
                 },
             )],
         };
@@ -845,6 +854,7 @@ mod tests {
             size: Vec3::new(0.5, 1.8, 0.3),
             color: [1.0; 4],
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let torch = Appearance::Carried {
             by: NetId(1),
@@ -895,6 +905,7 @@ mod tests {
                 size: Vec3::new(0.5, 1.8, 0.3),
                 color: [0.6, 0.2, 0.2, 1.0],
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             };
             entity(id, x, look)
         };

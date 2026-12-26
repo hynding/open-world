@@ -144,6 +144,7 @@ impl PlayServer {
             size: SURFER_SIZE_M,
             color: SURFER_COLOR,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         }
     }
 
@@ -226,6 +227,7 @@ impl PlayServer {
                         water + (foam - water) * white
                     }),
                     ground_drop: size.y * 0.5,
+                    dents: ow_session::Dents::NONE,
                 };
                 match self.surf.ridges.get(&(peer, number)) {
                     Some(entity) => {

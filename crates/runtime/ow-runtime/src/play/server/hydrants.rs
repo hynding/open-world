@@ -134,6 +134,7 @@ impl PlayServer {
                     size: Vec3::new(STUB_M, rules.jet_m.max(0.5) as f32, STUB_M),
                     color: IRON,
                     ground_drop: 0.0,
+                    dents: ow_session::Dents::NONE,
                 },
             );
             context.ports.telemetry.log(

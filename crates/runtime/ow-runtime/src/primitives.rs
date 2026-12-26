@@ -4,6 +4,7 @@ use crate::bike_mesh::push_bike;
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_police_car};
+use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
@@ -19,7 +20,7 @@ use crate::swimmer_mesh::push_swimmer;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
-use ow_session::StandIn;
+use ow_session::{Dents, StandIn};
 use std::f32::consts::{PI, TAU};
 
 /// A box one metre on each side, centred on the origin, with flat faces.
@@ -720,16 +721,17 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
 /// `size` is the figure's overall width, height and length in metres and
 /// `ground_drop` how far below its origin it reaches.
 pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32) -> MeshData {
-    figure_mesh_of(kind, size, color, ground_drop, Looks::of(0))
+    figure_mesh_of(kind, size, color, ground_drop, Looks::of(0), Dents::NONE)
 }
 
-/// The same for a person with these looks.
+/// The same for a person with these looks, or a car with these dents.
 pub(crate) fn figure_mesh_of(
     kind: StandIn,
     size: Vec3,
     color: [f32; 4],
     ground_drop: f32,
     looks: Looks,
+    dents: Dents,
 ) -> MeshData {
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const GLASS: [f32; 4] = [0.16, 0.22, 0.27, 1.0];
@@ -761,9 +763,13 @@ pub(crate) fn figure_mesh_of(
             }
             body_mesh(&mut mesh, h, floor, color, looks, &pose);
         }
-        StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
+        StandIn::Car => {
+            push_car(&mut mesh, size, floor, color, ground_drop);
+            knock_in(&mut mesh, size, floor, dents);
+        }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
             push_police_car(&mut mesh, size, floor, color, ground_drop);
+            knock_in(&mut mesh, size, floor, dents);
         }
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {

@@ -461,6 +461,7 @@ impl Town {
                         size: STALL_M,
                         color: cloth,
                         ground_drop: 0.0,
+                        dents: ow_session::Dents::NONE,
                     },
                 ),
                 (
@@ -478,6 +479,7 @@ impl Town {
                         size,
                         color: KEEPER_COLOR,
                         ground_drop: 0.0,
+                        dents: ow_session::Dents::NONE,
                     },
                 ),
             ]

@@ -147,6 +147,7 @@ mod tests {
             size: BUILD,
             color: [1.0; 4],
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         });
         let hat = Vec3::new(0.34, 0.1, 0.34);
         let placed = placed_on(&figure, NetId(4), CarriedAt::Head, hat).unwrap();

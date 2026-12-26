@@ -41,7 +41,7 @@ use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, ServerArea, StandIn};
+use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
     Ahead, Driver, EmergencyRules, RoadClass, TrafficRules, height_on, length_of, place_on,
@@ -568,6 +568,9 @@ struct TrafficCar {
     rider: Option<Rider>,
     /// The share of its strength the car has left, 0 to 1.
     health: f64,
+    /// How much of it blows on its front, back, left and right have taken, each 0 or
+    /// more.
+    blows: [f64; 4],
     /// How much longer its driver stays stopped after a crash, in seconds.
     halted_s: f64,
     /// Whether its tyres are flat.
@@ -838,6 +841,7 @@ fn put_out(
             },
             color: ride.paint(id),
             ground_drop: shape.ground_drop,
+            dents: ow_session::Dents::NONE,
         },
     );
     let rider = Rider::on(ride, id, shape, person_m, &transform, world);
@@ -874,6 +878,7 @@ fn put_out(
         makes_way_s: 0.0,
         rider,
         health: 1.0,
+        blows: [0.0; 4],
         halted_s: 0.0,
         is_flat: false,
         wreck_s: None,
@@ -2643,6 +2648,14 @@ impl PlayServer {
                 );
                 let (share, _) = ow_destruction::crash(its_loss, dt, &self.damage.rules);
                 car.health = (car.health - share).max(0.0);
+                // The blow came from where the other car is.
+                let ahead = toward.dot(along);
+                let up = frame.up;
+                super::damage::struck(
+                    &mut car.blows,
+                    Vec3::new(-toward.dot(along.cross(up)) as f32, 0.0, ahead as f32),
+                    share,
+                );
                 let threw = car.throw_rider(
                     closing,
                     along * car.driver.speed_m_s + toward * its_loss,
@@ -2654,9 +2667,10 @@ impl PlayServer {
                 if wreck && car.wreck_s.is_none() {
                     car.wreck_s = Some(0.0);
                 }
-                if let Some(Appearance::Figure { color, .. }) =
+                if let Some(Appearance::Figure { color, dents, .. }) =
                     context.world.get_mut::<Appearance>(car.entity)
                 {
+                    *dents = Dents::of(1.0 - car.health, car.blows);
                     let shade = if wreck {
                         WRECK_SHADE
                     } else {

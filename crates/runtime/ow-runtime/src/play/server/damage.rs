@@ -31,7 +31,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, PrimitiveShape, SaveGame};
+use ow_session::{Appearance, Dents, PrimitiveShape, SaveGame};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -1003,6 +1003,19 @@ impl Damage {
     }
 }
 
+/// Adds a blow that took `share` of a car's strength to those on its front, back, left
+/// and right, when what it struck lies `towards`, in the car's own axes.
+pub(super) fn struck(blows: &mut [f64; 4], towards: Vec3, share: f64) {
+    let far = towards.x.abs().max(towards.z.abs());
+    if far <= 0.0 {
+        return;
+    }
+    let (x, z) = (f64::from(towards.x / far), f64::from(towards.z / far));
+    for (blow, part) in blows.iter_mut().zip([-z, z, -x, x]) {
+        *blow += share * part.max(0.0);
+    }
+}
+
 impl PlayServer {
     /// Everything in the world that is not as built.
     pub fn damage(&self) -> &DamageBook {
@@ -1111,6 +1124,8 @@ impl PlayServer {
         // Each car's loss of speed this tick and the speed it had, in
         // metres per second.
         let mut crashes: Vec<(usize, f64, f64)> = Vec::new();
+        // Where the car was struck from, in its own axes.
+        let mut from: Vec<Vec3> = vec![Vec3::ZERO; self.cars.len()];
         let mut moving: Vec<super::breach::Moving> = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
             if unit.gone {
@@ -1151,6 +1166,9 @@ impl PlayServer {
                 });
             }
             let to_car = state.transform.rotation.inverse();
+            if let Some(from) = from.get_mut(index) {
+                *from = to_car.rotate(before - state.linear_velocity);
+            }
             let reached: Vec<StandingKey> = self
                 .damage
                 .trunks
@@ -1212,6 +1230,10 @@ impl PlayServer {
                     // this tick's count of the crash is replaced by what
                     // bringing the tree down took off.
                     let lost_m_s = speed * f64::from(1.0 - keeps);
+                    // It gave way ahead, and slows the car only from now on.
+                    if let Some(from) = from.get_mut(index) {
+                        *from = to_car.rotate(struck_at);
+                    }
                     match crashes.iter_mut().find(|(car, _, _)| *car == index) {
                         Some(crash) if felled_before => crash.1 += lost_m_s,
                         Some(crash) => crash.1 = lost_m_s,
@@ -1281,6 +1303,8 @@ impl PlayServer {
             let was = unit.health;
             unit.health = (unit.health - share).max(0.0);
             unit.mending = false;
+            let from = from.get(index).copied().unwrap_or(Vec3::ZERO);
+            struck(&mut unit.blows, from, share);
             if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
                 player.character.health = (player.character.health - harm).max(0.0);
             }
@@ -1317,6 +1341,21 @@ impl PlayServer {
 
         for index in tyres {
             self.set_tyres_flat(index, false);
+        }
+        // Whoever looks at a car sees what became of it.
+        for unit in self.cars.iter_mut().filter(|unit| !unit.gone) {
+            if unit.health >= 1.0 {
+                unit.blows = [0.0; 4];
+            }
+            let now = Dents::of(1.0 - unit.health, unit.blows);
+            if let Some(Appearance::Figure { dents, .. }) =
+                context.world.get::<Appearance>(unit.entity)
+                && *dents != now
+                && let Some(Appearance::Figure { dents, .. }) =
+                    context.world.get_mut::<Appearance>(unit.entity)
+            {
+                *dents = now;
+            }
         }
 
         self.damage.step_pieces(dt, context);

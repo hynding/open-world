@@ -315,6 +315,45 @@ impl CarriedAt {
     pub const ALL: [Self; 4] = [Self::Hand, Self::Head, Self::Legs, Self::Around];
 }
 
+/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Dents(u8);
+
+impl Dents {
+    /// Nothing is dented.
+    pub const NONE: Self = Self(0);
+    /// The worst a side can be.
+    pub const WORST: u8 = 3;
+    /// The shares of a car's strength, 0 to 1, that have gone when the side that took
+    /// the blows is dented, bent and crushed.
+    const FROM: [f64; 3] = [0.03, 0.3, 0.7];
+
+    /// The dents of a car that has lost a share `gone` of its strength, 0 to 1, to
+    /// `blows` on its front, back, left and right, which are weighed against each other.
+    /// Without any blow known, it is the front that took it.
+    pub fn of(gone: f64, blows: [f64; 4]) -> Self {
+        let most = blows.iter().copied().fold(0.0, f64::max);
+        let mut dents = 0;
+        for (side, blow) in blows.iter().enumerate() {
+            let took = if most > 0.0 {
+                blow / most
+            } else if side == 0 {
+                1.0
+            } else {
+                0.0
+            };
+            let level = Self::FROM.iter().filter(|from| gone * took >= **from);
+            dents |= (level.count() as u8) << (side * 2);
+        }
+        Self(dents)
+    }
+
+    /// How dented the front, the back, the left and the right are, 0 to 3.
+    pub fn sides(self) -> [u8; 4] {
+        [0, 2, 4, 6].map(|by| (self.0 >> by) & 3)
+    }
+}
+
 /// What to draw for an entity.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Appearance {
@@ -339,6 +378,8 @@ pub enum Appearance {
         color: [f32; 4],
         /// How far below the origin the figure reaches, in metres.
         ground_drop: f32,
+        /// How knocked in a car is; what is no car has none.
+        dents: Dents,
     },
     /// A solid that goes with a person: held, worn or wrapped round them.
     /// It is drawn where it belongs on the figure of whoever has it, and
@@ -401,6 +442,7 @@ impl Appearance {
                 size,
                 color,
                 ground_drop,
+                dents,
             } => {
                 w.u8(3);
                 w.u8(StandIn::ALL
@@ -411,6 +453,7 @@ impl Appearance {
                     w.f32(v);
                 }
                 w.f32(*ground_drop);
+                w.u8(dents.0);
             }
             Self::Carried {
                 by,
@@ -456,6 +499,7 @@ impl Appearance {
                     size,
                     color,
                     ground_drop: r.f32()?,
+                    dents: Dents(r.u8()?),
                 })
             }
             4 => {
@@ -481,6 +525,25 @@ impl Appearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dents_are_worst_where_the_blows_were_and_round_trip() {
+        assert_eq!(Dents::of(0.0, [1.0; 4]), Dents::NONE);
+        assert_eq!(Dents::of(1.0, [0.0; 4]).sides(), [3, 0, 0, 0]);
+        let dents = Dents::of(0.8, [0.1, 0.0, 0.5, 0.25]);
+        assert_eq!(dents.sides(), [1, 0, 3, 2]);
+        let car = Appearance::Figure {
+            kind: StandIn::Car,
+            size: Vec3::new(1.8, 1.45, 4.4),
+            color: [0.5, 0.1, 0.1, 1.0],
+            ground_drop: 0.5,
+            dents,
+        };
+        let mut w = ByteWriter::new();
+        car.write(&mut w);
+        let bytes = w.into_bytes();
+        assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(car));
+    }
 
     #[test]
     fn what_is_carried_round_trips_wherever_it_is() {

@@ -5,11 +5,11 @@ use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 
-const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
+pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const RIM: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
-const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
-const TAIL: [f32; 4] = [0.6, 0.03, 0.03, 1.0];
+pub(crate) const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
+pub(crate) const TAIL: [f32; 4] = [0.6, 0.03, 0.03, 1.0];
 const PLATE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
 
 /// How far the corners of the body are cut off, as a share of its width.

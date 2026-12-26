@@ -782,6 +782,7 @@ impl Traffic {
                             size: LIGHT_SIZE_M,
                             color: lamp_color(lamp),
                             ground_drop: half_m,
+                            dents: ow_session::Dents::NONE,
                         },
                     );
                     light.shown = Some((entity, body, lamp));

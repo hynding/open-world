@@ -112,6 +112,7 @@ impl PlayServer {
                 size: Vec3::new(HOLE_M, rules.jet_m.max(0.5) as f32, HOLE_M),
                 color: IRON,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         );
         let (wet, _) = spawn_replicated(

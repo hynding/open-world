@@ -230,6 +230,7 @@ impl Town {
             size: STAGE_M,
             color: CLOTH,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         };
         let place = PlayServer::person_transform(stage.at, stage.faces_rad);
         let mut entities = vec![spawn_replicated(world, place, look).0];

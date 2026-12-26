@@ -358,6 +358,7 @@ impl PlayServer {
                 size: Vec3::new(size.x, size.y, size.z),
                 color: OFFICER_COLOR,
                 ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
             },
         );
         entity

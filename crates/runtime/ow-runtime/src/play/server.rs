@@ -493,6 +493,9 @@ struct CarUnit {
     heading_rad: f64,
     /// The share of its strength the car has left, 0 to 1.
     health: f64,
+    /// How much of its strength blows on its front, back, left and right have taken,
+    /// each 0 or more.
+    blows: [f64; 4],
     /// What colour it is.
     look: CarLook,
     /// What is in its tank, in litres.
@@ -1334,6 +1337,7 @@ impl PlayServer {
             ),
             color: PERSON_COLOR,
             ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
         }
     }
 
@@ -1696,6 +1700,7 @@ impl PlayServer {
                 size: drawn_size(Vec3::new(w, rules.height_m as f32, l), color),
                 color,
                 ground_drop: car.rest_height_m(),
+                dents: ow_session::Dents::of(1.0 - health, [0.0; 4]),
             },
         );
         let unit = CarUnit {
@@ -1707,6 +1712,7 @@ impl PlayServer {
             place,
             heading_rad,
             health,
+            blows: [0.0; 4],
             look: CarLook::as_made([color[0], color[1], color[2]]),
             fuel_l: self.garage.fuel.tank(),
             stages: [0; ow_vehicles::TUNED_PARTS],

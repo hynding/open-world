@@ -279,6 +279,7 @@ impl PlayServer {
                         size: size(),
                         color: Species::SeaLion.color(),
                         ground_drop: 0.0,
+                        dents: ow_session::Dents::NONE,
                     },
                 );
                 Some(Basker {
