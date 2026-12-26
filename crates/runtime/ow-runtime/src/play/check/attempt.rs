@@ -54,6 +54,12 @@ const FOLLOWS_AT_M: f64 = 7.0;
 const FOLLOWS_AT_S: f64 = 1.2;
 /// How far to the side a car is still in the way, in metres.
 const LANE_HALF_M: f64 = 2.2;
+/// How far from someone ahead it brakes: metres, and seconds of its speed.
+const BRAKES_FOR_PEOPLE_AT_M: f64 = 5.0;
+/// The seconds of its speed it leaves to someone ahead.
+const BRAKES_FOR_PEOPLE_AT_S: f64 = 1.0;
+/// How far to the side someone is still in the way, in metres.
+const PERSON_HALF_M: f64 = 1.5;
 /// How far along its line it steers for: metres.
 const LOOKS_AHEAD_M: f64 = 8.0;
 /// And as many seconds of its speed.
@@ -218,7 +224,7 @@ impl Autopilot {
         &mut self,
         status: &PlayerStatus,
         (at, facing_rad): (Geodetic, f64),
-        traffic: &[Geodetic],
+        (traffic, people): (&[Geodetic], &[Geodetic]),
         input: &mut PlayerInput,
     ) {
         self.frames = self.frames.wrapping_add(1);
@@ -289,8 +295,12 @@ impl Autopilot {
             let bearing = self.along_the_line(step, at, speed).unwrap_or(bearing);
             self.drive(speed, away_m, bearing, self.corner_after(step, at), input);
             // Hold back behind whoever is on the road ahead.
-            blocked = speed < STUCK_BELOW_M_S;
-            if self.follows(at, speed, traffic) {
+            blocked = speed.abs() < STUCK_BELOW_M_S;
+            let following = FOLLOWS_AT_M + speed * FOLLOWS_AT_S;
+            let giving_way = BRAKES_FOR_PEOPLE_AT_M + speed * BRAKES_FOR_PEOPLE_AT_S;
+            if self.sees_ahead(at, traffic, (following, LANE_HALF_M))
+                || self.sees_ahead(at, people, (giving_way, PERSON_HALF_M))
+            {
                 input.forward = if speed > STUCK_BELOW_M_S { -1.0 } else { 0.0 };
             }
         } else {
@@ -304,7 +314,8 @@ impl Autopilot {
         }
 
         // Where something is in the way, back off and go round it.
-        if blocked || input.forward > 0.0 && speed < STUCK_BELOW_M_S {
+        let held_up = blocked || input.forward > 0.0 && speed < STUCK_BELOW_M_S;
+        if held_up && self.another_way_s <= 0.0 {
             self.stuck_s += dt;
         } else {
             self.stuck_s = 0.0;
@@ -335,10 +346,16 @@ impl Autopilot {
         }
     }
 
-    /// True when a car in traffic is just ahead, in the way.
-    fn follows(&self, at: Geodetic, speed: f64, traffic: &[Geodetic]) -> bool {
+    /// True when one of `others` is in the way: nearer ahead than so many
+    /// metres, and no farther to either side than so many.
+    fn sees_ahead(
+        &self,
+        at: Geodetic,
+        others: &[Geodetic],
+        (within_m, half_m): (f64, f64),
+    ) -> bool {
         let (sin, cos) = self.track_rad.sin_cos();
-        traffic.iter().any(|car| {
+        others.iter().any(|car| {
             let (east, north) = towards(
                 at,
                 (
@@ -349,7 +366,7 @@ impl Autopilot {
             let ahead = east * sin + north * cos;
             let aside = east * cos - north * sin;
             // Nearer than a car's length is the car driven.
-            (2.0..FOLLOWS_AT_M + speed * FOLLOWS_AT_S).contains(&ahead) && aside.abs() < LANE_HALF_M
+            (2.0..within_m).contains(&ahead) && aside.abs() < half_m
         })
     }
 
@@ -580,8 +597,14 @@ pub fn attempt_scenario(
             break;
         }
         let traffic = std::mem::take(&mut shared.traffic);
+        let people = std::mem::take(&mut shared.people);
         let facing_rad = shared.facing_rad;
-        pilot.decide(&status, (at, facing_rad), &traffic, &mut shared.input);
+        pilot.decide(
+            &status,
+            (at, facing_rad),
+            (&traffic, &people),
+            &mut shared.input,
+        );
     }
     let recording = simulation
         .server()
