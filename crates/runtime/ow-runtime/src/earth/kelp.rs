@@ -18,7 +18,7 @@ const DEPTH_M: (f64, f64) = (6.0, 19.0);
 /// There is at most one plant in a square with sides of so many metres, in this share of
 /// the squares of a patch.
 const SQUARE_M: f64 = 6.0;
-const PLANTED: f64 = 0.35;
+const PLANTED: f64 = 0.45;
 /// How wide a patch is, in metres, and the share of the sea floor at the right depth
 /// that patches cover.
 const PATCH_M: f64 = 170.0;
@@ -31,10 +31,10 @@ const SEEN_FROM_M: f64 = 90.0;
 /// It is looked again what grows about once the eye has gone this far, in metres.
 const LOOKED_AFTER_M: f64 = 6.0;
 /// How many stems a plant has, and how far apart its blades are along each, in metres.
-const STEMS: usize = 3;
-const BLADES_APART_M: f64 = 0.7;
+const STEMS: usize = 5;
+const BLADES_APART_M: f64 = 0.55;
 /// How long and how wide a blade is, in metres, and how thick a stem.
-const BLADE_M: (f32, f32) = (0.75, 0.13);
+const BLADE_M: (f32, f32) = (0.85, 0.2);
 const STEM_M: f32 = 0.035;
 /// How far a stem leans from upright as it nears the water, in metres, and how far the
 /// swell moves its top, as the material has it, in metres.
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(growing_at(30.0), 0);
         let squares = ((MATS_WITHIN_M / SQUARE_M).ceil() * 2.0 + 1.0).powi(2) * 40.0;
         let share = growing_at(12.0) as f64 / squares;
-        assert!((0.05..0.18).contains(&share), "{share}");
+        assert!((0.06..0.22).contains(&share), "{share}");
     }
 
     #[test]
