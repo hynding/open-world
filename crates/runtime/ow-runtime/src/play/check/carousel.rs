@@ -5,7 +5,7 @@
 //! once it stands, goes up and down and round, asks to get off and is let
 //! off beside the horse when it stops.
 
-use super::traversal::walk_to;
+use super::traversal::{drawn_as, walk_to};
 use super::{Coast, HOUSE_EAST_M, HOUSE_NORTH_M, Session, coast_height_m, expect};
 use crate::play::PlayConfig;
 use crate::play::server::TrainWatch;
@@ -13,7 +13,7 @@ use crate::{Cleared, LandmarkModel, PlacedLandmark};
 use ow_assembly::{Assembly, Carousel, CarouselShape, Mount, Ride};
 use ow_math::Vec3;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, StandIn};
 use std::sync::Arc;
 
 /// How far the horses are from the middle, and where beyond them one gets
@@ -128,6 +128,7 @@ pub fn check_carousel(
     ride.set(|input| input.use_presses += 1);
     ride.until("getting on", 1.0, |m| m.activity == OnCarousel)?;
     let on = ride.run("sitting on the horse", 0.1)?;
+    drawn_as(&on, StandIn::Riding)?;
     let (mut across_m, mut speed_m_s): (f64, f64) = (0.0, 0.0);
     let (mut low_m, mut high_m) = (f64::MAX, f64::MIN);
     let mut look = |m: &super::Moment| {

@@ -245,6 +245,12 @@ impl BigWheel {
         )
     }
 
+    /// Where the feet of someone sitting on the bench of a car are, in metres
+    /// from the middle of its floor. They face the post, along -X.
+    pub fn seat_m(&self) -> Vec3 {
+        Vec3::X * (car_width_m(&self.shape) * BENCH_OUT_SHARE)
+    }
+
     /// The parts the wheel is made of. The first stands still, the second
     /// is the wheel itself, turned by drive 0 in radians, and the rest
     /// are its cars.
@@ -384,10 +390,22 @@ fn rim(shape: &WheelShape) -> Vec<Piece> {
     pieces
 }
 
+/// The benches of a car: how high they are, in metres, and how far from the
+/// post and how deep, as shares of the car's width.
+const BENCH_HIGH_M: f32 = 0.42;
+const BENCH_OUT_SHARE: f32 = 0.31;
+const BENCH_DEEP_SHARE: f32 = 0.22;
+
+/// How wide a car is, in metres.
+fn car_width_m(shape: &WheelShape) -> f32 {
+    (shape.width_m - 0.25).max(0.5)
+}
+
 /// A round car under a canopy, hanging from its pivot.
 fn car_pieces(shape: &WheelShape, color: [f32; 4]) -> Vec<Piece> {
     let floor = -shape.floor_m;
-    let wide = (shape.width_m - 0.25).max(0.5);
+    let wide = car_width_m(shape);
+    let bench = Vec3::new(wide * BENCH_DEEP_SHARE, BENCH_HIGH_M, wide * 0.6);
     let pale = [0.86, 0.86, 0.84, 1.0];
     vec![
         // The tub: a floor and a low wall that flares out as it rises.
@@ -416,6 +434,17 @@ fn car_pieces(shape: &WheelShape, color: [f32; 4]) -> Vec<Piece> {
             Vec3::new(0.0, floor + 0.35, -wide * 0.45),
             Vec3::new(wide * 0.62, 0.7, 0.08),
             color,
+        ),
+        // A bench on either side of the post.
+        Piece::block(
+            Vec3::new(wide * BENCH_OUT_SHARE, floor + BENCH_HIGH_M / 2.0, 0.0),
+            bench,
+            pale,
+        ),
+        Piece::block(
+            Vec3::new(-wide * BENCH_OUT_SHARE, floor + BENCH_HIGH_M / 2.0, 0.0),
+            bench,
+            pale,
         ),
         // The post it hangs by, and the canopy over it.
         Piece::drum(

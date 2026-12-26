@@ -2,7 +2,8 @@
 //!
 //! A player on a jetpack flies at the south wall of the house and is held
 //! by it, and an aeroplane driven at a building is wrecked by it. A boat and
-//! a submersible are driven at a block that stands in the sea.
+//! a submersible are driven at a block that stands in the sea. Someone who has
+//! nothing left after riding a bicycle at a wall falls off it.
 
 use super::traversal::walk_to;
 use super::{Coast, HOUSE_HALF_DEPTH_M, HOUSE_NORTH_M, Session, expect};
@@ -13,6 +14,8 @@ use ow_vehicles::{BoatRules, SubRules};
 /// How far north of the start the building ahead of the aeroplane stands,
 /// in metres.
 const HANGAR_NORTH_M: f64 = 80.0;
+/// Where the block ahead of the bicycle stands, in metres north.
+const BLOCK_NORTH_M: f64 = 50.0;
 /// How far through a wall counts as inside, in metres.
 const INSIDE_M: f64 = 0.1;
 
@@ -69,13 +72,17 @@ fn nearest_to_the_mole(session: &mut Session, seconds: f64) -> Result<f64, Strin
 /// Drives the boat and then the submersible at a block in the sea. Returns
 /// the health the boat's driver lost and how far the boat slid along it.
 fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64), String> {
-    let at_sea = || -> Result<Session, String> {
+    let at_sea = |harm: bool| -> Result<Session, String> {
         let mut coast = Coast::new()?;
         coast.mole_north_m = Some(MOLE_NORTH_M);
-        Session::start(physics(), coast, |_| {})
+        Session::start(physics(), coast, |config| {
+            if !harm {
+                let _ = config.rules.set("character.fall_damage_per_m_s", 0.0);
+            }
+        })
     };
     let half_m = BoatRules::realistic().length_m * 0.5;
-    let mut session = at_sea()?;
+    let mut session = at_sea(true)?;
     drive_at_the_mole(&mut session, BOAT_NORTH_M, PlayerActivity::Boating)?;
     let nearest_m = nearest_to_the_mole(&mut session, 14.0)?;
     expect(
@@ -87,7 +94,12 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
         held.activity == PlayerActivity::Boating && held.speed_m_s < 0.5 && held.health < 1.0,
         || format!("the boat did not stop hard against the block: {held:?}"),
     )?;
-    // Back a little, round, and along it: the hull slides and keeps out.
+    // Back a little, round, and along it: the hull slides and keeps out. The
+    // first blow leaves the driver a hair's breadth from falling out at the
+    // next, so this is another try, with someone it does not hurt.
+    let mut session = at_sea(false)?;
+    drive_at_the_mole(&mut session, BOAT_NORTH_M, PlayerActivity::Boating)?;
+    nearest_to_the_mole(&mut session, 14.0)?;
     session.set(|input| input.forward = -1.0);
     session.run("backing off", 3.0)?;
     session.set(|input| {
@@ -106,7 +118,7 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
     )?;
 
     let half_m = SubRules::realistic().length_m * 0.5;
-    let mut session = at_sea()?;
+    let mut session = at_sea(true)?;
     drive_at_the_mole(&mut session, SUB_NORTH_M, PlayerActivity::Submerged)?;
     let nearest_m = nearest_to_the_mole(&mut session, 45.0)?;
     expect(
@@ -118,6 +130,43 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
         },
     )?;
     Ok(((1.0 - held.health) as f32, slid_m))
+}
+
+/// Rides the bicycle at a block with rules that make that the end of the
+/// rider's health, and sees that they come off it.
+fn check_spill(physics: Box<dyn PhysicsPort>) -> Result<(), String> {
+    use PlayerActivity::{OnFoot, Riding};
+    let mut coast = Coast::new()?;
+    coast.mole_north_m = Some(BLOCK_NORTH_M);
+    let mut session = Session::start(physics, coast, |config| {
+        let _ = config.rules.set("character.safe_landing_speed_m_s", 1.0);
+        let _ = config.rules.set("character.fall_damage_per_m_s", 100.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    walk_to(
+        &mut session,
+        "going to the bicycle",
+        (-7.5, -2.0),
+        1.0,
+        30.0,
+    )?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting on the bicycle", 3.0, |m| m.activity == Riding)?;
+    session.set(|input| input.forward = 1.0);
+    for _ in 0..(30.0 * super::RATE_HZ) as u32 {
+        let Some(at) = session.step()? else { continue };
+        if at.health <= 0.0 {
+            break;
+        }
+        let course = at.course_rad.unwrap_or(0.0);
+        let wanted = (-at.east_m).atan2(BLOCK_NORTH_M - at.north_m);
+        let turn = ow_math::wrap_angle(wanted - course).clamp(-0.5, 0.5);
+        session.set(|input| input.right = turn as f32);
+    }
+    let after = session.run("having hit the block", 0.5)?;
+    expect(after.health <= 0.0 && after.activity != Riding, || {
+        format!("a rider with nothing left still rides: {after:?}")
+    })
 }
 
 /// Flies at walls on the adapters `physics` makes and reports how it went,
@@ -174,6 +223,7 @@ pub fn check_walls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WallsRe
     expect(out.health < 1.0, || {
         format!("the crash hurt nobody: {out:?}")
     })?;
+    check_spill(physics())?;
     let (helm_hurt, slid_m) = check_hulls(&physics)?;
     Ok(WallsReport {
         held_off_m: nearest_m,

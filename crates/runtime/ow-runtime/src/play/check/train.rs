@@ -7,7 +7,7 @@
 //! nobody gets on until the power is back. With the rules for trains off
 //! there is nothing to ride.
 
-use super::traversal::walk_to;
+use super::traversal::{drawn_as, walk_to};
 use super::{Coast, HOUSE_EAST_M, HOUSE_NORTH_M, Session, coast_height_m, expect};
 use crate::play::server::TrainWatch;
 use crate::play::{Blackout, PlayConfig};
@@ -15,7 +15,7 @@ use crate::{Cleared, LandmarkModel, PlacedLandmark};
 use ow_assembly::{Assembly, Ride, Track, TrackShape, Train};
 use ow_math::Vec3;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, StandIn};
 use std::sync::Arc;
 
 /// How far beside the rails the player gets on, in metres.
@@ -115,6 +115,8 @@ fn board(session: &mut Session) -> Result<(), String> {
     }
     session.set(|input| input.use_presses += 1);
     session.until("getting on", 1.0, |m| m.activity == PlayerActivity::OnTrain)?;
+    let on = session.run("sitting down", 0.1)?;
+    drawn_as(&on, StandIn::Sitting)?;
     Ok(())
 }
 

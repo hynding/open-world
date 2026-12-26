@@ -73,6 +73,19 @@ impl Ride {
         }
     }
 
+    /// Whether whoever has a place in a car sits astride it, as on a horse,
+    /// and not on a bench.
+    pub fn is_astride(&self, car: usize) -> bool {
+        match self {
+            Self::Train(_) => false,
+            // The horses are what rises and falls.
+            Self::Carousel(carousel) => car
+                .checked_sub(1)
+                .and_then(|mount| carousel.shape().mounts.get(mount))
+                .is_some_and(|mount| mount.rises_m > 0.0),
+        }
+    }
+
     /// Whether it takes anybody.
     pub fn takes_people(&self) -> bool {
         match self {

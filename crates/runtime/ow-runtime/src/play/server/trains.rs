@@ -17,6 +17,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::StandIn;
 
 /// What the trains and carousels have done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
@@ -122,6 +123,16 @@ impl Trains {
             self.running.get(berth.ride).and_then(Running::ride),
             Some(Ride::Carousel(_))
         )
+    }
+
+    /// How whoever has a place on a ride sits there.
+    pub(super) fn pose(&self, berth: Berth) -> StandIn {
+        let ride = self.running.get(berth.ride).and_then(Running::ride);
+        if ride.is_some_and(|ride| ride.is_astride(berth.car)) {
+            StandIn::Riding
+        } else {
+            StandIn::Sitting
+        }
     }
 
     /// The ride whose cars someone at a place is beside when it stands, with

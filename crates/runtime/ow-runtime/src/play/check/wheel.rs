@@ -6,20 +6,20 @@
 //! the foot. One who asks and walks away is not taken along, and with
 //! the wheel's rules off there is nothing to ride.
 
-use super::traversal::walk_to;
+use super::traversal::{drawn_as, walk_to};
 use super::{Coast, HOUSE_EAST_M, HOUSE_NORTH_M, Session, coast_height_m, expect};
 use crate::PlacedWheel;
 use crate::play::{PlayConfig, WheelWatch};
-use ow_assembly::WheelShape;
+use ow_assembly::{BigWheel, WheelShape};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{PlayerActivity, StandIn};
 
 /// Where the player stands to ask for a car: metres east and north of
 /// the start, clear of the step.
 const ASKS_AT_M: (f64, f64) = (HOUSE_EAST_M, HOUSE_NORTH_M - 3.4);
 /// How far a rider may be from the ring the cars' floors go round, in
 /// metres.
-const RING_SLACK_M: f64 = 0.4;
+const RING_SLACK_M: f64 = 0.2;
 
 /// What the check of the big wheel measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +100,8 @@ pub fn check_wheel(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WheelRe
     ask(&mut ride)?;
     let asked = ride.frames;
     ride.until("waiting for a car", 40.0, |m| m.activity == OnWheel)?;
+    let on = ride.run("sitting down", 0.1)?;
+    drawn_as(&on, StandIn::Sitting)?;
     let seconds = |frames: u32| f64::from(frames) / super::RATE_HZ;
     let waited_s = seconds(ride.frames - asked);
 
@@ -107,9 +109,11 @@ pub fn check_wheel(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WheelRe
     let foot_m = coast_height_m(HOUSE_NORTH_M);
     let middle_m = foot_m + f64::from(shape.hub_m - shape.floor_m);
     let (mut highest_m, mut speed_m_s, mut off_ring_m): (f64, f64, f64) = (0.0, 0.0, 0.0);
+    let aside_m = f64::from(BigWheel::new(shape.clone()).seat_m().x);
     let mut over = false;
     ride.until("going over the top", 40.0, |m| {
-        let out_m = (m.east_m - HOUSE_EAST_M).hypot(m.height_m - middle_m);
+        // They sit to the side of the middle of the car.
+        let out_m = (m.east_m - HOUSE_EAST_M - aside_m).hypot(m.height_m - middle_m);
         off_ring_m = off_ring_m.max((out_m - f64::from(shape.radius_m)).abs());
         highest_m = highest_m.max(m.height_m - foot_m);
         speed_m_s = speed_m_s.max(m.speed_m_s);

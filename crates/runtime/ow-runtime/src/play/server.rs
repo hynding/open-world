@@ -2528,7 +2528,9 @@ impl PlayServer {
                 if let (Appearance::Figure { kind, color, .. }, Some(player)) =
                     (&mut look, self.players.get(&peer))
                 {
-                    *kind = if player.sits.is_some() {
+                    *kind = if let Some(berth) = player.berth {
+                        self.trains.pose(berth)
+                    } else if player.sits.is_some() || player.seat.is_some() {
                         StandIn::Sitting
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming

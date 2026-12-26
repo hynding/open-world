@@ -2077,7 +2077,13 @@ impl PlayServer {
                         .max(0.0);
                 }
             }
-            if index != usize::MAX {
+            // Who has nothing left falls off what they ride.
+            let off = self
+                .players
+                .get(&peer)
+                .filter(|player| !player.character.is_alive())
+                .and_then(|player| player.riding);
+            if let Some(index) = off.or(Some(index).filter(|index| *index != usize::MAX)) {
                 // Out of a ditched aeroplane or a drowned motorcycle,
                 // whatever speed it had is gone.
                 self.leave_craft(peer, index);

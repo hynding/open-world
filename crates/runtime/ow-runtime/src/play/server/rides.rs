@@ -21,9 +21,6 @@ use ow_port_telemetry::Severity;
 /// How near a player must come for a wheel's legs to be made solid, in
 /// metres.
 const SOLID_WITHIN_M: f64 = 600.0;
-/// How far from the middle of a car its rider stands, in metres along the
-/// wheel, clear of the post.
-const SEAT_ASIDE_M: f32 = 0.3;
 /// How far to the side of the wheel someone getting off is put, in
 /// metres along the axle.
 const OFF_ASIDE_M: f32 = 4.2;
@@ -327,17 +324,20 @@ impl PlayServer {
             }
             let state = running.wheel.state();
             let floor = running.wheel.car_floor_m(seat.car, state.angle_rad);
-            let at = running
+            let seat_at = running
                 .placed
-                .place(floor + Vec3::X * SEAT_ASIDE_M, Quat::IDENTITY)
-                .translation;
+                .place(floor + running.wheel.seat_m(), Quat::IDENTITY);
+            let at = seat_at.translation;
             let was = player.place.to_ecef();
             player.place = Geodetic::from_ecef(at);
             let up = LocalFrame::at(player.place).up;
             player.climb_m_s = ((at - was).dot(up) / dt.max(1e-6)) as f32;
             player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
             player.character.velocity = DVec3::ZERO;
-            player.character.facing_rad = facing;
+            // Facing the post, whichever way they look.
+            let inward = LocalFrame::at(player.place)
+                .direction_to_local(seat_at.rotation.rotate(-Vec3::X).as_dvec3());
+            player.character.facing_rad = inward.x.atan2(-inward.z);
             player.character.mode = Mode::OnFoot;
             player.above_m = (player.place.height_m - running.placed.foot.height_m) as f32;
             player.speed_m_s =
