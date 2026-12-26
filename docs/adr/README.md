@@ -149,3 +149,4 @@ core crate, and any exception to the engineering standards.
 | [0192](0192-ladders-down-the-sides-of-piers.md) | Ladders down the sides of piers |
 | [0193](0193-lifeguards-fetch-swimmers-in-trouble.md) | Lifeguards fetch swimmers in trouble |
 | [0194](0194-a-phone-that-calls-cabs.md) | A phone that calls cabs |
+| [0195](0195-whales-leap-and-sea-lions-haul-out.md) | Whales leap and sea lions haul out |

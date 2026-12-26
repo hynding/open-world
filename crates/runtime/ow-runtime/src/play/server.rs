@@ -37,6 +37,7 @@ mod garage;
 mod grunion;
 mod handover;
 mod haul;
+mod haulout;
 mod kept;
 mod kerb;
 mod ladders;
@@ -82,6 +83,7 @@ pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use haul::HaulWatch;
+pub use haulout::HauloutWatch;
 pub use kerb::KerbWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use noise::NoiseWatch;
@@ -758,6 +760,7 @@ pub struct PlayServer {
     slides: slide::Slides,
     works: traffic::Works,
     medics: medics::Medics,
+    haulouts: haulout::Haulouts,
     rescues: rescue::Rescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
@@ -924,6 +927,7 @@ impl PlayServer {
         let mut slide_rules = ow_destruction::SlideRules::default();
         let mut works_rules = ow_traffic::WorksRules::default();
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
+        let mut haulout_rules = ow_wildlife::HauloutRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
@@ -973,6 +977,7 @@ impl PlayServer {
             .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
+            .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
@@ -1034,6 +1039,7 @@ impl PlayServer {
             ),
             traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
             medics: medics::Medics::new(emergency_rules),
+            haulouts: haulout::Haulouts::new(haulout_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
@@ -1124,6 +1130,7 @@ impl PlayServer {
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
             self.medics.rules.rule_set(),
+            self.haulouts.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
@@ -3029,6 +3036,7 @@ impl ServerModule for PlayServer {
             self.step_trams(dt, context);
             self.step_works(context);
             self.step_medics(dt, context);
+            self.step_haulouts(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_traffic(dt, context);

@@ -14,6 +14,7 @@ mod dog;
 mod fishing;
 mod group;
 mod grunion;
+mod haulout;
 mod herd;
 mod species;
 
@@ -21,4 +22,5 @@ pub use dog::{Dog, DogMood, DogRules, DogSees};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
+pub use haulout::{HauloutRules, heave_rad, turned_rad};
 pub use species::{Habitat, Species, WildlifeRules};

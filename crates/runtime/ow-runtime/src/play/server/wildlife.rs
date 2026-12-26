@@ -84,7 +84,7 @@ const PATCHES: u8 = 3;
 /// Where a group lives: a cell by its row and column, and which of the
 /// groups there it is. The first is of any animal, and the others are of the
 /// small ones underfoot.
-type Haunt = (i64, i64, u8);
+pub(super) type Haunt = (i64, i64, u8);
 
 /// A group that is out.
 struct GroupUnit {
@@ -314,7 +314,7 @@ impl Wildlife {
 }
 
 /// The cell a place is in.
-fn cell_of(place: Geodetic) -> (i64, i64) {
+pub(super) fn cell_of(place: Geodetic) -> (i64, i64) {
     let latitude = place.latitude_rad.to_degrees();
     let longitude = place.longitude_rad.to_degrees();
     (
@@ -324,13 +324,13 @@ fn cell_of(place: Geodetic) -> (i64, i64) {
 }
 
 /// A cell's own generator.
-fn cell_rng((row, column, place): Haunt) -> SeededRng {
+pub(super) fn cell_rng((row, column, place): Haunt) -> SeededRng {
     let salt = WILDLIFE_SALT ^ UNDERFOOT_SALT.wrapping_mul(u64::from(place));
     SeededRng::new(salt ^ (row as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).fork(column as u64)
 }
 
 /// The spot in a cell where its group gathers, at height 0.
-fn spot_of(cell: Haunt, rng: &mut SeededRng) -> Geodetic {
+pub(super) fn spot_of(cell: Haunt, rng: &mut SeededRng) -> Geodetic {
     let latitude = (cell.0 as f64 + rng.range(0.15, 0.85)) / CELLS_PER_DEGREE;
     let across = (cell.1 as f64 + rng.range(0.15, 0.85)) / CELLS_PER_DEGREE;
     let longitude = across / latitude.to_radians().cos().max(0.01);
@@ -395,6 +395,7 @@ impl PlayServer {
             .animals()
             .into_iter()
             .map(|(_, place)| place)
+            .chain(self.haulouts.places())
             .collect()
     }
 
