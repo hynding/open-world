@@ -1,0 +1,465 @@
+//! The terrain tile and its file format.
+
+use crate::basin::{Basin, Footing, Site};
+use ow_geo::TileId;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+use std::fmt;
+
+/// The version of the terrain tile file format this crate writes. A tile without pools
+/// or ponds is written as version 1, which is the same but for them.
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 2;
+/// The version without pools and ponds, which is read too.
+const WITHOUT_BASINS: u32 = 1;
+/// The most pools and ponds a tile may have.
+const MAX_BASINS: u64 = 4096;
+
+/// The four bytes every terrain tile file starts with.
+const MAGIC: [u8; 4] = *b"OWTT";
+/// The fewest samples a side may have: the two edges.
+const MIN_SAMPLES: u16 = 2;
+/// The most samples a side may have, which bounds the memory a hostile file
+/// can make the reader allocate.
+const MAX_SAMPLES: u16 = 1025;
+/// Heights are stored as whole centimetres.
+const CENTIMETRES_PER_METRE: f64 = 100.0;
+/// The largest encoded picture a tile may carry, in bytes.
+const MAX_IMAGERY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Why a terrain tile could not be made or read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerrainTileError {
+    /// The number of samples per side is outside the allowed range.
+    BadSampleCount(u32),
+    /// The number of heights does not match the number of samples.
+    WrongHeightCount {
+        /// How many heights the sample count calls for.
+        expected: usize,
+        /// How many were given.
+        found: usize,
+    },
+    /// A height is not a finite number.
+    NonFiniteHeight,
+    /// The address in the file is not a valid tile.
+    BadAddress,
+    /// The picture is larger than a tile may carry.
+    ImageryTooLarge(usize),
+    /// A pool or a pond makes no sense.
+    BadBasin,
+    /// The bytes are not a terrain tile file.
+    Wire(WireError),
+}
+
+impl fmt::Display for TerrainTileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadSampleCount(count) => {
+                write!(
+                    f,
+                    "{count} samples per side is outside {MIN_SAMPLES} to {MAX_SAMPLES}"
+                )
+            }
+            Self::WrongHeightCount { expected, found } => {
+                write!(f, "expected {expected} heights, found {found}")
+            }
+            Self::NonFiniteHeight => write!(f, "a height is not a finite number"),
+            Self::BadAddress => write!(f, "the tile address is not valid"),
+            Self::ImageryTooLarge(bytes) => write!(
+                f,
+                "the picture is {bytes} bytes, more than a tile may carry"
+            ),
+            Self::BadBasin => write!(f, "a pool or a pond has too few or too many corners"),
+            Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for TerrainTileError {}
+
+impl From<WireError> for TerrainTileError {
+    fn from(error: WireError) -> Self {
+        Self::Wire(error)
+    }
+}
+
+/// The ground inside one quadtree tile.
+///
+/// Heights form a square grid whose outer samples lie exactly on the tile's
+/// edges, so neighbouring tiles of the same level share their edge heights.
+/// Around that grid is one more ring of samples from the neighbouring tiles,
+/// used only to light the edges the same way on both sides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainTile {
+    id: TileId,
+    samples: u16,
+    heights_m: Vec<f32>,
+    imagery: Vec<u8>,
+    basins: Vec<Basin>,
+}
+
+impl TerrainTile {
+    /// Makes a tile.
+    ///
+    /// `samples` is the number of heights along one side of the tile, edges
+    /// included. `heights_m` holds `(samples + 2)²` heights above the
+    /// ellipsoid in metres, in rows from south to north, each row from west
+    /// to east, including the one-sample ring outside the tile. `imagery` is
+    /// an encoded picture of the ground with north at the top, or empty.
+    pub fn new(
+        id: TileId,
+        samples: u16,
+        heights_m: Vec<f32>,
+        imagery: Vec<u8>,
+    ) -> Result<Self, TerrainTileError> {
+        if !(MIN_SAMPLES..=MAX_SAMPLES).contains(&samples) {
+            return Err(TerrainTileError::BadSampleCount(u32::from(samples)));
+        }
+        let expected = Self::grid_side(samples) * Self::grid_side(samples);
+        if heights_m.len() != expected {
+            return Err(TerrainTileError::WrongHeightCount {
+                expected,
+                found: heights_m.len(),
+            });
+        }
+        if heights_m.iter().any(|height| !height.is_finite()) {
+            return Err(TerrainTileError::NonFiniteHeight);
+        }
+        if imagery.len() > MAX_IMAGERY_BYTES {
+            return Err(TerrainTileError::ImageryTooLarge(imagery.len()));
+        }
+        Ok(Self {
+            id,
+            samples,
+            heights_m,
+            imagery,
+            basins: Vec::new(),
+        })
+    }
+
+    /// A tile of constant height with no picture, for tests and for open sea.
+    pub fn flat(id: TileId, samples: u16, height_m: f32) -> Result<Self, TerrainTileError> {
+        let side = Self::grid_side(samples.clamp(MIN_SAMPLES, MAX_SAMPLES));
+        Self::new(id, samples, vec![height_m; side * side], Vec::new())
+    }
+
+    /// The same tile with pools and ponds in it.
+    pub fn with_basins(self, basins: Vec<Basin>) -> Self {
+        Self { basins, ..self }
+    }
+
+    /// The pools and ponds that are in the tile or reach into it.
+    pub fn basins(&self) -> &[Basin] {
+        &self.basins
+    }
+
+    /// What there is to stand on at a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], if that is in a pool or a pond or on its rim.
+    pub fn basin_at(&self, u: f64, v: f64) -> Option<Footing> {
+        if self.basins.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        self.basins
+            .iter()
+            .find_map(|basin| basin.footing_at(&site, u, v))
+    }
+
+    /// The side of the stored grid, ring included.
+    fn grid_side(samples: u16) -> usize {
+        usize::from(samples) + 2
+    }
+
+    /// The tile's address.
+    pub fn id(&self) -> TileId {
+        self.id
+    }
+
+    /// The number of heights along one side of the tile, edges included.
+    pub fn samples(&self) -> u16 {
+        self.samples
+    }
+
+    /// The encoded picture of the ground, or an empty slice when there is none.
+    pub fn imagery(&self) -> &[u8] {
+        &self.imagery
+    }
+
+    /// The height in metres at a column and row of the tile's own grid, where
+    /// column 0 is the west edge and row 0 the south edge. Columns and rows
+    /// from -1 to `samples` are valid; the outermost are the ring. Anything
+    /// further out is clamped to the ring.
+    pub fn height_m(&self, column: i32, row: i32) -> f32 {
+        let side = Self::grid_side(self.samples);
+        let clamp = |value: i32| {
+            usize::try_from(value.saturating_add(1).max(0)).map_or(0, |index| index.min(side - 1))
+        };
+        self.heights_m
+            .get(clamp(row) * side + clamp(column))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// The height in metres at a point inside the tile, by blending the four
+    /// nearest samples. `u` runs from 0 at the west edge to 1 at the east,
+    /// and `v` from 0 at the south edge to 1 at the north.
+    pub fn sample_height_m(&self, u: f64, v: f64) -> f64 {
+        let last = f64::from(self.samples - 1);
+        let x = u.clamp(0.0, 1.0) * last;
+        let y = v.clamp(0.0, 1.0) * last;
+        let (column, row) = (x.floor().min(last - 1.0), y.floor().min(last - 1.0));
+        let (fx, fy) = (x - column, y - row);
+        let (column, row) = (column as i32, row as i32);
+        let at = |c: i32, r: i32| f64::from(self.height_m(c, r));
+        let south = at(column, row) * (1.0 - fx) + at(column + 1, row) * fx;
+        let north = at(column, row + 1) * (1.0 - fx) + at(column + 1, row + 1) * fx;
+        south * (1.0 - fy) + north * fy
+    }
+
+    /// The lowest and highest heights inside the tile, in metres.
+    pub fn height_range_m(&self) -> (f32, f32) {
+        let mut range = (f32::INFINITY, f32::NEG_INFINITY);
+        for row in 0..i32::from(self.samples) {
+            for column in 0..i32::from(self.samples) {
+                let height = self.height_m(column, row);
+                range = (range.0.min(height), range.1.max(height));
+            }
+        }
+        range
+    }
+
+    /// The tile with its open sea `by_m` metres deep, for sources that give
+    /// the sea no floor: they are flat at its surface, `level_m`. A sample is
+    /// open sea when it is within `within_m` of that and none of the eight
+    /// around it is higher than that. `None` when the tile has no such sample. All in metres.
+    pub fn with_open_sea_sunk(&self, level_m: f32, within_m: f32, by_m: f32) -> Option<Self> {
+        let last = i32::from(self.samples);
+        let is_low = |column: i32, row: i32| self.height_m(column, row) <= level_m + within_m;
+        let mut any = false;
+        let heights_m = (-1..=last)
+            .flat_map(|row| (-1..=last).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let height_m = self.height_m(column, row);
+                let is_sea = height_m >= level_m - within_m
+                    && (row - 1..=row + 1)
+                        .all(|row| (column - 1..=column + 1).all(|column| is_low(column, row)));
+                any |= is_sea;
+                if is_sea { height_m - by_m } else { height_m }
+            })
+            .collect();
+        any.then(|| Self {
+            heights_m,
+            ..self.clone()
+        })
+    }
+
+    /// Writes the tile in the terrain tile file format. Heights are rounded
+    /// to the centimetre.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ByteWriter::new();
+        for byte in MAGIC {
+            w.u8(byte);
+        }
+        let version = if self.basins.is_empty() {
+            WITHOUT_BASINS
+        } else {
+            TERRAIN_TILE_FORMAT_VERSION
+        };
+        w.varint(u64::from(version));
+        w.u8(self.id.level);
+        w.varint(u64::from(self.id.x));
+        w.varint(u64::from(self.id.y));
+        w.varint(u64::from(self.samples));
+        // Neighbouring heights are close, so each is stored as its difference
+        // from the one before, which takes one or two bytes instead of four.
+        let mut previous = 0_i64;
+        for height in &self.heights_m {
+            let centimetres = (f64::from(*height) * CENTIMETRES_PER_METRE).round() as i64;
+            w.signed_varint(centimetres - previous);
+            previous = centimetres;
+        }
+        w.bytes(&self.imagery);
+        if !self.basins.is_empty() {
+            w.varint(self.basins.len() as u64);
+            for basin in &self.basins {
+                basin.write(&mut w);
+            }
+        }
+        w.into_bytes()
+    }
+
+    /// Reads a tile, rejecting anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<Self, TerrainTileError> {
+        let mut r = ByteReader::new(bytes);
+        for expected in MAGIC {
+            if r.u8()? != expected {
+                return Err(WireError::WrongMagic.into());
+            }
+        }
+        let version = r.varint()?;
+        if ![WITHOUT_BASINS, TERRAIN_TILE_FORMAT_VERSION]
+            .map(u64::from)
+            .contains(&version)
+        {
+            return Err(
+                WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
+            );
+        }
+        let level = r.u8()?;
+        let x = u32::try_from(r.varint()?).map_err(|_| TerrainTileError::BadAddress)?;
+        let y = u32::try_from(r.varint()?).map_err(|_| TerrainTileError::BadAddress)?;
+        let id = TileId::new(level, x, y).ok_or(TerrainTileError::BadAddress)?;
+        let samples = r.varint()?;
+        let samples = u16::try_from(samples)
+            .ok()
+            .filter(|count| (MIN_SAMPLES..=MAX_SAMPLES).contains(count))
+            .ok_or(TerrainTileError::BadSampleCount(
+                samples.min(u64::from(u32::MAX)) as u32,
+            ))?;
+        let count = Self::grid_side(samples) * Self::grid_side(samples);
+        if r.remaining() < count {
+            // Every height takes at least one byte.
+            return Err(WireError::UnexpectedEnd.into());
+        }
+        let mut heights_m = Vec::with_capacity(count);
+        let mut previous = 0_i64;
+        for _ in 0..count {
+            previous = previous.saturating_add(r.signed_varint()?);
+            heights_m.push((previous as f64 / CENTIMETRES_PER_METRE) as f32);
+        }
+        let imagery = r.bytes()?.to_vec();
+        let mut basins = Vec::new();
+        if version != u64::from(WITHOUT_BASINS) {
+            let count = r.varint()?;
+            if count > MAX_BASINS {
+                return Err(TerrainTileError::BadBasin);
+            }
+            for _ in 0..count {
+                basins.push(Basin::read(&mut r)?);
+            }
+        }
+        Ok(Self::new(id, samples, heights_m, imagery)?.with_basins(basins))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hill(id: TileId, samples: u16) -> TerrainTile {
+        let side = usize::from(samples) + 2;
+        let heights = (0..side * side)
+            .map(|index| {
+                let (column, row) = ((index % side) as f32, (index / side) as f32);
+                120.0 + 35.5 * (column * 0.3).sin() + 12.25 * (row * 0.2).cos()
+                    - 0.07 * column * row
+            })
+            .collect();
+        TerrainTile::new(id, samples, heights, vec![1, 2, 3, 4]).unwrap()
+    }
+
+    #[test]
+    fn only_open_sea_is_sunk() {
+        let id = TileId::new(12, 1, 2).unwrap();
+        // The three westernmost columns are flat sea, the rest a slope.
+        let heights = (0..49)
+            .map(|index| {
+                if index % 7 < 3 {
+                    0.05
+                } else {
+                    (index % 7) as f32
+                }
+            })
+            .collect();
+        let tile = TerrainTile::new(id, 5, heights, vec![7]).unwrap();
+        let sunk = tile.with_open_sea_sunk(0.0, 0.1, 3.0).unwrap();
+        for row in -1..=5 {
+            assert!((sunk.height_m(-1, row) + 2.95).abs() < 1e-6);
+            assert!((sunk.height_m(0, row) + 2.95).abs() < 1e-6);
+            // The shore is as it was.
+            for column in 1..=5 {
+                assert_eq!(sunk.height_m(column, row), tile.height_m(column, row));
+            }
+        }
+        assert_eq!(sunk.imagery(), tile.imagery());
+        let land = TerrainTile::flat(id, 5, 0.2).unwrap();
+        assert_eq!(land.with_open_sea_sunk(0.0, 0.1, 3.0), None);
+    }
+
+    #[test]
+    fn a_tile_survives_encoding_to_the_centimetre() {
+        let tile = hill(TileId::new(12, 1399, 2822).unwrap(), 65);
+        let bytes = tile.encode();
+        let back = TerrainTile::decode(&bytes).unwrap();
+        assert_eq!(back.id(), tile.id());
+        assert_eq!(back.samples(), 65);
+        assert_eq!(back.imagery(), &[1, 2, 3, 4]);
+        for row in -1..=65 {
+            for column in -1..=65 {
+                assert!((back.height_m(column, row) - tile.height_m(column, row)).abs() <= 0.0051);
+            }
+        }
+        // Encoding what was decoded changes nothing more.
+        assert_eq!(back.encode(), bytes);
+        assert!(
+            bytes.len() < 67 * 67 * 3,
+            "delta coding keeps tiles small: {}",
+            bytes.len()
+        );
+    }
+
+    #[test]
+    fn heights_are_sampled_between_grid_points() {
+        let id = TileId::new(4, 3, 3).unwrap();
+        let mut heights = vec![0.0_f32; 16];
+        // The tile's own 2 by 2 grid sits inside the ring.
+        heights[5] = 10.0;
+        heights[6] = 20.0;
+        heights[9] = 30.0;
+        heights[10] = 40.0;
+        let tile = TerrainTile::new(id, 2, heights, Vec::new()).unwrap();
+        assert_eq!(tile.height_m(0, 0), 10.0);
+        assert_eq!(tile.height_m(1, 1), 40.0);
+        assert!((tile.sample_height_m(0.5, 0.5) - 25.0).abs() < 1.0e-9);
+        assert!((tile.sample_height_m(1.0, 0.0) - 20.0).abs() < 1.0e-9);
+        assert!((tile.sample_height_m(7.0, -3.0) - 20.0).abs() < 1.0e-9);
+        assert_eq!(tile.height_range_m(), (10.0, 40.0));
+    }
+
+    #[test]
+    fn bad_tiles_are_refused() {
+        let id = TileId::ROOTS[0];
+        assert_eq!(
+            TerrainTile::new(id, 1, vec![0.0; 9], Vec::new()),
+            Err(TerrainTileError::BadSampleCount(1))
+        );
+        assert!(matches!(
+            TerrainTile::new(id, 3, vec![0.0; 9], Vec::new()),
+            Err(TerrainTileError::WrongHeightCount {
+                expected: 25,
+                found: 9
+            })
+        ));
+        assert_eq!(
+            TerrainTile::new(id, 2, vec![f32::NAN; 16], Vec::new()),
+            Err(TerrainTileError::NonFiniteHeight)
+        );
+    }
+
+    #[test]
+    fn malformed_files_are_refused_without_panicking() {
+        let bytes = hill(TileId::new(3, 2, 1).unwrap(), 9).encode();
+        assert!(TerrainTile::decode(b"nope").is_err());
+        for cut in 0..bytes.len() {
+            assert!(TerrainTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut wrong_version = bytes.clone();
+        wrong_version[4] = 9;
+        assert!(matches!(
+            TerrainTile::decode(&wrong_version),
+            Err(TerrainTileError::Wire(WireError::UnsupportedVersion(9)))
+        ));
+        // A file that claims a huge grid must not allocate one.
+        let mut huge = b"OWTT".to_vec();
+        huge.extend([1, 0, 0, 0, 0x81, 0x08]);
+        assert!(TerrainTile::decode(&huge).is_err());
+    }
+}

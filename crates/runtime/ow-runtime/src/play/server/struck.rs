@@ -1,0 +1,312 @@
+//! What moves fast enough to knock someone down, and the players it hits.
+//!
+//! Cars and motorcycles are gathered into one list each tick. The people
+//! on the streets, the players on foot and the animals are all judged
+//! against it by the same measure: whether they are inside the vehicle's
+//! outline, or will be before the next tick.
+
+use super::PlayServer;
+use super::craft::Craft;
+use super::ragdoll::{Fall, Falling, Ragdoll};
+use crate::ServerContext;
+use ow_agents::ConflictRules;
+use ow_bodies::Region;
+use ow_character::Mode;
+use ow_entity::World;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
+
+/// How far past the sides and ends of a vehicle a player drives someone is
+/// still struck by it, in metres: about half a person.
+const BODY_REACH_M: f32 = 0.35;
+/// How far past the sides and ends of a car in traffic someone is struck by
+/// it, in metres. Its driver steers past people, so it has to touch them.
+const TRAFFIC_REACH_M: f32 = 0.1;
+/// How far above and below a vehicle's middle someone's feet may be and
+/// still be struck, in metres.
+const FEET_WITHIN_M: f32 = 1.6;
+/// How much slower the head of someone struck by a vehicle is thrown than
+/// their legs, as a share of the throw.
+pub(super) const STRUCK_LOW: f32 = -0.4;
+/// A vehicle this fast hurts someone as much as any does, in metres per
+/// second, and how sore it then leaves their legs, 0 to 1.
+pub(super) const HURTS_MOST_M_S: f64 = 15.0;
+pub(super) const HURTS_MOST: f64 = 0.7;
+/// How wide and long a motorcycle with its rider is where it strikes, in
+/// metres.
+const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
+const SCOOTER_SIZE_M: (f32, f32) = (0.5, 1.2);
+/// The same for an aeroplane: its nose and body, not its wings.
+const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
+/// The same for a helicopter: its cabin, not its tail or rotor.
+const HELICOPTER_SIZE_M: (f32, f32) = (1.6, 4.0);
+/// The same for a boat.
+const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
+/// The same for a sailing dinghy.
+const DINGHY_SIZE_M: (f32, f32) = (1.6, 4.2);
+/// The same for a jet ski.
+const JET_SKI_SIZE_M: (f32, f32) = (1.2, 3.3);
+
+/// A moving vehicle as whoever is in its way meets it.
+pub(super) struct Oncoming {
+    /// The player at its controls, if there is one.
+    pub(super) by: Option<PeerId>,
+    /// What it is, as a sentence names it.
+    pub(super) name: &'static str,
+    /// Whether it is a car in traffic.
+    pub(super) in_traffic: bool,
+    /// Where its middle is, in Earth-centred metres.
+    pub(super) middle: DVec3,
+    /// Which way it is turned.
+    pub(super) rotation: Quat,
+    /// How it is moving, in metres per second in the world's frame.
+    pub(super) velocity: Vec3,
+    /// Half its width and half its length, with the reach of a body added,
+    /// in metres.
+    pub(super) half_m: (f32, f32),
+}
+
+/// Someone knocked down: which player did it, where, and how fast they
+/// were going in metres per second.
+pub(super) struct Knocked {
+    pub(super) by: Option<PeerId>,
+    /// The number of the person on the street who was struck, unless it was
+    /// a player.
+    pub(super) id: Option<u64>,
+    /// What struck them, as a sentence names it.
+    pub(super) name: &'static str,
+    pub(super) at: Geodetic,
+    pub(super) speed_m_s: f64,
+}
+
+impl Oncoming {
+    /// How fast it goes, in metres per second.
+    pub(super) fn speed_m_s(&self) -> f64 {
+        f64::from(self.velocity.length())
+    }
+
+    /// Whether it strikes someone whose feet are at a place now or in the
+    /// next `dt` seconds.
+    pub(super) fn strikes(&self, feet: DVec3, dt: f64) -> bool {
+        let to_vehicle = self.rotation.inverse();
+        let offset = to_vehicle * (feet - self.middle).as_vec3();
+        let ahead = to_vehicle * self.velocity * dt as f32;
+        offset.y.abs() < FEET_WITHIN_M
+            && [offset, offset - ahead]
+                .into_iter()
+                .any(|offset| offset.x.abs() < self.half_m.0 && offset.z.abs() < self.half_m.1)
+    }
+
+    /// How someone at a place, who faces a compass direction in radians,
+    /// is sent flying by it.
+    pub(super) fn throws(&self, at: Geodetic, facing_rad: f64, rules: &ConflictRules) -> Fall {
+        let up = LocalFrame::at(at).up.as_vec3();
+        Fall {
+            velocity: self.velocity * rules.throw_share.clamp(0.0, 2.0) as f32
+                + up * rules.lift_m_s.max(0.0) as f32,
+            topple: STRUCK_LOW,
+            facing_rad,
+        }
+    }
+}
+
+impl PlayServer {
+    /// Everything that moves fast enough to knock someone down.
+    pub(super) fn oncoming(&self, physics: &dyn PhysicsPort) -> Vec<Oncoming> {
+        let least_m_s = self.town.conflict.knock_least_m_s;
+        let half =
+            |width: f32, length: f32, reach: f32| (width * 0.5 + reach, length * 0.5 + reach);
+        let car_half = |reach| {
+            half(
+                self.car_rules.width_m as f32,
+                self.car_rules.length_m as f32,
+                reach,
+            )
+        };
+        let cars = self
+            .cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .filter_map(|unit| {
+                let state = physics.body_state(unit.body).ok()?;
+                Some(Oncoming {
+                    by: unit.driver,
+                    name: "a car",
+                    in_traffic: false,
+                    middle: state.transform.translation,
+                    rotation: state.transform.rotation,
+                    velocity: state.linear_velocity,
+                    half_m: car_half(BODY_REACH_M),
+                })
+            });
+        let crafts = self.crafts.iter().filter_map(|unit| {
+            let velocity = unit.craft.velocity();
+            // Under way they face the way they go.
+            let heading_rad = velocity.x.atan2(-velocity.z);
+            let (name, size) = match &unit.craft {
+                Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
+                Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
+                Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
+                Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
+                Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
+                Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
+                Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
+                Craft::Dinghy(_) => ("a dinghy", DINGHY_SIZE_M),
+                Craft::JetSki(_) => ("a jet ski", JET_SKI_SIZE_M),
+                Craft::Sub(_) => return None,
+            };
+            let transform = Self::person_transform(unit.place, heading_rad);
+            Some(Oncoming {
+                by: unit.rider,
+                name,
+                in_traffic: false,
+                middle: transform.translation,
+                rotation: transform.rotation,
+                velocity: LocalFrame::at(unit.place)
+                    .direction_to_world(velocity)
+                    .as_vec3(),
+                half_m: half(size.0, size.1, BODY_REACH_M),
+            })
+        });
+        cars.chain(crafts)
+            .chain(self.traffic.oncoming(TRAFFIC_REACH_M))
+            .chain(self.trams.oncoming(TRAFFIC_REACH_M))
+            .chain(self.slides.oncoming(TRAFFIC_REACH_M))
+            .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
+            .collect()
+    }
+
+    /// Knocks down the players on foot whom a vehicle has reached.
+    pub(super) fn knock_players(&mut self, vehicles: &[Oncoming], dt: f64) -> Vec<Knocked> {
+        let rules = self.town.conflict;
+        let mut knocked = Vec::new();
+        for (peer, player) in &mut self.players {
+            let on_foot = player.driving.is_none()
+                && player.riding.is_none()
+                && player.air.is_none()
+                && !player.is_carried()
+                && player.world_known
+                && player.character.mode == Mode::OnFoot
+                && player.character.is_alive();
+            if !on_foot || player.composure.is_down() {
+                continue;
+            }
+            let feet = player.place.to_ecef();
+            let Some(vehicle) = vehicles
+                .iter()
+                .find(|vehicle| vehicle.by != Some(*peer) && vehicle.strikes(feet, dt))
+            else {
+                continue;
+            };
+            if !player.composure.knock(vehicle.speed_m_s(), &rules) {
+                continue;
+            }
+            let hurt = (vehicle.speed_m_s() / HURTS_MOST_M_S).clamp(0.0, 1.0) * HURTS_MOST;
+            player.fighter.injuries.harm(Region::Legs, hurt);
+            player.fighter.injuries.harm(Region::Torso, hurt * 0.5);
+            // It costs health as a blow does, and never the last of it.
+            let full = self.character_rules.health;
+            let least = self.town.strike.health_least.clamp(0.0, 1.0) * full;
+            let left = (player.character.health - hurt * full * 0.5).max(least);
+            player.character.health = player.character.health.min(left);
+            player.fall = Some(vehicle.throws(player.place, player.character.facing_rad, &rules));
+            knocked.push(Knocked {
+                id: None,
+                by: vehicle.by,
+                name: vehicle.name,
+                at: player.place,
+                speed_m_s: vehicle.speed_m_s(),
+            });
+        }
+        knocked
+    }
+
+    /// Lets the players who went down fall limp, and follows those who
+    /// tumble or lie until they start to get up.
+    pub(super) fn step_limp_players(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let physics = context.ports.physics.as_mut();
+        let world = &mut *context.world;
+        let conflict = self.town.conflict;
+        let rules = self.ragdoll_rules;
+        let seconds = context.clock.simulated_seconds();
+        let sea_m = self.config.ocean.level_m();
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        for peer in peers {
+            let color = self
+                .players
+                .get(&peer)
+                .map_or(super::PERSON_COLOR, |player| self.color_of(player, seconds));
+            let room = self.may_go_limp();
+            let plan = self.person_plan();
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if let Some(fall) = player.fall.take()
+                && room
+                && player.ragdoll.is_none()
+                && player.composure.is_flat()
+            {
+                Self::player_goes_limp(player, &fall, (&plan, color), &rules, physics, world);
+            }
+            let Some(ragdoll) = player.ragdoll.as_mut().filter(|ragdoll| ragdoll.is_limp()) else {
+                continue;
+            };
+            let under = self.ground.surface_m(
+                player.place.latitude_rad,
+                player.place.longitude_rad,
+                player.place.height_m,
+            );
+            let water = under.filter(|under| *under < sea_m).map(|_| sea_m);
+            let before = player.place.to_ecef();
+            ragdoll.step(dt, under, water, &rules, physics, world);
+            player.place = ragdoll.place();
+            let moved = LocalFrame::at(player.place)
+                .direction_to_local(player.place.to_ecef() - before)
+                / dt.max(1e-6);
+            player.speed_m_s = moved.x.hypot(moved.z) as f32;
+            player.climb_m_s = moved.y as f32;
+            let floor = under
+                .unwrap_or(player.place.height_m)
+                .max(water.unwrap_or(f64::MIN));
+            player.above_m = (player.place.height_m - floor).max(0.0) as f32;
+            player.sprinting = false;
+            // Nobody gets up before they have come to rest.
+            if ragdoll.is_still() || !player.composure.is_about_to_rise(dt) {
+                player.composure.pass(dt, &conflict);
+            }
+            if !player.composure.is_flat() {
+                // From here on they are moved as anyone on foot is.
+                ragdoll.gather(physics);
+                player.character.velocity = DVec3::ZERO;
+                player.character.mode = Mode::Falling;
+            }
+        }
+    }
+
+    fn player_goes_limp(
+        player: &mut super::Player,
+        fall: &Fall,
+        (plan, color): (&ow_bodies::BodyPlan, [f32; 4]),
+        rules: &ow_bodies::RagdollRules,
+        physics: &mut dyn PhysicsPort,
+        world: &mut World,
+    ) {
+        let who = Falling {
+            plan,
+            entity: player.entity,
+            color,
+            person: true,
+            feet: Self::person_transform(player.place, fall.facing_rad),
+            velocity: fall.velocity,
+            topple: fall.topple,
+        };
+        player.ragdoll = Ragdoll::start(&who, rules, physics, world);
+        if player.ragdoll.is_some()
+            && let Some(body) = player.body.take()
+        {
+            let _ = physics.remove_body(body);
+        }
+    }
+}

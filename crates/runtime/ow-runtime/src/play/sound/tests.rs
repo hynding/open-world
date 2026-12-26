@@ -1,0 +1,436 @@
+use super::*;
+use ow_geo::Geodetic;
+use ow_math::{DVec3, Transform, Vec3};
+use ow_null::NullAudio;
+use ow_session::{Appearance, NetId, PlayerStatus, ReplicatedEntity, Snapshot, StandIn};
+use ow_sound::{Noise, Recipe};
+
+const FRAME_S: f64 = 1.0 / 30.0;
+
+/// A world to hear, in still dry air at noon.
+struct Listener {
+    sound: WorldSound,
+    audio: NullAudio,
+    snapshot: Snapshot,
+    status: PlayerStatus,
+    around: Around,
+    noises: Vec<Noise>,
+    rides: Vec<Ride>,
+    fixed: Vec<FixedSound>,
+    sun_rad: f64,
+    seconds: f64,
+}
+
+fn here() -> DVec3 {
+    Geodetic::from_degrees(34.0, -118.5, 11.0).to_ecef()
+}
+
+/// So many metres to the side of the player and level with them.
+fn aside(metres: f64) -> DVec3 {
+    here() + here().cross(DVec3::Y).normalize_or(DVec3::X) * metres
+}
+
+impl Listener {
+    fn new(activity: PlayerActivity) -> Self {
+        let mut status = PlayerStatus {
+            activity,
+            power_on: true,
+            ..PlayerStatus::default()
+        };
+        status.weather.temperature_c = 18.0;
+        Self {
+            sound: WorldSound::new(Hearing {
+                captions: true,
+                ..Hearing::default()
+            }),
+            audio: NullAudio::new(),
+            snapshot: Snapshot::default(),
+            status,
+            around: Around::default(),
+            noises: Vec::new(),
+            rides: Vec::new(),
+            fixed: Vec::new(),
+            sun_rad: 1.0,
+            seconds: 1_000.0,
+        }
+    }
+
+    fn put(&mut self, id: u64, kind: StandIn, size: Vec3, at: DVec3) {
+        self.snapshot.entities.retain(|entity| entity.id.0 != id);
+        self.snapshot.entities.push(ReplicatedEntity {
+            id: NetId(id),
+            transform: Transform::from_translation(at),
+            appearance: Appearance::Figure {
+                kind,
+                size,
+                color: [0.9, 0.9, 0.9, 1.0],
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            },
+        });
+    }
+
+    fn frame(&mut self) {
+        self.seconds += FRAME_S;
+        self.status.tick += 2;
+        let scene = SoundScene {
+            snapshot: &self.snapshot,
+            status: &self.status,
+            own: NetId(1),
+            ear: Transform::from_translation(here()),
+            seconds: self.seconds,
+            elapsed_s: FRAME_S,
+            noises: &self.noises,
+            around: &self.around,
+            rides: &self.rides,
+            fixed: &self.fixed,
+            sun_rad: self.sun_rad,
+            hour: 12.0,
+        };
+        self.sound.update(&mut self.audio, &scene);
+        self.noises.clear();
+    }
+
+    fn run(&mut self, seconds: f64) {
+        for _ in 0..(seconds / FRAME_S) as usize {
+            self.frame();
+        }
+    }
+
+    fn goes_on(&self, recipe: Recipe) -> bool {
+        self.sound.mixer.going_on().any(|other| other == recipe)
+    }
+
+    fn times(&self, recipe: Recipe) -> usize {
+        self.sound
+            .mixer
+            .played
+            .iter()
+            .filter(|(other, _)| *other == recipe)
+            .count()
+    }
+}
+
+const CAR: Vec3 = Vec3::new(1.8, 1.4, 4.5);
+
+#[test]
+fn nothing_is_heard_while_the_world_has_not_come() {
+    let mut listener = Listener::new(PlayerActivity::Waiting);
+    listener.status.weather.rain_mm_h = 20.0;
+    listener.run(1.0);
+    assert_eq!(listener.audio.active_voices(), 0);
+}
+
+#[test]
+fn a_step_sounds_like_what_it_falls_on_and_none_is_made_up() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.footsteps = 90;
+    listener.run(0.2);
+    for (underfoot, wetness, recipe) in [
+        (Underfoot::Paving, 0.0, Recipe::StepPaving),
+        (Underfoot::Paving, 0.9, Recipe::StepWet),
+        (Underfoot::Sand, 0.0, Recipe::StepSand),
+        (Underfoot::Boards, 0.9, Recipe::StepBoards),
+        (Underfoot::Grass, 0.0, Recipe::StepGrass),
+    ] {
+        assert_eq!(listener.times(recipe), 0, "{recipe:?}");
+        listener.around.underfoot = underfoot;
+        listener.status.weather.wetness = wetness;
+        listener.status.footsteps += 1;
+        listener.run(0.5);
+        assert_eq!(listener.times(recipe), 1, "{recipe:?}");
+    }
+}
+
+#[test]
+fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    // A parked one drops onto its wheels when it is put there.
+    for step in 0..12 {
+        let up = aside(0.0).normalize_or(DVec3::Y) * (0.4 - f64::from(step) * 0.035);
+        listener.put(5, StandIn::Car, CAR, aside(8.0) + up);
+        listener.frame();
+    }
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::EngineLow));
+    for step in 0..60 {
+        let along = -15.0 + f64::from(step) * 13.0 * FRAME_S;
+        listener.put(6, StandIn::Car, CAR, aside(5.0) + DVec3::Y * along);
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::EngineLow));
+    assert!(listener.goes_on(Recipe::Tyres));
+    // It ends when the car is gone.
+    listener.snapshot.entities.clear();
+    listener.run(0.2);
+    assert_eq!(listener.sound.mixer.going_on().count(), 0);
+}
+
+#[test]
+fn the_player_hears_their_own_engine_climb() {
+    let mut listener = Listener::new(PlayerActivity::Driving);
+    listener.around.shut = Shut::Vehicle;
+    listener.status.engine_rpm = 900.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::EngineLow) && !listener.goes_on(Recipe::EngineHigh));
+    listener.status.engine_rpm = 5_000.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::EngineHigh) && !listener.goes_on(Recipe::EngineLow));
+    // A wreck does not run.
+    listener.status.vehicle_damage = 1.0;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::EngineHigh));
+}
+
+#[test]
+fn tyres_slide_when_a_car_brakes_hard_and_not_when_it_coasts() {
+    let mut listener = Listener::new(PlayerActivity::Driving);
+    for (lost_m_s2, slides) in [(2.0_f32, false), (9.0, true)] {
+        listener.status.speed_m_s = 25.0;
+        listener.frame();
+        for _ in 0..15 {
+            listener.status.speed_m_s -= lost_m_s2 * FRAME_S as f32;
+            listener.frame();
+        }
+        assert_eq!(listener.goes_on(Recipe::Skid), slides, "{lost_m_s2}");
+    }
+}
+
+#[test]
+fn a_crash_far_off_comes_as_late_as_sound_is_slow() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.2);
+    listener.noises.push(Noise {
+        kind: NoiseKind::Horn,
+        at: aside(343.0),
+        energy_j: 0.0,
+    });
+    listener.run(0.9);
+    assert_eq!(listener.times(Recipe::Horn), 0);
+    listener.run(0.3);
+    assert_eq!(listener.times(Recipe::Horn), 1);
+}
+
+#[test]
+fn a_horn_near_by_is_put_in_words_with_its_side() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.2);
+    listener.noises.push(Noise {
+        kind: NoiseKind::Horn,
+        at: here() + DVec3::X * 12.0,
+        energy_j: 0.0,
+    });
+    listener.run(0.3);
+    let captions = listener.sound.captions();
+    assert!(
+        captions.iter().any(|line| line.contains("to the right")),
+        "{captions:?}"
+    );
+    listener.run(4.0);
+    assert!(listener.sound.captions().is_empty());
+}
+
+#[test]
+fn the_air_sounds_like_its_weather() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.3);
+    assert!(!listener.goes_on(Recipe::Rain));
+    listener.status.weather.rain_mm_h = 6.0;
+    listener.status.weather.wind_east_m_s = 9.0;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Rain) && listener.goes_on(Recipe::Wind));
+    assert!(!listener.goes_on(Recipe::RainOnRoof));
+    listener.around.shut = Shut::Vehicle;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::RainOnRoof));
+    // Under water there is no weather.
+    listener.status.activity = PlayerActivity::Diving;
+    listener.around.shut = Shut::Water;
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Underwater) && !listener.goes_on(Recipe::Rain));
+}
+
+#[test]
+fn a_storm_thunders_about_as_often_as_it_strikes() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.weather.lightning_per_min = 3.0;
+    listener.run(600.0);
+    let times = listener.times(Recipe::ThunderNear) + listener.times(Recipe::ThunderFar);
+    assert!((15..=45).contains(&times), "{times} in ten minutes");
+}
+
+#[test]
+fn waves_break_on_a_beach_and_not_on_a_still_day() {
+    for (wave_height_m, breaks) in [(0.05, false), (1.2, true)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.around.shore = vec![aside(40.0), aside(-60.0)];
+        listener.around.sea_m = 40.0;
+        listener.status.wave_height_m = wave_height_m;
+        listener.run(60.0);
+        let times = listener.times(Recipe::Breaker);
+        assert_eq!((8..=12).contains(&times), breaks, "{times}");
+    }
+}
+
+#[test]
+fn crickets_sing_at_night_and_birds_by_day() {
+    for (sun_rad, crickets) in [(0.2, false), (-0.5, true)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sun_rad = sun_rad;
+        listener.around.trees = (1..12).map(|tree| aside(f64::from(tree) * 4.0)).collect();
+        listener.run(60.0);
+        assert_eq!(listener.goes_on(Recipe::Crickets), crickets);
+        assert_eq!(listener.times(Recipe::Songbird) == 0, crickets);
+    }
+}
+
+#[test]
+fn tree_frogs_call_on_a_wet_night() {
+    for (sun_rad, wetness, frogs) in [(-0.5, 0.8, true), (-0.5, 0.0, false), (0.2, 0.8, false)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sun_rad = sun_rad;
+        listener.status.weather.wetness = wetness;
+        listener.around.trees = vec![aside(9.0)];
+        listener.run(10.0);
+        assert_eq!(listener.goes_on(Recipe::Frogs), frogs);
+    }
+}
+
+#[test]
+fn a_ride_climbs_with_a_clatter_and_drops_with_screams() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let up = here().normalize_or(DVec3::Y);
+    let mut height_m = 2.0;
+    for _ in 0..90 {
+        height_m += 1.5 * FRAME_S;
+        listener.rides = vec![Ride::Train(aside(20.0) + up * height_m)];
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Lift));
+    assert_eq!(listener.times(Recipe::Screams), 0);
+    for _ in 0..20 {
+        height_m -= 9.0 * FRAME_S;
+        listener.rides = vec![Ride::Train(aside(20.0) + up * height_m)];
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Coaster) && !listener.goes_on(Recipe::Lift));
+    assert_eq!(listener.times(Recipe::Screams), 1);
+}
+
+#[test]
+fn an_organ_plays_while_there_is_power() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.fixed = vec![FixedSound {
+        recipe: Recipe::Organ,
+        at: Geodetic::from_ecef(aside(15.0)),
+        hours: (10.0, 22.0),
+    }];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Organ));
+    listener.status.power_on = false;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Organ));
+}
+
+#[test]
+fn a_crowd_murmurs_and_walks() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let man = Vec3::new(0.5, 1.8, 0.3);
+    for step in 0..90 {
+        let along = f64::from(step) * 1.4 * FRAME_S;
+        for id in 0..8 {
+            let off = 3.0 + id as f64;
+            listener.put(10 + id, StandIn::Person, man, aside(off) + DVec3::Y * along);
+        }
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Murmur));
+    assert!(listener.times(Recipe::StepPaving) >= 16);
+}
+
+#[test]
+fn for_one_ear_everything_is_in_the_middle_and_as_loud() {
+    let heard = |mono: bool| {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sound = WorldSound::new(Hearing {
+            mono,
+            ..Hearing::default()
+        });
+        listener.around.shore = Vec::new();
+        listener.fixed = vec![FixedSound {
+            recipe: Recipe::Organ,
+            at: Geodetic::from_ecef(aside(15.0)),
+            hours: (0.0, 24.0),
+        }];
+        listener.run(0.5);
+        listener.sound.mixer.held.clone()
+    };
+    let (both, one) = (heard(false), heard(true));
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].gain, one[0].gain);
+    assert!(both[0].position.is_some() && one[0].position.is_none());
+}
+
+#[test]
+fn a_driver_turns_the_dial_and_hears_what_everyone_else_does() {
+    let mut listener = Listener::new(PlayerActivity::Driving);
+    listener.around.shut = Shut::Vehicle;
+    let mut tuned = Vec::new();
+    for _ in 0..6 {
+        listener.sound.turn_dial(1);
+        listener.run(0.5);
+        let shown = listener.sound.captions();
+        assert!(shown[0].starts_with("Radio: "), "{shown:?}");
+        tuned.extend(listener.sound.mixer.stations());
+    }
+    // Every station once, and off once.
+    tuned.sort_by_key(|(_, station)| *station);
+    let stations: Vec<_> = tuned.iter().map(|(_, station)| *station).collect();
+    assert_eq!(stations, ow_sound::Station::ALL);
+    // It goes on with nothing shown, and stops when they get out.
+    listener.sound.turn_dial(1);
+    listener.run(6.0);
+    let shown = listener.sound.captions();
+    assert!(shown.iter().all(|line| !line.starts_with("Radio: ")));
+    listener.status.activity = PlayerActivity::OnFoot;
+    listener.run(0.2);
+    assert!(listener.sound.mixer.stations().is_empty());
+}
+
+#[test]
+fn whoever_plays_on_the_street_is_heard_near_by_and_not_far_off() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let person = Vec3::new(0.5, 1.8, 0.3);
+    let heard = |listener: &Listener| listener.sound.mixer.stations();
+    listener.put(4, StandIn::Strumming, person, aside(90.0));
+    listener.run(0.3);
+    assert!(heard(&listener).is_empty());
+    listener.put(4, StandIn::Strumming, person, aside(6.0));
+    listener.put(5, StandIn::Strumming, person, aside(30.0));
+    listener.run(0.3);
+    let stations = heard(&listener);
+    assert_eq!(stations.len(), 1, "the nearer of two");
+    assert_eq!(stations[0].1, ow_sound::Station::Street);
+    listener.snapshot.entities.clear();
+    listener.run(0.3);
+    assert!(heard(&listener).is_empty());
+}
+
+#[test]
+fn a_radio_goes_by_with_its_car_and_not_with_a_parked_one() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let mut heard = 0;
+    for id in 10..30 {
+        listener.snapshot.entities.clear();
+        listener.put(id, StandIn::Car, CAR, aside(5.0));
+        listener.run(0.3);
+        assert!(listener.sound.mixer.stations().is_empty());
+        for step in 0..30 {
+            let along = f64::from(step) * 12.0 * FRAME_S;
+            listener.put(id, StandIn::Car, CAR, aside(5.0) + DVec3::Y * along);
+            listener.frame();
+        }
+        heard += listener.sound.mixer.stations().len();
+    }
+    assert!((6..20).contains(&heard), "{heard} of 20");
+}

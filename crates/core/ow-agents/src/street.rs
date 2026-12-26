@@ -1,0 +1,291 @@
+//! People who play music on the street, and those who stop to listen.
+
+use ow_math::SeededRng;
+use ow_rules::rule_struct;
+
+rule_struct! {
+    /// How music is played on the streets.
+    pub struct StreetRules under "street" {
+        /// 1 has people play outside shops; 0 has nobody.
+        buskers: 1.0,
+        /// The share of shops that have somebody play outside at a time,
+        /// from 0 to 1.
+        busker_share: 0.12,
+        /// The hour of the day from which they play.
+        busker_from_hour: 11.0,
+        /// The hour of the day at which they stop.
+        busker_until_hour: 22.0,
+        /// How long somebody plays in one place, in hours of the day.
+        busker_hours: 2.0,
+        /// They play while at least this share of those who would be out are
+        /// not kept in by the weather, from 0 to 1.
+        busker_weather: 0.7,
+        /// How far off those who walk by hear it and turn aside, in metres.
+        gathers_within_m: 14.0,
+        /// The share of those who walk by that stop, from 0 to 1.
+        listener_share: 0.5,
+        /// The most who stand there at once.
+        listeners_most: 6.0,
+        /// The shortest that someone listens, in seconds.
+        listens_least_s: 25.0,
+        /// The longest that someone listens, in seconds.
+        listens_most_s: 90.0,
+        /// The share of those who listen that leave a coin, from 0 to 1.
+        tip_share: 0.4,
+        /// What they leave, in dollars, and what a player does.
+        tip_dollars: 1.0,
+        /// 1 has markets held; 0 has none.
+        markets: 1.0,
+        /// How many days a week they are held: Saturday first, then Wednesday,
+        /// Sunday, Friday, Thursday, Tuesday and Monday.
+        market_days_a_week: 2.0,
+        /// The hour of the day from which stalls are out.
+        market_from_hour: 8.0,
+        /// The hour of the day at which they are taken in.
+        market_until_hour: 14.0,
+        /// They are held while at least this share of those who would be out
+        /// are not kept in by the weather, from 0 to 1.
+        market_weather: 0.5,
+        /// The fewest shops there are along the street of a market.
+        market_shops_least: 5.0,
+        /// The share of those who walk by a stall that stop at it, from 0 to
+        /// 1.
+        browser_share: 0.4,
+        /// The shortest that someone looks a stall over, in seconds.
+        browses_least_s: 8.0,
+        /// The longest that someone looks a stall over, in seconds.
+        browses_most_s: 35.0,
+        /// The share of stalls with somebody at them who came for the market,
+        /// from 0 to 1.
+        visitors_per_stall: 0.8,
+        /// 1 has concerts held in the streets that have markets; 0 has none.
+        concerts: 1.0,
+        /// How many days a week they are held: Thursday first, then Friday,
+        /// Saturday, Sunday, Wednesday, Tuesday and Monday.
+        concert_days_a_week: 1.0,
+        /// The hour of the day from which a band plays.
+        concert_from_hour: 17.0,
+        /// The hour of the day at which it stops.
+        concert_until_hour: 21.0,
+        /// They are held while at least this share of those who would be out
+        /// are not kept in by the weather, from 0 to 1.
+        concert_weather: 0.5,
+        /// How many people have come when it begins.
+        concert_crowd: 28.0,
+        /// The share of those who walk by a concert that stay for some of it,
+        /// from 0 to 1.
+        concert_share: 0.4,
+        /// 1 has films shot in the streets that have markets; 0 has none.
+        films: 1.0,
+        /// How many days a week one is shot: Tuesday first, then Monday, Friday,
+        /// Wednesday, Thursday, Sunday and Saturday.
+        film_days_a_week: 2.0,
+        /// The hour of the day from which the crew is there.
+        film_from_hour: 9.0,
+        /// The hour of the day at which it leaves.
+        film_until_hour: 16.0,
+        /// One is shot while at least this share of those who would be out are not
+        /// kept in by the weather, from 0 to 1.
+        film_weather: 0.7,
+        /// How many people have stopped to watch when it begins.
+        film_crowd: 10.0,
+        /// How long a take is that a player is in, in seconds.
+        film_take_s: 20.0,
+        /// What a player gets for it, in dollars.
+        film_pays_dollars: 60.0,
+        /// The shortest that someone stays, in seconds.
+        stays_least_s: 60.0,
+        /// The longest that someone stays, in seconds.
+        stays_most_s: 400.0,
+    }
+}
+
+/// How early each day of the week becomes a market day as there are more of
+/// them, from Thursday on.
+const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
+/// The same for the days of concerts.
+const CONCERT_DAYS: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 6.0, 5.0, 4.0];
+/// The same for the days films are shot.
+const FILM_DAYS: [f64; 7] = [4.0, 2.0, 6.0, 5.0, 1.0, 0.0, 3.0];
+
+/// Whether the day of a moment is among so many a week, by their order.
+fn is_one_of_the_days(local_hours: f64, order: &[f64; 7], days_a_week: f64) -> bool {
+    // The days are counted from a Thursday.
+    let weekday = (local_hours / 24.0).floor().rem_euclid(7.0) as usize;
+    order.get(weekday).is_some_and(|place| *place < days_a_week)
+}
+
+impl StreetRules {
+    /// Which turn at playing it is, counted from long ago, and whether anyone
+    /// plays then. `local_hours` counts the hours of local time from the same
+    /// moment always, 1 January 1970, and `outdoor_share` is how many the weather lets out, 0
+    /// to 1.
+    pub fn turn(&self, local_hours: f64, outdoor_share: f64) -> (u64, bool) {
+        let turn = (local_hours / self.busker_hours.max(0.1)).floor().max(0.0) as u64;
+        let hour = local_hours.rem_euclid(24.0);
+        let plays = self.buskers >= 0.5
+            && (self.busker_from_hour..self.busker_until_hour).contains(&hour)
+            && outdoor_share >= self.busker_weather;
+        (turn, plays)
+    }
+
+    /// The number of whoever plays outside a shop in a turn, if anybody does.
+    pub fn plays_outside(&self, shop: u64, turn: u64) -> Option<u64> {
+        let mut rng = SeededRng::new(0x6775_6974_6172 ^ shop).fork(turn);
+        (rng.next_f64() < self.busker_share).then(|| rng.next_u64())
+    }
+
+    /// Whether someone with a number stops for whoever has another, and if so
+    /// for how long, in seconds, and what they leave, in cents.
+    pub fn listens(&self, who: u64, to: u64) -> Option<(f64, i64)> {
+        let mut rng = SeededRng::new(who).fork(to);
+        if rng.next_f64() >= self.listener_share {
+            return None;
+        }
+        let least_s = self.listens_least_s.max(0.0);
+        let for_s = rng.range(least_s, self.listens_most_s.max(least_s + 1.0));
+        let leaves = rng.next_f64() < self.tip_share;
+        let cents = if leaves { self.tip_cents() } else { 0 };
+        Some((for_s, cents))
+    }
+
+    /// Whether markets are held at a moment of local time, given as in
+    /// [`Self::turn`].
+    pub fn market_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.markets >= 0.5
+            && is_one_of_the_days(local_hours, &MARKET_DAYS, self.market_days_a_week)
+            && (self.market_from_hour..self.market_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.market_weather
+    }
+
+    /// Whether concerts are held at a moment of local time, given as in
+    /// [`Self::turn`].
+    pub fn concert_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.concerts >= 0.5
+            && is_one_of_the_days(local_hours, &CONCERT_DAYS, self.concert_days_a_week)
+            && (self.concert_from_hour..self.concert_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.concert_weather
+    }
+
+    /// Whether films are shot at a moment of local time, given as in [`Self::turn`].
+    pub fn film_is_shot(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.films >= 0.5
+            && is_one_of_the_days(local_hours, &FILM_DAYS, self.film_days_a_week)
+            && (self.film_from_hour..self.film_until_hour).contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.film_weather
+    }
+
+    /// What a player gets for being in one, in cents.
+    pub fn film_pay_cents(&self) -> i64 {
+        (self.film_pays_dollars.max(0.0) * 100.0).round() as i64
+    }
+
+    /// Whether someone with a number stays for some of the concert of another,
+    /// and if so for how long, in seconds.
+    pub fn stays(&self, who: u64, concert: u64) -> Option<f64> {
+        let mut rng = SeededRng::new(who).fork(concert);
+        let least_s = self.stays_least_s.max(0.0);
+        (rng.next_f64() < self.concert_share)
+            .then(|| rng.range(least_s, self.stays_most_s.max(least_s + 1.0)))
+    }
+
+    /// Whether someone with a number stops at the stall of another, and if so
+    /// for how long, in seconds.
+    pub fn browses(&self, who: u64, stall: u64) -> Option<f64> {
+        let mut rng = SeededRng::new(who).fork(stall);
+        let least_s = self.browses_least_s.max(0.0);
+        (rng.next_f64() < self.browser_share)
+            .then(|| rng.range(least_s, self.browses_most_s.max(least_s + 1.0)))
+    }
+
+    /// What one coin is worth, in cents.
+    pub fn tip_cents(&self) -> i64 {
+        (self.tip_dollars.max(0.0) * 100.0).round() as i64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn they_play_in_turns_by_day_in_fair_weather() {
+        let rules = StreetRules::default();
+        let noon = 24.0 * 9_000.0 + 12.5;
+        let (turn, plays) = rules.turn(noon, 1.0);
+        assert!(plays);
+        assert_eq!(rules.turn(noon + 1.0, 1.0), (turn, true));
+        assert_eq!(rules.turn(noon + 2.0, 1.0), (turn + 1, true));
+        assert!(!rules.turn(noon, 0.3).1, "in the rain");
+        assert!(!rules.turn(noon + 12.0, 1.0).1, "at night");
+        let quiet = StreetRules {
+            buskers: 0.0,
+            ..rules
+        };
+        assert!(!quiet.turn(noon, 1.0).1);
+    }
+
+    #[test]
+    fn markets_are_held_on_saturday_and_wednesday_mornings() {
+        let rules = StreetRules::default();
+        // 21 December 2024 was a Saturday, 20,078 days after the first.
+        let days: Vec<bool> = (20_078..20_085)
+            .map(|day| rules.market_is_held(f64::from(day) * 24.0 + 10.0, 1.0))
+            .collect();
+        assert_eq!(days, [true, false, false, false, true, false, false]);
+        assert!(!rules.market_is_held(20_078.0 * 24.0 + 15.0, 1.0));
+        assert!(!rules.market_is_held(20_078.0 * 24.0 + 10.0, 0.2));
+        let daily = StreetRules {
+            market_days_a_week: 7.0,
+            ..rules
+        };
+        assert!((0..7).all(|day| daily.market_is_held(f64::from(day) * 24.0 + 9.0, 1.0)));
+    }
+
+    #[test]
+    fn concerts_are_held_on_thursday_evenings() {
+        let rules = StreetRules::default();
+        let held = |day: u32, hour: f64| {
+            let hours = f64::from(day) * 24.0 + hour;
+            rules.concert_is_held(hours, 1.0)
+        };
+        // 19 December 2024 was a Thursday.
+        assert!(held(20_076, 18.0) && held(20_083, 20.5));
+        assert!(!held(20_076, 12.0) && !held(20_077, 18.0));
+        let stay = (0..1_000).filter_map(|who| rules.stays(who, 7)).count();
+        assert!((330..470).contains(&stay), "{stay}");
+    }
+
+    #[test]
+    fn films_are_shot_on_mondays_and_tuesdays() {
+        let rules = StreetRules::default();
+        // 23 December 2024 was a Monday, 20,080 days after the first.
+        let days: Vec<bool> = (20_078..20_085)
+            .map(|day| rules.film_is_shot(f64::from(day) * 24.0 + 10.0, 1.0))
+            .collect();
+        assert_eq!(days, [false, false, true, true, false, false, false]);
+        assert!(!rules.film_is_shot(20_080.0 * 24.0 + 20.0, 1.0));
+        assert!(!rules.film_is_shot(20_080.0 * 24.0 + 10.0, 0.1));
+        assert_eq!(rules.film_pay_cents(), 6_000);
+    }
+
+    #[test]
+    fn a_share_of_shops_has_music_and_a_share_of_people_stops() {
+        let rules = StreetRules::default();
+        let with = (0..4_000)
+            .filter(|shop| rules.plays_outside(*shop, 7).is_some())
+            .count() as f64;
+        assert!((with / 4_000.0 - rules.busker_share).abs() < 0.02, "{with}");
+        assert_eq!(rules.plays_outside(5, 9), rules.plays_outside(5, 9));
+        let stops: Vec<(f64, i64)> = (0..4_000).filter_map(|who| rules.listens(who, 3)).collect();
+        let share = stops.len() as f64 / 4_000.0;
+        assert!((share - rules.listener_share).abs() < 0.04, "{share}");
+        let tips = stops.iter().filter(|(_, cents)| *cents == 100).count() as f64;
+        assert!((tips / stops.len() as f64 - rules.tip_share).abs() < 0.05);
+        for (for_s, _) in stops {
+            assert!((rules.listens_least_s..rules.listens_most_s).contains(&for_s));
+        }
+    }
+}

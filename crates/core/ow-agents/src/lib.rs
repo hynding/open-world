@@ -1,0 +1,29 @@
+//! People.
+//!
+//! Everyone is invented. A person is made from a seed: a name, an age, an
+//! occupation and a few traits that colour what they do and say. The hour
+//! of the day says what they should be doing, a small set of needs says
+//! what they want, a [`Walker`] moves them along a path, a
+//! [`Crossing`] takes them over a road, and [`say`] gives
+//! them their lines. All of it is plain maths and text, the same on every
+//! machine.
+
+mod composure;
+mod crossing;
+mod identity;
+mod law;
+mod regard;
+mod routine;
+mod speech;
+mod street;
+mod walker;
+
+pub use composure::{Composure, ConflictRules, Thrown};
+pub use crossing::{Crossing, Oncoming};
+pub use identity::{Identity, Occupation, Traits, identity};
+pub use law::{Attention, LawRules, SearchEnd, Standing};
+pub use regard::{Deed, Regard, RegardRules, Stance};
+pub use routine::{Activity, Needs, activity_at, share_outdoors};
+pub use speech::{Topic, compass_words, say};
+pub use street::StreetRules;
+pub use walker::{Walker, WalkerStep, going_round};

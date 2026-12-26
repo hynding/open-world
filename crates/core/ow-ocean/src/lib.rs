@@ -1,0 +1,35 @@
+//! The sea surface.
+//!
+//! One model answers every question about open water: how high the surface
+//! is at a place and time, which way it slopes, and how hard it pushes up on
+//! something partly under it. Swimming, boats, the drawn surface and sound
+//! all read the same [`Ocean`], so they agree.
+//!
+//! Places are given in metres east and north on any flat map of the region
+//! (the runtime uses the region's transverse Mercator grid), heights in
+//! metres above the same zero as the terrain, and time in seconds of world
+//! time.
+
+mod buoyancy;
+mod chop;
+mod current;
+mod glow;
+mod rescue;
+mod surf;
+mod surface;
+mod surge;
+mod swell;
+mod tide;
+mod tsunami;
+
+pub use buoyancy::{SEA_WATER_DENSITY_KG_M3, float_acceleration_m_s2, submerged_fraction};
+pub use chop::{Ripple, mean_square_slope, ripples};
+pub use current::CurrentRules;
+pub use glow::{GlowRules, sea_glow};
+pub use rescue::RescueRules;
+pub use surf::{Ride, SurfRules};
+pub use surface::{GRAVITY_M_S2, Ocean, Wave};
+pub use surge::{Surge, SurgeRules};
+pub use swell::{SeaRules, SwellTrain, room_for_waves_m, swell};
+pub use tide::{TideRules, tide_m};
+pub use tsunami::{Tsunami, TsunamiRules};

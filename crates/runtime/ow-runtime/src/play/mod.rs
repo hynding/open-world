@@ -1,0 +1,45 @@
+//! Play: a person and a car in the streamed world.
+//!
+//! The simulation runs on the server half, in [`PlayServer`]: it streams
+//! the ground around each player, moves characters with `ow-character`,
+//! drives cars with `ow-vehicles` through the physics port, follows a
+//! scenario with `ow-scenario`, and tells each player how they are doing.
+//! The client half sends controls and follows its player with a camera; it
+//! is part of the Earth viewer.
+
+pub mod check;
+mod client;
+mod course;
+mod echo;
+mod ground;
+mod hud;
+pub(crate) mod lead;
+mod replay;
+mod server;
+pub(crate) use server::road_marks;
+pub mod sound;
+mod voice;
+
+pub use client::{CameraRoom, PlayControls};
+pub(crate) use client::{digit, key_of};
+pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
+pub use ground::{GroundPorts, GroundTiles, MakeTiles};
+#[cfg(test)]
+pub(crate) use hud::panel_line_middle_px;
+pub use hud::{Hud, Minimap};
+pub(crate) use hud::{TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
+pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
+pub(crate) use server::CAR_COLOR;
+pub(crate) use server::town::inside as inside_footprint;
+pub use server::{
+    BenchWatch, Blackout, BrigadeWatch, BurstMain, CabStop, ChargingWatch, CompanyWatch,
+    ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, DigWatch, EquipmentWatch, FishingWatch,
+    Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS, HaulWatch, HauloutWatch, HouseWatch,
+    HydrantWatch, Ignite, KerbWatch, LawWatch, LeakGas, LiftWatch, MedicsWatch, NoiseWatch,
+    PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RescueWatch, RiderWatch,
+    ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, StreetWatch, StrikeWatch, SurfWatch,
+    SurgeWatch, TakeIll, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave,
+    VolleyWatch, WheelWatch, WildlifeWatch, WorksWatch,
+};
+pub use sound::{Hearing, Volumes, WorldSound};
+pub use voice::{VoiceChat, VoiceMode};

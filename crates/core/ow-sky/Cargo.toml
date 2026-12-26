@@ -1,0 +1,15 @@
+[package]
+name = "ow-sky"
+description = "The calendar, where the sun is, and the colour and brightness of the sky."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-geo.workspace = true
+
+[lints]
+workspace = true

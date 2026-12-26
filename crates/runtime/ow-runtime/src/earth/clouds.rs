@@ -1,0 +1,358 @@
+//! Clouds, drawn as one layer over the land.
+//!
+//! A pattern of puffs is made from noise, with as much of it cloud as the
+//! weather says, and laid on a wide disc above the camera that follows the
+//! curve of the Earth and fades out toward the horizon. The pattern
+//! repeats and moves with the wind.
+
+use crate::ClientPorts;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, SeededRng, Transform};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
+    RenderPort, TextureData, TextureFormat, TextureHandle,
+};
+use ow_port_telemetry::Severity;
+use ow_sky::SkyLight;
+use ow_weather::Weather;
+use std::f64::consts::TAU;
+
+/// The height of the layer above the ellipsoid, in metres.
+const HEIGHT_M: f64 = 1_500.0;
+/// The distance at which the pattern repeats, in metres.
+const REPEAT_M: f64 = 9_000.0;
+/// The pattern's side, in pixels.
+const PIXELS: usize = 384;
+/// How many puffs lie along the pattern's side at the coarsest, and how
+/// many times finer detail is added to them.
+const PUFFS: usize = 5;
+const FINER: u32 = 5;
+/// The distances from the middle of the disc at which its rings lie, in
+/// metres, and how solid the layer is there.
+const RINGS: [(f64, f32); 8] = [
+    (0.0, 1.0),
+    (3_000.0, 1.0),
+    (7_000.0, 1.0),
+    (12_000.0, 0.95),
+    (20_000.0, 0.8),
+    (32_000.0, 0.5),
+    (45_000.0, 0.2),
+    (60_000.0, 0.0),
+];
+/// How many corners each ring has.
+const CORNERS: u32 = 40;
+/// The radius of the Earth, near enough to bend the disc by, in metres.
+const EARTH_M: f64 = 6_371_000.0;
+/// How many steps of cover the pattern is made anew for.
+const COVER_STEPS: f64 = 12.0;
+/// How many steps of brightness the layer is given.
+const TINT_STEPS: f32 = 40.0;
+/// The most a cloud hides of what is behind it, 0 to 1.
+const SOLID: f32 = 0.94;
+/// How much of the noise's whole range the edge of a cloud takes up.
+const EDGE: f32 = 0.16;
+/// How much faster the wind is at the clouds than near the ground.
+const WIND_ALOFT: f64 = 1.8;
+/// How much brighter a cloud in sun is than the haze at the horizon.
+const BRIGHTER: f32 = 1.35;
+/// The height of the eye above which the layer is not drawn, in metres:
+/// from there it would be a small patch on a large globe.
+const SEEN_BELOW_M: f64 = 25_000.0;
+
+/// The clouds over the camera.
+#[derive(Debug, Default)]
+pub struct CloudLayer {
+    mesh: Option<MeshHandle>,
+    /// The noise the patterns are cut from, once made.
+    noise: Vec<f32>,
+    /// The step of cover drawn, and its pattern.
+    pattern: Option<(i32, TextureHandle)>,
+    /// The step of cover and the tint drawn, with the surface.
+    surface: Option<((i32, [i32; 3]), MaterialHandle, InstanceHandle)>,
+    frame: Option<LocalFrame>,
+    /// How far the pattern has moved, in metres east and south, kept
+    /// within one repeat.
+    moved_m: (f64, f64),
+    failed: bool,
+}
+
+/// Smooth noise that repeats, from 0 to 1, with a value for each pixel.
+fn noise() -> Vec<f32> {
+    let mut sum = vec![0.0_f32; PIXELS * PIXELS];
+    let mut weight = 1.0;
+    for finer in 0..FINER {
+        let cells = PUFFS << finer;
+        let mut rng = SeededRng::new(0x636c_6f75 + u64::from(finer));
+        let corner: Vec<f32> = (0..cells * cells).map(|_| rng.next_f64() as f32).collect();
+        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+        for y in 0..PIXELS {
+            let v = y as f32 / PIXELS as f32 * cells as f32;
+            let (row, t) = (v as usize, smooth(v.fract()));
+            for x in 0..PIXELS {
+                let u = x as f32 / PIXELS as f32 * cells as f32;
+                let (column, s) = (u as usize, smooth(u.fract()));
+                let at = |dx: usize, dy: usize| {
+                    corner[(row + dy) % cells * cells + (column + dx) % cells]
+                };
+                let near = at(0, 0) + (at(1, 0) - at(0, 0)) * s;
+                let far = at(0, 1) + (at(1, 1) - at(0, 1)) * s;
+                sum[y * PIXELS + x] += (near + (far - near) * t) * weight;
+            }
+        }
+        weight *= 0.5;
+    }
+    let (least, most) = sum
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let range = (most - least).max(1e-6);
+    sum.iter().map(|v| (v - least) / range).collect()
+}
+
+/// The pattern with this share of it cloud, 0 to 1.
+fn pattern(noise: &[f32], cover: f64) -> TextureData {
+    // The level that so much of the noise is above.
+    let mut sorted = noise.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let clear = ((1.0 - cover.clamp(0.0, 1.0)) * (sorted.len() - 1) as f64) as usize;
+    let level = if cover >= 0.99 {
+        -EDGE * 2.0
+    } else {
+        sorted.get(clear).copied().unwrap_or(1.0)
+    };
+    let mut pixels = Vec::with_capacity(noise.len() * 4);
+    for value in noise {
+        let t = ((value - level + EDGE * 0.5) / EDGE).clamp(0.0, 1.0);
+        let solid = t * t * (3.0 - 2.0 * t) * SOLID;
+        // The thick of a cloud lets less light through.
+        let thick = ((value - level) / (1.0 - level).max(0.2)).clamp(0.0, 1.0);
+        let shade = ((1.0 - 0.28 * thick) * 255.0) as u8;
+        pixels.extend([shade, shade, shade, (solid * 255.0) as u8]);
+    }
+    TextureData {
+        width: PIXELS as u32,
+        height: PIXELS as u32,
+        format: TextureFormat::Rgba8Srgb,
+        pixels,
+        repeat: true,
+    }
+}
+
+/// The disc the pattern lies on, its middle at the origin.
+fn disc() -> MeshData {
+    let mut mesh = MeshData::default();
+    for (radius_m, solid) in RINGS {
+        for corner in 0..CORNERS {
+            let angle = f64::from(corner) / f64::from(CORNERS) * TAU;
+            let (x, z) = (radius_m * angle.cos(), radius_m * angle.sin());
+            let drop_m = radius_m * radius_m / (2.0 * EARTH_M);
+            mesh.positions.push([x as f32, -drop_m as f32, z as f32]);
+            mesh.normals.push([0.0, -1.0, 0.0]);
+            mesh.uvs
+                .push([(x / REPEAT_M) as f32, (z / REPEAT_M) as f32]);
+            mesh.colors.push([1.0, 1.0, 1.0, solid]);
+        }
+    }
+    for ring in 0..RINGS.len() as u32 - 1 {
+        for corner in 0..CORNERS {
+            let next = (corner + 1) % CORNERS;
+            let (a, b) = (ring * CORNERS + corner, ring * CORNERS + next);
+            let (c, d) = (a + CORNERS, b + CORNERS);
+            // Seen from below.
+            mesh.indices.extend([a, c, d, a, d, b]);
+        }
+    }
+    mesh
+}
+
+/// The colour of cloud in this light, linear, as on screen: grey under a
+/// full cover, near white in sun, and taking on the sun's colour when it
+/// is low.
+fn tint(light: &SkyLight) -> [f32; 3] {
+    let haze = light.haze_color;
+    let level = haze[0].max(haze[1]).max(haze[2]) * BRIGHTER;
+    std::array::from_fn(|channel| {
+        let sunlit = level * (0.6 + 0.4 * light.sun_color[channel]);
+        (sunlit * 0.75 + haze[channel] * 0.25).clamp(0.0, 1.0)
+    })
+}
+
+impl CloudLayer {
+    /// A clear sky.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Shows the clouds of a weather over an eye at `eye`, in Earth-centred
+    /// metres, `elapsed_seconds` after the last time and in the light
+    /// `light`. No weather is a clear sky.
+    pub fn update(
+        &mut self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+        elapsed_seconds: f64,
+        weather: Option<&Weather>,
+        light: &SkyLight,
+    ) {
+        if self.failed {
+            return;
+        }
+        if let Err(error) = self.draw(ports.render.as_mut(), eye, elapsed_seconds, weather, light) {
+            self.failed = true;
+            ports.telemetry.log(
+                Severity::Error,
+                "sky",
+                &format!("clouds not drawn: {error}"),
+            );
+        }
+    }
+
+    fn clear(&mut self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        if let Some((_, material, instance)) = self.surface.take() {
+            render.despawn_instance(instance)?;
+            render.destroy_material(material)?;
+        }
+        Ok(())
+    }
+
+    fn draw(
+        &mut self,
+        render: &mut dyn RenderPort,
+        eye: DVec3,
+        elapsed_seconds: f64,
+        weather: Option<&Weather>,
+        light: &SkyLight,
+    ) -> Result<(), RenderError> {
+        let place = Geodetic::from_ecef(eye);
+        let seen = weather.filter(|_| place.height_m < SEEN_BELOW_M);
+        let step = seen.map_or(0, |weather| {
+            (weather.cloud_cover.clamp(0.0, 1.0) * COVER_STEPS).round() as i32
+        });
+        let Some(weather) = seen.filter(|_| step > 0) else {
+            return self.clear(render);
+        };
+        let mesh = match self.mesh {
+            Some(mesh) => mesh,
+            None => *self.mesh.insert(render.create_mesh(disc())?),
+        };
+        let texture = match self.pattern {
+            Some((drawn, texture)) if drawn == step => texture,
+            old => {
+                if self.noise.is_empty() {
+                    self.noise = noise();
+                }
+                self.clear(render)?;
+                if let Some((_, texture)) = old {
+                    render.destroy_texture(texture)?;
+                }
+                let cover = f64::from(step) / COVER_STEPS;
+                let texture = render.create_texture(pattern(&self.noise, cover))?;
+                self.pattern = Some((step, texture));
+                texture
+            }
+        };
+
+        let frame = match self.frame {
+            Some(frame) if frame.to_local(eye).length() < REPEAT_M * 4.0 => frame,
+            _ => LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0)),
+        };
+        self.frame = Some(frame);
+        let seconds = elapsed_seconds.clamp(0.0, 1.0) * WIND_ALOFT;
+        self.moved_m = (
+            (self.moved_m.0 + weather.wind_east_m_s * seconds).rem_euclid(REPEAT_M),
+            (self.moved_m.1 - weather.wind_north_m_s * seconds).rem_euclid(REPEAT_M),
+        );
+        // The disc stands whole repeats from where it is measured from, so
+        // that the pattern stays put while the disc keeps over the camera.
+        let at = frame.to_local(eye);
+        let over = |eye: f64, moved: f64| ((eye - moved) / REPEAT_M).round() * REPEAT_M + moved;
+        let (east, south) = (over(at.x, self.moved_m.0), over(at.z, self.moved_m.1));
+        let drop_m = (east * east + south * south) / (2.0 * EARTH_M);
+        let transform =
+            Transform::from_translation(frame.to_world(DVec3::new(east, HEIGHT_M - drop_m, south)))
+                .with_rotation(frame.orientation().as_quat());
+
+        let color = tint(light);
+        let key = (
+            step,
+            color.map(|channel| (channel * TINT_STEPS).round() as i32),
+        );
+        match &self.surface {
+            Some((drawn, _, instance)) if *drawn == key => {
+                render.set_instance_transform(*instance, transform)?;
+            }
+            _ => {
+                self.clear(render)?;
+                let material = render.create_material(MaterialDesc {
+                    base_color: [color[0], color[1], color[2], 1.0],
+                    base_color_texture: Some(texture),
+                    unlit: true,
+                    double_sided: true,
+                    alpha_blend: true,
+                    ..MaterialDesc::default()
+                })?;
+                let instance = render.spawn_instance(InstanceDesc {
+                    casts_shadows: false,
+                    ..InstanceDesc::new(mesh, material, transform)
+                })?;
+                self.surface = Some((key, material, instance));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_sky::{WorldTime, sky_light};
+
+    #[test]
+    fn as_much_of_the_pattern_is_cloud_as_the_weather_says() {
+        let noise = noise();
+        for cover in [0.1, 0.5, 0.9] {
+            let pattern = pattern(&noise, cover);
+            assert!(pattern.validate().is_ok());
+            let solid = pattern
+                .pixels
+                .chunks(4)
+                .filter(|pixel| f32::from(pixel[3]) > SOLID * 127.5)
+                .count();
+            let share = solid as f64 / noise.len() as f64;
+            assert!((share - cover).abs() < 0.03, "{share} for {cover}");
+        }
+        let full = pattern(&noise, 1.0);
+        assert!(full.pixels.chunks(4).all(|pixel| pixel[3] > 230));
+    }
+
+    #[test]
+    fn the_pattern_repeats_without_a_seam() {
+        let noise = noise();
+        let row = PIXELS / 3;
+        let across = (noise[row * PIXELS] - noise[row * PIXELS + PIXELS - 1]).abs();
+        assert!(across < 0.08, "{across}");
+    }
+
+    #[test]
+    fn the_layer_comes_and_goes_with_the_weather_and_leaves_nothing_behind() {
+        let mut ports = ClientPorts::null();
+        let mut clouds = CloudLayer::new();
+        let eye = Geodetic::from_degrees(34.0, -118.5, 30.0).to_ecef();
+        let light = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        for cover in [0.0, 0.3, 0.7, 1.0, 0.3] {
+            let weather = Weather {
+                cloud_cover: cover,
+                ..Weather::fair()
+            };
+            clouds.update(&mut ports, eye, 0.1, Some(&weather), &light);
+            assert_eq!(ports.render.stats().instances, u32::from(cover > 0.0) as _);
+        }
+        clouds.update(&mut ports, eye, 0.1, None, &light);
+        assert_eq!(ports.render.stats().instances, 0);
+        assert!(!clouds.failed);
+    }
+
+    #[test]
+    fn the_disc_is_a_sound_mesh() {
+        assert!(disc().validate().is_ok());
+    }
+}

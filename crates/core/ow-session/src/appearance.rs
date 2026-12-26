@@ -1,0 +1,589 @@
+//! How a replicated entity should look, described without any renderer types.
+
+use crate::NetId;
+use ow_math::Vec3;
+use ow_wire::{ByteReader, ByteWriter, WireError};
+
+/// A simple solid the client can build without loading a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrimitiveShape {
+    /// A box. Its size is the full length of each side.
+    Cuboid,
+    /// An ellipsoid. Its size is the full diameter along each axis.
+    Sphere,
+    /// A flat rectangle facing up. Its size is the X and Z length; Y is ignored.
+    Plane,
+    /// A spade with its blade towards -Z. Its size is how wide the blade is, how thick
+    /// the shaft is and how long it is altogether; the blade has its colour.
+    Spade,
+}
+
+/// A simple figure the client builds from a few solids, standing in for a
+/// model that has not been made yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StandIn {
+    /// A standing person. The size is shoulder width, height and depth; the
+    /// origin is at the feet.
+    Person,
+    /// A car. The size is width, height and length; the origin is at the
+    /// balance point, with the wheels reaching `ground_drop` below it.
+    Car,
+    /// A light aeroplane. The size is wing span, height and length; the
+    /// origin is at the balance point, with the wheels reaching
+    /// `ground_drop` below it.
+    Plane,
+    /// The same aeroplane on floats, whose keels are `ground_drop` below the balance
+    /// point.
+    Seaplane,
+    /// A hole somebody has dug, with a rim round it: drawn on the ground, not cut
+    /// into it. The size is how far across it is, how high its rim stands, and how far
+    /// across it is again; the origin is on the ground in its middle.
+    Hole,
+    /// An open boat. The size is width, height and length; the origin is
+    /// at the waterline amidships, with the keel `ground_drop` below it.
+    Boat,
+    /// A motorcycle or bicycle, whose rider is a figure of their own. The size
+    /// is width, height with a rider, and length;
+    /// the origin is on the ground between the wheels.
+    Bike,
+    /// A person lying flat in the air, arms and legs spread, as in freefall
+    /// or a wingsuit. The size is arm span, body depth and height head to
+    /// toe; the origin is at the middle of the body and -Z is head first.
+    Flier,
+    /// A person hanging under an open parachute. The size is shoulder
+    /// width, the person's height and depth; the origin is at the feet and
+    /// the canopy is above.
+    Parachutist,
+    /// A standing person with a jetpack on their back. The size is as for
+    /// a person.
+    Jetpacker,
+    /// A bird in flight, wings spread. The size is wing span, the body's
+    /// height and length beak to tail; the origin is under the belly and
+    /// -Z is beak first.
+    Bird,
+    /// A dolphin. The size is width, height with the fin and length; the
+    /// origin is under the belly amidships and -Z is nose first.
+    Dolphin,
+    /// A small submersible. The size is width, height and length; the
+    /// origin is at the middle of the hull.
+    Submersible,
+    /// A dog on its four legs. The size is width, height to the top of
+    /// the head and length nose to tail; the origin is on the ground
+    /// under its middle and -Z is nose first.
+    Dog,
+    /// A person standing on a surfboard. The size is the board's width,
+    /// the height of board and person, and the board's length; the
+    /// origin is under the middle of the board and -Z is nose first.
+    Surfer,
+    /// A traffic light on its post. The size is the head's width, the
+    /// height of it all and the head's depth; -Z faces the drivers it is
+    /// for. The colour is that of the lamp that is lit, and which lamp
+    /// that is follows from it: red at the top, green at the bottom. A
+    /// dark colour is a light with no power.
+    TrafficLight,
+    /// The trunk of a person whose limbs are drawn apart from it, as when
+    /// they lie where they fell. The size is width, height and depth; the
+    /// origin is at its middle, Y is towards the head and -Z is the chest.
+    Torso,
+    /// A person's head on its own, with a face on the -Z side. The size is
+    /// width, height and depth; the origin is at its middle.
+    Head,
+    /// A deer on its four legs. The size is width, height to the top of
+    /// the head and length; the origin is on the ground under its middle
+    /// and -Z is nose first.
+    Deer,
+    /// A coyote, measured as a deer is.
+    Coyote,
+    /// A standing person with an arm out in a blow, measured as a person is.
+    Striking,
+    /// A standing person with their arms up before their face.
+    Guarding,
+    /// A city bus with its doors on the right. The size and the origin are as
+    /// for a car.
+    Bus,
+    /// A rabbit sitting on the ground, measured as a deer is.
+    Rabbit,
+    /// A person sitting as on a bench, measured as they are standing. The
+    /// origin is on the ground under their hips.
+    Sitting,
+    /// Half of a tram's car, with the driver's end at -Z and the end that
+    /// joins the other half at +Z. The size is width, height and length; the
+    /// origin is on the rails under its middle.
+    Tram,
+    /// A helicopter without its main rotor. The size is the rotor's width,
+    /// the height from the skids to the rotor and the length; the origin is
+    /// at the balance point, with the skids reaching `ground_drop` below it.
+    /// The client adds the rotor, standing still.
+    Helicopter,
+    /// A helicopter whose rotor turns, measured as one that stands still is.
+    HelicopterRunning,
+    /// A sailing dinghy without its mast and sail, measured as a boat is. The
+    /// client adds them, turned by the wind there is.
+    Dinghy,
+    /// A person sitting with both hands ahead of them, on a wheel or bars,
+    /// measured as one who sits is.
+    Riding,
+    /// A jet ski, measured as a boat is.
+    JetSki,
+    /// A person in the water, measured as one who stands there would be: the
+    /// origin is where their feet would hang. Under way they lie along it.
+    Swimming,
+    /// The hips of someone lying limp, in the clothes of the nearest trunk as
+    /// the parts after it are. The size is that of the solid it is to the
+    /// physics; the origin is its middle.
+    Hips,
+    /// An arm of someone lying limp, from the shoulder at the top of the
+    /// size to the elbow at the bottom.
+    UpperArm,
+    /// An arm from the elbow down. The hand is past the size's bottom.
+    Forearm,
+    /// A leg from the hip to the knee.
+    Thigh,
+    /// A leg from the knee down, with the foot.
+    Shin,
+    /// A breaking wave that comes toward -Z. The size is how long, how high
+    /// and how thick it is, and the origin its middle; the colour is that of
+    /// its water, and the client adds the foam.
+    Breaker,
+    /// A person standing with a guitar, playing it, measured as a person is.
+    Strumming,
+    /// A market stall: a tent open towards -Z, with crates of goods where its
+    /// table stands. The size is width, height and depth; the origin is on the
+    /// ground under its middle.
+    Stall,
+    /// A stage for a band: a deck under a roof on posts, open towards -Z, with
+    /// loudspeakers. The size is width, height and depth; the origin is on the
+    /// ground under its middle.
+    Stage,
+    /// Someone who moves to music where they stand.
+    Dancing,
+    /// A stone broken out of a bank, as large as it is said; the origin is its
+    /// middle.
+    Stone,
+    /// Someone who climbs up an edge by their hands.
+    Climbing,
+    /// Someone who goes over something low with a hand on it.
+    Vaulting,
+    /// A traffic cone; the origin is its middle.
+    Cone,
+    /// A striped barrier across a closed lane, with lamps on it, that faces
+    /// -Z.
+    Barrier,
+    /// An orange sign on legs that warns of works, which faces -Z.
+    WorksSign,
+    /// Earth that has come down in a heap, highest towards +Z. The size is
+    /// width, height and depth; the origin is under its middle. One as wide as it is
+    /// deep is a round pile, highest in the middle.
+    Heap,
+    /// A whale, measured as a dolphin is, across its flippers.
+    Whale,
+    /// A sea lion in the water, measured as a dolphin is.
+    SeaLion,
+    /// A shark, measured as a dolphin is.
+    Shark,
+    /// An ambulance, standing or on its way without its siren. It faces -Z.
+    Ambulance,
+    /// An ambulance with its siren and its lights going.
+    AmbulanceHurrying,
+    /// An ambulance that stands with its lights going and its siren off.
+    AmbulanceThere,
+    /// A police car, driving as others do. It faces -Z.
+    PoliceCar,
+    /// A police car with its siren and its lights going.
+    PoliceCarHurrying,
+    /// A police car that stands with its lights going and its siren off.
+    PoliceCarThere,
+    /// A person on one knee, bent over something on the ground.
+    Kneeling,
+    /// A person on a ladder, facing it, measured as they are standing.
+    OnLadder,
+    /// Someone in the water who can no longer swim and waves for help, measured as
+    /// one who swims is.
+    Struggling,
+    /// Someone in the water on their back, head towards +Z, measured as one who
+    /// swims is.
+    Floating,
+    /// A fire engine, driving as others do. It faces -Z.
+    FireEngine,
+    /// A fire engine with its siren and its lights going.
+    FireEngineHurrying,
+    /// A fire engine that stands with its lights going and its siren off.
+    FireEngineThere,
+    /// A person who holds a fire hose before them, with water coming out of it
+    /// toward -Z.
+    Hosing,
+    /// A snake stretched out over the ground, its head towards -Z.
+    Snake,
+    /// A rattlesnake coiled up, with its head raised and its tail going.
+    SnakeRattling,
+    /// The stub of a hydrant that has been knocked off, with water shooting up out of
+    /// it. Its height is that of the water.
+    BrokenHydrant,
+    /// What a film crew has set up in a street, open towards -Z: a painted wall, a
+    /// camera on rails, lamps and a screen. The size is width, height and depth; the
+    /// origin is on the ground under its middle.
+    FilmSet,
+    /// A crack in the road that gas comes out of. Its height is what the flame's would
+    /// be.
+    GasLeak,
+    /// The same with the gas burning.
+    GasFlame,
+    /// A raccoon, measured as a deer is.
+    Raccoon,
+    /// A bobcat, measured as a deer is.
+    Bobcat,
+}
+
+impl StandIn {
+    /// Every figure, in the order of their codes on the wire.
+    pub const ALL: [Self; 74] = [
+        Self::Person,
+        Self::Car,
+        Self::Plane,
+        Self::Boat,
+        Self::Bike,
+        Self::Flier,
+        Self::Parachutist,
+        Self::Jetpacker,
+        Self::Bird,
+        Self::Dolphin,
+        Self::Submersible,
+        Self::Dog,
+        Self::Surfer,
+        Self::TrafficLight,
+        Self::Torso,
+        Self::Head,
+        Self::Deer,
+        Self::Coyote,
+        Self::Striking,
+        Self::Guarding,
+        Self::Bus,
+        Self::Rabbit,
+        Self::Sitting,
+        Self::Tram,
+        Self::Helicopter,
+        Self::HelicopterRunning,
+        Self::Dinghy,
+        Self::Riding,
+        Self::JetSki,
+        Self::Swimming,
+        Self::Hips,
+        Self::UpperArm,
+        Self::Forearm,
+        Self::Thigh,
+        Self::Shin,
+        Self::Breaker,
+        Self::Strumming,
+        Self::Stall,
+        Self::Stage,
+        Self::Dancing,
+        Self::Stone,
+        Self::Climbing,
+        Self::Vaulting,
+        Self::Cone,
+        Self::Barrier,
+        Self::WorksSign,
+        Self::Heap,
+        Self::Whale,
+        Self::SeaLion,
+        Self::Shark,
+        Self::Ambulance,
+        Self::AmbulanceHurrying,
+        Self::AmbulanceThere,
+        Self::PoliceCar,
+        Self::PoliceCarHurrying,
+        Self::PoliceCarThere,
+        Self::Kneeling,
+        Self::OnLadder,
+        Self::Struggling,
+        Self::Floating,
+        Self::FireEngine,
+        Self::FireEngineHurrying,
+        Self::FireEngineThere,
+        Self::Hosing,
+        Self::Snake,
+        Self::SnakeRattling,
+        Self::BrokenHydrant,
+        Self::FilmSet,
+        Self::GasLeak,
+        Self::GasFlame,
+        Self::Seaplane,
+        Self::Hole,
+        Self::Raccoon,
+        Self::Bobcat,
+    ];
+}
+
+/// Where on a person something that goes with them is drawn. The client
+/// works out the place itself from how it draws the person, so that a thing
+/// stays in the hand however the hand moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CarriedAt {
+    /// In the right hand.
+    Hand,
+    /// On the head.
+    Head,
+    /// Round the shins, below the knees.
+    Legs,
+    /// Round all of them, as a net is.
+    Around,
+}
+
+impl CarriedAt {
+    /// Every place, in the order of their codes on the wire.
+    pub const ALL: [Self; 4] = [Self::Hand, Self::Head, Self::Legs, Self::Around];
+}
+
+/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Dents(u8);
+
+impl Dents {
+    /// Nothing is dented.
+    pub const NONE: Self = Self(0);
+    /// The worst a side can be.
+    pub const WORST: u8 = 3;
+    /// The shares of a car's strength, 0 to 1, that have gone when the side that took
+    /// the blows is dented, bent and crushed.
+    const FROM: [f64; 3] = [0.03, 0.3, 0.7];
+
+    /// The dents of a car that has lost a share `gone` of its strength, 0 to 1, to
+    /// `blows` on its front, back, left and right, which are weighed against each other.
+    /// Without any blow known, it is the front that took it.
+    pub fn of(gone: f64, blows: [f64; 4]) -> Self {
+        let most = blows.iter().copied().fold(0.0, f64::max);
+        let mut dents = 0;
+        for (side, blow) in blows.iter().enumerate() {
+            let took = if most > 0.0 {
+                blow / most
+            } else if side == 0 {
+                1.0
+            } else {
+                0.0
+            };
+            let level = Self::FROM.iter().filter(|from| gone * took >= **from);
+            dents |= (level.count() as u8) << (side * 2);
+        }
+        Self(dents)
+    }
+
+    /// How dented the front, the back, the left and the right are, 0 to 3.
+    pub fn sides(self) -> [u8; 4] {
+        [0, 2, 4, 6].map(|by| (self.0 >> by) & 3)
+    }
+}
+
+/// What to draw for an entity.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Appearance {
+    /// Nothing is drawn.
+    Hidden,
+    /// A simple coloured solid.
+    Primitive {
+        /// The solid to draw.
+        shape: PrimitiveShape,
+        /// Its size in metres along each local axis.
+        size: Vec3,
+        /// Its colour as linear red, green, blue and alpha, each 0 to 1.
+        color: [f32; 4],
+    },
+    /// A figure built from a few solids.
+    Figure {
+        /// Which figure.
+        kind: StandIn,
+        /// Its overall size in metres along each local axis.
+        size: Vec3,
+        /// Its main colour as linear red, green, blue and alpha, each 0 to 1.
+        color: [f32; 4],
+        /// How far below the origin the figure reaches, in metres.
+        ground_drop: f32,
+        /// How knocked in a car is; what is no car has none.
+        dents: Dents,
+    },
+    /// A solid that goes with a person: held, worn or wrapped round them.
+    /// It is drawn where it belongs on the figure of whoever has it, and
+    /// not at all while they are not drawn standing. The entity's own place
+    /// only says roughly where it is.
+    Carried {
+        /// Whoever has it.
+        by: NetId,
+        /// Where on them it is.
+        at: CarriedAt,
+        /// The solid to draw.
+        shape: PrimitiveShape,
+        /// Its size in metres: width, height and length forwards.
+        size: Vec3,
+        /// Its colour as linear red, green, blue and alpha, each 0 to 1.
+        color: [f32; 4],
+        /// How far it lights the way ahead, in metres; 0 when it does not.
+        lights_m: f32,
+    },
+    /// A model from a content package, named by its asset path.
+    Model {
+        /// The asset path inside the package, for example `props/bench.glb`.
+        asset: String,
+    },
+}
+
+impl PrimitiveShape {
+    /// Every solid, in the order of their codes on the wire.
+    const ALL: [Self; 4] = [Self::Cuboid, Self::Sphere, Self::Plane, Self::Spade];
+
+    fn code(self) -> u8 {
+        self as u8
+    }
+
+    fn of(code: u8) -> Result<Self, WireError> {
+        Self::ALL
+            .get(usize::from(code))
+            .copied()
+            .ok_or(WireError::UnknownTag(code))
+    }
+}
+
+impl Appearance {
+    pub(crate) fn write(&self, w: &mut ByteWriter) {
+        match self {
+            Self::Hidden => w.u8(0),
+            Self::Primitive { shape, size, color } => {
+                w.u8(1);
+                w.u8(shape.code());
+                for v in size.to_array().into_iter().chain(*color) {
+                    w.f32(v);
+                }
+            }
+            Self::Model { asset } => {
+                w.u8(2);
+                w.string(asset);
+            }
+            Self::Figure {
+                kind,
+                size,
+                color,
+                ground_drop,
+                dents,
+            } => {
+                w.u8(3);
+                w.u8(StandIn::ALL
+                    .iter()
+                    .position(|figure| figure == kind)
+                    .unwrap_or(0) as u8);
+                for v in size.to_array().into_iter().chain(*color) {
+                    w.f32(v);
+                }
+                w.f32(*ground_drop);
+                w.u8(dents.0);
+            }
+            Self::Carried {
+                by,
+                at,
+                shape,
+                size,
+                color,
+                lights_m,
+            } => {
+                w.u8(4);
+                w.varint(by.0);
+                w.u8(*at as u8);
+                w.u8(shape.code());
+                for v in size.to_array().into_iter().chain(*color) {
+                    w.f32(v);
+                }
+                w.f32(*lights_m);
+            }
+        }
+    }
+
+    pub(crate) fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        match r.u8()? {
+            0 => Ok(Self::Hidden),
+            1 => {
+                let shape = PrimitiveShape::of(r.u8()?)?;
+                let size = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+                let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                Ok(Self::Primitive { shape, size, color })
+            }
+            2 => Ok(Self::Model {
+                asset: r.string()?.to_owned(),
+            }),
+            3 => {
+                let code = r.u8()?;
+                let kind = *StandIn::ALL
+                    .get(usize::from(code))
+                    .ok_or(WireError::UnknownTag(code))?;
+                let size = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+                let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                Ok(Self::Figure {
+                    kind,
+                    size,
+                    color,
+                    ground_drop: r.f32()?,
+                    dents: Dents(r.u8()?),
+                })
+            }
+            4 => {
+                let by = NetId(r.varint()?);
+                let code = r.u8()?;
+                let at = *CarriedAt::ALL
+                    .get(usize::from(code))
+                    .ok_or(WireError::UnknownTag(code))?;
+                Ok(Self::Carried {
+                    by,
+                    at,
+                    shape: PrimitiveShape::of(r.u8()?)?,
+                    size: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
+                    color: [r.f32()?, r.f32()?, r.f32()?, r.f32()?],
+                    lights_m: r.f32()?,
+                })
+            }
+            other => Err(WireError::UnknownTag(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dents_are_worst_where_the_blows_were_and_round_trip() {
+        assert_eq!(Dents::of(0.0, [1.0; 4]), Dents::NONE);
+        assert_eq!(Dents::of(1.0, [0.0; 4]).sides(), [3, 0, 0, 0]);
+        let dents = Dents::of(0.8, [0.1, 0.0, 0.5, 0.25]);
+        assert_eq!(dents.sides(), [1, 0, 3, 2]);
+        let car = Appearance::Figure {
+            kind: StandIn::Car,
+            size: Vec3::new(1.8, 1.45, 4.4),
+            color: [0.5, 0.1, 0.1, 1.0],
+            ground_drop: 0.5,
+            dents,
+        };
+        let mut w = ByteWriter::new();
+        car.write(&mut w);
+        let bytes = w.into_bytes();
+        assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(car));
+    }
+
+    #[test]
+    fn what_is_carried_round_trips_wherever_it_is() {
+        for at in CarriedAt::ALL {
+            for shape in PrimitiveShape::ALL {
+                let carried = Appearance::Carried {
+                    by: NetId(700),
+                    at,
+                    shape,
+                    size: Vec3::new(0.05, 0.06, 0.8),
+                    color: [0.6, 0.4, 0.2, 1.0],
+                    lights_m: 40.0,
+                };
+                let mut w = ByteWriter::new();
+                carried.write(&mut w);
+                let bytes = w.into_bytes();
+                let mut r = ByteReader::new(&bytes);
+                assert_eq!(Appearance::read(&mut r), Ok(carried));
+                assert!(r.is_finished());
+                assert!(Appearance::read(&mut ByteReader::new(&bytes[..9])).is_err());
+            }
+        }
+    }
+}

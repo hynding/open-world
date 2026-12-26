@@ -1,0 +1,66 @@
+//! The Earth viewer: streamed terrain, buildings, roads and trees, place
+//! names, a free camera from orbit to street level, a map view, and the sun
+//! and sky for a moment in time.
+//!
+//! Everything here works through ports. Tiles come from the geodata port,
+//! pictures are decoded by the codec port and the result is drawn through the
+//! render port, so the same code runs on a desktop, in a browser and in tests
+//! with null adapters.
+
+mod beacons;
+mod built;
+mod camera;
+mod clouds;
+mod deep;
+mod dust;
+mod escalators;
+mod flames;
+mod flora;
+mod glow;
+mod grunion;
+mod guide;
+mod headlights;
+mod hearing;
+mod heavens;
+mod hoses;
+mod kelp;
+mod labels;
+mod lamps;
+mod landmarks;
+mod marks;
+mod photo;
+mod pins;
+mod rain;
+mod rim;
+mod sky;
+mod small;
+mod spouts;
+mod sprinklers;
+mod terrain;
+mod tiles;
+mod tour;
+mod viewer;
+mod wakes;
+mod wheels;
+
+/// The name of the state every tileset has: the world as surveyed. Other
+/// states, such as a scenario's aftermath, hold only the layers that differ
+/// and fall back to this one for the rest.
+pub const BASE_STATE: &str = "base";
+
+pub use built::{BUILT_LAYER, BuiltLayer};
+pub use camera::{CameraPose, FlyCamera};
+pub use clouds::CloudLayer;
+pub use flora::{FloraLayer, FloraStats};
+pub use guide::{Guide, ShopSign, find, flat_distance_m, plan};
+pub use heavens::HeavensStats;
+pub use labels::{MAX_LABELS, place_labels, place_names, place_signs, project, visible_distance_m};
+pub use landmarks::{LandmarkLayer, Moment};
+pub use pins::{Pinned, Pins};
+pub use rain::RainLayer;
+pub use sky::SkyLayer;
+pub use terrain::{TerrainLayer, TerrainStats};
+pub use tiles::{LayerStats, TileInbox};
+pub use tour::{Tour, TourStop};
+pub use viewer::{EarthViewer, EarthViewerConfig};
+pub use wheels::WheelLayer;

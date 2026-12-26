@@ -1,0 +1,558 @@
+//! Which animals there are, where each lives and when it is about.
+
+use ow_rules::rule_struct;
+
+rule_struct! {
+    /// How much wildlife there is.
+    pub struct WildlifeRules under "wildlife" {
+        /// The number of flocks and pods is multiplied by this; 0 leaves
+        /// the world empty of animals.
+        density: 1.0,
+        /// The most animals that are out around the players at once.
+        most_animals: 48.0,
+        /// 1 has vehicles that hit an animal send it tumbling, to get up and
+        /// run off; 0 has them pass through it.
+        harm: 1.0,
+        /// How near a fast vehicle must come to frighten an animal, in
+        /// metres.
+        shuns_vehicles_m: 18.0,
+    }
+}
+
+/// A kind of place an animal lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Habitat {
+    /// Open water.
+    Sea,
+    /// Where the land meets the sea: beach, pier and surf.
+    Shore,
+    /// Streets and buildings.
+    Town,
+    /// Open land: hills, canyons and scrub.
+    Hills,
+}
+
+/// A kind of animal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Species {
+    /// A western gull: loose flocks along the shore.
+    Gull,
+    /// A brown pelican: lines low over the sea.
+    Pelican,
+    /// An American crow: small bands over the town.
+    Crow,
+    /// A red-tailed hawk: one or two, circling high over the hills.
+    Hawk,
+    /// A common bottlenose dolphin: pods just off the beach.
+    Dolphin,
+    /// A mule deer: small herds grazing on the hills.
+    Deer,
+    /// A coyote: one or two, mostly at dusk and dawn.
+    Coyote,
+    /// A brush rabbit: a few together, never far from the scrub.
+    Rabbit,
+    /// A gray whale: one or two on their way along the coast, in winter and
+    /// spring.
+    GrayWhale,
+    /// A California sea lion: a few that hunt and rest off the beach.
+    SeaLion,
+    /// A young white shark: on its own in the warm shallows of summer, after
+    /// rays and not after people.
+    WhiteShark,
+    /// A raccoon: a family of them about the bins and gardens of the town at night.
+    Raccoon,
+    /// A bobcat: on its own on the hills, where a coyote might be instead.
+    Bobcat,
+}
+
+/// How a species leaps out of the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Leaps {
+    /// The share of the times it comes up that it leaps, and the share of its
+    /// leaps after which it leaps again.
+    pub(crate) chance: f64,
+    pub(crate) again: f64,
+    /// How far above the water its underside is at the top, in metres.
+    pub(crate) peak_m: f64,
+    /// How fast it goes along meanwhile, in metres per second.
+    pub(crate) along_m_s: f64,
+    /// How steeply it comes out, nose up, and falls back, nose down, in radians. A
+    /// whale falls on its side.
+    pub(crate) up_rad: f64,
+    pub(crate) down_rad: f64,
+}
+
+/// How many days a year has.
+const YEAR_DAYS: f64 = 365.2425;
+/// How long a species takes to arrive or to leave, in days.
+const COMES_DAYS: f64 = 14.0;
+
+impl Species {
+    /// Every species.
+    pub const ALL: [Species; 13] = [
+        Species::Gull,
+        Species::Pelican,
+        Species::Crow,
+        Species::Hawk,
+        Species::Dolphin,
+        Species::Deer,
+        Species::Coyote,
+        Species::Rabbit,
+        Species::GrayWhale,
+        Species::SeaLion,
+        Species::WhiteShark,
+        Species::Raccoon,
+        Species::Bobcat,
+    ];
+
+    /// The species' name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Species::Gull => "gull",
+            Species::Pelican => "pelican",
+            Species::Crow => "crow",
+            Species::Hawk => "hawk",
+            Species::Dolphin => "dolphin",
+            Species::Deer => "deer",
+            Species::Coyote => "coyote",
+            Species::Rabbit => "rabbit",
+            Species::GrayWhale => "gray whale",
+            Species::SeaLion => "sea lion",
+            Species::WhiteShark => "young white shark",
+            Species::Raccoon => "raccoon",
+            Species::Bobcat => "bobcat",
+        }
+    }
+
+    /// Where the species lives.
+    pub fn habitat(self) -> Habitat {
+        match self {
+            Species::Gull => Habitat::Shore,
+            Species::Pelican
+            | Species::Dolphin
+            | Species::GrayWhale
+            | Species::SeaLion
+            | Species::WhiteShark => Habitat::Sea,
+            Species::Crow | Species::Raccoon => Habitat::Town,
+            Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit | Species::Bobcat => {
+                Habitat::Hills
+            }
+        }
+    }
+
+    /// True for an animal that swims.
+    pub fn swims(self) -> bool {
+        matches!(
+            self,
+            Species::Dolphin | Species::GrayWhale | Species::SeaLion | Species::WhiteShark
+        )
+    }
+
+    /// True for an animal that goes on its feet. One that neither swims
+    /// nor walks flies.
+    pub fn walks(self) -> bool {
+        matches!(
+            self,
+            Species::Deer | Species::Coyote | Species::Rabbit | Species::Raccoon | Species::Bobcat
+        )
+    }
+
+    /// True for a bird.
+    pub fn flies(self) -> bool {
+        !self.swims() && !self.walks()
+    }
+
+    /// The fastest it goes when it flees, in metres per second.
+    pub fn run_m_s(self) -> f64 {
+        match self {
+            Species::Deer => 13.0,
+            Species::Coyote => 11.0,
+            Species::Rabbit => 9.0,
+            Species::Raccoon => 5.0,
+            Species::Bobcat => 12.0,
+            other => other.cruise_m_s() * 1.3,
+        }
+    }
+
+    /// How near someone on foot may come before it flees, in metres; 0 for
+    /// one that takes no notice of people.
+    pub fn shy_m(self) -> f64 {
+        match self {
+            Species::Deer => 24.0,
+            Species::Coyote => 16.0,
+            Species::Rabbit => 9.0,
+            Species::SeaLion => 5.0,
+            Species::WhiteShark => 7.0,
+            Species::Raccoon => 5.0,
+            Species::Bobcat => 26.0,
+            _ => 0.0,
+        }
+    }
+
+    /// What one weighs, in kilograms.
+    pub fn mass_kg(self) -> f64 {
+        match self {
+            Species::Gull => 1.0,
+            Species::Pelican => 3.5,
+            Species::Crow => 0.45,
+            Species::Hawk => 1.1,
+            Species::Dolphin => 200.0,
+            Species::Deer => 60.0,
+            Species::Coyote => 14.0,
+            Species::Rabbit => 0.8,
+            Species::GrayWhale => 20_000.0,
+            Species::SeaLion => 90.0,
+            Species::WhiteShark => 150.0,
+            Species::Raccoon => 7.0,
+            Species::Bobcat => 9.0,
+        }
+    }
+
+    /// The fewest and the most animals in one group.
+    pub fn group_size(self) -> (u32, u32) {
+        match self {
+            Species::Gull => (5, 12),
+            Species::Pelican => (4, 9),
+            Species::Crow => (3, 7),
+            Species::Hawk => (1, 2),
+            Species::Dolphin => (3, 8),
+            Species::Deer => (2, 6),
+            Species::Coyote => (1, 2),
+            Species::Rabbit => (2, 4),
+            Species::GrayWhale => (1, 2),
+            Species::SeaLion => (2, 5),
+            Species::WhiteShark => (1, 1),
+            Species::Raccoon => (1, 4),
+            Species::Bobcat => (1, 1),
+        }
+    }
+
+    /// The speed the animal travels at, in metres per second.
+    pub fn cruise_m_s(self) -> f64 {
+        match self {
+            Species::Gull => 10.0,
+            Species::Pelican => 12.0,
+            Species::Crow => 9.0,
+            Species::Hawk => 11.0,
+            Species::Dolphin => 3.5,
+            Species::Deer => 1.2,
+            Species::Coyote => 1.7,
+            Species::Rabbit => 0.5,
+            Species::GrayWhale => 2.0,
+            Species::SeaLion => 2.2,
+            Species::WhiteShark => 1.4,
+            Species::Raccoon => 0.6,
+            Species::Bobcat => 1.3,
+        }
+    }
+
+    /// The lowest and highest the animal keeps, in metres above the
+    /// ground or the sea under it; below zero is under water.
+    pub fn height_band_m(self) -> (f64, f64) {
+        match self {
+            Species::Gull => (6.0, 40.0),
+            Species::Pelican => (1.5, 12.0),
+            Species::Crow => (8.0, 30.0),
+            Species::Hawk => (60.0, 160.0),
+            Species::Dolphin => (-3.0, -0.3),
+            Species::GrayWhale => (-7.0, -4.5),
+            Species::SeaLion => (-2.5, -0.9),
+            Species::WhiteShark => (-1.8, -1.0),
+            Species::Deer
+            | Species::Coyote
+            | Species::Rabbit
+            | Species::Raccoon
+            | Species::Bobcat => (0.0, 0.1),
+        }
+    }
+
+    /// The animal's size: its wing span or width, its body's height and
+    /// its length, in metres.
+    pub fn size_m(self) -> (f64, f64, f64) {
+        match self {
+            Species::Gull => (1.4, 0.2, 0.62),
+            Species::Pelican => (2.1, 0.3, 1.3),
+            Species::Crow => (0.95, 0.16, 0.45),
+            Species::Hawk => (1.25, 0.2, 0.55),
+            Species::Dolphin => (0.6, 0.6, 2.8),
+            Species::Deer => (0.42, 1.45, 1.5),
+            Species::Coyote => (0.26, 0.66, 1.1),
+            Species::Rabbit => (0.13, 0.24, 0.34),
+            Species::GrayWhale => (5.0, 2.6, 12.5),
+            Species::SeaLion => (1.5, 0.75, 2.1),
+            Species::WhiteShark => (1.1, 0.8, 2.4),
+            Species::Raccoon => (0.24, 0.34, 0.85),
+            Species::Bobcat => (0.24, 0.6, 0.85),
+        }
+    }
+
+    /// The animal's main colour, as linear red, green, blue and alpha.
+    pub fn color(self) -> [f32; 4] {
+        match self {
+            Species::Gull => [0.86, 0.86, 0.84, 1.0],
+            Species::Pelican => [0.42, 0.36, 0.3, 1.0],
+            Species::Crow => [0.03, 0.03, 0.035, 1.0],
+            Species::Hawk => [0.45, 0.25, 0.14, 1.0],
+            Species::Dolphin => [0.33, 0.37, 0.42, 1.0],
+            Species::Deer => [0.36, 0.25, 0.16, 1.0],
+            Species::Coyote => [0.38, 0.31, 0.22, 1.0],
+            Species::Rabbit => [0.27, 0.2, 0.13, 1.0],
+            Species::GrayWhale => [0.13, 0.14, 0.15, 1.0],
+            Species::SeaLion => [0.1, 0.06, 0.035, 1.0],
+            Species::WhiteShark => [0.2, 0.22, 0.24, 1.0],
+            Species::Raccoon => [0.16, 0.15, 0.14, 1.0],
+            Species::Bobcat => [0.4, 0.27, 0.16, 1.0],
+        }
+    }
+
+    /// How far the point a group gathers around roams from where the
+    /// group was first seen, in metres.
+    pub fn range_m(self) -> f64 {
+        match self {
+            Species::Gull => 120.0,
+            Species::Pelican => 200.0,
+            Species::Crow => 90.0,
+            Species::Hawk => 220.0,
+            Species::Dolphin => 150.0,
+            Species::Deer => 70.0,
+            Species::Coyote => 110.0,
+            Species::Rabbit => 22.0,
+            Species::GrayWhale => 320.0,
+            Species::SeaLion => 90.0,
+            Species::WhiteShark => 110.0,
+            Species::Raccoon => 18.0,
+            Species::Bobcat => 90.0,
+        }
+    }
+
+    /// The share of the species' groups that are about, 0 to 1, at an
+    /// hour of the local day in the weather given by the rain rate in
+    /// millimetres per hour and the wind speed in metres per second.
+    /// Deer graze at dawn and dusk above all and coyotes go about in the dark.
+    /// Birds roost at night and sit out heavy rain and gales; gulls fly
+    /// at dawn and dusk above all; dolphins take no notice of rain.
+    pub fn presence(self, hour: f64, rain_mm_h: f64, wind_m_s: f64) -> f64 {
+        let hour = hour.rem_euclid(24.0);
+        let bump = |centre: f64, width: f64| {
+            let away = (hour - centre).abs();
+            let x = away.min(24.0 - away) / width;
+            (-x * x).exp()
+        };
+        // Daylight, by the clock: full from seven to six, none at night.
+        let day = (((hour - 5.5) / 1.5).clamp(0.0, 1.0)).min(((19.5 - hour) / 1.5).clamp(0.0, 1.0));
+        let by_hour = match self {
+            Species::Gull => (0.55 * day + 0.45 * (bump(7.0, 1.5) + bump(17.5, 1.5))).min(1.0),
+            Species::Pelican => 0.9 * day,
+            Species::Crow => (0.6 * day + 0.4 * bump(17.0, 1.2)).min(1.0),
+            // Hawks ride the warm air of the middle of the day.
+            Species::Hawk => bump(13.0, 3.5),
+            // Under way by day and by night.
+            Species::GrayWhale => 0.8,
+            Species::SeaLion => 0.45 + 0.4 * day,
+            Species::WhiteShark => 0.3 + 0.5 * day,
+            Species::Dolphin => 0.35 + 0.45 * (bump(8.0, 2.5) + bump(17.0, 2.5)).min(1.0),
+            Species::Deer => (0.4 * day + 0.6 * (bump(6.5, 1.8) + bump(18.5, 1.8))).min(1.0),
+            Species::Coyote => (0.2 + 0.6 * (bump(5.5, 2.0) + bump(20.0, 2.5))).min(1.0),
+            // Out to feed at both ends of the day, and under a bush at noon.
+            Species::Rabbit => (0.3 + 0.7 * (bump(7.0, 2.0) + bump(18.0, 2.2))).min(1.0),
+            // Asleep up a tree or under a house all day.
+            Species::Raccoon => 0.5 * (1.0 - day),
+            Species::Bobcat => (0.15 + 0.6 * (bump(6.0, 2.0) + bump(19.5, 2.5))).min(1.0),
+        };
+        let by_weather = if self.swims() {
+            1.0
+        } else {
+            let rain = 1.0 - (rain_mm_h / 8.0).clamp(0.0, 1.0) * 0.9;
+            let gale = 1.0 - ((wind_m_s - 10.0) / 10.0).clamp(0.0, 1.0) * 0.8;
+            rain * gale
+        };
+        (by_hour * by_weather).clamp(0.0, 1.0)
+    }
+
+    /// How many of the species there are on a day of the year, counted from the
+    /// first of January, against its best time: 0 when it is far away, and 1 all
+    /// year for one that stays. Gray whales pass on their way south from the
+    /// middle of December and north again until May, and young white sharks come
+    /// to the beaches with the warm water, from June to October.
+    pub fn in_season(self, day_of_year: f64) -> f64 {
+        let (comes, goes) = match self {
+            Species::GrayWhale => (348.0, 135.0),
+            Species::WhiteShark => (152.0, 300.0),
+            _ => return 1.0,
+        };
+        let into = (day_of_year - comes).rem_euclid(YEAR_DAYS);
+        let left = (goes - comes).rem_euclid(YEAR_DAYS) - into;
+        (into.min(left) / COMES_DAYS).clamp(0.0, 1.0)
+    }
+
+    /// How deep the water must be for the species, in metres; 0 for one that
+    /// does not swim.
+    pub fn needs_depth_m(self) -> f64 {
+        match self {
+            Species::GrayWhale => 8.5,
+            Species::Dolphin => 3.5,
+            Species::SeaLion => 3.0,
+            Species::WhiteShark => 2.0,
+            _ => 0.0,
+        }
+    }
+
+    /// How often one that swims comes up, in seconds, and how far above the
+    /// water its underside is then, in metres: a dolphin rolls, a whale shows
+    /// its back, a sea lion its head and a shark its fin.
+    pub(crate) fn surfacing(self) -> (f64, f64) {
+        match self {
+            Species::GrayWhale => (26.0, -1.9),
+            Species::SeaLion => (16.0, -0.35),
+            Species::WhiteShark => (30.0, -0.66),
+            _ => (9.0, 0.35),
+        }
+    }
+
+    /// How it leaps out of the water now and then instead of only coming up to
+    /// breathe; nothing for one that does not.
+    pub(crate) fn leaps(self) -> Option<Leaps> {
+        match self {
+            Species::GrayWhale => Some(Leaps {
+                chance: 0.1,
+                again: 0.55,
+                peak_m: 2.6,
+                along_m_s: 3.0,
+                up_rad: 1.05,
+                down_rad: 0.1,
+            }),
+            Species::Dolphin => Some(Leaps {
+                chance: 0.06,
+                again: 0.35,
+                peak_m: 1.9,
+                along_m_s: 5.5,
+                up_rad: 0.95,
+                down_rad: 0.95,
+            }),
+            _ => None,
+        }
+    }
+
+    /// In how many of the places it could live a species does, against the
+    /// others that live there.
+    pub fn commonness(self) -> usize {
+        match self {
+            Species::Pelican | Species::Dolphin => 3,
+            Species::SeaLion => 2,
+            // Only where a coyote might have been.
+            Species::Bobcat => 0,
+            _ => 1,
+        }
+    }
+
+    /// The species that is there in a coyote's place in some of the places it could
+    /// live, with the share of them.
+    pub fn gives_way_to(self) -> Option<(Species, f64)> {
+        (self == Species::Coyote).then_some((Species::Bobcat, 0.3))
+    }
+
+    /// True for a small animal that keeps to a patch of its own, so that
+    /// there may be some wherever larger ones live too.
+    pub fn is_underfoot(self) -> bool {
+        matches!(self, Species::Rabbit | Species::Raccoon)
+    }
+
+    /// The species that live in a habitat.
+    pub fn living_in(habitat: Habitat) -> impl Iterator<Item = Species> {
+        Self::ALL
+            .into_iter()
+            .filter(move |species| species.habitat() == habitat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn birds_roost_at_night_and_shelter_from_storms() {
+        for species in [
+            Species::Gull,
+            Species::Pelican,
+            Species::Crow,
+            Species::Hawk,
+        ] {
+            assert!(
+                species.presence(2.0, 0.0, 2.0) < 0.05,
+                "{species:?} at night"
+            );
+            let fair = species.presence(13.0, 0.0, 3.0);
+            let storm = species.presence(13.0, 14.0, 18.0);
+            assert!(fair > 0.5, "{species:?} at midday is {fair}");
+            assert!(storm < 0.2 * fair, "{species:?} in a storm is {storm}");
+        }
+    }
+
+    #[test]
+    fn raccoons_are_out_only_at_night() {
+        assert_eq!(Species::Raccoon.presence(13.0, 0.0, 2.0), 0.0);
+        assert!(Species::Raccoon.presence(1.0, 0.0, 2.0) > 0.4);
+        // A bobcat is never picked by itself, only in a coyote's place.
+        assert_eq!(Species::Bobcat.commonness(), 0);
+        for species in Species::ALL {
+            if let Some((other, share)) = species.gives_way_to() {
+                assert_eq!(species.habitat(), other.habitat());
+                assert!((0.0..1.0).contains(&share));
+            }
+        }
+    }
+
+    #[test]
+    fn gulls_fly_most_at_dawn_and_dusk_and_dolphins_ignore_rain() {
+        assert!(Species::Gull.presence(7.0, 0.0, 3.0) > Species::Gull.presence(12.0, 0.0, 3.0));
+        assert_eq!(
+            Species::Dolphin.presence(9.0, 14.0, 18.0),
+            Species::Dolphin.presence(9.0, 0.0, 0.0)
+        );
+        assert!(Species::Dolphin.presence(2.0, 0.0, 0.0) > 0.2);
+    }
+
+    #[test]
+    fn whales_pass_in_winter_and_sharks_come_in_summer() {
+        let (january, march, august) = (15.0, 75.0, 227.0);
+        assert_eq!(Species::GrayWhale.in_season(january), 1.0);
+        assert_eq!(Species::GrayWhale.in_season(march), 1.0);
+        assert_eq!(Species::GrayWhale.in_season(august), 0.0);
+        assert_eq!(Species::WhiteShark.in_season(august), 1.0);
+        assert_eq!(Species::WhiteShark.in_season(january), 0.0);
+        assert_eq!(Species::Dolphin.in_season(january), 1.0);
+        // They come and go over days and not from one to the next.
+        for day in 0..366 {
+            let (now, next) = (f64::from(day), f64::from(day + 1));
+            for species in Species::ALL {
+                let change = species.in_season(now) - species.in_season(next);
+                assert!(change.abs() < 0.1, "{species:?} on day {day}");
+            }
+        }
+    }
+
+    #[test]
+    fn swimmers_have_room_under_them_and_show_when_they_come_up() {
+        for species in Species::ALL.into_iter().filter(|species| species.swims()) {
+            let (low, _) = species.height_band_m();
+            let (_, up_m) = species.surfacing();
+            let height_m = species.size_m().1;
+            assert!(species.needs_depth_m() > -low, "{species:?} is aground");
+            assert!((0.05..1.0).contains(&(up_m + height_m)), "{species:?}");
+        }
+    }
+
+    #[test]
+    fn every_habitat_has_someone_living_in_it() {
+        for habitat in [Habitat::Sea, Habitat::Shore, Habitat::Town, Habitat::Hills] {
+            assert!(Species::living_in(habitat).count() >= 1, "{habitat:?}");
+        }
+        for species in Species::ALL {
+            let (low, high) = species.height_band_m();
+            assert!(low < high);
+            let (few, many) = species.group_size();
+            assert!(few >= 1 && few <= many);
+            assert_eq!(species.swims(), high < 0.0);
+        }
+    }
+}

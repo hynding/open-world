@@ -1,0 +1,198 @@
+//! What a player hears.
+//!
+//! Every sound comes from [`ow_sound`], which makes each from arithmetic and
+//! says how loud the real thing is. This module says what sounds in each
+//! frame: the player's own steps and engine (`own`), everyone and
+//! everything else that moves (`others`), radios (`radio`), the air, the sea and
+//! the town (`air`), and what the server says was heard. A mixer turns that into
+//! what the audio port plays.
+
+mod air;
+mod mixer;
+mod others;
+mod own;
+mod radio;
+mod scene;
+
+pub use scene::{Around, Block, FixedSound, Ride, Shut, SoundScene, Underfoot};
+
+use mixer::{Mixer, Sounding};
+use ow_port_audio::{AudioBus, AudioPort, Space};
+use ow_session::PlayerActivity;
+use ow_sound::{EarRules, NoiseKind};
+
+/// A splash this near the player is their own, which is played already, in
+/// metres.
+const OWN_WITHIN_M: f64 = 2.5;
+
+/// How a player wants to hear the world.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Hearing {
+    /// How loud and quiet sounds come out beside each other. See
+    /// [`EarRules::night`] for playing late.
+    pub ear: EarRules,
+    /// Shows a line for each sound that matters, for a player who cannot
+    /// hear it.
+    pub captions: bool,
+    /// Plays everything in the middle, for a player who hears with one ear or
+    /// has one speaker. What passes by is then not raised and lowered.
+    pub mono: bool,
+    /// The volume of each group of sounds.
+    pub volumes: Volumes,
+}
+
+/// How loud each group of sounds is played, as a linear gain where 1 is as
+/// it comes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Volumes {
+    /// What happens in the world.
+    pub effects: f32,
+    /// The air, the sea and the town.
+    pub ambience: f32,
+    /// Music.
+    pub music: f32,
+    /// Other players speaking.
+    pub voice: f32,
+    /// The sounds of lists and choices.
+    pub interface: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self {
+            effects: 1.0,
+            ambience: 1.0,
+            music: 1.0,
+            voice: 1.0,
+            interface: 1.0,
+        }
+    }
+}
+
+/// Plays the sounds of the world for one player through the audio port.
+pub struct WorldSound {
+    hearing: Hearing,
+    mixer: Mixer,
+    own: own::Own,
+    others: others::Others,
+    air: air::Air,
+    radios: radio::Radios,
+    /// Whether the port has been told the volumes.
+    is_set_up: bool,
+    /// What the port was last told surrounds the player.
+    space: Option<Space>,
+}
+
+impl WorldSound {
+    /// Nothing is heard yet.
+    pub fn new(hearing: Hearing) -> Self {
+        Self {
+            hearing,
+            mixer: Mixer::new(hearing.ear, hearing.mono),
+            own: own::Own::default(),
+            others: others::Others::default(),
+            air: air::Air::default(),
+            radios: radio::Radios::default(),
+            is_set_up: false,
+            space: None,
+        }
+    }
+
+    /// Makes one of the sounds that will be wanted ready, among them those of
+    /// `fixed`. Making one can take longer than a frame should, which is not
+    /// seen while there is no world yet.
+    pub fn get_ready(&mut self, audio: &mut dyn AudioPort, fixed: &[FixedSound]) {
+        if !self.is_set_up {
+            self.is_set_up = true;
+            for fixed in fixed {
+                self.mixer.wants(fixed.recipe);
+            }
+            self.set_volumes(audio);
+        }
+        self.mixer.make_ready(audio);
+    }
+
+    fn set_volumes(&self, audio: &mut dyn AudioPort) {
+        let volumes = self.hearing.volumes;
+        for (bus, gain) in [
+            (AudioBus::Effects, volumes.effects),
+            (AudioBus::Ambience, volumes.ambience),
+            (AudioBus::Music, volumes.music),
+            (AudioBus::Voice, volumes.voice),
+            (AudioBus::Interface, volumes.interface),
+        ] {
+            audio.set_bus_gain(bus, gain);
+        }
+    }
+
+    /// Hears the world as `hearing` says from now on.
+    pub fn hear_as(&mut self, audio: &mut dyn AudioPort, hearing: Hearing) {
+        if self.hearing == hearing {
+            return;
+        }
+        if self.hearing.ear != hearing.ear || self.hearing.mono != hearing.mono {
+            self.mixer.hear_as(hearing.ear, hearing.mono);
+        }
+        self.hearing = hearing;
+        if self.is_set_up {
+            self.set_volumes(audio);
+        }
+    }
+
+    /// Plays one frame of what there is to hear.
+    pub fn update(&mut self, audio: &mut dyn AudioPort, scene: &SoundScene<'_>) {
+        if !self.is_set_up {
+            self.get_ready(audio, scene.fixed);
+        }
+        if self.space != Some(scene.around.space) {
+            self.space = Some(scene.around.space);
+            audio.set_space(scene.around.space);
+        }
+        if scene.status.activity != PlayerActivity::Waiting {
+            self.own.sound(scene, &mut self.mixer);
+            let passing = self.others.sound(scene, &mut self.mixer);
+            self.radios.sound(scene, &passing, &mut self.mixer);
+            self.air.sound(scene, &mut self.mixer);
+            self.hear_noises(scene);
+        }
+        self.mixer
+            .play(audio, &scene.ear, scene.around, scene.elapsed_s);
+    }
+
+    /// Turns the dial of the radio in the player's car by so many stations.
+    /// It does nothing when they drive none.
+    pub fn turn_dial(&mut self, by: i32) {
+        self.radios.turn = by;
+    }
+
+    /// Lines to show: the station just tuned to, and for a player who asked
+    /// for it what was heard of late.
+    pub fn captions(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.radios.dial().into_iter().collect();
+        if self.hearing.captions {
+            let said = self.mixer.said();
+            lines.extend(said.map(|said| format!("[radio: {said}]")));
+            lines.extend(self.mixer.captions());
+        }
+        lines
+    }
+
+    /// What the server said was heard.
+    fn hear_noises(&mut self, scene: &SoundScene<'_>) {
+        for noise in scene.noises {
+            let away_m = noise.at.distance(scene.ear.translation);
+            if noise.kind == NoiseKind::Splash && away_m < OWN_WITHIN_M {
+                continue;
+            }
+            for voicing in noise.voicings() {
+                let mut sounding = Sounding::at(voicing.recipe, noise.at);
+                sounding.level_db = voicing.level_db;
+                sounding.pitch = voicing.pitch;
+                self.mixer.once(sounding);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

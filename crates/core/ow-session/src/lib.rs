@@ -1,0 +1,59 @@
+//! What the server tells clients about the world.
+//!
+//! The simulation always runs as a server half and a client half, even in single
+//! player. The server builds a [`Snapshot`] each tick, encodes it to bytes, and
+//! sends it through the network port; the client decodes it and draws it. This
+//! crate holds that shared vocabulary and its wire format.
+
+mod about;
+mod appearance;
+mod bans;
+mod company;
+mod craft;
+mod errand;
+mod fit;
+mod handover;
+mod home;
+mod lobby;
+mod look;
+mod moderators;
+mod opinion;
+mod play;
+mod replication;
+mod save;
+mod snapshot;
+mod view;
+mod voice;
+
+pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
+pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, StandIn};
+pub use bans::{Ban, BanError, BanList};
+pub use company::KeptCompanion;
+pub use craft::{KeptCraft, MAX_KEPT_CRAFTS};
+pub use errand::KeptErrand;
+pub use fit::CarFit;
+pub use handover::{
+    ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedRide, Handover, HandoverError,
+    MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea,
+};
+pub use home::KeptHome;
+pub use lobby::{
+    CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,
+    REFUSAL_MAGIC, ROSTER_MAGIC, Refusal, RefusalReason, Roster, StartPlace, WELCOME_MAGIC,
+    Welcome, clean_chat, clean_name,
+};
+pub use look::CarLook;
+pub use moderators::{ModeratorError, ModeratorList};
+pub use play::{
+    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, Signal, message_kind,
+};
+pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
+pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
+pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use view::{
+    ClientView, Entry, PeerView, UPDATE_FORMAT_VERSION, UPDATE_MAGIC, Update, ViewRules,
+};
+pub use voice::{
+    MAX_BLOCKED_ACROSS, MAX_SPEECH_BYTES, SPEECH_ACROSS_MAGIC, SPEECH_MAGIC, Speech, SpeechAcross,
+};

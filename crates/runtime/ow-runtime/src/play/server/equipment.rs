@@ -1,0 +1,1144 @@
+//! What players hold and wear, throw and fire, put down and pick up.
+//!
+//! What is in the hand decides what the strike control does. A bat or a bar
+//! is swung, a ball is thrown where the player looks, and a slingshot, a
+//! paint marker or a net launcher fires what it takes. Whatever flies does
+//! so under gravity, drag and the wind, bounces off what it hits and lies
+//! where it comes to rest until someone picks it up. What it does to
+//! whoever it hits is in `town::aim`.
+
+use super::craft::GRIP_HEIGHT_M;
+use super::damage::{PaneKey, StandingKey};
+use super::town::{Arrival, Target};
+use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
+use crate::{ServerContext, spawn_replicated};
+use ow_built::ROAD_LIFT_M;
+use ow_entity::{Entity, World};
+use ow_flight::{Shot, ShotRules};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_inventory::{Effect, Item, Look, LookShape, Strike, WornAt};
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_port_net::PeerId;
+use ow_port_physics::BodyId;
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape};
+use ow_sound::NoiseKind;
+use ow_vehicles::{has_flat_tyres, with_tyres_flat};
+use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_2;
+
+/// How near something on the ground a player must be to pick it up, in metres.
+const PICK_UP_REACH_M: f64 = 1.5;
+/// How far in front of a player what they put down lands, in metres.
+const PUT_DOWN_AHEAD_M: f64 = 0.6;
+/// The most things that lie about at once. The oldest go first.
+const LIE_AT_MOST: usize = 60;
+/// The most marks of paint at once. The oldest go first.
+const MARKS_AT_MOST: usize = 120;
+/// The most things in the air at once.
+const FLY_AT_MOST: usize = 80;
+/// How far the holder may go before the server moves the place it keeps for
+/// what they carry, in metres. Clients draw it on the holder either way.
+const CARRIED_LAG_M: f64 = 5.0;
+/// How wide a mark of paint is and how far it stands off, in metres.
+const MARK_M: (f32, f32) = (0.16, 0.012);
+/// How far off whatever it hit something bounces from, in metres.
+const CLEAR_M: f64 = 0.01;
+/// Something that hits a surface slower than this is not heard, in metres
+/// per second.
+const HEARD_ABOVE_M_S: f64 = 3.0;
+/// The share of its speed a ball keeps when it has hit someone.
+const KEPT_OFF_SOMEONE: f64 = 0.15;
+/// How slowly a car goes over spikes without harm, in metres per second, and
+/// how near the height of the spikes a wheel's middle must be, in metres.
+const SPIKES_LEAST_M_S: f64 = 0.5;
+const WHEEL_NEAR_M: f64 = 0.7;
+/// The share of its speed something keeps through a window it breaks, and how
+/// far behind the glass it goes on from, in metres.
+const KEPT_THROUGH_GLASS: f64 = 0.4;
+const BEHIND_GLASS_M: f64 = 0.4;
+/// How long a player is told something, in seconds.
+const TOLD_FOR_S: f64 = 4.0;
+/// How much wider, taller and deeper than someone a net round them is, in
+/// metres.
+const NET_ROOM_M: (f32, f32, f32) = (0.35, 0.1, 0.45);
+/// What an item with no look of its own looks like: a small brown parcel.
+const PARCEL: Look = Look {
+    shape: LookShape::Box,
+    size_m: [0.22, 0.14, 0.16],
+    color: [0.45, 0.32, 0.18],
+};
+
+/// What has come of equipment in a session, kept as a resource of the
+/// server's world for checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EquipmentWatch {
+    /// How many things have been thrown by hand.
+    pub thrown: u32,
+    /// How many shots have been fired.
+    pub fired: u32,
+    /// How many people a thrown or fired thing has smarted.
+    pub hits: u32,
+    /// How many animals a thrown or fired thing has hit.
+    pub animals_hit: u32,
+    /// How many times an animal has fled from where one came down.
+    pub startled: u32,
+    /// How many people have been painted.
+    pub painted: u32,
+    /// How many marks of paint are on things now.
+    pub marks: usize,
+    /// How many people nets have caught.
+    pub netted: u32,
+    /// How many people players have taken hold of.
+    pub taken_hold: u32,
+    /// How many of those struggled free.
+    pub struggled_free: u32,
+    /// Where everything that lies about is.
+    pub lying: Vec<Geodetic>,
+    /// How many things are in the air.
+    pub flying: usize,
+    /// How many times something was picked up.
+    pub picked_up: u32,
+    /// How many cars have been mended by hand.
+    pub mended: u32,
+    /// How many cars have been painted by hand.
+    pub cars_painted: u32,
+    /// How many cars have driven over spikes and let their tyres down.
+    pub tyres_let_down: u32,
+    /// How many of them were in traffic.
+    pub traffic_let_down: u32,
+    /// How many things are drawn on players: held or worn.
+    pub shown: usize,
+}
+
+/// Something in the air.
+struct Flying {
+    by: PeerId,
+    item: String,
+    shot: Shot,
+    /// The frame it flies in.
+    frame: LocalFrame,
+    entity: Entity,
+    bounce: f64,
+    radius_m: f64,
+    mass_kg: f64,
+    /// What it does to whoever it hits; `None` once it has hit someone.
+    strike: Option<Strike>,
+    color: [f32; 4],
+    since_s: f64,
+}
+
+/// Something that lies about for anyone to pick up.
+struct Lying {
+    item: String,
+    count: u32,
+    place: Geodetic,
+    entity: Entity,
+    until_s: f64,
+    /// Where its middle is and how it is turned, and half its width and half
+    /// its length in metres, if it has spikes.
+    spikes: Option<(Transform, [f64; 2])>,
+}
+
+/// Someone in a net.
+struct Wrapped {
+    id: u64,
+    item: String,
+    entity: Entity,
+    place: Geodetic,
+}
+
+/// Someone painted: their figure, the colour they were, and until when.
+struct Painted {
+    entity: Entity,
+    was: [f32; 4],
+    until_s: f64,
+}
+
+/// Something drawn on a player.
+struct Shown {
+    at: CarriedAt,
+    item: String,
+    entity: Entity,
+    place: Geodetic,
+}
+
+/// Everything held, worn, in the air and lying about.
+pub(super) struct Equipment {
+    pub(super) rules: ShotRules,
+    pub(super) watch: EquipmentWatch,
+    shown: BTreeMap<PeerId, Vec<Shown>>,
+    /// The second of play each player may throw or fire again.
+    ready_s: BTreeMap<PeerId, f64>,
+    flying: Vec<Flying>,
+    lying: Vec<Lying>,
+    /// Marks of paint, oldest first, and when each comes off.
+    marks: Vec<(Entity, f64)>,
+    painted: Vec<Painted>,
+    wrapped: Vec<Wrapped>,
+}
+
+fn color_of_look(look: &Look) -> [f32; 4] {
+    let [red, green, blue] = look.color;
+    [red, green, blue, 1.0]
+}
+
+fn shape_of_look(look: &Look) -> PrimitiveShape {
+    match look.shape {
+        LookShape::Box => PrimitiveShape::Cuboid,
+        LookShape::Round => PrimitiveShape::Sphere,
+        LookShape::Spade => PrimitiveShape::Spade,
+    }
+}
+
+/// Where something of `look` lies on ground at a place, facing a compass
+/// direction in radians and tilted up to its right by so many. It lies as high
+/// as streets are drawn, or what is thin would be hidden under them.
+fn lies_at(place: Geodetic, (heading_rad, tilt_rad): (f64, f64), look: &Look) -> Transform {
+    let middle = Geodetic::new(
+        place.latitude_rad,
+        place.longitude_rad,
+        place.height_m + ROAD_LIFT_M + f64::from(look.size_m[1]) * 0.5,
+    );
+    let level = PlayServer::person_transform(middle, heading_rad);
+    level.with_rotation(level.rotation * Quat::from_rotation_z(tilt_rad as f32))
+}
+
+/// The turn that takes up to `out`, a unit direction.
+fn facing_out(out: Vec3) -> Quat {
+    let axis = Vec3::Y.cross(out);
+    if axis.length() < 1e-4 {
+        // Straight up or straight down: a mark looks the same either way.
+        return Quat::IDENTITY;
+    }
+    Quat::from_axis_angle(
+        axis.normalize_or(Vec3::X),
+        Vec3::Y.dot(out).clamp(-1.0, 1.0).acos(),
+    )
+}
+
+impl Equipment {
+    pub(super) fn new(rules: ShotRules) -> Self {
+        Self {
+            rules,
+            watch: EquipmentWatch::default(),
+            shown: BTreeMap::new(),
+            ready_s: BTreeMap::new(),
+            flying: Vec::new(),
+            lying: Vec::new(),
+            marks: Vec::new(),
+            painted: Vec::new(),
+            wrapped: Vec::new(),
+        }
+    }
+
+    /// Remembers that the figure `entity`, which was of the colour `was`, is
+    /// painted until `until_s`.
+    pub(super) fn paint(&mut self, entity: Entity, was: [f32; 4], until_s: f64) {
+        match self.painted.iter_mut().find(|held| held.entity == entity) {
+            // Painted over: it is the first colour that comes back.
+            Some(held) => held.until_s = until_s,
+            None => self.painted.push(Painted {
+                entity,
+                was,
+                until_s,
+            }),
+        }
+    }
+
+    /// Lays `count` of an item at a place.
+    fn lay(
+        &mut self,
+        item: &Item,
+        count: u32,
+        (place, turned): (Geodetic, (f64, f64)),
+        seconds: f64,
+        world: &mut World,
+    ) {
+        let look = item.look.unwrap_or(PARCEL);
+        let (entity, _) = spawn_replicated(
+            world,
+            lies_at(place, turned, &look),
+            Appearance::Primitive {
+                shape: shape_of_look(&look),
+                size: Vec3::from_array(look.size_m),
+                color: color_of_look(&look),
+            },
+        );
+        self.lying.push(Lying {
+            item: item.id.clone(),
+            count,
+            place,
+            entity,
+            until_s: seconds + self.rules.lies_s.max(0.0),
+            spikes: (item.effect == Effect::Spikes).then(|| {
+                let half = [look.size_m[0], look.size_m[2]].map(|size_m| f64::from(size_m) * 0.5);
+                (lies_at(place, turned, &look), half)
+            }),
+        });
+        if self.lying.len() > LIE_AT_MOST {
+            world.despawn(self.lying.remove(0).entity);
+        }
+    }
+
+    /// The nearest thing on the ground a player can pick up.
+    fn at_hand(&self, player: &Player) -> Option<usize> {
+        self.lying
+            .iter()
+            .enumerate()
+            .filter_map(|(index, lying)| {
+                let far = PlayServer::reaches_down(player, lying.place, PICK_UP_REACH_M)?;
+                Some((index, far))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    }
+}
+
+/// What a shot met first.
+enum Met {
+    Someone(Target, f64),
+    /// An animal, which nothing hurts.
+    Animal,
+    /// The lamp of a street light.
+    Lamp(StandingKey),
+    /// The window of a shop.
+    Window(PaneKey),
+    /// A surface with a unit normal in the shot's frame, and whose it is
+    /// when it is a body's.
+    Surface(DVec3, Option<BodyId>),
+}
+
+impl PlayServer {
+    /// The colour a player is drawn in: paint, or what they wear, or their
+    /// own.
+    pub(super) fn color_of(&self, player: &Player, seconds: f64) -> [f32; 4] {
+        if let Some((color, until_s)) = player.painted
+            && seconds < until_s
+        {
+            return color;
+        }
+        player
+            .inventory
+            .worn_at(WornAt::Body, &self.town.catalogue)
+            .and_then(|item| item.look.as_ref())
+            .map_or(PERSON_COLOR, color_of_look)
+    }
+
+    /// The strike control with something to throw or to fire in the hand:
+    /// sends it off to where the player looks. Returns false when there is
+    /// nothing of the kind in the hand and a blow is meant.
+    pub(super) fn send_off(
+        &mut self,
+        peer: PeerId,
+        input: &PlayerInput,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let rules = self.equipment.rules;
+        let now = context.clock.simulated_seconds();
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let catalogue = &self.town.catalogue;
+        let Some(held) = player.inventory.held(catalogue) else {
+            return false;
+        };
+        let (sent, speed_m_s, every_s) = match (&held.launcher, &held.flight) {
+            (Some(launcher), _) => (launcher.shot.as_str(), launcher.speed_m_s, launcher.every_s),
+            (None, Some(_)) => (
+                held.id.as_str(),
+                rules.throw_m_s.max(0.0),
+                rules.throw_every_s,
+            ),
+            (None, None) => return false,
+        };
+        let by_hand = held.launcher.is_none();
+        let Some(item) = catalogue.get(sent).cloned() else {
+            return true;
+        };
+        let Some(flight) = item.flight else {
+            return true;
+        };
+        let ready_s = self.equipment.ready_s.get(&peer).copied().unwrap_or(0.0);
+        if rules.enabled < 0.5
+            || !Self::has_hands_free(player)
+            || player.holds.is_some()
+            || player.fighter.bout.is_guarding()
+            || now < ready_s
+            || self.equipment.flying.len() >= FLY_AT_MOST
+        {
+            return true;
+        }
+        if player.inventory.remove(&item.id, 1).is_err() {
+            player.said = Some((
+                format!(
+                    "The {} is empty. It fires {}.",
+                    held.name.to_lowercase(),
+                    item.name.to_lowercase()
+                ),
+                now + TOLD_FOR_S,
+            ));
+            return true;
+        }
+        let heading_rad = f64::from(input.heading_rad);
+        player.character.facing_rad = heading_rad;
+        let frame = LocalFrame::at(Geodetic::new(
+            player.place.latitude_rad,
+            player.place.longitude_rad,
+            0.0,
+        ));
+        let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
+        let pitch = f64::from(input.pitch_rad);
+        let aim = ow_character::heading_vector(heading_rad) * pitch.cos() + DVec3::Y * pitch.sin();
+        let shot = Shot::new(
+            hand,
+            aim * speed_m_s + player.character.velocity,
+            item.mass_kg,
+            flight.radius_m,
+            flight.drag,
+        );
+        let look = item.look.unwrap_or(PARCEL);
+        let color = color_of_look(&look);
+        let (entity, _) = spawn_replicated(
+            context.world,
+            Transform::from_translation(frame.to_world(hand))
+                .with_rotation(frame.orientation().as_quat()),
+            Appearance::Primitive {
+                shape: PrimitiveShape::Sphere,
+                size: Vec3::splat(flight.radius_m as f32 * 2.0),
+                color,
+            },
+        );
+        self.equipment.ready_s.insert(peer, now + every_s.max(0.0));
+        if by_hand {
+            self.equipment.watch.thrown += 1;
+        } else {
+            self.equipment.watch.fired += 1;
+            self.noise.make(NoiseKind::Hook, frame.to_world(hand), 0.0);
+        }
+        self.equipment.flying.push(Flying {
+            by: peer,
+            item: item.id,
+            shot,
+            frame,
+            entity,
+            bounce: flight.bounce,
+            radius_m: flight.radius_m,
+            mass_kg: item.mass_kg,
+            strike: Some(flight.strike),
+            color,
+            since_s: now,
+        });
+        true
+    }
+
+    /// What a shot meets first on its way from `from` to `to`, and how far
+    /// along, as a share of the way.
+    fn meets(
+        &self,
+        flying: &Flying,
+        (from, to): (DVec3, DVec3),
+        context: &ServerContext<'_>,
+    ) -> Option<(f64, Met)> {
+        let someone = flying
+            .strike
+            .and_then(|strike| self.shot_meets(flying.by, &flying.frame, (from, to), strike))
+            .map(|(share, target, up)| (share, Met::Someone(target, up)));
+        let animal = self
+            .wildlife
+            .shot_meets(&flying.frame, (from, to))
+            .map(|share| (share, Met::Animal));
+        let lamp = flying
+            .strike
+            .is_some()
+            .then(|| self.damage.lamp_met(&flying.frame, (from, to)))
+            .flatten()
+            .map(|(share, key)| (share, Met::Lamp(key)));
+        let window = flying
+            .strike
+            .is_some_and(|strike| strike != Strike::Paint)
+            .then(|| self.window_met(&flying.frame, (from, to)))
+            .flatten()
+            .map(|(share, pane)| (share, Met::Window(pane)));
+        let way = to - from;
+        let far = way.length();
+        let physics = context.ports.physics.as_ref();
+        let solid = (far > 1e-9)
+            .then(|| {
+                let own = self.players.get(&flying.by).and_then(|player| player.body);
+                physics.raycast(
+                    flying.frame.to_world(from),
+                    flying.frame.direction_to_world(way / far).as_vec3(),
+                    far,
+                    own,
+                )
+            })
+            .flatten()
+            // A player is met by where they stand, and only if the rules
+            // say so.
+            .filter(|hit| {
+                !self
+                    .players
+                    .values()
+                    .any(|player| player.body == Some(hit.body))
+                    && !self.wildlife.is_an_animal(hit.body)
+            })
+            .map(|hit| {
+                let normal = flying.frame.direction_to_local(hit.normal.as_dvec3());
+                (hit.distance_m / far, Met::Surface(normal, Some(hit.body)))
+            });
+        // The terrain from its own data, so that nothing falls through it.
+        let ground = {
+            let over = |at: DVec3| {
+                let place = Geodetic::from_ecef(flying.frame.to_world(at));
+                let (height_m, normal) = terrain_at(&self.ground, place)?;
+                Some((place.height_m - height_m, normal.as_dvec3()))
+            };
+            over(to)
+                .filter(|(above, _)| *above <= 0.0)
+                .map(|(below, normal)| {
+                    let above = over(from).map_or(0.0, |(above, _)| above.max(0.0));
+                    (
+                        above / (above - below).max(1e-9),
+                        Met::Surface(normal, None),
+                    )
+                })
+        };
+        [someone, animal, lamp, window, solid, ground]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Has the animals near where something has come down hard flee from it.
+    fn startle(&mut self, at: DVec3) {
+        let within_m = self.equipment.rules.startles_m;
+        self.equipment.watch.startled += self.wildlife.startle(at, within_m);
+    }
+
+    /// Whether something at a place is under the sea.
+    fn is_under_water(&self, place: Geodetic, seconds: f64) -> bool {
+        let Some(floor_m) = self
+            .ground
+            .height_m(place.latitude_rad, place.longitude_rad)
+        else {
+            return false;
+        };
+        let depth_m = self.config.ocean.level_m() - floor_m;
+        if depth_m <= 0.02 {
+            return false;
+        }
+        let (east, north) = sea_map(place);
+        place.height_m
+            < self
+                .config
+                .ocean
+                .height_over_m(east, north, seconds, depth_m)
+    }
+
+    /// One tick of a thing in the air. Returns whether it flies on.
+    fn step_flying(
+        &mut self,
+        flying: &mut Flying,
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let now = context.clock.simulated_seconds();
+        let from = flying.shot.position;
+        flying.shot.step(dt, self.wind_at(GRIP_HEIGHT_M), from.y);
+        let met = self.meets(flying, (from, flying.shot.position), context);
+        let mut rests = false;
+        if let Some((share, met)) = met {
+            let going = flying.shot.velocity;
+            let at = from + (flying.shot.position - from) * share.clamp(0.0, 1.0);
+            flying.shot.position = at;
+            match met {
+                Met::Someone(target, up_share) => {
+                    let arrival = Arrival {
+                        target,
+                        up_share,
+                        heading_rad: going.x.atan2(-going.z),
+                        strike: flying.strike.take().unwrap_or(Strike::Paint),
+                        color: flying.color,
+                    };
+                    let caught = self.shot_lands(flying.by, &arrival, context);
+                    match arrival.strike {
+                        Strike::Paint => return false,
+                        Strike::Hold { .. } => {
+                            if let Some(caught) = caught {
+                                self.wrap(&flying.item, caught, context.world);
+                                return false;
+                            }
+                        }
+                        Strike::Smart { .. } => {}
+                    }
+                    // Off them, and down.
+                    flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                    flying.shot.position =
+                        at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
+                Met::Animal => {
+                    self.equipment.watch.animals_hit += 1;
+                    self.startle(flying.frame.to_world(at));
+                    if flying.strike.take() == Some(Strike::Paint) {
+                        return false;
+                    }
+                    flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                    flying.shot.position =
+                        at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
+                Met::Lamp(key) => {
+                    let blow = (flying.mass_kg, going.length());
+                    self.lamp_is_hit(flying.by, key, blow, context);
+                    // It has met the one lamp it could break.
+                    flying.strike = None;
+                    flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                    flying.shot.position =
+                        at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                }
+                Met::Window(pane) => {
+                    let blow = (flying.mass_kg, going.length());
+                    let place = flying.frame.to_world(at);
+                    self.startle(place);
+                    if self.window_is_hit(flying.by, pane, place, blow, context) {
+                        // On into the shop, slower, and no longer a danger. The
+                        // wall is there until it has been made again, so it
+                        // starts from behind that.
+                        flying.strike = None;
+                        flying.shot.velocity = going * KEPT_THROUGH_GLASS;
+                        flying.shot.position =
+                            at + going.normalize_or(DVec3::ZERO) * BEHIND_GLASS_M;
+                    } else {
+                        flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
+                        flying.shot.position =
+                            at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
+                    }
+                }
+                Met::Surface(normal, body) => {
+                    if going.length() > HEARD_ABOVE_M_S {
+                        self.startle(flying.frame.to_world(at));
+                    }
+                    if let Some(body) = body {
+                        let push = going * flying.mass_kg;
+                        let push = flying.frame.direction_to_world(push).as_vec3();
+                        // Only what is loose is moved by it.
+                        let _ = context.ports.physics.apply_impulse(body, push);
+                    }
+                    if flying.strike == Some(Strike::Paint) {
+                        if !body.is_some_and(|body| self.is_loose(body)) {
+                            self.leave_mark(flying, at, normal, now, context.world);
+                        }
+                        return false;
+                    }
+                    if going.length() > HEARD_ABOVE_M_S {
+                        let at = flying.frame.to_world(at);
+                        self.noise.make(NoiseKind::Ball, at, 0.0);
+                    }
+                    flying.shot.position = at + normal * (flying.radius_m + CLEAR_M);
+                    rests = !flying.shot.bounce(normal, flying.bounce);
+                }
+            }
+        }
+        let place = Geodetic::from_ecef(flying.frame.to_world(flying.shot.position));
+        if self.is_under_water(place, now) {
+            self.noise.make(NoiseKind::Splash, place.to_ecef(), 0.0);
+            return false;
+        }
+        if rests || now - flying.since_s > self.equipment.rules.flies_s {
+            self.comes_down(&flying.item, place, now, context.world);
+            return false;
+        }
+        if let Some(transform) = context.world.get_mut::<Transform>(flying.entity) {
+            transform.translation = flying.frame.to_world(flying.shot.position);
+        }
+        true
+    }
+
+    /// Whether a body is one that moves about, which a mark would not go with.
+    fn is_loose(&self, body: BodyId) -> bool {
+        self.props.iter().any(|prop| prop.body == body)
+            || self.cars.iter().any(|unit| unit.body == body)
+    }
+
+    /// Lays one of an item on whatever is under a place.
+    fn comes_down(&mut self, item: &str, place: Geodetic, seconds: f64, world: &mut World) {
+        let Some(item) = self.town.catalogue.get(item).cloned() else {
+            return;
+        };
+        let mut place = place;
+        if let Some(ground_m) =
+            self.ground
+                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+        {
+            place.height_m = ground_m;
+        }
+        self.equipment
+            .lay(&item, 1, (place, (0.0, 0.0)), seconds, world);
+    }
+
+    /// Leaves a mark of paint on a surface.
+    fn leave_mark(
+        &mut self,
+        flying: &Flying,
+        at: DVec3,
+        normal: DVec3,
+        now: f64,
+        world: &mut World,
+    ) {
+        let out = flying.frame.direction_to_world(normal);
+        let turned = facing_out(out.as_vec3());
+        let (entity, _) = spawn_replicated(
+            world,
+            Transform::from_translation(flying.frame.to_world(at)).with_rotation(turned),
+            Appearance::Primitive {
+                shape: PrimitiveShape::Sphere,
+                size: Vec3::new(MARK_M.0, MARK_M.1, MARK_M.0),
+                color: flying.color,
+            },
+        );
+        let marks = &mut self.equipment.marks;
+        marks.push((entity, now + self.equipment.rules.paint_s.max(0.0)));
+        if marks.len() > MARKS_AT_MOST {
+            world.despawn(marks.remove(0).0);
+        }
+    }
+
+    /// Draws a net round someone it has caught.
+    fn wrap(&mut self, item: &str, (id, _, net_id): (u64, Entity, NetId), world: &mut World) {
+        let Some(place) = self.still_held(id) else {
+            return;
+        };
+        let color = self
+            .town
+            .catalogue
+            .get(item)
+            .and_then(|item| item.look.as_ref())
+            .map_or([0.5, 0.5, 0.5, 1.0], color_of_look);
+        let size = self.person_size() + Vec3::new(NET_ROOM_M.0, NET_ROOM_M.1, NET_ROOM_M.2);
+        let (entity, _) = spawn_replicated(
+            world,
+            Self::person_transform(place, 0.0),
+            Appearance::Carried {
+                by: net_id,
+                at: CarriedAt::Around,
+                shape: PrimitiveShape::Sphere,
+                size,
+                // Mostly holes.
+                color: [color[0], color[1], color[2], 0.45],
+                lights_m: 0.0,
+            },
+        );
+        self.equipment.wrapped.push(Wrapped {
+            id,
+            item: item.to_owned(),
+            entity,
+            place,
+        });
+    }
+
+    /// One tick of everything held, worn, in the air and lying about.
+    pub(super) fn step_equipment(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let now = context.clock.simulated_seconds();
+        let mut flying = std::mem::take(&mut self.equipment.flying);
+        flying.retain_mut(|thing| {
+            let flies = self.step_flying(thing, dt, context);
+            if !flies {
+                context.world.despawn(thing.entity);
+            }
+            flies
+        });
+        self.equipment.flying = flying;
+
+        // Nets fall off those who are free of them.
+        for mut net in std::mem::take(&mut self.equipment.wrapped) {
+            if let Some(place) = self.still_held(net.id) {
+                net.place = place;
+                self.equipment.wrapped.push(net);
+            } else {
+                context.world.despawn(net.entity);
+                self.comes_down(&net.item, net.place, now, context.world);
+            }
+        }
+        self.let_tyres_down(dt, context);
+        let world = &mut *context.world;
+        self.equipment.lying.retain(|lying| {
+            let stays = now < lying.until_s;
+            if !stays {
+                world.despawn(lying.entity);
+            }
+            stays
+        });
+        self.equipment.marks.retain(|(entity, until_s)| {
+            let stays = now < *until_s;
+            if !stays {
+                world.despawn(*entity);
+            }
+            stays
+        });
+        self.equipment.painted.retain(|painted| {
+            now < painted.until_s || !Self::wash(painted.entity, painted.was, world)
+        });
+        self.show_carried(world);
+
+        let equipment = &mut self.equipment;
+        equipment.watch.marks = equipment.marks.len();
+        equipment.watch.flying = equipment.flying.len();
+        equipment.watch.shown = equipment.shown.values().map(Vec::len).sum();
+        equipment.watch.lying = equipment.lying.iter().map(|lying| lying.place).collect();
+        world.insert_resource(equipment.watch.clone());
+    }
+
+    /// Lets down the tyres of the cars that drive over spikes. The spikes
+    /// stay where they lie.
+    fn let_tyres_down(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let spikes: Vec<(Transform, [f64; 2])> = self
+            .equipment
+            .lying
+            .iter()
+            .filter_map(|l| l.spikes)
+            .collect();
+        if spikes.is_empty() {
+            return;
+        }
+        let is_over = |at: DVec3, goes_m_s: f64| {
+            goes_m_s >= SPIKES_LEAST_M_S
+                && spikes.iter().any(|(strip, half)| {
+                    // As far as the wheel comes in a tick, or it could step over.
+                    let along_m = half[1] + goes_m_s * dt * 0.5;
+                    let off = (at - strip.translation).as_vec3();
+                    let off = strip.rotation.inverse().rotate(off).as_dvec3();
+                    off.x.abs() <= half[0] && off.z.abs() <= along_m && off.y.abs() < WHEEL_NEAR_M
+                })
+        };
+        for at in self.traffic.let_tyres_down(is_over) {
+            self.equipment.watch.tyres_let_down += 1;
+            self.equipment.watch.traffic_let_down += 1;
+            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "traffic drove over spikes and goes on with flat tyres",
+            );
+        }
+        let mut over = Vec::new();
+        for (index, unit) in self.cars.iter().enumerate() {
+            let goes_m_s = f64::from(unit.car.speed_m_s.abs());
+            if unit.gone || has_flat_tyres(unit.stages) {
+                continue;
+            }
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            let car = state.transform;
+            let on_spikes = |wheel: Vec3| {
+                let at = car.translation + car.rotation.rotate(wheel).as_dvec3();
+                is_over(at, goes_m_s)
+            };
+            if unit.car.wheel_centers().into_iter().any(on_spikes) {
+                over.push((index, car.translation));
+            }
+        }
+        for (index, at) in over {
+            self.set_tyres_flat(index, true);
+            self.equipment.watch.tyres_let_down += 1;
+            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "a car drove over spikes and its tyres are flat",
+            );
+        }
+    }
+
+    /// What is drawn on a player: what they hold and wear.
+    pub(super) fn drawn_on(&self, peer: PeerId) -> impl Iterator<Item = Entity> + '_ {
+        let shown = self.equipment.shown.get(&peer);
+        shown.into_iter().flatten().map(|thing| thing.entity)
+    }
+
+    /// The nets round people within `within_m` metres of any of `viewers`,
+    /// given in Earth-centred metres.
+    pub(super) fn nets_near<'a>(
+        &'a self,
+        viewers: &'a [DVec3],
+        within_m: f64,
+    ) -> impl Iterator<Item = Entity> + 'a {
+        self.equipment
+            .wrapped
+            .iter()
+            .filter(move |net| {
+                let at = net.place.to_ecef();
+                viewers.iter().any(|eye| eye.distance(at) <= within_m)
+            })
+            .map(|net| net.entity)
+    }
+
+    /// Keeps what is drawn on each player in step with what they hold and
+    /// wear. What is worn on the body is drawn as the figure's own colour.
+    fn show_carried(&mut self, world: &mut World) {
+        let catalogue = &self.town.catalogue;
+        let players = &self.players;
+        self.equipment.shown.retain(|peer, shown| {
+            let here = players.contains_key(peer);
+            if !here {
+                for thing in shown {
+                    world.despawn(thing.entity);
+                }
+            }
+            here
+        });
+        self.equipment
+            .ready_s
+            .retain(|peer, _| players.contains_key(peer));
+        for (peer, player) in players {
+            let shown = self.equipment.shown.entry(*peer).or_default();
+            for (at, item) in [
+                (CarriedAt::Hand, player.inventory.held(catalogue)),
+                (
+                    CarriedAt::Head,
+                    player.inventory.worn_at(WornAt::Head, catalogue),
+                ),
+                (
+                    CarriedAt::Legs,
+                    player.inventory.worn_at(WornAt::Legs, catalogue),
+                ),
+            ] {
+                let index = shown.iter().position(|thing| thing.at == at);
+                let wanted = item.map(|item| item.id.as_str());
+                if let Some(index) = index {
+                    let Some(thing) = shown.get_mut(index) else {
+                        continue;
+                    };
+                    if Some(thing.item.as_str()) == wanted {
+                        if thing.place.to_ecef().distance(player.place.to_ecef()) > CARRIED_LAG_M {
+                            thing.place = player.place;
+                            if let Some(transform) = world.get_mut::<Transform>(thing.entity) {
+                                *transform = Self::person_transform(player.place, 0.0);
+                            }
+                        }
+                        continue;
+                    }
+                    world.despawn(thing.entity);
+                    shown.remove(index);
+                }
+                let Some(item) = item else {
+                    continue;
+                };
+                let look = item.look.unwrap_or(PARCEL);
+                let (entity, _) = spawn_replicated(
+                    world,
+                    Self::person_transform(player.place, 0.0),
+                    Appearance::Carried {
+                        by: player.net_id,
+                        at,
+                        shape: shape_of_look(&look),
+                        size: Vec3::from_array(look.size_m),
+                        color: color_of_look(&look),
+                        lights_m: match item.effect {
+                            Effect::Light { reach_m } => reach_m as f32,
+                            _ => 0.0,
+                        },
+                    },
+                );
+                shown.push(Shown {
+                    at,
+                    item: item.id.clone(),
+                    entity,
+                    place: player.place,
+                });
+            }
+        }
+    }
+
+    /// Puts all of the line `line` of what a player carries on the ground
+    /// in front of them. Returns what to say about it, or `None` when there
+    /// is no such line.
+    pub(super) fn put_down(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) -> Option<String> {
+        let player = self.players.get_mut(&peer)?;
+        let stack = player.inventory.stacks().get(line)?.clone();
+        let item = self.town.catalogue.get(&stack.item)?.clone();
+        if !Self::has_hands_free(player) {
+            return Some("Not here: stand on the ground first.".to_owned());
+        }
+        player.inventory.remove(&stack.item, stack.count).ok()?;
+        let facing_rad = player.character.facing_rad;
+        let frame = LocalFrame::at(player.place);
+        let ahead = ow_character::heading_vector(facing_rad) * PUT_DOWN_AHEAD_M;
+        let mut place = Geodetic::from_ecef(frame.to_world(ahead));
+        place.height_m = self
+            .ground
+            .surface_m(
+                place.latitude_rad,
+                place.longitude_rad,
+                player.place.height_m,
+            )
+            // Not down a drop, or up onto a wall.
+            .filter(|ground_m| (ground_m - player.place.height_m).abs() < 1.0)
+            .unwrap_or(player.place.height_m);
+        // What is wide lies as the ground does under its two ends.
+        let half_m = f64::from(item.look.unwrap_or(PARCEL).size_m[0]) * 0.5;
+        let right = ow_character::heading_vector(facing_rad + FRAC_PI_2) * half_m;
+        let frame = LocalFrame::at(place);
+        let [left_m, right_m] = [-right, right].map(|end| {
+            let at = Geodetic::from_ecef(frame.to_world(end));
+            self.ground
+                .surface_m(at.latitude_rad, at.longitude_rad, place.height_m)
+                .map_or(0.0, |ground_m| ground_m - place.height_m)
+                .clamp(-half_m, half_m)
+        });
+        let tilt_rad = (right_m - left_m).atan2(half_m * 2.0);
+        // Over whatever rises between them, so that no end is under it.
+        place.height_m += (f64::midpoint(left_m, right_m)).max(0.0);
+        self.equipment.lay(
+            &item,
+            stack.count,
+            (place, (facing_rad, tilt_rad)),
+            context.clock.simulated_seconds(),
+            context.world,
+        );
+        Some(format!("{}: on the ground.", item.name))
+    }
+
+    /// What the use control would pick up.
+    pub(super) fn lying_prompt(&self, player: &Player) -> Option<String> {
+        let lying = self.equipment.lying.get(self.equipment.at_hand(player)?)?;
+        let name = self.town.catalogue.get(&lying.item)?.name.to_lowercase();
+        Some(if lying.count > 1 {
+            format!("Press E to pick up {} {name}", lying.count)
+        } else {
+            format!("Press E to pick up the {name}")
+        })
+    }
+
+    /// Picks up what lies nearest, or as much of it as can be carried.
+    /// Returns false when nothing is at hand.
+    pub(super) fn pick_up(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        let now = context.clock.simulated_seconds();
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let Some(index) = self.equipment.at_hand(player) else {
+            return false;
+        };
+        let Some(lying) = self.equipment.lying.get_mut(index) else {
+            return false;
+        };
+        let name = self
+            .town
+            .catalogue
+            .get(&lying.item)
+            .map_or(lying.item.clone(), |item| item.name.clone());
+        let mut taken = 0;
+        while lying.count > 0
+            && player
+                .inventory
+                .add(&lying.item, 1, &self.town.catalogue)
+                .is_ok()
+        {
+            lying.count -= 1;
+            taken += 1;
+        }
+        let said = if taken == 0 {
+            format!("{name}: too much to carry.")
+        } else {
+            self.equipment.watch.picked_up += 1;
+            format!("{name}: yours. Press I to see what you carry.")
+        };
+        player.said = Some((said, now + TOLD_FOR_S));
+        if lying.count == 0 {
+            let lying = self.equipment.lying.remove(index);
+            context.world.despawn(lying.entity);
+        }
+        true
+    }
+
+    /// What the strike control would do with what is in a player's hand.
+    pub(super) fn hand_prompt(&self, player: &Player) -> Option<String> {
+        let held = player.inventory.held(&self.town.catalogue)?;
+        if self.equipment.rules.enabled < 0.5 || !Self::has_hands_free(player) {
+            return None;
+        }
+        let name = &held.name;
+        if let Some(launcher) = &held.launcher {
+            return Some(match player.inventory.count(&launcher.shot) {
+                0 => format!("{name}: empty"),
+                left => format!("{name}: {left} left. Press R to fire"),
+            });
+        }
+        held.flight
+            .is_some()
+            .then(|| format!("{name}: press R to throw"))
+    }
+
+    /// Mends the nearest damaged car a player stands by with `item`, which
+    /// gives it back the share `share` of its strength and is used up.
+    /// Returns what to say about it.
+    pub(super) fn mend_by_hand(&mut self, peer: PeerId, item: &Item, share: f64) -> String {
+        let name = &item.name;
+        let (made, tune) = (self.car_rules, self.garage.tune);
+        let Some(player) = self.players.get_mut(&peer) else {
+            return String::new();
+        };
+        let here = player.place.to_ecef();
+        let near = self
+            .cars
+            .iter_mut()
+            .filter(|unit| !unit.gone && !unit.is_sound())
+            .map(|unit| (unit.place.to_ecef().distance(here), unit))
+            .filter(|(far, _)| *far <= CAR_REACH_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, unit)) = near.filter(|_| Self::has_hands_free(player)) else {
+            return format!("{name}: for a damaged car or a broken fence. Stand by one.");
+        };
+        if player
+            .inventory
+            .use_item(&item.id, &self.town.catalogue)
+            .is_err()
+        {
+            return format!("{name}: you have none.");
+        }
+        unit.health = (unit.health + share.max(0.0)).min(1.0);
+        unit.stages = with_tyres_flat(unit.stages, false);
+        unit.car.rules = tune.tuned(&made, unit.stages);
+        self.equipment.watch.mended += 1;
+        format!(
+            "{name}: used. The car has {:.0}% of its strength.",
+            (unit.health * 100.0).floor()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_lies_flat_on_whatever_it_is_on() {
+        for out in [
+            Vec3::Y,
+            Vec3::X,
+            Vec3::new(0.0, 0.6, -0.8),
+            Vec3::new(0.6, -0.8, 0.0),
+        ] {
+            let turned = facing_out(out).rotate(Vec3::Y);
+            assert!((turned - out).length() < 1e-5, "{turned:?} for {out:?}");
+        }
+    }
+
+    #[test]
+    fn someone_painted_twice_gets_their_first_colour_back() {
+        let mut world = World::new();
+        let entity = world.spawn();
+        let mut equipment = Equipment::new(ShotRules::default());
+        equipment.paint(entity, [0.1; 4], 5.0);
+        equipment.paint(entity, [0.9; 4], 8.0);
+        assert_eq!(equipment.painted.len(), 1);
+        assert_eq!(equipment.painted[0].was, [0.1; 4]);
+        assert_eq!(equipment.painted[0].until_s, 8.0);
+    }
+}

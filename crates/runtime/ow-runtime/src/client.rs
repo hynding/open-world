@@ -1,0 +1,1168 @@
+//! The client half: it receives snapshots and presents them.
+
+use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
+use crate::narrator::{Narrator, Told};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
+use crate::seats::{aboard, sits_on};
+use crate::settings::SettingsKeeper;
+use crate::{ClientPorts, OriginTracker, Presenter, Settings};
+use ow_built::Escalator;
+use ow_destruction::{DamageBook, DestructionRules};
+use ow_geo::LocalFrame;
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_port_net::{Delivery, NetEvent};
+use ow_port_platform::{InputEvent, Viewport};
+use ow_port_render::CameraDesc;
+use ow_port_telemetry::Severity;
+use ow_port_ui::PlacedWidget;
+use ow_rules::RuleSet;
+use ow_session::{
+    Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, PrimitiveShape, Refusal, ReplicatedEntity, Roster,
+    Snapshot, Speech, StandIn, Update, Welcome, message_kind,
+};
+use ow_sound::{Noise, Noises};
+use ow_vehicles::CarRules;
+
+/// How many lines of talk a client keeps.
+const CHAT_KEPT: usize = 50;
+
+/// What a client knows of the session it is in, beyond the world.
+#[derive(Debug, Clone, Default)]
+pub struct SessionNews {
+    /// The server's welcome, once it has come.
+    pub welcome: Option<Welcome>,
+    /// The server's refusal, if it refused this client or put it out.
+    pub refusal: Option<Refusal>,
+    /// Why the connection ended, once it has.
+    pub ended: Option<String>,
+    /// Who is in the session.
+    pub roster: Roster,
+    /// The last things said, oldest first.
+    pub chat: Vec<Chat>,
+    /// How many things have been said in all: it goes up with each.
+    pub chat_count: u64,
+    /// Another server of the same map that has this player now. The
+    /// host connects to it and calls [`Client::move_to_server`].
+    pub move_to: Option<MoveTo>,
+    /// The last thing the host had to tell the player, such as that the
+    /// game was saved.
+    pub notice: String,
+    /// How many such things there have been: it goes up with each.
+    pub notice_count: u64,
+    /// The servers there are to choose from, a line each and numbered from
+    /// 1, while the player is in none. Empty when there is nothing to
+    /// choose.
+    pub board: Vec<String>,
+    /// How the escalators there go, by the server's rules.
+    pub escalators: ow_assembly::EscalatorRules,
+}
+
+/// What a client module can reach during a frame.
+pub struct ClientContext<'a> {
+    /// The client's adapters.
+    pub ports: &'a mut ClientPorts,
+    /// The most recent snapshot received from the server.
+    pub snapshot: &'a Snapshot,
+    /// What the server last said about this player, once it has said anything.
+    pub status: Option<&'a PlayerStatus>,
+    /// Everything the server has said is not as built, and how many times
+    /// it has said so: the count goes up with each new record.
+    pub damage: (&'a DamageBook, u64),
+    /// The session beyond the world: the welcome, who is here and talk.
+    pub session: &'a SessionNews,
+    /// What was heard said since the previous frame, as it came.
+    pub speech: &'a [Speech],
+    /// What the server said was heard since the previous frame.
+    pub noises: &'a [Noise],
+    /// Input since the previous frame, in the order it happened.
+    /// What gamepads and touch screens do is among it as the keys it
+    /// stands for.
+    pub input: &'a [InputEvent],
+    /// What sticks and drags ask for, beside the keys.
+    pub steering: Steering,
+    /// What to draw over the scene for a touch screen.
+    pub on_screen: &'a [PlacedWidget],
+    /// What the player last used to play.
+    pub device: Device,
+    /// What the player has chosen for themselves. What a module changes is
+    /// kept.
+    pub settings: &'a mut Settings,
+    /// What the player was told lately, the oldest first: offers, news and what others
+    /// wrote.
+    pub told: std::sync::Arc<std::collections::VecDeque<String>>,
+    /// The line a gamepad is at in the list last given to
+    /// [`ClientContext::show_list`], counted from 0.
+    pub at_line: Option<usize>,
+    /// The size of the drawing area.
+    pub viewport: Viewport,
+    /// Real seconds since the previous frame.
+    pub elapsed_seconds: f64,
+    origin: &'a mut OriginTracker,
+    lead: &'a mut OwnLead,
+    car_lead: &'a mut CarLead,
+    craft_lead: &'a mut CraftLead,
+    breaking: &'a DestructionRules,
+    seen_tick: u64,
+    view: &'a ow_session::ClientView,
+    exit_requested: &'a mut bool,
+    save_requested: &'a mut bool,
+    server_chosen: &'a mut Option<usize>,
+    aside: &'a mut Aside,
+    /// Whether the server is in this process, and waits when asked to.
+    can_wait: bool,
+}
+
+impl ClientContext<'_> {
+    /// Says for this frame that the player is taking pictures. A world this
+    /// process keeps by itself waits meanwhile; returns whether it does.
+    pub fn take_pictures(&mut self) -> bool {
+        self.aside.picturing = true;
+        self.can_wait
+    }
+
+    /// Says for this frame that a list of the client's own is open, with its
+    /// lines as in [`PlayerStatus::panel`]. A world this process keeps by itself
+    /// waits meanwhile.
+    pub fn show_list(&mut self, lines: &[String]) {
+        lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Asks for the keys of the next frame as they are, and not as what they
+    /// mean to this player.
+    pub fn take_keys_as_they_are(&mut self) {
+        self.aside.raw_keys = true;
+    }
+
+    /// Says for this frame that the player is spelling something out, which asks
+    /// for the keys as they are too. Whoever has no keyboard gets letters to choose
+    /// from on the screen.
+    pub fn spell(&mut self, spelling: Spelling) {
+        self.aside.raw_keys = true;
+        self.aside.spelling = Some(spelling);
+    }
+
+    /// Says for this frame which escalators are drawn, and how each carries whoever
+    /// stands on it, in metres per second. People who are carried do not walk by it.
+    pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
+        self.aside.carrying = escalators;
+    }
+
+    /// Whether the world would wait for someone taking pictures.
+    pub fn world_can_wait(&self) -> bool {
+        self.can_wait
+    }
+
+    /// How many seconds after what the server last said of this player
+    /// the moment being drawn is, negative if it is before it: the moment
+    /// this player is drawn at with `own`, and everyone else's without.
+    pub fn seconds_since_status(&self, own: bool) -> f64 {
+        self.status
+            .map_or(0.0, |status| self.view.seconds_after(status.tick, own))
+    }
+
+    /// The server's time at the moment this player is drawn at, in seconds
+    /// of play. `None` before the server has said anything of them.
+    pub fn play_seconds(&self) -> Option<f64> {
+        self.status.map(|_| self.view.seconds(true))
+    }
+
+    /// Sends this player's controls to the server. A message that is lost
+    /// is replaced by the next frame's. The server is told with them what
+    /// moment of its world this player is being shown.
+    pub fn send_input(&mut self, input: &PlayerInput) {
+        let input = &PlayerInput {
+            seen_tick: self.seen_tick,
+            ..*input
+        };
+        self.lead
+            .slowed_by(self.status.map_or(0.0, |status| f64::from(status.slowed)));
+        if let Some(going) = self.status.and_then(|status| Going::of(status.activity)) {
+            let stamina = self.status.map_or(1.0, |status| f64::from(status.stamina));
+            let seen = self
+                .status
+                .and_then(|status| status.follow)
+                .map(|own| seen_around(self.snapshot, own))
+                .unwrap_or_default();
+            self.lead
+                .sent(input, self.elapsed_seconds, stamina, going, &seen);
+        }
+        if let Some(status) = self
+            .status
+            .filter(|status| status.activity == PlayerActivity::Driving)
+        {
+            let health = 1.0 - f64::from(status.vehicle_damage);
+            // With an empty tank it does not go. One that burns nothing
+            // says so with less than none.
+            let power = if status.fuel == 0.0 {
+                0.0
+            } else {
+                ow_destruction::power_left(health, self.breaking) as f32
+            };
+            self.car_lead.stands_on(status.ground, &status.weather);
+            self.car_lead
+                .fitted_with(status.stages, status.engine_rpm <= 0.0);
+            self.car_lead.sent(input, self.elapsed_seconds, power);
+        }
+        let dry = self.status.filter(|status| status.fuel == 0.0);
+        let ridden = match dry.map(|status| status.activity) {
+            Some(activity) if CraftLead::has_tank(activity) => {
+                self.craft_lead.cut_engine();
+                run_dry(input, activity)
+            }
+            _ => *input,
+        };
+        self.craft_lead.sent(&ridden, self.elapsed_seconds);
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::Unreliable, input.encode());
+    }
+
+    /// Says something to everyone in the session.
+    pub fn say(&mut self, text: &str) {
+        let chat = Chat {
+            from: String::new(),
+            text: text.to_owned(),
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, chat.encode());
+    }
+
+    /// Sets the camera, moving the renderer's origin to stay near it.
+    pub fn set_camera(&mut self, camera: CameraDesc) {
+        if let Some(origin) = self.origin.update(camera.transform.translation) {
+            self.ports.render.set_origin(origin);
+        }
+        self.ports.render.set_camera(camera);
+    }
+
+    /// Asks for the game to be saved. What came of it is told in
+    /// [`SessionNews::notice`] in a later frame.
+    pub fn request_save(&mut self) {
+        *self.save_requested = true;
+    }
+
+    /// Asks to join the server with a number on [`SessionNews::board`],
+    /// counted from 1.
+    pub fn choose_server(&mut self, number: usize) {
+        *self.server_chosen = Some(number);
+    }
+
+    /// Asks the application to close after this frame.
+    pub fn request_exit(&mut self) {
+        *self.exit_requested = true;
+        self.ports.platform.request_exit();
+    }
+}
+
+/// One system of the client, such as the camera or the interface. Modules run
+/// in the order they were added.
+pub trait ClientModule: Send {
+    /// A short name for logs and profiling spans.
+    fn name(&self) -> &str;
+    /// Called once, before the first frame.
+    fn start(&mut self, _context: &mut ClientContext<'_>) {}
+    /// Called once per drawn frame.
+    fn frame(&mut self, context: &mut ClientContext<'_>);
+}
+
+/// The client half of the simulation.
+pub struct Client {
+    ports: ClientPorts,
+    modules: Vec<Box<dyn ClientModule>>,
+    presenter: Presenter,
+    origin: OriginTracker,
+    snapshot: Snapshot,
+    view: ClientView,
+    /// The lead of this client's own player over a slow link.
+    lead: OwnLead,
+    /// The lead of the car this client's own player drives over one.
+    car_lead: CarLead,
+    /// The lead of whatever else they move in over one.
+    craft_lead: CraftLead,
+    /// The server's rules of breaking, for how a damaged car goes.
+    breaking: DestructionRules,
+    session: SessionNews,
+    /// What turns gamepads and touch screens into keys.
+    devices: Devices,
+    rumbler: Rumbler,
+    /// What was heard said since the last frame.
+    speech: Vec<Speech>,
+    noises: Vec<Noise>,
+    /// The name and private number this client says hello with.
+    identity: Option<(String, u64)>,
+    /// Whether the server this client is connected to was moved to.
+    handed: bool,
+    status: Option<PlayerStatus>,
+    damage: DamageBook,
+    damage_news: u64,
+    snapshots_received: u64,
+    started: bool,
+    exit_requested: bool,
+    save_requested: bool,
+    server_chosen: Option<usize>,
+    aside: Aside,
+    can_wait: bool,
+    settings: Settings,
+    settings_keeper: Option<SettingsKeeper>,
+    narrator: Narrator,
+    /// Puts what the player is told in their language.
+    interpreter: crate::settings::Interpreter,
+}
+
+impl Client {
+    /// A client that has received nothing yet.
+    pub fn new(ports: ClientPorts) -> Self {
+        let devices = Devices::new(ports.platform.capabilities().touch);
+        Self {
+            ports,
+            devices,
+            rumbler: Rumbler::default(),
+            modules: Vec::new(),
+            presenter: Presenter::new(),
+            origin: OriginTracker::default(),
+            snapshot: Snapshot::default(),
+            view: ClientView::new(),
+            lead: OwnLead::new(),
+            car_lead: CarLead::new(CarRules::realistic()),
+            craft_lead: CraftLead::new(),
+            breaking: DestructionRules::default(),
+            session: SessionNews::default(),
+            speech: Vec::new(),
+            noises: Vec::new(),
+            identity: None,
+            handed: false,
+            status: None,
+            damage: DamageBook::new(),
+            damage_news: 0,
+            snapshots_received: 0,
+            started: false,
+            exit_requested: false,
+            save_requested: false,
+            server_chosen: None,
+            aside: Aside::default(),
+            can_wait: false,
+            settings: Settings::default(),
+            settings_keeper: None,
+            narrator: Narrator::default(),
+            interpreter: crate::settings::Interpreter::default(),
+        }
+    }
+
+    /// Sets the name this client goes by and the private number that
+    /// lets a server know it again. It says hello with them when it
+    /// connects; a server across a network lets nobody in without.
+    pub fn set_identity(&mut self, name: &str, token: u64) {
+        self.identity = Some((name.to_owned(), token));
+    }
+
+    /// What this client knows of its session beyond the world.
+    pub fn session(&self) -> &SessionNews {
+        &self.session
+    }
+
+    /// Whether the player asked for the game to be saved since the last
+    /// time this was called.
+    pub fn take_save_request(&mut self) -> bool {
+        std::mem::take(&mut self.save_requested)
+    }
+
+    /// Shows the player the servers there are to choose from, as
+    /// [`crate::ServerBoard::lines`] gives them, or takes them away.
+    pub fn show_board(&mut self, lines: Vec<String>) {
+        self.session.board = lines;
+    }
+
+    /// The number of the server the player chose since the last time this
+    /// was called, counted from 1.
+    pub fn take_server_choice(&mut self) -> Option<usize> {
+        self.server_chosen.take()
+    }
+
+    /// Whether this client is in a session, or still waiting to hear
+    /// whether it may come in.
+    pub fn is_joining_or_in(&self) -> bool {
+        self.session.refusal.is_none() && self.session.ended.is_none()
+    }
+
+    /// Joins a server the player chose, over a connection the host has made
+    /// to it. What the last server sent is forgotten.
+    pub fn join_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.move_to_server(net);
+        self.handed = false;
+        self.session.chat.clear();
+        self.session.board.clear();
+    }
+
+    /// Tells the player something that comes from the host and not from
+    /// the server.
+    pub fn tell(&mut self, words: &str) {
+        self.session.notice = words.to_owned();
+        self.session.notice_count += 1;
+    }
+
+    /// Moves this client to another server of the same map, over a
+    /// connection the host has made to it. What the first server sent
+    /// is forgotten, and the hello says the client was sent.
+    pub fn move_to_server(&mut self, net: Box<dyn ow_port_net::NetPort>) {
+        self.ports.net = net;
+        self.snapshot = Snapshot::default();
+        self.view = ClientView::new();
+        self.lead = OwnLead::new();
+        self.car_lead = CarLead::new(CarRules::realistic());
+        self.craft_lead = CraftLead::new();
+        self.breaking = DestructionRules::default();
+        self.status = None;
+        self.session.welcome = None;
+        self.session.refusal = None;
+        self.session.ended = None;
+        self.session.move_to = None;
+        self.session.roster = Roster::default();
+        self.handed = true;
+    }
+
+    fn say_hello(&mut self) {
+        let Some((name, token)) = &self.identity else {
+            return;
+        };
+        let hello = Hello {
+            play_version: PLAY_FORMAT_VERSION,
+            name: name.clone(),
+            token: *token,
+            handed: self.handed,
+        };
+        let _ = self
+            .ports
+            .net
+            .broadcast(Delivery::ReliableOrdered, hello.encode());
+    }
+
+    /// Adds a module. It runs after those added before it.
+    pub fn add_module(&mut self, module: Box<dyn ClientModule>) {
+        self.modules.push(module);
+    }
+
+    /// The client's adapters.
+    pub fn ports(&self) -> &ClientPorts {
+        &self.ports
+    }
+
+    /// The client's adapters, for changing.
+    pub fn ports_mut(&mut self) -> &mut ClientPorts {
+        &mut self.ports
+    }
+
+    /// The most recent snapshot received.
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    /// The number of valid snapshots received so far.
+    pub fn snapshots_received(&self) -> u64 {
+        self.snapshots_received
+    }
+
+    /// True once a module has asked the application to close.
+    pub fn exit_requested(&self) -> bool {
+        self.exit_requested
+    }
+
+    fn receive(&mut self) {
+        for event in self.ports.net.poll() {
+            let bytes = match event {
+                NetEvent::Message { bytes, .. } => bytes,
+                NetEvent::Connected(_) => {
+                    self.session.ended = None;
+                    self.say_hello();
+                    continue;
+                }
+                NetEvent::Disconnected(_, why) => {
+                    self.session.ended = Some(why);
+                    continue;
+                }
+            };
+            let outcome: Result<(), String> = match message_kind(&bytes) {
+                Some(MessageKind::Snapshot) => Snapshot::decode(&bytes)
+                    .map(|snapshot| {
+                        // Unreliable delivery can reorder; an older snapshot is dropped.
+                        if snapshot.tick >= self.snapshot.tick {
+                            self.snapshot = snapshot;
+                            self.snapshots_received += 1;
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Update) => Update::decode(&bytes)
+                    .map(|update| {
+                        self.view.apply(&update);
+                        self.snapshots_received += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Status) => PlayerStatus::decode(&bytes)
+                    .map(|status| {
+                        if self
+                            .status
+                            .as_ref()
+                            .is_none_or(|held| status.tick >= held.tick)
+                        {
+                            self.status = Some(status);
+                        }
+                    })
+                    .map_err(|error| error.to_string()),
+                // The record is sent whole and in order, so the newest
+                // replaces whatever was held.
+                Some(MessageKind::Damage) => DamageBook::decode(&bytes)
+                    .map(|book| {
+                        self.damage = book;
+                        self.damage_news += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Welcome) => Welcome::decode(&bytes)
+                    .map(|welcome| {
+                        let told = RuleSet::parse(&welcome.rules).and_then(|rules| {
+                            self.breaking = DestructionRules::default();
+                            self.breaking.apply(&rules)?;
+                            self.session.escalators = ow_assembly::EscalatorRules::default();
+                            self.session.escalators.apply(&rules)?;
+                            self.car_lead.play_by(&rules)?;
+                            self.craft_lead.play_by(&rules)?;
+                            self.lead.play_by(&rules)
+                        });
+                        if let Err(error) = told {
+                            self.ports.telemetry.log(
+                                Severity::Warning,
+                                "session",
+                                &format!("the server's rules do not read here: {error}"),
+                            );
+                        }
+                        self.session.refusal = None;
+                        self.session.welcome = Some(welcome);
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Refusal) => Refusal::decode(&bytes)
+                    .map(|refusal| self.session.refusal = Some(refusal))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Roster) => Roster::decode(&bytes)
+                    .map(|roster| self.session.roster = roster)
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Chat) => Chat::decode(&bytes)
+                    .map(|chat| {
+                        self.session.chat.push(chat);
+                        if self.session.chat.len() > CHAT_KEPT {
+                            self.session.chat.remove(0);
+                        }
+                        self.session.chat_count += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::MoveTo) => MoveTo::decode(&bytes)
+                    .map(|to| self.session.move_to = Some(to))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Speech) => Speech::decode(&bytes)
+                    .map(|speech| self.speech.push(speech))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Noises) => Noises::decode(&bytes)
+                    .map(|heard| self.noises.extend(heard.noises))
+                    .map_err(|error| error.to_string()),
+                // Not for a client, or not ours at all.
+                Some(
+                    MessageKind::Input
+                    | MessageKind::Hello
+                    | MessageKind::Handover
+                    | MessageKind::Across
+                    | MessageKind::SpeechAcross
+                    | MessageKind::Ask
+                    | MessageKind::About,
+                )
+                | None => Ok(()),
+            };
+            if let Err(error) = outcome {
+                self.ports.telemetry.log(
+                    Severity::Warning,
+                    "client",
+                    &format!("message dropped: {error}"),
+                );
+            }
+        }
+    }
+
+    /// What the server last said about this player.
+    pub fn status(&self) -> Option<&PlayerStatus> {
+        self.status.as_ref()
+    }
+
+    /// Everything the server has said is not as built.
+    pub fn damage(&self) -> &DamageBook {
+        &self.damage
+    }
+
+    /// Draws the car this client's own player drives over a slow link
+    /// ahead of where the server last had it, by the controls it has not
+    /// yet answered.
+    fn lead_own_car(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|status| status.activity == PlayerActivity::Driving)
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                let rotation = self.view.newest_rotation(own)?;
+                Some((own, status.input_sequence, status.tick, place_m, rotation))
+            });
+        let Some((own, sequence, tick, place_m, rotation)) = led else {
+            self.car_lead.rest();
+            return;
+        };
+        if tick == self.view.newest_tick() {
+            let at_s = tick as f64 / self.view.tick_hz().max(1.0);
+            self.car_lead.heard(sequence, at_s, place_m, rotation);
+        }
+        let Some((place_m, rotation)) = self.car_lead.place(elapsed_seconds) else {
+            return;
+        };
+        if let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        {
+            entity.transform.translation = place_m;
+            entity.transform.rotation = rotation;
+        }
+    }
+
+    /// Draws whatever else this client's player moves in, such as a boat
+    /// or a parachute, where the controls just sent will have it.
+    fn lead_own_craft(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .filter(|status| CraftLead::leads(status.activity))
+            .and_then(|status| {
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                let rotation = self.view.newest_rotation(own)?;
+                Some((own, status, place_m, rotation))
+            });
+        let Some((own, status, place_m, rotation)) = led else {
+            self.craft_lead.rest();
+            return;
+        };
+        let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        else {
+            return;
+        };
+        if status.tick == self.view.newest_tick() {
+            let wheels = match &entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Seaplane,
+                    ..
+                } => Wheels::Floats,
+                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
+                _ => self.craft_lead.wheels_of(0.0),
+            };
+            self.craft_lead.heard(&CraftNews {
+                status,
+                at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
+                place_m,
+                rotation,
+                wheels,
+                drawn_m: entity.transform.translation,
+            });
+        }
+        let Some((place_m, rotation)) = self.craft_lead.place(elapsed_seconds) else {
+            return;
+        };
+        let drawn = entity.transform;
+        entity.transform.translation = place_m;
+        entity.transform.rotation = rotation;
+        let led = entity.transform;
+        // Whoever is on it goes with it.
+        if let Appearance::Figure {
+            kind,
+            size,
+            ground_drop,
+            ..
+        } = entity.appearance
+        {
+            for entity in &mut self.snapshot.entities {
+                if sits(entity) && sits_on(&entity.transform, &drawn, kind, size, ground_drop) {
+                    let back = drawn.rotation.inverse();
+                    let apart = (entity.transform.translation - drawn.translation).as_vec3();
+                    let on = Transform {
+                        translation: back.rotate(apart).as_dvec3(),
+                        rotation: back * entity.transform.rotation,
+                        ..entity.transform
+                    };
+                    entity.transform = aboard(&led, &on);
+                }
+            }
+        }
+    }
+
+    /// Draws this client's own player, on foot, in the water or on a wave
+    /// over a slow link, ahead of where the server last had them by the controls it
+    /// has not yet answered.
+    fn lead_own_player(&mut self, elapsed_seconds: f64) {
+        let led = self
+            .status
+            .as_ref()
+            .filter(|_| self.view.delay_seconds() > 0.0)
+            .and_then(|status| {
+                let going = Going::of(status.activity)?;
+                let own = status.follow?;
+                let place_m = self.view.newest_place(own)?;
+                Some((own, going, status, place_m))
+            });
+        let Some((own, going, status, place_m)) = led else {
+            self.lead.rest();
+            return;
+        };
+        let (sequence, tick) = (status.input_sequence, status.tick);
+        self.lead.goes(going);
+        // What was answered and where the player was then are said in
+        // two messages. They are taken in only as a pair from the same
+        // tick; when one of the two is late or lost, the lead carries on
+        // from the last pair.
+        if tick == self.view.newest_tick() {
+            self.lead
+                .heard(sequence, place_m, f64::from(status.climb_m_s));
+        }
+        let Some(entity) = self
+            .snapshot
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == own)
+        else {
+            return;
+        };
+        if going == Going::Surfing {
+            let drawn_m = entity.transform.translation;
+            entity.transform.translation = drawn_m + self.lead.aside_m(drawn_m, elapsed_seconds);
+            let turn = Quat::from_rotation_y(-self.lead.turn_rad() as f32);
+            entity.transform.rotation = (entity.transform.rotation * turn).normalize();
+        } else if let Some(shown) = self.lead.place(elapsed_seconds) {
+            entity.transform.translation = shown;
+        }
+    }
+
+    /// What the player has chosen for themselves.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Starts from other settings than the usual ones.
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+    }
+
+    /// Takes the settings kept in `store` over those there are, and keeps them
+    /// there from now on. The store must answer at once or be one that can be
+    /// waited for.
+    pub fn keep_settings(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        let (keeper, settings) = SettingsKeeper::open(store, self.settings.clone());
+        self.settings_keeper = Some(keeper);
+        self.settings = settings;
+    }
+
+    /// Says whether the world is kept by this process alone, so that it can
+    /// wait while the player takes pictures.
+    pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
+        self.can_wait = can_wait;
+    }
+
+    /// Whether the world waits, because the player is taking pictures of it or
+    /// is in their settings.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.can_wait && self.aside.is_away()
+    }
+
+    /// Runs one frame: receive, present, then every module in order.
+    pub fn frame(&mut self, elapsed_seconds: f64) {
+        let span = self.ports.telemetry.begin_span("client.receive");
+        self.receive();
+        // A world that waits is drawn as it was, with nothing on its way.
+        let world_seconds = if self.is_waiting() {
+            0.0
+        } else {
+            elapsed_seconds
+        };
+        if self.view.updates() > 0 && !self.is_waiting() {
+            self.view.advance(elapsed_seconds);
+            let own = self.status.as_ref().and_then(|status| status.follow);
+            self.snapshot = self.view.snapshot(own);
+            self.lead_own_player(elapsed_seconds);
+            self.lead_own_car(elapsed_seconds);
+            self.lead_own_craft(elapsed_seconds);
+        }
+        self.ports.telemetry.end_span(span);
+        let span = self.ports.telemetry.begin_span("client.present");
+        if let Some(status) = &self.status {
+            self.presenter.blow_from(status.weather.wind_from_rad());
+            self.presenter
+                .rain_on(status.weather.rain_mm_h, status.follow);
+        }
+        // The camera is never far from what it follows.
+        let eye = self
+            .status
+            .as_ref()
+            .and_then(|status| status.follow)
+            .and_then(|own| {
+                self.snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == own)
+            })
+            .map(|entity| entity.transform.translation);
+        self.presenter
+            .carry_on(std::mem::take(&mut self.aside.carrying));
+        self.presenter.look_from(eye, world_seconds);
+        if let Err(error) = self
+            .presenter
+            .sync(&self.snapshot, self.ports.render.as_mut())
+        {
+            self.ports.telemetry.log(
+                Severity::Error,
+                "client",
+                &format!("scene not presented: {error}"),
+            );
+        }
+        self.ports.telemetry.end_span(span);
+        let input = self.ports.platform.poll_input();
+        let viewport = self.ports.platform.viewport();
+        let aside = std::mem::take(&mut self.aside);
+        let moment = Moment::of(self.status.as_ref(), viewport, &aside)
+            .scaled(self.settings.text_scale(viewport));
+        let (input, steering) = self.devices.read(
+            &input,
+            &moment,
+            elapsed_seconds,
+            &self.settings,
+            aside.raw_keys,
+        );
+        // It is read whatever is used, so that nothing old is felt on the first press
+        // of a gamepad.
+        let rumbles = self
+            .status
+            .as_ref()
+            .map(|status| self.rumbler.read(status, elapsed_seconds))
+            .unwrap_or_default();
+        if self.settings.rumble && self.devices.using() == Device::Gamepad {
+            for rumble in rumbles {
+                self.ports.platform.rumble(rumble);
+            }
+        }
+        let mut on_screen = self.devices.widgets(&moment);
+        self.interpreter.speak(self.settings.language);
+        self.interpreter.label(&mut on_screen);
+        let at_line = self.devices.at_line(&moment);
+        let reworded = self
+            .status
+            .as_ref()
+            .and_then(|status| self.devices.reword(status, viewport, &self.settings));
+        // The last thing done to it: all that is done before reads English.
+        let reworded = reworded
+            .as_ref()
+            .or(self.status.as_ref())
+            .and_then(|status| self.interpreter.status(status))
+            .or(reworded);
+        let Self {
+            ports,
+            modules,
+            origin,
+            lead,
+            car_lead,
+            craft_lead,
+            breaking,
+            snapshot,
+            status,
+            session,
+            speech,
+            noises,
+            damage,
+            damage_news,
+            view,
+            started,
+            exit_requested,
+            save_requested,
+            server_chosen,
+            aside,
+            can_wait,
+            devices,
+            settings,
+            settings_keeper,
+            narrator,
+            ..
+        } = self;
+        let seen_tick = view.drawn_tick();
+        let mut context = ClientContext {
+            ports,
+            snapshot,
+            status: reworded.as_ref().or(status.as_ref()),
+            damage: (damage, *damage_news),
+            session,
+            speech,
+            noises,
+            input: &input,
+            steering,
+            on_screen: &on_screen,
+            viewport,
+            elapsed_seconds,
+            origin,
+            lead,
+            car_lead,
+            craft_lead,
+            breaking,
+            seen_tick,
+            view,
+            exit_requested,
+            save_requested,
+            server_chosen,
+            aside,
+            can_wait: *can_wait,
+            device: devices.using(),
+            settings,
+            told: narrator.told(),
+            at_line,
+        };
+        if !*started {
+            *started = true;
+            for module in modules.iter_mut() {
+                module.start(&mut context);
+            }
+        }
+        for module in modules.iter_mut() {
+            let span = context.ports.telemetry.begin_span(module.name());
+            module.frame(&mut context);
+            context.ports.telemetry.end_span(span);
+        }
+        let changed = settings_keeper
+            .as_mut()
+            .and_then(|keeper| keeper.keep(context.settings));
+        if let Some(problem) = changed {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Warning, "settings", &problem);
+        }
+        let told = Told {
+            list: if !context.aside.list.is_empty() {
+                &context.aside.list
+            } else if let Some(status) = context.status.filter(|status| !status.panel.is_empty()) {
+                &status.panel
+            } else {
+                &context.session.board
+            },
+            at_line,
+            session: context.session,
+            status: context.status,
+            pressed: input
+                .iter()
+                .any(|event| matches!(event, InputEvent::Key { pressed: true, .. })),
+        };
+        let mute = narrator.frame(
+            &told,
+            context.settings,
+            elapsed_seconds,
+            context.ports.narrator.as_mut(),
+        );
+        if let Some(why) = mute {
+            context.ports.telemetry.log(
+                Severity::Warning,
+                "narrator",
+                &format!("nothing can be read aloud: {why}"),
+            );
+        }
+        context
+            .ports
+            .telemetry
+            .gauge("client.frame_ms", elapsed_seconds * 1000.0);
+        context.ports.telemetry.frame_mark();
+        self.speech.clear();
+        self.noises.clear();
+    }
+}
+
+/// How far from a player's own figure the lead looks for things in the
+/// way, in metres: further than anyone on foot goes before the server
+/// answers.
+const SEEN_WITHIN_M: f64 = 12.0;
+/// The radius a person shown to the client is taken to have, in metres:
+/// the server's own for someone on foot.
+const SEEN_PERSON_RADIUS_M: f64 = 0.3;
+
+/// How upright a vehicle must stand to be in the way as a box on its
+/// wheels: the least share of its up that is the ground's up, 0 to 1.
+const UPRIGHT_LEAST: f64 = 0.8;
+
+/// The boxes, vehicles and people the client is shown near its own player, as the
+/// player's lead sees them.
+fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
+    let Some(me) = snapshot.entities.iter().find(|entity| entity.id == own) else {
+        return Vec::new();
+    };
+    let frame = LocalFrame::at_ecef(me.transform.translation);
+    snapshot
+        .entities
+        .iter()
+        .filter(|entity| entity.id != own)
+        .filter_map(|entity| {
+            let at = frame.to_local(entity.transform.translation);
+            if at.x.hypot(at.z) > SEEN_WITHIN_M {
+                return None;
+            }
+            let scale = entity.transform.scale;
+            let side = frame.direction_to_local((entity.transform.rotation * Vec3::X).as_dvec3());
+            let flat = side.x.hypot(side.z);
+            let axis = if flat > 0.5 {
+                (side.x / flat, side.z / flat)
+            } else {
+                (1.0, 0.0)
+            };
+            match &entity.appearance {
+                Appearance::Primitive {
+                    shape: PrimitiveShape::Cuboid,
+                    size,
+                    ..
+                } => {
+                    let half = (
+                        f64::from(size.x * scale.x) * 0.5,
+                        f64::from(size.y * scale.y) * 0.5,
+                        f64::from(size.z * scale.z) * 0.5,
+                    );
+                    Some(Seen::Box {
+                        centre_m: (at.x, at.z),
+                        axis,
+                        half_m: (half.0, half.2),
+                        reach_m: (at.y - half.1, at.y + half.1),
+                    })
+                }
+                Appearance::Figure {
+                    kind:
+                        StandIn::Car
+                        | StandIn::Bus
+                        | StandIn::Ambulance
+                        | StandIn::AmbulanceHurrying
+                        | StandIn::AmbulanceThere
+                        | StandIn::FireEngine
+                        | StandIn::FireEngineHurrying
+                        | StandIn::FireEngineThere
+                        | StandIn::PoliceCar
+                        | StandIn::PoliceCarHurrying
+                        | StandIn::PoliceCarThere
+                        | StandIn::Tram
+                        | StandIn::Bike,
+                    size,
+                    ground_drop,
+                    ..
+                } => {
+                    let up =
+                        frame.direction_to_local((entity.transform.rotation * Vec3::Y).as_dvec3());
+                    if up.y < UPRIGHT_LEAST {
+                        return None;
+                    }
+                    let bottom = at.y - f64::from(ground_drop * scale.y);
+                    Some(Seen::Box {
+                        centre_m: (at.x, at.z),
+                        axis,
+                        half_m: (
+                            f64::from(size.x * scale.x) * 0.5,
+                            f64::from(size.z * scale.z) * 0.5,
+                        ),
+                        reach_m: (bottom, bottom + f64::from(size.y * scale.y)),
+                    })
+                }
+                Appearance::Figure {
+                    kind: StandIn::Person,
+                    size,
+                    ..
+                } => {
+                    let tall = f64::from(size.y * scale.y);
+                    Some(Seen::Disc {
+                        centre_m: (at.x, at.z),
+                        radius_m: SEEN_PERSON_RADIUS_M,
+                        reach_m: (at.y - tall, at.y + tall),
+                    })
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Whether an entity is somebody who sits.
+fn sits(entity: &ReplicatedEntity) -> bool {
+    matches!(
+        entity.appearance,
+        Appearance::Figure {
+            kind: StandIn::Sitting | StandIn::Riding,
+            ..
+        }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_geo::Geodetic;
+    use ow_math::{DVec3, Quat, Transform};
+    use ow_session::ReplicatedEntity;
+
+    #[test]
+    fn a_car_on_its_wheels_is_in_the_way_and_one_on_its_side_is_not_a_box() {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 10.0));
+        let figure = |kind, size, ground_drop| Appearance::Figure {
+            kind,
+            size,
+            color: [1.0; 4],
+            ground_drop,
+            dents: ow_session::Dents::NONE,
+        };
+        let car = |tilt_rad: f32| {
+            let turn = frame.orientation().as_quat() * Quat::from_axis_angle(Vec3::Z, tilt_rad);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![
+                    ReplicatedEntity {
+                        id: NetId(1),
+                        transform: Transform::from_translation(frame.origin),
+                        appearance: figure(StandIn::Person, Vec3::new(0.5, 1.8, 0.3), 0.0),
+                    },
+                    ReplicatedEntity {
+                        id: NetId(2),
+                        transform: Transform::from_translation(
+                            frame.to_world(DVec3::new(3.0, 0.6, -4.0)),
+                        )
+                        .with_rotation(turn),
+                        appearance: figure(StandIn::Car, Vec3::new(1.8, 1.4, 4.4), 0.6),
+                    },
+                ],
+            };
+            seen_around(&snapshot, NetId(1))
+        };
+        let upright = car(0.0);
+        let [
+            Seen::Box {
+                centre_m,
+                half_m,
+                reach_m,
+                ..
+            },
+        ] = upright[..]
+        else {
+            panic!("the car is not seen as a box: {upright:?}");
+        };
+        assert!((centre_m.0 - 3.0).abs() < 0.01 && (centre_m.1 + 4.0).abs() < 0.01);
+        assert!((half_m.0 - 0.9).abs() < 0.01 && (half_m.1 - 2.2).abs() < 0.01);
+        assert!(reach_m.0.abs() < 0.01 && (reach_m.1 - 1.4).abs() < 0.01);
+        assert!(car(std::f32::consts::FRAC_PI_2).is_empty());
+    }
+}

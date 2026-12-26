@@ -1,0 +1,535 @@
+//! Ambulances, fire engines and police cars in traffic: a car that has a place to get to, takes the
+//! shortest way there along the lanes, and hurries with its siren on; and the
+//! drivers who pull over for it.
+
+use super::{
+    JOIN_WITHIN_M, LEVELS_APART_M, Lane, Ride, SHORTEST_LANE_M, Shapes, Traffic, TrafficCar,
+    moved_aside,
+};
+use ow_entity::World;
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DVec3, Vec3, wrap_angle};
+use ow_port_physics::PhysicsPort;
+use ow_session::{Appearance, StandIn};
+use ow_traffic::RoadClass;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+
+/// The size of an ambulance: width, height and length, in metres.
+const AMBULANCE_SIZE_M: Vec3 = Vec3::new(2.3, 2.75, 6.2);
+/// The size of a fire engine: width, height and length, in metres, and its paint.
+const FIRE_ENGINE_SIZE_M: Vec3 = Vec3::new(2.5, 3.1, 9.2);
+pub(super) const FIRE_ENGINE_PAINT: [f32; 4] = [0.5, 0.018, 0.014, 1.0];
+/// What an ambulance is painted.
+pub(super) const AMBULANCE_PAINT: [f32; 4] = [0.9, 0.9, 0.91, 1.0];
+/// What a police car is painted under its pale doors.
+pub(super) const POLICE_PAINT: [f32; 4] = [0.02, 0.022, 0.028, 1.0];
+/// How many times as heavy as a car an ambulance is.
+pub(super) const AMBULANCE_WEIGHS: f64 = 3.0;
+/// How far short of where someone lies it stops, in metres.
+const STOPS_SHORT_M: f64 = 7.0;
+/// How far from its place it counts as there, once it stands, in metres.
+const THERE_M: f64 = 8.0;
+/// The slowest speed that counts as moving, in metres per second.
+const STANDS_BELOW_M_S: f64 = 0.3;
+/// How far from the middle of a road someone may lie for an ambulance to come
+/// to them along it, in metres.
+pub(in crate::play::server) const BESIDE_ROAD_M: f64 = 16.0;
+/// How many lanes beside someone are looked at, nearest first, for one that
+/// leads there from far enough away.
+const LANES_TRIED: usize = 4;
+/// The farthest along the roads it may have to come, in metres.
+const LONGEST_WAY_M: f64 = 1_500.0;
+/// Each end of the lane it sets out on is at least this far from it, in
+/// metres.
+const FROM_LANE_ENDS_M: f64 = 8.0;
+/// The room it needs round it where it is put out, in metres.
+const ROOM_M: f64 = 14.0;
+/// How far drivers move to the right to let it pass, in metres, and how fast
+/// they go while they do, in metres per second.
+pub(super) const PULLS_OVER_M: f64 = 1.2;
+pub(super) const PULLS_OVER_M_S: f64 = 3.0;
+/// How far behind a siren somebody still waits for it, in metres.
+const PAST_BY_M: f64 = 6.0;
+
+/// A lane: its tile and its number there.
+type LaneKey = (TileId, usize);
+
+/// Who is sent out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::play::server) enum Service {
+    Ambulance,
+    Police,
+    Fire,
+}
+
+impl Service {
+    fn ride(self) -> Ride {
+        match self {
+            Self::Ambulance => Ride::Ambulance,
+            Self::Police => Ride::PoliceCar,
+            Self::Fire => Ride::FireEngine,
+        }
+    }
+
+    /// How large its cars are: width, height and length, in metres.
+    fn size_m(self, car: Vec3) -> Vec3 {
+        match self {
+            Self::Ambulance => AMBULANCE_SIZE_M,
+            Self::Police => car,
+            Self::Fire => FIRE_ENGINE_SIZE_M,
+        }
+    }
+}
+
+/// Where an ambulance or a police car is to go and what it does there.
+pub(super) struct Errand {
+    /// How far it is from the start of each lane to where it is wanted, in
+    /// metres, for those that lead there.
+    ways: BTreeMap<LaneKey, f64>,
+    /// The lane it is wanted on, and how far along that, in metres.
+    goal: (LaneKey, f64),
+    stage: Stage,
+    /// How long it has stood still on its way, in seconds.
+    stood_s: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// On its way, with its siren on.
+    Coming,
+    /// Standing where it was wanted.
+    There,
+    /// Done: it drives off like anyone else.
+    Leaving,
+}
+
+/// Where an ambulance or a police car is, for those who sent for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct Responder {
+    pub(in crate::play::server) place: Geodetic,
+    pub(in crate::play::server) heading_rad: f64,
+    /// Whether it stands where it was wanted.
+    pub(in crate::play::server) is_there: bool,
+    /// How long it has stood still on its way, in seconds.
+    pub(in crate::play::server) stood_s: f64,
+    /// Half its width and half its length, in metres.
+    pub(in crate::play::server) half_m: (f64, f64),
+}
+
+/// A siren that drivers hear.
+pub(super) struct Siren {
+    pub(super) at: DVec3,
+    pub(super) heading_rad: f64,
+}
+
+impl TrafficCar {
+    /// Whether its siren is on.
+    pub(super) fn hurries(&self) -> bool {
+        self.wreck_s.is_none()
+            && self
+                .errand
+                .as_ref()
+                .is_some_and(|errand| errand.stage == Stage::Coming)
+    }
+
+    /// Whether it is on an errand, there or on the way.
+    pub(super) fn is_wanted(&self) -> bool {
+        self.wreck_s.is_none()
+            && self
+                .errand
+                .as_ref()
+                .is_some_and(|errand| errand.stage != Stage::Leaving)
+    }
+
+    /// Whether it stands where it was wanted.
+    pub(super) fn is_at_errand(&self) -> bool {
+        self.errand
+            .as_ref()
+            .is_some_and(|errand| errand.stage == Stage::There)
+    }
+
+    /// How far its front has to go to where it is wanted, in metres, if that is
+    /// along the road it is on. `lane` is the one it is in, and `goal` the one
+    /// it is wanted on.
+    pub(super) fn errand_ahead_m(&self, lane: &Lane, goal: Option<&Lane>) -> Option<f64> {
+        let errand = self
+            .errand
+            .as_ref()
+            .filter(|errand| errand.stage != Stage::Leaving)?;
+        let ((tile, number), gone_m) = errand.goal;
+        let is_here = tile == self.tile
+            && (number == self.lane || goal.is_some_and(|goal| goal.is_beside(lane)));
+        is_here.then(|| gone_m - lane.gone_m(self.driver.along_m) - self.half_m.1)
+    }
+
+    /// The lane it is wanted on.
+    pub(super) fn errand_lane(&self) -> Option<LaneKey> {
+        self.errand.as_ref().map(|errand| errand.goal.0)
+    }
+
+    /// Notes that it has come to where it is wanted, once it stands there with
+    /// `ahead_m` metres to go.
+    pub(super) fn arrive(&mut self, ahead_m: f64) {
+        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S;
+        if let Some(errand) = self.errand.as_mut()
+            && errand.stage == Stage::Coming
+            && stands
+            && ahead_m < THERE_M
+        {
+            errand.stage = Stage::There;
+        }
+    }
+
+    /// Whether it stands at the side of the road for a siren.
+    pub(super) fn waits_aside(&self) -> bool {
+        self.makes_way_s > 0.0 && self.driver.speed_m_s < STANDS_BELOW_M_S
+    }
+
+    /// Notes for how long it has been held up, for `dt` more seconds.
+    pub(super) fn count_held(&mut self, dt: f64) {
+        let stands = self.driver.speed_m_s < STANDS_BELOW_M_S;
+        if let Some(errand) = self.errand.as_mut() {
+            errand.stood_s = if stands { errand.stood_s + dt } else { 0.0 };
+        }
+    }
+
+    /// Which of these lanes is the shortest way to where it is wanted, if it is
+    /// on its way there.
+    pub(super) fn way_there(&self, lanes: impl Iterator<Item = LaneKey>) -> Option<LaneKey> {
+        let errand = self
+            .errand
+            .as_ref()
+            .filter(|errand| errand.stage == Stage::Coming)?;
+        lanes
+            .filter_map(|lane| Some((lane, *errand.ways.get(&lane)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(lane, _)| lane)
+    }
+
+    /// Whether its driver makes way for one of `sirens`: it is near, and has
+    /// not gone past.
+    pub(super) fn makes_way(&self, sirens: &[Siren], within_m: f64) -> bool {
+        !self.is_wanted()
+            && self.turn.is_none()
+            && sirens.iter().any(|siren| {
+                let local = LocalFrame::at_ecef(siren.at).to_local(self.place.to_ecef());
+                let (sin, cos) = siren.heading_rad.sin_cos();
+                let ahead_m = local.x * sin - local.z * cos;
+                local.length() < within_m && ahead_m > -PAST_BY_M
+            })
+    }
+}
+
+impl Lane {
+    /// The compass direction cars go in where they leave it, as a unit vector
+    /// in the Earth-centred frame.
+    pub(super) fn end_direction(&self) -> Option<DVec3> {
+        let along_m = if self.forward { self.length_m } else { 0.0 };
+        let (_, heading) = self.place(along_m, 0.0)?;
+        let (sin, cos) = heading.sin_cos();
+        Some(self.frame.direction_to_world(DVec3::new(sin, 0.0, -cos)))
+    }
+}
+
+/// The square a place is in, for finding what is near it.
+fn cell(at: DVec3) -> [i64; 3] {
+    [at.x, at.y, at.z].map(|metres| (metres / JOIN_WITHIN_M).floor() as i64)
+}
+
+impl Traffic {
+    /// How far it is from the start of each lane to a place `gone_m` metres
+    /// along the lane `goal`, in metres, for lanes that lead there.
+    fn ways_to(&self, goal: LaneKey, gone_m: f64) -> BTreeMap<LaneKey, f64> {
+        let all = || {
+            self.lanes.iter().flat_map(|(tile, list)| {
+                let lanes = list.iter().enumerate();
+                lanes.map(move |(number, lane)| ((*tile, number), lane))
+            })
+        };
+        // Which lanes end near each place.
+        let mut ends: BTreeMap<[i64; 3], Vec<LaneKey>> = BTreeMap::new();
+        for (key, lane) in all() {
+            ends.entry(cell(lane.end)).or_default().push(key);
+        }
+        let mut ways = BTreeMap::from([(goal, gone_m)]);
+        let mut open = BinaryHeap::from([Reverse(((gone_m * 1e3) as u64, goal))]);
+        while let Some(Reverse((_, to))) = open.pop() {
+            let (Some(next), Some(left_m)) = (
+                self.lanes.get(&to.0).and_then(|list| list.get(to.1)),
+                ways.get(&to).copied(),
+            ) else {
+                continue;
+            };
+            if left_m > LONGEST_WAY_M {
+                continue;
+            }
+            let [x, y, z] = cell(next.start);
+            for by in 0..27_i64 {
+                let near = [x + by % 3 - 1, y + by / 3 % 3 - 1, z + by / 9 - 1];
+                for key in ends.get(&near).into_iter().flatten() {
+                    let Some(lane) = self.lanes.get(&key.0).and_then(|list| list.get(key.1)) else {
+                        continue;
+                    };
+                    let leads = lane.end.distance(next.start) <= JOIN_WITHIN_M
+                        && (lane.exit_height_m() - next.entry_height_m()).abs() <= LEVELS_APART_M
+                        && lane
+                            .end_direction()
+                            .is_some_and(|way| way.dot(next.start_direction) > -0.5);
+                    let from_m = left_m + lane.length_m;
+                    if leads && ways.get(key).is_none_or(|known| from_m < *known) {
+                        ways.insert(*key, from_m);
+                        open.push(Reverse(((from_m * 1e3) as u64, *key)));
+                    }
+                }
+            }
+        }
+        ways
+    }
+
+    /// The lane an ambulance would come to `to` along, at most `beside_m` metres
+    /// from the middle of it, how far along it that is,
+    /// in metres, and the ways to there. It is the nearest lane whose ways
+    /// `will_do`.
+    fn lane_beside(
+        &self,
+        (to, beside_m): (DVec3, f64),
+        will_do: impl Fn(LaneKey, &BTreeMap<LaneKey, f64>) -> bool,
+    ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+        let mut beside: Vec<(f64, LaneKey, f64)> = self
+            .lanes
+            .iter()
+            .flat_map(|(tile, list)| {
+                let lanes = list.iter().enumerate();
+                lanes.map(move |(number, lane)| ((*tile, number), lane))
+            })
+            .filter(|(_, lane)| lane.class != RoadClass::Motorway && lane.index + 1 == lane.of)
+            .filter_map(|(key, lane)| {
+                let (gone_m, right_m) = lane.beside(to)?;
+                let off_m = (right_m - lane.side_m).abs();
+                (off_m < beside_m).then_some((off_m, key, gone_m))
+            })
+            .collect();
+        beside.sort_by(|a, b| a.0.total_cmp(&b.0));
+        beside
+            .into_iter()
+            .take(LANES_TRIED)
+            .find_map(|(_, key, gone_m)| {
+                let gone_m = (gone_m - STOPS_SHORT_M).max(AMBULANCE_SIZE_M.z.into());
+                let ways = self.ways_to(key, gone_m);
+                will_do(key, &ways).then_some((key, gone_m, ways))
+            })
+    }
+
+    /// The same for one who sets out: it can be reached from far enough away.
+    fn lane_from_afar(
+        &self,
+        (to, beside_m): (DVec3, f64),
+    ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+        let least_m = self.emergency.comes_from_m;
+        self.lane_beside((to, beside_m), |goal, ways| {
+            ways.iter()
+                .any(|(from, from_m)| *from != goal && *from_m >= least_m)
+        })
+    }
+
+    /// Sends the responder of a number on to somewhere else, if a road leads
+    /// there from where it is. Returns whether it does.
+    pub(in crate::play::server) fn redirect(&mut self, id: u64, to: Geodetic) -> bool {
+        let Some(from) = self.cars.iter().find(|car| car.id == id).map(|car| {
+            let here = (car.tile, car.lane);
+            car.turn.as_ref().and(car.next).unwrap_or(here)
+        }) else {
+            return false;
+        };
+        let Some((goal, gone_m, ways)) = self
+            .lane_beside((to.to_ecef(), BESIDE_ROAD_M), |_, ways| {
+                ways.contains_key(&from)
+            })
+        else {
+            return false;
+        };
+        for car in self.cars.iter_mut().filter(|car| car.id == id) {
+            let stood_s = car.errand.as_ref().map_or(0.0, |errand| errand.stood_s);
+            // What it chose at the next junction may not be the way any more.
+            if car.turn.is_none() {
+                car.next = None;
+            }
+            car.errand = Some(Errand {
+                ways: ways.clone(),
+                goal: (goal, gone_m),
+                stage: Stage::Coming,
+                stood_s,
+            });
+        }
+        true
+    }
+
+    /// Whether an ambulance can come to somebody at a place.
+    pub(in crate::play::server) fn can_reach(&self, to: Geodetic) -> bool {
+        self.can_come_near(to, BESIDE_ROAD_M)
+    }
+
+    /// Whether one can come to within `beside_m` metres of a place, from far enough
+    /// away.
+    pub(in crate::play::server) fn can_come_near(&self, to: Geodetic, beside_m: f64) -> bool {
+        self.lane_from_afar((to.to_ecef(), beside_m)).is_some()
+    }
+
+    /// Sends an ambulance or a police car to someone at `to`, from out of sight of `players`.
+    /// Returns its number, or nothing when no road leads there from far enough
+    /// away.
+    pub(in crate::play::server) fn send_responder(
+        &mut self,
+        service: Service,
+        (id, to, beside_m): (u64, DVec3, f64),
+        players: &[DVec3],
+        shapes: &Shapes,
+        world: &mut World,
+        physics: &mut dyn PhysicsPort,
+    ) -> Option<u64> {
+        let (goal, gone_m, ways) = self.lane_from_afar((to, beside_m))?;
+        let rules = self.emergency;
+        let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
+        // The nearest lane that is far enough, and where on it.
+        let (key, along_m, place, heading_rad) = ways
+            .iter()
+            .filter(|(key, from_m)| **key != goal && **from_m >= rules.comes_from_m)
+            .filter_map(|(key, from_m)| {
+                let lane = self.lanes.get(&key.0)?.get(key.1)?;
+                if lane.length_m < SHORTEST_LANE_M || lane.class == RoadClass::Motorway {
+                    return None;
+                }
+                let in_m = (from_m - rules.comes_from_m)
+                    .min(lane.length_m - lane.end_back_m - FROM_LANE_ENDS_M)
+                    .max(FROM_LANE_ENDS_M);
+                let along_m = if lane.forward {
+                    in_m
+                } else {
+                    lane.length_m - in_m
+                };
+                let (place, heading) = lane.place(along_m, lane.height_m(along_m))?;
+                let at = place.to_ecef();
+                let is_free = players
+                    .iter()
+                    .all(|eye| eye.distance(at) > rules.out_of_sight_m)
+                    && taken.iter().all(|car| car.distance(at) > ROOM_M);
+                is_free.then_some((from_m - in_m, *key, along_m, place, heading))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, key, along_m, place, heading)| (key, along_m, place, heading))?;
+        let shape = super::CarShape {
+            size: service.size_m(shapes.car.size),
+            ground_drop: shapes.car.ground_drop,
+        };
+        let lane = self.lanes.get(&key.0)?.get(key.1)?;
+        let mut car = super::put_out(
+            super::PutOut {
+                id,
+                home: (key.0, key.1, usize::MAX),
+                ride: service.ride(),
+                shape,
+                person_m: shapes.person,
+            },
+            lane,
+            (along_m, moved_aside(place, heading_rad, 0.0), heading_rad),
+            &self.rules,
+            world,
+            physics,
+        );
+        car.errand = Some(Errand {
+            ways,
+            goal: (goal, gone_m),
+            stage: Stage::Coming,
+            stood_s: 0.0,
+        });
+        self.cars.push(car);
+        Some(id)
+    }
+
+    /// Where the responder of a number is, unless it is gone or a wreck.
+    pub(in crate::play::server) fn responder(&self, id: u64) -> Option<Responder> {
+        let car = self
+            .cars
+            .iter()
+            .find(|car| car.id == id && car.errand.is_some() && car.wreck_s.is_none())?;
+        Some(Responder {
+            place: car.place,
+            heading_rad: car.heading_rad,
+            is_there: car.is_at_errand(),
+            stood_s: car.errand.as_ref().map_or(0.0, |errand| errand.stood_s),
+            half_m: car.half_m,
+        })
+    }
+
+    /// Has the responder of a number stay where it is, as near as it can get.
+    pub(in crate::play::server) fn halt_responder(&mut self, id: u64) {
+        let of_id = self.cars.iter_mut().find(|car| car.id == id);
+        if let Some(errand) = of_id.and_then(|car| car.errand.as_mut()) {
+            errand.stage = Stage::There;
+        }
+    }
+
+    /// Lets the responder of a number go.
+    pub(in crate::play::server) fn dismiss_responder(&mut self, id: u64) {
+        let of_id = self.cars.iter_mut().find(|car| car.id == id);
+        if let Some(errand) = of_id.and_then(|car| car.errand.as_mut()) {
+            errand.stage = Stage::Leaving;
+        }
+    }
+
+    /// The sirens that are on.
+    pub(super) fn sirens(&self) -> Vec<Siren> {
+        self.cars
+            .iter()
+            .filter(|car| car.hurries())
+            .map(|car| Siren {
+                at: car.place.to_ecef(),
+                heading_rad: wrap_angle(car.heading_rad),
+            })
+            .collect()
+    }
+
+    /// Has ambulances and police cars look as they are: with lights and a siren
+    /// or without.
+    pub(super) fn show_sirens(&self, world: &mut World) {
+        for car in &self.cars {
+            let [plain, there, hurrying] = match car.ride {
+                Ride::Ambulance => [
+                    StandIn::Ambulance,
+                    StandIn::AmbulanceThere,
+                    StandIn::AmbulanceHurrying,
+                ],
+                Ride::PoliceCar => [
+                    StandIn::PoliceCar,
+                    StandIn::PoliceCarThere,
+                    StandIn::PoliceCarHurrying,
+                ],
+                Ride::FireEngine => [
+                    StandIn::FireEngine,
+                    StandIn::FireEngineThere,
+                    StandIn::FireEngineHurrying,
+                ],
+                _ => continue,
+            };
+            let looks = if car.hurries() {
+                hurrying
+            } else if car.is_at_errand() {
+                there
+            } else {
+                plain
+            };
+            if let Some(Appearance::Figure { kind, .. }) = world.get_mut::<Appearance>(car.entity)
+                && *kind != looks
+            {
+                *kind = looks;
+            }
+        }
+    }
+
+    /// How many drivers are at the side of the road for a siren.
+    pub(super) fn at_the_side(&self) -> usize {
+        let waits = |car: &&TrafficCar| car.makes_way_s > 0.0 && car.aside_m > 0.5;
+        self.cars.iter().filter(waits).count()
+    }
+}

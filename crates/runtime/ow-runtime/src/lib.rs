@@ -1,0 +1,75 @@
+//! The runtime: the core wired to a set of adapters.
+//!
+//! An app builds a [`ServerPorts`] and a [`ClientPorts`] from whichever
+//! adapters it wants, hands them to a [`Simulation`], and gives that to a host
+//! to call once per frame. The simulation always runs as a [`Server`] half
+//! that owns the world and a [`Client`] half that draws it. The two talk only
+//! through the network port, so single player, a dedicated server and a remote
+//! client are the same code with different adapters.
+
+mod bike_mesh;
+mod body;
+mod breaker_mesh;
+mod car_mesh;
+mod carried;
+mod client;
+mod dents;
+mod devices;
+pub mod earth;
+mod fairground;
+mod film_set_mesh;
+mod fire_engine_mesh;
+mod helicopter_mesh;
+mod jet_ski_mesh;
+mod landmarks;
+mod lobby;
+mod narrator;
+mod night_mesh;
+mod origin;
+mod paving;
+mod pieces;
+mod plane_mesh;
+pub mod play;
+mod ports;
+mod presentation;
+mod primitives;
+mod sail_mesh;
+mod saves;
+mod sea;
+mod seats;
+mod server;
+mod server_board;
+mod settings;
+mod simulation;
+mod slide_mesh;
+mod snake_mesh;
+mod stage_mesh;
+mod stall_mesh;
+mod steps;
+mod surfboard_mesh;
+mod swimmer_mesh;
+pub mod test_scene;
+mod voice_relay;
+mod wild;
+mod works_mesh;
+
+pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use devices::{Device, Devices, Spelling, Steering};
+pub use fairground::PlacedWheel;
+pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark, Room, RoomLight};
+pub use lobby::{
+    AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
+    Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
+};
+pub use origin::OriginTracker;
+pub use ports::{ClientPorts, ServerPorts};
+pub use presentation::Presenter;
+pub use primitives::{cuboid_mesh, figure_mesh, plane_mesh, spade_mesh, sphere_mesh};
+pub use saves::{
+    AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SaveKeeper, SaveNews, newest_save,
+};
+pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
+pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
+pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
+pub use simulation::Simulation;
+pub use voice_relay::VoiceRules;

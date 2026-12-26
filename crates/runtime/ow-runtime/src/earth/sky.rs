@@ -1,0 +1,293 @@
+//! The light of the sun, the moon and the sky for the camera's place and moment.
+
+use crate::ClientPorts;
+use crate::earth::deep::under_water;
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
+use ow_port_telemetry::Severity;
+use ow_sky::{SkyLight, WorldTime, sky_light};
+use ow_weather::Weather;
+
+/// How far along the sun's rays the light's target is placed, in metres.
+/// Only the direction matters for a sun; this just keeps the sum exact.
+const AIM_DISTANCE_M: f64 = 1_000.0;
+
+/// The share of direct sunlight a full cover of cloud stops.
+const CLOUD_STOPS_SUN: f64 = 0.95;
+/// The share of the sky's own light a full cover of cloud stops.
+const CLOUD_STOPS_SKY: f64 = 0.55;
+/// How bright a cloud deck looks next to the clear sky it hides.
+const CLOUD_BRIGHTNESS: f32 = 0.8;
+/// The distance at which haze hides half of a thing, as a share of the
+/// distance at which it hides the thing altogether.
+const HALF_OF_VISIBILITY: f64 = 0.18;
+/// The height above which the weather below no longer colours the view,
+/// in metres.
+const WEATHER_CEILING_M: f64 = 3_000.0;
+
+/// How much of the sky's light lost to cloud the exposure makes up for,
+/// 0 to 1: an eye opens under cloud, but an overcast day still looks
+/// duller than a clear one.
+const EYE_ADAPTS: f64 = 0.5;
+/// The dimmest sunlight that is drawn casting shadows, in lux.
+const SHADOWS_FROM_LUX: f32 = 400.0;
+/// The dimmest moonlight that is drawn casting shadows, in lux.
+const MOON_SHADOWS_FROM_LUX: f32 = 0.4;
+/// The height of the eye above which no shadows are drawn, in metres above
+/// the ellipsoid. The region's hills reach some 700.
+const SHADOWS_BELOW_M: f64 = 1_500.0;
+
+/// The light under a weather: cloud takes most of the direct sun and some
+/// of the sky's light, greys the sky and the haze, and fog or rain brings
+/// the haze close. The exposure follows the light part of the way down,
+/// as an eye does.
+pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
+    let cloud = weather.cloud_cover.clamp(0.0, 1.0);
+    let grey = |color: [f32; 3]| {
+        let level = color[0].max(color[1]).max(color[2]) * CLOUD_BRIGHTNESS;
+        let t = cloud as f32;
+        [
+            color[0] + (level - color[0]) * t,
+            color[1] + (level - color[1]) * t,
+            color[2] + (level * 1.03 - color[2]) * t,
+        ]
+    };
+    let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
+    SkyLight {
+        sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+        moon_lux: light.moon_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+        ambient_lux: light.ambient_lux * (1.0 - CLOUD_STOPS_SKY * cloud) as f32,
+        sky_color: grey(light.sky_color),
+        haze_color: grey(light.haze_color),
+        haze_half_distance_m: Some(
+            light
+                .haze_half_distance_m
+                .map_or(weather_half_m, |clear| clear.min(weather_half_m)),
+        ),
+        exposure_ev100: light.exposure_ev100
+            + (EYE_ADAPTS * (1.0 - CLOUD_STOPS_SKY * cloud).log2()) as f32,
+        ..light
+    }
+}
+
+/// Keeps the renderer's sun, ambient light, background and haze in step
+/// with a moment in time and the camera's position.
+#[derive(Debug)]
+pub struct SkyLayer {
+    time: WorldTime,
+    seconds_per_second: f64,
+    weather: Option<Weather>,
+    under_sea_m: Option<f64>,
+    sun: Option<LightHandle>,
+    shadows_to_m: f64,
+    reported_failure: bool,
+}
+
+impl SkyLayer {
+    /// A sky starting at `time`. `seconds_per_second` is how fast world time
+    /// passes: 1 is real time, 0 holds the moment still, 3600 passes an hour
+    /// each second.
+    pub fn new(time: WorldTime, seconds_per_second: f64) -> Self {
+        Self {
+            time,
+            seconds_per_second: if seconds_per_second.is_finite() {
+                seconds_per_second
+            } else {
+                0.0
+            },
+            weather: None,
+            under_sea_m: None,
+            sun: None,
+            shadows_to_m: 0.0,
+            reported_failure: false,
+        }
+    }
+
+    /// Sets the weather the sky is seen through near the ground, or none
+    /// for a clear sky.
+    pub fn set_weather(&mut self, weather: Option<Weather>) {
+        self.weather = weather;
+    }
+
+    /// Sets how far under the surface of the sea the eye is, in metres, or
+    /// none when it is in the air.
+    pub fn set_under_sea(&mut self, depth_m: Option<f64>) {
+        self.under_sea_m = depth_m;
+    }
+
+    /// The weather the sky is seen through, if any.
+    pub fn weather(&self) -> Option<&Weather> {
+        self.weather.as_ref()
+    }
+
+    /// The share of the sky over an eye, in Earth-centred metres, that is under
+    /// cloud: none for one that is above the weather.
+    pub fn cloud_over(&self, eye: DVec3) -> f64 {
+        self.weather
+            .filter(|_| ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M)
+            .map_or(0.0, |weather| weather.cloud_cover)
+    }
+
+    /// Sets how far from the eye the sun's shadows are drawn, in metres.
+    /// Zero draws none.
+    pub fn set_shadows(&mut self, to_m: f64) {
+        self.shadows_to_m = to_m;
+    }
+
+    /// How far shadows are worth drawing for an eye at `eye`, in metres:
+    /// none in the dark, and none from so high that they are too small.
+    fn shadows_to_m(&self, eye: DVec3, light: &SkyLight) -> f32 {
+        let height_m = ow_geo::Geodetic::from_ecef(eye).height_m;
+        let is_dull = light.sun_lux < SHADOWS_FROM_LUX && light.moon_lux < MOON_SHADOWS_FROM_LUX;
+        if is_dull || height_m > SHADOWS_BELOW_M {
+            0.0
+        } else {
+            self.shadows_to_m as f32
+        }
+    }
+
+    /// The current moment.
+    pub fn time(&self) -> WorldTime {
+        self.time
+    }
+
+    /// Moves to another moment.
+    pub fn set_time(&mut self, time: WorldTime) {
+        self.time = time;
+    }
+
+    /// Advances time by `elapsed_seconds` of real time and updates the sun
+    /// and the environment for an eye at `eye`, in Earth-centred metres.
+    /// Returns the light, so the camera can take its exposure from it.
+    pub fn update(
+        &mut self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+        elapsed_seconds: f64,
+    ) -> SkyLight {
+        if elapsed_seconds.is_finite() && elapsed_seconds > 0.0 {
+            self.time = self
+                .time
+                .plus_seconds(elapsed_seconds * self.seconds_per_second);
+        }
+        let mut light = sky_light(self.time, eye);
+        if let Some(weather) = &self.weather
+            && ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M
+        {
+            light = under_weather(light, weather);
+        }
+        if let Some(depth_m) = self.under_sea_m {
+            light = under_water(light, depth_m);
+        }
+        // One light is the sun by day and the moon by night. It shines along its
+        // local -Z, so it looks away from them.
+        let (toward, lux, color) = light.brightest();
+        let rays = toward * -1.0;
+        let up = rays.any_orthonormal().as_vec3();
+        let desc = LightDesc {
+            kind: LightKind::Directional {
+                illuminance_lux: lux,
+            },
+            color,
+            transform: Transform::from_translation(eye).looking_at(
+                eye + rays * AIM_DISTANCE_M,
+                if up.is_finite() { up } else { Vec3::Y },
+            ),
+            shadows_to_m: self.shadows_to_m(eye, &light),
+        };
+        let result = match self.sun {
+            Some(handle) => ports.render.update_light(handle, desc),
+            None => ports.render.spawn_light(desc).map(|handle| {
+                self.sun = Some(handle);
+            }),
+        };
+        if let Err(error) = result
+            && !self.reported_failure
+        {
+            self.reported_failure = true;
+            ports
+                .telemetry
+                .log(Severity::Error, "sky", &format!("sun not drawn: {error}"));
+        }
+        ports.render.set_environment(EnvironmentDesc {
+            clear_color: light.sky_color,
+            ambient_color: light.ambient_color,
+            ambient_lux: light.ambient_lux,
+            fog_color: light.haze_color,
+            fog_half_distance_m: light.haze_half_distance_m,
+        });
+        light
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_geo::Geodetic;
+
+    #[test]
+    fn noon_is_bright_and_midnight_is_dark_with_one_sun_throughout() {
+        let mut ports = ClientPorts::null();
+        let eye = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        // 20:00 UTC is early afternoon in Los Angeles.
+        let mut sky = SkyLayer::new(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), 3_600.0);
+        let noon = sky.update(&mut ports, eye, 0.0);
+        assert!(noon.sun_lux > 50_000.0, "{}", noon.sun_lux);
+        // Twelve seconds at an hour a second is midnight.
+        let night = sky.update(&mut ports, eye, 12.0);
+        assert!(night.sun_lux < 1.0, "{}", night.sun_lux);
+        assert!(night.exposure_ev100 < noon.exposure_ev100);
+        assert_eq!(ports.render.stats().lights, 1);
+    }
+
+    #[test]
+    fn the_sun_casts_shadows_by_day_near_the_ground_when_asked_to() {
+        let time = WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0);
+        let near = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let high = Geodetic::from_degrees(34.0, -118.5, 20_000.0).to_ecef();
+        let mut sky = SkyLayer::new(time, 0.0);
+        let noon = sky_light(time, near);
+        assert_eq!(sky.shadows_to_m(near, &noon), 0.0);
+        sky.set_shadows(200.0);
+        assert_eq!(sky.shadows_to_m(near, &noon), 200.0);
+        assert_eq!(sky.shadows_to_m(high, &noon), 0.0);
+        let night = sky_light(time.plus_seconds(43_200.0), near);
+        assert_eq!(sky.shadows_to_m(near, &night), 0.0);
+    }
+
+    #[test]
+    fn cloud_dims_the_sun_and_fog_brings_the_haze_close() {
+        let eye = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let clear = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        let fog = Weather {
+            kind: ow_weather::WeatherKind::Fog,
+            cloud_cover: 1.0,
+            visibility_m: 300.0,
+            ..Weather::fair()
+        };
+        let dull = under_weather(clear, &fog);
+        assert!(dull.sun_lux < 0.1 * clear.sun_lux);
+        assert!(dull.ambient_lux < clear.ambient_lux);
+        assert!(dull.exposure_ev100 < clear.exposure_ev100);
+        // What reaches the picture is the light times the exposure: under
+        // cloud the shade is duller than under a clear sky, not brighter.
+        let drawn = |light: &SkyLight| light.ambient_lux * 2.0_f32.powf(-light.exposure_ev100);
+        assert!(drawn(&dull) < 0.8 * drawn(&clear));
+        assert!(drawn(&dull) > 0.4 * drawn(&clear));
+        assert!(dull.haze_half_distance_m.is_some_and(|half| half < 60.0));
+        // A grey sky: the blue no longer stands far above the red.
+        let blueness = |c: [f32; 3]| c[2] - c[0];
+        assert!(blueness(dull.sky_color) < 0.2 * blueness(clear.sky_color));
+        assert_eq!(
+            under_weather(
+                clear,
+                &Weather {
+                    visibility_m: 1e9,
+                    ..Weather::fair()
+                }
+            )
+            .sun_lux,
+            clear.sun_lux
+        );
+    }
+}

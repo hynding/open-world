@@ -1,0 +1,600 @@
+//! What is done to a car while it stands: mending, filling up, painting and
+//! fitting better parts.
+
+use super::craft::{Craft, CraftUnit, DISMOUNT_SPEED_M_S};
+use super::{CAR_COLOR, CAR_REACH_M, CarUnit, PlayServer, Player, is_within, opaque};
+use crate::ServerContext;
+use ow_built::Roof;
+use ow_economy::ShopKind;
+use ow_geo::Geodetic;
+use ow_inventory::{CarPart, Item};
+use ow_math::Vec3;
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
+use ow_vehicles::{
+    ElectricRules, FuelRules, GroundRules, TuneRules, has_flat_tyres, with_tyres_flat,
+};
+
+/// What a garage asks for mending a car's flat tyres, in dollars.
+const TYRES_DOLLARS: f64 = 80.0;
+/// A tank this full is not worth filling up, as a share.
+const FULL_ENOUGH: f64 = 0.98;
+/// What stands this near a player when the game is saved is kept with it, in metres.
+pub(super) const THEIRS_WITHIN_M: f64 = 60.0;
+
+/// The rules of what goes into a car.
+#[derive(Default)]
+pub(super) struct Garage {
+    pub(super) fuel: FuelRules,
+    pub(super) electric: ElectricRules,
+    pub(super) tune: TuneRules,
+    pub(super) ground: GroundRules,
+    /// How the charging of cars goes.
+    pub(super) charging: super::charging::ChargingWatch,
+}
+
+impl CarUnit {
+    /// Whether there is anything in the tank, or nothing needs to be.
+    pub(super) fn has_fuel(&self, rules: &FuelRules) -> bool {
+        self.fuel > 0.0 || !rules.is_burnt()
+    }
+
+    /// Takes what the engine burnt in `dt` seconds out of the tank, or what
+    /// the motor drew out of the battery. Both last as many times shorter
+    /// than in life.
+    pub(super) fn burn(&mut self, dt: f64, garage: &Garage) {
+        let power_w = f64::from(self.car.engine_power_w);
+        let used = if self.electric {
+            garage.electric.drawn(power_w, dt) * garage.fuel.burns.max(0.0)
+        } else {
+            garage.fuel.burnt_l(power_w, dt) / garage.fuel.tank()
+        };
+        if self.fuel > 0.0 {
+            self.fuel = (self.fuel - used).clamp(0.0, 1.0);
+        }
+    }
+
+    /// Whether there is nothing about it to mend.
+    pub(super) fn is_sound(&self) -> bool {
+        self.health >= 1.0 && !has_flat_tyres(self.stages)
+    }
+
+    /// What is kept of its tank and its parts.
+    pub(super) fn fit(&self) -> CarFit {
+        CarFit {
+            fuel: self.fuel as f32,
+            stages: self.stages,
+        }
+    }
+}
+
+impl PlayServer {
+    /// A car as a save has it.
+    pub(super) fn saved_car(&self, unit: &CarUnit) -> SavedCar {
+        SavedCar {
+            latitude_rad: unit.place.latitude_rad,
+            longitude_rad: unit.place.longitude_rad,
+            height_m: Some(unit.place.height_m - f64::from(unit.car.rest_height_m())),
+            heading_rad: unit.heading_rad,
+            health: unit.health.clamp(0.0, 1.0) as f32,
+            look: Some(unit.look),
+            fit: unit.fit(),
+        }
+    }
+
+    /// The cars besides the first that a player would miss: those by houses
+    /// that are owned, those near the player, and those of the save they
+    /// carried on from that nobody has come near yet.
+    pub(super) fn other_cars(&self, player: &Player) -> Vec<SavedCar> {
+        let here = player.place.to_ecef();
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .skip(1)
+            .filter(|unit| {
+                let at = unit.place.to_ecef();
+                at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at)
+            })
+            .map(|unit| self.saved_car(unit))
+            .chain(self.cars_due.iter().copied())
+            .take(MAX_OTHER_CARS)
+            .collect()
+    }
+
+    /// Stands the other cars of the save a session was carried on from where
+    /// they were left, once the ground there has come.
+    pub(super) fn stand_cars_due(&mut self, context: &mut ServerContext<'_>) {
+        let (ready, due): (Vec<SavedCar>, Vec<SavedCar>) = std::mem::take(&mut self.cars_due)
+            .into_iter()
+            .partition(|car| self.ground.is_ready_at(car.latitude_rad, car.longitude_rad));
+        self.cars_due = due;
+        for car in ready {
+            let made_rgb = car.look.map_or(CAR_COLOR, |look| opaque(look.made_rgb));
+            let index = self.put_car(
+                Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
+                car.height_m,
+                car.heading_rad,
+                f64::from(car.health),
+                made_rgb,
+                context,
+            );
+            let Some(index) = index else {
+                self.cars_due.push(car);
+                continue;
+            };
+            if let Some(look) = car.look {
+                self.paint_car(index, look.now_rgb, context);
+            }
+            self.fit_car(index, car.fit);
+            self.car_put_down_going(index, Vec3::ZERO);
+            self.goes_when_left(index);
+        }
+    }
+
+    /// Gives a car the tank and the parts that were kept of it.
+    pub(super) fn fit_car(&mut self, index: usize, fit: CarFit) {
+        let garage = &self.garage;
+        if let Some(unit) = self.cars.get_mut(index) {
+            unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
+            unit.stages = garage.tune.held_to(fit.stages);
+            unit.car.rules = garage.tune.tuned(&self.car_rules, unit.stages);
+        }
+    }
+
+    /// Lets a car's tyres down, or has them mended.
+    pub(super) fn set_tyres_flat(&mut self, index: usize, flat: bool) {
+        let made = self.car_rules;
+        if let Some(unit) = self.cars.get_mut(index) {
+            unit.stages = with_tyres_flat(unit.stages, flat);
+            unit.car.rules = self.garage.tune.tuned(&made, unit.stages);
+        }
+    }
+
+    /// Whether a car stands where it can be filled up and has room for it.
+    pub(super) fn can_fill_up(&self, index: usize) -> bool {
+        let Some(unit) = self.cars.get(index) else {
+            return false;
+        };
+        let rules = &self.garage.fuel;
+        if unit.charging.is_some() {
+            return true;
+        }
+        if !rules.is_burnt() || unit.fuel >= FULL_ENOUGH {
+            return false;
+        }
+        if unit.electric {
+            return self.can_charge(unit);
+        }
+        self.town
+            .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
+    }
+
+    /// What is in a car's tank, in litres.
+    fn litres_in(&self, unit: &CarUnit) -> f64 {
+        unit.fuel * self.garage.fuel.tank()
+    }
+
+    /// The line that offers to fill or charge a car up, where that can be
+    /// done.
+    fn pump_line(&self, index: usize, money_cents: i64) -> Option<String> {
+        let unit = self.cars.get(index).filter(|_| self.can_fill_up(index))?;
+        if unit.electric {
+            return Some(self.charging_line(unit));
+        }
+        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
+        let cannot = if money_cents < price {
+            " (you cannot pay)"
+        } else {
+            ""
+        };
+        Some(format!(
+            "3 Fill it up, it is {:.0}% full: {}{cannot}",
+            unit.fuel * 100.0,
+            ow_inventory::money_text(price)
+        ))
+    }
+
+    /// Fills a car up at a filling station, if the player can pay.
+    fn fill_up(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let Some(unit) = self.cars.get(index).filter(|_| self.can_fill_up(index)) else {
+            return;
+        };
+        if unit.electric {
+            self.plug_in_or_out(peer, index, context);
+            return;
+        }
+        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
+        else {
+            return;
+        };
+        if player.inventory.pay(price).is_err() {
+            return;
+        }
+        unit.fuel = 1.0;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a player paid {} to fill up a car",
+                ow_inventory::money_text(price)
+            ),
+        );
+    }
+
+    /// Whether what a player rides or flies stands where it can be filled up
+    /// and has room for it: by a filling station, an aircraft on a pad, or a boat at a pier.
+    pub(super) fn can_fill_craft_up(&self, unit: &CraftUnit) -> bool {
+        let rules = &self.garage.fuel;
+        if unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH {
+            return false;
+        }
+        let flies = matches!(unit.craft, Craft::Plane { .. } | Craft::Helicopter { .. });
+        self.town
+            .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
+            || flies && self.pads.has_one_near(unit.place, rules.pad_reach_m)
+            || matches!(unit.craft, Craft::Boat(_) | Craft::JetSki(_))
+                && self
+                    .ground
+                    .built_tiles()
+                    .flat_map(|tile| &tile.buildings)
+                    .filter(|building| building.roof == Roof::Deck)
+                    .any(|pier| is_within(unit.place, pier, rules.pier_reach_m))
+    }
+
+    /// What filling up a motorcycle, a boat or an aircraft costs now, in
+    /// cents.
+    pub(super) fn craft_filling_cents(&self, unit: &CraftUnit) -> i64 {
+        let rules = &self.garage.fuel;
+        rules.price_cents(unit.tank_l(rules).unwrap_or(0.0) * (1.0 - unit.fuel))
+    }
+
+    /// Acts on a line chosen with no panel open: 3 fills up what a player
+    /// sits on, if it stands still at a pump and they can pay.
+    pub(super) fn choose_aboard(
+        &mut self,
+        peer: PeerId,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let index = self.players.get(&peer).and_then(|player| player.riding);
+        let Some((index, unit)) = index.and_then(|i| Some((i, self.crafts.get(i)?))) else {
+            return;
+        };
+        let stands = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
+        if line != 2 || !stands || !self.can_fill_craft_up(unit) {
+            return;
+        }
+        let price = self.craft_filling_cents(unit);
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.crafts.get_mut(index))
+        else {
+            return;
+        };
+        if player.inventory.pay(price).is_err() {
+            return;
+        }
+        unit.fuel = 1.0;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a player paid {} to fill up what they ride",
+                ow_inventory::money_text(price)
+            ),
+        );
+    }
+
+    /// The car a player with their hands free stands nearest and can reach.
+    /// One parked at the kerb becomes a car like the player's own.
+    fn car_at_hand(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> Option<usize> {
+        let player = self
+            .players
+            .get(&peer)
+            .filter(|player| Self::has_hands_free(player))?;
+        let here = player.place.to_ecef();
+        let own = self
+            .cars
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| !unit.gone)
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let parked = self
+            .kerb
+            .in_reach(here)
+            .filter(|(_, far)| own.is_none_or(|(_, nearest)| *far < nearest));
+        match parked {
+            Some((key, _)) => self.wake(key, context),
+            None => own.map(|(index, _)| index),
+        }
+    }
+
+    /// Uses up one of an item, if the player has any.
+    fn uses_up(&mut self, peer: PeerId, item: &Item) -> bool {
+        self.players.get_mut(&peer).is_some_and(|player| {
+            player
+                .inventory
+                .use_item(&item.id, &self.town.catalogue)
+                .is_ok()
+        })
+    }
+
+    /// What with a tank a player rides or flies, or the nearest
+    /// that they stand by when no car is nearer.
+    fn tank_at_hand(&self, player: &Player) -> Option<usize> {
+        if player.riding.is_some() {
+            return player.riding;
+        }
+        let rules = &self.garage.fuel;
+        let here = player.place.to_ecef();
+        let (index, far) = self
+            .crafts
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| unit.rider.is_none() && unit.tank_l(rules).is_some())
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .filter(|(_, far)| *far <= CAR_REACH_M && Self::has_hands_free(player))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let own = self.cars.iter().filter(|unit| !unit.gone);
+        let car_m = own
+            .map(|unit| unit.place.to_ecef().distance(here))
+            .chain(self.kerb.in_reach(here).map(|(_, far)| far))
+            .fold(f64::INFINITY, f64::min);
+        (far < car_m).then_some(index)
+    }
+
+    /// Pours a can of petrol into the motorcycle, boat or aircraft with a
+    /// number.
+    /// Returns what to say about it.
+    fn pour_into_craft(&mut self, peer: PeerId, index: usize, item: &Item, litres: f64) -> String {
+        let name = &item.name;
+        let rules = self.garage.fuel;
+        let unit = self.crafts.get(index);
+        let Some(holds_l) = unit.and_then(|unit| unit.tank_l(&rules)) else {
+            return format!("{name}: this burns no petrol.");
+        };
+        if unit.is_none_or(|unit| unit.fuel >= FULL_ENOUGH) {
+            return format!("{name}: the tank is full already.");
+        }
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        let Some(unit) = self.crafts.get_mut(index) else {
+            return String::new();
+        };
+        unit.fuel = (unit.fuel + litres.max(0.0) / holds_l).min(1.0);
+        format!(
+            "{name}: poured in. The tank is {:.0}% full.",
+            unit.fuel * 100.0
+        )
+    }
+
+    /// Pours a can of petrol into what a player rides, or the car, motorcycle
+    /// or boat they stand by. Returns what to say about it.
+    pub(super) fn pour_by_hand(
+        &mut self,
+        peer: PeerId,
+        item: &Item,
+        litres: f64,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let name = &item.name;
+        let craft = self.players.get(&peer).and_then(|p| self.tank_at_hand(p));
+        if let Some(index) = craft {
+            return self.pour_into_craft(peer, index, item, litres);
+        }
+        let Some(index) = self.car_at_hand(peer, context) else {
+            return format!("{name}: for anything with a tank. Stand by one with your hands free.");
+        };
+        let rules = self.garage.fuel;
+        let unit = self.cars.get(index);
+        if unit.is_some_and(|unit| unit.electric) {
+            return format!(
+                "{name}: this car is electric. It is charged at a street light with a box on its post."
+            );
+        }
+        if unit.is_none_or(|unit| unit.fuel >= FULL_ENOUGH) {
+            return format!("{name}: the tank is full already.");
+        }
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        let Some(unit) = self.cars.get_mut(index) else {
+            return String::new();
+        };
+        unit.fuel = (unit.fuel + litres.max(0.0) / rules.tank()).min(1.0);
+        format!(
+            "{name}: poured in. The tank is {:.0}% full.",
+            unit.fuel * 100.0
+        )
+    }
+
+    /// Fits a better part to the car a player stands by. Returns what to say
+    /// about it.
+    pub(super) fn tune_by_hand(
+        &mut self,
+        peer: PeerId,
+        item: &Item,
+        part: CarPart,
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let name = &item.name;
+        let Some(index) = self.car_at_hand(peer, context) else {
+            return format!("{name}: for a car. Stand by one with your hands free.");
+        };
+        let Some(unit) = self.cars.get(index) else {
+            return String::new();
+        };
+        let was_flat = part == CarPart::Tyres && has_flat_tyres(unit.stages);
+        let mut fit = unit.fit();
+        if was_flat {
+            fit.stages = with_tyres_flat(fit.stages, false);
+        }
+        let most = self.garage.tune.most();
+        let place = CarPart::ALL.iter().position(|other| *other == part);
+        let Some(stage) = place.and_then(|place| fit.stages.get_mut(place)) else {
+            return String::new();
+        };
+        if *stage >= most && !was_flat {
+            return format!("{name}: the car's {} cannot be made better.", part.word());
+        }
+        // New tyres for flat ones will do at the last stage too.
+        *stage = (*stage + 1).min(most);
+        let now = *stage;
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        self.fit_car(index, fit);
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a player tuned a car's {} to stage {now} of {most}",
+                part.word()
+            ),
+        );
+        format!("{name}: fitted. Stage {now} of {most}.")
+    }
+
+    /// What mending a car would cost now, in cents.
+    pub(super) fn mending_cents(&self, unit: &CarUnit) -> i64 {
+        let tonnes = self.car_rules.mass_kg / 1_000.0;
+        let tyres = if has_flat_tyres(unit.stages) {
+            TYRES_DOLLARS
+        } else {
+            0.0
+        };
+        let body = self.damage.rules.repair_dollars_per_tonne * tonnes * (1.0 - unit.health);
+        ((body + tyres) * 100.0).round().max(0.0) as i64
+    }
+
+    /// Acts on a choice made at a car: 1 gets in, 2 has it mended
+    /// and 3 has it filled up.
+    pub(super) fn choose_at_car(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        match line {
+            0 => self.enter_car(peer, index, context),
+            1 => {
+                let Some(unit) = self.cars.get(index) else {
+                    return;
+                };
+                let price = self.mending_cents(unit);
+                let (Some(player), Some(unit)) =
+                    (self.players.get_mut(&peer), self.cars.get_mut(index))
+                else {
+                    return;
+                };
+                if unit.mending || unit.is_sound() {
+                    return;
+                }
+                if player.inventory.pay(price).is_ok() {
+                    unit.mending = true;
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "a player paid {} to have a car at {:.0}% mended",
+                            ow_inventory::money_text(price),
+                            unit.health * 100.0
+                        ),
+                    );
+                }
+            }
+            2 => self.fill_up(peer, index, context),
+            _ => {}
+        }
+    }
+
+    /// The lines of the panel a player sees at a car.
+    pub(super) fn car_panel_lines(&self, player: &Player, index: usize) -> Vec<String> {
+        let Some(unit) = self.cars.get(index) else {
+            return Vec::new();
+        };
+        let money = ow_inventory::money_text(player.inventory.money_cents);
+        let price = self.mending_cents(unit);
+        let state = if unit.health <= 0.0 {
+            "The car is wrecked".to_owned()
+        } else if has_flat_tyres(unit.stages) {
+            "The car's tyres are flat".to_owned()
+        } else {
+            // Rounded down, so that it reads 100% only when it is whole.
+            format!(
+                "The car has {:.0}% of its strength",
+                (unit.health * 100.0).floor()
+            )
+        };
+        let mend = if unit.mending {
+            "2 It is being mended: stand clear".to_owned()
+        } else if unit.is_sound() {
+            "2 It is as good as new".to_owned()
+        } else if player.inventory.money_cents < price {
+            format!(
+                "2 Mend it: {} (you cannot pay)",
+                ow_inventory::money_text(price)
+            )
+        } else {
+            format!("2 Mend it: {}", ow_inventory::money_text(price))
+        };
+        let mut lines = vec![
+            format!("{state}. You have {money}."),
+            "1 Get in".to_owned(),
+            mend,
+        ];
+        lines.extend(self.pump_line(index, player.inventory.money_cents));
+        lines.push("0 Leave".to_owned());
+        lines
+    }
+
+    /// Gives a car another colour. It stays the kind of car it was.
+    pub(super) fn paint_car(
+        &mut self,
+        index: usize,
+        rgb: [f32; 3],
+        context: &mut ServerContext<'_>,
+    ) {
+        let Some(unit) = self.cars.get_mut(index) else {
+            return;
+        };
+        unit.look.now_rgb = rgb;
+        if let Some(Appearance::Figure { color, .. }) =
+            context.world.get_mut::<Appearance>(unit.entity)
+        {
+            *color = super::opaque(rgb);
+        }
+    }
+
+    /// Paints the nearest car a player stands by with `item`, which is used
+    /// up. Returns what to say about it.
+    pub(super) fn paint_by_hand(
+        &mut self,
+        peer: PeerId,
+        item: &Item,
+        rgb: [f32; 3],
+        context: &mut ServerContext<'_>,
+    ) -> String {
+        let name = &item.name;
+        let Some(index) = self.car_at_hand(peer, context) else {
+            return format!("{name}: for a car. Stand by one with your hands free.");
+        };
+        if self
+            .cars
+            .get(index)
+            .is_some_and(|unit| unit.look.now_rgb == rgb)
+        {
+            return format!("{name}: the car is that colour already.");
+        }
+        if !self.uses_up(peer, item) {
+            return format!("{name}: you have none.");
+        }
+        self.paint_car(index, rgb, context);
+        self.equipment.watch.cars_painted += 1;
+        format!("{name}: sprayed on. The car looks like new.")
+    }
+}

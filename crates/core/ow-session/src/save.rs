@@ -1,0 +1,709 @@
+//! A saved game: what must be kept to carry on a session another day.
+
+use crate::company::{KeptCompanion, read_company, write_company};
+use crate::craft::{KeptCraft, read_crafts, write_crafts};
+use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::fit::CarFit;
+use crate::home::{KeptHome, read_homes, write_homes};
+use crate::look::CarLook;
+use crate::opinion::{read_regard, write_regard};
+use ow_destruction::{DamageBook, DamageError};
+use ow_wire::{ByteReader, ByteWriter, WireError};
+
+const SAVE_MAGIC: [u8; 4] = *b"OWSV";
+/// The version written after the magic of a save.
+pub const SAVE_FORMAT_VERSION: u32 = 9;
+/// The oldest version of a save that is still read.
+const OLDEST_SAVE_VERSION: u32 = 1;
+/// The most kinds of thing a save's belongings may list.
+const MAX_STACKS: usize = 4_096;
+/// The most cars besides the first a save may hold.
+pub const MAX_OTHER_CARS: usize = 32;
+/// The least bytes one of them takes: its place, its heading, its health, two
+/// bytes for what may not be known, and its tank and parts.
+const LEAST_CAR_BYTES: usize = 37;
+/// The least bytes one kind of belonging takes.
+const LEAST_STACK_BYTES: usize = 2;
+/// The least bytes the name of one thing in use takes.
+const LEAST_NAME_BYTES: usize = 1;
+
+/// The player's car as it was when the game was saved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SavedCar {
+    /// The car's latitude, in radians.
+    pub latitude_rad: f64,
+    /// The car's longitude, in radians.
+    pub longitude_rad: f64,
+    /// How high the ground or the deck under its wheels is, in metres
+    /// above the ellipsoid. `None` in a save from before heights were kept.
+    pub height_m: Option<f64>,
+    /// The compass direction the car faces, in radians.
+    pub heading_rad: f64,
+    /// The share of its strength the car has left, 0 to 1.
+    pub health: f32,
+    /// What colour it is. `None` in a save from before that was kept.
+    pub look: Option<CarLook>,
+    /// What is in its tank and what has been fitted. As made in a save from
+    /// before that was kept.
+    pub fit: CarFit,
+}
+
+impl SavedCar {
+    fn is_sound(&self) -> bool {
+        self.latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
+            && self.longitude_rad.abs() <= std::f64::consts::PI
+            && self.heading_rad.is_finite()
+            && (0.0..=1.0).contains(&self.health)
+    }
+}
+
+/// A session as it was when it was saved.
+///
+/// It holds the player and what has changed in the world. Everything
+/// else (the ground, the buildings as built, the weather of a moment) is
+/// made again from the tiles, the seed and the clock.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SaveGame {
+    /// The moment in the world, in seconds since 1970 UTC.
+    pub world_seconds: f64,
+    /// The seed of the weather.
+    pub weather_seed: u64,
+    /// The world state the session stands on.
+    pub state: String,
+    /// The player's latitude, in radians.
+    pub latitude_rad: f64,
+    /// The player's longitude, in radians.
+    pub longitude_rad: f64,
+    /// How high the player's feet are, in metres above the ellipsoid.
+    /// `None` in a save from before heights were kept.
+    pub height_m: Option<f64>,
+    /// The compass direction the player faces, in radians.
+    pub facing_rad: f64,
+    /// The player's health, 0 to 1.
+    pub health: f32,
+    /// The player's money, in cents.
+    pub money_cents: i64,
+    /// What the player carries: each kind of thing and how many.
+    pub belongings: Vec<(String, u32)>,
+    /// Which of those things they wear and hold. Empty in a save from
+    /// before that was kept.
+    pub in_use: Vec<String>,
+    /// The errand they are on, if any. `None` in a save from before errands
+    /// were kept.
+    pub errand: Option<KeptErrand>,
+    /// What people think of them: the number each is known by, and from -1
+    /// for the worst to 1. Empty in a save from before that was kept.
+    pub regard: Vec<(u64, f32)>,
+    /// The houses they own. Empty in a save from before that was kept.
+    pub homes: Vec<KeptHome>,
+    /// The people they have hired who are with them. Empty in a save from
+    /// before that was kept.
+    pub company: Vec<KeptCompanion>,
+    /// Everything in the world that is not as built.
+    pub damage: DamageBook,
+    /// The player's car, or `None` in a save from before cars were kept:
+    /// the car is then parked afresh beside the player.
+    pub car: Option<SavedCar>,
+    /// The other cars that are theirs: by the houses they own and near them.
+    /// Empty in a save from before those were kept.
+    pub other_cars: Vec<SavedCar>,
+    /// The motorcycles, boats and aircraft by the houses they own and near
+    /// them. Empty in a save from before those were kept.
+    pub crafts: Vec<KeptCraft>,
+}
+
+/// Why a save could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// The bytes were cut short or malformed.
+    Wire(WireError),
+    /// The damage record inside the save could not be read.
+    Damage(DamageError),
+    /// The bytes read, but a value in them cannot be true.
+    BadValue(&'static str),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Wire(error) => write!(f, "the save could not be read: {error}"),
+            Self::Damage(error) => write!(f, "the save could not be read: {error}"),
+            Self::BadValue(what) => write!(f, "the save holds {what}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+impl From<WireError> for SaveError {
+    fn from(error: WireError) -> Self {
+        Self::Wire(error)
+    }
+}
+
+impl From<DamageError> for SaveError {
+    fn from(error: DamageError) -> Self {
+        Self::Damage(error)
+    }
+}
+
+impl SaveGame {
+    /// The save as bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut to = ByteWriter::new();
+        for byte in SAVE_MAGIC {
+            to.u8(byte);
+        }
+        to.u32(SAVE_FORMAT_VERSION);
+        to.f64(self.world_seconds);
+        to.u64(self.weather_seed);
+        to.string(&self.state);
+        to.f64(self.latitude_rad);
+        to.f64(self.longitude_rad);
+        to.f64(self.facing_rad);
+        to.f32(self.health);
+        to.signed_varint(self.money_cents);
+        to.varint(self.belongings.len() as u64);
+        for (item, count) in &self.belongings {
+            to.string(item);
+            to.varint(u64::from(*count));
+        }
+        self.damage.write(&mut to);
+        to.u8(u8::from(self.car.is_some()));
+        if let Some(car) = &self.car {
+            to.f64(car.latitude_rad);
+            to.f64(car.longitude_rad);
+            to.f64(car.heading_rad);
+            to.f32(car.health);
+        }
+        write_height(&mut to, self.height_m);
+        if let Some(car) = &self.car {
+            write_height(&mut to, car.height_m);
+        }
+        to.varint(self.in_use.len() as u64);
+        for item in &self.in_use {
+            to.string(item);
+        }
+        write_errand(&mut to, self.errand.as_ref());
+        if let Some(car) = &self.car {
+            to.u8(u8::from(car.look.is_some()));
+            if let Some(look) = &car.look {
+                look.write(&mut to);
+            }
+        }
+        write_regard(&mut to, &self.regard);
+        if let Some(car) = &self.car {
+            car.fit.write(&mut to);
+        }
+        write_homes(&mut to, &self.homes);
+        write_company(&mut to, &self.company);
+        write_cars(&mut to, &self.other_cars);
+        write_crafts(&mut to, &self.crafts);
+        to.into_bytes()
+    }
+
+    /// Reads a save back from the bytes [`SaveGame::encode`] made.
+    pub fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
+        let mut from = ByteReader::new(bytes);
+        for byte in SAVE_MAGIC {
+            if from.u8()? != byte {
+                return Err(WireError::WrongMagic.into());
+            }
+        }
+        let version = from.u32()?;
+        if !(OLDEST_SAVE_VERSION..=SAVE_FORMAT_VERSION).contains(&version) {
+            return Err(WireError::UnsupportedVersion(version).into());
+        }
+        let world_seconds = from.f64()?;
+        let weather_seed = from.u64()?;
+        let state = from.string()?.to_owned();
+        let latitude_rad = from.f64()?;
+        let longitude_rad = from.f64()?;
+        let facing_rad = from.f64()?;
+        let health = from.f32()?;
+        let money_cents = from.signed_varint()?;
+        let count = from.count(LEAST_STACK_BYTES)?;
+        if count > MAX_STACKS {
+            return Err(SaveError::BadValue("more belongings than anyone can carry"));
+        }
+        let mut belongings = Vec::with_capacity(count);
+        for _ in 0..count {
+            let item = from.string()?.to_owned();
+            let count = u32::try_from(from.varint()?)
+                .map_err(|_| SaveError::BadValue("more of one thing than can be counted"))?;
+            belongings.push((item, count));
+        }
+        let damage = DamageBook::read(&mut from)?;
+        let mut car = if version >= 2 {
+            match from.u8()? {
+                0 => None,
+                1 => {
+                    let car = SavedCar {
+                        latitude_rad: from.f64()?,
+                        longitude_rad: from.f64()?,
+                        height_m: None,
+                        heading_rad: from.f64()?,
+                        health: from.f32()?,
+                        look: None,
+                        fit: CarFit::default(),
+                    };
+                    if !car.is_sound() {
+                        return Err(SaveError::BadValue("a car that cannot be"));
+                    }
+                    Some(car)
+                }
+                _ => return Err(SaveError::BadValue("a car that is neither there nor not")),
+            }
+        } else {
+            None
+        };
+        let mut height_m = None;
+        if version >= 3 {
+            height_m = read_height(&mut from)?;
+            if let Some(car) = &mut car {
+                car.height_m = read_height(&mut from)?;
+            }
+        }
+        let mut in_use = Vec::new();
+        if version >= 4 {
+            let count = from.count(LEAST_NAME_BYTES)?;
+            if count > MAX_STACKS {
+                return Err(SaveError::BadValue("more in use than anyone can wear"));
+            }
+            for _ in 0..count {
+                in_use.push(from.string()?.to_owned());
+            }
+        }
+        let errand = if version >= 5 {
+            read_errand(&mut from)?.ok_or(SaveError::BadValue("an errand that cannot be"))?
+        } else {
+            None
+        };
+        if let Some(car) = car.as_mut().filter(|_| version >= 5) {
+            car.look = match from.u8()? {
+                0 => None,
+                1 => Some(
+                    CarLook::read(&mut from)?
+                        .ok_or(SaveError::BadValue("a car of no colour there is"))?,
+                ),
+                _ => return Err(SaveError::BadValue("a colour neither there nor not")),
+            };
+        }
+        let regard = if version >= 5 {
+            read_regard(&mut from)?.ok_or(SaveError::BadValue("what nobody can think"))?
+        } else {
+            Vec::new()
+        };
+        if let Some(car) = car.as_mut().filter(|_| version >= 6) {
+            car.fit = CarFit::read(&mut from)?
+                .ok_or(SaveError::BadValue("a tank that is more than full"))?;
+        }
+        let homes = if version >= 6 {
+            read_homes(&mut from)?.ok_or(SaveError::BadValue("a house that cannot be"))?
+        } else {
+            Vec::new()
+        };
+        let company = if version >= 7 {
+            read_company(&mut from)?.ok_or(SaveError::BadValue("company that cannot be"))?
+        } else {
+            Vec::new()
+        };
+        let other_cars = if version >= 7 {
+            read_cars(&mut from)?
+        } else {
+            Vec::new()
+        };
+        let crafts = if version >= 8 {
+            read_crafts(&mut from)?
+                .ok_or(SaveError::BadValue("something to ride that cannot be"))?
+        } else {
+            Vec::new()
+        };
+        if !from.is_finished() {
+            return Err(SaveError::BadValue("bytes after its end"));
+        }
+        let on_the_globe = latitude_rad.abs() <= std::f64::consts::FRAC_PI_2
+            && longitude_rad.abs() <= std::f64::consts::PI;
+        if !on_the_globe || !world_seconds.is_finite() || !facing_rad.is_finite() {
+            return Err(SaveError::BadValue("a place or a moment that cannot be"));
+        }
+        if !(0.0..=1.0).contains(&health) {
+            return Err(SaveError::BadValue("health outside 0 to 1"));
+        }
+        Ok(Self {
+            world_seconds,
+            weather_seed,
+            state,
+            latitude_rad,
+            longitude_rad,
+            height_m,
+            facing_rad,
+            health,
+            money_cents,
+            belongings,
+            in_use,
+            errand,
+            regard,
+            homes,
+            company,
+            damage,
+            car,
+            other_cars,
+            crafts,
+        })
+    }
+}
+
+/// Writes the cars that are someone's besides the first.
+fn write_cars(to: &mut ByteWriter, cars: &[SavedCar]) {
+    let cars = &cars[..cars.len().min(MAX_OTHER_CARS)];
+    to.varint(cars.len() as u64);
+    for car in cars {
+        to.f64(car.latitude_rad);
+        to.f64(car.longitude_rad);
+        write_height(to, car.height_m);
+        to.f64(car.heading_rad);
+        to.f32(car.health);
+        to.u8(u8::from(car.look.is_some()));
+        if let Some(look) = &car.look {
+            look.write(to);
+        }
+        car.fit.write(to);
+    }
+}
+
+/// Reads the cars that are someone's besides the first.
+fn read_cars(from: &mut ByteReader<'_>) -> Result<Vec<SavedCar>, SaveError> {
+    const CANNOT_BE: SaveError = SaveError::BadValue("a car that cannot be");
+    let count = from.count(LEAST_CAR_BYTES)?;
+    if count > MAX_OTHER_CARS {
+        return Err(SaveError::BadValue("more cars than anyone keeps"));
+    }
+    let mut cars = Vec::with_capacity(count);
+    for _ in 0..count {
+        let car = SavedCar {
+            latitude_rad: from.f64()?,
+            longitude_rad: from.f64()?,
+            height_m: read_height(from)?,
+            heading_rad: from.f64()?,
+            health: from.f32()?,
+            look: match from.u8()? {
+                0 => None,
+                1 => Some(CarLook::read(from)?.ok_or(CANNOT_BE)?),
+                _ => return Err(CANNOT_BE),
+            },
+            fit: CarFit::read(from)?.ok_or(CANNOT_BE)?,
+        };
+        if !car.is_sound() {
+            return Err(CANNOT_BE);
+        }
+        cars.push(car);
+    }
+    Ok(cars)
+}
+
+/// Writes a height that may not be known.
+fn write_height(to: &mut ByteWriter, height_m: Option<f64>) {
+    to.u8(u8::from(height_m.is_some()));
+    if let Some(height_m) = height_m {
+        to.f64(height_m);
+    }
+}
+
+/// Reads a height that may not be known.
+fn read_height(from: &mut ByteReader<'_>) -> Result<Option<f64>, SaveError> {
+    match from.u8()? {
+        0 => Ok(None),
+        1 => {
+            let height_m = from.f64()?;
+            if height_m.is_finite() {
+                Ok(Some(height_m))
+            } else {
+                Err(SaveError::BadValue("a height that cannot be"))
+            }
+        }
+        _ => Err(SaveError::BadValue("a height neither known nor unknown")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handover::RideKind;
+    use ow_destruction::{Condition, ObjectKey, ObjectKind};
+    use ow_geo::TileId;
+
+    fn sample() -> SaveGame {
+        let mut damage = DamageBook::new();
+        let mut felled = Condition::AS_BUILT;
+        felled.hit(1.0);
+        damage.set(
+            TileId {
+                level: 15,
+                x: 11_000,
+                y: 22_000,
+            },
+            ObjectKey::new(ObjectKind::Tree, 7),
+            felled,
+        );
+        SaveGame {
+            world_seconds: 1_707_120_000.5,
+            weather_seed: 2024,
+            state: "base".to_owned(),
+            latitude_rad: 0.5936,
+            longitude_rad: -2.0682,
+            height_m: Some(7.2),
+            facing_rad: 1.25,
+            health: 0.75,
+            money_cents: -1_250,
+            belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
+            in_use: vec!["sun-hat".to_owned()],
+            errand: Some(KeptErrand {
+                asked_by: 77,
+                shop: "Palm Kite Cafe".to_owned(),
+                latitude_rad: 0.5938,
+                longitude_rad: -2.0681,
+                height_m: 8.0,
+                pays_cents: 850,
+                left_s: 240.0,
+            }),
+            regard: vec![(5, -0.6), (77, 0.4)],
+            company: vec![KeptCompanion {
+                id: 5,
+                left_s: 240.0,
+            }],
+            homes: vec![KeptHome {
+                latitude_rad: 0.5936,
+                longitude_rad: -2.0684,
+                height_m: 9.5,
+                paid_cents: 84_000,
+                stored: vec![("bat".to_owned(), 1)],
+            }],
+            damage,
+            crafts: vec![KeptCraft {
+                kind: RideKind::Motorcycle,
+                latitude_rad: 0.5937,
+                longitude_rad: -2.0681,
+                height_m: Some(12.0),
+                heading_rad: 0.5,
+                fuel: 0.6,
+            }],
+            other_cars: vec![SavedCar {
+                latitude_rad: 0.5937,
+                longitude_rad: -2.068,
+                height_m: Some(12.5),
+                heading_rad: 1.0,
+                health: 0.9,
+                look: None,
+                fit: CarFit::default(),
+            }],
+            car: Some(SavedCar {
+                latitude_rad: 0.5937,
+                longitude_rad: -2.0683,
+                height_m: Some(1.5),
+                heading_rad: 2.5,
+                health: 0.4,
+                look: Some(CarLook {
+                    made_rgb: [0.6, 0.1, 0.1],
+                    now_rgb: [0.1, 0.2, 0.5],
+                }),
+                fit: CarFit {
+                    fuel: 0.35,
+                    stages: [1, 0, 2],
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn a_save_reads_back_the_same() {
+        let save = sample();
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
+
+    #[test]
+    fn a_cut_or_wrong_save_is_refused_and_never_panics() {
+        let bytes = sample().encode();
+        for cut in 0..bytes.len() {
+            assert!(SaveGame::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut longer = bytes.clone();
+        longer.push(1);
+        assert!(SaveGame::decode(&longer).is_err());
+        assert_eq!(
+            SaveGame::decode(b"OWPS\x01\x00\x00\x00"),
+            Err(SaveError::Wire(WireError::WrongMagic))
+        );
+        let mut off = sample();
+        off.latitude_rad = 4.0;
+        assert!(matches!(
+            SaveGame::decode(&off.encode()),
+            Err(SaveError::BadValue(_))
+        ));
+        let mut ill = sample();
+        ill.health = 1.5;
+        assert!(SaveGame::decode(&ill.encode()).is_err());
+    }
+
+    /// The byte the count of nothing to ride takes, which came with version 8.
+    const CRAFT_BYTES: usize = 1;
+    /// The bytes the counts of nobody along and of no other cars take, which
+    /// came with version 7, and all that has come since.
+    const COMPANY_BYTES: usize = 2 + CRAFT_BYTES;
+    /// The bytes a car's tank and its parts take, and the count of no houses,
+    /// which came with version 6, and all that has come since.
+    const FIT_BYTES: usize = 8 + COMPANY_BYTES;
+
+    #[test]
+    fn a_save_from_before_motorcycles_were_kept_still_reads() {
+        let mut save = sample();
+        save.crafts.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - CRAFT_BYTES);
+        bytes[4..8].copy_from_slice(&7_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
+    fn a_save_from_before_company_was_kept_still_reads() {
+        let mut save = sample();
+        save.company.clear();
+        save.other_cars.clear();
+        save.crafts.clear();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - COMPANY_BYTES);
+        bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
+    fn a_save_from_before_tanks_were_kept_still_reads() {
+        let mut save = sample();
+        save.homes.clear();
+        save.company.clear();
+        save.other_cars.clear();
+        save.crafts.clear();
+        if let Some(car) = &mut save.car {
+            car.fit = CarFit::default();
+        }
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - FIT_BYTES);
+        bytes[4..8].copy_from_slice(&5_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+        let mut odd = sample();
+        for car in &mut odd.other_cars {
+            car.health = -0.5;
+        }
+        assert!(SaveGame::decode(&odd.encode()).is_err());
+        let mut odd = sample();
+        if let Some(car) = &mut odd.car {
+            car.fit.fuel = 1.5;
+        }
+        assert!(SaveGame::decode(&odd.encode()).is_err());
+    }
+
+    /// Takes out what else came with errands and since: the car's colour
+    /// and what people think, which leave a byte each, and what is in the
+    /// car.
+    fn forget_the_rest(save: &mut SaveGame) {
+        save.regard.clear();
+        save.homes.clear();
+        save.company.clear();
+        save.other_cars.clear();
+        save.crafts.clear();
+        if let Some(car) = &mut save.car {
+            car.look = None;
+            car.fit = CarFit::default();
+        }
+    }
+
+    #[test]
+    fn a_save_from_before_errands_were_kept_still_reads() {
+        let mut save = sample();
+        save.errand = None;
+        forget_the_rest(&mut save);
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 3 - FIT_BYTES);
+        bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
+    fn a_save_from_before_things_were_in_use_still_reads() {
+        let mut save = sample();
+        save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 4 - FIT_BYTES);
+        bytes[4..8].copy_from_slice(&3_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
+
+    #[test]
+    fn a_save_from_before_heights_were_kept_still_reads() {
+        let mut save = sample();
+        save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
+        save.height_m = None;
+        if let Some(car) = &mut save.car {
+            car.height_m = None;
+        }
+        // A version 2 save is a newer one without what is in the car and
+        // without the last six bytes before it, which say whether the heights are known, what is in use, whether
+        // there is an errand, what colour the car is and what people think.
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 6 - FIT_BYTES);
+        bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+        let mut odd = sample();
+        odd.height_m = Some(f64::NAN);
+        assert!(SaveGame::decode(&odd.encode()).is_err());
+    }
+
+    #[test]
+    fn a_save_from_before_cars_were_kept_still_reads() {
+        let mut save = sample();
+        save.in_use.clear();
+        save.errand = None;
+        forget_the_rest(&mut save);
+        save.car = None;
+        save.height_m = None;
+        // A version 1 save is a newer one without the last nine bytes,
+        // which say whether there is a car, whether the height is known, what
+        // is in use, whether there is an errand, what people think, what
+        // houses there are, who is along, what other cars there are and what there is to
+        // ride.
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - 9);
+        bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        // A car with more than its whole strength is refused.
+        save.car = Some(SavedCar {
+            latitude_rad: 0.5,
+            longitude_rad: 0.5,
+            height_m: None,
+            heading_rad: 0.0,
+            health: 1.5,
+            look: None,
+            fit: CarFit::default(),
+        });
+        assert!(SaveGame::decode(&save.encode()).is_err());
+        let bytes = SaveGame {
+            car: None,
+            other_cars: Vec::new(),
+            crafts: Vec::new(),
+            height_m: None,
+            in_use: Vec::new(),
+            errand: None,
+            regard: Vec::new(),
+            homes: Vec::new(),
+            company: Vec::new(),
+            ..sample()
+        }
+        .encode();
+        assert_eq!(bytes[bytes.len() - 5..], [0, 0, 0, 0, 0]);
+        assert_eq!(SaveGame::decode(&bytes).map(|save| save.car), Ok(None));
+    }
+}

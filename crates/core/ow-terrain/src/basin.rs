@@ -1,0 +1,589 @@
+//! Pools, fountains and ponds: openings in the ground that hold still water.
+
+use crate::{TerrainTile, TerrainTileError};
+use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_math::DVec3;
+use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
+use ow_wire::{ByteReader, ByteWriter};
+
+/// Corners are stored in steps of this share of a tile's side: a centimetre in the finest.
+const STEPS: f64 = 65_536.0;
+/// Heights are stored as whole centimetres.
+const CENTIMETRES_PER_METRE: f64 = 100.0;
+/// The most corners an outline may have.
+const MAX_CORNERS: u64 = 4096;
+/// How wide the rim of a pool is, and how far the bank of a pond reaches, in metres.
+const RIM_WIDE_M: f64 = 0.4;
+const BANK_WIDE_M: f64 = 0.9;
+/// How far the rim of a pool stands over its water, in metres.
+const RIM_OVER_M: f64 = 0.12;
+/// How far the outer side of a rim goes into the ground, and over the ground where that is
+/// higher, in metres.
+const RIM_INTO_M: f64 = 0.4;
+const OVER_GROUND_M: f64 = 0.03;
+/// The colours of what a pool, a fountain and a pond are made of, as linear red, green,
+/// blue and alpha.
+const TILES: [f32; 4] = [0.36, 0.62, 0.68, 1.0];
+const RIM: [f32; 4] = [0.55, 0.52, 0.45, 1.0];
+const STONE: [f32; 4] = [0.4, 0.38, 0.34, 1.0];
+const BANK: [f32; 4] = [0.13, 0.11, 0.065, 1.0];
+const MUD: [f32; 4] = [0.05, 0.05, 0.03, 1.0];
+
+/// What sort of water it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasinKind {
+    /// A swimming pool, with a rim of stone.
+    Pool,
+    /// The basin of a fountain.
+    Fountain,
+    /// A pond, a lake or a reservoir, with a bank of earth.
+    Pond,
+}
+
+impl BasinKind {
+    const ALL: [Self; 3] = [Self::Pool, Self::Fountain, Self::Pond];
+
+    fn has_rim(self) -> bool {
+        self != Self::Pond
+    }
+}
+
+/// A corner of the outline of the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BasinCorner {
+    /// How far east it is, as a share of the tile's side: 0 at the west edge and 1 at the
+    /// east. It may lie outside the tile.
+    pub u: f64,
+    /// How far north, in the same way.
+    pub v: f64,
+    /// The height of the ground there, in metres above the ellipsoid.
+    pub ground_m: f64,
+}
+
+/// A pool, a fountain or a pond.
+///
+/// A tile holds each that reaches into it, whole, so that every tile can be made without
+/// looking at another. The one that has its first corner draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Basin {
+    /// What sort it is.
+    pub kind: BasinKind,
+    /// The outline of the water, counter-clockwise seen from above.
+    pub corners: Vec<BasinCorner>,
+    /// How high the water stands, in metres above the ellipsoid.
+    pub level_m: f64,
+    /// How deep it is, in metres.
+    pub depth_m: f64,
+}
+
+/// What there is at a place in or beside the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Footing {
+    /// The height of the floor, or of the rim, in metres above the ellipsoid.
+    pub floor_m: f64,
+    /// How high the water stands over it, in metres above the ellipsoid. `None` on the
+    /// rim.
+    pub water_m: Option<f64>,
+}
+
+/// The size of a tile, for measuring in it in metres from its south-west corner.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Site {
+    east_m: f64,
+    north_m: f64,
+    id: TileId,
+}
+
+type At = (f64, f64);
+
+impl Site {
+    pub(crate) fn of(id: TileId) -> Self {
+        let bounds = id.bounds();
+        Self {
+            east_m: bounds.width_rad() * MEAN_RADIUS_M * bounds.center().latitude_rad.cos(),
+            north_m: bounds.height_rad() * MEAN_RADIUS_M,
+            id,
+        }
+    }
+
+    pub(crate) fn at(&self, u: f64, v: f64) -> At {
+        (u * self.east_m, v * self.north_m)
+    }
+
+    pub(crate) fn reach(&self) -> [f64; 4] {
+        [0.0, 0.0, self.east_m, self.north_m]
+    }
+
+    fn place(&self, at: At, height_m: f64) -> Geodetic {
+        let bounds = self.id.bounds();
+        Geodetic::new(
+            bounds.south_rad + bounds.height_rad() * at.1 / self.north_m,
+            bounds.west_rad + bounds.width_rad() * at.0 / self.east_m,
+            height_m,
+        )
+    }
+}
+
+/// How far a place is from the line between two others, in metres.
+fn from_line_m(at: At, a: At, b: At) -> f64 {
+    let (along, from) = ((b.0 - a.0, b.1 - a.1), (at.0 - a.0, at.1 - a.1));
+    let length2 = along.0 * along.0 + along.1 * along.1;
+    let share = if length2 > 0.0 {
+        ((from.0 * along.0 + from.1 * along.1) / length2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (from.0 - along.0 * share).hypot(from.1 - along.1 * share)
+}
+
+impl Basin {
+    fn outline(&self, site: &Site) -> Vec<At> {
+        let corner = |corner: &BasinCorner| site.at(corner.u, corner.v);
+        self.corners.iter().map(corner).collect()
+    }
+
+    /// The outline so many metres further out.
+    fn grown(outline: &[At], by_m: f64) -> Vec<At> {
+        let count = outline.len();
+        let corner = |index: usize| {
+            outline
+                .get(index % count.max(1))
+                .copied()
+                .unwrap_or_default()
+        };
+        let outward = |a: At, b: At| {
+            let (east, north) = (b.0 - a.0, b.1 - a.1);
+            let length = east.hypot(north).max(1e-9);
+            (north / length, -east / length)
+        };
+        (0..count)
+            .map(|index| {
+                let (before, here, after) =
+                    (corner(index + count - 1), corner(index), corner(index + 1));
+                let (one, two) = (outward(before, here), outward(here, after));
+                let sum = (one.0 + two.0, one.1 + two.1);
+                // At a sharp corner no further out than twice as far.
+                let along = (1.0 + one.0 * two.0 + one.1 * two.1).max(0.5);
+                (here.0 + sum.0 / along * by_m, here.1 + sum.1 / along * by_m)
+            })
+            .collect()
+    }
+
+    /// The outline of what is cut out of the ground, in metres from the tile's south-west
+    /// corner, counter-clockwise.
+    pub(crate) fn opening(&self, site: &Site) -> Vec<At> {
+        let outline = self.outline(site);
+        if self.kind.has_rim() {
+            Self::grown(&outline, RIM_WIDE_M)
+        } else {
+            outline
+        }
+    }
+
+    /// How high the rim of a pool is, in metres above the ellipsoid.
+    pub fn rim_m(&self) -> f64 {
+        self.level_m + RIM_OVER_M
+    }
+
+    pub(crate) fn footing_at(&self, site: &Site, u: f64, v: f64) -> Option<Footing> {
+        let at = site.at(u, v);
+        let outline = self.outline(site);
+        if holds_point(&outline, at) {
+            return Some(Footing {
+                floor_m: self.level_m - self.depth_m,
+                water_m: Some(self.level_m),
+            });
+        }
+        let last = outline.last().copied()?;
+        let edges = std::iter::once(last).chain(outline.iter().copied());
+        let on_rim = self.kind.has_rim()
+            && edges
+                .zip(outline.iter().copied())
+                .any(|(a, b)| from_line_m(at, a, b) < RIM_WIDE_M);
+        on_rim.then(|| Footing {
+            floor_m: self.rim_m(),
+            water_m: None,
+        })
+    }
+
+    pub(crate) fn write(&self, w: &mut ByteWriter) {
+        let kind = BasinKind::ALL.iter().position(|kind| *kind == self.kind);
+        w.u8(kind.unwrap_or(0) as u8);
+        let centimetres = |metres: f64| (metres * CENTIMETRES_PER_METRE).round() as i64;
+        w.signed_varint(centimetres(self.level_m));
+        w.signed_varint(centimetres(self.depth_m));
+        w.varint(self.corners.len() as u64);
+        let mut before = [0_i64; 3];
+        for corner in &self.corners {
+            let now = [
+                (corner.u * STEPS).round() as i64,
+                (corner.v * STEPS).round() as i64,
+                centimetres(corner.ground_m),
+            ];
+            for (now, before) in now.iter().zip(before) {
+                w.signed_varint(now - before);
+            }
+            before = now;
+        }
+    }
+
+    pub(crate) fn read(r: &mut ByteReader<'_>) -> Result<Self, TerrainTileError> {
+        let kind = BasinKind::ALL
+            .get(usize::from(r.u8()?))
+            .copied()
+            .ok_or(TerrainTileError::BadBasin)?;
+        let level_m = r.signed_varint()? as f64 / CENTIMETRES_PER_METRE;
+        let depth_m = r.signed_varint()? as f64 / CENTIMETRES_PER_METRE;
+        let count = r.varint()?;
+        if !(3..=MAX_CORNERS).contains(&count) {
+            return Err(TerrainTileError::BadBasin);
+        }
+        let mut before = [0_i64; 3];
+        let mut corners = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            for part in &mut before {
+                *part = part.saturating_add(r.signed_varint()?);
+            }
+            let [u, v, ground] = before.map(|part| part as f64);
+            corners.push(BasinCorner {
+                u: u / STEPS,
+                v: v / STEPS,
+                ground_m: ground / CENTIMETRES_PER_METRE,
+            });
+        }
+        Ok(Self {
+            kind,
+            corners,
+            level_m,
+            depth_m,
+        })
+    }
+}
+
+/// The floors, sides and rims of the pools and ponds of a tile, and their water.
+///
+/// Positions are metres from `center` in the Earth-centred frame's orientation, as in a
+/// [`crate::TerrainMesh`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BasinMesh {
+    /// The point the positions are relative to, in Earth-centred metres.
+    pub center: DVec3,
+    /// What is solid.
+    pub solid: BasinPart,
+    /// The surface of the clear water of pools and fountains.
+    pub clear: BasinPart,
+    /// The surface of the water of ponds, which hides what is under it.
+    pub murky: BasinPart,
+}
+
+/// Triangles with a colour at each vertex.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BasinPart {
+    /// Vertex positions, in metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit surface normals, one for each vertex.
+    pub normals: Vec<[f32; 3]>,
+    /// Linear red, green, blue and alpha, one for each vertex.
+    pub colors: Vec<[f32; 4]>,
+    /// How far east and north of the south-west corner of the tile each vertex is, in
+    /// metres, for a pattern on the water.
+    pub flat_m: Vec<[f32; 2]>,
+    /// Triangles as triples of vertex indices, counter-clockwise from the side they face.
+    pub indices: Vec<u32>,
+}
+
+/// A part being made.
+struct Maker<'a> {
+    site: &'a Site,
+    center: DVec3,
+    part: &'a mut BasinPart,
+}
+
+impl Maker<'_> {
+    fn point(&self, (at, height_m): (At, f64)) -> DVec3 {
+        self.site.place(at, height_m).to_ecef() - self.center
+    }
+
+    /// Adds a flat piece with four corners, counter-clockwise from the side it faces.
+    fn quad(&mut self, corners: [(At, f64); 4], color: [f32; 4]) {
+        let places = corners.map(|(at, _)| at);
+        let points = corners.map(|corner| self.point(corner));
+        let [a, b, c, d] = points;
+        let normal = (c - a).cross(d - b).normalize_or(DVec3::ZERO);
+        if normal == DVec3::ZERO {
+            return;
+        }
+        let base = self.part.positions.len() as u32;
+        for (point, at) in points.into_iter().zip(places) {
+            self.push((point, at), normal, color);
+        }
+        self.part
+            .indices
+            .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+    }
+
+    /// Adds a level piece at a height in metres.
+    fn level(&mut self, outline: &[At], height_m: f64, color: [f32; 4]) {
+        let base = self.part.positions.len() as u32;
+        for at in outline {
+            let place = self.site.place(*at, height_m);
+            let point = place.to_ecef() - self.center;
+            self.push((point, *at), LocalFrame::at(place).up, color);
+        }
+        for triangle in triangulate(outline) {
+            self.part
+                .indices
+                .extend(triangle.map(|corner| base + corner as u32));
+        }
+    }
+
+    fn push(&mut self, (point, at): (DVec3, At), normal: DVec3, color: [f32; 4]) {
+        self.part.flat_m.push([at.0 as f32, at.1 as f32]);
+        self.part.positions.push(point.as_vec3().to_array());
+        self.part.normals.push(normal.as_vec3().to_array());
+        self.part.colors.push(color);
+    }
+}
+
+/// Adds what is solid of one, given its outline and the outline of its rim or bank.
+fn add_solid(maker: &mut Maker<'_>, basin: &Basin, inner: &[At], outer: &[At]) {
+    let (side, top) = match basin.kind {
+        BasinKind::Pool => (TILES, RIM),
+        BasinKind::Fountain => (STONE, STONE),
+        BasinKind::Pond => (MUD, BANK),
+    };
+    let floor_m = basin.level_m - basin.depth_m;
+    maker.level(inner, floor_m, side);
+    let count = basin.corners.len();
+    let corners = basin.corners.iter().zip(inner).zip(outer);
+    let next = corners.clone().skip(1).chain(corners.clone().take(1));
+    for (((from, a), a_out), ((to, b), b_out)) in corners.zip(next).take(count) {
+        let ground = (from.ground_m, to.ground_m);
+        // How high the inner and the outer edge of the rim or bank is, at either end.
+        let (edge, out) = if basin.kind.has_rim() {
+            let rim_m = basin.rim_m();
+            ((rim_m, rim_m), (rim_m, rim_m))
+        } else {
+            let over = |ground_m: f64| ground_m.max(basin.level_m) + OVER_GROUND_M;
+            let edge = (over(ground.0), over(ground.1));
+            (
+                edge,
+                (edge.0 - 3.0 * OVER_GROUND_M, edge.1 - 3.0 * OVER_GROUND_M),
+            )
+        };
+        maker.quad(
+            [(*b, floor_m), (*a, floor_m), (*a, edge.0), (*b, edge.1)],
+            side,
+        );
+        maker.quad(
+            [(*a_out, out.0), (*b_out, out.1), (*b, edge.1), (*a, edge.0)],
+            top,
+        );
+        if !basin.kind.has_rim() {
+            continue;
+        }
+        // Outside, down into the ground, or up to where it is higher.
+        let low = (
+            out.0.min(ground.0) - RIM_INTO_M,
+            out.1.min(ground.1) - RIM_INTO_M,
+        );
+        let high = |rim_m: f64, ground_m: f64| {
+            if ground_m > rim_m {
+                ground_m + OVER_GROUND_M
+            } else {
+                rim_m
+            }
+        };
+        let high = (high(out.0, ground.0), high(out.1, ground.1));
+        let is_dug_in = ground.0 + ground.1 > out.0 + out.1;
+        let outside = [
+            (*a_out, low.0),
+            (*b_out, low.1),
+            (*b_out, high.1),
+            (*a_out, high.0),
+        ];
+        let [one, two, three, four] = outside;
+        maker.quad(
+            if is_dug_in {
+                [two, one, four, three]
+            } else {
+                outside
+            },
+            top,
+        );
+    }
+}
+
+/// Builds the pools and ponds whose first corner lies in a tile, or `None` if there are
+/// none.
+pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
+    let site = Site::of(tile.id());
+    let is_here = |basin: &&Basin| {
+        basin
+            .corners
+            .first()
+            .is_some_and(|corner| (0.0..1.0).contains(&corner.u) && (0.0..1.0).contains(&corner.v))
+    };
+    let mut basins = tile.basins().iter().filter(is_here).peekable();
+    let first = basins.peek()?;
+    let corner = first.corners.first()?;
+    let center = site
+        .place(site.at(corner.u, corner.v), first.level_m)
+        .to_ecef();
+    let mut mesh = BasinMesh {
+        center,
+        ..BasinMesh::default()
+    };
+    for basin in basins {
+        let inner = basin.outline(&site);
+        if signed_area_m2(&inner) <= 0.0 {
+            continue;
+        }
+        let wide_m = if basin.kind.has_rim() {
+            RIM_WIDE_M
+        } else {
+            BANK_WIDE_M
+        };
+        let outer = Basin::grown(&inner, wide_m);
+        let maker = |part| Maker {
+            site: &site,
+            center,
+            part,
+        };
+        add_solid(&mut maker(&mut mesh.solid), basin, &inner, &outer);
+        let water = if basin.kind.has_rim() {
+            &mut mesh.clear
+        } else {
+            &mut mesh.murky
+        };
+        maker(water).level(&inner, basin.level_m, [1.0; 4]);
+    }
+    (!mesh.solid.indices.is_empty()).then_some(mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_mesh;
+
+    /// A tile of level ground 20 m high with a pool 10 m by 5 m, whose west side is so
+    /// far from the west edge of the tile, in metres.
+    fn with_pool(west_m: f64, kind: BasinKind) -> TerrainTile {
+        let id = TileId::containing(15, 0.5935, -2.0682);
+        let site = Site::of(id);
+        let corner = |east: f64, north: f64| BasinCorner {
+            u: (west_m + east) / site.east_m,
+            v: (200.0 + north) / site.north_m,
+            ground_m: 20.0,
+        };
+        let basin = Basin {
+            kind,
+            corners: vec![
+                corner(0.0, 0.0),
+                corner(10.0, 0.0),
+                corner(10.0, 5.0),
+                corner(0.0, 5.0),
+            ],
+            level_m: 19.9,
+            depth_m: 1.6,
+        };
+        TerrainTile::flat(id, 65, 20.0)
+            .unwrap()
+            .with_basins(vec![basin])
+    }
+
+    fn area_m2(positions: &[[f32; 3]], indices: &[u32], up: DVec3) -> f64 {
+        let at = |index: u32| {
+            let [x, y, z] = positions[index as usize];
+            DVec3::new(f64::from(x), f64::from(y), f64::from(z))
+        };
+        let (triangles, _) = indices.as_chunks::<3>();
+        triangles
+            .iter()
+            .map(|[a, b, c]| (at(*b) - at(*a)).cross(at(*c) - at(*a)).dot(up) * 0.5)
+            .sum()
+    }
+
+    #[test]
+    fn a_tile_with_a_pool_reads_back_and_one_without_is_as_it_was() {
+        let tile = with_pool(100.0, BasinKind::Pool);
+        let read = TerrainTile::decode(&tile.encode()).unwrap();
+        let (a, b) = (&tile.basins()[0], &read.basins()[0]);
+        assert_eq!((a.kind, a.corners.len()), (b.kind, b.corners.len()));
+        assert!((a.level_m - b.level_m).abs() < 0.01 && (a.depth_m - b.depth_m).abs() < 0.01);
+        for (a, b) in a.corners.iter().zip(&b.corners) {
+            assert!((a.u - b.u).abs() < 1e-4 && (a.v - b.v).abs() < 1e-4);
+        }
+        assert_eq!(read, TerrainTile::decode(&read.encode()).unwrap());
+        let bytes = tile.encode();
+        assert!(TerrainTile::decode(&bytes[..bytes.len() - 1]).is_err());
+        let bare = tile.with_basins(Vec::new()).encode();
+        assert_eq!(bare[4], 1);
+    }
+
+    #[test]
+    fn the_ground_has_an_opening_as_large_as_the_pool_and_its_rim() {
+        let tile = with_pool(100.0, BasinKind::Pool);
+        let bare = tile.clone().with_basins(Vec::new());
+        let up = tile.id().bounds().center().to_ecef().normalize_or(DVec3::Z);
+        let area = |tile: &TerrainTile| {
+            let mesh = build_mesh(tile, 0.0, 1.0);
+            area_m2(&mesh.positions, &mesh.indices, up)
+        };
+        let opening = area(&bare) - area(&tile);
+        let wanted = (10.0 + 2.0 * RIM_WIDE_M) * (5.0 + 2.0 * RIM_WIDE_M);
+        assert!(
+            (opening - wanted).abs() < wanted * 0.02,
+            "{opening} {wanted}"
+        );
+        // The neighbour a pool reaches into has only that part of it cut out.
+        let over_the_edge = with_pool(-4.0, BasinKind::Pond);
+        let opening = area(&bare) - area(&over_the_edge);
+        assert!((opening - 30.0).abs() < 1.0, "{opening}");
+        assert!(build_basin_mesh(&over_the_edge).is_none());
+    }
+
+    #[test]
+    fn a_pool_has_a_floor_and_sides_and_level_water() {
+        for kind in BasinKind::ALL {
+            let tile = with_pool(100.0, kind);
+            let up = tile.id().bounds().center().to_ecef().normalize_or(DVec3::Z);
+            let mesh = build_basin_mesh(&tile).unwrap();
+            let (water, other) = if kind.has_rim() {
+                (&mesh.clear, &mesh.murky)
+            } else {
+                (&mesh.murky, &mesh.clear)
+            };
+            assert!(other.indices.is_empty());
+            assert_eq!(water.flat_m.len(), water.positions.len());
+            let water = area_m2(&water.positions, &water.indices, up);
+            assert!((water - 50.0).abs() < 1.0, "{water}");
+            // Seen from above, all of it is floor and rim or bank.
+            let wide_m = if kind.has_rim() {
+                RIM_WIDE_M
+            } else {
+                BANK_WIDE_M
+            };
+            let solid = area_m2(&mesh.solid.positions, &mesh.solid.indices, up);
+            let wanted = (10.0 + 2.0 * wide_m) * (5.0 + 2.0 * wide_m);
+            assert!((solid - wanted).abs() < wanted * 0.03, "{solid} {wanted}");
+            let normals = mesh.solid.normals.iter();
+            assert!(normals.flatten().all(|part| part.is_finite()));
+        }
+    }
+
+    #[test]
+    fn whoever_is_in_a_pool_stands_on_its_floor_under_water() {
+        let tile = with_pool(100.0, BasinKind::Pool);
+        let site = Site::of(tile.id());
+        let at = |east: f64, north: f64| {
+            tile.basin_at((100.0 + east) / site.east_m, (200.0 + north) / site.north_m)
+        };
+        let within = at(5.0, 2.5).unwrap();
+        assert!((within.floor_m - 18.3).abs() < 1e-9);
+        assert_eq!(within.water_m, Some(19.9));
+        let rim = at(-0.2, 2.5).unwrap();
+        assert_eq!((rim.floor_m, rim.water_m), (19.9 + RIM_OVER_M, None));
+        assert!(at(-1.0, 2.5).is_none() && at(5.0, 7.0).is_none());
+    }
+}

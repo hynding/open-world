@@ -1,0 +1,600 @@
+//! A motorcycle.
+
+use crate::Footing;
+use ow_math::DVec3;
+use ow_rules::rule_struct;
+
+/// The density of air at sea level in kilograms per cubic metre.
+const AIR_DENSITY_KG_M3: f64 = 1.225;
+/// The pull of gravity in metres per second squared.
+const GRAVITY_M_S2: f64 = 9.806_65;
+/// How quickly the bike leans into or out of a turn, per second.
+const LEAN_PER_S: f64 = 4.0;
+/// Below this speed the brakes hold the bike still, in metres per second.
+const HOLD_SPEED_M_S: f64 = 0.2;
+
+rule_struct! {
+    /// One motorcycle with its rider. The defaults are a middleweight road
+    /// bike.
+    pub struct BikeRules under "bike" {
+        /// Mass with a rider and fuel, in kilograms.
+        mass_kg: 275.0,
+        /// Overall length in metres.
+        length_m: 2.1,
+        /// Width at the handlebars in metres.
+        width_m: 0.8,
+        /// Height at the rider's head in metres.
+        height_m: 1.35,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 1.45,
+        /// Engine power at the wheel, in watts.
+        power_w: 50_000.0,
+        /// The hardest the rear tyre can push, in newtons.
+        drive_n: 2_300.0,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 9.0,
+        /// Drag area of bike and rider, in square metres.
+        drag_area_m2: 0.6,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.018,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.55,
+        /// The furthest the bike leans, in radians.
+        max_lean_rad: 0.8,
+        /// How much soft ground holds it back, against what it does to a car.
+        sinks: 1.0,
+    }
+}
+
+impl BikeRules {
+    /// How hard its engine drives it at a speed, in newtons.
+    fn drive_at(&self, speed_m_s: f64) -> f64 {
+        self.drive_n.min(self.power_w / speed_m_s.max(1.0)).max(0.0)
+    }
+
+    /// A middleweight road bike, in real units.
+    pub fn realistic() -> Self {
+        Self::default()
+    }
+
+    /// More power, more lean.
+    pub fn arcade() -> Self {
+        Self {
+            power_w: 110_000.0,
+            drive_n: 4_500.0,
+            braking_m_s2: 14.0,
+            max_lean_rad: 1.0,
+            ..Self::default()
+        }
+    }
+
+    /// The same bike where the ground does this for its tyres: they push, brake and hold
+    /// it in a turn as far as they grip, and soft ground holds them back.
+    #[must_use]
+    pub fn over(&self, footing: Footing) -> Self {
+        let grip = f64::from(footing.grip).clamp(0.0, 1.0);
+        Self {
+            drive_n: self.drive_n * grip,
+            braking_m_s2: self.braking_m_s2 * grip,
+            max_lean_rad: (self.max_lean_rad.clamp(0.0, 1.4).tan() * grip).atan(),
+            rolling_drag: self.rolling_drag + f64::from(footing.drags) * self.sinks.max(0.0),
+            ..*self
+        }
+    }
+
+    /// The tightest turn the bike can hold at a speed, as one over its
+    /// radius in metres: the bars limit it when slow, the lean when fast.
+    pub fn tightest_turn_per_m(&self, speed_m_s: f64) -> f64 {
+        let bars = self.max_steer_rad.clamp(0.0, 1.4).tan() / self.wheelbase_m.max(0.1);
+        let lean = GRAVITY_M_S2 * self.max_lean_rad.clamp(0.0, 1.4).tan()
+            / (speed_m_s * speed_m_s).max(1e-6);
+        bars.min(lean)
+    }
+}
+
+rule_struct! {
+    /// One bicycle with its rider. The defaults are a beach cruiser with
+    /// gears and an everyday rider.
+    pub struct BicycleRules under "bicycle" {
+        /// 1 parks a bicycle near where a session starts; 0 leaves it out.
+        present: 1.0,
+        /// Mass with a rider, in kilograms.
+        mass_kg: 88.0,
+        /// Overall length in metres.
+        length_m: 1.8,
+        /// Width at the handlebars in metres.
+        width_m: 0.62,
+        /// Height at the rider's head in metres.
+        height_m: 1.6,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 1.08,
+        /// The power the rider puts out at ease, in watts.
+        cruise_w: 180.0,
+        /// The power the rider puts out when sprinting, in watts.
+        sprint_w: 600.0,
+        /// The hardest the rear tyre is pushed from rest, in newtons.
+        drive_n: 320.0,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 5.5,
+        /// Drag area of bicycle and rider, in square metres.
+        drag_area_m2: 0.55,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.007,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.6,
+        /// The furthest the bicycle leans, in radians.
+        max_lean_rad: 0.6,
+        /// How much soft ground holds it back, against what it does to a car: it is light.
+        sinks: 0.5,
+    }
+}
+
+impl BicycleRules {
+    /// The bicycle as something `Bike` can move, with the rider at ease
+    /// or sprinting.
+    pub fn moving(&self, sprinting: bool) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if sprinting {
+                self.sprint_w.max(self.cruise_w)
+            } else {
+                self.cruise_w
+            },
+            drive_n: self.drive_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
+        }
+    }
+}
+
+rule_struct! {
+    /// Electric scooters that wait by bicycle stands and are hired by the
+    /// minute, one with its rider. The defaults are a common hire scooter.
+    pub struct ScooterRules under "scooter" {
+        /// 1 puts scooters out; 0 leaves them out.
+        present: 1.0,
+        /// The share of the bicycle stands that have scooters, from 0 to 1.
+        stands_share: 0.5,
+        /// The most that wait at one stand.
+        at_a_stand: 3.0,
+        /// What it costs to unlock one, in dollars.
+        unlock_price: 1.0,
+        /// What each minute that is begun costs, in dollars.
+        minute_price: 0.4,
+        /// Mass with a rider, in kilograms.
+        mass_kg: 95.0,
+        /// Overall length in metres.
+        length_m: 1.15,
+        /// Width at the handlebars in metres.
+        width_m: 0.46,
+        /// Height of the handlebars in metres.
+        height_m: 1.15,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 0.88,
+        /// Motor power at the wheel, in watts.
+        power_w: 420.0,
+        /// The hardest the wheel pushes, in newtons.
+        drive_n: 150.0,
+        /// The speed at which the motor stops pushing, in metres per second.
+        motor_until_m_s: 6.7,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 4.5,
+        /// Drag area of scooter and rider, in square metres.
+        drag_area_m2: 0.6,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.012,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.6,
+        /// The furthest the scooter leans, in radians.
+        max_lean_rad: 0.45,
+        /// How much soft ground holds it back, against what it does to a car.
+        sinks: 1.0,
+    }
+}
+
+impl ScooterRules {
+    /// The scooter as something `Bike` can move, at a speed in metres per
+    /// second.
+    pub fn moving(&self, speed_m_s: f64) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if speed_m_s < self.motor_until_m_s {
+                self.power_w
+            } else {
+                0.0
+            },
+            drive_n: self.drive_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
+        }
+    }
+}
+
+rule_struct! {
+    /// A skateboard with its rider, who pushes with a foot. The defaults are a common
+    /// street board.
+    pub struct SkateboardRules under "skateboard" {
+        /// Mass with a rider, in kilograms.
+        mass_kg: 80.0,
+        /// Overall length in metres.
+        length_m: 0.8,
+        /// Width of the deck in metres.
+        width_m: 0.21,
+        /// Height of the deck in metres.
+        height_m: 0.11,
+        /// How far apart the wheels act, in metres: how tightly it turns when slow.
+        wheelbase_m: 0.75,
+        /// The power of the pushes, in watts.
+        push_w: 260.0,
+        /// The hardest a foot pushes, in newtons.
+        push_n: 130.0,
+        /// The speed from which pushing helps no more, in metres per second.
+        pushes_until_m_s: 5.5,
+        /// The hardest braking, with the tail on the ground, in metres per second
+        /// squared.
+        braking_m_s2: 3.5,
+        /// Drag area of board and rider, in square metres.
+        drag_area_m2: 0.5,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.012,
+        /// The furthest it turns to a side, in radians.
+        max_steer_rad: 0.4,
+        /// The furthest its rider leans, in radians.
+        max_lean_rad: 0.4,
+        /// How much soft ground holds it back, against what it does to a car: its wheels are
+        /// small and hard.
+        sinks: 2.0,
+    }
+}
+
+impl SkateboardRules {
+    /// The skateboard as something `Bike` can move, at a speed in metres per second.
+    pub fn moving(&self, speed_m_s: f64) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if speed_m_s < self.pushes_until_m_s {
+                self.push_w
+            } else {
+                0.0
+            },
+            drive_n: self.push_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
+        }
+    }
+}
+
+/// What the rider asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BikeControls {
+    /// Throttle, 0 to 1.
+    pub throttle: f64,
+    /// Brakes, 0 to 1.
+    pub brake: f64,
+    /// Steer right (positive) or left, -1 to 1.
+    pub steer: f64,
+}
+
+/// A motorcycle being ridden.
+///
+/// The frame is local, in metres: X east, Y up, Z south, so a heading of
+/// zero points north along -Z. The bike follows the ground it is given; it
+/// has no height of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bike {
+    /// The compass direction it points, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// Speed along the ground, in metres per second. Never negative.
+    pub speed_m_s: f64,
+    /// How far it leans, in radians; positive is to the right.
+    pub lean_rad: f64,
+}
+
+impl Bike {
+    /// A bike standing still, pointing along a heading.
+    pub fn new(heading_rad: f64) -> Self {
+        Self {
+            heading_rad,
+            speed_m_s: 0.0,
+            lean_rad: 0.0,
+        }
+    }
+
+    /// How the bike is moving over level ground, in metres per second.
+    pub fn velocity(&self) -> DVec3 {
+        let (sin, cos) = self.heading_rad.sin_cos();
+        DVec3::new(sin, 0.0, -cos) * self.speed_m_s
+    }
+
+    /// What its engine gives now under these controls, in watts.
+    pub fn power_w(&self, controls: &BikeControls, rules: &BikeRules) -> f64 {
+        let throttle = controls.throttle.clamp(0.0, 1.0);
+        rules.drive_at(self.speed_m_s) * self.speed_m_s * throttle
+    }
+
+    /// Advances the bike by `dt_seconds` and returns how far it moved over
+    /// the ground, in metres east and south.
+    ///
+    /// `slope` is how much the ground ahead rises for each metre travelled;
+    /// negative is downhill.
+    pub fn step(
+        &mut self,
+        dt_seconds: f64,
+        rules: &BikeRules,
+        controls: &BikeControls,
+        slope: f64,
+    ) -> (f64, f64) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let unit = |v: f64| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let throttle = unit(controls.throttle);
+        let brake = unit(controls.brake);
+        let steer = if controls.steer.is_finite() {
+            controls.steer.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let slope = if slope.is_finite() {
+            slope.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let mass = rules.mass_kg.max(1.0);
+        let count = (dt_seconds * 120.0).ceil().clamp(1.0, 240.0);
+        let dt = dt_seconds / count;
+        let (mut east, mut south) = (0.0, 0.0);
+        for _ in 0..count as u32 {
+            let speed = self.speed_m_s;
+            let drive = rules.drive_at(speed) * throttle;
+            let air = 0.5 * AIR_DENSITY_KG_M3 * rules.drag_area_m2 * speed * speed;
+            // Along a slope, gravity pulls back by its sine.
+            let hill = mass * GRAVITY_M_S2 * slope / (1.0 + slope * slope).sqrt();
+            let mut acceleration = (drive - air - hill) / mass;
+            if speed > HOLD_SPEED_M_S {
+                acceleration -= rules.rolling_drag * GRAVITY_M_S2 + rules.braking_m_s2 * brake;
+            } else if brake > 0.0 || acceleration.abs() < rules.rolling_drag * GRAVITY_M_S2 {
+                // Held by the brakes, or by the tyres on level ground.
+                acceleration = 0.0;
+                self.speed_m_s = 0.0;
+            }
+            self.speed_m_s = (self.speed_m_s + acceleration * dt).max(0.0);
+
+            let turn = steer * rules.tightest_turn_per_m(self.speed_m_s);
+            self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * self.speed_m_s * dt);
+            // A bike leans until gravity balances the turn.
+            let balanced = (self.speed_m_s * self.speed_m_s * turn / GRAVITY_M_S2).atan();
+            self.lean_rad += (balanced - self.lean_rad) * (LEAN_PER_S * dt).min(1.0);
+
+            let velocity = self.velocity();
+            east += velocity.x * dt;
+            south += velocity.z * dt;
+        }
+        (east, south)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_terrain::Ground;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn ride(bike: &mut Bike, seconds: f64, controls: BikeControls, slope: f64) -> (f64, f64) {
+        let rules = BikeRules::realistic();
+        let mut moved = (0.0, 0.0);
+        for _ in 0..(seconds / DT) as u32 {
+            let (east, south) = bike.step(DT, &rules, &controls, slope);
+            moved = (moved.0 + east, moved.1 + south);
+        }
+        moved
+    }
+
+    const GO: BikeControls = BikeControls {
+        throttle: 1.0,
+        brake: 0.0,
+        steer: 0.0,
+    };
+
+    #[test]
+    fn it_reaches_100_km_h_in_a_few_seconds_and_tops_out() {
+        let mut bike = Bike::new(0.0);
+        let mut seconds = 0.0;
+        while bike.speed_m_s < 27.8 && seconds < 30.0 {
+            ride(&mut bike, DT, GO, 0.0);
+            seconds += DT;
+        }
+        assert!(
+            (3.0..7.0).contains(&seconds),
+            "0 to 100 km/h in {seconds} s"
+        );
+        let (east, south) = ride(&mut bike, 60.0, GO, 0.0);
+        assert!(
+            (48.0..60.0).contains(&bike.speed_m_s),
+            "top speed {}",
+            bike.speed_m_s
+        );
+        assert!(south < -2_000.0 && east.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_bicycle_cruises_sprints_climbs_slowly_and_coasts_downhill() {
+        let rules = BicycleRules::default();
+        let top = |sprinting: bool, slope: f64, throttle: f64| {
+            let moving = rules.moving(sprinting);
+            let mut bike = Bike::new(0.0);
+            bike.speed_m_s = 3.0;
+            let controls = BikeControls { throttle, ..GO };
+            for _ in 0..(180.0 / DT) as u32 {
+                bike.step(DT, &moving, &controls, slope);
+            }
+            bike.speed_m_s
+        };
+        let cruise = top(false, 0.0, 1.0);
+        let sprint = top(true, 0.0, 1.0);
+        let climb = top(false, 0.06, 1.0);
+        let coast = top(false, -0.06, 0.0);
+        // About 26 km/h at ease and 40 km/h flat out.
+        assert!((6.5..8.5).contains(&cruise), "cruise {cruise}");
+        assert!((10.5..13.0).contains(&sprint), "sprint {sprint}");
+        assert!((2.0..4.5).contains(&climb), "climb {climb}");
+        assert!(coast > cruise, "coasting down at {coast}");
+    }
+
+    #[test]
+    fn a_skateboard_is_pushed_on_the_level_and_runs_downhill() {
+        let rules = SkateboardRules::default();
+        let after = |slope: f64, seconds: f64| {
+            let mut board = Bike::new(0.0);
+            for _ in 0..(seconds / DT) as u32 {
+                let moving = rules.moving(board.speed_m_s);
+                board.step(DT, &moving, &GO, slope);
+            }
+            board.speed_m_s
+        };
+        let level = after(0.0, 20.0);
+        assert!((4.5..5.8).contains(&level), "{level} m/s");
+        let downhill = after(-0.08, 20.0);
+        assert!(downhill > level + 3.0, "{downhill} m/s");
+        assert!(after(0.08, 20.0) < level - 1.0);
+    }
+
+    #[test]
+    fn a_scooter_keeps_to_the_speed_its_motor_stops_at() {
+        let rules = ScooterRules::default();
+        let after = |seconds: f64, slope: f64| {
+            let mut scooter = Bike::new(0.0);
+            for _ in 0..(seconds / DT) as u32 {
+                let moving = rules.moving(scooter.speed_m_s);
+                scooter.step(DT, &moving, &GO, slope);
+            }
+            scooter.speed_m_s
+        };
+        assert!((2.0..5.0).contains(&after(3.0, 0.0)), "{}", after(3.0, 0.0));
+        assert!(
+            (6.5..6.8).contains(&after(30.0, 0.0)),
+            "{}",
+            after(30.0, 0.0)
+        );
+        let climbs = after(30.0, 0.05);
+        assert!((3.0..6.7).contains(&climbs), "{climbs}");
+        assert!(after(60.0, -0.08) > 7.5);
+    }
+
+    #[test]
+    fn soft_ground_holds_a_bicycle_back_and_stops_a_skateboard() {
+        let ground = crate::GroundRules::default();
+        let after = |rules: BikeRules, on| {
+            let mut bike = Bike::new(0.0);
+            let rules = rules.over(ground.footing(on, 0.0, 1.0));
+            for _ in 0..(15.0 / DT) as u32 {
+                bike.step(DT, &rules, &GO, 0.0);
+            }
+            bike.speed_m_s
+        };
+        for (rules, on_sand) in [
+            (BikeRules::default(), 20.0..45.0),
+            (BicycleRules::default().moving(false), 1.5..4.0),
+            (SkateboardRules::default().moving(0.0), 0.0..0.1),
+        ] {
+            let [road, earth, sand] =
+                [Ground::Paved, Ground::Earth, Ground::Sand].map(|on| after(rules, on));
+            assert!(earth < road && sand < earth, "{road} {earth} {sand}");
+            assert!(earth > road * 0.4, "{road} {earth}");
+            assert!(on_sand.contains(&sand), "{sand}");
+        }
+        let mud = BikeRules::default().over(ground.footing(Ground::Earth, 1.0, 0.7));
+        let road = BikeRules::default();
+        assert!(mud.tightest_turn_per_m(15.0) < road.tightest_turn_per_m(15.0) * 0.5);
+        assert_eq!(road.over(Footing::default()).drive_n, road.drive_n);
+    }
+
+    #[test]
+    fn brakes_stop_it_and_hold_it() {
+        let mut bike = Bike::new(0.0);
+        ride(&mut bike, 6.0, GO, 0.0);
+        let fast = bike.speed_m_s;
+        let stop = BikeControls {
+            throttle: 0.0,
+            brake: 1.0,
+            steer: 0.0,
+        };
+        let (_, south) = ride(&mut bike, 6.0, stop, 0.0);
+        assert_eq!(bike.speed_m_s, 0.0);
+        // Stopping distance is about v squared over twice the braking.
+        let expected = fast * fast / (2.0 * 9.0);
+        assert!(
+            (-south - expected).abs() < expected * 0.25,
+            "{south} against {expected}"
+        );
+        // Held on a hill.
+        ride(&mut bike, 3.0, stop, -0.2);
+        assert_eq!(bike.speed_m_s, 0.0);
+    }
+
+    #[test]
+    fn it_leans_into_a_turn_and_turns_tighter_when_slow() {
+        let rules = BikeRules::realistic();
+        let mut bike = Bike::new(0.0);
+        ride(&mut bike, 3.0, GO, 0.0);
+        let right = BikeControls {
+            throttle: 0.3,
+            brake: 0.0,
+            steer: 1.0,
+        };
+        ride(&mut bike, 2.0, right, 0.0);
+        assert!(bike.heading_rad > 0.5, "{}", bike.heading_rad);
+        assert!((0.5..=0.8).contains(&bike.lean_rad), "{}", bike.lean_rad);
+        assert!(rules.tightest_turn_per_m(3.0) > rules.tightest_turn_per_m(30.0) * 5.0);
+        // Never tighter than the lean allows: sideways pull stays under
+        // g times the tangent of the lean.
+        let pull = 30.0 * 30.0 * rules.tightest_turn_per_m(30.0);
+        assert!(pull <= GRAVITY_M_S2 * rules.max_lean_rad.tan() + 1e-9);
+    }
+
+    #[test]
+    fn it_rolls_downhill_and_struggles_uphill() {
+        let mut down = Bike::new(0.0);
+        ride(&mut down, 5.0, BikeControls::default(), -0.1);
+        assert!(down.speed_m_s > 2.0, "{}", down.speed_m_s);
+        let mut flat = Bike::new(0.0);
+        ride(&mut flat, 5.0, GO, 0.0);
+        let mut up = Bike::new(0.0);
+        ride(&mut up, 5.0, GO, 0.3);
+        assert!(up.speed_m_s < flat.speed_m_s * 0.8);
+        let mut still = Bike::new(0.0);
+        ride(&mut still, 5.0, BikeControls::default(), 0.0);
+        assert_eq!(still.speed_m_s, 0.0);
+    }
+}

@@ -1,0 +1,1411 @@
+//! Damage to the world.
+//!
+//! The trees and street lights near the players and their cars are given
+//! trunks and posts to run into. A car that reaches one strikes it with the energy it was
+//! carrying; the blow takes a share of the tree's strength, and a tree
+//! with none left comes down as loose lengths of trunk and a crown, with
+//! a stump where it stood; a street light comes down in one piece. What is not as built is written in a
+//! [`DamageBook`] by tile and by the thing's place in the tile's list,
+//! not in the tile itself, so it is still true when the tile has been
+//! dropped and read again, and it is sent to every player and kept in
+//! the session's [`SaveGame`].
+
+mod by_hand;
+mod by_shot;
+pub(super) use by_shot::PaneKey;
+
+use super::bench::Bench;
+use super::{PlayServer, road_marks};
+use crate::{ServerContext, spawn_replicated};
+use ow_built::{
+    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M, Tree,
+    TreeKind, fittings, panels, street_lights, timber_poles, trunk_of,
+};
+use ow_destruction::{
+    Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
+    ObjectKind, damage_from, impact_energy_j, lengths,
+};
+use ow_entity::Entity;
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_port_net::{Delivery, PeerId};
+use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_port_telemetry::Severity;
+use ow_session::{Appearance, Dents, PrimitiveShape, SaveGame};
+use ow_sound::NoiseKind;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// How often the trees around the players are looked over, in ticks.
+const LOOK_EVERY_TICKS: u64 = 10;
+/// Trees this near a player or a car are given trunks, in metres.
+const TRUNKS_WITHIN_M: f64 = 30.0;
+/// Trunks this far from every player and car are taken away, in metres.
+const TRUNKS_DROP_BEYOND_M: f64 = 45.0;
+/// How near a car's side must come to a trunk to strike it, in metres:
+/// a little more than a car covers in one tick at speed, so the blow is
+/// counted with the speed the car had before the trunk stopped it.
+const STRIKE_MARGIN_M: f64 = 0.45;
+/// How far above and below its middle a car reaches, in metres.
+const CAR_REACH_UP_DOWN_M: (f32, f32) = (1.0, 0.5);
+/// How many lengths a felled trunk comes down in.
+const TRUNK_LENGTHS: usize = 3;
+/// The share of the car's speed the pieces of a felled tree leave with.
+const PIECES_KEEP_SPEED: f32 = 0.5;
+/// How fast a felled trunk's lengths are thrown upward, in metres per second.
+const PIECES_LIFT_M_S: f32 = 1.5;
+/// How fast a felled tree topples, in radians per second.
+const TOPPLE_RAD_S: f32 = 1.2;
+/// The crown that comes down is this share of the standing crown's radius:
+/// the branches fold as they land.
+const FALLEN_CROWN_SHARE: f32 = 0.5;
+/// How heavy a fallen crown is for its size, in kilograms per cubic metre:
+/// leaves and twigs with air between them.
+const CROWN_DENSITY_KG_M3: f32 = 8.0;
+/// The colour of bark.
+const BARK_COLOR: [f32; 4] = [0.106, 0.065, 0.036, 1.0];
+/// The colour of leaves.
+const LEAF_COLOR: [f32; 4] = [0.05, 0.12, 0.03, 1.0];
+/// The mass of a street light's post, in kilograms.
+const POST_MASS_KG: f64 = 95.0;
+/// The part of a post that has to give way for it to come down, in
+/// kilograms: its foot is made to shear off when a car hits it at speed.
+const POST_FOOT_KG: f64 = 35.0;
+/// The part of a thing along the street that has to give way for it to come
+/// off its fixings, as a share of what it weighs.
+const FITTING_FOOT_SHARE: f64 = 0.4;
+/// How fast something knocked off the pavement goes, as a share of the speed
+/// of the car that struck it, how fast it is thrown up, in metres per second,
+/// and how far ahead of where it stood it starts, in metres.
+const FITTING_KEEP_SPEED: f32 = 1.2;
+const FITTING_LIFT_M_S: f32 = 2.5;
+const FITTING_AHEAD_M: f32 = 0.4;
+/// How fast it goes off to one side, as a share of the same speed. Without
+/// that a post stays before the car, which rides up on it.
+const FITTING_ASIDE_SHARE: f32 = 0.3;
+/// The most of it that has to, in kilograms: a bus shelter is mostly roof and
+/// glass on thin posts.
+const FITTING_FOOT_MOST_KG: f64 = 70.0;
+/// The slimmest and the widest that a thing along the street is to run
+/// into, as a radius in metres.
+const FITTING_RADIUS_M: (f64, f64) = (0.06, 0.45);
+/// The weight of what breaks when a square metre of fence or of hedge comes
+/// down, in kilograms: its nails and thin boards, or its stems.
+const FENCE_BREAKS_KG_M2: f64 = 3.0;
+const HEDGE_BREAKS_KG_M2: f64 = 8.0;
+/// The same for a garden wall, the mortar along its foot and at its ends: a
+/// car straight at one goes through from about 12 m/s.
+const WALL_BREAKS_KG_M2: f64 = 80.0;
+/// The same for a guard rail, its posts and bolts: made to turn a car at an
+/// angle aside, it gives way to one straight at it from about 25 m/s.
+const RAIL_BREAKS_KG_M2: f64 = 37.0;
+/// The most lengths a panel of fence, hedge or guard rail comes down in, and
+/// how many a wall does, in how many rows.
+const PANEL_LENGTHS: usize = 2;
+const WALL_LENGTHS: usize = 4;
+const WALL_ROWS: usize = 2;
+/// How heavy a rail is for the box it is drawn as, in kilograms per cubic
+/// metre: it is a thin sheet, bent into waves.
+const RAIL_DENSITY_KG_M3: f32 = 180.0;
+/// How finely a panel is looked along for a car against it, in metres.
+const PANEL_LOOK_M: f64 = 0.4;
+/// The radius of a timber pole, in metres.
+const POLE_RADIUS_M: f64 = 0.14;
+/// The colour of a fence's boards.
+const BOARD_COLOR: [f32; 4] = [0.254, 0.15, 0.077, 1.0];
+/// The colour of a garden wall, and of a guard rail.
+const WALL_COLOR: [f32; 4] = [0.617, 0.552, 0.445, 1.0];
+const RAIL_COLOR: [f32; 4] = [0.305, 0.323, 0.342, 1.0];
+/// The colour of a street light's post, and of its lamp.
+const POST_COLOR: [f32; 4] = [0.107, 0.122, 0.127, 1.0];
+const LAMP_COLOR: [f32; 4] = [0.49, 0.515, 0.503, 1.0];
+/// The size of a lamp that has come off, in metres.
+const LAMP_SIZE_M: Vec3 = Vec3::new(0.7, 0.12, 0.3);
+/// How heavy a lamp is for its size, in kilograms per cubic metre.
+const LAMP_DENSITY_KG_M3: f32 = 400.0;
+/// How often the session's save is brought up to date, in ticks.
+const SAVE_EVERY_TICKS: u64 = 60;
+/// Mixed into a tree's place to seed how its trunk is cut.
+const FELLING_SALT: u64 = 0x0066_656c_6c69_6e67;
+
+/// What the damage part of a session holds at the moment, kept as a
+/// resource of the server's world for checks and tools to read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DamageWatch {
+    /// How many trees near the players have trunks to run into.
+    pub trunks: usize,
+    /// How many loose pieces of broken things are in the world.
+    pub pieces: usize,
+    /// How many trees have come down in this session.
+    pub felled: u32,
+    /// How many street lights have come down in this session.
+    pub lights_down: u32,
+    /// How many street lamps have been broken by something thrown or fired in
+    /// this session.
+    pub lamps_broken: u32,
+    /// How many shop windows shots and earthquakes have broken.
+    pub windows_broken: u32,
+    /// How many shops have walls that let things through where their windows
+    /// are broken.
+    pub shops_open: usize,
+    /// How many benches, bins and other things along the streets have been
+    /// knocked down in this session.
+    pub fittings_down: u32,
+    /// How many panels of wall, fence, hedge and guard rail have been knocked down in this
+    /// session.
+    pub panels_down: u32,
+    /// How many timber poles have come down in this session.
+    pub poles_down: u32,
+    /// How many holes have been knocked in walls in this session.
+    pub breached: u32,
+    /// How many things are on fire.
+    pub burning: usize,
+    /// How many things have burnt out.
+    pub burnt_out: usize,
+    /// The tiles of buildings and trees the session holds.
+    pub tiles_held: Vec<TileId>,
+}
+
+/// Something that stands: its tile and what it is there.
+pub(super) type StandingKey = (TileId, ObjectKey);
+
+/// Whether it is a wild tree, which is kept under its cell: cells are finer
+/// than any tile of the map.
+fn is_wild(key: &StandingKey) -> bool {
+    key.0.level == ow_ecology::CELL_LEVEL
+}
+
+/// What stands on a trunk or a post.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play) enum Top {
+    /// The crown of a tree, with its radius in metres.
+    Crown(TreeKind, f64),
+    /// The lamp of a street light, at the end of its arm so many metres east
+    /// and north of the post.
+    Lamp((f64, f64)),
+    /// Nothing: it is one of the things that stand along a street, facing a
+    /// compass direction in radians.
+    Fitting(FittingKind, f64),
+    /// Nothing: it is a length of wall, fence or hedge, whose foot is its middle.
+    Panel(Side),
+    /// The arm of a timber pole.
+    Wires,
+}
+
+/// The shape of a panel of wall, fence, hedge or guard rail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play) struct Side {
+    kind: BarrierKind,
+    /// From its middle to its end on the level, in metres east and north.
+    half_m: (f64, f64),
+}
+
+impl Side {
+    fn half_long_m(self) -> f64 {
+        self.half_m.0.hypot(self.half_m.1)
+    }
+
+    /// How its long side is turned from lying east, about the vertical.
+    fn turned(self) -> Quat {
+        Quat::from_rotation_y(self.half_m.1.atan2(self.half_m.0) as f32)
+    }
+
+    /// The weight of what must break for a panel so high to come down, in
+    /// kilograms.
+    fn breaking_kg(self, height_m: f64) -> f64 {
+        let per_m2 = match self.kind {
+            BarrierKind::Wall | BarrierKind::RetainingWall => WALL_BREAKS_KG_M2,
+            BarrierKind::Fence => FENCE_BREAKS_KG_M2,
+            BarrierKind::Hedge => HEDGE_BREAKS_KG_M2,
+            BarrierKind::GuardRail => RAIL_BREAKS_KG_M2,
+        };
+        per_m2 * self.half_long_m() * 2.0 * height_m
+    }
+
+    /// What it is made of.
+    fn material(self) -> Material {
+        match self.kind {
+            BarrierKind::Wall | BarrierKind::RetainingWall => Material::Masonry,
+            BarrierKind::Fence => Material::Wood,
+            BarrierKind::Hedge => Material::Plant,
+            BarrierKind::GuardRail => Material::Steel,
+        }
+    }
+
+    /// The word for it in a log line.
+    fn words(self) -> &'static str {
+        match self.kind {
+            BarrierKind::Wall | BarrierKind::RetainingWall => "wall",
+            BarrierKind::Fence => "fence",
+            BarrierKind::Hedge => "hedge",
+            BarrierKind::GuardRail => "guard rail",
+        }
+    }
+
+    /// The colour of its pieces, how heavy they are for their size in
+    /// kilograms per cubic metre, and how many rows and lengths it breaks
+    /// into.
+    fn pieces(self) -> ([f32; 4], f32, (usize, usize)) {
+        let density_kg_m3 = self.material().density_kg_m3() as f32;
+        match self.kind {
+            BarrierKind::Wall | BarrierKind::RetainingWall => {
+                (WALL_COLOR, density_kg_m3, (WALL_ROWS, WALL_LENGTHS))
+            }
+            BarrierKind::Fence => (BOARD_COLOR, density_kg_m3, (1, PANEL_LENGTHS)),
+            BarrierKind::Hedge => (LEAF_COLOR, CROWN_DENSITY_KG_M3, (1, PANEL_LENGTHS)),
+            BarrierKind::GuardRail => (RAIL_COLOR, RAIL_DENSITY_KG_M3, (1, PANEL_LENGTHS)),
+        }
+    }
+}
+
+impl Top {
+    /// What it stands on is made of.
+    fn material(self) -> Material {
+        match self {
+            Top::Crown(..) => Material::Plant,
+            Top::Lamp(_) | Top::Fitting(..) => Material::Aluminium,
+            Top::Panel(side) => side.material(),
+            Top::Wires => Material::Wood,
+        }
+    }
+
+    /// The word for the whole thing in a log line.
+    fn words(self) -> &'static str {
+        match self {
+            Top::Crown(..) => "tree",
+            Top::Lamp(_) => "street light",
+            Top::Fitting(kind, _) => kind.name(),
+            Top::Panel(side) => side.words(),
+            Top::Wires => "power pole",
+        }
+    }
+}
+
+/// Something on a post: its key in its tile, where its foot is and how
+/// high that is, its radius, bare height and whole height, and what it is.
+pub(in crate::play) type Post = (ObjectKey, (GeoPoint, f32), (f64, f64, f64), Top);
+
+/// The street lights of a tile and the other things along its streets.
+pub(in crate::play) fn posts_of(tile: &BuiltTile) -> Vec<Post> {
+    let lights = street_lights(tile).into_iter().map(|light| {
+        let height_m = f64::from(light.height_m);
+        (
+            ObjectKey::new(ObjectKind::Prop, light.number),
+            (light.point, light.base_m),
+            (POST_RADIUS_M, height_m, height_m),
+            Top::Lamp(light.lamp_from_foot()),
+        )
+    });
+    let others = fittings(tile, &road_marks(tile)).into_iter().map(|thing| {
+        let (long, wide, high) = thing.kind.size_m();
+        let radius_m = (long.max(wide) * 0.5).clamp(FITTING_RADIUS_M.0, FITTING_RADIUS_M.1);
+        (
+            ObjectKey::new(ObjectKind::Prop, thing.number),
+            (thing.point, thing.base_m),
+            (radius_m, high, high),
+            Top::Fitting(thing.kind, thing.heading_rad),
+        )
+    });
+    let sides = panels(tile).into_iter().map(panel_post);
+    let poles = timber_poles(tile).map(|(number, pole)| {
+        let height_m = f64::from(pole.height_m);
+        (
+            ObjectKey::new(ObjectKind::Prop, number),
+            (pole.point, pole.base_m),
+            (POLE_RADIUS_M, height_m, height_m),
+            Top::Wires,
+        )
+    });
+    lights.chain(others).chain(sides).chain(poles).collect()
+}
+
+/// A panel as something that stands on its middle.
+fn panel_post(panel: Panel) -> Post {
+    let (from, to) = panel.ends;
+    let place = |end: GeoPoint| Geodetic::from_degrees(end.latitude_deg, end.longitude_deg, 0.0);
+    let far = LocalFrame::at(place(from.point)).to_local(place(to.point).to_ecef());
+    let side = Side {
+        kind: panel.kind,
+        half_m: (far.x * 0.5, -far.z * 0.5),
+    };
+    let middle = GeoPoint::new(
+        (from.point.longitude_deg + to.point.longitude_deg) * 0.5,
+        (from.point.latitude_deg + to.point.latitude_deg) * 0.5,
+    );
+    let height_m = f64::from(panel.height_m);
+    (
+        ObjectKey::new(ObjectKind::Prop, panel.number),
+        (middle, (from.height_m + to.height_m) * 0.5),
+        (panel.kind.thick_m() * 0.5, height_m, height_m),
+        Top::Panel(side),
+    )
+}
+
+/// A standing tree or street light near enough to be run into.
+struct Trunk {
+    body: Option<BodyId>,
+    /// Its foot.
+    foot: Geodetic,
+    /// Its foot in Earth-centred metres.
+    foot_ecef: DVec3,
+    /// The trunk's radius at the foot, in metres.
+    radius_m: f64,
+    /// The height of bare trunk or post, in metres.
+    bare_m: f64,
+    /// The whole height, in metres.
+    height_m: f64,
+    top: Top,
+}
+
+impl Trunk {
+    /// The mass that has to give way for it to come down, in kilograms:
+    /// the trunk of a tree, the foot of a post.
+    fn breaking_kg(&self) -> f64 {
+        match self.top {
+            Top::Crown(..) => {
+                std::f64::consts::PI
+                    * self.radius_m
+                    * self.radius_m
+                    * self.height_m
+                    * self.top.material().density_kg_m3()
+            }
+            Top::Lamp(_) => POST_FOOT_KG,
+            Top::Fitting(kind, _) => {
+                (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG)
+            }
+            Top::Panel(side) => side.breaking_kg(self.height_m),
+            Top::Wires => {
+                std::f64::consts::PI
+                    * self.radius_m
+                    * self.radius_m
+                    * self.height_m
+                    * Material::Wood.density_kg_m3()
+            }
+        }
+    }
+}
+
+impl Trunk {
+    /// How much of a car's speed goes into it, in metres per second: all of
+    /// it for a trunk or a post, and for a panel what is straight at it. A
+    /// car that slides along a wall does it no harm.
+    fn struck_at_m_s(&self, velocity: Vec3) -> f64 {
+        let speed = f64::from(velocity.length());
+        let Top::Panel(side) = self.top else {
+            return speed;
+        };
+        let (east, north) = side.half_m;
+        let frame = LocalFrame::at(self.foot);
+        let across = frame.direction_to_world(DVec3::new(north, 0.0, east));
+        let long_m = side.half_long_m().max(1e-6);
+        (velocity.as_dvec3().dot(across) / long_m).abs().min(speed)
+    }
+
+    /// Whether it comes within a car: a box `half_wide` and `half_long`
+    /// metres to each side of `middle`, turned by the inverse of `to_car`.
+    fn is_reached(&self, middle: DVec3, to_car: Quat, half_wide: f64, half_long: f64) -> bool {
+        let foot = to_car * (self.foot_ecef - middle).as_vec3();
+        if foot.y >= CAR_REACH_UP_DOWN_M.0 || foot.y + self.bare_m as f32 <= -CAR_REACH_UP_DOWN_M.1
+        {
+            return false;
+        }
+        let reach = self.radius_m + STRIKE_MARGIN_M;
+        let is_in = |at: Vec3| {
+            f64::from(at.x.abs()) < half_wide + reach && f64::from(at.z.abs()) < half_long + reach
+        };
+        let Top::Panel(side) = self.top else {
+            return is_in(foot);
+        };
+        let frame = LocalFrame::at(self.foot);
+        let half = DVec3::new(side.half_m.0, 0.0, -side.half_m.1);
+        let half = to_car * (frame.to_world(half) - frame.origin).as_vec3();
+        let looks = (side.half_long_m() / PANEL_LOOK_M).ceil().max(1.0) as i32;
+        (-looks..=looks).any(|look| is_in(foot + half * (look as f32 / looks as f32)))
+    }
+
+    /// The solid shape of it, turned as given about its middle.
+    fn shape(&self) -> (Shape, Quat) {
+        match self.top {
+            Top::Panel(side) => (
+                Shape::Cuboid {
+                    half_extents_m: Vec3::new(
+                        side.half_long_m() as f32,
+                        (self.bare_m * 0.5) as f32,
+                        self.radius_m as f32,
+                    ),
+                },
+                side.turned(),
+            ),
+            _ => (
+                Shape::Capsule {
+                    half_height_m: (self.bare_m * 0.5 - self.radius_m).max(0.05) as f32,
+                    radius_m: self.radius_m as f32,
+                },
+                Quat::IDENTITY,
+            ),
+        }
+    }
+}
+
+/// A loose piece of something broken.
+struct PieceUnit {
+    body: Option<BodyId>,
+    material: Material,
+    entity: Entity,
+    life: Debris,
+}
+
+/// The damage done in a session and the things it has left lying about.
+pub(super) struct Damage {
+    pub(super) walls: super::breach::Walls,
+    pub(super) rules: DestructionRules,
+    pub(super) fire_rules: FireRules,
+    pub(super) book: DamageBook,
+    /// How many times fire has been stepped.
+    pub(super) fire_steps: u64,
+    /// How many things were burning and how many had burnt out when the
+    /// log was last told.
+    pub(super) fire_told: (usize, usize),
+    trunks: BTreeMap<StandingKey, Trunk>,
+    pieces: VecDeque<PieceUnit>,
+    /// The cars that are against a trunk: a car strikes once each time it
+    /// arrives, not once a tick.
+    against: BTreeSet<(usize, StandingKey)>,
+    /// How fast each car was going a tick ago, in metres per second.
+    car_velocity: Vec<Vec3>,
+    ticks: u64,
+    /// The change of the book each player was last sent.
+    told: BTreeMap<PeerId, u64>,
+    /// How many trees have come down in this session.
+    felled: u32,
+    /// How many street lights have come down in this session.
+    lights_down: u32,
+    /// How many street lamps something thrown or fired has broken.
+    lamps_broken: u32,
+    windows_broken: u32,
+    /// The feet of the hydrants that have come off since they were last looked at.
+    pub(super) hydrants_off: Vec<Geodetic>,
+    fittings_down: u32,
+    panels_down: u32,
+    poles_down: u32,
+}
+
+impl Damage {
+    pub(super) fn new(rules: DestructionRules, fire_rules: FireRules, book: DamageBook) -> Self {
+        Self {
+            walls: super::breach::Walls::default(),
+            rules,
+            fire_rules,
+            book,
+            fire_steps: 0,
+            fire_told: (0, 0),
+            trunks: BTreeMap::new(),
+            pieces: VecDeque::new(),
+            against: BTreeSet::new(),
+            car_velocity: Vec::new(),
+            ticks: 0,
+            told: BTreeMap::new(),
+            felled: 0,
+            lights_down: 0,
+            lamps_broken: 0,
+            windows_broken: 0,
+            fittings_down: 0,
+            hydrants_off: Vec::new(),
+            panels_down: 0,
+            poles_down: 0,
+        }
+    }
+
+    pub(super) fn tree_key(index: u32) -> ObjectKey {
+        ObjectKey::new(ObjectKind::Tree, index)
+    }
+
+    /// Gives trunks to the standing trees and street lights near `places` and takes away
+    /// the trunks that are near none of them. Nothing is put where one of
+    /// `cars` stands, which it would throw over: each is where its middle is,
+    /// the inverse of how it is turned, and half its width and length in
+    /// metres.
+    fn look(
+        &mut self,
+        places: &[Geodetic],
+        tiles: &[(TileId, &[Tree], &[Post])],
+        cars: &[(DVec3, Quat, (f64, f64))],
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let solid = physics.capabilities().collisions;
+        let spots: Vec<DVec3> = places.iter().map(Geodetic::to_ecef).collect();
+        let nearest = |at: DVec3| {
+            spots
+                .iter()
+                .map(|spot| spot.distance(at))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let far: Vec<StandingKey> = self
+            .trunks
+            .iter()
+            .filter(|(key, trunk)| {
+                nearest(trunk.foot_ecef) > TRUNKS_DROP_BEYOND_M
+                    // Wild plants can be switched off.
+                    || is_wild(key) && !tiles.iter().any(|(tile, ..)| *tile == key.0)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in far {
+            self.drop_trunk(key, physics);
+        }
+        for (tile, trees, posts) in tiles {
+            // A tile none of whose corners or middle is in reach has no
+            // tree in reach either; its trees are not looked at one by one.
+            let bounds = tile.bounds();
+            let reach_rad = (TRUNKS_WITHIN_M + 1.0) / super::EARTH_RADIUS_M;
+            let wide = bounds.expanded(reach_rad / bounds.center().latitude_rad.cos().max(0.01));
+            if !places
+                .iter()
+                .any(|place| wide.contains(place.latitude_rad, place.longitude_rad))
+            {
+                continue;
+            }
+            let trees = trees.iter().enumerate().filter_map(|(index, tree)| {
+                let (radius_m, bare_m) = trunk_of(tree)?;
+                Some((
+                    Self::tree_key(index as u32),
+                    (tree.point, tree.base_m),
+                    (radius_m, bare_m, f64::from(tree.height_m)),
+                    Top::Crown(tree.kind, f64::from(tree.crown_radius_m)),
+                ))
+            });
+            let posts = posts.iter().copied();
+            for (object, (point, base_m), (radius_m, bare_m, height_m), top) in trees.chain(posts) {
+                let key = (*tile, object);
+                let foot =
+                    Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, base_m.into());
+                let foot_ecef = foot.to_ecef();
+                if nearest(foot_ecef) > TRUNKS_WITHIN_M
+                    || self.trunks.contains_key(&key)
+                    || self.book.condition(*tile, object).is_destroyed()
+                {
+                    continue;
+                }
+                let mut trunk = Trunk {
+                    body: None,
+                    foot,
+                    foot_ecef,
+                    radius_m,
+                    bare_m,
+                    height_m,
+                    top,
+                };
+                if cars.iter().any(|(middle, to_car, half_m)| {
+                    trunk.is_reached(*middle, *to_car, half_m.0, half_m.1)
+                }) {
+                    continue;
+                }
+                trunk.body = solid
+                    .then(|| {
+                        let frame = LocalFrame::at(Geodetic::new(
+                            foot.latitude_rad,
+                            foot.longitude_rad,
+                            foot.height_m + bare_m * 0.5,
+                        ));
+                        let (shape, turned) = trunk.shape();
+                        let transform = Transform::from_translation(frame.origin)
+                            .with_rotation(frame.orientation().as_quat() * turned);
+                        let body = physics
+                            .create_body(BodyDesc::new(BodyKind::Static, transform))
+                            .ok()?;
+                        let collider = ColliderDesc::new(shape);
+                        match physics.add_collider(body, collider) {
+                            Ok(_) => Some(body),
+                            Err(_) => {
+                                let _ = physics.remove_body(body);
+                                None
+                            }
+                        }
+                    })
+                    .flatten();
+                self.trunks.insert(key, trunk);
+            }
+        }
+    }
+
+    /// Takes away a tree's trunk when the tree is no longer something
+    /// to run into.
+    pub(super) fn forget_trunk(&mut self, key: (TileId, u32), physics: &mut dyn PhysicsPort) {
+        let _ = self.drop_trunk((key.0, Self::tree_key(key.1)), physics);
+    }
+
+    fn drop_trunk(&mut self, key: StandingKey, physics: &mut dyn PhysicsPort) -> Option<Trunk> {
+        let trunk = self.trunks.remove(&key)?;
+        if let Some(body) = trunk.body {
+            let _ = physics.remove_body(body);
+        }
+        self.against.retain(|(_, against)| *against != key);
+        Some(trunk)
+    }
+
+    /// The benches that stand near the players.
+    pub(super) fn benches(&self) -> impl Iterator<Item = Bench> + '_ {
+        self.trunks
+            .iter()
+            .filter_map(|(key, trunk)| match trunk.top {
+                Top::Fitting(FittingKind::Bench, heading_rad) => Some(Bench {
+                    key: *key,
+                    foot: trunk.foot,
+                    heading_rad,
+                }),
+                _ => None,
+            })
+    }
+
+    /// How many of the map's trees and street things near the players can
+    /// be run into. Wild trees are not counted.
+    pub(super) fn trunk_count(&self) -> usize {
+        self.trunks.keys().filter(|key| !is_wild(key)).count()
+    }
+
+    /// The solid wild trees: each one's foot and its trunk's radius in
+    /// metres.
+    pub(super) fn wild_trunks(&self) -> Vec<(Geodetic, f64)> {
+        self.trunks
+            .iter()
+            .filter(|(key, trunk)| is_wild(key) && trunk.body.is_some())
+            .map(|(_, trunk)| (trunk.foot, trunk.radius_m))
+            .collect()
+    }
+
+    /// What each body of what stands or lies loose is made of.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
+        let trunks = self.trunks.values();
+        trunks
+            .filter_map(|trunk| Some((trunk.body?, trunk.top.material())))
+            .chain(
+                self.pieces
+                    .iter()
+                    .filter_map(|piece| Some((piece.body?, piece.material))),
+            )
+    }
+
+    /// How many loose pieces are lying about or still falling.
+    pub(super) fn piece_count(&self) -> usize {
+        self.pieces.len()
+    }
+
+    /// Puts one loose piece into the world, made of a material and as heavy
+    /// for its size as said, in kilograms per cubic metre.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn throw(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        transform: Transform,
+        shape: Shape,
+        look: (PrimitiveShape, Vec3, [f32; 4]),
+        (material, density_kg_m3): (Material, f32),
+        velocity: Vec3,
+        spin: Vec3,
+    ) {
+        let physics = context.ports.physics.as_mut();
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
+        desc.linear_velocity = velocity;
+        desc.angular_velocity = spin;
+        desc.angular_damping = 0.6;
+        let body = physics.create_body(desc).ok().and_then(|body| {
+            let mut collider = ColliderDesc::new(shape);
+            collider.density_kg_m3 = density_kg_m3;
+            collider.friction = 0.8;
+            match physics.add_collider(body, collider) {
+                Ok(_) => Some(body),
+                Err(_) => {
+                    let _ = physics.remove_body(body);
+                    None
+                }
+            }
+        });
+        let (shape, size, color) = look;
+        let (entity, _) = spawn_replicated(
+            context.world,
+            transform,
+            Appearance::Primitive { shape, size, color },
+        );
+        self.pieces.push_back(PieceUnit {
+            body,
+            material,
+            entity,
+            life: Debris::new(),
+        });
+    }
+
+    /// Pushes what lies about up with `lift_n` newtons where it is over a place, within
+    /// so many metres of its middle and so many metres up.
+    pub(super) fn lift_pieces(
+        &self,
+        frame: LocalFrame,
+        (within_m, high_m): (f64, f64),
+        lift_n: f64,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let up = frame.up.as_vec3() * lift_n as f32;
+        for body in self.pieces.iter().filter_map(|piece| piece.body) {
+            let Ok(state) = physics.body_state(body) else {
+                continue;
+            };
+            let at = frame.to_local(state.transform.translation);
+            if at.x.hypot(at.z) < within_m && (0.0..high_m).contains(&at.y) {
+                let _ = physics.apply_force(body, up);
+            }
+        }
+    }
+
+    /// Brings a tree or a street light down: the trunk in lengths and the
+    /// crown, or the post and the lamp, moving the way the car that felled
+    /// it was going.
+    fn fell(
+        &mut self,
+        key: StandingKey,
+        trunk: &Trunk,
+        struck_at: Vec3,
+        context: &mut ServerContext<'_>,
+    ) {
+        let frame = LocalFrame::at(trunk.foot);
+        let rotation = frame.orientation().as_quat();
+        let up = frame.up.as_vec3();
+        let along = struck_at - up * struck_at.dot(up);
+        let way = along.normalize_or(Vec3::ZERO);
+        let velocity = along * PIECES_KEEP_SPEED + up * PIECES_LIFT_M_S;
+        let spin = up.cross(way) * TOPPLE_RAD_S;
+        let seed = FELLING_SALT
+            ^ (u64::from(key.0.x) << 32 | u64::from(key.0.y))
+            ^ u64::from(key.1.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let across = (trunk.radius_m * 2.0) as f32;
+        let whole = Vec3::new(across, trunk.bare_m as f32, across);
+        if let Top::Fitting(kind, _) = trunk.top {
+            let (long, wide, high) = kind.size_m();
+            let whole = Vec3::new(long as f32, high as f32, wide as f32);
+            let [red, green, blue] = kind.color().map(|value| {
+                let value = f32::from(value) / 255.0;
+                value * value
+            });
+            // Something light goes off ahead of the car that hit it, and to
+            // one side, rather than under it.
+            let aside = if ow_math::SeededRng::new(seed).range(0.0, 1.0) < 0.5 {
+                -FITTING_ASIDE_SHARE
+            } else {
+                FITTING_ASIDE_SHARE
+            };
+            let foot = frame.to_world(DVec3::new(0.0, high * 0.5, 0.0));
+            let clear = foot + (way * FITTING_AHEAD_M).as_dvec3();
+            let velocity =
+                along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * FITTING_LIFT_M_S;
+            self.throw(
+                context,
+                Transform::from_translation(clear).with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: whole * 0.5,
+                },
+                (PrimitiveShape::Cuboid, whole, [red, green, blue, 1.0]),
+                (
+                    trunk.top.material(),
+                    (kind.mass_kg() / (long * wide * high).max(1e-3)) as f32,
+                ),
+                velocity,
+                spin,
+            );
+            self.fittings_down += 1;
+            if kind == FittingKind::Hydrant {
+                self.hydrants_off.push(trunk.foot);
+            }
+            return;
+        }
+        if let Top::Panel(side) = trunk.top {
+            self.fell_panel(trunk, side, seed, along, context);
+            return;
+        }
+        if matches!(trunk.top, Top::Lamp(_)) {
+            let middle = frame.to_world(DVec3::new(0.0, trunk.bare_m * 0.5, 0.0));
+            self.throw(
+                context,
+                Transform::from_translation(middle).with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: whole * 0.5,
+                },
+                (PrimitiveShape::Cuboid, whole, POST_COLOR),
+                (
+                    Material::Aluminium,
+                    POST_MASS_KG as f32 / (whole.x * whole.y * whole.z).max(1e-3),
+                ),
+                velocity,
+                spin,
+            );
+            let lamp = frame.to_world(DVec3::new(0.0, trunk.bare_m + 0.2, 0.0));
+            self.throw(
+                context,
+                Transform::from_translation(lamp).with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: LAMP_SIZE_M * 0.5,
+                },
+                (PrimitiveShape::Cuboid, LAMP_SIZE_M, LAMP_COLOR),
+                (Material::Glass, LAMP_DENSITY_KG_M3),
+                velocity,
+                spin,
+            );
+            self.lights_down += 1;
+            return;
+        }
+        for log in lengths(whole, seed, TRUNK_LENGTHS) {
+            let middle = frame.to_world(DVec3::new(
+                f64::from(log.centre.x),
+                trunk.bare_m * 0.5 + f64::from(log.centre.y),
+                f64::from(log.centre.z),
+            ));
+            self.throw(
+                context,
+                Transform::from_translation(middle).with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: log.size * 0.5,
+                },
+                (PrimitiveShape::Cuboid, log.size, BARK_COLOR),
+                (Material::Wood, Material::Plant.density_kg_m3() as f32),
+                velocity,
+                spin,
+            );
+        }
+        let Top::Crown(kind, crown_m) = trunk.top else {
+            self.poles_down += 1;
+            return;
+        };
+        let crown_m = crown_m as f32 * FALLEN_CROWN_SHARE;
+        let crown_at = match kind {
+            TreeKind::Palm => trunk.height_m * 0.9,
+            TreeKind::Broadleaf | TreeKind::Conifer => (trunk.bare_m + trunk.height_m) * 0.5,
+        };
+        if crown_m > 0.0 {
+            self.throw(
+                context,
+                Transform::from_translation(frame.to_world(DVec3::new(0.0, crown_at, 0.0)))
+                    .with_rotation(rotation),
+                Shape::Sphere { radius_m: crown_m },
+                (
+                    PrimitiveShape::Sphere,
+                    Vec3::splat(crown_m * 2.0),
+                    LEAF_COLOR,
+                ),
+                (Material::Plant, CROWN_DENSITY_KG_M3),
+                velocity,
+                Vec3::ZERO,
+            );
+        }
+        self.felled += 1;
+    }
+
+    /// Brings a panel down in lengths, ahead of a car that
+    /// was going `along` on the level, in metres per second.
+    fn fell_panel(
+        &mut self,
+        trunk: &Trunk,
+        side: Side,
+        seed: u64,
+        along: Vec3,
+        context: &mut ServerContext<'_>,
+    ) {
+        let frame = LocalFrame::at(trunk.foot);
+        let turned = side.turned();
+        let rotation = frame.orientation().as_quat() * turned;
+        let up = frame.up.as_vec3();
+        let way = along.normalize_or(Vec3::ZERO);
+        let (color, density_kg_m3, (rows, most)) = side.pieces();
+        // Only the rail of a guard rail comes off, from the top of its posts.
+        let deep_m = match side.kind {
+            BarrierKind::GuardRail => RAIL_DEEP_M.min(trunk.bare_m),
+            _ => trunk.bare_m,
+        };
+        let row_m = deep_m / rows as f64;
+        let whole = Vec3::new(
+            side.half_long_m() as f32 * 2.0,
+            row_m as f32,
+            trunk.radius_m as f32 * 2.0,
+        );
+        let pieces = (0..rows).flat_map(|row| {
+            let up_m = trunk.bare_m - row_m * (row as f64 + 0.5);
+            lengths(whole, seed.wrapping_add(row as u64), most)
+                .into_iter()
+                .map(move |piece| (piece, up_m))
+        });
+        for (piece, up_m) in pieces {
+            let size = piece.size;
+            let centre = turned * piece.centre;
+            let middle = frame.to_world(centre.as_dvec3() + DVec3::Y * up_m);
+            self.throw(
+                context,
+                Transform::from_translation(middle + (way * FITTING_AHEAD_M).as_dvec3())
+                    .with_rotation(rotation),
+                Shape::Cuboid {
+                    half_extents_m: size * 0.5,
+                },
+                (PrimitiveShape::Cuboid, size, color),
+                (trunk.top.material(), density_kg_m3),
+                along * FITTING_KEEP_SPEED + up * PIECES_LIFT_M_S,
+                up.cross(way) * TOPPLE_RAD_S,
+            );
+        }
+        self.panels_down += 1;
+    }
+
+    /// Moves the loose pieces with their bodies, lets the ones at rest
+    /// lie still, and clears away the old.
+    fn step_pieces(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        let physics = context.ports.physics.as_mut();
+        for piece in &mut self.pieces {
+            let mut speed = 0.0;
+            if let Some(body) = piece.body
+                && let Ok(state) = physics.body_state(body)
+            {
+                speed = f64::from(state.linear_velocity.length());
+                if let Some(transform) = context.world.get_mut::<Transform>(piece.entity) {
+                    transform.translation = state.transform.translation;
+                    transform.rotation = state.transform.rotation;
+                }
+            }
+            let stage = piece.life.step(dt, speed, &self.rules);
+            if stage != DebrisStage::Free
+                && let Some(body) = piece.body.take()
+            {
+                // At rest: it lies where it is and costs the physics nothing.
+                let _ = physics.remove_body(body);
+            }
+        }
+        let most = self.rules.most_pieces.max(0.0) as usize;
+        while self.pieces.len() > most
+            || self
+                .pieces
+                .front()
+                .is_some_and(|piece| piece.life.stage == DebrisStage::Cleared)
+        {
+            let Some(piece) = self.pieces.pop_front() else {
+                break;
+            };
+            if let Some(body) = piece.body {
+                let _ = physics.remove_body(body);
+            }
+            context.world.despawn(piece.entity);
+        }
+        // Pieces are cleared oldest first, but one in the middle may have
+        // lain still longer than the one at the front.
+        let mut kept = VecDeque::with_capacity(self.pieces.len());
+        for piece in self.pieces.drain(..) {
+            if piece.life.stage == DebrisStage::Cleared {
+                if let Some(body) = piece.body {
+                    let _ = physics.remove_body(body);
+                }
+                context.world.despawn(piece.entity);
+            } else {
+                kept.push_back(piece);
+            }
+        }
+        self.pieces = kept;
+    }
+}
+
+/// Adds a blow that took `share` of a car's strength to those on its front, back, left
+/// and right, when what it struck lies `towards`, in the car's own axes.
+pub(super) fn struck(blows: &mut [f64; 4], towards: Vec3, share: f64) {
+    let far = towards.x.abs().max(towards.z.abs());
+    if far <= 0.0 {
+        return;
+    }
+    let (x, z) = (f64::from(towards.x / far), f64::from(towards.z / far));
+    for (blow, part) in blows.iter_mut().zip([-z, z, -x, x]) {
+        *blow += share * part.max(0.0);
+    }
+}
+
+impl PlayServer {
+    /// Everything in the world that is not as built.
+    pub fn damage(&self) -> &DamageBook {
+        &self.damage.book
+    }
+
+    /// How many trees near the players have trunks to run into, and how
+    /// many loose pieces of broken things are in the world.
+    pub fn trunks_and_pieces(&self) -> (usize, usize) {
+        (self.damage.trunk_count(), self.damage.piece_count())
+    }
+
+    /// The session as it would be saved now, for the first player.
+    pub fn save_game(&self, simulated_seconds: f64) -> Option<SaveGame> {
+        let (peer, player) = self.players.iter().next()?;
+        Some(SaveGame {
+            world_seconds: self.world_time(simulated_seconds).unix_seconds,
+            weather_seed: self.config.weather_seed,
+            state: self.config.state.clone(),
+            latitude_rad: player.place.latitude_rad,
+            longitude_rad: player.place.longitude_rad,
+            height_m: player.world_known.then_some(player.place.height_m),
+            facing_rad: player.character.facing_rad,
+            health: (player.character.health / self.character_rules.health.max(1.0)).clamp(0.0, 1.0)
+                as f32,
+            money_cents: player.inventory.money_cents,
+            belongings: player
+                .inventory
+                .stacks()
+                .iter()
+                .map(|stack| (stack.item.clone(), stack.count))
+                .collect(),
+            in_use: player.inventory.in_use().map(str::to_owned).collect(),
+            errand: player
+                .errand
+                .as_ref()
+                .map(|errand| errand.kept(simulated_seconds)),
+            regard: super::handover::kept_regard(&player.regard),
+            homes: player.homes.clone(),
+            company: self.company_of(*peer, simulated_seconds),
+            damage: self.damage.book.clone(),
+            car: self
+                .cars
+                .iter()
+                .find(|unit| !unit.gone)
+                .map(|unit| self.saved_car(unit)),
+            other_cars: self.other_cars(player),
+            crafts: self.kept_crafts(player),
+        })
+    }
+
+    /// Notes the speed a car was put down with, in metres per second,
+    /// so that being put down moving is not taken for a crash.
+    pub(super) fn car_put_down_going(&mut self, index: usize, velocity: Vec3) {
+        if self.damage.car_velocity.len() <= index {
+            self.damage.car_velocity.resize(index + 1, Vec3::ZERO);
+        }
+        if let Some(slot) = self.damage.car_velocity.get_mut(index) {
+            *slot = velocity;
+        }
+    }
+
+    /// One tick of damage: trunks for the trees in reach, blows from the
+    /// cars, the loose pieces, and telling the players and the save.
+    pub(super) fn step_damage(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.damage.ticks += 1;
+        if self.damage.ticks % LOOK_EVERY_TICKS == 1 {
+            self.let_through_broken_windows();
+            let mut places: Vec<Geodetic> =
+                self.players.values().map(|player| player.place).collect();
+            places.extend(self.car_spots());
+            let wild = self
+                .thicket
+                .standing()
+                .map(|(id, trees)| (id, [].as_slice(), trees));
+            let built: Vec<(TileId, &[Tree], &[Post])> = self
+                .ground
+                .built_worked()
+                .map(|(tile, worked)| (tile.id, tile.trees.as_slice(), worked.posts.as_slice()))
+                .chain(wild)
+                .collect();
+            let half_m = (self.car_rules.width_m * 0.5, self.car_rules.length_m * 0.5);
+            let standing: Vec<(DVec3, Quat, (f64, f64))> = self
+                .cars
+                .iter()
+                .filter(|unit| !unit.gone)
+                .filter_map(|unit| context.ports.physics.body_state(unit.body).ok())
+                .map(|state| {
+                    let turned = state.transform.rotation;
+                    (state.transform.translation, turned.inverse(), half_m)
+                })
+                .collect();
+            self.damage
+                .look(&places, &built, &standing, context.ports.physics.as_mut());
+            let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
+            let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
+            self.damage.walls.look(&cars, &built);
+        }
+
+        // Blows from the cars.
+        let poles_down = self.damage.poles_down;
+        let half_wide = self.car_rules.width_m * 0.5;
+        let half_long = self.car_rules.length_m * 0.5;
+        let car_mass_kg = self.car_rules.mass_kg;
+        self.damage.car_velocity.resize(self.cars.len(), Vec3::ZERO);
+        // Each car's loss of speed this tick and the speed it had, in
+        // metres per second.
+        let mut crashes: Vec<(usize, f64, f64)> = Vec::new();
+        // Where the car was struck from, in its own axes.
+        let mut from: Vec<Vec3> = vec![Vec3::ZERO; self.cars.len()];
+        let mut moving: Vec<super::breach::Moving> = Vec::new();
+        for (index, unit) in self.cars.iter().enumerate() {
+            if unit.gone {
+                continue;
+            }
+            let Ok(state) = context.ports.physics.body_state(unit.body) else {
+                continue;
+            };
+            let before = self
+                .damage
+                .car_velocity
+                .get(index)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
+            if let Some(slot) = self.damage.car_velocity.get_mut(index) {
+                *slot = state.linear_velocity;
+            }
+            // A car that lost speed faster than brakes can take it off
+            // has hit something: it and whoever is in it are the worse
+            // for it. A tree brought down counts further on.
+            crashes.push((
+                index,
+                f64::from((before - state.linear_velocity).length()),
+                f64::from(before.length()),
+            ));
+            // The faster of now and a tick ago: the trunk may already have
+            // taken the speed off.
+            let mut struck_at = if before.length() > state.linear_velocity.length() {
+                before
+            } else {
+                state.linear_velocity
+            };
+            if f64::from(struck_at.length()) >= self.damage.rules.least_speed_m_s {
+                moving.push(super::breach::Moving {
+                    car: index,
+                    middle: state.transform.translation,
+                    velocity: struck_at,
+                });
+            }
+            let to_car = state.transform.rotation.inverse();
+            if let Some(from) = from.get_mut(index) {
+                *from = to_car.rotate(before - state.linear_velocity);
+            }
+            let reached: Vec<StandingKey> = self
+                .damage
+                .trunks
+                .iter()
+                .filter(|(_, trunk)| {
+                    trunk.is_reached(state.transform.translation, to_car, half_wide, half_long)
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            self.damage
+                .against
+                .retain(|(car, key)| *car != index || reached.contains(key));
+            let mut felled_before = false;
+            for key in reached {
+                if !self.damage.against.insert((index, key)) {
+                    continue;
+                }
+                let Some(trunk) = self.damage.trunks.get(&key) else {
+                    continue;
+                };
+                let speed = f64::from(struck_at.length());
+                let energy_j = impact_energy_j(car_mass_kg, speed);
+                let into_it_m_s = trunk.struck_at_m_s(struck_at);
+                let (top, breaking_kg) = (trunk.top, trunk.breaking_kg());
+                let share = damage_from(
+                    impact_energy_j(car_mass_kg, into_it_m_s),
+                    into_it_m_s,
+                    top.material(),
+                    breaking_kg,
+                    &self.damage.rules,
+                );
+                if share <= 0.0 {
+                    continue;
+                }
+                let object = key.1;
+                let mut condition: Condition = self.damage.book.condition(key.0, object);
+                let had = f64::from(condition.integrity);
+                let felled = condition.hit(share);
+                self.damage.book.set(key.0, object, condition);
+                let height_m = trunk.height_m;
+                if felled {
+                    // What breaking the tree took is gone from the car.
+                    let to_fell_j = had
+                        * top.material().break_energy_j_kg()
+                        * breaking_kg
+                        * self.damage.rules.strength_scale.max(1e-6)
+                        / self.damage.rules.energy_share.clamp(1e-6, 1.0);
+                    let spent = (to_fell_j / energy_j.max(1e-6)).clamp(0.0, 1.0);
+                    let keeps = (1.0 - spent).max(0.0).sqrt() as f32;
+                    let _ = context.ports.physics.set_body_velocity(
+                        unit.body,
+                        struck_at * keeps,
+                        state.angular_velocity,
+                    );
+                    if let Some(slot) = self.damage.car_velocity.get_mut(index) {
+                        *slot = struck_at * keeps;
+                    }
+                    // The trunk gave way before it could stop the car, so
+                    // this tick's count of the crash is replaced by what
+                    // bringing the tree down took off.
+                    let lost_m_s = speed * f64::from(1.0 - keeps);
+                    // It gave way ahead, and slows the car only from now on.
+                    if let Some(from) = from.get_mut(index) {
+                        *from = to_car.rotate(struck_at);
+                    }
+                    match crashes.iter_mut().find(|(car, _, _)| *car == index) {
+                        Some(crash) if felled_before => crash.1 += lost_m_s,
+                        Some(crash) => crash.1 = lost_m_s,
+                        None => crashes.push((index, lost_m_s, speed)),
+                    }
+                    felled_before = true;
+                    // A second tree in the same tick is struck with what
+                    // the first left.
+                    struck_at *= keeps;
+                    if let Some(trunk) = self.damage.drop_trunk(key, context.ports.physics.as_mut())
+                    {
+                        self.noise.make(
+                            NoiseKind::Broke(top.material()),
+                            trunk.foot_ecef,
+                            to_fell_j,
+                        );
+                        self.damage.fell(key, &trunk, struck_at, context);
+                    }
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "a car at {speed:.0} m/s brought down a {height_m:.0} m {}; \
+                             {} down in this session",
+                            top.words(),
+                            self.damage.felled
+                                + self.damage.lights_down
+                                + self.damage.fittings_down
+                                + self.damage.panels_down
+                                + self.damage.poles_down
+                        ),
+                    );
+                } else {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!(
+                            "a car at {speed:.0} m/s struck a {height_m:.0} m {}, which has \
+                             {:.0}% of its strength left",
+                            top.words(),
+                            condition.integrity * 100.0
+                        ),
+                    );
+                }
+            }
+        }
+
+        if self.damage.poles_down > poles_down {
+            // The lines it carried are cut.
+            let _ = self.power.ask(self.power.rules.pole_cut_s);
+        }
+        self.step_walls(dt, &moving, context);
+
+        for (index, lost_m_s, from_m_s) in crashes {
+            let (share, harm) = ow_destruction::crash(lost_m_s, dt, &self.damage.rules);
+            let Some(unit) = self.cars.get_mut(index) else {
+                continue;
+            };
+            if share <= 0.0 {
+                continue;
+            }
+            self.noise.make(
+                NoiseKind::Broke(Material::Steel),
+                unit.place.to_ecef(),
+                impact_energy_j(car_mass_kg, lost_m_s),
+            );
+            let was = unit.health;
+            unit.health = (unit.health - share).max(0.0);
+            unit.mending = false;
+            let from = from.get(index).copied().unwrap_or(Vec3::ZERO);
+            struck(&mut unit.blows, from, share);
+            if let Some(player) = unit.driver.and_then(|peer| self.players.get_mut(&peer)) {
+                player.character.health = (player.character.health - harm).max(0.0);
+            }
+            // Scrapes are not worth a line; a real crash is.
+            if was - unit.health >= 0.02 {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a car going {from_m_s:.0} m/s lost {lost_m_s:.0} m/s in a crash and has \
+                         {:.0}% of its strength left",
+                        unit.health * 100.0
+                    ),
+                );
+            }
+        }
+        // A car being mended gets its strength back while nobody drives it.
+        let mend_s = self.damage.rules.repair_seconds.max(1e-3);
+        let mut tyres = Vec::new();
+        for (index, unit) in self.cars.iter_mut().enumerate() {
+            if unit.mending && unit.driver.is_none() {
+                unit.health = (unit.health + dt / mend_s).min(1.0);
+                if unit.health >= 1.0 {
+                    unit.mending = false;
+                    tyres.push(index);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a car has been mended and is as good as new",
+                    );
+                }
+            }
+        }
+
+        for index in tyres {
+            self.set_tyres_flat(index, false);
+        }
+        // Whoever looks at a car sees what became of it.
+        for unit in self.cars.iter_mut().filter(|unit| !unit.gone) {
+            if unit.health >= 1.0 {
+                unit.blows = [0.0; 4];
+            }
+            let now = Dents::of(1.0 - unit.health, unit.blows);
+            if let Some(Appearance::Figure { dents, .. }) =
+                context.world.get::<Appearance>(unit.entity)
+                && *dents != now
+                && let Some(Appearance::Figure { dents, .. }) =
+                    context.world.get_mut::<Appearance>(unit.entity)
+            {
+                *dents = now;
+            }
+        }
+
+        self.damage.step_pieces(dt, context);
+        if self
+            .damage
+            .ticks
+            .is_multiple_of(super::fire::FIRE_EVERY_TICKS)
+        {
+            self.step_fire(dt * super::fire::FIRE_EVERY_TICKS as f64, context);
+        }
+        // Tell each player what is not as built, whole, whenever it has
+        // changed and once when they join.
+        let change = self.damage.book.revision();
+        self.damage
+            .told
+            .retain(|peer, _| self.players.contains_key(peer));
+        for peer in self.players.keys() {
+            if self.damage.told.get(peer) == Some(&change) {
+                continue;
+            }
+            if context
+                .ports
+                .net
+                .send(*peer, Delivery::ReliableOrdered, self.damage.book.encode())
+                .is_ok()
+            {
+                self.damage.told.insert(*peer, change);
+            }
+        }
+
+        if self.damage.ticks.is_multiple_of(SAVE_EVERY_TICKS) {
+            if let Some(save) = self.save_game(context.clock.simulated_seconds()) {
+                context.world.insert_resource(save);
+            }
+            context.world.insert_resource(DamageWatch {
+                trunks: self.damage.trunk_count(),
+                pieces: self.damage.piece_count(),
+                felled: self.damage.felled,
+                lights_down: self.damage.lights_down,
+                lamps_broken: self.damage.lamps_broken,
+                windows_broken: self.damage.windows_broken,
+                shops_open: self.shops_let_through(),
+                fittings_down: self.damage.fittings_down,
+                panels_down: self.damage.panels_down,
+                poles_down: self.damage.poles_down,
+                breached: self.damage.breached(),
+                burning: self.damage.fire_told.0,
+                burnt_out: self.damage.fire_told.1,
+                tiles_held: self.ground.built_tiles().map(|tile| tile.id).collect(),
+            });
+        }
+    }
+}

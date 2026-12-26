@@ -1,0 +1,956 @@
+//! Turning snapshots into a drawn scene.
+
+use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M};
+use crate::body::{Body, Looks, Mount, People};
+use crate::breaker_mesh::breaker_mesh;
+use crate::carried::{placed_on, torch_light};
+use crate::helicopter_mesh::{hub, rotor_mesh};
+use crate::primitives::figure_mesh_of;
+use crate::sail_mesh::{mast_foot, rig_mesh};
+use crate::seats::sits_on;
+use crate::{cuboid_mesh, plane_mesh, spade_mesh, sphere_mesh};
+use ow_built::Escalator;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
+    RenderError, RenderPort,
+};
+use ow_session::{
+    Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+};
+use ow_vehicles::boom_rad;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The number of divisions around a primitive sphere.
+const SPHERE_SEGMENTS: u32 = 32;
+/// The colour of the box drawn in place of a model that is not loaded.
+const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
+/// The most torches lit at once: each is a light the renderer pays for.
+const TORCHES_AT_MOST: usize = 6;
+/// How many steps there are of each channel of a breaking wave's colour, so
+/// that one that whitens as it runs in needs few meshes.
+const WATER_STEPS: f32 = 40.0;
+/// Umbrellas go up when it rains harder than the second of these, and down when it rains
+/// less than the first, in millimetres an hour.
+const UMBRELLAS_MM_H: (f64, f64) = (0.1, 0.3);
+/// Whoever has gone this far is out for a walk, in metres.
+const WALKED_M: f64 = 1.5;
+/// How far a helicopter's rotor turns in one tick, in radians: about 400
+/// turns a minute at 60 ticks a second.
+const ROTOR_TURN_RAD: f64 = 0.7;
+
+struct Drawn {
+    instance: InstanceHandle,
+    appearance: Appearance,
+    /// Whether it is a person under an umbrella.
+    is_under_umbrella: bool,
+    /// The light it gives, if it is a torch.
+    light: Option<LightHandle>,
+    /// The part of it that turns: the rotor of a helicopter or the sail of a
+    /// dinghy.
+    turning: Option<InstanceHandle>,
+    /// How far that was turned last, in radians.
+    turned_rad: f64,
+    /// Where the renderer was last told it is.
+    transform: Transform,
+}
+
+/// What a mesh is of: a unit solid stretched to size, or a figure built at
+/// its real size and coloured per vertex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Shape {
+    Solid(PrimitiveShape),
+    Figure {
+        kind: StandIn,
+        /// The bits of the size, colour and ground drop, so equal figures
+        /// share one mesh.
+        key: [u32; 8],
+        /// The looks of a person. Nothing else has any.
+        looks: Option<Looks>,
+        /// How knocked in a car is.
+        dents: Dents,
+    },
+    /// A breaking wave, stretched to size, by the colour of its water in
+    /// steps of [`WATER_STEPS`]: it changes as the wave runs in.
+    Breaker([u8; 3]),
+    /// The rotor of a helicopter, by the bits of its width.
+    Rotor(u32),
+    /// The mast and the sail of a dinghy, by the bits of its length.
+    Rig(u32),
+}
+
+/// The colour of the material figures share; their own colours are per vertex.
+const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+/// Keeps the renderer's scene in step with the latest snapshot: one instance
+/// per replicated entity, created, moved and removed as the snapshot changes.
+#[derive(Default)]
+pub struct Presenter {
+    drawn: BTreeMap<NetId, Drawn>,
+    meshes: HashMap<Shape, MeshHandle>,
+    materials: HashMap<[u32; 4], MaterialHandle>,
+    /// Where the wind comes from, in radians clockwise from north.
+    wind_from_rad: f64,
+    /// The people near enough to be drawn limb by limb.
+    people: People,
+    umbrellas: Umbrellas,
+}
+
+/// Who has an umbrella up.
+#[derive(Default)]
+struct Umbrellas {
+    is_raining: bool,
+    /// Who the player is, who has none up.
+    own: Option<NetId>,
+    /// Where each person was first seen since it began to rain, and whether they have
+    /// walked since. Whoever stands still may stand under a roof.
+    seen: BTreeMap<NetId, (DVec3, bool)>,
+}
+
+impl Umbrellas {
+    /// Whether someone who is in a snapshot, and holds something or does not, has one up.
+    fn over(&mut self, entity: &ReplicatedEntity, holds: bool) -> bool {
+        let walks = matches!(
+            entity.appearance,
+            Appearance::Figure {
+                kind: StandIn::Person,
+                ..
+            }
+        );
+        if !walks || !self.is_raining || self.own == Some(entity.id) {
+            return false;
+        }
+        let at = entity.transform.translation;
+        let (from, walked) = self.seen.entry(entity.id).or_insert((at, false));
+        *walked |= from.distance(at) > WALKED_M;
+        *walked && !holds && Looks::of(entity.id.0).has_umbrella()
+    }
+}
+
+impl Presenter {
+    /// A presenter that has drawn nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Says where the wind comes from, in radians clockwise from north, for
+    /// the sails to be set by.
+    pub fn blow_from(&mut self, wind_from_rad: f64) {
+        self.wind_from_rad = wind_from_rad;
+    }
+
+    /// Says how hard it rains, in millimetres an hour, and who the player is, for the
+    /// umbrellas of everybody else.
+    pub fn rain_on(&mut self, rain_mm_h: f64, own: Option<NetId>) {
+        let (down, up) = UMBRELLAS_MM_H;
+        let umbrellas = &mut self.umbrellas;
+        umbrellas.own = own;
+        umbrellas.is_raining = rain_mm_h > if umbrellas.is_raining { down } else { up };
+        if !umbrellas.is_raining {
+            umbrellas.seen.clear();
+        }
+    }
+
+    /// Says where the scene is looked at from, and how many seconds after
+    /// the last time that is. The people near there are drawn limb by limb, and walk as
+    /// time goes on. Without a place everybody is drawn as from afar.
+    pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
+        self.people.look(eye, dt_seconds);
+    }
+
+    /// Says which escalators there are, and how each carries whoever stands on it, in
+    /// metres per second.
+    pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
+        self.people.carry_on(escalators);
+    }
+
+    /// The number of entities currently drawn.
+    pub fn drawn_count(&self) -> usize {
+        self.drawn.len() + self.people.count()
+    }
+
+    fn mesh(
+        &mut self,
+        shape: Shape,
+        appearance: &Appearance,
+        render: &mut dyn RenderPort,
+    ) -> Result<MeshHandle, RenderError> {
+        if let Some(handle) = self.meshes.get(&shape) {
+            return Ok(*handle);
+        }
+        let data = match (shape, appearance) {
+            (
+                Shape::Figure {
+                    kind, looks, dents, ..
+                },
+                Appearance::Figure {
+                    size,
+                    color,
+                    ground_drop,
+                    ..
+                },
+            ) => {
+                let looks = looks.unwrap_or(Looks::of(0));
+                figure_mesh_of(kind, *size, *color, *ground_drop, looks, dents)
+            }
+            (Shape::Breaker(steps), _) => {
+                let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
+                breaker_mesh([r, g, b, 1.0])
+            }
+            (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
+            (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
+            (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
+            (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
+            (Shape::Solid(PrimitiveShape::Spade), _) => spade_mesh(),
+            (Shape::Solid(PrimitiveShape::Cuboid), _) | (Shape::Figure { .. }, _) => cuboid_mesh(),
+        };
+        let handle = render.create_mesh(data)?;
+        self.meshes.insert(shape, handle);
+        Ok(handle)
+    }
+
+    fn material(
+        &mut self,
+        color: [f32; 4],
+        render: &mut dyn RenderPort,
+    ) -> Result<MaterialHandle, RenderError> {
+        material_of(&mut self.materials, color, render)
+    }
+
+    /// What to draw for an appearance: a shape, the scale to draw it at and
+    /// its material colour. Models are drawn as a placeholder box until
+    /// model loading arrives.
+    fn look(
+        entity: &ReplicatedEntity,
+        umbrella: bool,
+        snapshot: &Snapshot,
+    ) -> Option<(Shape, Vec3, [f32; 4])> {
+        match &entity.appearance {
+            Appearance::Hidden => None,
+            Appearance::Primitive { shape, size, color }
+            | Appearance::Carried {
+                shape, size, color, ..
+            } => Some((Shape::Solid(*shape), *size, *color)),
+            Appearance::Figure {
+                kind: StandIn::Breaker,
+                size,
+                color: [r, g, b, _],
+                ..
+            } => {
+                let step = |channel: f32| (channel.clamp(0.0, 1.0) * WATER_STEPS).round() as u8;
+                Some((
+                    Shape::Breaker([r, g, b].map(|channel| step(*channel))),
+                    *size,
+                    FIGURE_MATERIAL,
+                ))
+            }
+            Appearance::Figure {
+                kind,
+                size,
+                color,
+                ground_drop,
+                dents,
+            } => {
+                let key = [
+                    size.x,
+                    size.y,
+                    size.z,
+                    color[0],
+                    color[1],
+                    color[2],
+                    color[3],
+                    *ground_drop,
+                ]
+                .map(f32::to_bits);
+                Some((
+                    Shape::Figure {
+                        kind: *kind,
+                        key,
+                        looks: looks_of(entity, *kind, snapshot)
+                            .map(|looks| looks.under_umbrella(umbrella)),
+                        dents: *dents,
+                    },
+                    Vec3::ONE,
+                    FIGURE_MATERIAL,
+                ))
+            }
+            Appearance::Model { .. } => Some((
+                Shape::Solid(PrimitiveShape::Cuboid),
+                Vec3::ONE,
+                PLACEHOLDER_COLOR,
+            )),
+        }
+    }
+
+    /// Where to draw an entity. What someone holds or wears goes where
+    /// they are, and nowhere while they are not drawn on their feet.
+    fn placed(entity: &ReplicatedEntity, size: Vec3, snapshot: &Snapshot) -> Option<Transform> {
+        if let Appearance::Carried { by, at, .. } = &entity.appearance {
+            return placed_on(snapshot, *by, *at, size);
+        }
+        Some(Transform {
+            scale: entity.transform.scale.mul_elements(size),
+            ..entity.transform
+        })
+    }
+
+    /// Lights a torch, moves its light with it, or leaves it dark when
+    /// enough are lit already.
+    fn shine(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let reach_m = match self.drawn.get(&id).map(|drawn| &drawn.appearance) {
+            Some(Appearance::Carried { lights_m, .. }) if *lights_m > 0.0 => *lights_m,
+            _ => return Ok(()),
+        };
+        let lit = self.drawn.values().filter(|d| d.light.is_some()).count();
+        let Some(drawn) = self.drawn.get_mut(&id) else {
+            return Ok(());
+        };
+        let desc = torch_light(placed, reach_m);
+        match drawn.light {
+            Some(light) => render.update_light(light, desc)?,
+            None if lit < TORCHES_AT_MOST => drawn.light = Some(render.spawn_light(desc)?),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// What turns on a figure, where on it, and how far it is turned by now,
+    /// in radians: a rotor by the tick, and a sail by the wind.
+    fn turning_part(
+        &self,
+        appearance: &Appearance,
+        placed: &Transform,
+        tick: u64,
+    ) -> Option<(Shape, Vec3, f64)> {
+        let Appearance::Figure {
+            kind,
+            size,
+            ground_drop,
+            ..
+        } = appearance
+        else {
+            return None;
+        };
+        let rotor = Shape::Rotor(size.x.to_bits());
+        let turned = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
+        match kind {
+            StandIn::Helicopter => Some((rotor, hub(*size, *ground_drop), 0.0)),
+            StandIn::HelicopterRunning => Some((rotor, hub(*size, *ground_drop), turned)),
+            StandIn::Dinghy => {
+                let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
+                let bow = placed.rotation.rotate(-Vec3::Z).as_dvec3();
+                let bow = here.direction_to_local(bow);
+                let off_bow_rad = self.wind_from_rad - bow.x.atan2(-bow.z);
+                Some((
+                    Shape::Rig(size.z.to_bits()),
+                    mast_foot(*size, *ground_drop),
+                    boom_rad(off_bow_rad),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Draws the part of a figure that turns. `moved` says that the figure
+    /// itself has.
+    fn turn_part(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        moved: bool,
+        tick: u64,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let Some(drawn) = self.drawn.get(&id) else {
+            return Ok(());
+        };
+        let Some((shape, from, angle)) = self.turning_part(&drawn.appearance, placed, tick) else {
+            return Ok(());
+        };
+        let turning = drawn.turning;
+        if turning.is_some() && !moved && drawn.turned_rad == angle {
+            return Ok(());
+        }
+        let transform = Transform {
+            translation: placed.translation + placed.rotation.rotate(from).as_dvec3(),
+            rotation: placed.rotation * Quat::from_rotation_y(angle as f32),
+            scale: Vec3::ONE,
+        };
+        let turning = match turning {
+            Some(turning) => {
+                render.set_instance_transform(turning, transform)?;
+                turning
+            }
+            None => {
+                let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
+                let material = self.material(FIGURE_MATERIAL, render)?;
+                render.spawn_instance(InstanceDesc::new(mesh, material, transform))?
+            }
+        };
+        if let Some(drawn) = self.drawn.get_mut(&id) {
+            drawn.turning = Some(turning);
+            drawn.turned_rad = angle;
+        }
+        Ok(())
+    }
+
+    /// Draws someone near limb by limb, and says whether it did.
+    fn walks(
+        &mut self,
+        entity: &ReplicatedEntity,
+        (carries, umbrella): (bool, bool),
+        mounts: &[Mounted],
+        render: &mut dyn RenderPort,
+    ) -> Result<bool, RenderError> {
+        let id = entity.id;
+        let body = match &entity.appearance {
+            Appearance::Figure {
+                kind:
+                    kind @ (StandIn::Person
+                    | StandIn::Striking
+                    | StandIn::Guarding
+                    | StandIn::Sitting
+                    | StandIn::Riding
+                    | StandIn::Strumming
+                    | StandIn::Dancing
+                    | StandIn::Climbing
+                    | StandIn::Vaulting
+                    | StandIn::OnLadder
+                    | StandIn::Struggling
+                    | StandIn::Floating
+                    | StandIn::Kneeling
+                    | StandIn::Hosing
+                    | StandIn::Swimming),
+                size,
+                color,
+                ground_drop,
+                ..
+            } if self.people.is_near(id, entity.transform.translation) => Body {
+                at: entity.transform,
+                kind: *kind,
+                height_m: size.y,
+                drop_m: *ground_drop,
+                shirt: *color,
+                carries,
+                umbrella,
+                mount: mount_of(entity, *kind, mounts),
+            },
+            _ => {
+                self.people.remove(id, render)?;
+                return Ok(false);
+            }
+        };
+        if self.drawn.contains_key(&id) {
+            self.remove(id, render)?;
+        }
+        let materials = &mut self.materials;
+        self.people.show(id, body, render, |color, render| {
+            material_of(materials, color, render)
+        })?;
+        Ok(true)
+    }
+
+    fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        self.people.remove(id, render)?;
+        match self.drawn.remove(&id) {
+            Some(drawn) => {
+                if let Some(light) = drawn.light {
+                    render.despawn_light(light)?;
+                }
+                if let Some(turning) = drawn.turning {
+                    render.despawn_instance(turning)?;
+                }
+                render.despawn_instance(drawn.instance)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Brings the renderer's scene in line with `snapshot`.
+    pub fn sync(
+        &mut self,
+        snapshot: &Snapshot,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let gone: Vec<NetId> = self
+            .drawn
+            .keys()
+            .copied()
+            .chain(self.people.ids())
+            .filter(|id| {
+                snapshot
+                    .entities
+                    .binary_search_by_key(id, |entity| entity.id)
+                    .is_err()
+            })
+            .collect();
+        for id in gone {
+            self.remove(id, render)?;
+            self.umbrellas.seen.remove(&id);
+        }
+        // Whoever has something in their hand holds that arm still.
+        let holders: BTreeSet<NetId> = snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match &entity.appearance {
+                Appearance::Carried {
+                    by,
+                    at: CarriedAt::Hand,
+                    ..
+                } => Some(*by),
+                _ => None,
+            })
+            .collect();
+        let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
+        for entity in &snapshot.entities {
+            let holds = holders.contains(&entity.id);
+            let umbrella = self.umbrellas.over(entity, holds);
+            if self.walks(entity, (holds, umbrella), &mounts, render)? {
+                continue;
+            }
+            let Some((shape, size, color)) = Self::look(entity, umbrella, snapshot) else {
+                self.remove(entity.id, render)?;
+                continue;
+            };
+            let Some(transform) = Self::placed(entity, size, snapshot) else {
+                self.remove(entity.id, render)?;
+                continue;
+            };
+            if let Some(drawn) = self.drawn.get_mut(&entity.id)
+                && drawn.appearance == entity.appearance
+                && drawn.is_under_umbrella == umbrella
+            {
+                // Most things stand still. A renderer told to move one, even
+                // to where it is, works out its place on screen afresh.
+                let moved = drawn.transform != transform;
+                if moved {
+                    render.set_instance_transform(drawn.instance, transform)?;
+                    drawn.transform = transform;
+                }
+                self.shine(entity.id, &transform, render)?;
+                self.turn_part(entity.id, &transform, moved, snapshot.tick, render)?;
+                continue;
+            }
+            self.remove(entity.id, render)?;
+            let mesh = self.mesh(shape, &entity.appearance, render)?;
+            let material = self.material(color, render)?;
+            let instance = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+            self.drawn.insert(
+                entity.id,
+                Drawn {
+                    instance,
+                    appearance: entity.appearance.clone(),
+                    is_under_umbrella: umbrella,
+                    light: None,
+                    turning: None,
+                    turned_rad: 0.0,
+                    transform,
+                },
+            );
+            self.shine(entity.id, &transform, render)?;
+            self.turn_part(entity.id, &transform, true, snapshot.tick, render)?;
+        }
+        Ok(())
+    }
+}
+
+/// A motorcycle or a bicycle that someone may sit on: where it is, its size and
+/// how far it reaches below its origin, in metres.
+type Mounted = (Transform, Vec3, f32);
+
+/// An entity as something to sit on, if it is one.
+fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
+    match &entity.appearance {
+        Appearance::Figure {
+            kind: StandIn::Bike,
+            size,
+            ground_drop,
+            ..
+        } => Some((entity.transform, *size, *ground_drop)),
+        _ => None,
+    }
+}
+
+/// What someone sits on that they steer by its bars.
+fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Option<Mount> {
+    if kind != StandIn::Riding {
+        return None;
+    }
+    mounts
+        .iter()
+        .find(|(at, size, drop)| sits_on(&entity.transform, at, StandIn::Bike, *size, *drop))
+        .map(|(_, size, _)| {
+            if size.x >= MOTORCYCLE_FROM_M {
+                Mount::Motorcycle
+            } else if size.x < SKATEBOARD_BELOW_M {
+                Mount::Skateboard
+            } else if size.x < SCOOTER_BELOW_M {
+                Mount::Scooter
+            } else {
+                Mount::Bicycle
+            }
+        })
+}
+
+/// The material of a colour, made when it is first asked for.
+fn material_of(
+    materials: &mut HashMap<[u32; 4], MaterialHandle>,
+    color: [f32; 4],
+    render: &mut dyn RenderPort,
+) -> Result<MaterialHandle, RenderError> {
+    let key = color.map(f32::to_bits);
+    if let Some(handle) = materials.get(&key) {
+        return Ok(*handle);
+    }
+    let handle = render.create_material(MaterialDesc::colored(color))?;
+    materials.insert(key, handle);
+    Ok(handle)
+}
+
+/// What an entity looks like if it is a person. A part by itself belongs to
+/// the nearest trunk: both are of someone lying limp, and the trunk is what
+/// was them.
+fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Option<Looks> {
+    let of = match kind {
+        StandIn::Person
+        | StandIn::Striking
+        | StandIn::Guarding
+        | StandIn::Sitting
+        | StandIn::Riding
+        | StandIn::Strumming
+        | StandIn::Dancing
+        | StandIn::Climbing
+        | StandIn::Vaulting
+        | StandIn::OnLadder
+        | StandIn::Struggling
+        | StandIn::Floating
+        | StandIn::Kneeling
+        | StandIn::Hosing
+        | StandIn::Swimming
+        | StandIn::Surfer
+        | StandIn::Flier
+        | StandIn::Parachutist
+        | StandIn::Jetpacker => entity.id,
+        StandIn::Head
+        | StandIn::Hips
+        | StandIn::UpperArm
+        | StandIn::Forearm
+        | StandIn::Thigh
+        | StandIn::Shin => {
+            let at = entity.transform.translation;
+            let is_trunk = |other: &&ReplicatedEntity| {
+                matches!(
+                    other.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Torso,
+                        ..
+                    }
+                )
+            };
+            let apart = |other: &ReplicatedEntity| other.transform.translation.distance(at);
+            snapshot
+                .entities
+                .iter()
+                .filter(is_trunk)
+                .min_by(|a, b| apart(a).total_cmp(&apart(b)))?
+                .id
+        }
+        _ => return None,
+    };
+    Some(Looks::of(of.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullRender;
+
+    fn entity(id: u64, x: f64, appearance: Appearance) -> ReplicatedEntity {
+        ReplicatedEntity {
+            id: NetId(id),
+            transform: Transform::from_translation(DVec3::new(x, 0.0, 0.0)),
+            appearance,
+        }
+    }
+
+    fn ball(color: [f32; 4]) -> Appearance {
+        Appearance::Primitive {
+            shape: PrimitiveShape::Sphere,
+            size: Vec3::splat(2.0),
+            color,
+        }
+    }
+
+    #[test]
+    fn entities_are_drawn_moved_and_removed_with_the_snapshot() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let red = [1.0, 0.0, 0.0, 1.0];
+        let first = Snapshot {
+            tick: 1,
+            entities: vec![entity(1, 0.0, ball(red)), entity(2, 5.0, ball(red))],
+        };
+        presenter.sync(&first, &mut render).unwrap();
+        assert_eq!(render.stats().instances, 2);
+        assert_eq!(
+            (render.stats().meshes, render.stats().materials),
+            (1, 1),
+            "shapes and colours are shared"
+        );
+        let (_, placed) = render.instances().next().unwrap();
+        assert_eq!(placed.transform.scale, Vec3::splat(2.0));
+
+        let second = Snapshot {
+            tick: 2,
+            entities: vec![entity(2, 9.0, ball(red))],
+        };
+        presenter.sync(&second, &mut render).unwrap();
+        assert_eq!(render.stats().instances, 1);
+        let (_, moved) = render.instances().next().unwrap();
+        assert_eq!(moved.transform.translation.x, 9.0);
+    }
+
+    #[test]
+    fn the_renderer_hears_nothing_of_what_stands_still() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let at = |x: f64| Snapshot {
+            tick: 1,
+            entities: vec![entity(1, x, ball([1.0; 4]))],
+        };
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        let (handle, _) = render.instances().next().unwrap();
+        // Put it elsewhere behind the presenter's back, to see whether it is
+        // told again.
+        let elsewhere = Transform::from_translation(DVec3::splat(9.0));
+        render.set_instance_transform(handle, elsewhere).unwrap();
+        presenter.sync(&at(3.0), &mut render).unwrap();
+        assert_eq!(render.instance(handle).unwrap().transform, elsewhere);
+        presenter.sync(&at(4.0), &mut render).unwrap();
+        let moved = render.instance(handle).unwrap().transform;
+        assert_eq!(moved.translation.x, 4.0);
+    }
+
+    #[test]
+    fn a_changed_appearance_replaces_the_instance_and_hidden_removes_it() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 1,
+                    entities: vec![entity(1, 0.0, ball([1.0, 0.0, 0.0, 1.0]))],
+                },
+                &mut render,
+            )
+            .unwrap();
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 2,
+                    entities: vec![entity(1, 0.0, ball([0.0, 1.0, 0.0, 1.0]))],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!((render.stats().instances, render.stats().materials), (1, 2));
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 3,
+                    entities: vec![entity(1, 0.0, Appearance::Hidden)],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!((render.stats().instances, presenter.drawn_count()), (0, 0));
+    }
+
+    #[test]
+    fn the_sail_of_a_dinghy_swings_out_when_the_wind_goes_round_behind_it() {
+        let boat = Snapshot {
+            tick: 1,
+            entities: vec![entity(
+                1,
+                0.0,
+                Appearance::Figure {
+                    kind: StandIn::Dinghy,
+                    size: Vec3::new(1.5, 5.0, 4.2),
+                    color: [0.9, 0.9, 0.9, 1.0],
+                    ground_drop: 0.0,
+                    dents: ow_session::Dents::NONE,
+                },
+            )],
+        };
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let mut from = |wind_from_rad: f64| {
+            presenter.blow_from(wind_from_rad);
+            presenter.sync(&boat, &mut render).unwrap();
+            render
+                .instances()
+                .map(|(_, instance)| instance.transform.rotation)
+                .collect::<Vec<_>>()
+        };
+        let ahead = from(0.3);
+        assert_eq!(ahead.len(), 2);
+        assert_eq!(from(0.3), ahead);
+        let behind = from(2.8);
+        let moved = ahead.iter().zip(&behind).filter(|(a, b)| a != b).count();
+        assert_eq!(moved, 1, "only the sail swings");
+    }
+
+    #[test]
+    fn a_running_helicopter_turns_its_rotor_and_takes_it_along_when_it_goes() {
+        let craft = |kind, tick| Snapshot {
+            tick,
+            entities: vec![entity(
+                1,
+                0.0,
+                Appearance::Figure {
+                    kind,
+                    size: Vec3::new(10.0, 3.3, 9.0),
+                    color: [0.5, 0.1, 0.1, 1.0],
+                    ground_drop: 1.25,
+                    dents: ow_session::Dents::NONE,
+                },
+            )],
+        };
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        // What the renderer has after each: how many things, and how each is
+        // turned.
+        let mut turned = |kind, tick| {
+            presenter.sync(&craft(kind, tick), &mut render).unwrap();
+            render
+                .instances()
+                .map(|(_, instance)| instance.transform.rotation)
+                .collect::<Vec<_>>()
+        };
+        let still = turned(StandIn::Helicopter, 1);
+        assert_eq!(still.len(), 2);
+        assert_eq!(turned(StandIn::Helicopter, 2), still);
+        let running = turned(StandIn::HelicopterRunning, 3);
+        let later = turned(StandIn::HelicopterRunning, 4);
+        assert_eq!((running.len(), later.len()), (2, 2));
+        let moved = running.iter().zip(&later).filter(|(a, b)| a != b).count();
+        assert_eq!(moved, 1, "only the rotor turns");
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 5,
+                    entities: Vec::new(),
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!(render.instances().count(), 0);
+    }
+
+    #[test]
+    fn a_torch_is_drawn_and_lit_while_whoever_holds_it_is_seen() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let person = |kind| Appearance::Figure {
+            kind,
+            size: Vec3::new(0.5, 1.8, 0.3),
+            color: [1.0; 4],
+            ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
+        };
+        let torch = Appearance::Carried {
+            by: NetId(1),
+            at: ow_session::CarriedAt::Hand,
+            shape: PrimitiveShape::Cuboid,
+            size: Vec3::new(0.05, 0.05, 0.2),
+            color: [0.1, 0.1, 0.1, 1.0],
+            lights_m: 26.0,
+        };
+        let mut lit = |holder: Appearance| {
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(1, 0.0, holder), entity(2, 900.0, torch.clone())],
+            };
+            presenter.sync(&snapshot, &mut render).unwrap();
+            presenter.sync(&snapshot, &mut render).unwrap();
+            (render.stats().instances, render.stats().lights)
+        };
+        assert_eq!(lit(person(StandIn::Person)), (2, 1));
+        assert_eq!(lit(Appearance::Hidden), (0, 0));
+        assert_eq!(lit(person(StandIn::Guarding)), (2, 1));
+    }
+
+    #[test]
+    fn a_model_is_drawn_as_a_placeholder_until_models_load() {
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let model = Appearance::Model {
+            asset: "props/bench.glb".to_owned(),
+        };
+        presenter
+            .sync(
+                &Snapshot {
+                    tick: 1,
+                    entities: vec![entity(1, 0.0, model)],
+                },
+                &mut render,
+            )
+            .unwrap();
+        assert_eq!(render.stats().instances, 1);
+    }
+
+    #[test]
+    fn whoever_walks_in_the_rain_puts_an_umbrella_up() {
+        let person = |id: u64, x: f64| {
+            let look = Appearance::Figure {
+                kind: StandIn::Person,
+                size: Vec3::new(0.5, 1.8, 0.3),
+                color: [0.6, 0.2, 0.2, 1.0],
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            };
+            entity(id, x, look)
+        };
+        let mut owners = (1..40).filter(|id| Looks::of(*id).has_umbrella());
+        let (own, walker, keeper) = (
+            owners.next().unwrap(),
+            owners.next().unwrap(),
+            owners.next().unwrap(),
+        );
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let mut ups = |rain_mm_h: f64, x: f64, eye: Option<DVec3>| {
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![person(own, x), person(walker, x), person(keeper, 0.0)],
+            };
+            presenter.rain_on(rain_mm_h, Some(NetId(own)));
+            presenter.look_from(eye, 0.1);
+            presenter.sync(&snapshot, &mut render).unwrap();
+            let near = presenter.people.ids().len();
+            let instances = render.stats().instances;
+            let far = presenter
+                .drawn
+                .values()
+                .filter(|drawn| drawn.is_under_umbrella);
+            (far.count(), instances - near * 14)
+        };
+        assert_eq!(ups(0.0, 0.0, None), (0, 3));
+        assert_eq!(ups(2.0, 0.0, None), (0, 3), "nobody has walked yet");
+        assert_eq!(
+            ups(2.0, 3.0, None),
+            (1, 3),
+            "only who walks and is no player"
+        );
+        // From near by it is a part of its own.
+        assert_eq!(ups(2.0, 3.0, Some(DVec3::ZERO)), (0, 1));
+        assert_eq!(ups(0.2, 3.0, Some(DVec3::ZERO)), (0, 1), "a lull");
+        assert_eq!(ups(0.0, 3.0, Some(DVec3::ZERO)), (0, 0));
+    }
+}

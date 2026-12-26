@@ -1,0 +1,37 @@
+//! How vehicles move.
+//!
+//! A vehicle here is a set of rules (its mass, its engine, its tyres) and a
+//! model that turns the driver's controls and the state of the body into
+//! forces. The model owns no physics: the runtime asks a physics adapter
+//! where each wheel meets the ground, hands the answers to the model, and
+//! applies the forces it returns. Handling is therefore the same on every
+//! physics adapter.
+//!
+//! The car is a body the physics adapter moves, steered by forces. The
+//! boats, the submersible and the motorcycle are moved by their own
+//! arithmetic along the water and the ground they are told about.
+//!
+//! A vehicle's own axes are X to the right, Y up and -Z forward, with the
+//! origin at its balance point.
+
+mod bike;
+mod boat;
+mod car;
+mod electric;
+mod fuel;
+mod ground;
+mod jet_ski;
+mod sail;
+mod sub;
+mod tune;
+
+pub use bike::{BicycleRules, Bike, BikeControls, BikeRules, ScooterRules, SkateboardRules};
+pub use boat::{Boat, BoatControls, BoatRules};
+pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
+pub use electric::ElectricRules;
+pub use fuel::FuelRules;
+pub use ground::{Footing, GroundRules};
+pub use jet_ski::{JetSki, JetSkiRules};
+pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
+pub use sub::{Sub, SubControls, SubRules};
+pub use tune::{FLAT, TUNED_PARTS, TuneRules, TuneStages, has_flat_tyres, with_tyres_flat};

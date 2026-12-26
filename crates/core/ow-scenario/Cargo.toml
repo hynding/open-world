@@ -1,0 +1,14 @@
+[package]
+name = "ow-scenario"
+description = "Scenarios: goals in order, read from text, and the runner that follows a player through them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-rules.workspace = true
+
+[lints]
+workspace = true

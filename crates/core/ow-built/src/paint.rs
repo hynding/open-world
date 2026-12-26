@@ -1,0 +1,1014 @@
+//! What lies along a street besides its surface: painted lines, a strip to
+//! park on, and a pavement with its kerb.
+//!
+//! The map gives a road a line and a width. The rest is put where a street
+//! of its kind would have it, and left out wherever another road crosses.
+
+use crate::bridge::add_drawn_bridges;
+use crate::lights::within_of_stretch;
+use crate::mesh::{BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
+use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
+use ow_math::polygon::holds_point;
+use std::collections::BTreeMap;
+
+/// The coarsest tile level whose streets are painted. In coarser tiles the
+/// lines would be thinner than a pixel.
+pub(crate) const PAINT_FROM_LEVEL: u8 = 15;
+/// How high paint is drawn above the road's surface, in metres.
+const PAINT_LIFT_M: f64 = 0.025;
+/// How far below the road's surface a pavement is drawn, in metres. Its
+/// kerb stands out by its colour.
+pub(crate) const PAVEMENT_DROP_M: f64 = 0.02;
+/// How far below the road's surface the strip to park on is drawn, in
+/// metres, so that a pavement that crosses its end covers it.
+const PARKING_DROP_M: f64 = 0.04;
+/// How far down the outer side of a pavement goes, in metres, so that none
+/// floats where the ground falls away.
+const SKIRT_M: f64 = 0.7;
+/// The width of the strip to park on beside a residential street, in metres.
+const PARKING_M: f64 = 2.1;
+/// The width of a kerb, in metres.
+const KERB_M: f64 = 0.16;
+/// The width of a painted line, in metres.
+const LINE_M: f64 = 0.13;
+/// How far each of a pair of lines is from the middle of the pair, in
+/// metres.
+const PAIR_M: f64 = 0.15;
+/// The length of a dash and of a dash with the gap after it, in metres.
+const DASH_M: (f64, f64) = (3.0, 9.0);
+/// How far a line along the edge of a one-way road is from it, in metres.
+const EDGE_LINE_M: f64 = 0.4;
+/// How far lines stop before the edge of a road that crosses, in metres.
+const LINE_STOPS_M: f64 = 2.5;
+/// Roads further apart than this in height do not meet, in metres.
+const OVER_OR_UNDER_M: f64 = 2.5;
+/// How often along a road it is asked whether anything is in the way, in
+/// metres.
+const STEP_M: f64 = 1.0;
+/// The shortest stretch of anything that is drawn, in metres.
+const SHORTEST_M: f64 = 0.8;
+/// The side of a square of the plan that lists what is in it, in metres.
+const SQUARE_M: f64 = 24.0;
+/// The thickness of a stop line, in metres.
+const STOP_LINE_M: f64 = 0.35;
+/// How far before the stop line the bars of a crossing begin and end, in
+/// metres.
+const BARS_M: (f64, f64) = (0.6, 2.4);
+/// The width of a bar of a crossing, and of a bar with the gap after it, in
+/// metres.
+const BAR_M: (f64, f64) = (0.45, 1.0);
+/// The narrowest road whose cars go both ways, in metres.
+const TWO_WAY_FROM_M: f64 = 5.0;
+/// How far the middle of each rail is from the middle of a track, and how
+/// wide a rail is, in metres.
+const RAIL_M: (f64, f64) = (0.7525, 0.075);
+/// How far a sleeper reaches from the middle of a track, in metres.
+const SLEEPER_HALF_M: f64 = 1.25;
+/// The width of a sleeper, and of a sleeper with the gap after it, in
+/// metres.
+const SLEEPERS_M: (f64, f64) = (0.26, 0.76);
+/// How far the bed of a track is below a road that crosses it, and how far it
+/// goes on under the edge of one, in metres.
+const BED_UNDER_M: (f64, f64) = (0.03, 1.0);
+/// How far the top of a rail is above the bed of the track, in metres.
+const RAIL_TOP_M: f64 = 0.05;
+/// What a strip has for the distance it keeps from other roads when it goes
+/// on across them, in metres.
+const ACROSS_ROADS_M: f64 = f64::NEG_INFINITY;
+/// Steel that is run on, as sRGB.
+const RAIL_COLOR: [u8; 3] = [176, 178, 182];
+/// Concrete sleepers in ballast, as sRGB.
+const SLEEPER_COLOR: [u8; 3] = [136, 130, 122];
+/// Trodden earth and old concrete, as sRGB.
+const PATH_COLOR: [u8; 3] = [160, 153, 140];
+/// Concrete, as sRGB.
+const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
+/// The edge of the concrete, as sRGB.
+const KERB_COLOR: [u8; 3] = [188, 186, 180];
+/// The strip to park on, as sRGB.
+const PARKING_COLOR: [u8; 3] = [102, 102, 104];
+/// Paint between lanes that go the same way, as sRGB.
+const WHITE: [u8; 3] = [226, 226, 220];
+/// Paint between lanes that go opposite ways, as sRGB.
+const YELLOW: [u8; 3] = [214, 170, 56];
+
+/// The end of a road where cars stop for a junction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoadMark {
+    /// The road's number in its tile.
+    pub road: usize,
+    /// Whether it is the road's last point that is at the junction.
+    pub at_end: bool,
+    /// How far from that point the cars stop, in metres.
+    pub back_m: f64,
+    /// Whether there are bars for people to cross on, between the stop line
+    /// and the road across.
+    pub crossing: bool,
+}
+
+/// A strip along a road, by its two edges: metres to the left of the
+/// road's line, the second further left than the first.
+#[derive(Clone, Copy)]
+struct Strip {
+    from_m: f64,
+    to_m: f64,
+    /// Metres above the road's surface.
+    lift_m: f64,
+    color: [u8; 3],
+    /// The length of a dash and of a dash with its gap, in metres.
+    dashes: Option<(f64, f64)>,
+    /// How far it keeps from the edge of every other road, in metres.
+    clear_m: f64,
+    /// Whether it keeps off the pavements beside other roads as well.
+    off_pavements: bool,
+    /// Whether its outer side is drawn down to the ground.
+    skirt: bool,
+}
+
+impl Strip {
+    fn line(at_m: f64, color: [u8; 3], dashes: Option<(f64, f64)>) -> Self {
+        Self {
+            from_m: at_m - LINE_M * 0.5,
+            to_m: at_m + LINE_M * 0.5,
+            lift_m: PAINT_LIFT_M,
+            color,
+            dashes,
+            clear_m: LINE_STOPS_M,
+            off_pavements: false,
+            skirt: false,
+        }
+    }
+
+    fn slab(from_m: f64, to_m: f64, drop_m: f64, color: [u8; 3]) -> Self {
+        Self {
+            from_m,
+            to_m,
+            lift_m: -drop_m,
+            color,
+            dashes: None,
+            clear_m: 0.0,
+            off_pavements: false,
+            skirt: false,
+        }
+    }
+
+    /// The same strip on the other side of the road.
+    fn across(self) -> Self {
+        Self {
+            from_m: -self.from_m,
+            to_m: -self.to_m,
+            ..self
+        }
+    }
+}
+
+/// How wide the pavement of a kind of road is and how far from the road's
+/// edge it begins, in metres. `None` for a road without one.
+pub(crate) fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
+    match kind {
+        RoadKind::Major => Some((2.6, 0.0)),
+        RoadKind::Minor => Some((2.2, 0.0)),
+        RoadKind::Residential => Some((1.6, PARKING_M)),
+        RoadKind::Motorway
+        | RoadKind::Service
+        | RoadKind::Path
+        | RoadKind::Rail
+        | RoadKind::Runway => None,
+    }
+}
+
+/// Everything along a road of a kind, `half_m` metres from its line to its
+/// edge, with `lanes` lanes for each way.
+fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip> {
+    let mut strips = Vec::new();
+    match kind {
+        RoadKind::Motorway | RoadKind::Major | RoadKind::Minor if one_way => {
+            strips.push(Strip::line(half_m - EDGE_LINE_M, YELLOW, None));
+            strips.push(Strip::line(EDGE_LINE_M - half_m, WHITE, None));
+            for lane in 1..lanes {
+                let at_m = half_m * (2.0 * lane as f64 / lanes as f64 - 1.0);
+                strips.push(Strip::line(at_m, WHITE, Some(DASH_M)));
+            }
+        }
+        RoadKind::Major | RoadKind::Minor => {
+            if kind == RoadKind::Major {
+                strips.push(Strip::line(PAIR_M, YELLOW, None));
+                strips.push(Strip::line(-PAIR_M, YELLOW, None));
+            } else {
+                strips.push(Strip::line(0.0, YELLOW, Some(DASH_M)));
+            }
+            for lane in 1..lanes {
+                let at_m = half_m * lane as f64 / lanes as f64;
+                let line = Strip::line(at_m, WHITE, Some(DASH_M));
+                strips.extend([line, line.across()]);
+            }
+        }
+        // A footpath stops at a pavement, which is walked on from there, and
+        // does not lie across a road.
+        RoadKind::Path => strips.push(Strip {
+            off_pavements: true,
+            ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
+        }),
+        // The bed and the sleepers stop at a road that crosses and the rails
+        // lie in it.
+        RoadKind::Rail => {
+            strips.push(Strip {
+                clear_m: -BED_UNDER_M.1,
+                ..Strip::slab(-half_m, half_m, BED_UNDER_M.0, BALLAST_COLOR)
+            });
+            strips.push(Strip {
+                dashes: Some(SLEEPERS_M),
+                ..Strip::slab(
+                    -SLEEPER_HALF_M,
+                    SLEEPER_HALF_M,
+                    -PAINT_LIFT_M,
+                    SLEEPER_COLOR,
+                )
+            });
+            let rail = Strip {
+                clear_m: ACROSS_ROADS_M,
+                ..Strip::slab(
+                    RAIL_M.0 - RAIL_M.1 * 0.5,
+                    RAIL_M.0 + RAIL_M.1 * 0.5,
+                    -RAIL_TOP_M,
+                    RAIL_COLOR,
+                )
+            };
+            strips.extend([rail, rail.across()]);
+        }
+        RoadKind::Motorway | RoadKind::Residential | RoadKind::Service | RoadKind::Runway => {}
+    }
+    if let Some((wide_m, begins_m)) = pavement(kind) {
+        let inner_m = half_m + begins_m;
+        let mut beside = vec![
+            Strip::slab(inner_m, inner_m + KERB_M, PAVEMENT_DROP_M, KERB_COLOR),
+            Strip {
+                skirt: true,
+                ..Strip::slab(
+                    inner_m + KERB_M,
+                    inner_m + wide_m,
+                    PAVEMENT_DROP_M,
+                    PAVEMENT_COLOR,
+                )
+            },
+        ];
+        if begins_m > 0.0 {
+            beside.push(Strip::slab(half_m, inner_m, PARKING_DROP_M, PARKING_COLOR));
+        }
+        for strip in beside {
+            strips.extend([strip, strip.across()]);
+        }
+    }
+    strips
+}
+
+/// A place on the plan of a tile, in metres east and north of its middle.
+pub(crate) type Plan = (f64, f64);
+
+/// A straight stretch of road.
+struct Stretch {
+    /// The number of its road.
+    road: usize,
+    from: Plan,
+    to: Plan,
+    /// Half its width, in metres.
+    half_m: f64,
+    /// How far beyond its edge the pavement ends, in metres, or none.
+    beside_m: f64,
+    height_m: f64,
+}
+
+impl Stretch {
+    fn is_near(&self, at: Plan, clear_m: f64) -> bool {
+        within_of_stretch(at, self.from, self.to, self.half_m + clear_m)
+    }
+}
+
+/// What is in the way of a strip, by the squares of the plan it touches.
+#[derive(Default)]
+pub(crate) struct InTheWay {
+    roads: BTreeMap<(i64, i64), Vec<Stretch>>,
+    /// The numbers of buildings.
+    buildings: BTreeMap<(i64, i64), Vec<usize>>,
+    outlines: Vec<Footing>,
+}
+
+/// The outline of a building on the plan.
+pub(crate) struct Footing {
+    corners: Vec<Plan>,
+    /// The least and the greatest of the corners, east and north.
+    least: Plan,
+    greatest: Plan,
+}
+
+impl Footing {
+    pub(crate) fn new(corners: Vec<Plan>) -> Self {
+        let (least, greatest) = box_around(&corners);
+        Self {
+            corners,
+            least,
+            greatest,
+        }
+    }
+
+    pub(crate) fn holds(&self, at: Plan) -> bool {
+        (self.least.0..=self.greatest.0).contains(&at.0)
+            && (self.least.1..=self.greatest.1).contains(&at.1)
+            && holds_point(&self.corners, at)
+    }
+}
+
+/// The least and the greatest of some places, east and north.
+fn box_around(places: &[Plan]) -> (Plan, Plan) {
+    let start = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    places.iter().fold(start, |(least, greatest), at| {
+        (
+            (least.0.min(at.0), least.1.min(at.1)),
+            (greatest.0.max(at.0), greatest.1.max(at.1)),
+        )
+    })
+}
+
+/// The square of the plan that a place is in.
+pub(crate) fn square(at: Plan) -> (i64, i64) {
+    (
+        (at.0 / SQUARE_M).floor() as i64,
+        (at.1 / SQUARE_M).floor() as i64,
+    )
+}
+
+/// The squares that the box around some places touches, `room_m` metres
+/// larger on every side.
+pub(crate) fn squares(places: &[Plan], room_m: f64) -> impl Iterator<Item = (i64, i64)> + use<> {
+    let (least, greatest) = box_around(places);
+    let first = square((least.0 - room_m, least.1 - room_m));
+    let last = square((greatest.0 + room_m, greatest.1 + room_m));
+    (first.0..=last.0).flat_map(move |east| (first.1..=last.1).map(move |north| (east, north)))
+}
+
+impl InTheWay {
+    pub(crate) fn new(
+        tile: &BuiltTile,
+        lines: &[Vec<Plan>],
+        local: &dyn Fn(GeoPoint) -> Plan,
+    ) -> Self {
+        let mut found = Self::default();
+        for (number, (road, line)) in tile.roads.iter().zip(lines).enumerate() {
+            if road.kind == RoadKind::Path {
+                continue;
+            }
+            let half_m = f64::from(road.width_m) * 0.5;
+            let beside_m = pavement(road.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+            for (pair, points) in line.windows(2).zip(road.points.windows(2)) {
+                let ([a, b], [from, to]) = (pair, points) else {
+                    continue;
+                };
+                let height_m = f64::from(from.height_m + to.height_m) * 0.5;
+                for square in squares(pair, half_m + LINE_STOPS_M.max(beside_m)) {
+                    let here = found.roads.entry(square).or_default();
+                    here.push(Stretch {
+                        road: number,
+                        from: *a,
+                        to: *b,
+                        half_m,
+                        beside_m,
+                        height_m,
+                    });
+                }
+            }
+        }
+        for building in &tile.buildings {
+            let outline: Vec<Plan> = building.footprint.iter().map(|p| local(*p)).collect();
+            if outline.is_empty() {
+                continue;
+            }
+            for square in squares(&outline, 0.0) {
+                let here = found.buildings.entry(square).or_default();
+                here.push(found.outlines.len());
+            }
+            found.outlines.push(Footing::new(outline));
+        }
+        found
+    }
+
+    /// Whether a place beside or on the road `own`, `height_m` metres high,
+    /// is outdoors and at least `clear_m` metres from the edge of every
+    /// other road that is not above or below it.
+    pub(crate) fn clear(&self, at: (Plan, f64), own: usize, clear_m: f64) -> bool {
+        self.clear_of(at, own, &|_| clear_m)
+    }
+
+    /// The same with the distance to keep given for each road.
+    fn clear_of(
+        &self,
+        (at, height_m): (Plan, f64),
+        own: usize,
+        clear_m: &dyn Fn(&Stretch) -> f64,
+    ) -> bool {
+        let here = square(at);
+        let crossed = self.roads.get(&here).is_some_and(|roads| {
+            roads.iter().any(|other| {
+                other.road != own
+                    && (other.height_m - height_m).abs() < OVER_OR_UNDER_M
+                    && other.is_near(at, clear_m(other))
+            })
+        });
+        let indoors = || {
+            self.buildings.get(&here).is_some_and(|numbers| {
+                numbers
+                    .iter()
+                    .filter_map(|number| self.outlines.get(*number))
+                    .any(|outline| outline.holds(at))
+            })
+        };
+        !crossed && !indoors()
+    }
+}
+
+impl InTheWay {
+    /// Whether a place is at least `clear_m` metres from the edge of every
+    /// road but `own`, however high.
+    pub(crate) fn clear_below(&self, at: Plan, own: usize, clear_m: f64) -> bool {
+        !self.roads.get(&square(at)).is_some_and(|roads| {
+            roads
+                .iter()
+                .any(|other| other.road != own && other.is_near(at, clear_m))
+        })
+    }
+}
+
+/// A road laid out on the plan: at each of its points, how far along it is,
+/// where it is, which way is left there, and how high the surface is.
+pub(crate) struct Laid {
+    pub(crate) points: Vec<LaidPoint>,
+    /// How far along it each point of the road is, in metres.
+    alongs: Vec<f64>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LaidPoint {
+    pub(crate) along_m: f64,
+    pub(crate) at: Plan,
+    /// One metre to the left of the road, longer at a bend so that a strip
+    /// keeps its width.
+    pub(crate) left: Plan,
+    pub(crate) height_m: f64,
+}
+
+/// The sharpest a strip is widened at a bend, as a multiple of its width.
+const SHARPEST: f64 = 2.5;
+
+impl Laid {
+    pub(crate) fn new(road: &Road, line: &[Plan]) -> Self {
+        let mut alongs = Vec::with_capacity(line.len());
+        let mut points: Vec<LaidPoint> = Vec::with_capacity(line.len());
+        for (at, point) in line.iter().zip(&road.points) {
+            let along_m = match points.last() {
+                Some(last) => {
+                    let step_m = (at.0 - last.at.0).hypot(at.1 - last.at.1);
+                    if step_m < 1e-3 {
+                        alongs.push(last.along_m);
+                        continue;
+                    }
+                    last.along_m + step_m
+                }
+                None => 0.0,
+            };
+            alongs.push(along_m);
+            points.push(LaidPoint {
+                along_m,
+                at: *at,
+                left: (0.0, 0.0),
+                height_m: f64::from(point.height_m),
+            });
+        }
+        let ways: Vec<Plan> = points
+            .windows(2)
+            .filter_map(|pair| {
+                let [a, b] = pair else { return None };
+                let length_m = b.along_m - a.along_m;
+                Some(((b.at.0 - a.at.0) / length_m, (b.at.1 - a.at.1) / length_m))
+            })
+            .collect();
+        for (index, point) in points.iter_mut().enumerate() {
+            let after = ways.get(index).or(ways.last());
+            let before = index.checked_sub(1).and_then(|i| ways.get(i)).or(after);
+            let (Some(a), Some(b)) = (before, after) else {
+                continue;
+            };
+            let sum = (a.0 + b.0, a.1 + b.1);
+            let length = sum.0.hypot(sum.1);
+            let (way, widen) = if length < 1e-6 {
+                (*b, 1.0)
+            } else {
+                let way = (sum.0 / length, sum.1 / length);
+                (way, 1.0 / (way.0 * b.0 + way.1 * b.1).max(1.0 / SHARPEST))
+            };
+            point.left = (-way.1 * widen, way.0 * widen);
+        }
+        Self { points, alongs }
+    }
+
+    /// How far along the road one of its points is, in metres.
+    pub(crate) fn along_m(&self, point: usize) -> Option<f64> {
+        self.alongs.get(point).copied()
+    }
+
+    fn length_m(&self) -> f64 {
+        self.points.last().map_or(0.0, |last| last.along_m)
+    }
+
+    /// The road a way along it, between its points if need be.
+    pub(crate) fn at(&self, along_m: f64) -> Option<LaidPoint> {
+        let next = self
+            .points
+            .partition_point(|point| point.along_m <= along_m)
+            .clamp(1, self.points.len().max(2) - 1);
+        let (a, b) = (self.points.get(next - 1)?, self.points.get(next)?);
+        let share = ((along_m - a.along_m) / (b.along_m - a.along_m)).clamp(0.0, 1.0);
+        let mix = |one: f64, other: f64| one + (other - one) * share;
+        Some(LaidPoint {
+            along_m,
+            at: (mix(a.at.0, b.at.0), mix(a.at.1, b.at.1)),
+            left: (mix(a.left.0, b.left.0), mix(a.left.1, b.left.1)),
+            height_m: mix(a.height_m, b.height_m),
+        })
+    }
+
+    /// The stretches of the road, from and to in metres along it, where a
+    /// strip has nothing in its way.
+    fn clear_stretches(&self, strip: &Strip, own: usize, way: &InTheWay) -> Vec<(f64, f64)> {
+        let length_m = self.length_m();
+        let steps = (length_m / STEP_M).ceil().max(1.0);
+        let middle_m = (strip.from_m + strip.to_m) * 0.5;
+        let mut stretches = Vec::new();
+        let mut began: Option<f64> = None;
+        let mut step = 0.0;
+        while step <= steps {
+            let along_m = length_m * step / steps;
+            let clear = self.at(along_m).is_some_and(|point| {
+                [strip.from_m, middle_m, strip.to_m].iter().all(|out_m| {
+                    let at = (
+                        point.at.0 + point.left.0 * out_m,
+                        point.at.1 + point.left.1 * out_m,
+                    );
+                    way.clear_of((at, point.height_m), own, &|other| {
+                        if strip.off_pavements {
+                            strip.clear_m.max(other.beside_m)
+                        } else {
+                            strip.clear_m
+                        }
+                    })
+                })
+            });
+            match (clear, began) {
+                (true, None) => began = Some(along_m),
+                (false, Some(from_m)) => {
+                    stretches.push((from_m, along_m - length_m / steps));
+                    began = None;
+                }
+                _ => {}
+            }
+            step += 1.0;
+        }
+        if let Some(from_m) = began {
+            stretches.push((from_m, length_m));
+        }
+        stretches.retain(|(from_m, to_m)| to_m - from_m >= SHORTEST_M);
+        stretches
+    }
+}
+
+/// The dashes of a line that fall in a stretch, counted from the start of
+/// the road.
+fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
+    let mut dashes = Vec::new();
+    let mut from_m = (stretch.0 / dash.1).floor() * dash.1;
+    while from_m < stretch.1 {
+        let cut = (from_m.max(stretch.0), (from_m + dash.0).min(stretch.1));
+        if cut.1 - cut.0 >= SHORTEST_M.min(dash.0 * 0.9) {
+            dashes.push(cut);
+        }
+        from_m += dash.1;
+    }
+    dashes
+}
+
+/// The mesh of every street in a tile: the roads, the lines painted on them,
+/// and the parking strips and pavements beside them. A tile coarser than
+/// level 15 has its roads alone.
+///
+/// `marks` are the ends of roads where cars stop. The tile does not say
+/// which those are: whoever runs the traffic does.
+pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
+    let mut mesh = roads_mesh(tile);
+    add_drawn_bridges(&mut mesh, tile);
+    add_paint(&mut mesh, tile, marks);
+    mesh
+}
+
+/// Adds the lines, parking strips and pavements of every road in a tile.
+fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let local = |point: GeoPoint| {
+        let at = frame.to_local(
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
+        );
+        (at.x, -at.z)
+    };
+    let world = |at: Plan, height_m: f64| {
+        let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
+        Geodetic { height_m, ..foot }.to_ecef()
+    };
+    let up = tile.id.bounds().center().up();
+    let lines: Vec<Vec<Plan>> = tile
+        .roads
+        .iter()
+        .map(|road| road.points.iter().map(|p| local(p.point)).collect())
+        .collect();
+    let way = InTheWay::new(tile, &lines, &local);
+    let mut lay = |strip: &Strip, laid: &Laid, piece: (f64, f64)| {
+        lay_strip(mesh, &world, up, strip, laid, piece);
+    };
+    for (own, (road, line)) in tile.roads.iter().zip(&lines).enumerate() {
+        let laid = Laid::new(road, line);
+        if laid.points.len() < 2 {
+            continue;
+        }
+        let half_m = f64::from(road.width_m) * 0.5;
+        for strip in strips(
+            road.kind,
+            half_m,
+            road.lanes_each_way(),
+            road.goes_one_way(),
+        ) {
+            for stretch in laid.clear_stretches(&strip, own, &way) {
+                let pieces = match strip.dashes {
+                    Some(dash) => dashes_in(stretch, dash),
+                    None => vec![stretch],
+                };
+                for piece in pieces {
+                    lay(&strip, &laid, piece);
+                }
+            }
+        }
+        for mark in marks.iter().filter(|mark| mark.road == own) {
+            for (strip, piece) in at_junction(mark, road.goes_one_way(), half_m, laid.length_m()) {
+                let middle = laid.at((piece.0 + piece.1) * 0.5).map(|point| {
+                    let out_m = (strip.from_m + strip.to_m) * 0.5;
+                    let at = (
+                        point.at.0 + point.left.0 * out_m,
+                        point.at.1 + point.left.1 * out_m,
+                    );
+                    (at, point.height_m)
+                });
+                if middle.is_some_and(|at| way.clear(at, own, strip.clear_m)) {
+                    lay(&strip, &laid, piece);
+                }
+            }
+        }
+    }
+}
+
+/// The bars and the line at one end of a road `length_m` metres long and
+/// `half_m` metres from its line to its edge, each with the stretch of the
+/// road it lies along.
+fn at_junction(
+    mark: &RoadMark,
+    one_way: bool,
+    half_m: f64,
+    length_m: f64,
+) -> Vec<(Strip, (f64, f64))> {
+    if mark.back_m <= BARS_M.1 || mark.back_m * 2.0 > length_m {
+        return Vec::new();
+    }
+    // A stretch given by how far it is from the junction.
+    let along = |near_m: f64, far_m: f64| {
+        if mark.at_end {
+            (length_m - far_m, length_m - near_m)
+        } else {
+            (near_m, far_m)
+        }
+    };
+    // Cars keep right: they come to the end of a road on its right, and to
+    // its start on its left.
+    let side = if mark.at_end { -1.0 } else { 1.0 };
+    let (near_m, far_m) = if one_way || half_m * 2.0 < TWO_WAY_FROM_M {
+        (-half_m * side, half_m * side)
+    } else {
+        (PAIR_M * side, half_m * side)
+    };
+    let painted = |from_m: f64, to_m: f64| Strip {
+        from_m,
+        to_m,
+        ..Strip {
+            clear_m: 0.0,
+            ..Strip::line(0.0, WHITE, None)
+        }
+    };
+    let mut found = Vec::new();
+    // Nobody comes to the start of a one-way road.
+    if !one_way || mark.at_end {
+        found.push((
+            painted(near_m, far_m),
+            along(mark.back_m - STOP_LINE_M, mark.back_m),
+        ));
+    }
+    if mark.crossing {
+        let bars = (half_m * 2.0 / BAR_M.1).floor();
+        let band = along(mark.back_m - BARS_M.1, mark.back_m - BARS_M.0);
+        let mut bar = 0.0;
+        while bar < bars {
+            let middle_m = (bar + 0.5 - bars * 0.5) * BAR_M.1;
+            let strip = painted(middle_m - BAR_M.0 * 0.5, middle_m + BAR_M.0 * 0.5);
+            found.push((strip, band));
+            bar += 1.0;
+        }
+    }
+    found
+}
+
+/// Lays a piece of a strip along a road, `piece` being where it starts and
+/// ends in metres along it.
+fn lay_strip(
+    mesh: &mut BuiltMesh,
+    world: &dyn Fn(Plan, f64) -> DVec3,
+    up: DVec3,
+    strip: &Strip,
+    laid: &Laid,
+    piece: (f64, f64),
+) {
+    let color = linear(strip.color, 1.0);
+    let between = laid
+        .points
+        .iter()
+        .filter(|point| point.along_m > piece.0 && point.along_m < piece.1)
+        .copied();
+    let along = laid
+        .at(piece.0)
+        .into_iter()
+        .chain(between)
+        .chain(laid.at(piece.1));
+    let mut before: Option<[Option<u32>; 3]> = None;
+    for point in along {
+        let height_m = point.height_m + ROAD_LIFT_M + strip.lift_m;
+        let edge = |out_m: f64, height_m: f64| {
+            let east = point.at.0 + point.left.0 * out_m;
+            let north = point.at.1 + point.left.1 * out_m;
+            world((east, north), height_m)
+        };
+        let inner = mesh.vertex(edge(strip.from_m, height_m), up, color);
+        let outer = mesh.vertex(edge(strip.to_m, height_m), up, color);
+        let foot = if strip.skirt {
+            mesh.vertex(edge(strip.to_m, height_m - SKIRT_M), up, color)
+        } else {
+            None
+        };
+        if let Some([last_inner, last_outer, last_foot]) = before {
+            let left = strip.to_m > strip.from_m;
+            face(mesh, [last_inner, inner, outer, last_outer], left);
+            face(mesh, [last_outer, outer, foot, last_foot], left);
+        }
+        before = Some([inner, outer, foot]);
+    }
+}
+
+/// Joins four corners into a face, turned round if `forward` is false.
+fn face(mesh: &mut BuiltMesh, corners: [Option<u32>; 4], forward: bool) {
+    let [a, b, c, d] = corners;
+    if forward {
+        mesh.join([a, b, c]);
+        mesh.join([a, c, d]);
+    } else {
+        mesh.join([a, c, b]);
+        mesh.join([a, d, c]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lights::tests::street;
+    use crate::{Building, RoadPoint};
+    use ow_math::Vec3;
+
+    /// The middles of the triangles of what is painted in a tile, in metres
+    /// east and north of the middle of the street, with their colours.
+    fn painted(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<(Plan, [f32; 4])> {
+        let roads = roads_mesh(tile);
+        let mesh = streets_mesh(tile, marks);
+        let up = tile.id.bounds().center().up().as_vec3();
+        assert_eq!(mesh.positions.len(), mesh.colors.len());
+        assert_eq!(mesh.positions.len(), mesh.normals.len());
+        mesh.indices[roads.indices.len()..]
+            .chunks(3)
+            .filter_map(|triangle| {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| Vec3::from_array(mesh.positions[triangle[i] as usize]));
+                let facing = (b - a).cross(c - a).normalize_or(Vec3::ZERO);
+                assert!(facing.dot(up) > -1e-3, "a face looks down");
+                let middle = mesh.center + ((a + b + c) * (1.0 / 3.0)).as_dvec3();
+                let at = Geodetic::from_ecef(middle);
+                // A skirt stands upright and is not looked at here.
+                (facing.dot(up) > 0.9).then(|| {
+                    (
+                        (
+                            (at.longitude_rad.to_degrees() + 118.4986) * 92_300.0,
+                            (at.latitude_rad.to_degrees() - 34.0086) * 110_900.0,
+                        ),
+                        mesh.colors[triangle[0] as usize],
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn of(color: [u8; 3], painted: &[(Plan, [f32; 4])]) -> Vec<Plan> {
+        let color = linear(color, 1.0);
+        painted
+            .iter()
+            .filter(|(_, c)| *c == color)
+            .map(|(at, _)| *at)
+            .collect()
+    }
+
+    #[test]
+    fn a_street_with_houses_has_a_pavement_on_each_side_past_the_parked_cars() {
+        let tile = street();
+        let painted = painted(&tile, &[]);
+        let pavement = of(PAVEMENT_COLOR, &painted);
+        assert!(pavement.iter().any(|at| at.1 > 0.0));
+        assert!(pavement.iter().any(|at| at.1 < 0.0));
+        for at in &pavement {
+            let beside_m = at.1.abs() - 4.5;
+            assert!((PARKING_M..PARKING_M + 1.6).contains(&beside_m), "{at:?}");
+        }
+        assert!(!of(PARKING_COLOR, &painted).is_empty());
+        assert!(of(YELLOW, &painted).is_empty());
+    }
+
+    #[test]
+    fn a_main_road_has_a_pair_of_yellow_lines_and_dashes_between_its_lanes() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Major;
+        tile.roads[0].width_m = 16.0;
+        let painted = painted(&tile, &[]);
+        assert!(of(YELLOW, &painted).iter().all(|at| at.1.abs() < 0.3));
+        let dashes = of(WHITE, &painted);
+        assert!(dashes.len() > 20, "{}", dashes.len());
+        assert!(dashes.iter().all(|at| (at.1.abs() - 4.0).abs() < 0.2));
+        assert!(of(PARKING_COLOR, &painted).is_empty());
+    }
+
+    #[test]
+    fn a_side_street_and_a_house_break_the_pavement_and_a_footpath_does_not() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Major;
+        let whole = of(PAVEMENT_COLOR, &painted(&tile, &[])).len();
+        let at = |east_m: f64, north_m: f64| {
+            GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)
+        };
+        let mut side = tile.roads[0].clone();
+        side.points = [0.0, 60.0]
+            .map(|north_m| RoadPoint {
+                point: at(20.0, north_m),
+                height_m: 12.0,
+            })
+            .to_vec();
+        side.width_m = 6.0;
+        side.kind = RoadKind::Path;
+        tile.roads.push(side);
+        assert_eq!(of(PAVEMENT_COLOR, &painted(&tile, &[])).len(), whole);
+        tile.roads[1].kind = RoadKind::Service;
+        let broken = painted(&tile, &[]);
+        assert!(of(PAVEMENT_COLOR, &broken).len() > whole);
+        // The side street is open on the north, and the far side is whole.
+        let on_side = |at: &&Plan| (at.0 - 20.0).abs() < 2.5 && at.1 > 0.0;
+        assert_eq!(of(PAVEMENT_COLOR, &broken).iter().find(on_side), None);
+        tile.buildings.push(Building {
+            footprint: vec![
+                at(-40.0, -9.0),
+                at(-20.0, -9.0),
+                at(-20.0, -4.6),
+                at(-40.0, -4.6),
+            ],
+            base_m: 12.0,
+            height_m: 5.0,
+            roof: crate::Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [90; 3],
+        });
+        let inside = |at: &&Plan| (-39.0..-21.0).contains(&at.0) && at.1 < 0.0;
+        assert_eq!(
+            of(PAVEMENT_COLOR, &painted(&tile, &[])).iter().find(inside),
+            None
+        );
+    }
+
+    #[test]
+    fn a_footpath_stops_at_the_pavement_on_each_side_of_a_road() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Major;
+        let half_m = f64::from(tile.roads[0].width_m) * 0.5;
+        let mut path = tile.roads[0].clone();
+        path.points = [-30.0, 30.0]
+            .map(|north_m| RoadPoint {
+                point: GeoPoint::new(-118.4986 + 20.0 / 92_300.0, 34.0086 + north_m / 110_900.0),
+                height_m: 12.0,
+            })
+            .to_vec();
+        path.width_m = 2.0;
+        path.kind = RoadKind::Path;
+        tile.roads.push(path);
+        let path = of(PATH_COLOR, &painted(&tile, &[]));
+        assert!(path.iter().any(|at| at.1 > 0.0) && path.iter().any(|at| at.1 < 0.0));
+        for at in &path {
+            assert!(at.1.abs() > half_m + 2.6, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_junction_has_bars_to_cross_on_and_a_line_where_cars_stop() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Major;
+        let length_m = {
+            let east = |i: usize| tile.roads[0].points[i].point.longitude_deg * 92_300.0;
+            east(tile.roads[0].points.len() - 1) - east(0)
+        };
+        let end_m = {
+            let last = tile.roads[0].points.last().unwrap();
+            (last.point.longitude_deg + 118.4986) * 92_300.0
+        };
+        let mark = |at_end, crossing| RoadMark {
+            road: 0,
+            at_end,
+            back_m: 8.0,
+            crossing,
+        };
+        let line = of(WHITE, &painted(&tile, &[mark(true, false)]));
+        assert_eq!(line.len(), 2, "{line:?}");
+        for at in &line {
+            // Whoever drives east keeps to the south side.
+            assert!((end_m - at.0 - 7.8).abs() < 0.5 && at.1 < 0.0, "{at:?}");
+        }
+        let start = of(WHITE, &painted(&tile, &[mark(false, false)]));
+        assert!(start.iter().all(|at| at.1 > 0.0));
+        assert!((line[0].0 - start[0].0 - (length_m - 15.6)).abs() < 1.0);
+        let crossing = of(WHITE, &painted(&tile, &[mark(true, true)]));
+        assert_eq!(crossing.len(), 2 + 2 * 9);
+        assert!(crossing.iter().all(|at| end_m - at.0 > 5.0));
+    }
+
+    #[test]
+    fn a_coarse_tile_has_its_roads_alone() {
+        let mut tile = street();
+        tile.id = tile.id.parent().unwrap();
+        assert_eq!(streets_mesh(&tile, &[]), roads_mesh(&tile));
+    }
+
+    #[test]
+    fn a_track_has_rails_that_lie_in_the_road_across_and_sleepers_that_do_not() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Rail;
+        let line: Vec<RoadPoint> = tile.roads[0].points.clone();
+        let of = |tile: &BuiltTile, color: [u8; 3]| {
+            let color = linear(color, 1.0);
+            painted(tile, &[])
+                .into_iter()
+                .filter(|(_, c)| *c == color)
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>()
+        };
+        let rails = of(&tile, RAIL_COLOR);
+        let sleepers = of(&tile, SLEEPER_COLOR);
+        assert!(!rails.is_empty() && sleepers.len() > 100);
+        // A road over the middle of it takes sleepers away and no rail.
+        let mut road = tile.roads[0].clone();
+        road.kind = RoadKind::Service;
+        let middle = line[0].point;
+        let last = line[line.len() - 1].point;
+        let (longitude, latitude) = (
+            (middle.longitude_deg + last.longitude_deg) * 0.5,
+            (middle.latitude_deg + last.latitude_deg) * 0.5,
+        );
+        let turned = (
+            (last.latitude_deg - middle.latitude_deg) * 0.2 + 1e-4,
+            (last.longitude_deg - middle.longitude_deg) * 0.2 + 1e-4,
+        );
+        road.points = [-1.0, 1.0]
+            .map(|side| RoadPoint {
+                point: GeoPoint::new(longitude + turned.0 * side, latitude - turned.1 * side),
+                height_m: line[0].height_m,
+            })
+            .to_vec();
+        tile.roads.push(road);
+        assert_eq!(of(&tile, RAIL_COLOR).len(), rails.len());
+        assert!(of(&tile, SLEEPER_COLOR).len() < sleepers.len());
+    }
+}

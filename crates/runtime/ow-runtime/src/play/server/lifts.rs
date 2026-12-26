@@ -1,0 +1,201 @@
+//! Lifts from the street doors of tall buildings to their roofs and back.
+//!
+//! Where they are follows from the map's tiles. A ride goes up or down the outside of
+//! the wall, as in a cabin of glass, for there is nothing inside these buildings.
+
+use super::PlayServer;
+use crate::{PlayerInputs, ServerContext};
+use ow_assembly::lift_share;
+use ow_built::Lift;
+use ow_character::{Character, Mode};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
+use ow_port_net::PeerId;
+use ow_port_telemetry::Severity;
+
+/// How far a door may be above or below someone who stands before it, in metres.
+const SAME_FLOOR_M: f64 = 2.5;
+/// How much farther from the wall than the step before the door the cabin is, in
+/// metres.
+const CABIN_OUT_M: f64 = 0.6;
+/// How far over the roof or the step someone is put down, in metres.
+const PUT_DOWN_M: f64 = 0.02;
+
+/// A player's ride in a lift.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct LiftRide {
+    lift: Lift,
+    is_up: bool,
+    /// How long it has gone on and how long it takes, in seconds.
+    gone_s: f64,
+    takes_s: f64,
+    /// How long it has been without power, in seconds, if it is.
+    dark_s: Option<f64>,
+}
+
+/// What lifts have done in a session, kept as a resource of the server's world for
+/// checks and tools to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LiftWatch {
+    /// How many rides have reached a roof.
+    pub up: u32,
+    /// How many have reached the street.
+    pub down: u32,
+}
+
+impl PlayServer {
+    /// The lift whose door a player on foot stands before, and whether that is the one
+    /// on the street.
+    fn lift_in_reach(&self, player: &super::Player) -> Option<(Lift, bool)> {
+        let on_foot = player.driving.is_none()
+            && player.riding.is_none()
+            && player.air.is_none()
+            && !player.is_carried()
+            && player.world_known
+            && player.character.mode == Mode::OnFoot
+            && player.character.is_alive()
+            && !player.composure.is_down();
+        if !on_foot || self.lift_rules.enabled < 0.5 {
+            return None;
+        }
+        let (here, height_m) = (player.place.to_ecef(), player.place.height_m);
+        let away = |door: Geodetic| {
+            let level = Geodetic::new(door.latitude_rad, door.longitude_rad, height_m);
+            let far = (door.height_m - height_m).abs() > SAME_FLOOR_M;
+            if far {
+                f64::INFINITY
+            } else {
+                level.to_ecef().distance(here)
+            }
+        };
+        self.ground
+            .built_worked()
+            .flat_map(|(_, worked)| worked.lifts.iter())
+            .flat_map(|lift| {
+                [(lift.street.0, true), (lift.roof.0, false)]
+                    .map(|(door, is_up)| (away(door), *lift, is_up))
+            })
+            .filter(|(away_m, ..)| *away_m <= self.lift_rules.reach_m)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, lift, is_up)| (lift, is_up))
+    }
+
+    /// What someone in a lift or before the door of one is told.
+    pub(super) fn lift_prompt(&self, player: &super::Player) -> Option<String> {
+        if let Some(ride) = player.hoist {
+            let words = match (ride.dark_s, ride.is_up) {
+                (Some(dark_s), _) if dark_s < self.lift_rules.standby_after_s => {
+                    "The power has gone and the lift has stopped"
+                }
+                (Some(_), true) => "Going up slowly, on standby power",
+                (Some(_), false) => "Going down slowly, on standby power",
+                (None, true) => "Going up",
+                (None, false) => "Going down",
+            };
+            return Some(words.to_owned());
+        }
+        let (lift, is_up) = self.lift_in_reach(player)?;
+        let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
+        Some(if !self.power.is_on() {
+            "The lift is dark: there is no power".to_owned()
+        } else if is_up {
+            format!("Press E to take the lift to the roof, {rise_m:.0} m up")
+        } else {
+            "Press E to take the lift down to the street".to_owned()
+        })
+    }
+
+    /// The use key before the door of a lift or in one. Returns whether it was for
+    /// that.
+    pub(super) fn use_lift(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        if player.hoist.is_some() {
+            return true;
+        }
+        let Some((lift, is_up)) = self.lift_in_reach(player) else {
+            return false;
+        };
+        if self.power.is_on() {
+            let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
+            let takes_s = self.lift_rules.takes_s(rise_m);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.hoist = Some(LiftRide {
+                    lift,
+                    is_up,
+                    gone_s: 0.0,
+                    takes_s,
+                    dark_s: None,
+                });
+                player.surf = None;
+            }
+        }
+        true
+    }
+
+    /// Carries whoever rides a lift, and lets them out.
+    pub(super) fn step_lifts(
+        &mut self,
+        dt: f64,
+        inputs: &PlayerInputs,
+        context: &mut ServerContext<'_>,
+    ) {
+        let is_dark = !self.power.is_on();
+        for (peer, player) in &mut self.players {
+            let Some(ride) = &mut player.hoist else {
+                continue;
+            };
+            ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
+            ride.gone_s += dt * self.lift_rules.goes_on(ride.dark_s);
+            let ride = *ride;
+            let (street, out_rad) = ride.lift.street;
+            let (roof, roof_rad) = ride.lift.roof;
+            if ride.gone_s < ride.takes_s && player.character.is_alive() {
+                let share = lift_share(ride.gone_s / ride.takes_s);
+                let share = if ride.is_up { share } else { 1.0 - share };
+                let out = DVec3::new(out_rad.sin(), 0.0, -out_rad.cos()) * CABIN_OUT_M;
+                let beside = Geodetic::from_ecef(LocalFrame::at(street).to_world(out));
+                let height_m = street.height_m + (roof.height_m - street.height_m) * share;
+                let before_m = player.place.height_m;
+                player.place = Geodetic::new(beside.latitude_rad, beside.longitude_rad, height_m);
+                player.speed_m_s = ((height_m - before_m) / dt.max(1e-6)) as f32;
+                player.climb_m_s = 0.0;
+                player.above_m = 0.0;
+                player.sprinting = false;
+                player.character.position = DVec3::new(0.0, height_m, 0.0);
+                player.character.velocity = DVec3::ZERO;
+                if let Some(input) = inputs.of(*peer) {
+                    player.character.facing_rad = f64::from(input.heading_rad);
+                }
+                continue;
+            }
+            let (door, facing_rad) = if ride.is_up {
+                (roof, roof_rad)
+            } else {
+                (street, out_rad)
+            };
+            player.place = Geodetic::new(
+                door.latitude_rad,
+                door.longitude_rad,
+                door.height_m + PUT_DOWN_M,
+            );
+            let (health, stamina_s) = (player.character.health, player.character.stamina_s);
+            player.character = Character::new(DVec3::ZERO, facing_rad, &self.character_rules);
+            player.character.health = health;
+            player.character.stamina_s = stamina_s;
+            player.speed_m_s = 0.0;
+            player.hoist = None;
+            let rise_m = roof.height_m - street.height_m;
+            let line = if ride.is_up {
+                self.lift_watch.up += 1;
+                format!("a player took a lift {rise_m:.0} m up to a roof")
+            } else {
+                self.lift_watch.down += 1;
+                "a player took a lift down to the street".to_owned()
+            };
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
+        context.world.insert_resource(self.lift_watch);
+    }
+}

@@ -1,0 +1,1280 @@
+//! The doors of buildings that nobody trades in, garages, and what stands on
+//! flat roofs.
+//!
+//! The map has outlines and heights only, so these are ours: a building has
+//! its door in the wall that looks on the nearest street, a house has a
+//! garage beside it or on the alley behind, and a wide flat roof has machines
+//! on it, the same for everybody who holds the same tile.
+
+use crate::facade::is_house;
+use crate::fittings::FittingKind;
+use crate::mesh::{
+    BuiltMesh, DOOR_STEP_M, Hole, OPEN_DOOR, Site, WALL_THICKNESS_M, linear, local_corners,
+    variation,
+};
+use crate::pads::PAD_RADIUS_M;
+use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
+use ow_geo::Geodetic;
+use ow_math::polygon::{holds_origin, signed_area_m2};
+use ow_math::{DVec3, SeededRng};
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+/// The farthest a street is from a wall that has its door on it, and an alley
+/// from one that has its garage on it, in metres.
+const STREET_WITHIN_M: f64 = 60.0;
+const ALLEY_WITHIN_M: f64 = 14.0;
+/// How squarely a wall looks at a road to be on it: the cosine of the most it
+/// may look past it.
+const LOOKS_AT: f64 = 0.6;
+/// Of the walls that look on a street, those at most this much farther from it
+/// than the nearest are as good, and the longest has the door, in metres.
+const AS_NEAR_M: f64 = 4.0;
+/// The shortest wall with a door, with a garage, with a door and a garage, and
+/// with a door and a garage for two cars, in metres.
+const DOOR_WALL_M: f64 = 2.4;
+const GARAGE_WALL_M: f64 = 4.0;
+const BOTH_WALL_M: f64 = 8.0;
+const WIDE_WALL_M: f64 = 13.0;
+/// The width and height of a house's door, of the double door of a larger
+/// building, and of garages for one car and for two, in metres.
+const DOOR_M: Plan = (1.0, 2.1);
+const DOUBLE_DOOR_M: Plan = (2.0, 2.4);
+const GARAGE_M: Plan = (2.7, 2.15);
+const WIDE_GARAGE_M: Plan = (4.9, 2.15);
+/// How far a garage is from the end of its wall, in metres.
+const FROM_END_M: f64 = 0.7;
+/// How wide the frame round a door is, and how far the frame and the door in
+/// it stand out from the wall, in metres.
+const FRAME_M: f64 = 0.12;
+const FRAME_OUT_M: f64 = 0.03;
+const DOOR_OUT_M: f64 = 0.05;
+/// How high a step is, how far it reaches out, how much wider than the door
+/// it is to each side, and how deep it goes, in metres.
+const STEP_M: f64 = 0.15;
+const STEP_OUT_M: f64 = 0.8;
+const STEP_ASIDE_M: f64 = 0.25;
+/// How deep each further step before a door that stands open is, in metres,
+/// and how many of them there are below the lowest place that door has.
+const TREAD_M: f64 = 0.28;
+const STEPS_DOWN: u32 = 3;
+const STEP_DEEP_M: f64 = 0.5;
+/// How thick the roof over a double door is, and how far it reaches out, in
+/// metres.
+const CANOPY_M: f64 = 0.18;
+const CANOPY_OUT_M: f64 = 1.4;
+/// Smaller buildings than this are sheds and garages with no door of their
+/// own, in square metres.
+const LEAST_AREA_M2: f64 = 30.0;
+
+/// The colours front doors are painted, as sRGB.
+const DOOR_COLORS: [[u8; 3]; 7] = [
+    [112, 40, 36],
+    [38, 58, 84],
+    [84, 56, 36],
+    [44, 66, 52],
+    [232, 228, 220],
+    [46, 44, 44],
+    [186, 142, 58],
+];
+/// The colours of garage doors, as sRGB.
+const GARAGE_COLORS: [[u8; 3]; 3] = [[222, 218, 208], [196, 188, 176], [138, 112, 88]];
+const FRAME_COLOR: [u8; 3] = [238, 236, 230];
+const DARK_FRAME_COLOR: [u8; 3] = [72, 72, 74];
+const GLASS_COLOR: [u8; 3] = [46, 58, 66];
+const STEP_COLOR: [u8; 3] = [168, 164, 156];
+
+/// A flat roof has machines on it from this area on, in square metres, one
+/// for so many square metres, up to a number.
+const MACHINES_FROM_M2: f64 = 260.0;
+const MACHINE_EVERY_M2: f64 = 450.0;
+const MOST_MACHINES: usize = 4;
+/// The least and the most length, width and height of a machine, in metres.
+const MACHINE_M: [(f64, f64); 3] = [(1.6, 3.2), (1.3, 2.2), (0.9, 1.7)];
+/// From this height on a building has a stair to its roof, in metres, and the
+/// length, width and height of the house over it.
+const STAIR_FROM_M: f64 = 9.0;
+const STAIR_HOUSE_M: [f64; 3] = [4.2, 2.8, 2.6];
+/// The width and height of the door of a lift on a roof, the gap between its leaves on
+/// either side, and how far before a door someone stands who has come out, in metres.
+const LIFT_DOOR_M: Plan = (1.6, 2.15);
+const LEAF_GAP_M: f64 = 0.01;
+const COMES_OUT_M: f64 = 1.0;
+const LIFT_DOOR_COLOR: [u8; 3] = [206, 158, 44];
+/// How far from the edge of the roof all of it stays, in metres.
+const FROM_EDGE_M: f64 = 1.5;
+/// How often a place is looked for before a machine is left out.
+const TRIES: usize = 6;
+const MACHINE_COLOR: [u8; 3] = [176, 178, 178];
+
+/// A piece of a road's centre line, in metres east and north of the first
+/// point of the building it is asked about, with the height of each end.
+struct Stretch {
+    from: Plan,
+    to: Plan,
+    heights_m: (f64, f64),
+    is_alley: bool,
+}
+
+/// The streets and alleys of a tile, in metres east and north of `middle`.
+struct Streets {
+    middle: GeoPoint,
+    metres_per_degree: Plan,
+    stretches: Vec<Stretch>,
+}
+
+impl Streets {
+    fn of(tile: &BuiltTile) -> Option<Self> {
+        // A building cleared away for a landmark has no outline left.
+        let middle = tile
+            .buildings
+            .iter()
+            .find_map(|building| building.footprint.first().copied())?;
+        let east = METRES_PER_DEGREE * middle.latitude_deg.to_radians().cos();
+        let mut streets = Self {
+            middle,
+            metres_per_degree: (east, METRES_PER_DEGREE),
+            stretches: Vec::new(),
+        };
+        for road in &tile.roads {
+            let is_alley = match road.kind {
+                RoadKind::Service => true,
+                RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
+                _ => continue,
+            };
+            for pair in road.points.windows(2) {
+                let [a, b] = pair else { continue };
+                let stretch = Stretch {
+                    from: streets.plan(a.point),
+                    to: streets.plan(b.point),
+                    heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
+                    is_alley,
+                };
+                streets.stretches.push(stretch);
+            }
+        }
+        Some(streets)
+    }
+
+    fn plan(&self, point: GeoPoint) -> Plan {
+        (
+            (point.longitude_deg - self.middle.longitude_deg) * self.metres_per_degree.0,
+            (point.latitude_deg - self.middle.latitude_deg) * self.metres_per_degree.1,
+        )
+    }
+
+    /// How far the nearest street, or alley, is that a wall looks on from its
+    /// middle, and the height of the road there, both in metres.
+    fn seen_from(&self, middle: Plan, outward: Plan, alleys: bool) -> Option<(f64, f64)> {
+        let within = if alleys {
+            ALLEY_WITHIN_M
+        } else {
+            STREET_WITHIN_M
+        };
+        self.stretches
+            .iter()
+            .filter(|stretch| stretch.is_alley == alleys)
+            .filter_map(|stretch| {
+                let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
+                let to = (middle.0 - stretch.from.0, middle.1 - stretch.from.1);
+                let square = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+                let share = ((to.0 * way.0 + to.1 * way.1) / square).clamp(0.0, 1.0);
+                let there = (way.0 * share - to.0, way.1 * share - to.1);
+                let distance = there.0.hypot(there.1);
+                let faces = there.0 * outward.0 + there.1 * outward.1 >= distance * LOOKS_AT;
+                let (from, to) = stretch.heights_m;
+                (distance < within && faces).then_some((distance, from + (to - from) * share))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
+
+/// A wall of a building that looks on a road.
+#[derive(Clone, Copy)]
+struct Wall {
+    from: Plan,
+    /// One metre along it, and one metre out from it.
+    along: Plan,
+    out: Plan,
+    length_m: f64,
+    /// How far its road is, and how high it is there, in metres.
+    road_m: (f64, f64),
+}
+
+/// The wall of a building, its corners counter-clockwise, that looks on the
+/// nearest street, or on the nearest alley.
+fn wall_on(
+    streets: &Streets,
+    first: GeoPoint,
+    corners: &[Plan],
+    shortest_m: f64,
+    alleys: bool,
+) -> Option<Wall> {
+    let offset = streets.plan(first);
+    let walls: Vec<Wall> = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .filter_map(|(from, to)| {
+            let way = (to.0 - from.0, to.1 - from.1);
+            let length_m = way.0.hypot(way.1);
+            if length_m < shortest_m {
+                return None;
+            }
+            let along = (way.0 / length_m, way.1 / length_m);
+            let out = (along.1, -along.0);
+            let middle = (
+                offset.0 + f64::midpoint(from.0, to.0),
+                offset.1 + f64::midpoint(from.1, to.1),
+            );
+            Some(Wall {
+                from: *from,
+                along,
+                out,
+                length_m,
+                road_m: streets.seen_from(middle, out, alleys)?,
+            })
+        })
+        .collect();
+    let nearest = walls
+        .iter()
+        .map(|wall| wall.road_m.0)
+        .min_by(f64::total_cmp)?;
+    walls
+        .into_iter()
+        .filter(|wall| wall.road_m.0 <= nearest + AS_NEAR_M)
+        .max_by(|a, b| a.length_m.total_cmp(&b.length_m))
+}
+
+/// Adds the doors and garages of all buildings of a tile that have no place
+/// of business in them and all their walls. `lost_walls` names the wall
+/// sections knocked out of a building, one bit each. With the buildings
+/// themselves already in `mesh` it gives what
+/// [`buildings_look_as`](crate::buildings_look_as) does.
+pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return;
+    };
+    let mut trades = vec![false; tile.buildings.len()];
+    for place in &tile.places {
+        if let Some(trades) = trades.get_mut(place.building as usize) {
+            *trades = true;
+        }
+    }
+    for (index, (building, trades)) in tile.buildings.iter().zip(trades).enumerate() {
+        let lost = lost_walls(index as u32);
+        let whole = lost & ((1 << OPEN_DOOR) - 1) == 0;
+        let open = door_steps(lost);
+        if !trades && whole && building.roof != Roof::Deck {
+            add_entrance(mesh, &streets, building, open);
+        }
+    }
+    mesh.bare_from_here();
+}
+
+/// Where the doors of a building are.
+struct Doors {
+    house: bool,
+    /// A garage on the alley, one beside the front door, and the front door,
+    /// each with its wall, where its middle is along that, and its size, in
+    /// metres.
+    alley: Option<DoorIn>,
+    garage: Option<DoorIn>,
+    front: Option<DoorIn>,
+    door_color: [u8; 3],
+    garage_color: [u8; 3],
+}
+
+type DoorIn = (Wall, f64, Plan);
+
+/// Works out where the doors of a building with the corners `corners`,
+/// counter-clockwise, are. `None` for one too small to have any.
+fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
+    let first = building.footprint.first().copied()?;
+    let area_m2 = signed_area_m2(corners);
+    if area_m2.is_nan() || area_m2 < LEAST_AREA_M2 {
+        return None;
+    }
+    let house = is_house(f64::from(building.height_m), area_m2);
+    let mut rng = SeededRng::new((f64::from(variation(first)) * 1e9) as u64);
+    let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
+    let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;
+    let front = wall_on(streets, first, corners, shortest_m, false);
+    let alley = house
+        .then(|| wall_on(streets, first, corners, GARAGE_WALL_M, true))
+        .flatten();
+    let mut doors = Doors {
+        house,
+        alley: alley.map(|wall| (wall, wall.length_m / 2.0, GARAGE_M)),
+        garage: None,
+        front: None,
+        door_color: pick(&DOOR_COLORS, &mut rng),
+        garage_color: pick(&GARAGE_COLORS, &mut rng),
+    };
+    let at_start = rng.range(0.0, 1.0) < 0.5;
+    let Some(wall) = front else {
+        return Some(doors);
+    };
+    if !house {
+        doors.front = Some((wall, wall.length_m / 2.0, door_m));
+        return Some(doors);
+    }
+    if alley.is_some() || wall.length_m < BOTH_WALL_M {
+        let share = rng.range(0.35, 0.65);
+        let middle_m = (wall.length_m * share).clamp(door_m.0, wall.length_m - door_m.0);
+        doors.front = Some((wall, middle_m, door_m));
+        return Some(doors);
+    }
+    let garage_m = if wall.length_m < WIDE_WALL_M {
+        GARAGE_M
+    } else {
+        WIDE_GARAGE_M
+    };
+    // The garage at one end, and the door in the middle of the rest.
+    let garage_at = FROM_END_M + garage_m.0 / 2.0;
+    let door_at = f64::midpoint(FROM_END_M + garage_m.0, wall.length_m);
+    let from_start = |distance: f64| {
+        if at_start {
+            distance
+        } else {
+            wall.length_m - distance
+        }
+    };
+    doors.garage = Some((wall, from_start(garage_at), garage_m));
+    doors.front = Some((wall, from_start(door_at), door_m));
+    Some(doors)
+}
+
+/// A building's corners in metres east and north of its site,
+/// counter-clockwise.
+fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
+    let mut corners = local_corners(building, site);
+    if signed_area_m2(&corners) < 0.0 {
+        corners.reverse();
+    }
+    corners
+}
+
+fn add_entrance(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, open: Option<u32>) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let site = Site::at(first, f64::from(building.base_m));
+    let Some(doors) = doors_of(streets, building, &corners_of(building, &site)) else {
+        return;
+    };
+    let mut hang = |door: &Option<DoorIn>, kind: Kind, color: [u8; 3]| {
+        if let Some((wall, middle_m, size_m)) = door {
+            Hung {
+                site: &site,
+                building,
+                wall,
+                middle_m: *middle_m,
+                size_m: *size_m,
+            }
+            .add(mesh, kind, color, open.filter(|_| kind == Kind::Single));
+        }
+    };
+    hang(&doors.alley, Kind::Garage, doors.garage_color);
+    hang(&doors.garage, Kind::Garage, doors.garage_color);
+    if doors.house {
+        hang(&doors.front, Kind::Single, doors.door_color);
+    } else {
+        hang(&doors.front, Kind::Double, GLASS_COLOR);
+    }
+}
+
+/// The front door of a house that nobody trades in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HouseDoor {
+    /// The number of the house among the buildings of its tile.
+    pub building: u32,
+    /// The middle of the doorway.
+    pub point: GeoPoint,
+    /// How high the step before it is, in metres above the ellipsoid.
+    pub step_m: f64,
+    /// The compass direction the door looks, in radians.
+    pub outward_rad: f64,
+    /// How much floor the house has on all its storeys, in square metres.
+    pub floor_m2: f64,
+    /// How much higher the wall lets the doorway be when it stands open, in
+    /// metres.
+    pub rises_m: f64,
+}
+
+/// How many steps higher the front door of a house is that stands open, from
+/// the house's record. `None` when it is shut.
+pub fn door_steps(lost: u64) -> Option<u32> {
+    (lost & (1 << OPEN_DOOR) != 0).then_some((lost >> (OPEN_DOOR + 1)) as u32 & 7)
+}
+
+/// The doorways of the houses of a tile whose front doors stand open, of those
+/// at the places `which` in its list, by the number of the house, each with the number of its wall once the corners run
+/// counter-clockwise. Adds the steps up to them to the tile's mesh, for they
+/// are walked on.
+pub(crate) fn open_doorways(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    which: Range<usize>,
+    lost_walls: &dyn Fn(u32) -> u64,
+) -> BTreeMap<u32, (usize, Hole)> {
+    let mut open = BTreeMap::new();
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return open;
+    }
+    let asked = (0_u32..)
+        .zip(&tile.buildings)
+        .skip(which.start)
+        .take(which.len())
+        .filter_map(|(index, house)| Some((index, house, door_steps(lost_walls(index))?)));
+    let mut streets = None;
+    for (index, house, steps) in asked {
+        let Some(streets) = streets.get_or_insert_with(|| Streets::of(tile)) else {
+            break;
+        };
+        if tile.places.iter().any(|place| place.building == index) || house.roof == Roof::Deck {
+            continue;
+        }
+        open.extend(doorway_of(mesh, streets, house, steps).map(|doorway| (index, doorway)));
+    }
+    open
+}
+
+/// The front doorway of a house that is this many steps higher than when it is
+/// shut, and the steps before it.
+fn doorway_of(
+    mesh: &mut BuiltMesh,
+    streets: &Streets,
+    house: &Building,
+    steps: u32,
+) -> Option<(usize, Hole)> {
+    let site = Site::at(house.footprint.first().copied()?, f64::from(house.base_m));
+    let corners = corners_of(house, &site);
+    let doors = doors_of(streets, house, &corners).filter(|doors| doors.house)?;
+    let (wall, middle_m, size_m) = &doors.front?;
+    let hung = Hung {
+        site: &site,
+        building: house,
+        wall,
+        middle_m: *middle_m,
+        size_m: *size_m,
+    };
+    let foot = hung.foot_m(Kind::Single)? + f64::from(steps) * DOOR_STEP_M;
+    let index = corners.iter().position(|corner| *corner == wall.from)?;
+    let half = size_m.0 / 2.0;
+    let door = (middle_m - half, middle_m + half);
+    let at = |along: f64, up: f64, out: f64| hung.at(along, up, out);
+    add_steps(mesh, &at, door, foot, steps + STEPS_DOWN);
+    Some((
+        index,
+        (middle_m - half, middle_m + half, foot, foot + size_m.1),
+    ))
+}
+
+/// How high a storey of a house is, in metres.
+const STOREY_M: f64 = 3.0;
+
+/// The front doors of a tile's houses, as they are drawn: a tile too coarse
+/// to have its doors drawn has none.
+pub fn house_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return Vec::new();
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return Vec::new();
+    };
+    let trades: Vec<u32> = tile.places.iter().map(|place| place.building).collect();
+    let mut found = Vec::new();
+    for (building, house) in (0_u32..).zip(&tile.buildings) {
+        if trades.contains(&building) || house.roof == Roof::Deck {
+            continue;
+        }
+        let Some(first) = house.footprint.first().copied() else {
+            continue;
+        };
+        let site = Site::at(first, f64::from(house.base_m));
+        let corners = corners_of(house, &site);
+        let Some(doors) = doors_of(&streets, house, &corners).filter(|doors| doors.house) else {
+            continue;
+        };
+        let Some((wall, middle_m, size_m)) = &doors.front else {
+            continue;
+        };
+        let hung = Hung {
+            site: &site,
+            building: house,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let Some(foot_m) = hung.foot_m(Kind::Single) else {
+            continue;
+        };
+        let at = Geodetic::from_ecef(hung.at(*middle_m, foot_m, 0.0));
+        let storeys = (f64::from(house.height_m) / STOREY_M).round().max(1.0);
+        found.push(HouseDoor {
+            building,
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            step_m: at.height_m,
+            outward_rad: wall.out.0.atan2(wall.out.1),
+            floor_m2: signed_area_m2(&corners) * storeys,
+            rises_m: hung.most_foot_m() - foot_m,
+        });
+    }
+    found
+}
+
+fn pick<const N: usize>(colors: &[[u8; 3]; N], rng: &mut SeededRng) -> [u8; 3] {
+    let index = (rng.range(0.0, 1.0) * N as f64) as usize;
+    colors.get(index).copied().unwrap_or(FRAME_COLOR)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// The door of a house, with a step before it.
+    Single,
+    /// The glass doors of a larger building, with a roof over them.
+    Double,
+    /// The door of a garage.
+    Garage,
+}
+
+/// A place by a wall: metres along it, up, and out from it.
+type ByWall<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
+
+/// A block that reaches out from a wall, seen from all sides but the wall's,
+/// and from below only when it hangs.
+fn add_block(
+    mesh: &mut BuiltMesh,
+    at: ByWall<'_>,
+    (start, end, low, high): (f64, f64, f64, f64),
+    out: f64,
+    hangs: bool,
+    color: [f32; 4],
+) {
+    mesh.quad(
+        [
+            at(start, low, out),
+            at(end, low, out),
+            at(end, high, out),
+            at(start, high, out),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(start, high, out),
+            at(end, high, out),
+            at(end, high, 0.0),
+            at(start, high, 0.0),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(start, low, 0.0),
+            at(start, low, out),
+            at(start, high, out),
+            at(start, high, 0.0),
+        ],
+        color,
+    );
+    mesh.quad(
+        [
+            at(end, low, out),
+            at(end, low, 0.0),
+            at(end, high, 0.0),
+            at(end, high, out),
+        ],
+        color,
+    );
+    if hangs {
+        mesh.quad(
+            [
+                at(start, low, 0.0),
+                at(end, low, 0.0),
+                at(end, low, out),
+                at(start, low, out),
+            ],
+            color,
+        );
+    }
+}
+
+/// Adds steps before a doorway that starts and ends at `door` along its wall:
+/// the highest at `foot`, and `count` more below it.
+pub(crate) fn add_steps(mesh: &mut BuiltMesh, at: ByWall<'_>, door: Plan, foot: f64, count: u32) {
+    for step in 0..=count {
+        let high = foot - f64::from(step) * DOOR_STEP_M;
+        add_block(
+            mesh,
+            at,
+            (
+                door.0 - STEP_ASIDE_M,
+                door.1 + STEP_ASIDE_M,
+                high - DOOR_STEP_M,
+                high,
+            ),
+            STEP_OUT_M + f64::from(step) * TREAD_M,
+            false,
+            linear(STEP_COLOR, 1.0),
+        );
+    }
+}
+
+/// A door in a wall.
+struct Hung<'a> {
+    site: &'a Site,
+    building: &'a Building,
+    wall: &'a Wall,
+    /// Where its middle is along the wall, in metres.
+    middle_m: f64,
+    size_m: Plan,
+}
+
+impl Hung<'_> {
+    fn at(&self, along: f64, up: f64, out: f64) -> DVec3 {
+        let wall = self.wall;
+        self.site.world(
+            wall.from.0 + wall.along.0 * along + wall.out.0 * out,
+            wall.from.1 + wall.along.1 * along + wall.out.1 * out,
+            up,
+        )
+    }
+
+    /// A flat panel that looks out from the wall.
+    fn panel(
+        &self,
+        mesh: &mut BuiltMesh,
+        (start, end, low, high): (f64, f64, f64, f64),
+        out: f64,
+        color: [f32; 4],
+    ) {
+        mesh.quad(
+            [
+                self.at(start, low, out),
+                self.at(end, low, out),
+                self.at(end, high, out),
+                self.at(start, high, out),
+            ],
+            color,
+        );
+    }
+
+    /// A block that reaches out from the wall, seen from all sides but the
+    /// wall's, and from below only when it hangs.
+    fn block(
+        &self,
+        mesh: &mut BuiltMesh,
+        (start, end, low, high): (f64, f64, f64, f64),
+        out: f64,
+        hangs: bool,
+        color: [f32; 4],
+    ) {
+        let at = |along: f64, up: f64, out: f64| self.at(along, up, out);
+        add_block(mesh, &at, (start, end, low, high), out, hangs, color);
+    }
+
+    /// How high the wall lets the foot of the door be above the building's
+    /// base, in metres.
+    fn most_foot_m(&self) -> f64 {
+        f64::from(self.building.height_m) - self.size_m.1 - CANOPY_M
+    }
+
+    /// How high the foot of the door is above the building's base, in
+    /// metres. `None` when the wall is too low for it.
+    fn foot_m(&self, kind: Kind) -> Option<f64> {
+        // The ground slopes, and the building's base is its lowest corner:
+        // the door is as high as the road before it if the wall allows.
+        let base = f64::from(self.building.base_m);
+        let highest = self.most_foot_m() - STEP_M;
+        if highest < 0.0 {
+            return None;
+        }
+        let ground = (self.wall.road_m.1 - base).clamp(0.0, highest);
+        Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
+    }
+
+    fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<u32>) {
+        let Some(foot) = self.foot_m(kind) else {
+            return;
+        };
+        let foot = foot + f64::from(open.unwrap_or(0)) * DOOR_STEP_M;
+        let open = open.is_some();
+        let half = self.size_m.0 / 2.0;
+        let (start, end) = (self.middle_m - half, self.middle_m + half);
+        let top = foot + self.size_m.1;
+        let frame = if kind == Kind::Double {
+            DARK_FRAME_COLOR
+        } else {
+            FRAME_COLOR
+        };
+        let color = linear(color, 1.0);
+        if open {
+            // Two posts and what lies across them, and the door swung in
+            // against the wall beside it.
+            for (left, right, low) in [
+                (start - FRAME_M, start, foot),
+                (end, end + FRAME_M, foot),
+                (start, end, top),
+            ] {
+                let place = (left, right, low, top + FRAME_M);
+                self.panel(mesh, place, FRAME_OUT_M, linear(frame, 1.0));
+            }
+            let leaf = |along: f64, up: f64| self.at(along, up, -WALL_THICKNESS_M - DOOR_OUT_M);
+            let hung = start - self.size_m.0;
+            if hung > 0.0 {
+                mesh.quad(
+                    [
+                        leaf(start, foot),
+                        leaf(hung, foot),
+                        leaf(hung, top),
+                        leaf(start, top),
+                    ],
+                    color,
+                );
+            }
+        } else {
+            self.panel(
+                mesh,
+                (
+                    start - FRAME_M,
+                    end + FRAME_M,
+                    foot - STEP_DEEP_M,
+                    top + FRAME_M,
+                ),
+                FRAME_OUT_M,
+                linear(frame, 1.0),
+            );
+        }
+        // How many leaves are beside and above one another, and the gap
+        // between them.
+        let (abreast, stacked, gap) = match kind {
+            Kind::Single => (1, 1, 0.0),
+            Kind::Double => (2, 1, 0.06),
+            Kind::Garage => (1, 4, 0.03),
+        };
+        let (wide, high) = (
+            self.size_m.0 / f64::from(abreast),
+            self.size_m.1 / f64::from(stacked),
+        );
+        for column in 0..if open { 0 } else { abreast } {
+            for row in 0..stacked {
+                let left = start + wide * f64::from(column);
+                let low = foot + high * f64::from(row);
+                self.panel(
+                    mesh,
+                    (left + gap, left + wide - gap, low + gap, low + high - gap),
+                    DOOR_OUT_M,
+                    color,
+                );
+            }
+        }
+        match kind {
+            Kind::Single if open => {}
+            Kind::Single => self.block(
+                mesh,
+                (
+                    start - STEP_ASIDE_M,
+                    end + STEP_ASIDE_M,
+                    foot - STEP_DEEP_M,
+                    foot,
+                ),
+                STEP_OUT_M,
+                false,
+                linear(STEP_COLOR, 1.0),
+            ),
+            Kind::Double => self.block(
+                mesh,
+                (
+                    start - STEP_ASIDE_M,
+                    end + STEP_ASIDE_M,
+                    top,
+                    top + CANOPY_M,
+                ),
+                CANOPY_OUT_M,
+                true,
+                linear(DARK_FRAME_COLOR, 1.0),
+            ),
+            Kind::Garage => {}
+        }
+    }
+}
+
+/// Something that stands on a flat roof: a machine, or the house over the stair and
+/// the lift.
+struct OnRoof {
+    middle: Plan,
+    /// One metre along its longer side.
+    along: Plan,
+    /// Its length, width and height, in metres.
+    size_m: [f64; 3],
+    is_stair: bool,
+}
+
+impl OnRoof {
+    /// Its corners, or those of a place so much wider to each side, counter-clockwise.
+    fn ring(&self, more_m: f64) -> [Plan; 4] {
+        let half = (self.size_m[0] / 2.0 + more_m, self.size_m[1] / 2.0 + more_m);
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y): Plan| self.at(x * half.0, y * half.1))
+    }
+
+    /// The place so far along it and across from its middle.
+    fn at(&self, along_m: f64, across_m: f64) -> Plan {
+        let (x, y) = self.along;
+        (
+            self.middle.0 + x * along_m - y * across_m,
+            self.middle.1 + y * along_m + x * across_m,
+        )
+    }
+}
+
+/// What stands on a wide flat roof: machines, and on a high building the house over
+/// its stair, which comes first. `corners` are the building's, counter-clockwise, and
+/// `roof_m` is how high the roof is above its base. They keep clear of `pads`, where
+/// helicopters land.
+fn on_roof(corners: &[Plan], pads: &[Plan], (roof_m, draw): (f64, f64)) -> Vec<OnRoof> {
+    let area_m2 = signed_area_m2(corners);
+    let (Some(first), Some(second)) = (corners.first(), corners.get(1)) else {
+        return Vec::new();
+    };
+    let way = (second.0 - first.0, second.1 - first.1);
+    let length_m = way.0.hypot(way.1);
+    if area_m2.is_nan() || area_m2 < MACHINES_FROM_M2 || length_m < 1e-6 {
+        return Vec::new();
+    }
+    let along = (way.0 / length_m, way.1 / length_m);
+    let (mut least, mut most) = (*first, *first);
+    for corner in corners {
+        least = (least.0.min(corner.0), least.1.min(corner.1));
+        most = (most.0.max(corner.0), most.1.max(corner.1));
+    }
+    let mut rng = SeededRng::new((draw * 1e9) as u64);
+    let is_on_roof = |place: Plan| {
+        let seen: Vec<Plan> = corners
+            .iter()
+            .map(|corner| (corner.0 - place.0, corner.1 - place.1))
+            .collect();
+        holds_origin(&seen)
+    };
+    let count = ((area_m2 / MACHINE_EVERY_M2).ceil() as usize).min(MOST_MACHINES);
+    let mut found = Vec::new();
+    for number in 0..count {
+        let is_stair = number == 0 && roof_m >= STAIR_FROM_M;
+        let size_m = if is_stair {
+            STAIR_HOUSE_M
+        } else {
+            MACHINE_M.map(|(least, most)| rng.range(least, most))
+        };
+        let clear_m = PAD_RADIUS_M + (size_m[0] / 2.0).hypot(size_m[1] / 2.0);
+        let spot = (0..TRIES)
+            .map(|_| OnRoof {
+                middle: (rng.range(least.0, most.0), rng.range(least.1, most.1)),
+                along,
+                size_m,
+                is_stair,
+            })
+            .find(|spot| {
+                let is_clear = pads
+                    .iter()
+                    .all(|pad| (pad.0 - spot.middle.0).hypot(pad.1 - spot.middle.1) > clear_m);
+                is_clear && spot.ring(FROM_EDGE_M).into_iter().all(is_on_roof)
+            });
+        found.extend(spot);
+    }
+    found
+}
+
+/// The places on a building where helicopters land, in metres east and north of its
+/// site, whose height is `base_m`.
+pub(crate) fn pads_on(tile: &BuiltTile, site: &Site, base_m: f64) -> Vec<Plan> {
+    tile.standing
+        .iter()
+        .filter(|thing| thing.kind == FittingKind::Helipad)
+        .map(|pad| site.local(pad.point, base_m))
+        .map(|(east, north, _)| (east, north))
+        .collect()
+}
+
+/// Adds what stands on a wide flat roof, as [`on_roof`] has it. The house over a stair
+/// has the door of the lift.
+pub(crate) fn add_roof_machines(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[Plan],
+    pads: &[Plan],
+    (roof_m, draw): (f64, f64),
+) {
+    let color = linear(MACHINE_COLOR, 0.9 + 0.2 * draw as f32);
+    for thing in on_roof(corners, pads, (roof_m, draw)) {
+        let ring = thing.ring(0.0);
+        let low = ring.map(|corner| site.world(corner.0, corner.1, roof_m));
+        let high = ring.map(|corner| site.world(corner.0, corner.1, roof_m + thing.size_m[2]));
+        for side in 0..4 {
+            let next = (side + 1) % 4;
+            mesh.quad([low[side], low[next], high[next], high[side]], color);
+        }
+        mesh.quad(high, color);
+        if !thing.is_stair {
+            continue;
+        }
+        let wall = -thing.size_m[1] / 2.0;
+        let mut panel = |(start, end): Plan, (low, high): Plan, out_m: f64, color: [u8; 3]| {
+            let at = |along: f64, up: f64| {
+                let (x, y) = thing.at(along, wall - out_m);
+                site.world(x, y, roof_m + up)
+            };
+            mesh.quad(
+                [at(start, low), at(end, low), at(end, high), at(start, high)],
+                linear(color, 1.0),
+            );
+        };
+        let half = LIFT_DOOR_M.0 / 2.0;
+        let frame = (-half - FRAME_M, half + FRAME_M);
+        panel(
+            frame,
+            (0.0, LIFT_DOOR_M.1 + FRAME_M),
+            FRAME_OUT_M,
+            DARK_FRAME_COLOR,
+        );
+        for leaf in [(-half, -LEAF_GAP_M), (LEAF_GAP_M, half)] {
+            panel(leaf, (0.02, LIFT_DOOR_M.1), DOOR_OUT_M, LIFT_DOOR_COLOR);
+        }
+    }
+}
+
+/// A lift from the street door of a building to its roof.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lift {
+    /// Where someone stands who comes out of the street door, on the step before it,
+    /// and the compass direction they look then, in radians.
+    pub street: (Geodetic, f64),
+    /// The same for the door on the roof.
+    pub roof: (Geodetic, f64),
+}
+
+/// The lifts of a tile: one in every building with glass doors on the street, in
+/// which nobody trades, and a house on its flat roof. A tile too coarse to have its
+/// doors drawn has none.
+pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return Vec::new();
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return Vec::new();
+    };
+    let lift_in = |building: &Building| {
+        let first = building.footprint.first().copied()?;
+        let base_m = f64::from(building.base_m);
+        let roof_m = f64::from(building.height_m);
+        let site = Site::at(first, base_m);
+        let corners = corners_of(building, &site);
+        let doors = doors_of(&streets, building, &corners).filter(|doors| !doors.house)?;
+        let (wall, middle_m, size_m) = &doors.front?;
+        let hung = Hung {
+            site: &site,
+            building,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let foot_m = hung.foot_m(Kind::Double)?;
+        let pads = pads_on(tile, &site, base_m);
+        let house = on_roof(&corners, &pads, (roof_m, f64::from(variation(first))))
+            .into_iter()
+            .find(|thing| thing.is_stair)?;
+        let (x, y) = house.at(0.0, -house.size_m[1] / 2.0 - COMES_OUT_M);
+        let (along_x, along_y) = house.along;
+        Some(Lift {
+            street: (
+                Geodetic::from_ecef(hung.at(*middle_m, foot_m, COMES_OUT_M)),
+                wall.out.0.atan2(wall.out.1),
+            ),
+            roof: (
+                Geodetic::from_ecef(site.world(x, y, roof_m)),
+                along_y.atan2(-along_x),
+            ),
+        })
+    };
+    (0_u32..)
+        .zip(&tile.buildings)
+        .filter(|(index, building)| {
+            building.roof == Roof::Flat
+                && f64::from(building.height_m) >= STAIR_FROM_M
+                && !tile.places.iter().any(|place| place.building == *index)
+        })
+        .filter_map(|(_, building)| lift_in(building))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::{buildings_look_as, buildings_mesh};
+    use crate::tile::Roof;
+    use crate::tile::tests::sample;
+    use ow_math::Vec3;
+
+    /// The sample without its shop: a house 10 m north of a street.
+    fn street() -> BuiltTile {
+        let mut tile = sample();
+        tile.places.clear();
+        tile
+    }
+
+    fn heights(mesh: &BuiltMesh, from: usize) -> (f64, f64) {
+        mesh.positions[from..]
+            .iter()
+            .map(|at| Geodetic::from_ecef(mesh.center + Vec3::from_array(*at).as_dvec3()).height_m)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |range, height| {
+                (range.0.min(height), range.1.max(height))
+            })
+    }
+
+    #[test]
+    fn a_house_has_a_door_and_a_garage_that_look_on_its_street() {
+        let tile = street();
+        let plain = buildings_mesh(&tile);
+        let looks = buildings_look_as(&tile, &|_| 0);
+        let from = plain.positions.len();
+        // A frame and a door, a step of four faces, and a frame and four
+        // boards.
+        assert_eq!(looks.positions.len() - from, (2 + 4 + 5) * 4);
+        assert_eq!(looks.uvs.len(), looks.positions.len());
+        // All of it is on the south side, and none of it looks back in.
+        let site = Site::at(tile.buildings[0].footprint[0], 12.5);
+        let north = (site.world(0.0, 1.0, 0.0) - site.world(0.0, 0.0, 0.0)).as_vec3();
+        for (at, normal) in looks.positions[from..].iter().zip(&looks.normals[from..]) {
+            let world = looks.center + Vec3::from_array(*at).as_dvec3() - site.world(0.0, 0.0, 0.0);
+            let north_m = world.dot(north.as_dvec3());
+            assert!((-1.0..0.1).contains(&north_m), "{north_m}");
+            assert!(Vec3::from_array(*normal).dot(north) < 0.01);
+        }
+        let (low, high) = heights(&looks, from);
+        assert!((11.9..12.6).contains(&low) && high < 15.0, "{low} {high}");
+    }
+
+    #[test]
+    fn a_house_says_where_its_door_is_and_a_shop_has_none() {
+        let tile = street();
+        let doors = house_doors(&tile);
+        assert_eq!(doors.len(), 1);
+        let door = doors[0];
+        // It looks south, on the street, and is where it is drawn.
+        assert!(door.outward_rad.cos() < -0.99, "{door:?}");
+        let at = Geodetic::from_degrees(
+            door.point.latitude_deg,
+            door.point.longitude_deg,
+            door.step_m,
+        )
+        .to_ecef();
+        let from = buildings_mesh(&tile).positions.len();
+        let looks = buildings_look_as(&tile, &|_| 0);
+        let nearest = looks.positions[from..]
+            .iter()
+            .map(|p| (looks.center + Vec3::from_array(*p).as_dvec3()).distance(at))
+            .fold(f64::INFINITY, f64::min);
+        assert!(nearest < 0.7, "{nearest}");
+        assert!(door.floor_m2 > 30.0);
+        assert!(house_doors(&sample()).is_empty());
+        // One cleared away for a landmark does not take the others' doors.
+        let mut cleared = tile.clone();
+        let mut gone = tile.buildings[0].clone();
+        gone.footprint.clear();
+        cleared.buildings.insert(0, gone);
+        assert_eq!(house_doors(&cleared).len(), 1);
+    }
+
+    #[test]
+    fn a_house_that_stands_open_has_a_way_in_up_its_steps() {
+        let tile = street();
+        let door = house_doors(&tile)[0];
+        assert!(door.rises_m > 3.0 * DOOR_STEP_M, "{door:?}");
+        let solid_at = |mesh: &BuiltMesh, out_m: f64, up_m: f64| {
+            // How high the first thing under a place before or behind the
+            // door is over the door's old foot.
+            let place = Geodetic::from_degrees(
+                door.point.latitude_deg - out_m / METRES_PER_DEGREE,
+                door.point.longitude_deg,
+                door.step_m + up_m,
+            );
+            let from = (place.to_ecef() - mesh.center).as_vec3();
+            let down = (Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0).to_ecef()
+                - place.to_ecef())
+            .normalize_or(DVec3::ZERO)
+            .as_vec3();
+            let corner = |index: u32| Vec3::from_array(mesh.positions[index as usize]) - from;
+            mesh.indices
+                .chunks(3)
+                .filter_map(|of| {
+                    let (a, b, c) = (corner(of[0]), corner(of[1]), corner(of[2]));
+                    let normal = (b - a).cross(c - a);
+                    let along = normal.dot(down);
+                    let far = a.dot(normal) / along;
+                    let at = down * far;
+                    let in_side = |a: Vec3, b: Vec3| (b - a).cross(at - a).dot(normal) >= 0.0;
+                    (far > 0.0 && in_side(a, b) && in_side(b, c) && in_side(c, a))
+                        .then_some(up_m - f64::from(far))
+                })
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let steps = 2_u32;
+        let record = 1 << OPEN_DOOR | u64::from(steps) << (OPEN_DOOR + 1);
+        let open = crate::buildings_solid(&tile, &|_| record);
+        let rise = f64::from(steps) * DOOR_STEP_M;
+        // Up the steps, over the sill and on to the floor, never more than a
+        // person climbs at once.
+        let way: Vec<f64> = (0..40)
+            .map(|step| solid_at(&open, 2.0 - f64::from(step) * 0.1, rise + 1.9))
+            .collect();
+        assert!(
+            way[0] < -0.1 && (way[39] - rise - 0.06).abs() < 0.03,
+            "{way:?}"
+        );
+        assert!(
+            way.windows(2).all(|two| (two[1] - two[0]).abs() < 0.2),
+            "{way:?}"
+        );
+        // Shut, there is no floor inside.
+        assert!(solid_at(&buildings_mesh(&tile), -1.0, 1.9) < -2.0);
+        // It has a frame and a door that has swung in.
+        let looks = buildings_look_as(&tile, &|_| record);
+        assert!(looks.positions.len() > open.positions.len());
+    }
+
+    #[test]
+    fn a_shop_a_broken_building_and_one_far_from_streets_have_none() {
+        let count = |tile: &BuiltTile, lost: u64| {
+            buildings_look_as(tile, &|_| lost).positions.len()
+                - crate::buildings_mesh_as(tile, &|_| lost).positions.len()
+        };
+        assert_eq!(count(&sample(), 0), 0);
+        assert_eq!(count(&street(), 1), 0);
+        let mut nowhere = street();
+        nowhere.roads.clear();
+        assert_eq!(count(&nowhere, 0), 0);
+        let mut far = street();
+        far.id = ow_geo::TileId::containing(PAINT_FROM_LEVEL - 1, 0.59, -2.06);
+        assert_eq!(count(&far, 0), 0);
+    }
+
+    #[test]
+    fn a_door_is_as_high_as_a_road_above_the_foot_of_its_building() {
+        let mut tile = street();
+        for point in &mut tile.roads[0].points {
+            point.height_m = 14.0;
+        }
+        let from = buildings_mesh(&tile).positions.len();
+        let (low, high) = heights(&buildings_look_as(&tile, &|_| 0), from);
+        assert!((13.4..13.7).contains(&low), "{low}");
+        assert!((16.1..16.6).contains(&high), "{high}");
+    }
+
+    #[test]
+    fn a_house_with_an_alley_behind_has_its_garage_there() {
+        let mut tile = street();
+        let mut alley = tile.roads[0].clone();
+        alley.kind = RoadKind::Service;
+        for point in &mut alley.points {
+            // 14 m north of the houses' north wall is too far, 8 m is not.
+            point.point.latitude_deg += 28.0 / METRES_PER_DEGREE;
+        }
+        tile.roads.push(alley);
+        let site = Site::at(tile.buildings[0].footprint[0], 12.5);
+        let north = site.world(0.0, 1.0, 0.0) - site.world(0.0, 0.0, 0.0);
+        let from = buildings_mesh(&tile).positions.len();
+        let looks = buildings_look_as(&tile, &|_| 0);
+        let behind = looks.normals[from..]
+            .iter()
+            .filter(|normal| Vec3::from_array(**normal).dot(north.as_vec3()) > 0.9)
+            .count();
+        assert_eq!(behind, 5 * 4);
+    }
+
+    #[test]
+    fn a_lift_goes_from_the_street_door_to_the_house_on_the_roof() {
+        let mut tile = street();
+        let building = &mut tile.buildings[0];
+        let (from, to) = (building.footprint[0], building.footprint[2]);
+        let wide = GeoPoint::new(
+            to.longitude_deg * 2.0 - from.longitude_deg,
+            to.latitude_deg * 2.0 - from.latitude_deg,
+        );
+        building.footprint = vec![
+            from,
+            GeoPoint::new(wide.longitude_deg, from.latitude_deg),
+            wide,
+            GeoPoint::new(from.longitude_deg, wide.latitude_deg),
+        ];
+        assert_eq!(lifts(&tile), [], "a house has none");
+        tile.buildings[0].roof = Roof::Flat;
+        tile.buildings[0].height_m = 30.0;
+        let [lift] = lifts(&tile)[..] else {
+            panic!("one lift");
+        };
+        let roof_m = f64::from(tile.buildings[0].base_m) + 30.0;
+        assert!((lift.roof.0.height_m - roof_m).abs() < 0.01, "{lift:?}");
+        assert!(lift.street.0.height_m < roof_m - 25.0, "{lift:?}");
+        // Whoever comes out on the roof stands before the painted door of its house.
+        let mesh = buildings_mesh(&tile);
+        let painted = linear(LIFT_DOOR_COLOR, 1.0);
+        let door: Vec<DVec3> = mesh
+            .positions
+            .iter()
+            .zip(&mesh.colors)
+            .filter(|(_, color)| color[0] == painted[0] && color[2] == painted[2])
+            .map(|(at, _)| mesh.center + Vec3::from_array(*at).as_dvec3())
+            .collect();
+        assert_eq!(door.len(), 8);
+        let stands = lift.roof.0.to_ecef();
+        for corner in door {
+            assert!((0.8..2.6).contains(&corner.distance(stands)), "{corner:?}");
+        }
+        // In a shop's building the door is the shop's.
+        tile.places = sample().places;
+        assert_eq!(lifts(&tile), []);
+    }
+
+    #[test]
+    fn a_wide_flat_roof_has_machines_well_inside_its_edge() {
+        let mut tile = street();
+        let building = &mut tile.buildings[0];
+        let (from, to) = (building.footprint[0], building.footprint[2]);
+        let wide = GeoPoint::new(
+            to.longitude_deg * 2.0 - from.longitude_deg,
+            to.latitude_deg * 2.0 - from.latitude_deg,
+        );
+        building.footprint = vec![
+            from,
+            GeoPoint::new(wide.longitude_deg, from.latitude_deg),
+            wide,
+            GeoPoint::new(from.longitude_deg, wide.latitude_deg),
+        ];
+        building.roof = Roof::Flat;
+        building.height_m = 12.0;
+        let site = Site::at(from, 12.5);
+        let mesh = buildings_mesh(&tile);
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        let mut above = 0;
+        for at in &mesh.positions {
+            let world = mesh.center + Vec3::from_array(*at).as_dvec3();
+            let place = Geodetic::from_ecef(world);
+            if (world - site.world(0.0, 0.0, 0.0)).dot(up) > 12.5 {
+                above += 1;
+                let east = (place.longitude_rad.to_degrees() - from.longitude_deg)
+                    / (wide.longitude_deg - from.longitude_deg);
+                let north = (place.latitude_rad.to_degrees() - from.latitude_deg)
+                    / (wide.latitude_deg - from.latitude_deg);
+                assert!((0.03..0.97).contains(&east), "{east}");
+                assert!((0.05..0.95).contains(&north), "{north}");
+            }
+        }
+        assert!(above >= 12, "{above}");
+        // The same every time.
+        assert_eq!(mesh.positions, buildings_mesh(&tile).positions);
+    }
+}

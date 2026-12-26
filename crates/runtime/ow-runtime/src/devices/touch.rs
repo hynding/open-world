@@ -1,0 +1,560 @@
+//! A touch screen: a stick under the left thumb, buttons under the right,
+//! and everywhere else to look around with.
+
+use super::{Moment, Steering, Way};
+use crate::play::{panel_line_at_px, text_width_px};
+use ow_port_platform::{Key, TouchPhase, Viewport};
+use ow_port_ui::{Anchor, PlacedWidget, Widget};
+use ow_session::PlayerActivity;
+use std::sync::Arc;
+
+/// How far a thumb goes from where it landed to push the stick right over,
+/// in logical pixels.
+const STICK_PX: f32 = 56.0;
+/// How far past that it goes to run, as a multiple.
+const RUN_FROM: f32 = 1.5;
+/// How far a thumb goes before the stick answers, in logical pixels.
+const STICK_REST_PX: f32 = 6.0;
+/// The radius of the knob of the stick, in logical pixels.
+const KNOB_PX: f32 = 24.0;
+/// The share of the screen's width, from the left, the stick is in.
+const STICK_WIDTH: f32 = 0.42;
+/// The share of the screen's height, from the top, above the stick.
+const STICK_TOP: f32 = 0.4;
+/// How far the view turns for a drag of one logical pixel, in radians.
+const LOOK_RAD_PER_PX: f64 = 0.006;
+/// How little a finger may have moved for it to have tapped what is on the screen, in
+/// logical pixels.
+const POKE_PX: f32 = 6.0;
+/// How far beyond a button's rim a finger still presses it, in logical
+/// pixels.
+const NEAR_PX: f32 = 8.0;
+/// The size of the words on a button, in logical pixels.
+const LABEL_PX: f32 = 14.0;
+/// How much of an open list's width can be touched, as a share of the
+/// screen's.
+const LIST_WIDTH: f32 = 0.6;
+/// The narrowest screen that has room for the outer buttons, in logical
+/// pixels.
+const ROOMY_PX: f32 = 640.0;
+
+/// Where the buttons for the right thumb are: left of and above the bottom
+/// right corner, and their radius, in logical pixels, the handiest first.
+const THUMB: [(f32, f32, f32); 8] = [
+    (68.0, 68.0, 40.0),
+    (158.0, 56.0, 34.0),
+    (66.0, 160.0, 32.0),
+    (146.0, 136.0, 30.0),
+    (236.0, 52.0, 28.0),
+    (222.0, 126.0, 28.0),
+    (306.0, 50.0, 26.0),
+    (294.0, 122.0, 26.0),
+];
+/// Where a number a prompt offers goes: the last of them.
+const OFFERED: usize = 7;
+/// The buttons along the top right: how far down, how far apart and their
+/// radius, in logical pixels.
+const TOP: (f32, f32, f32) = (104.0, 60.0, 25.0);
+
+/// What the right thumb has to press while taking pictures.
+const PICTURING: &[(&str, Key)] = &[
+    ("Take", Key::Space),
+    ("Closer", Key::R),
+    ("Wider", Key::X),
+    ("Up", Key::E),
+    ("Down", Key::Q),
+    ("Light", Key::I),
+    ("Dark", Key::B),
+];
+
+/// One button on the screen.
+#[derive(Debug, Clone, PartialEq)]
+struct Button {
+    label: String,
+    key: Key,
+    /// Its middle, in logical pixels from the top left.
+    at: (f32, f32),
+    radius_px: f32,
+}
+
+/// The size of the screen in logical pixels.
+pub(super) fn size(viewport: Viewport) -> (f32, f32) {
+    let scale = if viewport.scale_factor > 0.0 {
+        viewport.scale_factor
+    } else {
+        1.0
+    };
+    (
+        viewport.width_px as f32 / scale,
+        viewport.height_px as f32 / scale,
+    )
+}
+
+/// What the right thumb has to press, the handiest first.
+fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
+    match activity {
+        PlayerActivity::Swimming | PlayerActivity::Diving => &[
+            ("Up", Key::Space),
+            ("Use", Key::E),
+            ("Down", Key::C),
+            ("Hook", Key::G),
+        ],
+        PlayerActivity::Freefall
+        | PlayerActivity::Wingsuit
+        | PlayerActivity::Parachute
+        | PlayerActivity::Swinging
+        | PlayerActivity::Jetpack
+        | PlayerActivity::Falling => &[
+            ("Up", Key::Space),
+            ("Use", Key::E),
+            ("Gear", Key::F),
+            ("Hook", Key::G),
+            ("Down", Key::C),
+        ],
+        PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
+        PlayerActivity::Driving | PlayerActivity::Riding => &[
+            ("Go", Key::W),
+            ("Brake", Key::S),
+            ("Out", Key::E),
+            ("Drift", Key::Space),
+        ],
+        PlayerActivity::Boating | PlayerActivity::JetSkiing => {
+            &[("Go", Key::W), ("Back", Key::S), ("Out", Key::E)]
+        }
+        PlayerActivity::Sailing => &[("Haul", Key::W), ("Ease", Key::S), ("Out", Key::E)],
+        PlayerActivity::Flying => &[("Faster", Key::W), ("Slower", Key::S), ("Out", Key::E)],
+        PlayerActivity::Helicopter | PlayerActivity::Submerged => {
+            &[("Up", Key::Space), ("Down", Key::C), ("Out", Key::E)]
+        }
+        PlayerActivity::OnBus
+        | PlayerActivity::OnTrain
+        | PlayerActivity::OnCarousel
+        | PlayerActivity::OnWheel => &[("Out", Key::E)],
+        PlayerActivity::Waiting | PlayerActivity::OnLift => &[],
+        PlayerActivity::OnFoot | PlayerActivity::Down | PlayerActivity::Climbing => &[
+            ("Jump", Key::Space),
+            ("Use", Key::E),
+            ("Hit", Key::R),
+            ("Duck", Key::C),
+            ("Gear", Key::F),
+            ("Hook", Key::G),
+            ("Push", Key::Q),
+        ],
+    }
+}
+
+/// Every button on the screen at a moment.
+fn buttons(moment: &Moment<'_>) -> Vec<Button> {
+    let (width, height) = size(moment.viewport);
+    let top = |labels: &[(&str, Key)]| -> Vec<Button> {
+        let (down, apart, radius_px) = TOP;
+        // A narrow screen has them in more than one row.
+        let in_row = ((width - 40.0 - radius_px) / apart).max(0.0) as usize + 1;
+        labels
+            .iter()
+            .enumerate()
+            .map(|(place, (label, key))| Button {
+                label: (*label).to_owned(),
+                key: *key,
+                at: (
+                    width - 40.0 - apart * (place % in_row) as f32,
+                    down + apart * (place / in_row) as f32,
+                ),
+                radius_px,
+            })
+            .collect()
+    };
+    let Some(activity) = moment.activity else {
+        return top(&[("Map", Key::M), ("Names", Key::L)]);
+    };
+    if !moment.panel.is_empty() {
+        return top(&[("Close", Key::Digit0)]);
+    }
+    let mut buttons = if moment.picturing {
+        top(&[
+            ("Leave", Key::P),
+            ("Reset", Key::Digit0),
+            ("Hour-", Key::Comma),
+            ("Hour+", Key::Period),
+        ])
+    } else if activity == PlayerActivity::Driving {
+        top(&[
+            ("Bag", Key::I),
+            ("Map", Key::M),
+            ("View", Key::V),
+            ("Radio", Key::Period),
+            ("Photo", Key::P),
+            ("Set", Key::O),
+            ("Find", Key::T),
+        ])
+    } else {
+        top(&[
+            ("Bag", Key::I),
+            ("Map", Key::M),
+            ("View", Key::V),
+            ("Phone", Key::N),
+            ("Talk", Key::B),
+            ("Photo", Key::P),
+            ("Set", Key::O),
+            ("Find", Key::T),
+        ])
+    };
+    let mut place = |slot: usize, label: &str, key: Key| {
+        if let Some((left, up, radius_px)) = THUMB.get(slot)
+            && (slot < 6 || width >= ROOMY_PX || slot == OFFERED)
+        {
+            buttons.push(Button {
+                label: label.to_owned(),
+                key,
+                at: (width - left, height - up),
+                radius_px: *radius_px,
+            });
+        }
+    };
+    let thumb = if moment.picturing {
+        PICTURING
+    } else {
+        thumb(activity)
+    };
+    for (slot, (label, key)) in thumb.iter().enumerate() {
+        place(slot, label, *key);
+    }
+    if let Some(key) = moment.offered()
+        && let Some(number) = crate::play::digit(key)
+    {
+        place(OFFERED, &number.to_string(), key);
+    }
+    buttons
+}
+
+/// What the button for a key says just now.
+pub(super) fn name_of(key: Key, moment: &Moment<'_>) -> Option<String> {
+    let button = buttons(moment).into_iter().find(|button| button.key == key);
+    if let Some(button) = button {
+        return Some(button.label);
+    }
+    matches!(key, Key::W | Key::A | Key::S | Key::D).then(|| "the stick".to_owned())
+}
+
+/// What a finger is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Role {
+    /// Pushing the stick.
+    Stick,
+    /// Looking around, or pulling the ground of a camera of its own.
+    Look,
+    /// Holding down a button. False until a frame has seen it.
+    Press(Key, bool),
+    /// Nothing: it has done what it came for.
+    Done,
+}
+
+/// A finger on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Finger {
+    id: u64,
+    from: (f32, f32),
+    at: (f32, f32),
+    /// Where it was when last read.
+    was: (f32, f32),
+    role: Role,
+}
+
+/// A disc drawn once: its radius in pixels, whether it is held down, and
+/// its picture.
+type Disc = (u32, bool, Arc<[u8]>);
+
+/// Every finger on the screen.
+#[derive(Debug, Default)]
+pub(super) struct Touches {
+    fingers: Vec<Finger>,
+    /// Keys pressed and let go since last read.
+    taps: Vec<Key>,
+    /// Where the world was tapped since last read.
+    pokes: Vec<(f32, f32)>,
+    discs: Vec<Disc>,
+}
+
+impl Touches {
+    pub(super) fn let_go(&mut self) {
+        self.fingers.clear();
+    }
+
+    /// Every finger on the screen has done what it came for.
+    pub(super) fn rest(&mut self) {
+        for finger in &mut self.fingers {
+            finger.role = Role::Done;
+        }
+    }
+
+    /// Takes in what a finger did, at a place in logical pixels from the
+    /// top left.
+    pub(super) fn touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        at: (f32, f32),
+        moment: &Moment<'_>,
+    ) {
+        match phase {
+            TouchPhase::Started => {
+                self.fingers.retain(|finger| finger.id != id);
+                let role = self.role_at(at, moment);
+                self.fingers.push(Finger {
+                    id,
+                    from: at,
+                    at,
+                    was: at,
+                    role,
+                });
+            }
+            TouchPhase::Moved => {
+                if let Some(finger) = self.fingers.iter_mut().find(|finger| finger.id == id) {
+                    finger.at = at;
+                }
+            }
+            TouchPhase::Ended => {
+                self.fingers.retain(|finger| {
+                    if finger.id == id
+                        && let Role::Press(key, false) = finger.role
+                    {
+                        self.taps.push(key);
+                    }
+                    let moved = (finger.at.0 - finger.from.0).hypot(finger.at.1 - finger.from.1);
+                    if finger.id == id
+                        && matches!(finger.role, Role::Look | Role::Stick)
+                        && moved <= POKE_PX
+                    {
+                        self.pokes.push(finger.at);
+                    }
+                    finger.id != id
+                });
+            }
+        }
+    }
+
+    /// What a finger that lands at a place is for.
+    fn role_at(&self, at: (f32, f32), moment: &Moment<'_>) -> Role {
+        let (width, height) = size(moment.viewport);
+        // The nearest, where two are close together.
+        let button = buttons(moment)
+            .into_iter()
+            .map(|button| {
+                let far = (at.0 - button.at.0).hypot(at.1 - button.at.1) - button.radius_px;
+                (far, button.key)
+            })
+            .filter(|(far, _)| *far <= NEAR_PX)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, key)) = button {
+            return Role::Press(key, false);
+        }
+        if !moment.panel.is_empty() && at.0 < width * LIST_WIDTH {
+            let line = panel_line_at_px(at.1 / moment.text_scale);
+            if let Some((_, key)) = moment
+                .choices()
+                .into_iter()
+                .find(|(number, _)| line == Some(*number))
+            {
+                return Role::Press(key, false);
+            }
+        }
+        let steered = moment
+            .activity
+            .is_some_and(|activity| Way::of(activity) != Way::Aboard);
+        let taken = self.fingers.iter().any(|finger| finger.role == Role::Stick);
+        if steered && !taken && at.0 < width * STICK_WIDTH && at.1 > height * STICK_TOP {
+            Role::Stick
+        } else {
+            Role::Look
+        }
+    }
+
+    /// Keys pressed and let go since the last time this was called.
+    pub(super) fn take_taps(&mut self) -> Vec<Key> {
+        std::mem::take(&mut self.taps)
+    }
+
+    /// Where the world, and no button, was tapped since the last time this was called.
+    pub(super) fn take_pokes(&mut self) -> Vec<(f32, f32)> {
+        std::mem::take(&mut self.pokes)
+    }
+
+    /// The keys that are down, what the stick and drags ask for, and how
+    /// much farther apart two fingers are than they were.
+    pub(super) fn read(&mut self, moment: &Moment<'_>) -> (Vec<Key>, Steering, Option<f32>) {
+        let mut keys = Vec::new();
+        let mut steering = Steering::default();
+        let (_, height) = size(moment.viewport);
+        let way = moment.activity.map(Way::of);
+        for finger in &mut self.fingers {
+            match &mut finger.role {
+                Role::Press(key, seen) => {
+                    *seen = true;
+                    keys.push(*key);
+                    // A list closes under the finger that chose from it.
+                    if crate::play::digit(*key).is_some() {
+                        self.taps.push(*key);
+                        keys.pop();
+                        finger.role = Role::Done;
+                    }
+                }
+                Role::Stick => {
+                    let (x, y) = (finger.at.0 - finger.from.0, finger.from.1 - finger.at.1);
+                    let far = x.hypot(y);
+                    if far <= STICK_REST_PX {
+                        continue;
+                    }
+                    let share = (far / STICK_PX).min(1.0) / far;
+                    steering.right = x * share;
+                    let ahead = y * share;
+                    match way {
+                        Some(Way::Wheels) => {}
+                        Some(Way::Plane) => {
+                            if ahead < -0.4 {
+                                keys.push(Key::Space);
+                            } else if ahead > 0.4 {
+                                keys.push(Key::C);
+                            }
+                        }
+                        _ => {
+                            steering.forward = ahead;
+                            if far > STICK_PX * RUN_FROM {
+                                keys.push(Key::ShiftLeft);
+                            }
+                        }
+                    }
+                }
+                Role::Look | Role::Done => {}
+            }
+        }
+        let looking: Vec<Finger> = self
+            .fingers
+            .iter()
+            .filter(|finger| finger.role == Role::Look)
+            .copied()
+            .collect();
+        let mut pinch = None;
+        let turn = |steering: &mut Steering, dx: f32, dy: f32| {
+            steering.turn_rad = f64::from(dx) * LOOK_RAD_PER_PX;
+            steering.tilt_rad = -f64::from(dy) * LOOK_RAD_PER_PX;
+        };
+        match looking.as_slice() {
+            [one] => {
+                let (dx, dy) = (one.at.0 - one.was.0, one.at.1 - one.was.1);
+                if way.is_none() {
+                    steering.pulled = (dx / height.max(1.0), dy / height.max(1.0));
+                } else {
+                    turn(&mut steering, dx, dy);
+                }
+            }
+            [one, two, ..] => {
+                let apart = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1).max(1.0);
+                let scale = apart(one.at, two.at) / apart(one.was, two.was);
+                if (scale - 1.0).abs() > f32::EPSILON {
+                    pinch = Some(scale);
+                }
+                if way.is_none() {
+                    // Both together turn the view.
+                    turn(
+                        &mut steering,
+                        (one.at.0 - one.was.0 + two.at.0 - two.was.0) * 0.5,
+                        (one.at.1 - one.was.1 + two.at.1 - two.was.1) * 0.5,
+                    );
+                }
+            }
+            [] => {}
+        }
+        for finger in &mut self.fingers {
+            finger.was = finger.at;
+        }
+        (keys, steering, pinch)
+    }
+
+    /// The picture of a disc with a rim, drawn the first time it is asked
+    /// for.
+    fn disc(&mut self, radius_px: f32, held: bool, middle: (f32, f32)) -> PlacedWidget {
+        let radius = radius_px.clamp(4.0, 128.0) as u32;
+        let known = self
+            .discs
+            .iter()
+            .position(|(size, down, _)| *size == radius && *down == held);
+        let rgba = match known.and_then(|index| self.discs.get(index)) {
+            Some((_, _, rgba)) => Arc::clone(rgba),
+            None => {
+                let rgba = draw_disc(radius, held);
+                self.discs.push((radius, held, Arc::clone(&rgba)));
+                rgba
+            }
+        };
+        PlacedWidget {
+            anchor: Anchor::TopLeft,
+            offset_px: [middle.0 - radius as f32, middle.1 - radius as f32],
+            widget: Widget::Image {
+                width_px: radius * 2,
+                height_px: radius * 2,
+                revision: DISC_REVISION + u64::from(radius) * 2 + u64::from(held),
+                rgba,
+            },
+        }
+    }
+
+    /// The buttons, and the stick while a thumb is on it.
+    pub(super) fn widgets(&mut self, moment: &Moment<'_>) -> Vec<PlacedWidget> {
+        let mut widgets = Vec::new();
+        for button in buttons(moment) {
+            let held = self
+                .fingers
+                .iter()
+                .any(|finger| matches!(finger.role, Role::Press(key, _) if key == button.key));
+            widgets.push(self.disc(button.radius_px, held, button.at));
+            widgets.push(PlacedWidget {
+                anchor: Anchor::TopLeft,
+                offset_px: [
+                    button.at.0 - text_width_px(&button.label, LABEL_PX) * 0.5,
+                    button.at.1 - LABEL_PX * 0.6,
+                ],
+                widget: Widget::Text {
+                    text: button.label,
+                    size_px: LABEL_PX,
+                    color: [1.0; 4],
+                },
+            });
+        }
+        let stick = self
+            .fingers
+            .iter()
+            .find(|finger| finger.role == Role::Stick)
+            .copied();
+        if let Some(stick) = stick {
+            let (x, y) = (stick.at.0 - stick.from.0, stick.at.1 - stick.from.1);
+            let share = (STICK_PX / x.hypot(y).max(1.0)).min(1.0);
+            let knob = (stick.from.0 + x * share, stick.from.1 + y * share);
+            widgets.push(self.disc(STICK_PX, false, stick.from));
+            widgets.push(self.disc(KNOB_PX, true, knob));
+        }
+        widgets
+    }
+}
+
+/// The first revision of a disc's picture, clear of the small map's.
+const DISC_REVISION: u64 = 1 << 40;
+
+/// A disc seen through, with a brighter rim, as red, green, blue and alpha.
+fn draw_disc(radius: u32, held: bool) -> Arc<[u8]> {
+    let side = radius * 2;
+    let rim = radius as f32 - 1.5;
+    let (shade, inside) = if held { (255.0, 0.45) } else { (20.0, 0.32) };
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let from_middle = |at: u32| at as f32 + 0.5 - radius as f32;
+            let far = from_middle(x).hypot(from_middle(y));
+            let on_rim = (1.5 - (far - rim).abs()).clamp(0.0, 1.0);
+            let within = (rim - far + 0.5).clamp(0.0, 1.0);
+            let color = shade + (235.0 - shade) * on_rim;
+            let alpha = (within * inside).max(on_rim * 0.75);
+            pixels.extend([color as u8, color as u8, color as u8, (alpha * 255.0) as u8]);
+        }
+    }
+    pixels.into()
+}

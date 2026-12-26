@@ -1,0 +1,13 @@
+[package]
+name = "ow-port-telemetry"
+description = "The telemetry port: timing spans, counters and log lines for profiling."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

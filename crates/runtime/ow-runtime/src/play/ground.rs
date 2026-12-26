@@ -1,0 +1,956 @@
+//! The world the simulation stands on: terrain and buildings near the
+//! players, held as data and as static colliders.
+//!
+//! The client streams tiles to draw them; the server streams its own, much
+//! smaller, set to collide with. It keeps the finest tiles around each
+//! player and gives each to the physics adapter as a triangle mesh when the
+//! adapter can take one. Heights are answered from the tile data itself, so
+//! the ground is known even on an adapter with no collisions.
+
+use super::server::{Post, posts_of};
+use crate::steps::{self, Step};
+use ow_built::{
+    BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, StreetLight, barriers_mesh,
+    begin_sites, bridges_mesh, buildings_solid, deck_height_m, house_doors, lifts, shop_windows,
+    street_lights,
+};
+use ow_geo::{Geodetic, TileId};
+use ow_math::Transform;
+use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
+use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
+use ow_port_task::{TaskId, TaskOutput, TaskPort};
+use ow_port_telemetry::{Severity, TelemetryPort};
+use ow_terrain::{Footing, TerrainTile, build_basin_mesh, build_mesh};
+use ow_world::TilesetIndex;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+
+/// The state every tileset has.
+const BASE_STATE: &str = "base";
+/// How many ticks a tile is kept after the last player needed it.
+const KEEP_TICKS: u64 = 600;
+/// How many problems one layer may write to the log.
+const MAX_LOGGED: u32 = 6;
+/// How far above someone the deck of a bridge may be for them to be on it,
+/// in metres.
+const STEP_ONTO_DECK_M: f64 = 1.5;
+/// How far from the middle of its road the deck of the widest bridge
+/// reaches, in metres.
+const WIDEST_HALF_DECK_M: f64 = 10.0;
+/// The earth's radius, to measure a few metres by, in metres.
+const EARTH_RADIUS_M: f64 = 6_371_009.0;
+/// How soon the ground is made among the jobs that wait, larger first:
+/// before anything that is only looked at.
+const MAKING_PRIORITY: f32 = 1.0e9;
+/// The friction of the ground and of walls.
+const WORLD_FRICTION: f32 = 0.9;
+
+/// How many tiles of a layer come into the world in one tick, so that a tick
+/// in which many arrive is not a long one.
+const MOST_IN_TICK: usize = 1;
+
+/// The triangles of a tile, from a centre in Earth-centred metres.
+type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
+
+/// One kind of tile the simulation collides with.
+trait Collidable: Sized + Send + 'static {
+    /// What else is worked out from a tile while it is made.
+    type Worked: Send + 'static;
+
+    fn decode(bytes: &[u8]) -> Result<Self, String>;
+    /// The triangles to collide with, relative to a centre, or `None` when
+    /// the tile holds nothing solid.
+    fn solid(&self) -> Option<Solid>;
+    fn work_out(&self) -> Self::Worked;
+}
+
+impl Collidable for TerrainTile {
+    type Worked = ();
+
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        TerrainTile::decode(bytes).map_err(|error| error.to_string())
+    }
+
+    fn solid(&self) -> Option<Solid> {
+        let mut mesh = build_mesh(self, 0.0, 1.0);
+        if let Some(basins) = build_basin_mesh(self) {
+            let base = mesh.positions.len() as u32;
+            let off = (basins.center - mesh.center).as_vec3();
+            let shifted = |[x, y, z]: [f32; 3]| [x + off.x, y + off.y, z + off.z];
+            let positions = basins.solid.positions.into_iter().map(shifted);
+            mesh.positions.extend(positions);
+            let indices = basins.solid.indices.into_iter().map(|index| base + index);
+            mesh.indices.extend(indices);
+        }
+        Some((mesh.center, mesh.positions, mesh.indices))
+    }
+
+    fn work_out(&self) {}
+}
+
+/// What is worked out from a built tile once, beside the tick, for those who
+/// look at it as soon as it is there.
+pub(super) struct BuiltWork {
+    /// What stands on a trunk or a post, but for the trees.
+    pub(super) posts: Vec<Post>,
+    /// The street lights that cars can be charged at.
+    pub(super) chargers: Vec<StreetLight>,
+    /// The room there is to park.
+    pub(super) parking: Arc<ParkingRoom>,
+    /// The front doors of its houses.
+    pub(super) doors: Vec<HouseDoor>,
+    /// The windows of its shops.
+    pub(super) windows: Vec<ShopWindow>,
+    /// The lifts of its tall buildings.
+    pub(super) lifts: Vec<Lift>,
+}
+
+impl Collidable for BuiltTile {
+    type Worked = BuiltWork;
+
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
+        begin_sites(&mut tile);
+        Ok(tile)
+    }
+
+    fn solid(&self) -> Option<Solid> {
+        solid_with(self, &[])
+    }
+
+    fn work_out(&self) -> BuiltWork {
+        BuiltWork {
+            posts: posts_of(self),
+            chargers: street_lights(self)
+                .into_iter()
+                .filter(|light| light.charges)
+                .collect(),
+            parking: Arc::new(ParkingRoom::new(self)),
+            doors: house_doors(self),
+            windows: shop_windows(self),
+            lifts: lifts(self),
+        }
+    }
+}
+
+/// What there is to run into in a tile whose houses in `open` have their front
+/// doors standing open.
+fn solid_with(tile: &BuiltTile, open: &[(u32, u64)]) -> Option<Solid> {
+    let mut mesh = buildings_solid(tile, &|index| {
+        let mut open = open.iter().filter(|(building, _)| *building == index);
+        open.next().map_or(0, |(_, record)| *record)
+    });
+    // Each is measured from the same middle of the tile.
+    for more in [bridges_mesh(tile), barriers_mesh(tile)] {
+        let first = u32::try_from(mesh.positions.len()).ok()?;
+        mesh.positions.extend(more.positions);
+        let corners = more.indices.iter();
+        mesh.indices.extend(corners.map(|index| index + first));
+    }
+    (!mesh.is_empty()).then_some((mesh.center, mesh.positions, mesh.indices))
+}
+
+/// Gives the physics adapter something that stands where it is, about
+/// `center` in Earth-centred metres.
+fn stand(center: ow_math::DVec3, shape: Shape, physics: &mut dyn PhysicsPort) -> Option<BodyId> {
+    let body = physics
+        .create_body(BodyDesc::new(
+            BodyKind::Static,
+            Transform::from_translation(center),
+        ))
+        .ok()?;
+    let mut collider = ColliderDesc::new(shape);
+    collider.friction = WORLD_FRICTION;
+    match physics.add_collider(body, collider) {
+        Ok(_) => Some(body),
+        Err(_) => {
+            let _ = physics.remove_body(body);
+            None
+        }
+    }
+}
+
+/// A tile read, with what there is to collide with in it worked out: the
+/// middle of the tile in Earth-centred metres and the shape about it.
+struct Made<T: Collidable> {
+    tile: T,
+    worked: T::Worked,
+    solid: Option<(ow_math::DVec3, Shape)>,
+}
+
+/// Reads a tile and says how to do all that takes time about it. It touches
+/// nothing of the world, so it can be done beside the tick.
+fn make<T: Collidable>(
+    bytes: &[u8],
+    prepare: &dyn Fn(&mut T),
+    shape_maker: Option<ShapeMaker>,
+) -> Step<Result<Made<T>, String>> {
+    let mut tile = match T::decode(bytes) {
+        Ok(tile) => tile,
+        Err(why) => return Step::Done(Err(why)),
+    };
+    prepare(&mut tile);
+    Step::more(move || {
+        let solid = shape_maker.and_then(|make_ready| Some((make_ready, tile.solid()?)));
+        Step::more(move || {
+            let solid = solid.map(|(make_ready, (center, vertices, indices))| {
+                let shape = make_ready(Shape::TriangleMesh { vertices, indices });
+                (center, shape)
+            });
+            Step::more(move || {
+                let worked = tile.work_out();
+                Step::Done(Ok(Made {
+                    tile,
+                    worked,
+                    solid,
+                }))
+            })
+        })
+    })
+}
+
+/// Where tiles are made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MakeTiles {
+    /// In the tick they arrive in, all of them, so that the same tiles make
+    /// the same run.
+    AtOnce,
+    /// Beside the tick where the task port can, and otherwise a few a tick.
+    AsTheyCome,
+}
+
+enum Slot<T: Collidable> {
+    Requested,
+    /// The source has no such tile or it could not be read.
+    Missing,
+    Ready {
+        tile: T,
+        worked: T::Worked,
+        body: Option<BodyId>,
+    },
+}
+
+struct Layer<T: Collidable> {
+    name: &'static str,
+    state: String,
+    index_request: Option<TileRequestId>,
+    index: Option<TilesetIndex>,
+    /// True when the layer has no index at all, so there is nothing to wait for.
+    absent: bool,
+    tiles: BTreeMap<TileId, (Slot<T>, u64)>,
+    pending: BTreeMap<TileRequestId, TileId>,
+    /// The tiles whose bytes have come and are not being made yet.
+    arrived: VecDeque<(TileId, Vec<u8>)>,
+    /// The jobs that are making tiles.
+    making: BTreeMap<TaskId, TileId>,
+    /// Tiles that have been made and are not in the world yet.
+    made: VecDeque<(TileId, Result<Made<T>, String>)>,
+    logged: u32,
+}
+
+impl<T: Collidable> Layer<T> {
+    fn new(name: &'static str, state: &str) -> Self {
+        Self {
+            name,
+            state: state.to_owned(),
+            index_request: None,
+            index: None,
+            absent: false,
+            tiles: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            arrived: VecDeque::new(),
+            making: BTreeMap::new(),
+            made: VecDeque::new(),
+            logged: 0,
+        }
+    }
+
+    fn log(&mut self, telemetry: &mut dyn TelemetryPort, severity: Severity, message: &str) {
+        if self.logged < MAX_LOGGED {
+            self.logged += 1;
+            telemetry.log(
+                severity,
+                "play_ground",
+                &format!("{}: {message}", self.name),
+            );
+        }
+    }
+
+    /// The finest tile the index lists that contains a place.
+    fn finest(&self, latitude_rad: f64, longitude_rad: f64) -> Option<TileId> {
+        let index = self.index.as_ref()?;
+        let finest = index.max_level()?;
+        let coarsest = index.min_level()?;
+        (coarsest..=finest)
+            .rev()
+            .map(|level| TileId::containing(level, latitude_rad, longitude_rad))
+            .find(|id| index.contains(*id))
+    }
+
+    /// Asks for the layer's index, and takes it from `arrived` when it is
+    /// there. Both layers read the same answers, so the caller polls once.
+    fn load_index(
+        &mut self,
+        geodata: &mut dyn GeodataPort,
+        arrived: &[ow_port_geodata::IndexResponse],
+        telemetry: &mut dyn TelemetryPort,
+    ) {
+        if self.index.is_some() || self.absent {
+            return;
+        }
+        let Some(request) = self.index_request else {
+            self.index_request = Some(geodata.request_index(self.name, &self.state));
+            return;
+        };
+        for response in arrived {
+            if response.id != request {
+                continue;
+            }
+            let parsed = response
+                .result
+                .clone()
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+                .and_then(|text| TilesetIndex::parse(&text).map_err(|error| error.to_string()));
+            match parsed {
+                Ok(index) => self.index = Some(index),
+                Err(_) if self.state != BASE_STATE => {
+                    // This state has no such layer; the base world stands in.
+                    self.state = BASE_STATE.to_owned();
+                    self.index_request = None;
+                }
+                Err(error) => {
+                    self.absent = true;
+                    self.log(
+                        telemetry,
+                        Severity::Info,
+                        &format!("no tiles to collide with ({error})"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Marks the tiles around a place as needed now and asks for the ones
+    /// not held.
+    fn need(&mut self, at: Geodetic, tick: u64, geodata: &mut dyn GeodataPort) {
+        let Some(center) = self.finest(at.latitude_rad, at.longitude_rad) else {
+            return;
+        };
+        let size = TileId::size_rad(center.level);
+        for row in -1..=1 {
+            for column in -1..=1 {
+                let latitude = at.latitude_rad + f64::from(row) * size;
+                let longitude = at.longitude_rad + f64::from(column) * size;
+                let Some(id) = self.finest(latitude, longitude) else {
+                    continue;
+                };
+                if let Some(held) = self.tiles.get_mut(&id) {
+                    held.1 = tick;
+                    continue;
+                }
+                // The tile under the player matters most.
+                let priority = if row == 0 && column == 0 {
+                    1.0e9
+                } else {
+                    1.0e8
+                };
+                let request = geodata.request(
+                    TileAddress {
+                        layer: self.name.to_owned(),
+                        state: self.state.clone(),
+                        level: id.level,
+                        x: id.x,
+                        y: id.y,
+                    },
+                    priority,
+                );
+                self.pending.insert(request, id);
+                self.tiles.insert(id, (Slot::Requested, tick));
+            }
+        }
+    }
+
+    /// Takes the answers that are this layer's.
+    fn receive(
+        &mut self,
+        arrived: &mut Vec<ow_port_geodata::TileResponse>,
+        telemetry: &mut dyn TelemetryPort,
+    ) {
+        for response in std::mem::take(arrived) {
+            let Some(id) = self.pending.remove(&response.id) else {
+                arrived.push(response);
+                continue;
+            };
+            match response.result {
+                Ok(bytes) => self.arrived.push_back((id, bytes)),
+                Err(error) => self.miss(id, &error.to_string(), telemetry),
+            }
+        }
+    }
+
+    /// Has the tiles that have arrived made, and puts those that are ready
+    /// into the world.
+    fn make_arrived(
+        &mut self,
+        how: MakeTiles,
+        finished: &mut Vec<(TaskId, TaskOutput)>,
+        ports: &mut GroundPorts<'_>,
+        prepare: Arc<dyn Fn(&mut T) + Send + Sync>,
+    ) {
+        let shape_maker = ports
+            .physics
+            .capabilities()
+            .triangle_meshes
+            .then(|| ports.physics.shape_maker());
+        for (job, output) in std::mem::take(finished) {
+            let Some(id) = self.making.remove(&job) else {
+                finished.push((job, output));
+                continue;
+            };
+            let made = steps::outcome(output)
+                .unwrap_or_else(|| Err("the job that was making it failed".to_owned()));
+            self.made.push_back((id, made));
+        }
+        let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
+        // Even a tile made elsewhere has others look at it once it is there,
+        // so tiles come into the world one by one unless all is to be done at
+        // once.
+        let most = match how {
+            MakeTiles::AtOnce => usize::MAX,
+            MakeTiles::AsTheyCome => MOST_IN_TICK,
+        };
+        for _ in 0..if beside { usize::MAX } else { most } {
+            let Some((id, bytes)) = self.arrived.pop_front() else {
+                break;
+            };
+            if beside {
+                let (prepare, shape_maker) = (Arc::clone(&prepare), shape_maker.clone());
+                let rest = Box::new(move || make::<T>(&bytes, prepare.as_ref(), shape_maker));
+                let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
+                self.making.insert(job, id);
+            } else {
+                let made = make(&bytes, prepare.as_ref(), shape_maker.clone()).finish();
+                self.made.push_back((id, made));
+            }
+        }
+        for _ in 0..most {
+            let Some((id, made)) = self.made.pop_front() else {
+                break;
+            };
+            self.place(id, made, ports);
+        }
+    }
+
+    /// Notes that a tile will not come.
+    fn miss(&mut self, id: TileId, why: &str, telemetry: &mut dyn TelemetryPort) {
+        self.log(
+            telemetry,
+            Severity::Warning,
+            &format!("tile {}/{}/{} not usable: {why}", id.level, id.x, id.y),
+        );
+        if let Some(held) = self.tiles.get_mut(&id) {
+            held.0 = Slot::Missing;
+        }
+    }
+
+    /// Puts a tile that has been made into the world, if it is still wanted.
+    fn place(&mut self, id: TileId, made: Result<Made<T>, String>, ports: &mut GroundPorts<'_>) {
+        let Made {
+            tile,
+            worked,
+            solid,
+        } = match made {
+            Ok(made) => made,
+            Err(why) => return self.miss(id, &why, ports.telemetry),
+        };
+        let Some(held) = self.tiles.get_mut(&id) else {
+            // Nobody wants it any more.
+            return;
+        };
+        let physics = &mut *ports.physics;
+        let body = solid.and_then(|(center, shape)| stand(center, shape, physics));
+        held.0 = Slot::Ready { tile, worked, body };
+    }
+
+    fn forget_old(
+        &mut self,
+        tick: u64,
+        geodata: &mut dyn GeodataPort,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let old: Vec<TileId> = self
+            .tiles
+            .iter()
+            .filter(|(_, held)| held.1 + KEEP_TICKS < tick)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in old {
+            match self.tiles.remove(&id) {
+                Some((
+                    Slot::Ready {
+                        body: Some(body), ..
+                    },
+                    _,
+                )) => {
+                    let _ = physics.remove_body(body);
+                }
+                Some((Slot::Requested, _)) => {
+                    let requests: Vec<TileRequestId> = self
+                        .pending
+                        .iter()
+                        .filter(|(_, pending)| **pending == id)
+                        .map(|(request, _)| *request)
+                        .collect();
+                    for request in requests {
+                        self.pending.remove(&request);
+                        geodata.cancel(request);
+                    }
+                    self.arrived.retain(|(arrived, _)| *arrived != id);
+                    self.making.retain(|_, making| *making != id);
+                    self.made.retain(|(made, _)| *made != id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The tile holding a place, when it has arrived. `Err(true)` means it
+    /// is still on its way, `Err(false)` that there is none.
+    fn at(&self, latitude_rad: f64, longitude_rad: f64) -> Result<&T, bool> {
+        if self.index.is_none() {
+            return Err(!self.absent);
+        }
+        let Some(id) = self.finest(latitude_rad, longitude_rad) else {
+            return Err(false);
+        };
+        match self.tiles.get(&id) {
+            Some((Slot::Ready { tile, .. }, _)) => Ok(tile),
+            Some((Slot::Missing, _)) => Err(false),
+            Some((Slot::Requested, _)) | None => Err(true),
+        }
+    }
+
+    fn body_count(&self) -> usize {
+        self.tiles
+            .values()
+            .filter(|held| matches!(held.0, Slot::Ready { body: Some(_), .. }))
+            .count()
+    }
+}
+
+/// The adapters the ground is streamed with.
+pub struct GroundPorts<'a> {
+    /// Where the tiles come from.
+    pub geodata: &'a mut dyn GeodataPort,
+    /// What their colliders are given to.
+    pub physics: &'a mut dyn PhysicsPort,
+    /// Where they are made, unless it is to be done at once.
+    pub task: &'a mut dyn TaskPort,
+    /// Where problems are written.
+    pub telemetry: &'a mut dyn TelemetryPort,
+}
+
+/// The terrain and buildings near the players.
+pub struct GroundTiles {
+    terrain: Layer<TerrainTile>,
+    built: Layer<BuiltTile>,
+    /// The blocks that something else stands in place of.
+    cleared: Arc<[crate::Cleared]>,
+    doors: OpenDoors,
+    tick: u64,
+}
+
+/// The houses of a tile whose front doors stand open: their numbers, and what
+/// a damage record says of those doors.
+pub(super) type Open = Vec<(u32, u64)>;
+/// What there is to run into in a tile as it is now, with those open.
+type Reworked = (Open, Option<(ow_math::DVec3, Shape)>);
+
+/// The front doors that stand open, so that people can walk in.
+#[derive(Default)]
+struct OpenDoors {
+    wanted: BTreeMap<TileId, Open>,
+    /// The shops whose windows are broken, in the same way.
+    broken: BTreeMap<TileId, Open>,
+    /// What the physics adapter has.
+    stand: BTreeMap<TileId, Open>,
+    /// The jobs that are working tiles over.
+    making: BTreeMap<TaskId, TileId>,
+}
+
+impl OpenDoors {
+    /// What is to be open in a tile: front doors and broken windows. A house
+    /// has no shop window.
+    fn asked(&self, id: &TileId) -> Open {
+        let all = [&self.wanted, &self.broken];
+        all.into_iter()
+            .filter_map(|open| open.get(id))
+            .flatten()
+            .copied()
+            .collect()
+    }
+}
+
+impl GroundTiles {
+    /// An empty ground for a world state; nothing is asked for until
+    /// [`GroundTiles::update`] is given somewhere to look.
+    pub fn new(terrain_layer: &'static str, built_layer: &'static str, state: &str) -> Self {
+        Self {
+            terrain: Layer::new(terrain_layer, state),
+            built: Layer::new(built_layer, state),
+            cleared: Arc::new([]),
+            doors: OpenDoors::default(),
+            tick: 0,
+        }
+    }
+
+    /// Leaves these blocks out of the tiles still to come.
+    pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
+        self.cleared = cleared.into();
+    }
+
+    /// Has the front doors of these houses, and no others, stand open.
+    pub(super) fn stand_open(&mut self, wanted: BTreeMap<TileId, Open>) {
+        self.doors.wanted = wanted;
+    }
+
+    /// The buildings that have been worked over with something open.
+    pub(super) fn standing_open(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.doors.stand.values().flatten().copied()
+    }
+
+    /// Has the broken windows of these shops, and of no others, let things
+    /// through.
+    pub(super) fn let_through(&mut self, broken: BTreeMap<TileId, Open>) {
+        self.doors.broken = broken;
+    }
+
+    /// Whether the front door of a house stands open, for whoever would walk
+    /// in.
+    pub(super) fn stands_open(&self, tile: TileId, building: u32) -> bool {
+        let open = self.doors.stand.get(&tile);
+        open.is_some_and(|open| open.iter().any(|(open, _)| *open == building))
+    }
+
+    /// Works the tiles over in which a door is to be opened or shut. Each
+    /// stays as it was until that is done.
+    fn step_doors(
+        &mut self,
+        how: MakeTiles,
+        finished: &mut Vec<(TaskId, TaskOutput)>,
+        ports: &mut GroundPorts<'_>,
+    ) {
+        let mut made: Vec<(TileId, Reworked)> = Vec::new();
+        for (job, output) in std::mem::take(finished) {
+            match self.doors.making.remove(&job) {
+                Some(id) => made.extend(output.downcast::<Reworked>().ok().map(|it| (id, *it))),
+                None => finished.push((job, output)),
+            }
+        }
+        let (tiles, doors) = (&mut self.built.tiles, &mut self.doors);
+        doors.stand.retain(|id, _| {
+            tiles
+                .get(id)
+                .is_some_and(|held| matches!(held.0, Slot::Ready { .. }))
+        });
+        if ports.physics.capabilities().triangle_meshes {
+            let make_ready = ports.physics.shape_maker();
+            let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
+            for (id, (slot, _)) in tiles.iter() {
+                let Slot::Ready { tile, .. } = slot else {
+                    continue;
+                };
+                let none = Open::new();
+                let wanted = doors.asked(id);
+                if wanted == *doors.stand.get(id).unwrap_or(&none)
+                    || doors.making.values().any(|making| making == id)
+                    || made.iter().any(|(ready, _)| ready == id)
+                {
+                    continue;
+                }
+                let (tile, open, make_ready) = (tile.clone(), wanted, make_ready.clone());
+                let work = move || -> Reworked {
+                    let solid = solid_with(&tile, &open).map(|(center, vertices, indices)| {
+                        let shape = Shape::TriangleMesh { vertices, indices };
+                        (center, make_ready(shape))
+                    });
+                    (open, solid)
+                };
+                if beside {
+                    let job = Box::new(move || Box::new(work()) as TaskOutput);
+                    let job = ports.task.spawn(MAKING_PRIORITY, job);
+                    doors.making.insert(job, *id);
+                } else {
+                    made.push((*id, work()));
+                }
+            }
+        } else {
+            // Nothing is solid, so every door is as good as open.
+            let asked = doors.wanted.keys().chain(doors.broken.keys());
+            doors.stand = asked.map(|id| (*id, doors.asked(id))).collect();
+        }
+        for (id, (open, solid)) in made {
+            let Some((Slot::Ready { body, .. }, _)) = tiles.get_mut(&id) else {
+                continue;
+            };
+            let old = std::mem::replace(
+                body,
+                solid.and_then(|(center, shape)| stand(center, shape, ports.physics)),
+            );
+            if let Some(old) = old {
+                let _ = ports.physics.remove_body(old);
+            }
+            doors.stand.insert(id, open);
+        }
+    }
+
+    /// Streams the tiles around each of `places` and drops the ones no
+    /// longer near anybody. Call once a tick. Gives back the jobs that have
+    /// finished and are not the ground's.
+    pub fn update(
+        &mut self,
+        places: &[Geodetic],
+        how: MakeTiles,
+        mut ports: GroundPorts<'_>,
+    ) -> Vec<(TaskId, TaskOutput)> {
+        self.tick += 1;
+        let indexes = ports.geodata.poll_indexes();
+        self.terrain
+            .load_index(ports.geodata, &indexes, ports.telemetry);
+        self.built
+            .load_index(ports.geodata, &indexes, ports.telemetry);
+        for place in places {
+            self.terrain.need(*place, self.tick, ports.geodata);
+            self.built.need(*place, self.tick, ports.geodata);
+        }
+        let mut arrived = ports.geodata.poll();
+        self.terrain.receive(&mut arrived, ports.telemetry);
+        self.built.receive(&mut arrived, ports.telemetry);
+        let mut finished = ports.task.poll();
+        self.terrain
+            .make_arrived(how, &mut finished, &mut ports, Arc::new(|_| ()));
+        let cleared = Arc::clone(&self.cleared);
+        self.built.make_arrived(
+            how,
+            &mut finished,
+            &mut ports,
+            Arc::new(move |tile| crate::landmarks::make_room(tile, &cleared)),
+        );
+        self.step_doors(how, &mut finished, &mut ports);
+        self.terrain
+            .forget_old(self.tick, ports.geodata, ports.physics);
+        self.built
+            .forget_old(self.tick, ports.geodata, ports.physics);
+        finished
+    }
+
+    /// The finest tile of terrain at a place, once it has arrived, and where in it that
+    /// is, as shares of its sides from its south-west corner.
+    fn in_tile(&self, latitude_rad: f64, longitude_rad: f64) -> Option<(&TerrainTile, f64, f64)> {
+        let tile = self.terrain.at(latitude_rad, longitude_rad).ok()?;
+        let bounds = tile.id().bounds();
+        let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
+        let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
+        Some((tile, u, v))
+    }
+
+    /// The height of the terrain at a place in metres above the ellipsoid,
+    /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
+    /// the height of its floor.
+    pub fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
+        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
+    }
+
+    /// What there is to stand on at a place that is in a pool or a pond or on its rim.
+    pub fn basin_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Footing> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        tile.basin_at(u, v)
+    }
+
+    /// The height of what there is to stand on at a place, in metres above
+    /// the ellipsoid, for whoever is `near_m` metres high: the deck of a
+    /// bridge if they are on it, or else the terrain. `None` while the
+    /// finest tile of terrain there has not arrived.
+    pub fn surface_m(&self, latitude_rad: f64, longitude_rad: f64, near_m: f64) -> Option<f64> {
+        let terrain_m = self.height_m(latitude_rad, longitude_rad)?;
+        let below_m = near_m + STEP_ONTO_DECK_M;
+        let at = GeoPoint::new(longitude_rad.to_degrees(), latitude_rad.to_degrees());
+        // A deck may reach over the edge of the tile its road is in.
+        let aside = WIDEST_HALF_DECK_M / EARTH_RADIUS_M;
+        let mut looked: Vec<TileId> = Vec::with_capacity(4);
+        let mut highest_m = terrain_m;
+        for (north, east) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let latitude = latitude_rad + north * aside;
+            let longitude = longitude_rad + east * aside / latitude_rad.cos().max(0.01);
+            let Ok(tile) = self.built.at(latitude, longitude) else {
+                continue;
+            };
+            if !looked.contains(&tile.id) {
+                looked.push(tile.id);
+                if let Some(deck_m) = deck_height_m(tile, at, below_m) {
+                    highest_m = highest_m.max(deck_m);
+                }
+            }
+        }
+        Some(highest_m)
+    }
+
+    /// True when everything solid around a place has arrived: the terrain,
+    /// and the buildings if the world has any there.
+    pub fn is_ready_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.terrain.at(latitude_rad, longitude_rad).is_ok()
+            && !matches!(self.built.at(latitude_rad, longitude_rad), Err(true))
+    }
+
+    /// The tiles of buildings and roads that have arrived, in the order
+    /// of their addresses.
+    pub fn built_tiles(&self) -> impl Iterator<Item = &BuiltTile> {
+        self.built.tiles.values().filter_map(|held| match &held.0 {
+            Slot::Ready { tile, .. } => Some(tile),
+            _ => None,
+        })
+    }
+
+    /// The same tiles, each with what was worked out from it.
+    pub(super) fn built_worked(&self) -> impl Iterator<Item = (&BuiltTile, &BuiltWork)> {
+        self.built.tiles.values().filter_map(|held| match &held.0 {
+            Slot::Ready { tile, worked, .. } => Some((tile, worked)),
+            _ => None,
+        })
+    }
+
+    /// True when the world has no terrain to stand on at all.
+    pub fn has_no_terrain(&self) -> bool {
+        self.terrain.absent
+    }
+
+    /// How many static bodies the ground has given the physics adapter.
+    pub fn body_count(&self) -> usize {
+        self.terrain.body_count() + self.built.body_count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play::check::Coast;
+    use ow_null::{InlineTasks, NullPhysics, NullTelemetry};
+    use ow_port_task::{Job, TaskCapabilities};
+
+    /// Jobs that are done only when they are next asked for, last first.
+    #[derive(Default)]
+    struct LaterTasks {
+        parallelism: u32,
+        next: u64,
+        waiting: Vec<(TaskId, Job)>,
+    }
+
+    impl TaskPort for LaterTasks {
+        fn capabilities(&self) -> TaskCapabilities {
+            TaskCapabilities {
+                adapter_name: "later".to_owned(),
+                parallelism: self.parallelism,
+                runs_inline: false,
+            }
+        }
+
+        fn spawn(&mut self, _priority: f32, job: Job) -> TaskId {
+            self.next += 1;
+            self.waiting.push((TaskId(self.next), job));
+            TaskId(self.next)
+        }
+
+        fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
+            let done = std::mem::take(&mut self.waiting).into_iter().rev();
+            done.map(|(id, job)| (id, job())).collect()
+        }
+
+        fn pending(&self) -> usize {
+            self.waiting.len()
+        }
+    }
+
+    /// The ground around the start of the made-up coast after some ticks,
+    /// with how many built tiles there were after each.
+    fn after(ticks: u32, how: MakeTiles, task: &mut dyn TaskPort) -> (GroundTiles, Vec<usize>) {
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let mut physics = NullPhysics::new();
+        let mut telemetry = NullTelemetry::new();
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        let mut held = Vec::new();
+        for _ in 0..ticks {
+            let ports = GroundPorts {
+                geodata: &mut geodata,
+                physics: &mut physics,
+                task,
+                telemetry: &mut telemetry,
+            };
+            let left = ground.update(&[coast.place(0.0, 0.0)], how, ports);
+            assert!(left.is_empty(), "every job was the ground's");
+            held.push(ground.built_tiles().count());
+        }
+        (ground, held)
+    }
+
+    #[test]
+    fn the_same_ground_comes_however_it_is_made_and_one_by_one_unless_at_once() {
+        let (at_once, held) = after(60, MakeTiles::AtOnce, &mut InlineTasks::new());
+        let all = held.last().copied().unwrap();
+        assert!(all > 1);
+        assert!(held.windows(2).any(|pair| pair[1] == pair[0] + all));
+        let place = Coast::with_town().unwrap().place(0.0, 0.0);
+        let later = |parallelism| LaterTasks {
+            parallelism,
+            ..LaterTasks::default()
+        };
+        let mut tasks: [Box<dyn TaskPort>; 3] = [
+            Box::new(InlineTasks::new()),
+            Box::new(later(2)),
+            Box::new(later(1)),
+        ];
+        for task in &mut tasks {
+            let (ground, held) = after(60, MakeTiles::AsTheyCome, task.as_mut());
+            assert!(held.windows(2).all(|pair| pair[1] <= pair[0] + 1));
+            assert!(ground.built_tiles().eq(at_once.built_tiles()));
+            assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
+            assert_eq!(
+                ground.height_m(place.latitude_rad, place.longitude_rad),
+                at_once.height_m(place.latitude_rad, place.longitude_rad)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tile_nobody_wants_by_the_time_it_is_made_does_not_come() {
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let mut physics = NullPhysics::new();
+        let mut telemetry = NullTelemetry::new();
+        let mut task = LaterTasks::default();
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        let mut update = |ground: &mut GroundTiles, places: &[Geodetic], task: &mut LaterTasks| {
+            let ports = GroundPorts {
+                geodata: &mut geodata,
+                physics: &mut physics,
+                task,
+                telemetry: &mut telemetry,
+            };
+            ground.update(places, MakeTiles::AsTheyCome, ports)
+        };
+        while task.pending() == 0 {
+            update(&mut ground, &[coast.place(0.0, 0.0)], &mut task);
+        }
+        // They are kept a while in case someone comes back, and then not.
+        let mut elsewhere = LaterTasks::default();
+        for _ in 0..=KEEP_TICKS + 1 {
+            update(&mut ground, &[], &mut elsewhere);
+        }
+        let left = update(&mut ground, &[], &mut task);
+        assert!(!left.is_empty(), "their jobs are nobody's now");
+        assert_eq!(ground.built_tiles().count(), 0);
+    }
+}

@@ -1,0 +1,142 @@
+//! The headless check of lifts.
+//!
+//! A player walks up to the street door of a tower, rides to its roof, stands there,
+//! and rides down again. While the power is off the lift stands still. On an engine
+//! where nothing of a building is solid the check ends at the top.
+
+use super::strike::resource;
+use super::{Coast, Session, TOWER_HALF_M, TOWER_HIGH_M, expect};
+use crate::play::{Blackout, LiftWatch};
+use ow_port_physics::PhysicsPort;
+use ow_session::PlayerActivity;
+
+/// How far north of the start the middle of the tower is, in metres.
+const TOWER_NORTH_M: f64 = 40.0;
+/// The longest any part of it may take, in seconds.
+const WITHIN_S: f64 = 30.0;
+
+/// What the check of lifts measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiftReport {
+    /// How much higher the player stood on the roof, in metres.
+    pub rose_m: f64,
+    /// Whether the roof held them.
+    pub stood: bool,
+    /// How long the ride up took, in seconds.
+    pub up_s: f64,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// Rides a lift on `physics` and reports how it went, or says what went wrong.
+pub fn check_lift(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LiftReport, String> {
+    let mut coast = Coast::new()?;
+    coast.tower_north_m = Some(TOWER_NORTH_M);
+    let mut session = Session::start(physics(), coast, |config| {
+        for (rule, value) in [
+            ("traffic.density", 0.0),
+            ("traffic.parked_share", 0.0),
+            ("ecology.plants", 0.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.set(|input| input.forward = 1.0);
+    let wall_m = TOWER_NORTH_M - TOWER_HALF_M;
+    let below = session.until("walking to the tower", WITHIN_S, |m| {
+        m.north_m > wall_m - 1.2
+    })?;
+    session.set(|input| input.forward = 0.0);
+    let at_door = session.run("standing before the door", 0.5)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("lift to the roof"), || {
+        format!("no lift is offered at {at_door:?}: {prompt:?}")
+    })?;
+
+    // Without power it stays where it is.
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server
+        .world_mut()
+        .insert_resource(Blackout { seconds: 3.0 });
+    session.run("the power going", 0.5)?;
+    session.set(|input| input.use_presses += 1);
+    let dark = session.run("pressing in the dark", 1.0)?;
+    expect(dark.activity == PlayerActivity::OnFoot, || {
+        format!("a lift goes without power: {dark:?}")
+    })?;
+    session.run("the power coming back", 3.0)?;
+
+    session.set(|input| input.use_presses += 1);
+    session.until("getting into the lift", 1.0, |m| {
+        m.activity == PlayerActivity::OnLift
+    })?;
+    let set_off = session.frames;
+    let up = session.until("riding up", WITHIN_S, |m| {
+        m.activity != PlayerActivity::OnLift
+    })?;
+    let up_s = f64::from(session.frames - set_off) / super::RATE_HZ;
+    let rose_m = up.height_m - below.height_m;
+    expect((rose_m - f64::from(TOWER_HIGH_M)).abs() < 3.0, || {
+        format!("{rose_m:.1} m up is not the roof: {up:?}")
+    })?;
+    let stands = session.run("standing on the roof", 1.0)?;
+    if up.height_m - stands.height_m > 1.0 {
+        return Ok(LiftReport {
+            rose_m,
+            stood: false,
+            up_s,
+            frames: session.frames,
+        });
+    }
+    expect(stands.activity == PlayerActivity::OnFoot, || {
+        format!("the player does not stand on the roof: {stands:?}")
+    })?;
+
+    session.set(|input| input.use_presses += 1);
+    session.until("getting into the lift again", 1.0, |m| {
+        m.activity == PlayerActivity::OnLift
+    })?;
+    // The power goes while it is on its way, and it brings them down all the same.
+    session.run("setting off down", 1.0)?;
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server
+        .world_mut()
+        .insert_resource(Blackout { seconds: 60.0 });
+    let halted = session.run("the lift stopping", 2.0)?;
+    let still = session.run("the lift standing still", 2.0)?;
+    expect((halted.height_m - still.height_m).abs() < 0.05, || {
+        format!("a lift goes on without power: {halted:?} then {still:?}")
+    })?;
+    session.until("being brought down", WITHIN_S + WITHIN_S, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    let back = session.run("standing in the street", 1.0)?;
+    expect((back.height_m - below.height_m).abs() < 1.5, || {
+        format!("not back in the street: {back:?}")
+    })?;
+    let watch: LiftWatch = resource(&session);
+    expect(watch == LiftWatch { up: 1, down: 1 }, || {
+        format!("one ride each way: {watch:?}")
+    })?;
+    Ok(LiftReport {
+        rose_m,
+        stood: true,
+        up_s,
+        frames: session.frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn a_lift_takes_a_player_up_to_the_roof_on_the_null_engine() {
+        let report = check_lift(|| Box::new(NullPhysics::new())).unwrap();
+        assert!((5.0..15.0).contains(&report.up_s), "{report:?}");
+    }
+}

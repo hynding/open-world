@@ -1,0 +1,13 @@
+[package]
+name = "ow-port-platform"
+description = "The platform port: the window, input devices, the frame loop and the wall clock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

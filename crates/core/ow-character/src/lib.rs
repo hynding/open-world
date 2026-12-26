@@ -1,0 +1,30 @@
+//! How a person moves.
+//!
+//! The character is moved by this crate's own logic, not by a physics
+//! library, so it behaves the same on every physics adapter and on none. It
+//! reads the world through [`Surroundings`] (where the ground is, where the
+//! water is, what is in the way) and takes plain [`Intent`]s, which a
+//! player's controls and an AI both produce.
+//!
+//! Everything is in a local frame in metres: X east, Y up, Z south, so a
+//! heading of zero faces north along -Z. The runtime places that frame on
+//! the Earth and keeps it near the character.
+
+mod camera;
+mod climb;
+mod handling;
+mod ladder;
+mod motor;
+mod rest;
+mod rope;
+mod tuning;
+
+pub use camera::{CameraKind, CameraRig, RigView};
+pub use handling::HandlingRules;
+pub use ladder::Ladder;
+pub use motor::{
+    Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
+};
+pub use rest::RestRules;
+pub use rope::{GrappleRules, Rope};
+pub use tuning::CharacterRules;

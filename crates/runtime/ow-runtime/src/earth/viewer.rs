@@ -1,0 +1,2241 @@
+//! The client module that puts the camera, the terrain and the sky together.
+
+use crate::earth::beacons::BeaconLayer;
+use crate::earth::deep;
+use crate::earth::dust::DustLayer;
+use crate::earth::escalators::EscalatorLayer;
+use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
+use crate::earth::flora::Land;
+use crate::earth::glow::GlowLayer;
+use crate::earth::grunion::GrunionLayer;
+use crate::earth::headlights::{HeadlightLayer, Outside};
+use crate::earth::hearing::Surroundings;
+use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
+use crate::earth::hoses::HoseLayer;
+use crate::earth::kelp::KelpLayer;
+use crate::earth::lamps::{Lit, Overhead, StreetLamps};
+use crate::earth::marks::MarkLayer;
+use crate::earth::photo::{Asked, Photo};
+use crate::earth::pins::covers;
+use crate::earth::small::{self, Haunts, SmallLife};
+use crate::earth::spouts::SpoutLayer;
+use crate::earth::sprinklers::{Morning, running};
+use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::wakes::WakeLayer;
+use crate::earth::{
+    BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
+    LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
+    WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
+};
+use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
+use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
+use crate::sea::swell_trains;
+use crate::{
+    ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
+};
+use ow_assembly::{BigWheel, WheelRules, WheelState};
+use ow_built::{Building, Road};
+use ow_geo::{GeoRect, Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
+use ow_port_platform::{InputEvent, Key};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
+};
+use ow_port_telemetry::Severity;
+use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
+use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
+use ow_sky::WorldTime;
+use ow_wildlife::Outdoors;
+use ow_world::{DeviceReport, Governor, QualityTier};
+use std::collections::BTreeMap;
+
+/// Where the engine of a car steams, in shares of its height above its balance point and
+/// of its length ahead of it.
+const BONNET: (f32, f32) = (0.3, 0.33);
+/// How long something said stays on the screen, in seconds.
+const TALK_SHOWN_S: f64 = 10.0;
+/// How tall most of what shadows fall on is, in metres.
+const TALL_M: f64 = 40.0;
+/// Once detail is this many times coarser than the tier's own, because the
+/// device cannot keep up, the sun's shadows go too.
+const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
+/// How long the device has to keep up in full detail before they come back,
+/// in seconds.
+const SHADOWS_BACK_AFTER_S: f64 = 60.0;
+
+/// How far a player goes before the log says again where they are, in
+/// metres.
+const TOLD_EVERY_M: f64 = 50.0;
+/// The least time between two such lines, in seconds.
+const TOLD_EVERY_S: f64 = 2.0;
+/// How many times a second the view moves up and down in an earthquake.
+const SHAKE_HZ: f64 = 2.3;
+/// How far the view turns for each metre the ground travels in an
+/// earthquake, in radians.
+const SHAKE_TURN_RAD_PER_M: f64 = 0.2;
+/// The lowest the camera sits when the map view opens, in metres above the
+/// ellipsoid, so a neighbourhood fits on screen.
+const MAP_MIN_HEIGHT_M: f64 = 1_500.0;
+/// The farthest the near plane may be while the camera follows a player,
+/// in metres: nearer than the player is to the camera in any activity.
+const FOLLOW_NEAR_M: f64 = 0.5;
+/// The map view looks this far from straight down, in radians, so that
+/// north stays up on screen.
+const MAP_TILT_RAD: f64 = 0.01;
+/// The map view shows names from this many times further than the ground
+/// view does.
+const MAP_LABEL_REACH: f64 = 4.0;
+/// How many frames after the first view has loaded the camera still
+/// returns to its starting height.
+const FRAMES_HELD_AFTER_LOADING: u64 = 3;
+/// The terrain may use the whole tile budget and the built layer half as
+/// much again.
+const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
+/// From this height above the ground, in metres, names are shown from
+/// their full distance.
+const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
+/// The share of their full distance names are shown from at eye height.
+const GROUND_LABEL_REACH: f64 = 0.12;
+/// The height the wind over the sea is measured at, in metres.
+const WIND_AT_M: f64 = 10.0;
+/// Ground lower than this, in metres above the ellipsoid's sea level, is
+/// drawn as water on the small map.
+const MAP_WATER_BELOW_M: f64 = -0.02;
+/// How quickly the speed the player is heard to move at follows them, in
+/// seconds, and the most it can be, in metres per second: more is being
+/// put somewhere.
+const EAR_STEADIES_S: f64 = 0.15;
+const EAR_MOST_M_S: f64 = 150.0;
+/// How often the way to a place is worked out again as the player moves,
+/// in frames.
+const GUIDE_REFRESH_FRAMES: u32 = 90;
+/// How near the place a player must come to have arrived, in metres.
+const ARRIVED_WITHIN_M: f64 = 12.0;
+/// How long a line about the search stays up once there is no way to
+/// show, in frames.
+const NOTICE_FRAMES: u32 = 300;
+/// The colour of the line drawn along the way to a place.
+const GUIDE_COLOR: [f32; 4] = [0.1, 0.75, 1.0, 1.0];
+/// How far the line along the way is pulled toward the camera, as a
+/// fraction of its depth, so the road under it does not show through.
+const GUIDE_DEPTH_BIAS_FRACTION: f32 = 0.006;
+/// The height of the credit line, in logical pixels.
+const CREDIT_TEXT_PX: f32 = 11.0;
+/// The gap between the credit line and the screen's corner, in logical
+/// pixels.
+const CREDIT_MARGIN_PX: f32 = 8.0;
+
+/// How an [`EarthViewer`] starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarthViewerConfig {
+    /// The tile layer to draw, such as `terrain`.
+    pub layer: String,
+    /// The named version of the world, such as `base`.
+    pub state: String,
+    /// Where the camera starts.
+    pub start: CameraPose,
+    /// The moment the sun and sky start at.
+    pub start_time: WorldTime,
+    /// World seconds that pass per real second: 1 is real time and 0 holds
+    /// the moment still.
+    pub time_rate: f64,
+    /// The quality tier to use. `None` picks one from what the device
+    /// reports.
+    pub tier: Option<QualityTier>,
+    /// Let detail drop when frames run slow. Captures that must be the same
+    /// on every machine turn this off.
+    pub adaptive_detail: bool,
+    /// A camera path to follow from the start. Tab hands control to the
+    /// player and back.
+    pub tour: Option<Tour>,
+    /// Draw buildings, roads and trees where the tileset has them.
+    pub built: bool,
+    /// Show place names. L turns them on and off.
+    pub labels: bool,
+    /// Start in the map view: straight down with north up. M switches
+    /// between the map and the ground view.
+    pub map: bool,
+    /// Play rather than fly: the keys steer the player's character, the
+    /// camera follows it, and the play interface and sounds are on. The
+    /// server needs a [`crate::play::PlayServer`] for anything to happen.
+    pub play: bool,
+    /// When the player is heard by those nearby, in a session with others.
+    pub voice: VoiceMode,
+    /// How the player hears the world.
+    pub hearing: Hearing,
+    /// What stands somewhere and plays by itself.
+    pub fixed_sounds: Vec<FixedSound>,
+    /// The big wheels of the world. When playing, the server must be
+    /// given the same ones.
+    pub wheels: Vec<PlacedWheel>,
+    /// The landmarks of the world. When playing, the server must be given
+    /// the same ones.
+    pub landmarks: Vec<PlacedLandmark>,
+}
+
+impl EarthViewerConfig {
+    /// The `terrain` layer in the `base` state seen from `start` at
+    /// `start_time`, with the tier chosen from the device, adaptive detail,
+    /// time passing at its real rate and no tour.
+    pub fn new(start: CameraPose, start_time: WorldTime) -> Self {
+        Self {
+            layer: "terrain".to_owned(),
+            state: "base".to_owned(),
+            start,
+            start_time,
+            time_rate: 1.0,
+            tier: None,
+            adaptive_detail: true,
+            tour: None,
+            built: true,
+            labels: true,
+            map: false,
+            play: false,
+            voice: VoiceMode::default(),
+            hearing: Hearing::default(),
+            fixed_sounds: Vec::new(),
+            wheels: Vec::new(),
+            landmarks: Vec::new(),
+        }
+    }
+}
+
+/// Draws the Earth from wherever the camera is.
+///
+/// Controls: W, A, S and D fly, E and Q rise and sink, a held pointer
+/// button or the arrow keys look around, the wheel changes height, Shift
+/// flies faster, M opens and closes the map view, a click in it puts a pin in or takes
+/// one out, K puts one in under the camera or the player, L shows and hides place
+/// names, Tab starts or stops the tour and Escape closes the application.
+///
+/// When playing, the movement keys belong to the character instead; see
+/// [`PlayControls`].
+pub struct EarthViewer {
+    play: Option<Play>,
+    config: EarthViewerConfig,
+    camera: FlyCamera,
+    /// The units the player reads.
+    units: crate::settings::Units,
+    /// Puts what is shown in the player's language.
+    interpreter: crate::settings::Interpreter,
+    terrain: Option<TerrainLayer>,
+    built: Option<BuiltLayer>,
+    /// The count of damage records from the server that the built layer
+    /// was last drawn to.
+    damage_shown: Option<u64>,
+    inbox: TileInbox,
+    labels_on: bool,
+    map_on: bool,
+    pins: Pins,
+    /// What to say about the pins when nobody plays, and for how many frames.
+    pins_said: (String, u32),
+    /// True until the first view has loaded or the player moves: the
+    /// camera keeps returning to its starting height, so that a start at
+    /// street level is not left hanging where coarse early terrain pushed it.
+    holding_start_height: bool,
+    /// The frame on which the first view finished loading.
+    settled_at: Option<u64>,
+    /// The tier's tile memory budget for one layer, in bytes.
+    tile_memory_bytes: u64,
+    /// The heading and pitch to return to when the map view closes.
+    before_map: Option<(f64, f64)>,
+    sky: SkyLayer,
+    /// The time the waves are drawn at when there is no server's to go
+    /// by, in seconds.
+    sea_seconds: f64,
+    /// Where the tide has the sea, in metres above the ellipsoid.
+    sea_level_m: f64,
+    flora: FloraLayer,
+    clouds: CloudLayer,
+    rain: RainLayer,
+    wakes: WakeLayer,
+    spouts: SpoutLayer,
+    dust: DustLayer,
+    marks: MarkLayer,
+    kelp: KelpLayer,
+    /// The steps of escalators.
+    escalators: EscalatorLayer,
+    hoses: HoseLayer,
+    headlights: HeadlightLayer,
+    flames: FlameLayer,
+    small: SmallLife,
+    heavens: HeavensLayer,
+    beacons: BeaconLayer,
+    glow: GlowLayer,
+    grunion: GrunionLayer,
+    wheels: WheelLayer,
+    landmarks: LandmarkLayer,
+    /// How long the viewer has run, in seconds: the clock trains keep while
+    /// there is no server to share one.
+    viewed_seconds: f64,
+    lamps: StreetLamps,
+    /// How high the sun was last drawn, in radians.
+    sun_rad: f64,
+    /// How high it would be for the light there is, in radians: lower in an eclipse.
+    by_light_rad: f64,
+    /// How far under the sea the eye is, in metres, when it is.
+    under_sea_m: Option<f64>,
+    /// The trains of the swell.
+    trains: Vec<SwellTrain>,
+    /// The wheels turning by themselves, while no server says how they
+    /// stand.
+    turning: Vec<BigWheel>,
+    governor: Governor,
+    /// How far the tier draws the sun's shadows, in metres.
+    shadows_to_m: f64,
+    /// Seconds until shadows are drawn, or zero while the device keeps up
+    /// with them.
+    no_shadows_s: f64,
+    tier: QualityTier,
+    touring: bool,
+    tour_seconds: f64,
+    pointer_captured: bool,
+    announced_settled: bool,
+    /// Whether the log has been told what the wild plants come to.
+    flora_told: bool,
+    frames: u64,
+    /// The settings, while they are open.
+    menu: Option<Menu>,
+    /// What the player chose to spell out, from the next frame on.
+    spells: Option<Spelling>,
+}
+
+/// How far a car has to have moved since it was first seen to be marked on
+/// the small map, in metres.
+const MOVED_M: f64 = 2.0;
+
+/// The names of those heard speaking now.
+fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
+    voice
+        .speaking()
+        .filter_map(|who| session.roster.name_of(who))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The land wild plants grow on, read from the layers drawn.
+struct DrawnLand<'a> {
+    terrain: &'a TerrainLayer,
+    built: Option<&'a BuiltLayer>,
+}
+
+impl Land for DrawnLand<'_> {
+    fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        self.terrain.ground_height_m(latitude_rad, longitude_rad)
+    }
+
+    fn fineness(&self, latitude_rad: f64, longitude_rad: f64) -> (u8, u8) {
+        let ground = self.terrain.level_at(latitude_rad, longitude_rad);
+        let built = self
+            .built
+            .and_then(|built| built.level_at(latitude_rad, longitude_rad));
+        (ground.unwrap_or(0), built.unwrap_or(0))
+    }
+
+    fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road])) {
+        if let Some(built) = self.built {
+            built.built_in(area, take);
+        }
+    }
+}
+
+/// The ground behind text for whoever asked for one: nearly black.
+const TEXT_BACKING: [f32; 4] = [0.005, 0.005, 0.01, 0.82];
+
+/// What the viewer keeps while the player plays.
+struct Play {
+    controls: PlayControls,
+    hud: Hud,
+    sound: WorldSound,
+    surroundings: Surroundings,
+    /// Where the player was last heard from, in Earth-centred metres, and
+    /// how fast they move, in metres per second.
+    heard_from: Option<(DVec3, DVec3)>,
+    voice: VoiceChat,
+    /// Who the log was last told is speaking.
+    speaking_told: Vec<String>,
+    /// Where each car drawn was first seen, in Earth-centred metres.
+    cars_seen: BTreeMap<NetId, DVec3>,
+    /// Where the followed entity was last seen.
+    followed: Option<Geodetic>,
+    /// Where the player was when the log last said so, in Earth-centred
+    /// metres, and how many seconds ago that was.
+    told_at: Option<(DVec3, f64)>,
+    /// What the player was last seen doing, so a change can be logged.
+    activity: Option<PlayerActivity>,
+    /// Whether the last line logged for `activity` could say how high the
+    /// player was.
+    height_logged: bool,
+    /// The way to a place the player asked for.
+    guide: Option<Guide>,
+    /// Frames since the way was last worked out.
+    guide_age: u32,
+    /// The line drawn along the way.
+    guide_drawn: Option<(MeshHandle, InstanceHandle)>,
+    guide_material: Option<MaterialHandle>,
+    /// Something to say about the search when there is no way to show,
+    /// and for how many more frames.
+    notice: (String, u32),
+    /// How many things the host has had to tell that were taken in.
+    notices_seen: u64,
+    /// The money the player was last seen to have, so a change can be logged.
+    money_cents: Option<i64>,
+    /// How many things said the player has been shown, and for how many
+    /// more seconds the last of them stay up.
+    talk: (u64, f64),
+    /// What of the session the log has been told: whether the welcome,
+    /// how many members, and whether the ending.
+    session_told: (bool, usize, bool),
+    /// Who the log was last told can be seen on neighbouring servers:
+    /// each name with its server.
+    across_told: Vec<(String, String)>,
+    /// The camera the player takes pictures with, while they do.
+    photo: Option<Photo>,
+}
+
+impl Play {
+    /// Takes the drawn line away.
+    fn erase_guide(&mut self, render: &mut dyn RenderPort) {
+        if let Some((mesh, instance)) = self.guide_drawn.take() {
+            let _ = render.despawn_instance(instance);
+            let _ = render.destroy_mesh(mesh);
+        }
+    }
+
+    /// Draws the line along the way afresh.
+    fn draw_guide(
+        &mut self,
+        render: &mut dyn RenderPort,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) {
+        self.erase_guide(render);
+        let Some((origin, mesh)) = self.guide.as_ref().and_then(|guide| guide.ribbon(ground_m))
+        else {
+            return;
+        };
+        let material = match self.guide_material {
+            Some(material) => material,
+            None => {
+                let Ok(material) = render.create_material(MaterialDesc {
+                    base_color: GUIDE_COLOR,
+                    unlit: true,
+                    double_sided: true,
+                    depth_bias_fraction: GUIDE_DEPTH_BIAS_FRACTION,
+                    ..MaterialDesc::default()
+                }) else {
+                    return;
+                };
+                self.guide_material = Some(material);
+                material
+            }
+        };
+        let Ok(mesh) = render.create_mesh(mesh) else {
+            return;
+        };
+        match render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform::from_translation(origin),
+            casts_shadows: false,
+            visible: true,
+        }) {
+            Ok(instance) => self.guide_drawn = Some((mesh, instance)),
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
+            }
+        }
+    }
+}
+
+impl Play {
+    /// Where the cars to mark on the small map are: the player's own, and
+    /// those that have moved since they were first seen. A street of parked
+    /// cars would hide the street.
+    fn cars_on_map(&mut self, snapshot: &Snapshot, own: NetId) -> Vec<Geodetic> {
+        let seen = std::mem::take(&mut self.cars_seen);
+        let mut marks = Vec::new();
+        for entity in &snapshot.entities {
+            let Appearance::Figure {
+                kind:
+                    StandIn::Car
+                    | StandIn::Bus
+                    | StandIn::Ambulance
+                    | StandIn::AmbulanceHurrying
+                    | StandIn::AmbulanceThere
+                    | StandIn::FireEngine
+                    | StandIn::FireEngineHurrying
+                    | StandIn::FireEngineThere
+                    | StandIn::PoliceCar
+                    | StandIn::PoliceCarHurrying
+                    | StandIn::PoliceCarThere
+                    | StandIn::Tram
+                    | StandIn::Bike,
+                color,
+                ..
+            } = entity.appearance
+            else {
+                continue;
+            };
+            let at = entity.transform.translation;
+            let first = seen.get(&entity.id).copied().unwrap_or(at);
+            self.cars_seen.insert(entity.id, first);
+            let known = color == crate::play::CAR_COLOR || first.distance(at) > MOVED_M;
+            if known && entity.id != own {
+                marks.push(Geodetic::from_ecef(at));
+            }
+        }
+        marks
+    }
+}
+
+impl EarthViewer {
+    /// A viewer that starts as `config` says.
+    pub fn new(config: EarthViewerConfig) -> Self {
+        let touring = config.tour.as_ref().is_some_and(|tour| !tour.is_empty());
+        Self {
+            play: config.play.then(|| Play {
+                controls: PlayControls::new(config.start.heading_rad),
+                hud: Hud::new(),
+                sound: WorldSound::new(config.hearing),
+                surroundings: Surroundings::default(),
+                heard_from: None,
+                voice: VoiceChat::new(config.voice),
+                speaking_told: Vec::new(),
+                cars_seen: BTreeMap::new(),
+                followed: None,
+                told_at: None,
+                activity: None,
+                height_logged: false,
+                guide: None,
+                guide_age: 0,
+                guide_drawn: None,
+                guide_material: None,
+                notice: (String::new(), 0),
+                notices_seen: 0,
+                talk: (0, 0.0),
+                session_told: (false, 0, false),
+                across_told: Vec::new(),
+                photo: None,
+                money_cents: None,
+            }),
+            menu: None,
+            spells: None,
+            camera: FlyCamera::new(config.start),
+            units: crate::settings::Units::default(),
+            interpreter: crate::settings::Interpreter::default(),
+            terrain: None,
+            built: None,
+            damage_shown: None,
+            inbox: TileInbox::new(),
+            labels_on: config.labels,
+            map_on: false,
+            pins: Pins::default(),
+            pins_said: (String::new(), 0),
+            holding_start_height: true,
+            settled_at: None,
+            tile_memory_bytes: 0,
+            before_map: None,
+            sky: SkyLayer::new(config.start_time, config.time_rate),
+            sea_seconds: 0.0,
+            sea_level_m: 0.0,
+            flora: FloraLayer::new(),
+            clouds: CloudLayer::new(),
+            rain: RainLayer::new(),
+            wakes: WakeLayer::default(),
+            spouts: SpoutLayer::default(),
+            dust: DustLayer::default(),
+            marks: MarkLayer::default(),
+            kelp: KelpLayer::default(),
+            escalators: EscalatorLayer::default(),
+            hoses: HoseLayer::default(),
+            headlights: HeadlightLayer::default(),
+            flames: FlameLayer::default(),
+            small: SmallLife::default(),
+            heavens: HeavensLayer::default(),
+            beacons: BeaconLayer::default(),
+            glow: GlowLayer::default(),
+            grunion: GrunionLayer::default(),
+            wheels: WheelLayer::new(config.wheels.clone()),
+            landmarks: LandmarkLayer::new(config.landmarks.clone()),
+            viewed_seconds: 0.0,
+            lamps: StreetLamps::default(),
+            sun_rad: 0.0,
+            by_light_rad: 0.0,
+            under_sea_m: None,
+            trains: swell_trains(),
+            turning: config
+                .wheels
+                .iter()
+                .map(|wheel| BigWheel::new(wheel.shape.clone()))
+                .collect(),
+            governor: Governor::new(60.0),
+            shadows_to_m: 0.0,
+            no_shadows_s: 0.0,
+            tier: config.tier.unwrap_or(QualityTier::Medium),
+            touring,
+            tour_seconds: 0.0,
+            pointer_captured: false,
+            announced_settled: false,
+            flora_told: false,
+            frames: 0,
+            config,
+        }
+    }
+
+    /// Where the camera is and which way it looks.
+    pub fn pose(&self) -> CameraPose {
+        self.camera.pose()
+    }
+
+    /// The quality tier in use.
+    pub fn tier(&self) -> QualityTier {
+        self.tier
+    }
+
+    /// What the layer of wild plants holds.
+    pub fn flora_stats(&self) -> FloraStats {
+        self.flora.stats()
+    }
+
+    /// What is drawn of the sky and what stands in it.
+    pub fn heavens_stats(&self) -> HeavensStats {
+        self.heavens.stats()
+    }
+
+    /// What the terrain layer holds.
+    pub fn terrain_stats(&self) -> TerrainStats {
+        self.terrain
+            .as_ref()
+            .map(TerrainLayer::stats)
+            .unwrap_or_default()
+    }
+
+    /// What the built layer holds. All zero when the tileset has none.
+    pub fn built_stats(&self) -> LayerStats {
+        self.built
+            .as_ref()
+            .map(BuiltLayer::stats)
+            .unwrap_or_default()
+    }
+
+    /// True once everything for the current view is fully loaded.
+    pub fn is_settled(&self) -> bool {
+        self.is_land_settled() && self.are_plants_settled()
+    }
+
+    fn is_land_settled(&self) -> bool {
+        self.terrain.as_ref().is_some_and(TerrainLayer::is_settled)
+            && self.built.as_ref().is_none_or(BuiltLayer::is_settled)
+    }
+
+    fn are_plants_settled(&self) -> bool {
+        self.terrain.as_ref().is_some_and(|terrain| {
+            self.flora.is_settled_on(&DrawnLand {
+                terrain,
+                built: self.built.as_ref(),
+            })
+        })
+    }
+
+    /// True while the map view is open.
+    pub fn is_map(&self) -> bool {
+        self.map_on
+    }
+
+    /// Opens or closes the map view.
+    pub fn set_map(&mut self, on: bool) {
+        if on == self.map_on {
+            return;
+        }
+        self.map_on = on;
+        let mut pose = self.camera.pose();
+        if on {
+            self.before_map = Some((pose.heading_rad, pose.pitch_rad));
+            pose.position.height_m = pose.position.height_m.max(MAP_MIN_HEIGHT_M);
+            pose.heading_rad = 0.0;
+            pose.pitch_rad = MAP_TILT_RAD - std::f64::consts::FRAC_PI_2;
+        } else if let Some((heading, pitch)) = self.before_map.take() {
+            pose.heading_rad = heading;
+            pose.pitch_rad = pitch;
+        }
+        self.camera.set_pose(pose);
+    }
+
+    /// Whether buildings keep the sun from the player.
+    fn is_shaded(&self, sun_direction: DVec3) -> bool {
+        self.sun_rad > 0.0
+            && self
+                .play
+                .as_ref()
+                .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
+    }
+
+    /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
+    /// of a shop or of a house with an open door.
+    fn indoors(&self, eye: DVec3) -> bool {
+        self.landmarks.indoors(eye) || self.built.as_ref().is_some_and(|built| built.indoors(eye))
+    }
+
+    /// Moves the camera in the map view: the keys slide the map and change
+    /// height, and the view stays straight down with north up.
+    fn advance_map(&mut self, context: &ClientContext<'_>, ground: Option<f64>) {
+        let mut pose = self.camera.pose();
+        pose.heading_rad = 0.0;
+        pose.pitch_rad = 0.0;
+        self.camera.set_pose(pose);
+        self.camera.apply_input(context.input);
+        self.camera.steer(context.steering);
+        self.camera.advance(context.elapsed_seconds, ground);
+        let mut pose = self.camera.pose();
+        pose.heading_rad = 0.0;
+        pose.pitch_rad = MAP_TILT_RAD - std::f64::consts::FRAC_PI_2;
+        self.camera.set_pose(pose);
+    }
+
+    /// The names and the data credit to draw over the scene.
+    fn interface(
+        &self,
+        view: &ow_world::View,
+        viewport: ow_port_platform::Viewport,
+        above_ground_m: f64,
+        status: Option<&PlayerStatus>,
+        session: &crate::SessionNews,
+        snapshot: &Snapshot,
+    ) -> (Vec<PlacedWidget>, Vec<PlacedWidget>) {
+        // What belongs to places in the view, and what belongs to the screen.
+        let mut placed = Vec::new();
+        let mut widgets = Vec::new();
+        if let Some(play) = &self.play {
+            let lines: Vec<String> = if play.talk.1 > 0.0 || play.controls.saying().is_some() {
+                session
+                    .chat
+                    .iter()
+                    .map(|chat| {
+                        if chat.from.is_empty() {
+                            format!("* {}", chat.text)
+                        } else {
+                            format!("{}: {}", chat.from, chat.text)
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut notice = match (&session.refusal, &session.ended) {
+                (Some(refusal), _) => refusal.words.clone(),
+                (None, Some(why)) => format!("The connection to the server ended: {why}."),
+                (None, None) => String::new(),
+            };
+            if !session.board.is_empty() {
+                // The servers there are to join, under why there is a choice.
+                if !notice.is_empty() {
+                    notice.push_str("\n\n");
+                }
+                notice.push_str(&session.board.join("\n"));
+            }
+            self.interpreter.turn(&mut notice);
+            widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
+            let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
+                play.voice.is_talking(),
+                play.voice.problem(),
+                &speaking_now(&play.voice, session),
+            )
+            .into_iter()
+            .collect();
+            self.interpreter.reword(voice.iter_mut());
+            widgets.append(&mut voice);
+        }
+        // What people said stays as they said it.
+        let said = widgets.len();
+        // An open list is read without names written across it.
+        let list_open =
+            self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
+        // Nor are the names of the town seen through the walls of a room.
+        // Nor through the sea.
+        let in_room =
+            !self.map_on && (self.under_sea_m.is_some() || self.indoors(self.camera.eye()));
+        if self.labels_on
+            && !list_open
+            && !in_room
+            && let Some(built) = &self.built
+        {
+            // Names are not hidden by what stands in front of them, so
+            // near the ground, where buildings fill the view, only names
+            // close by are shown.
+            let reach = if self.map_on {
+                MAP_LABEL_REACH
+            } else {
+                (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
+            };
+            placed.extend(place_labels(built.labels(), view, viewport, reach));
+            if self.play.is_some() && !self.map_on {
+                placed.extend(place_signs(built.signs(), view, viewport));
+            }
+        }
+        if self.play.is_some() && self.labels_on && !list_open && !self.map_on {
+            // Everyone in the session but this player, where they are drawn.
+            let own = session
+                .welcome
+                .as_ref()
+                .map(|welcome| welcome.name.as_str());
+            let others = session.roster.members.iter().filter_map(|(name, figure)| {
+                if Some(name.as_str()) == own {
+                    return None;
+                }
+                let figure = (*figure)?;
+                let drawn = snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == figure)?;
+                Some((name.as_str(), drawn.transform.translation))
+            });
+            // And those seen on a neighbouring server, over its edge.
+            let across = session
+                .roster
+                .across
+                .iter()
+                .filter_map(|(name, _, figure)| {
+                    let drawn = snapshot
+                        .entities
+                        .iter()
+                        .find(|entity| entity.id == *figure)?;
+                    Some((name.as_str(), drawn.transform.translation))
+                });
+            placed.extend(place_names(others.chain(across), view, viewport));
+        }
+        if self.play.is_some() {
+            // The top of the screen says what the player is told, has and what time
+            // it is.
+            placed.retain(|name| covers(name).is_none_or(|[_, top, _, _]| top > TOP_LINES_PX));
+        }
+        if (self.map_on || self.labels_on) && !list_open && !in_room {
+            self.pins.write_over(&mut placed, view, viewport);
+        }
+        if self.play.is_none() {
+            // While someone plays it is among what they are told.
+            let words = if self.pins_said.1 > 0 {
+                self.pins_said.0.clone()
+            } else if self.map_on {
+                self.pins.measure()
+            } else {
+                String::new()
+            };
+            widgets.extend((!words.is_empty()).then(|| Hud::told(words)));
+        }
+        placed.extend(self.credits());
+        if let (Some(play), Some(status)) = (&self.play, status) {
+            // News shows for a moment even with a way being followed.
+            let guidance = match &play.guide {
+                Some(guide) if play.notice.0.is_empty() => guide.words(),
+                _ => play.notice.0.clone(),
+            };
+            // What is being typed to say stands where the way does.
+            let guidance = match play.controls.saying() {
+                Some(_) => "",
+                None => &guidance,
+            };
+            widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
+            if status.world_seconds > 0.0 && status.activity != PlayerActivity::Waiting {
+                let longitude_deg = play.followed.map_or_else(
+                    || {
+                        Geodetic::from_ecef(self.camera.eye())
+                            .longitude_rad
+                            .to_degrees()
+                    },
+                    |place| place.longitude_rad.to_degrees(),
+                );
+                widgets.push(Hud::sky_line(status, longitude_deg));
+                widgets.extend(Hud::captions(&play.sound.captions()));
+            }
+        }
+        self.units.reword(widgets.iter_mut().skip(said));
+        self.interpreter.reword(widgets.iter_mut().skip(said));
+        (placed, widgets)
+    }
+
+    /// Where the lawn sprinklers that run near `eye` stand, in Earth-centred metres.
+    fn sprinklers_near(&self, status: Option<&PlayerStatus>, eye: DVec3) -> Vec<DVec3> {
+        let (Some(built), Some(status)) = (&self.built, status) else {
+            return Vec::new();
+        };
+        let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+        let morning = Morning {
+            day: (status.world_seconds / 86_400.0 + longitude_deg / 360.0).floor() as i64,
+            hour: Hud::hour(status, longitude_deg),
+            rain_mm_h: status.weather.rain_mm_h,
+        };
+        running(
+            built.house_fronts(),
+            eye,
+            &morning,
+            &|latitude, longitude| self.terrain.as_ref()?.ground_height_m(latitude, longitude),
+        )
+    }
+
+    /// Whom the map is owed to, which every picture of it shows.
+    fn credits(&self) -> Option<PlacedWidget> {
+        let credits: Vec<&str> = [
+            self.terrain.as_ref().and_then(TerrainLayer::attribution),
+            self.built.as_ref().and_then(BuiltLayer::attribution),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|credit| !credit.is_empty())
+        .collect();
+        (!credits.is_empty()).then(|| PlacedWidget {
+            anchor: Anchor::BottomLeft,
+            offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
+            widget: Widget::Text {
+                text: credits.join(" | "),
+                size_px: CREDIT_TEXT_PX,
+                color: [1.0, 1.0, 1.0, 0.85],
+            },
+        })
+    }
+
+    /// True while the keys steer a character rather than the camera.
+    pub fn is_playing(&self) -> bool {
+        self.play.is_some()
+    }
+
+    /// Sends the player's controls, puts the camera behind whatever the
+    /// server says to follow, and keeps the small map and the sounds up to
+    /// date. Returns false until there is something to follow.
+    fn advance_play(&mut self, context: &mut ClientContext<'_>) -> bool {
+        let Some(play) = &mut self.play else {
+            return false;
+        };
+        play.sound
+            .hear_as(context.ports.audio.as_mut(), context.settings.hearing);
+        if play.followed.is_none() {
+            play.sound
+                .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
+        }
+        // While pictures are taken the camera has the controls, and the
+        // player stands as they were.
+        let input = if play.photo.is_some() || self.menu.is_some() {
+            play.controls.let_go();
+            play.controls.handle(&[], 0.0)
+        } else {
+            play.controls.steer(context.steering);
+            play.controls.handle(context.input, context.elapsed_seconds)
+        };
+        context.send_input(&input);
+        if let Some(text) = play.controls.take_said() {
+            context.say(&text);
+        }
+        play.voice.frame(context, play.controls.is_talking());
+        let session = context.session;
+        let mut news = Vec::new();
+        let speaking = speaking_now(&play.voice, session);
+        if speaking != play.speaking_told {
+            if !speaking.is_empty() {
+                news.push(format!("session: speaking nearby: {}", speaking.join(", ")));
+            }
+            play.speaking_told = speaking;
+        }
+        if session.welcome.is_none() {
+            // Not welcomed yet, or moving to another server of the map:
+            // its welcome is news when it comes, and so is what the
+            // player is doing there, even if it is what they did here.
+            // Play with no server has no welcome, and is never moved.
+            if std::mem::take(&mut play.session_told.0) {
+                play.activity = None;
+            }
+        }
+        if let (Some(welcome), false) = (&session.welcome, play.session_told.0) {
+            play.session_told.0 = true;
+            // A new player looks the way the server starts them, and waits
+            // over that place. One who came back or was sent here from
+            // another server goes on looking where they looked.
+            let fresh = !welcome.back && play.followed.is_none();
+            if let (Some(start), true) = (welcome.start, fresh) {
+                play.controls.face(start.heading_rad);
+                let mut pose = self.camera.pose();
+                pose.position.latitude_rad = start.latitude_rad;
+                pose.position.longitude_rad = start.longitude_rad;
+                pose.heading_rad = start.heading_rad;
+                self.camera.set_pose(pose);
+            }
+            news.push(format!(
+                "session: welcomed to \"{}\" as {}{}; it holds {}",
+                welcome.server_name,
+                welcome.name,
+                if welcome.back {
+                    ", back where they were"
+                } else {
+                    ""
+                },
+                welcome.max_players
+            ));
+        }
+        if session.roster.members.len() != play.session_told.1 {
+            play.session_told.1 = session.roster.members.len();
+            let names: Vec<&str> = session
+                .roster
+                .members
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
+            news.push(format!(
+                "session: {} here: {}",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        let mut across: Vec<(String, String)> = session
+            .roster
+            .across
+            .iter()
+            .map(|(name, server, _)| (name.clone(), server.clone()))
+            .collect();
+        across.sort();
+        if across != play.across_told {
+            news.push(if across.is_empty() {
+                "session: nobody is in sight on another server".to_owned()
+            } else {
+                format!(
+                    "session: in sight on another server: {}",
+                    across
+                        .iter()
+                        .map(|(name, server)| format!("{name} on {server}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            play.across_told = across;
+        }
+        if session.chat_count != play.talk.0 {
+            // Only the newest lines are kept, so at most that many are told.
+            let fresh = usize::try_from(session.chat_count - play.talk.0).unwrap_or(usize::MAX);
+            let skip = session.chat.len().saturating_sub(fresh);
+            for chat in session.chat.iter().skip(skip) {
+                let from = if chat.from.is_empty() {
+                    "the server"
+                } else {
+                    &chat.from
+                };
+                news.push(format!("session: {from} said: {}", chat.text));
+            }
+        }
+        if !play.session_told.2 {
+            let ending = match (&session.refusal, &session.ended) {
+                (Some(refusal), _) => Some(format!("session: refused: {}", refusal.words)),
+                (None, Some(why)) => Some(format!("session: the connection ended: {why}")),
+                (None, None) => None,
+            };
+            if let Some(ending) = ending {
+                play.session_told.2 = true;
+                news.push(ending);
+            }
+        }
+        for line in &news {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", line);
+        }
+        if context.session.chat_count != play.talk.0 {
+            play.talk = (context.session.chat_count, TALK_SHOWN_S);
+        } else {
+            play.talk.1 = (play.talk.1 - context.elapsed_seconds).max(0.0);
+        }
+        let Some(status) = context.status else {
+            return false;
+        };
+        if status.world_seconds > 0.0 {
+            // The server keeps the clock and the weather; the sky shows them.
+            self.sky.set_time(WorldTime::from_unix_seconds(
+                status.world_seconds
+                    + play
+                        .photo
+                        .as_ref()
+                        .map_or(0.0, |photo| photo.hours * 3600.0),
+            ));
+            self.sky.set_weather(Some(status.weather));
+        }
+        let followed = status.follow.and_then(|id| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .find(|entity| entity.id == id)
+        });
+        let Some(followed) = followed else {
+            return false;
+        };
+        let terrain = self.terrain.as_ref();
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
+        };
+        // A train or a carousel turns whoever is on it.
+        let turns = matches!(
+            status.activity,
+            PlayerActivity::OnTrain | PlayerActivity::OnCarousel
+        );
+        let carried = turns.then(|| {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let frame = LocalFrame::at(Geodetic::from_ecef(followed.transform.translation));
+            let ahead = frame.direction_to_local(ahead);
+            ahead.x.atan2(-ahead.z)
+        });
+        play.controls.turn_with(carried);
+        let built = self.built.as_ref();
+        let room = CameraRoom {
+            ground_m: &ground_m,
+            wall_m: &|from, to| built.and_then(|built| built.wall_between(from, to)),
+            elapsed_s: context.elapsed_seconds,
+        };
+        let (mut eye, mut heading_rad, pitch_rad) =
+            play.controls
+                .view(&followed.transform, status.activity, &room);
+        if status.shaking_m_s > 0.0 && !context.settings.steady {
+            // The view moves with the ground: up and down by about what
+            // ground moving this fast travels, and a little from side
+            // to side.
+            let phase = status.tick as f64 / 60.0 * std::f64::consts::TAU * SHAKE_HZ;
+            let travel_m = f64::from(status.shaking_m_s) / (std::f64::consts::TAU * SHAKE_HZ);
+            eye.height_m += travel_m * phase.sin();
+            heading_rad += travel_m * SHAKE_TURN_RAD_PER_M * (phase * 1.7).sin();
+        }
+        let place = Geodetic::from_ecef(followed.transform.translation);
+        play.followed = Some(place);
+        // A change is logged as it happens. The line says how far above the
+        // ground the player is only when the fine ground there is drawn; a
+        // coarse tile can be hundreds of metres out. A line that could not
+        // say is written again when the ground arrives.
+        let drawn = terrain.is_some_and(TerrainLayer::is_settled);
+        let changed = play.activity != Some(status.activity);
+        let above = (drawn && (changed || !play.height_logged))
+            .then_some(place)
+            .and_then(|place| ground_m(place.latitude_rad, place.longitude_rad))
+            .map(|ground| {
+                // A pier's deck, or a flat roof, is ground to whoever is on it.
+                let top = self.built.as_ref().and_then(|built| {
+                    built.flat_top_under(place.latitude_rad, place.longitude_rad, place.height_m)
+                });
+                place.height_m - top.map_or(ground, |top| top.max(ground))
+            });
+        if changed || (above.is_some() && !play.height_logged) {
+            play.activity = Some(status.activity);
+            play.height_logged = above.is_some();
+            let height = match above {
+                Some(above) => format!("{above:.1} m above the ground"),
+                None => "the ground there not yet drawn".to_owned(),
+            };
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: now {} at {:.5}, {:.5}, {height}",
+                    status.activity.words(),
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees(),
+                ),
+            );
+        }
+        // So is how far they have come, every so often, for whoever reads
+        // the log of a run to see where it went.
+        let here = followed.transform.translation;
+        let since_s = play.told_at.map_or(0.0, |told| told.1) + context.elapsed_seconds;
+        let went_m = play.told_at.map_or(0.0, |told| told.0.distance(here));
+        if changed || play.told_at.is_none() {
+            play.told_at = Some((here, 0.0));
+        } else if went_m >= TOLD_EVERY_M && since_s >= TOLD_EVERY_S {
+            play.told_at = Some((here, 0.0));
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: still {} at {:.5}, {:.5}, {went_m:.0} m further on",
+                    status.activity.words(),
+                    place.latitude_rad.to_degrees(),
+                    place.longitude_rad.to_degrees(),
+                ),
+            );
+        } else if let Some(told) = &mut play.told_at {
+            told.1 = since_s;
+        }
+        // Money changing hands is logged, as is what the player has open.
+        if play
+            .money_cents
+            .is_some_and(|before| before != status.money_cents)
+        {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "play: money is now {}",
+                    ow_inventory::money_text(status.money_cents)
+                ),
+            );
+        }
+        play.money_cents = Some(status.money_cents);
+
+        // The search: a name typed and entered, then the way to it, kept
+        // up to date as the player moves.
+        let driving = status.activity.in_vehicle();
+        let mut replan = false;
+        if let Some(query) = play.controls.take_search() {
+            let pins = self.pins.signs();
+            let labels = self.built.iter().flat_map(BuiltLayer::labels);
+            let signs = self.built.iter().flat_map(BuiltLayer::signs);
+            let found = find(&query, labels, signs.chain(&pins), place);
+            play.notice = (String::new(), 0);
+            match found {
+                Some((name, target)) => {
+                    play.guide = Some(Guide {
+                        name,
+                        target,
+                        line: Vec::new(),
+                        length_m: 0.0,
+                        seconds: 0.0,
+                        driving,
+                    });
+                    replan = true;
+                }
+                None => {
+                    play.guide = None;
+                    play.erase_guide(context.ports.render.as_mut());
+                    if !query.trim().is_empty() {
+                        play.notice = (
+                            format!("Nothing called \"{}\" is near here", query.trim()),
+                            NOTICE_FRAMES,
+                        );
+                    }
+                }
+            }
+        }
+        play.guide_age += 1;
+        if let Some(guide) = &play.guide {
+            if flat_distance_m(place, guide.target) <= ARRIVED_WITHIN_M {
+                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_FRAMES);
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "earth_viewer",
+                    &format!("play: arrived at {}", guide.name),
+                );
+                play.guide = None;
+                play.erase_guide(context.ports.render.as_mut());
+            } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
+                let roads = self.built.iter().flat_map(BuiltLayer::roads);
+                let fresh = plan(&guide.name, roads, place, guide.target, driving);
+                if replan {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!("play: the way to {}", fresh.words()),
+                    );
+                }
+                play.guide = Some(fresh);
+                play.guide_age = 0;
+                play.draw_guide(context.ports.render.as_mut(), &ground_m);
+            }
+        }
+        if play.controls.take_save() {
+            context.request_save();
+        }
+        if context.session.notice_count != play.notices_seen {
+            play.notices_seen = context.session.notice_count;
+            play.notice = (context.session.notice.clone(), NOTICE_FRAMES);
+        }
+        if play.notice.1 > 0 {
+            play.notice.1 -= 1;
+            if play.notice.1 == 0 {
+                play.notice.0.clear();
+            }
+        }
+
+        // High in the air the near plane would otherwise cut the player away.
+        self.camera
+            .set_near_cap((!self.map_on).then_some(FOLLOW_NEAR_M));
+        if self.map_on {
+            // It stays over the player, from as high as the wheel or two
+            // fingers ask for.
+            let nearer: Vec<InputEvent> = context
+                .input
+                .iter()
+                .filter(|event| {
+                    matches!(event, InputEvent::Scroll { .. } | InputEvent::Pinch { .. })
+                })
+                .copied()
+                .collect();
+            self.camera.apply_input(&nearer);
+            self.camera
+                .advance(0.0, ground_m(place.latitude_rad, place.longitude_rad));
+            let mut pose = self.camera.pose();
+            pose.position.latitude_rad = place.latitude_rad;
+            pose.position.longitude_rad = place.longitude_rad;
+            self.camera.set_pose(pose);
+        } else {
+            self.camera.set_pose(CameraPose {
+                position: eye,
+                heading_rad,
+                pitch_rad,
+            });
+        }
+        let taking = Self::pressed(context.input, Key::P)
+            && play.photo.is_none()
+            && self.menu.is_none()
+            && !play.controls.is_typing()
+            && status.panel.is_empty()
+            && !self.map_on;
+        if taking {
+            play.photo = Some(Photo::from_view(self.camera.pose()));
+        } else if let Some(photo) = &mut play.photo {
+            let asked = photo.frame(
+                context.input,
+                context.steering,
+                context.elapsed_seconds,
+                followed.transform.translation,
+                &ground_m,
+            );
+            self.camera.set_pose(photo.pose);
+            self.camera.set_lens(Some((photo.lens_rad, photo.lean_rad)));
+            match asked {
+                Asked::Nothing => {}
+                Asked::Picture => {
+                    let hour = Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours;
+                    let words = match context.ports.render.take_picture(&photo.name(hour)) {
+                        Ok(place) => format!("The picture goes to {place}"),
+                        Err(error) => format!("No picture was taken: {error}"),
+                    };
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!("play: {words}"),
+                    );
+                    photo.say(words);
+                }
+                Asked::Leave => {
+                    play.photo = None;
+                    self.camera.set_lens(None);
+                }
+            }
+        }
+        if play.photo.is_some() {
+            context.take_pictures();
+        }
+        if play.hud.map_is_due() {
+            let cars = play.cars_on_map(context.snapshot, followed.id);
+            let area = play.hud.map_mut().reach(place);
+            let roads = self.built.iter().flat_map(|built| built.roads_around(area));
+            let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
+            play.hud.map_mut().draw(
+                place,
+                heading_rad,
+                roads,
+                &cars,
+                way,
+                |latitude, longitude| {
+                    ground_m(latitude, longitude).is_some_and(|height| height < MAP_WATER_BELOW_M)
+                },
+            );
+        }
+        // The player hears from where they stand, turned as they look.
+        let world = followed.transform.translation;
+        let elapsed_s = context.elapsed_seconds;
+        let velocity = match play.heard_from {
+            Some((before, velocity)) if elapsed_s > 1e-6 => {
+                let went = (world - before) / elapsed_s;
+                if went.length() < EAR_MOST_M_S {
+                    velocity + (went - velocity) * (1.0 - (-elapsed_s / EAR_STEADIES_S).exp())
+                } else {
+                    DVec3::ZERO
+                }
+            }
+            Some((_, velocity)) => velocity,
+            None => DVec3::ZERO,
+        };
+        play.heard_from = Some((world, velocity));
+        let ear = Transform {
+            translation: world,
+            rotation: self.camera.camera_desc(None, 0.0).transform.rotation,
+            ..Transform::default()
+        };
+        context.ports.audio.set_listener(ear, velocity.as_vec3());
+        let around = play.surroundings.at(
+            place,
+            status.activity,
+            self.built.as_ref(),
+            &self.config.landmarks,
+            &ground_m,
+        );
+        let turning = self.config.wheels.iter().zip(&status.wheels);
+        let rides: Vec<Ride> = turning
+            .map(|(wheel, state)| {
+                let hub = wheel.place(Vec3::Y * wheel.shape.hub_m, Quat::IDENTITY);
+                Ride::Wheel(hub.translation, state.rate_rad_s)
+            })
+            .chain(self.landmarks.trains().map(Ride::Train))
+            .collect();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        play.sound.turn_dial(play.controls.take_dial());
+        play.sound.update(
+            context.ports.audio.as_mut(),
+            &SoundScene {
+                snapshot: context.snapshot,
+                status,
+                own: followed.id,
+                ear,
+                seconds,
+                elapsed_s,
+                noises: context.noises,
+                around,
+                rides: &rides,
+                fixed: &self.config.fixed_sounds,
+                sun_rad: self.by_light_rad,
+                hour: Hud::hour(status, place.longitude_rad.to_degrees()),
+            },
+        );
+        true
+    }
+
+    /// Keeps the season that plants and ground are drawn in.
+    fn step_season(&mut self, context: &mut ClientContext<'_>) {
+        // The server knows the rain there has been; without one it is
+        // worked out for the date.
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.world_seconds > 0.0);
+        self.flora
+            .set_season(self.sky.time(), told.map(|status| status.growth));
+        let density = told.map_or(1.0, |status| f64::from(status.plants));
+        self.flora
+            .set_density(context.ports.render.as_mut(), density);
+        if let (Some(terrain), Some(growth)) = (&mut self.terrain, self.flora.growth()) {
+            terrain.set_growth(growth);
+        }
+    }
+
+    /// Draws the wild plants near the camera as the season has them.
+    fn grow_plants(&mut self, context: &mut ClientContext<'_>) {
+        // A map shows the land, not what grows on it, and without a built
+        // layer there is no telling where the streets are.
+        let Some(terrain) = self.terrain.as_ref().filter(|_| self.config.built) else {
+            return;
+        };
+        let land = DrawnLand {
+            terrain,
+            built: self.built.as_ref(),
+        };
+        self.flora.show_damage(context.damage);
+        self.flora.update(context.ports, self.camera.eye(), &land);
+        let stats = self.flora.stats();
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("flora.plants", stats.plants as f64);
+        telemetry.gauge("flora.triangles", stats.triangles as f64);
+        telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
+        if !self.flora_told && self.settled_at.is_some() && self.are_plants_settled() {
+            self.flora_told = true;
+            telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "wild plants grown after {} frames: {} plants in {} cells, {} triangles, {:.1} MB",
+                    self.frames,
+                    stats.plants,
+                    stats.cells,
+                    stats.triangles,
+                    stats.bytes as f64 / 1_048_576.0,
+                ),
+            );
+        }
+    }
+
+    /// Shows the insects and lizards round the eye.
+    fn show_small_life(&mut self, context: &mut ClientContext<'_>, eye: DVec3, sun_rad: f64) {
+        let Some(weather) = self.sky.weather() else {
+            return;
+        };
+        let day = Outdoors {
+            air_c: weather.temperature_c,
+            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            rain_mm_h: weather.rain_mm_h,
+            sun_rad,
+            day_of_year: self.flora.day_of_year(),
+        };
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        if self.small.wants_a_look(eye, seconds) {
+            let within_m = small::SEEN_WITHIN_M;
+            let built = self.built.as_mut();
+            let (trees, lamps) = built.map_or_else(Default::default, |built| {
+                let lamps = built.lamps_near(eye, within_m, small::LAMPS);
+                (built.trees_near(eye, within_m), lamps)
+            });
+            let haunts = Haunts {
+                plants: self.flora.homes_near(eye, within_m),
+                trees,
+                lamps,
+            };
+            let terrain = self.terrain.as_ref();
+            let ground_m =
+                |latitude, longitude| terrain.and_then(|t| t.ground_height_m(latitude, longitude));
+            self.small.look(eye, seconds, haunts, &ground_m);
+        }
+        let entities = context.snapshot.entities.iter();
+        let near: Vec<DVec3> = entities
+            .filter(|entity| matches!(entity.appearance, Appearance::Figure { .. }))
+            .map(|entity| entity.transform.translation)
+            .filter(|at| at.distance(eye) < small::SEEN_WITHIN_M * 1.2)
+            .collect();
+        self.small.update(context.ports, &day, seconds, &near);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("wildlife.small", self.small.count() as f64);
+    }
+
+    /// Draws the sun, the moon and the stars as they are now.
+    fn draw_heavens(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
+        let view = self.camera.view(context.viewport);
+        let looks = Looks {
+            eye: view.position,
+            far_m: self.camera.far_m(),
+            pixel_rad: view.fov_y_rad / view.viewport_height_px,
+            cloud: self.sky.cloud_over(view.position),
+            is_under_sea: self.under_sea_m.is_some(),
+        };
+        self.heavens
+            .update(context.ports, self.sky.time(), light, looks);
+    }
+
+    /// How the sea is at the moment drawn: the server's when playing, and
+    /// that of a light breeze, on the viewer's own clock, when not.
+    fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
+        self.sea_seconds += context.elapsed_seconds;
+        let (east_m_s, north_m_s) = self.sky.weather().map_or(
+            (
+                SEA_BREEZE_TOWARD_RAD.sin() * SEA_BREEZE_M_S,
+                SEA_BREEZE_TOWARD_RAD.cos() * SEA_BREEZE_M_S,
+            ),
+            |weather| weather.wind_at_height_m_s(WIND_AT_M),
+        );
+        let wind_m_s = east_m_s.hypot(north_m_s);
+        let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting)
+            .zip(context.play_seconds());
+        let (seconds, swell_m) = match told {
+            Some((status, seconds)) => (seconds, status.wave_height_m),
+            None => (
+                self.sea_seconds,
+                SeaRules::default().height_m(wind_m_s) as f32,
+            ),
+        };
+        let steeper = mean_square_slope(wind_m_s) / mean_square_slope(SEA_BREEZE_M_S);
+        SeaDesc {
+            seconds,
+            swell_m,
+            ripple_scale: steeper.sqrt() as f32,
+            wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
+        }
+    }
+
+    /// Where the tide has the sea, in metres above the ellipsoid: as the server
+    /// says when playing, and otherwise as it is on this coast at the time shown.
+    fn tide_level_m(&self, context: &ClientContext<'_>) -> f64 {
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting);
+        match told {
+            Some(status) => f64::from(status.sea_level_m),
+            None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
+        }
+    }
+
+    /// How far under `sea` the eye is, in metres, when it is.
+    fn depth_of_eye_m(&self, sea: &SeaDesc) -> Option<f64> {
+        let eye = Geodetic::from_ecef(self.camera.eye());
+        let ground = self
+            .terrain
+            .as_ref()
+            .and_then(|terrain| terrain.ground_height_m(eye.latitude_rad, eye.longitude_rad));
+        let swell = (f64::from(sea.swell_m), sea.seconds);
+        deep::depth_m(eye, ground, &self.trains, self.sea_level_m, swell)
+    }
+
+    /// How each big wheel stands at the moment being drawn: as the server
+    /// says when playing, and turning by itself otherwise.
+    fn wheel_states(&mut self, context: &ClientContext<'_>) -> Vec<WheelState> {
+        if let Some(status) = context.status.filter(|_| self.play.is_some()) {
+            // The world is drawn a little behind what the server last
+            // said, but for the player themselves. The wheels go with whoever
+            // is looked at, so that a rider stays in their car.
+            let aboard = status.activity == PlayerActivity::OnWheel;
+            let seconds = context.seconds_since_status(aboard).clamp(-1.0, 1.0);
+            return status
+                .wheels
+                .iter()
+                .map(|wheel| wheel.after(seconds))
+                .collect();
+        }
+        let rules = WheelRules::default();
+        let elapsed = context.elapsed_seconds.clamp(0.0, 1.0);
+        self.turning
+            .iter_mut()
+            .map(|wheel| {
+                wheel.step(elapsed, &rules, true);
+                wheel.state()
+            })
+            .collect()
+    }
+
+    /// Opens the settings, takes what is chosen in them, and closes them.
+    /// `busy` is whether the keys are for something else. Returns whether they
+    /// were open.
+    fn step_menu(&mut self, context: &mut ClientContext<'_>, busy: bool) -> bool {
+        let was_open = self.menu.is_some();
+        if let (Some(spelling), Some(play)) = (self.spells.take(), &mut self.play) {
+            play.controls.spell(spelling);
+        }
+        if let Some(menu) = &mut self.menu {
+            for event in context.input {
+                let InputEvent::Key { key, pressed: true } = event else {
+                    continue;
+                };
+                match menu.press(*key, context.settings) {
+                    Pressed::Open => {}
+                    Pressed::Closed => {
+                        self.menu = None;
+                        break;
+                    }
+                    Pressed::Spell(spelling) => {
+                        self.menu = None;
+                        // The key that chose it is not its first letter.
+                        self.spells = Some(spelling);
+                        break;
+                    }
+                }
+            }
+        } else {
+            let list_open = self.play.is_some()
+                && context
+                    .status
+                    .is_some_and(|status| !status.panel.is_empty());
+            if !busy && !list_open && Self::pressed(context.input, Key::O) {
+                self.menu = Some(Menu::with_told(context.told.iter()));
+            }
+        }
+        if let Some(menu) = &self.menu {
+            context.show_list(&menu.lines(context.settings));
+            if menu.takes_any_key() {
+                context.take_keys_as_they_are();
+            }
+        }
+        if let Some(spelling) = self.play.as_ref().and_then(|play| play.controls.spelling()) {
+            context.spell(spelling);
+        }
+        was_open
+    }
+
+    /// Puts pins in the map and takes them out.
+    fn step_pins(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        self.pins_said.1 = self.pins_said.1.saturating_sub(1);
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            self.terrain
+                .as_ref()?
+                .ground_height_m(latitude_rad, longitude_rad)
+        };
+        let open = self.map_on && !busy && context.session.board.is_empty();
+        let clicked = self.pins.follow(
+            context.input,
+            open,
+            &self.camera.view(context.viewport),
+            context.viewport,
+            &ground_m,
+        );
+        let here = (Self::pressed(context.input, Key::K) && !busy).then(|| {
+            let under = self
+                .play
+                .as_ref()
+                .and_then(|play| play.followed)
+                .unwrap_or(self.camera.pose().position);
+            let (latitude, longitude) = (under.latitude_rad, under.longitude_rad);
+            self.pins.add(Geodetic::new(
+                latitude,
+                longitude,
+                ground_m(latitude, longitude).unwrap_or(0.0),
+            ))
+        });
+        let Some(came) = clicked.or(here) else {
+            return;
+        };
+        let mut words = came.words();
+        let measure = self.pins.measure();
+        if !measure.is_empty() {
+            words = format!("{words}. {measure}");
+        }
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "earth_viewer", &format!("map: {words}"));
+        match &mut self.play {
+            Some(play) => play.notice = (words, NOTICE_FRAMES),
+            None => self.pins_said = (words, NOTICE_FRAMES),
+        }
+    }
+
+    fn pressed(input: &[InputEvent], wanted: Key) -> bool {
+        input
+            .iter()
+            .any(|event| matches!(event, InputEvent::Key { key, pressed: true } if *key == wanted))
+    }
+}
+
+impl ClientModule for EarthViewer {
+    fn name(&self) -> &str {
+        "earth_viewer"
+    }
+
+    fn start(&mut self, context: &mut ClientContext<'_>) {
+        if self.config.hearing != Hearing::default() {
+            // What a session is started with goes before what was kept.
+            context.settings.hearing = self.config.hearing;
+        }
+        let render = context.ports.render.capabilities();
+        let platform = context.ports.platform.capabilities();
+        let device = DeviceReport {
+            low_power_graphics: render.low_power_device,
+            graphics_memory_bytes: render.graphics_memory_bytes,
+            memory_bytes: platform.memory_bytes,
+            worker_threads: platform.worker_threads,
+            browser: platform.browser,
+        };
+        self.tier = self
+            .config
+            .tier
+            .unwrap_or_else(|| QualityTier::for_device(&device));
+        let settings = self.tier.settings(platform.browser);
+        self.governor = Governor::new(settings.target_frames_per_second);
+        self.tile_memory_bytes = settings.tile_memory_bytes;
+        self.shadows_to_m = settings.shadows_to_m;
+        self.terrain = Some(TerrainLayer::new(
+            &self.config.layer,
+            &self.config.state,
+            settings,
+        ));
+        if self.config.built {
+            let mut built = BuiltLayer::new(&self.config.state, settings);
+            built.leave_out(&crate::landmarks::cleared_by(
+                &self.config.wheels,
+                &self.config.landmarks,
+            ));
+            self.built = Some(built);
+            self.damage_shown = None;
+        }
+        self.flora.set_tier(self.tier);
+        if self.config.map {
+            self.set_map(true);
+        }
+        context.ports.telemetry.log(
+            Severity::Info,
+            "earth_viewer",
+            &format!(
+                "quality tier {} on {} ({})",
+                self.tier.name(),
+                render.adapter_name,
+                platform.adapter_name
+            ),
+        );
+    }
+
+    fn frame(&mut self, context: &mut ClientContext<'_>) {
+        self.frames += 1;
+        // While a name is being typed the keys spell it, and Escape closes
+        // an open list before it closes the game.
+        let typing = self
+            .play
+            .as_ref()
+            .is_some_and(|play| play.controls.is_typing() || play.photo.is_some());
+        let typing = self.step_menu(context, typing) || typing;
+        let list_open = self.play.is_some()
+            && context
+                .status
+                .is_some_and(|status| !status.panel.is_empty());
+        if Self::pressed(context.input, Key::Escape) && !typing && !list_open {
+            context.request_exit();
+        }
+        if Self::pressed(context.input, Key::Tab) && self.config.tour.is_some() {
+            self.touring = !self.touring;
+        }
+        if Self::pressed(context.input, Key::M) && !typing {
+            self.set_map(!self.map_on);
+        }
+        if Self::pressed(context.input, Key::L) && !typing {
+            self.labels_on = !self.labels_on;
+        }
+        self.step_pins(context, typing);
+        if !context.session.board.is_empty()
+            && self.menu.is_none()
+            && let Some(number) = context.input.iter().find_map(|event| match event {
+                InputEvent::Key { key, pressed: true } => crate::play::digit(*key),
+                _ => None,
+            })
+        {
+            context.choose_server(usize::from(number));
+        }
+        let place = self.camera.pose().position;
+        let ground = self
+            .terrain
+            .as_ref()
+            .and_then(|terrain| terrain.ground_height_m(place.latitude_rad, place.longitude_rad));
+
+        let tour_pose = self
+            .config
+            .tour
+            .as_ref()
+            .filter(|_| self.touring)
+            .and_then(|tour| tour.pose_at(self.tour_seconds));
+        if let Some(pose) = tour_pose {
+            if context.elapsed_seconds.is_finite() {
+                self.tour_seconds += context.elapsed_seconds.max(0.0);
+            }
+            self.camera.set_pose(pose);
+            if let Some(ground) = ground {
+                self.camera.keep_above(ground);
+            }
+        } else if self.play.is_some() {
+            // Until the server has put the player in the world the camera
+            // waits where it started.
+            self.advance_play(context);
+        } else if self.map_on {
+            self.advance_map(context, ground);
+        } else {
+            // Only a press or a scroll is the player taking the controls; a
+            // pointer passing over the window, or a key released as the
+            // window opens, is not.
+            let steered = context.input.iter().any(|event| {
+                matches!(
+                    event,
+                    InputEvent::Key { pressed: true, .. }
+                        | InputEvent::PointerButton { pressed: true, .. }
+                        | InputEvent::Scroll { .. }
+                        | InputEvent::Pinch { .. }
+                )
+            }) || context.steering != crate::Steering::default();
+            // The ground height read this frame comes from the tiles of the
+            // frame before, so hold on for a few frames after the view has
+            // loaded to pick up the finest ground.
+            let loaded = self
+                .settled_at
+                .is_some_and(|frame| self.frames > frame + FRAMES_HELD_AFTER_LOADING);
+            if steered || loaded {
+                self.holding_start_height = false;
+            }
+            if self.holding_start_height {
+                let mut pose = self.camera.pose();
+                pose.position.height_m = self.config.start.position.height_m;
+                self.camera.set_pose(pose);
+            }
+            if self.menu.is_none() {
+                self.camera.apply_input(context.input);
+                self.camera.steer(context.steering);
+            }
+            self.camera.advance(context.elapsed_seconds, ground);
+        }
+        if self.play.as_ref().is_none_or(|play| play.photo.is_none()) {
+            let chosen = context.settings.view_deg;
+            self.camera.set_lens(
+                (chosen != Settings::default().view_deg)
+                    .then(|| (f64::from(chosen).to_radians(), 0.0)),
+            );
+        }
+        let looking = match &self.play {
+            Some(play) => play
+                .photo
+                .as_ref()
+                .map_or(play.controls.is_looking(), Photo::is_looking),
+            None => self.camera.is_looking(),
+        };
+        if looking != self.pointer_captured {
+            self.pointer_captured = looking;
+            context
+                .ports
+                .platform
+                .set_pointer_captured(self.pointer_captured);
+        }
+
+        let error_scale = if self.config.adaptive_detail {
+            self.governor.frame(context.elapsed_seconds)
+        } else {
+            1.0
+        };
+        // Detail far off goes first, then the shadows, which come back when
+        // there is time to spare again.
+        if error_scale > NO_SHADOWS_FROM_SCALE {
+            self.no_shadows_s = SHADOWS_BACK_AFTER_S;
+        } else if error_scale <= 1.0 {
+            self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);
+        }
+        // From higher over the ground than they reach there is nothing for
+        // them to fall on.
+        let above_m = Geodetic::from_ecef(self.camera.eye()).height_m - ground.unwrap_or(0.0);
+        let out_of_reach = above_m > self.shadows_to_m + TALL_M;
+        let shadows_to_m = if self.no_shadows_s > 0.0 || out_of_reach {
+            0.0
+        } else {
+            self.shadows_to_m
+        };
+        self.sky.set_shadows(shadows_to_m);
+        let view = self.camera.view(context.viewport);
+        self.step_season(context);
+        self.inbox.collect(context.ports);
+        self.sea_level_m = self.tide_level_m(context);
+        let sea_level_m = self.sea_level_m;
+        if let Some(terrain) = &mut self.terrain {
+            context.ports.timed("client.terrain", |ports| {
+                terrain.set_tide(ports.render.as_mut(), sea_level_m);
+                terrain.update(ports, &mut self.inbox, &view, error_scale);
+            });
+            let stats = terrain.stats();
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
+            telemetry.gauge("terrain.tiles_waiting", stats.waiting as f64);
+            telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
+        }
+        if let Some(built) = &mut self.built {
+            if self.damage_shown != Some(context.damage.1) {
+                self.damage_shown = Some(context.damage.1);
+                let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
+                if redrawn > 0 {
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!(
+                            "{} things in the world are not as built; {redrawn} tiles drawn again",
+                            context.damage.0.len()
+                        ),
+                    );
+                }
+            }
+            context.ports.timed("client.built", |ports| {
+                built.update(ports, &mut self.inbox, &view, error_scale);
+            });
+            let stats = built.stats();
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("built.tiles_shown", stats.shown as f64);
+            telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
+            telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
+        }
+        if self.is_settled() && !self.announced_settled {
+            self.announced_settled = true;
+            self.settled_at = Some(self.frames);
+            let terrain = self.terrain_stats();
+            let built = self.built_stats();
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!(
+                    "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
+                     built: {} tiles shown to level {}, {} loaded; camera at {:.1} m, ground {:.1} m; \
+                     tile memory {:.0} MB of {:.0} MB allowed \
+                     (terrain {:.0} MB, built {:.0} MB); detail reduced to fit: terrain x{:.2}, built x{:.2}",
+                    self.frames,
+                    terrain.shown,
+                    terrain.finest_level_shown,
+                    terrain.loaded,
+                    built.shown,
+                    built.finest_level_shown,
+                    built.loaded,
+                    place.height_m,
+                    ground.unwrap_or(f64::NAN),
+                    (terrain.bytes + built.bytes) as f64 / 1_048_576.0,
+                    self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0,
+                    terrain.bytes as f64 / 1_048_576.0,
+                    built.bytes as f64 / 1_048_576.0,
+                    f64::from(terrain.coarsened_percent.max(100)) / 100.0,
+                    f64::from(built.coarsened_percent.max(100)) / 100.0
+                ),
+            );
+        }
+        // A frame the interface adapter will not draw is not worth stopping
+        // for; the scene is still shown.
+        let span = context.ports.telemetry.begin_span("client.interface");
+        if let Some(play) = &mut self.play {
+            play.hud.set_crowded(Hud::is_crowded(
+                !context.on_screen.is_empty(),
+                context.viewport,
+            ));
+        }
+        let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
+        self.interpreter.speak(context.settings.language);
+        let interface = if let Some(photo) = picturing {
+            let place = self.camera.pose().position;
+            let hour = context.status.map_or(0.0, |status| {
+                Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours
+            });
+            let mut widgets: Vec<PlacedWidget> = self.credits().into_iter().collect();
+            widgets.extend(photo.widgets(
+                hour,
+                context.world_can_wait(),
+                context.device,
+                &context.settings.keys,
+            ));
+            if !photo.is_taking() {
+                widgets.extend_from_slice(context.on_screen);
+            }
+            self.interpreter.reword(widgets.iter_mut());
+            UiFrame {
+                widgets,
+                ..UiFrame::default()
+            }
+        } else {
+            self.units = context.settings.units;
+            let text_scale = context.settings.text_scale(context.viewport);
+            // The settings are drawn like any other list, in place of one.
+            let settings = self.menu.as_ref().map(|menu| {
+                let mut lines = menu.lines(context.settings);
+                if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
+                    line.insert_str(0, "> ");
+                }
+                for line in &mut lines {
+                    self.interpreter.turn(line);
+                }
+                lines
+            });
+            let set_aside = context
+                .status
+                .zip(settings.as_ref())
+                .map(|(status, lines)| PlayerStatus {
+                    panel: lines.clone(),
+                    prompt: String::new(),
+                    ..status.clone()
+                });
+            let (mut widgets, mut own) = self.interface(
+                &view,
+                context.viewport,
+                place.height_m - ground.unwrap_or(0.0),
+                set_aside.as_ref().or(context.status),
+                context.session,
+                context.snapshot,
+            );
+            if let (Some(lines), true) = (&settings, self.play.is_none()) {
+                own.extend(Hud::new().list_widgets(lines));
+            }
+            Hud::enlarge(&mut own, text_scale);
+            widgets.append(&mut own);
+            let mut interface = UiFrame {
+                widgets,
+                enlarged: text_scale - 1.0,
+                ..UiFrame::default()
+            };
+            if context.settings.contrast {
+                interface.backing = TEXT_BACKING;
+            }
+            interface.widgets.extend_from_slice(context.on_screen);
+            interface
+        };
+        let _ = context.ports.ui.submit(interface);
+        context.ports.telemetry.end_span(span);
+        let sea = self.sea(context);
+        context.ports.render.set_sea(sea);
+        self.under_sea_m = self.depth_of_eye_m(&sea);
+        self.sky.set_under_sea(self.under_sea_m);
+        let light = self
+            .sky
+            .update(context.ports, self.camera.eye(), context.elapsed_seconds);
+        self.sun_rad = light.sun_elevation_rad;
+        let by_light_rad = light.sun_by_light_rad();
+        self.by_light_rad = by_light_rad;
+        self.draw_heavens(context, &light);
+        // Nothing of the sky is seen from under the water.
+        self.grow_plants(context);
+        self.show_small_life(context, self.camera.eye(), by_light_rad);
+        let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
+        let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
+        self.clouds
+            .update(context.ports, eye, elapsed, weather, &light);
+        self.rain.update(context.ports, eye, elapsed, weather);
+        let glow = context.status.map_or(0.0, |status| status.sea_glow);
+        self.wakes.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            (&sea, self.sea_level_m, glow),
+            elapsed,
+        );
+        self.glow.update(context.ports, context.snapshot, eye, glow);
+        let run = context.status.map_or(0.0, |status| status.grunion);
+        if let Some(terrain) = &self.terrain {
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            self.grunion.update(
+                context.ports,
+                eye,
+                (f64::from(run), self.sea_level_m),
+                sea.seconds,
+                &ground_m,
+            );
+            self.kelp
+                .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("sea.kelp", self.kelp.count() as f64);
+            telemetry.gauge("sea.grunion", self.grunion.count() as f64);
+        }
+        self.beacons
+            .update(context.ports, context.snapshot, eye, self.viewed_seconds);
+        self.spouts
+            .update(context.ports, context.snapshot, eye, elapsed);
+        let mut fires = self
+            .built
+            .as_ref()
+            .map(BuiltLayer::fires)
+            .unwrap_or_default();
+        fires.extend(context.snapshot.entities.iter().filter_map(|entity| {
+            let Appearance::Figure {
+                kind, size, dents, ..
+            } = entity.appearance
+            else {
+                return None;
+            };
+            let mut crown = entity.transform.translation;
+            if kind == StandIn::Car && dents.sides()[0] == Dents::WORST {
+                let bonnet = Vec3::new(0.0, size.y * BONNET.0, -size.z * BONNET.1);
+                crown += entity.transform.rotation.rotate(bonnet).as_dvec3();
+                return Some(Fire {
+                    burns: Burns::Engine,
+                    crown,
+                    radius_m: 1.0,
+                });
+            }
+            Some(Fire {
+                burns: match kind {
+                    StandIn::GasLeak => Burns::Unlit,
+                    StandIn::GasFlame => Burns::Gas,
+                    _ => return None,
+                },
+                crown,
+                radius_m: size.y / 3.0,
+            })
+        }));
+        self.flames.update(
+            context.ports,
+            &fires,
+            eye,
+            self.viewed_seconds,
+            weather,
+            by_light_rad,
+        );
+        let sprinklers = self.sprinklers_near(context.status, eye);
+        self.hoses.update(
+            context.ports,
+            (context.snapshot, &sprinklers),
+            eye,
+            self.viewed_seconds,
+            by_light_rad,
+        );
+        let driven = context
+            .status
+            .filter(|status| {
+                matches!(
+                    status.activity,
+                    PlayerActivity::Driving | PlayerActivity::Riding
+                )
+            })
+            .and_then(|status| status.follow);
+        if let Some(terrain) = &self.terrain {
+            let underfoot = self
+                .play
+                .as_ref()
+                .map_or(Underfoot::Paving, |play| play.surroundings.underfoot());
+            self.marks.update(
+                context.ports,
+                (context.status, context.snapshot),
+                underfoot,
+                elapsed,
+                (
+                    &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+                    &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
+                ),
+            );
+        }
+        self.dust.update(
+            context.ports,
+            (context.status, context.snapshot),
+            eye,
+            elapsed,
+            lit(by_light_rad),
+        );
+        self.headlights.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            self.viewed_seconds,
+            driven,
+            Outside {
+                sun_rad: by_light_rad,
+                rain_mm_h: weather.map_or(0.0, |weather| weather.rain_mm_h),
+                signals: context
+                    .status
+                    .map_or(&[], |status| status.signals.as_slice()),
+            },
+        );
+        let wheels = self.wheel_states(context);
+        let seconds = context.play_seconds();
+        self.wheels
+            .update(context.ports, eye, &wheels, by_light_rad);
+        let power = context.status.is_none_or(|status| status.power_on);
+        self.viewed_seconds += elapsed;
+        self.landmarks.update(
+            context.ports,
+            &Moment {
+                eye,
+                seconds: seconds.unwrap_or(self.viewed_seconds),
+                sun_rad: by_light_rad,
+                powered: power,
+            },
+        );
+        if let Some(built) = self.built.as_mut() {
+            built.detail_near(context.ports, &mut self.inbox, eye);
+            let speed_m_s = context.session.escalators.goes_m_s(power);
+            self.escalators
+                .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
+            context.carry_on(self.escalators.carrying(speed_m_s));
+            context
+                .ports
+                .telemetry
+                .gauge("built.escalators", self.escalators.count() as f64);
+        }
+        let stages: Vec<Transform> = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Stage,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| entity.transform)
+            .collect();
+        self.lamps.update(
+            context.ports,
+            Lit {
+                built: self.built.as_mut(),
+                landmarks: &self.landmarks,
+                stages: &stages,
+            },
+            eye,
+            &light,
+            power,
+        );
+        let under = if self.indoors(eye) {
+            Overhead::Room
+        } else if self.is_shaded(light.sun_direction) {
+            Overhead::Shade
+        } else {
+            Overhead::Sky
+        };
+        let opened = self.lamps.eye_opens(under, &light, elapsed);
+        let stops = self
+            .play
+            .as_ref()
+            .and_then(|play| play.photo.as_ref())
+            .map_or(0.0, |photo| photo.stops);
+        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
+        context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
+    }
+}

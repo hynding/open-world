@@ -1,0 +1,396 @@
+//! Meshes, textures and materials as plain data.
+
+use crate::{RenderError, TextureHandle};
+use ow_math::Aabb;
+use ow_math::Vec3;
+
+/// A triangle mesh in its own local space.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MeshData {
+    /// Vertex positions in metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit normals, one per vertex. Empty means the renderer computes them.
+    pub normals: Vec<[f32; 3]>,
+    /// Texture coordinates, one per vertex. Empty means none.
+    pub uvs: Vec<[f32; 2]>,
+    /// Linear colours, one per vertex, each channel 0 to 1. Empty means none.
+    pub colors: Vec<[f32; 4]>,
+    /// Vertex indices, three per triangle, wound anticlockwise seen from outside.
+    pub indices: Vec<u32>,
+}
+
+impl MeshData {
+    /// The number of triangles.
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// The box around every vertex, or `None` for a mesh with no vertices.
+    pub fn bounds(&self) -> Option<Aabb> {
+        Aabb::from_points(self.positions.iter().map(|p| Vec3::from_array(*p)))
+    }
+
+    /// Checks that the mesh is internally consistent, so adapters do not each
+    /// have to repeat the checks.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let vertices = self.positions.len();
+        let invalid = |why: String| Err(RenderError::InvalidData(why));
+        if vertices == 0 {
+            return invalid("mesh has no vertices".to_owned());
+        }
+        if !self.indices.len().is_multiple_of(3) {
+            return invalid(format!(
+                "index count {} is not a multiple of three",
+                self.indices.len()
+            ));
+        }
+        for (name, len) in [
+            ("normals", self.normals.len()),
+            ("uvs", self.uvs.len()),
+            ("colors", self.colors.len()),
+        ] {
+            if len != 0 && len != vertices {
+                return invalid(format!("{name} has {len} entries for {vertices} vertices"));
+            }
+        }
+        if let Some(bad) = self.indices.iter().find(|i| **i as usize >= vertices) {
+            return invalid(format!(
+                "index {bad} is past the last vertex {}",
+                vertices - 1
+            ));
+        }
+        if self.positions.iter().flatten().any(|v| !v.is_finite()) {
+            return invalid("a vertex position is not finite".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// How the bytes of a texture are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureFormat {
+    /// Four bytes per pixel, colour stored with the sRGB curve.
+    Rgba8Srgb,
+    /// Four bytes per pixel, values stored linearly, for data such as normals.
+    Rgba8Linear,
+}
+
+/// Uncompressed pixels ready to upload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureData {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The layout of `pixels`.
+    pub format: TextureFormat,
+    /// The pixels, row by row from the top, four bytes each.
+    pub pixels: Vec<u8>,
+    /// Repeat the texture outside 0 to 1 instead of clamping its edge.
+    pub repeat: bool,
+}
+
+impl TextureData {
+    /// Checks that the pixel buffer matches the stated size.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let expected = u64::from(self.width) * u64::from(self.height) * 4;
+        if self.width == 0 || self.height == 0 {
+            return Err(RenderError::InvalidData(
+                "texture has zero width or height".to_owned(),
+            ));
+        }
+        if self.pixels.len() as u64 != expected {
+            return Err(RenderError::InvalidData(format!(
+                "texture {}x{} needs {expected} bytes but has {}",
+                self.width,
+                self.height,
+                self.pixels.len()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The most trains of ripples one material may have.
+pub const MAX_RIPPLES: usize = 8;
+
+/// One train of waves that crosses a surface and tilts it, without moving
+/// it: how water is made to glint. The surface's texture coordinates say
+/// where on it a point is, so it needs them.
+///
+/// At texture coordinates (u, v) and `t` seconds the surface rises along
+/// the way the train travels by `steepness` times the cosine of
+/// `phase_rad` + 2 pi (`turns[0]` u + `turns[1]` v - t / `period_s`),
+/// in metres for each metre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ripple {
+    /// Waves in one unit of each texture coordinate. The train travels the
+    /// way these point. Whole numbers join up at the edges of a unit.
+    pub turns: [f32; 2],
+    /// The slope of the steepest part, in metres up for each metre along,
+    /// 0 to 1.
+    pub steepness: f32,
+    /// The time from one crest to the next, in seconds, above 0.
+    pub period_s: f32,
+    /// Where in its cycle the train is at (0, 0) at time zero, in radians.
+    pub phase_rad: f32,
+}
+
+/// The most trains of swell one material may have.
+pub const MAX_SWELL: usize = 4;
+
+/// One train of waves that crosses a surface and moves it up and down, as
+/// far as [`crate::SeaDesc::swell_m`] says.
+///
+/// At texture coordinates (u, v) and `t` seconds the surface stands
+/// `share` times the sea's `swell_m` times the sine of `phase_rad` + 2 pi
+/// (`turns[0]` u + `turns[1]` v - t / `period_s`) over where it is made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Swell {
+    /// Waves in one unit of each texture coordinate. The train travels the
+    /// way these point. Whole numbers join up at the edges of a unit.
+    pub turns: [f32; 2],
+    /// The height of a crest, in metres for each metre of the sea's
+    /// `swell_m`, 0 to 1.
+    pub share: f32,
+    /// The time from one crest to the next, in seconds, above 0.
+    pub period_s: f32,
+    /// Where in its cycle the train is at (0, 0) at time zero, in radians.
+    pub phase_rad: f32,
+}
+
+/// The fine pattern of ground seen from near, which no picture of it from
+/// above can show: blades of grass where the base colour is greener than it
+/// is red, and grains and clods of soil elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grain {
+    /// How many metres of the surface one unit of u and one of v are.
+    pub metres_per_uv: [f32; 2],
+    /// The most the pattern makes the base colour darker or lighter, as a
+    /// share of it, 0 to 1.
+    pub depth: f32,
+    /// How far from the camera the pattern starts to be left out, and where
+    /// it is gone, in metres.
+    pub fades_m: [f32; 2],
+}
+
+/// A physically based surface, following the glTF material model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialDesc {
+    /// Base colour as linear red, green, blue and alpha, each 0 to 1.
+    pub base_color: [f32; 4],
+    /// An image multiplied into the base colour.
+    pub base_color_texture: Option<TextureHandle>,
+    /// 0 for a non-metal, 1 for a metal.
+    pub metallic: f32,
+    /// 0 for a mirror, 1 for fully rough.
+    pub roughness: f32,
+    /// Light the surface gives off, as linear red, green and blue.
+    pub emissive: [f32; 3],
+    /// An image multiplied into the light given off, at the same texture
+    /// coordinates as the base colour's.
+    pub emissive_texture: Option<TextureHandle>,
+    /// Draw at full brightness, ignoring lights.
+    pub unlit: bool,
+    /// Draw both faces of each triangle.
+    pub double_sided: bool,
+    /// Blend with what is behind using the alpha channel.
+    pub alpha_blend: bool,
+    /// Treats the surface as nearer the camera than it is when deciding
+    /// what hides what, by this fraction of its distance. A thin thing lying
+    /// on another surface, such as a road on the ground or a marking on a
+    /// road, sets a small value such as 0.002 so it does not flicker or sink
+    /// where the two surfaces nearly coincide. 0 for none; values are
+    /// expected between 0 and 0.1.
+    pub depth_bias_fraction: f32,
+    /// Trains of waves that tilt the surface as they cross it, at most
+    /// [`MAX_RIPPLES`]. Where they are too small to be made out they make
+    /// the surface rougher instead. Time is [`crate::SeaDesc::seconds`]. A
+    /// renderer that cannot do this leaves the surface flat.
+    pub ripples: Vec<Ripple>,
+    /// Trains of waves that lift the surface along its normals as they
+    /// cross it, at most [`MAX_SWELL`]. A renderer that cannot do this
+    /// leaves the surface where it is made.
+    pub swell: Vec<Swell>,
+    /// The most the swell may lift the surface where a vertex colour's
+    /// alpha is 1, in metres, and in proportion where it is less: water
+    /// gets shallow toward the shore. On a material with swell, that alpha
+    /// says only this and the vertex colours are not drawn. A mesh without
+    /// colours has this much room everywhere.
+    pub swell_room_m: f32,
+    /// How far from the camera the swell starts to be left out, and where
+    /// it is gone, in metres.
+    pub swell_fades_m: [f32; 2],
+    /// The fine pattern of ground seen from near. A renderer that cannot do
+    /// this, or that has a material with waves as well, leaves it out.
+    pub grain: Option<Grain>,
+    /// How far a strong wind moves the surface where a vertex colour's alpha
+    /// is 1, in metres, and in proportion where it is less: leaves sway and
+    /// the foot of a trunk does not. That alpha then says only this. The
+    /// wind is [`crate::SeaDesc::wind`]. 0 for what stands still. A renderer
+    /// that cannot do this, or that has a material with waves as well, leaves
+    /// the surface where it is made.
+    pub sway_m: f32,
+    /// Drawn as if there were no fog, however far off it is: for the sun, the
+    /// moon and the stars.
+    pub beyond_fog: bool,
+}
+
+impl Default for MaterialDesc {
+    fn default() -> Self {
+        Self {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            base_color_texture: None,
+            metallic: 0.0,
+            roughness: 0.8,
+            emissive: [0.0, 0.0, 0.0],
+            emissive_texture: None,
+            unlit: false,
+            double_sided: false,
+            alpha_blend: false,
+            depth_bias_fraction: 0.0,
+            ripples: Vec::new(),
+            swell: Vec::new(),
+            swell_room_m: 0.0,
+            swell_fades_m: [1_000.0, 2_000.0],
+            grain: None,
+            sway_m: 0.0,
+            beyond_fog: false,
+        }
+    }
+}
+
+impl MaterialDesc {
+    /// A plain, rough, non-metal surface of one colour.
+    pub fn colored(base_color: [f32; 4]) -> Self {
+        Self {
+            base_color,
+            ..Self::default()
+        }
+    }
+
+    /// Checks that the ripples and the swell are few enough, and that they,
+    /// the grain and the sway make sense.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        if self.ripples.len() > MAX_RIPPLES {
+            return Err(RenderError::InvalidData(format!(
+                "a material has {} trains of ripples and may have {MAX_RIPPLES}",
+                self.ripples.len()
+            )));
+        }
+        let sound = |ripple: &Ripple| {
+            ripple.turns.iter().all(|turns| turns.is_finite())
+                && (0.0..=1.0).contains(&ripple.steepness)
+                && ripple.period_s.is_finite()
+                && ripple.period_s > 0.0
+                && ripple.phase_rad.is_finite()
+        };
+        if !self.ripples.iter().all(sound) {
+            return Err(RenderError::InvalidData(
+                "a train of ripples has a number that cannot be".to_owned(),
+            ));
+        }
+        if self.swell.len() > MAX_SWELL {
+            return Err(RenderError::InvalidData(format!(
+                "a material has {} trains of swell and may have {MAX_SWELL}",
+                self.swell.len()
+            )));
+        }
+        let sound = |swell: &Swell| {
+            swell.turns.iter().all(|turns| turns.is_finite())
+                && (0.0..=1.0).contains(&swell.share)
+                && swell.period_s.is_finite()
+                && swell.period_s > 0.0
+                && swell.phase_rad.is_finite()
+        };
+        let [from, to] = self.swell_fades_m;
+        if !self.swell.iter().all(sound)
+            || !self.swell_room_m.is_finite()
+            || self.swell_room_m < 0.0
+            || !(from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
+        {
+            return Err(RenderError::InvalidData(
+                "the swell of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        let is_sound = self.grain.is_none_or(|grain| {
+            let [from, to] = grain.fades_m;
+            grain
+                .metres_per_uv
+                .iter()
+                .all(|metres| metres.is_finite() && *metres > 0.0)
+                && (0.0..=1.0).contains(&grain.depth)
+                && (from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
+        });
+        if !is_sound {
+            return Err(RenderError::InvalidData(
+                "the grain of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        if !self.sway_m.is_finite() || self.sway_m < 0.0 {
+            return Err(RenderError::InvalidData(
+                "a material sways by a distance that cannot be".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle() -> MeshData {
+        MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            indices: vec![0, 1, 2],
+            ..MeshData::default()
+        }
+    }
+
+    #[test]
+    fn a_simple_triangle_is_valid_and_bounded() {
+        let mesh = triangle();
+        assert_eq!(mesh.validate(), Ok(()));
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.bounds().unwrap().max, Vec3::new(1.0, 2.0, 0.0));
+    }
+
+    #[test]
+    fn inconsistent_meshes_are_rejected() {
+        assert!(MeshData::default().validate().is_err());
+        let mut bad_index = triangle();
+        bad_index.indices = vec![0, 1, 3];
+        assert!(bad_index.validate().is_err());
+        let mut bad_count = triangle();
+        bad_count.indices = vec![0, 1];
+        assert!(bad_count.validate().is_err());
+        let mut bad_normals = triangle();
+        bad_normals.normals = vec![[0.0, 0.0, 1.0]];
+        assert!(bad_normals.validate().is_err());
+        let mut not_finite = triangle();
+        not_finite.positions[0][1] = f32::NAN;
+        assert!(not_finite.validate().is_err());
+    }
+
+    #[test]
+    fn texture_size_must_match_its_pixels() {
+        let good = TextureData {
+            width: 2,
+            height: 2,
+            format: TextureFormat::Rgba8Srgb,
+            pixels: vec![0; 16],
+            repeat: false,
+        };
+        assert_eq!(good.validate(), Ok(()));
+        assert!(
+            TextureData {
+                pixels: vec![0; 15],
+                ..good.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(TextureData { width: 0, ..good }.validate().is_err());
+    }
+}

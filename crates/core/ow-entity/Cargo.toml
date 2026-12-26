@@ -1,0 +1,13 @@
+[package]
+name = "ow-entity"
+description = "The project's own entity and component store."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

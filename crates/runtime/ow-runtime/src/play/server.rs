@@ -1,0 +1,3344 @@
+//! The server side of play.
+
+use super::{GroundPorts, GroundTiles, MakeTiles};
+use crate::car_mesh::{drawn_size, is_electric};
+use crate::sea::sea_map;
+use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
+use ow_built::{Building, Roof};
+use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
+use ow_entity::Entity;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DQuat, DVec3, Transform, Vec3};
+use ow_ocean::Ocean;
+use ow_port_net::{Delivery, PeerId};
+use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_port_script::ScriptValue;
+use ow_port_telemetry::Severity;
+use ow_rules::RuleSet;
+use ow_scenario::{Activity, Observation, Runner, Scenario, ScenarioEvent};
+use ow_session::{
+    Appearance, CarLook, Neighbour, NetId, PlayerActivity, PlayerStatus, PrimitiveShape, SaveGame,
+    ServerArea, StandIn,
+};
+use ow_vehicles::{Car, CarControls, CarRules, CarView, WHEELS, WheelContact};
+use std::collections::BTreeMap;
+
+mod aboard;
+mod beast;
+mod bench;
+mod breach;
+mod brigade;
+mod course;
+pub(crate) mod craft;
+mod damage;
+mod eclipses;
+mod equipment;
+mod escalators;
+mod fetch;
+mod fire;
+mod fishing;
+mod footing;
+mod garage;
+mod grunion;
+mod handover;
+mod haul;
+mod haulout;
+mod hydrants;
+mod kept;
+mod kerb;
+mod ladders;
+mod landmarks;
+mod lifts;
+mod medics;
+mod noise;
+mod pet;
+mod phone;
+mod power;
+mod quake;
+mod ragdoll;
+mod replay;
+mod rescue;
+mod rides;
+mod script;
+mod stage;
+mod struck;
+mod surf;
+mod surge;
+mod swell;
+mod thicket;
+pub(crate) mod town;
+pub(crate) use town::KEEPER_COLOR;
+mod traffic;
+pub(in crate::play) use damage::{Post, posts_of};
+mod charging;
+mod open_ground;
+mod pads;
+mod scooters;
+mod skateboard;
+mod slide;
+mod snakes;
+mod trains;
+mod trams;
+pub(crate) use traffic::road_marks;
+mod dig;
+mod gas;
+mod trail;
+mod volley;
+mod water_mains;
+pub(crate) mod weather;
+mod wildlife;
+
+pub use bench::BenchWatch;
+pub use brigade::BrigadeWatch;
+pub use charging::ChargingWatch;
+pub use craft::CraftWatch;
+use craft::{Air, CraftUnit, GearRules};
+pub use damage::DamageWatch;
+pub use dig::DigWatch;
+pub use equipment::EquipmentWatch;
+pub use fire::Ignite;
+pub use fishing::FishingWatch;
+pub use gas::{GasWatch, LeakGas};
+pub use haul::HaulWatch;
+pub use haulout::HauloutWatch;
+pub use hydrants::HydrantWatch;
+pub use kerb::KerbWatch;
+pub use lifts::LiftWatch;
+pub use medics::{MedicsWatch, TakeIll};
+pub use noise::NoiseWatch;
+use ow_economy::EconomyRules;
+use ow_inventory::Inventory;
+use ow_sky::WorldTime;
+use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
+pub use pet::PetWatch;
+pub use phone::CabStop;
+pub use power::{Blackout, PowerWatch};
+pub use quake::{QuakeWatch, Shake};
+pub use rescue::{GetIntoTrouble, RescueWatch};
+pub use rides::WheelWatch;
+pub use scooters::ScooterWatch;
+pub use script::HOST_FUNCTIONS;
+pub use slide::{SlideWatch, Slip};
+pub use snakes::SnakeWatch;
+pub use surf::SurfWatch;
+pub use surge::{Flood, SurgeWatch, TsunamiWave};
+pub use thicket::ThicketWatch;
+pub use town::{
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, Seek,
+    StreetWatch, StrikeWatch,
+};
+use town::{Panel, Town};
+pub use traffic::{TrafficWatch, WorksWatch};
+pub use trains::TrainWatch;
+pub use trams::TramWatch;
+pub use volley::{PlacedCourt, VolleyWatch};
+pub use water_mains::BurstMain;
+use weather::DEFAULT_START;
+pub use weather::TimeRules;
+pub use wildlife::WildlifeWatch;
+
+/// The layer holding terrain tiles.
+const TERRAIN_LAYER: &str = "terrain";
+/// The layer holding buildings and roads.
+const BUILT_LAYER: &str = "built";
+/// The radius used to turn angles on the globe into metres for the sea's map.
+const EARTH_RADIUS_M: f64 = 6_378_137.0;
+/// The pull of gravity in metres per second squared.
+const GRAVITY_M_S2: f64 = 9.806_65;
+/// How near a player must be to a car to get in, in metres.
+const CAR_REACH_M: f64 = 3.5;
+/// The fastest a car may be moving for its driver to get out, in metres per second.
+const EXIT_SPEED_M_S: f32 = 2.5;
+/// Where the driver stands after getting out, to the left of the balance point, in metres.
+const EXIT_SIDE_M: f32 = 1.9;
+/// How many players stand abreast in each row behind the start.
+const JOINING_ROW: usize = 4;
+/// The gap between players abreast at the start, in metres.
+const JOINING_ABREAST_M: f64 = 1.5;
+/// The gap between rows of players at the start, in metres.
+const JOINING_ROWS_APART_M: f64 = 1.6;
+/// How far ahead and to the right of the player the car is parked, in metres.
+const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
+/// How far from the walls of buildings its middle is, in metres.
+const CAR_ROOM_M: f64 = 2.6;
+/// Where the middle of the crates and balls is, as for the car, and how far
+/// from the walls of buildings that is, in metres.
+const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
+const LOOSE_ROOM_M: f64 = 2.2;
+/// How far from the lines of a volleyball court both are, in metres, and how
+/// far off and in what steps a place clear of the courts is looked for.
+const COURT_ROOM_M: f64 = 3.0;
+const COURT_STEP_M: f64 = 2.0;
+const COURT_TRIES: u32 = 30;
+/// How far over the level of the sea waves reach, in metres.
+const SEA_REACHES_M: f64 = 0.9;
+/// Buildings that start farther north or south than this from where something
+/// is put out are not in its way, in degrees: some 550 m.
+const NEAR_BUILDING_DEG: f64 = 0.005;
+/// How near a player must be to a loose object to kick it, in metres.
+const KICK_REACH_M: f64 = 2.2;
+/// The speed a kick gives an object, in metres per second.
+const KICK_SPEED_M_S: f32 = 5.0;
+/// How far off the ground a player lying down is drawn, in metres.
+const LYING_LIFT_M: f64 = 0.2;
+/// How far to the left of a car the player who saved at its wheel wakes,
+/// in metres.
+const WAKE_BESIDE_CAR_M: f64 = 2.5;
+/// The distance the physics origin may lag behind the players, in metres.
+const ORIGIN_LAG_M: f64 = 1_500.0;
+/// The distance over which the slope of the terrain is measured, in metres.
+const SLOPE_SPAN_M: f64 = 1.0;
+/// The lowest a wheel ray may point, as the cosine of its angle from straight down.
+const MIN_WHEEL_DOWN: f64 = 0.2;
+/// How fast a player who starts aloft is already falling, in metres per second.
+const FREEFALL_START_M_S: f64 = 12.0;
+/// How far above the terrain a first footing looks for something to stand
+/// on, and for a roof overhead, in metres.
+const FOOTING_REACH_M: f64 = 400.0;
+/// How high a floor may stand above the terrain and still be where
+/// someone starting under a roof is put, in metres. The roof is looked for
+/// from this far above that floor.
+const FOOTING_STEP_M: f64 = 1.0;
+/// A roof nearer than this above the place it is looked for from is the
+/// inside of something solid, not a room, in metres.
+const FOOTING_INSIDE_M: f64 = 0.01;
+/// How many ticks someone who should stand on a deck waits for it to be
+/// there, before they are put on whatever is. An adapter may not show a
+/// deck before its first step.
+const DECK_WAIT_TICKS: u32 = 5;
+/// A person's colour: a blue jacket.
+const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
+/// The car's colour: red.
+pub(crate) const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
+/// The colours of what stands ready for players and never drives by itself.
+pub(crate) const OWN_COLORS: [[f32; 4]; 3] = [CAR_COLOR, craft::BIKE_COLOR, craft::BICYCLE_COLOR];
+
+/// How far the origin is from a wall that goes from one place to another, all
+/// in metres east and north.
+fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
+    let way = (to.0 - from.0, to.1 - from.1);
+    let along = -(from.0 * way.0 + from.1 * way.1);
+    let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
+    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+}
+
+/// Whether a place is inside the outline of a building or this near it, in
+/// metres.
+fn is_within(place: Geodetic, building: &Building, near_m: f64) -> bool {
+    let is_far = building.footprint.first().is_none_or(|corner| {
+        let away_deg = corner.latitude_deg - place.latitude_rad.to_degrees();
+        away_deg.abs() >= NEAR_BUILDING_DEG
+    });
+    if is_far {
+        return false;
+    }
+    let frame = LocalFrame::at(place);
+    let corners: Vec<(f64, f64)> = building
+        .footprint
+        .iter()
+        .map(|corner| {
+            let at = frame.to_local(
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, place.height_m)
+                    .to_ecef(),
+            );
+            (at.x, -at.z)
+        })
+        .collect();
+    let mut walls = corners.iter().zip(corners.iter().cycle().skip(1));
+    town::inside(&corners, (0.0, 0.0))
+        || walls.any(|(from, to)| origin_from_wall_m(*from, *to) < near_m)
+}
+
+/// How a play session starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayConfig {
+    /// Where players start: latitude and longitude. The height is found
+    /// from the ground.
+    pub start: Geodetic,
+    /// The compass direction players face at the start, in radians.
+    pub heading_rad: f64,
+    /// The world state to stand on.
+    pub state: String,
+    /// The scenario each player follows.
+    pub scenario: Scenario,
+    /// What tells this build of the application from another, kept in
+    /// recordings: a version, a revision and a processor, say.
+    pub build: String,
+    /// Rules laid over the presets, under the scenario's own.
+    pub rules: RuleSet,
+    /// Start from the arcade presets rather than the realistic ones.
+    pub arcade: bool,
+    /// The sea.
+    pub ocean: Ocean,
+    /// Start players this far above the ground, in metres, already
+    /// falling, rather than standing on it.
+    pub aloft_m: Option<f64>,
+    /// About how high the thing the start stands on is, in metres above
+    /// the ellipsoid, when it is not the ground: the deck of a pier, or a
+    /// bridge. `None` starts on the ground, on a roof with nothing under
+    /// it, or on the floor indoors.
+    pub deck_m: Option<f64>,
+    /// The moment the session starts at. The sun, the shops' hours, how
+    /// many people are out and the weather all follow the clock from here.
+    pub start_time: WorldTime,
+    /// The climate the weather is drawn from.
+    pub climate: Climate,
+    /// What players start with besides the usual: items, by what the
+    /// catalogue calls them, and how many of each. What can be held or worn
+    /// is in the hand or on them, the last named where two would be.
+    pub carries: Vec<(String, u32)>,
+    /// The seed of the weather. Equal seeds give equal weather.
+    pub weather_seed: u64,
+    /// Wait each tick for the map tiles asked for so far, so that the
+    /// ground arrives on the same tick every time the session is run. A
+    /// session that is recorded or played back needs it.
+    pub lockstep: bool,
+    /// Keep a recording of the session as a resource of the server's
+    /// world. Recording turns `lockstep` on.
+    pub record: bool,
+    /// A saved game to carry on from: its place, moment, belongings and
+    /// damage take the place of the start. A session carried on from a
+    /// save is not recorded.
+    pub load: Option<SaveGame>,
+    /// The part of the map this server looks after, when several share
+    /// it. `None` for a server that has the whole map.
+    pub area: Option<ServerArea>,
+    /// The other servers of the map, to hand players to.
+    pub neighbours: Vec<Neighbour>,
+    /// The big wheels of the world, for players to ride.
+    pub wheels: Vec<crate::PlacedWheel>,
+    /// The landmarks of the world, for players to come up against.
+    pub landmarks: Vec<crate::PlacedLandmark>,
+    /// The volleyball courts of the world, for people to play on.
+    pub courts: Vec<PlacedCourt>,
+    /// Where cabs that are called go.
+    pub cab_stops: Vec<CabStop>,
+}
+
+impl PlayConfig {
+    /// The blocks of the map that wheels and landmarks stand in place of.
+    fn cleared(&self) -> Vec<crate::Cleared> {
+        crate::landmarks::cleared_by(&self.wheels, &self.landmarks)
+    }
+
+    /// Free play at a place, with realistic rules and a calm sea.
+    pub fn free_play(start: Geodetic, heading_rad: f64) -> Self {
+        Self {
+            start,
+            heading_rad,
+            state: "base".to_owned(),
+            build: String::new(),
+            scenario: Scenario {
+                id: "free-play".to_owned(),
+                title: "Free play".to_owned(),
+                ..Scenario::default()
+            },
+            rules: RuleSet::new(),
+            arcade: false,
+            // The weather raises its waves, by the "sea" rules.
+            ocean: Ocean::calm(0.0),
+            aloft_m: None,
+            deck_m: None,
+            start_time: DEFAULT_START,
+            climate: Climate::santa_monica(),
+            carries: Vec::new(),
+            weather_seed: 0,
+            lockstep: false,
+            record: false,
+            load: None,
+            area: None,
+            neighbours: Vec::new(),
+            wheels: Vec::new(),
+            landmarks: Vec::new(),
+            courts: Vec::new(),
+            cab_stops: Vec::new(),
+        }
+    }
+
+    /// Moves the start to an hour of the local solar day, 0 to 24, on the
+    /// start's own date.
+    pub fn set_local_hour(&mut self, hour: f64) {
+        let offset_h = self.climate.longitude_deg / 15.0;
+        let local = self.start_time.unix_seconds + offset_h * 3_600.0;
+        let midnight = (local / 86_400.0).floor() * 86_400.0;
+        self.start_time = WorldTime::from_unix_seconds(
+            midnight + hour.rem_euclid(24.0) * 3_600.0 - offset_h * 3_600.0,
+        );
+    }
+}
+
+struct Player {
+    entity: Entity,
+    net_id: NetId,
+    character: Character,
+    /// Where the feet are: latitude, longitude and height.
+    place: Geodetic,
+    body: Option<BodyId>,
+    /// The index of the car being driven.
+    driving: Option<usize>,
+    /// The index of the aeroplane, boat or motorcycle being ridden.
+    riding: Option<usize>,
+    /// How the player is in the air, when it is more than a jump.
+    air: Option<Air>,
+    gear_presses: u32,
+    grapple_presses: u32,
+    choice_presses: u32,
+    bag_presses: u32,
+    push_presses: u32,
+    phone_presses: u32,
+    phone: phone::Phone,
+    strike_presses: u32,
+    /// The second of play from which their spade is out of the ground again.
+    digs_from_s: f64,
+    /// What hurts, and the player's blows and guard.
+    fighter: town::Fighter,
+    /// Whom they have hold of, by the number the town knows them by.
+    holds: Option<u64>,
+    /// Whether they still ask to keep hold of them.
+    keeps_hold: bool,
+    /// The loose thing they carry in both arms.
+    lifts: Option<haul::Load>,
+    /// The errand they are on.
+    errand: Option<town::Errand>,
+    /// What people think of them.
+    regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
+    /// Paint on them: its colour, and the second of play it comes off.
+    painted: Option<([f32; 4], f64)>,
+    /// The attention of the law the player has drawn.
+    attention: ow_agents::Attention,
+    /// What the player carries, and their money.
+    inventory: Inventory,
+    /// What the player has open in front of them.
+    panel: Panel,
+    /// Fuel in the jetpack's tank, in kilograms.
+    tank_kg: f64,
+    /// Height above the ground or the sea, in metres.
+    above_m: f32,
+    /// Speed upward, in metres per second.
+    climb_m_s: f32,
+    /// Speed over the ground, in metres per second.
+    speed_m_s: f32,
+    runner: Runner,
+    use_presses: u32,
+    footsteps: u32,
+    landings: u32,
+    splashes: u32,
+    world_known: bool,
+    /// About how high the deck or the floor they are to be put on is, in
+    /// metres above the ellipsoid, if that is known.
+    deck_m: Option<f64>,
+    /// How many ticks they have waited for that deck.
+    deck_waited: u32,
+    /// True from when they are handed over in or on a vehicle until it
+    /// is put under them.
+    awaits_vehicle: bool,
+    /// What has happened in the scenario and has not been told yet.
+    news: Vec<ScenarioEvent>,
+    /// What the scenario's script keeps for this player, by name.
+    kept: BTreeMap<String, ScriptValue>,
+    /// Whether the scenario's script says the step in progress is done.
+    script_done: bool,
+    /// The step the script was last told about; it starts at the first.
+    script_step: Option<usize>,
+    /// Something the script said, and the second of play it is shown until.
+    said: Option<(String, f64)>,
+    /// The wave the player is riding, if they are on one.
+    surf: Option<ow_ocean::Ride>,
+    /// The car of a big wheel they are in, if they are in one.
+    seat: Option<rides::Seat>,
+    /// The place on a train they are in, if they are in one.
+    berth: Option<trains::Berth>,
+    /// The share of their speed that the weight of their bag leaves them.
+    bag_pace: f64,
+    /// The bench they sit on, if they do.
+    sits: Option<bench::Sits>,
+    /// The bus they ride, if they ride one.
+    bus: Option<traffic::BusSeat>,
+    /// The lift they ride, if they ride one.
+    hoist: Option<lifts::LiftRide>,
+    /// The film they are or were in last.
+    extra: Option<town::Extra>,
+    /// The number of the last wave they caught: nobody catches the same
+    /// wave twice.
+    surfed: Option<i64>,
+    sprinting: bool,
+    /// Whether the player is on their feet or knocked down.
+    composure: ow_agents::Composure,
+    /// A fall that has not begun yet.
+    fall: Option<ragdoll::Fall>,
+    /// Their parts while they lie limp or get up from it.
+    ragdoll: Option<ragdoll::Ragdoll>,
+}
+
+impl Player {
+    /// The share of their usual speed they can move at, 0 to 1: taking
+    /// someone along slows a player as a raised guard does, and so do a load
+    /// and a heavy bag.
+    fn pace(&self, strike: &ow_bodies::StrikeRules) -> f64 {
+        let grip = if self.holds.is_some() {
+            strike.guard_pace.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let load = self.lifts.as_ref().map_or(1.0, |load| load.pace);
+        self.fighter.pace(strike) * grip * load * self.bag_pace
+    }
+}
+
+struct CarUnit {
+    car: Car,
+    body: BodyId,
+    entity: Entity,
+    net_id: NetId,
+    driver: Option<PeerId>,
+    place: Geodetic,
+    /// The compass direction the car faces, in radians.
+    heading_rad: f64,
+    /// The share of its strength the car has left, 0 to 1.
+    health: f64,
+    /// How much of its strength blows on its front, back, left and right have taken,
+    /// each 0 or more.
+    blows: [f64; 4],
+    /// What colour it is.
+    look: CarLook,
+    /// Whether it is electric.
+    electric: bool,
+    /// What it stands on.
+    ground: ow_terrain::Ground,
+    /// How full its tank or its battery is, 0 to 1.
+    fuel: f64,
+    /// The charging that is under way.
+    charging: Option<charging::Charging>,
+    /// How far its engine, brakes and tyres have been made better.
+    stages: ow_vehicles::TuneStages,
+    /// True while a mending that has been paid for is under way.
+    mending: bool,
+    /// True once the car has been driven off to a neighbouring server.
+    /// Its place in the list is kept, so that the numbers other cars are
+    /// known by stay good, and the next car to arrive takes it.
+    gone: bool,
+}
+
+struct Prop {
+    body: BodyId,
+    entity: Entity,
+    mass_kg: f32,
+}
+
+/// What is kept of a player who left, for when they come back.
+struct Parked {
+    place: Geodetic,
+    /// How high they stood, in metres above the ellipsoid, if they did.
+    deck_m: Option<f64>,
+    facing_rad: f64,
+    health: f64,
+    /// What hurt. A player from a neighbouring server arrives sound.
+    injuries: ow_bodies::Injuries,
+    inventory: Inventory,
+    /// The errand they were on.
+    errand: Option<town::Errand>,
+    /// What people think of them.
+    regard: ow_agents::Regard,
+    /// The houses they own.
+    homes: Vec<ow_session::KeptHome>,
+    /// Whoever they had along where they came from, until they are put out
+    /// beside them here.
+    brings: Vec<ow_session::KeptCompanion>,
+    /// The car they were driving, to be put back at its wheel.
+    car: Option<usize>,
+    /// The car a neighbouring server handed over with them, to be put
+    /// down under them.
+    brought: Option<ow_session::HandedCar>,
+    /// What a neighbouring server handed over with them that they were
+    /// riding, to be put under them.
+    rode: Option<ow_session::HandedRide>,
+    /// The second of play after which it is kept no longer.
+    until_s: f64,
+    /// Whether a neighbouring server handed them over.
+    handed: bool,
+}
+
+/// A loose thing to put down: metres ahead, metres right, its solid shape,
+/// its drawn size in metres, its colour, its drawn shape and its density in
+/// kilograms per cubic metre.
+type LooseThing = (f64, f64, Shape, Vec3, [f32; 4], PrimitiveShape, f32);
+
+/// What a character or a wheel can find out about the world.
+struct Around<'a> {
+    frame: LocalFrame,
+    ground: &'a GroundTiles,
+    physics: &'a dyn PhysicsPort,
+    ocean: &'a Ocean,
+    /// How the water runs while the sea rises or falls.
+    inflow: &'a surge::Inflow,
+    seconds: f64,
+    ignore: Option<BodyId>,
+    rules: &'a CharacterRules,
+    /// Where the people who stand in a walker's way are, in
+    /// Earth-centred metres.
+    people: &'a [DVec3],
+    /// The ladders that are about.
+    ladders: &'a [ow_built::Ladder],
+    /// The escalators that are about, and how fast they go along the slope, in metres
+    /// per second.
+    escalators: (&'a [ow_built::Escalator], f64),
+}
+
+impl Around<'_> {
+    /// How far above a height over the frame's middle the underside of a
+    /// roof or a ceiling is, in metres, if there is one within reach.
+    /// Nothing is reported from inside something solid.
+    fn roof_above_m(&self, height_m: f64, reach_m: f64) -> Option<f64> {
+        if !self.physics.capabilities().collisions {
+            return None;
+        }
+        let from = self.frame.to_world(DVec3::new(0.0, height_m, 0.0));
+        let hit = self
+            .physics
+            .raycast(from, self.frame.up.as_vec3(), reach_m, self.ignore)?;
+        (hit.distance_m > FOOTING_INSIDE_M).then_some(hit.distance_m)
+    }
+
+    /// What the physics adapter has in the way of a move.
+    fn sweep_solid(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+        self.sweep_body(feet, motion).map(|(blocked, _)| blocked)
+    }
+
+    /// What the physics adapter has in the way of a move, and which
+    /// body it is.
+    fn sweep_body(&self, feet: DVec3, motion: DVec3) -> Option<(Blocked, BodyId)> {
+        // The body from step height up, so kerbs and low steps do not block.
+        let radius = self.rules.radius_m;
+        let lift = self.rules.step_height_m;
+        let half = ((self.rules.height_m - lift) * 0.5 - radius).max(0.01);
+        let middle = feet + DVec3::new(0.0, lift + half + radius, 0.0);
+        let body = Shape::Capsule {
+            half_height_m: half as f32,
+            radius_m: radius as f32,
+        };
+        self.sweep_shape(&body, middle, self.frame.orientation(), motion)
+    }
+
+    /// What the physics adapter has in the way of a shape that is moved
+    /// from `middle` in the frame, turned as `rotation` in the world says.
+    fn sweep_shape(
+        &self,
+        shape: &Shape,
+        middle: DVec3,
+        rotation: DQuat,
+        motion: DVec3,
+    ) -> Option<(Blocked, BodyId)> {
+        if !self.physics.capabilities().shape_casts {
+            return None;
+        }
+        let distance = motion.length();
+        if distance <= f64::EPSILON {
+            return None;
+        }
+        let from = Transform::from_translation(self.frame.to_world(middle))
+            .with_rotation(rotation.as_quat());
+        let direction = self.frame.direction_to_world(motion).as_vec3();
+        let hit = self
+            .physics
+            .cast_shape(shape, from, direction, distance, self.ignore)?;
+        Some((
+            Blocked {
+                distance_m: hit.distance_m,
+                normal: self
+                    .frame
+                    .direction_to_local(hit.normal.as_dvec3())
+                    .as_vec3(),
+            },
+            hit.body,
+        ))
+    }
+
+    fn geodetic(&self, east_m: f64, south_m: f64) -> Geodetic {
+        Geodetic::from_ecef(self.frame.to_world(DVec3::new(east_m, 0.0, south_m)))
+    }
+}
+
+/// The height of what stands above the terrain under a place, in metres
+/// above the ellipsoid, for something that is to stand about `deck_m`
+/// high. `None` when nothing there is near that height.
+fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f64) -> Option<f64> {
+    let from_m = deck_m + FOOTING_STEP_M;
+    if from_m <= terrain_m || !physics.capabilities().collisions {
+        return None;
+    }
+    let from = Geodetic::new(at.latitude_rad, at.longitude_rad, from_m);
+    let down = LocalFrame::at(from).up * -1.0;
+    let reach_m = (from_m - terrain_m).min(2.0 * FOOTING_STEP_M);
+    let hit = physics.raycast(from.to_ecef(), down.as_vec3(), reach_m, None)?;
+    Some(from_m - hit.distance_m)
+}
+
+/// The terrain's height and unit normal (east, up, south) at a place.
+fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
+    let height = ground.height_m(at.latitude_rad, at.longitude_rad)?;
+    if ground.basin_at(at.latitude_rad, at.longitude_rad).is_some() {
+        // The floor and the rim of a pool are level.
+        return Some((height, Vec3::Y));
+    }
+    let d_lat = SLOPE_SPAN_M / EARTH_RADIUS_M;
+    let d_lon = d_lat / at.latitude_rad.cos().max(0.01);
+    let north = ground
+        .height_m(at.latitude_rad + d_lat, at.longitude_rad)
+        .unwrap_or(height);
+    let east = ground
+        .height_m(at.latitude_rad, at.longitude_rad + d_lon)
+        .unwrap_or(height);
+    // The surface rises by (east - height) going east and (north - height)
+    // going north, which is -Z.
+    let normal = Vec3::new(
+        -((east - height) / SLOPE_SPAN_M) as f32,
+        1.0,
+        ((north - height) / SLOPE_SPAN_M) as f32,
+    )
+    .normalize_or(Vec3::Y);
+    Some((height, normal))
+}
+
+impl Surroundings for Around<'_> {
+    fn ground(&self, east_m: f64, south_m: f64, below_m: f64) -> Option<Ground> {
+        let at = self.geodetic(east_m, south_m);
+        let (terrain, normal) = terrain_at(self.ground, at)?;
+        let mut best = Ground {
+            height_m: terrain,
+            normal,
+        };
+        // Roofs, decks and anything else solid above the terrain.
+        let drop = below_m - terrain;
+        if drop > 0.0 && self.physics.capabilities().collisions {
+            let from = self.frame.to_world(DVec3::new(east_m, below_m, south_m));
+            let down = (self.frame.up * -1.0).as_vec3();
+            if let Some(hit) = self.physics.raycast(from, down, drop, self.ignore) {
+                let height_m = below_m - hit.distance_m;
+                if height_m > best.height_m {
+                    best = Ground {
+                        height_m,
+                        normal: self
+                            .frame
+                            .direction_to_local(hit.normal.as_dvec3())
+                            .as_vec3(),
+                    };
+                }
+            }
+        }
+        // The steps of an escalator are as good as a slope to whoever is on them.
+        if let Some((_, over_m)) = escalators::under(self, DVec3::new(east_m, below_m, south_m))
+            && over_m <= 0.0
+            && over_m > -escalators::WITHIN_M
+            && best.height_m - (below_m + over_m) < escalators::STEP_M
+        {
+            best.height_m = below_m + over_m;
+        }
+        Some(best)
+    }
+
+    fn floor_m_s(&self, feet: DVec3) -> DVec3 {
+        escalators::under(self, feet)
+            .filter(|(_, over_m)| over_m.abs() < escalators::STEP_M)
+            .map_or(DVec3::ZERO, |(escalator, _)| {
+                self.frame
+                    .direction_to_local(escalator.moves_m_s(self.escalators.1))
+            })
+    }
+
+    fn water_m(&self, east_m: f64, south_m: f64) -> Option<f64> {
+        let at = self.geodetic(east_m, south_m);
+        let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+        let basin = self.ground.basin_at(at.latitude_rad, at.longitude_rad);
+        if let Some(level_m) = basin.and_then(|footing| footing.water_m)
+            && level_m > self.ocean.level_m()
+        {
+            return Some(level_m);
+        }
+        // Water stands wherever the ground is below the sea's own level.
+        let depth_m = self.ocean.level_m() - terrain;
+        if depth_m <= 0.02 {
+            return None;
+        }
+        let (east, north) = sea_map(at);
+        Some(self.ocean.height_over_m(east, north, self.seconds, depth_m))
+    }
+
+    fn current_m_s(&self, east_m: f64, south_m: f64) -> DVec3 {
+        let at = self.geodetic(east_m, south_m);
+        self.inflow.at(at, self.ground, self.ocean.level_m())
+    }
+
+    fn ladder(&self, at: DVec3) -> Option<ow_character::Ladder> {
+        ladders::nearest(self.ladders, &self.frame, at)
+    }
+
+    fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
+        let solid = self.sweep_solid(feet, motion);
+        // Someone standing in the way: both are as wide as the rules say.
+        let apart_m = self.rules.radius_m * 2.0;
+        let person = self
+            .people
+            .iter()
+            .filter_map(|at| {
+                let middle = self.frame.to_local(*at);
+                if (middle.y - feet.y).abs() > self.rules.height_m {
+                    return None;
+                }
+                Blocked::by_disc(
+                    (feet.x, feet.z),
+                    (motion.x, motion.z),
+                    (middle.x, middle.z),
+                    apart_m,
+                )
+            })
+            .min_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
+        match (solid, person) {
+            (Some(solid), Some(person)) => Some(if person.distance_m < solid.distance_m {
+                person
+            } else {
+                solid
+            }),
+            (solid, person) => solid.or(person),
+        }
+    }
+}
+
+/// The simulation of play, as a server module.
+pub struct PlayServer {
+    config: PlayConfig,
+    ground: GroundTiles,
+    character_rules: CharacterRules,
+    car_rules: CarRules,
+    players: BTreeMap<PeerId, Player>,
+    cars: Vec<CarUnit>,
+    crafts: Vec<CraftUnit>,
+    /// Whether the aeroplane, the motorcycle, the boat, the submersible, the
+    /// bicycle and the helicopter have been dealt with: put out, or found to have nowhere to go.
+    craft_spawned: [bool; 6],
+    gear: GearRules,
+    town: Town,
+    traffic: traffic::Traffic,
+    trams: trams::Trams,
+    pads: pads::Pads,
+    ladders: ladders::Ladders,
+    lift_rules: ow_assembly::LiftRules,
+    escalator_rules: ow_assembly::EscalatorRules,
+    lift_watch: LiftWatch,
+    scooters: scooters::Scooters,
+    kerb: kerb::Kerb,
+    wildlife: wildlife::Wildlife,
+    damage: damage::Damage,
+    noise: noise::Hearsay,
+    quakes: quake::Quakes,
+    slides: slide::Slides,
+    works: traffic::Works,
+    brigade: brigade::Brigade,
+    hydrants: hydrants::Hydrants,
+    /// The water mains under the roads.
+    water_mains: water_mains::WaterMains,
+    gas: gas::GasMains,
+    holes: dig::Holes,
+    medics: medics::Medics,
+    haulouts: haulout::Haulouts,
+    snakes: snakes::Snakes,
+    rescues: rescue::Rescues,
+    pets: pet::Pets,
+    fishing: fishing::Fishing,
+    equipment: equipment::Equipment,
+    garage: garage::Garage,
+    cab_rules: ow_economy::CabRules,
+    signal_rules: ow_assembly::SignalRules,
+    /// The masts the phones talk to.
+    masts: ow_assembly::Masts,
+    houses: town::Houses,
+    haul: haul::Haul,
+    surf: surf::Surfing,
+    rides: rides::Rides,
+    landmarks: landmarks::Landmarks,
+    trains: trains::Trains,
+    courts: volley::Courts,
+    power: power::Power,
+    surges: surge::Surges,
+    /// The sea's waves and what raises them.
+    swell: swell::Swell,
+    /// When the grunion come ashore.
+    /// The eclipse there is over the start now, if any.
+    eclipse: Option<eclipses::Eclipse>,
+    runs: grunion::Runs,
+    /// How bodies fall limp.
+    /// How sitting down does someone good.
+    rest_rules: ow_character::RestRules,
+    ragdoll_rules: ow_bodies::RagdollRules,
+    /// What clients across a network are sent, and how often.
+    view_rules: ow_session::ViewRules,
+    /// Who may join and how long a place is kept for someone who left.
+    lobby_rules: crate::LobbyRules,
+    /// How far voices carry.
+    voice_rules: crate::VoiceRules,
+    /// Players who left a short while ago, by the private number of
+    /// their device: where they were and what they had.
+    parked: BTreeMap<u64, Parked>,
+    /// Players a neighbour handed over at the wheel, and the car each
+    /// is waiting to be given.
+    arriving: BTreeMap<PeerId, ow_session::HandedCar>,
+    /// The players handed over riding who have not been given what
+    /// they rode yet.
+    arriving_rides: BTreeMap<PeerId, ow_session::HandedRide>,
+    /// Clients told to move to a neighbour, and when, in seconds of
+    /// play.
+    moved: BTreeMap<PeerId, f64>,
+    /// What the neighbouring servers show of theirs near the edge, by
+    /// the neighbour's name and its own identifier for the thing.
+    across: BTreeMap<(String, u64), handover::HeldAcross>,
+    /// How many of those are players and their vehicles, and how many
+    /// townspeople and cars in traffic, when it was last said.
+    across_told: (usize, usize),
+    /// Where the neighbours' players who can see over the edge are.
+    viewers: Vec<Geodetic>,
+    /// The areas of the neighbours heard from of late: they put out the
+    /// townspeople and the traffic there, and this server does not.
+    ceded: Vec<ow_session::ServerArea>,
+    /// Clients sent here whose handover has yet to arrive, and since
+    /// when, in seconds of play.
+    waiting: BTreeMap<PeerId, f64>,
+    script: script::ScenarioScript,
+    /// What the scenario has put into the world.
+    stage: stage::Stage,
+    playback: Option<replay::Playback>,
+    /// The configuration as it was given, for a recording's first lines.
+    config_at_start: PlayConfig,
+    time_rules: TimeRules,
+    /// World seconds this server's clock has been put forward to keep
+    /// time with its neighbours.
+    clock_lead_s: f64,
+    weather_model: WeatherModel,
+    /// The land through the year, and the wild plants near the players.
+    year: ow_ecology::YearModel,
+    thicket: thicket::Thicket,
+    /// The weather of this tick where the first player is.
+    weather: Weather,
+    /// The kind of weather last written to the log.
+    weather_told: Option<WeatherKind>,
+    props: Vec<Prop>,
+    /// How the motorcycle and the other vehicles have gone.
+    craft_watch: CraftWatch,
+    world_spawned: bool,
+    /// The cars of the save the session was carried on from, besides the
+    /// first, that wait for the ground they stand on.
+    cars_due: Vec<ow_session::SavedCar>,
+    /// What there is to ride in the save that is not put out yet.
+    crafts_due: Vec<ow_session::KeptCraft>,
+    /// How many ticks the car has waited for the deck it is to stand on.
+    spawn_waited: u32,
+    origin: Option<DVec3>,
+    rule_problem: Option<String>,
+    /// Something about the save the session was carried on from that the
+    /// player should be told.
+    load_problem: Option<String>,
+}
+
+/// A colour of red, green and blue as one that nothing shows through.
+fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
+    [red, green, blue, 1.0]
+}
+
+impl PlayServer {
+    /// A play session that has not started yet.
+    pub fn new(mut config: PlayConfig) -> Self {
+        let mut load_problem = None;
+        if let Some(save) = &config.load {
+            config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
+            // Whoever saved at the wheel wakes standing beside the car.
+            if let Some(car) = save.car {
+                let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
+                let frame = LocalFrame::at(car_at);
+                let apart = frame.to_local(config.start.to_ecef());
+                if apart.x.hypot(apart.z) < WAKE_BESIDE_CAR_M {
+                    let ahead = ow_character::heading_vector(car.heading_rad);
+                    let left = DVec3::new(ahead.z, 0.0, -ahead.x);
+                    let mut beside = Geodetic::from_ecef(frame.to_world(left * WAKE_BESIDE_CAR_M));
+                    beside.height_m = 0.0;
+                    config.start = beside;
+                }
+            }
+            config.heading_rad = save.facing_rad;
+            config.start_time = WorldTime::from_unix_seconds(save.world_seconds);
+            config.weather_seed = save.weather_seed;
+            config.state = save.state.clone();
+            config.aloft_m = None;
+            config.deck_m = save.height_m;
+            if config.record {
+                config.record = false;
+                load_problem = Some("a session carried on from a save is not recorded".to_owned());
+            }
+        }
+        let book = config
+            .load
+            .as_ref()
+            .map(|save| save.damage.clone())
+            .unwrap_or_default();
+        let (mut character_rules, mut car_rules) = if config.arcade {
+            (CharacterRules::arcade(), CarRules::arcade())
+        } else {
+            (CharacterRules::realistic(), CarRules::realistic())
+        };
+        let mut gear = GearRules::preset(config.arcade);
+        let cars_due = config
+            .load
+            .as_ref()
+            .map(|save| save.other_cars.clone())
+            .unwrap_or_default();
+        let crafts_due = config
+            .load
+            .as_ref()
+            .map(|save| save.crafts.clone())
+            .unwrap_or_default();
+        let mut economy = EconomyRules::default();
+        let mut work_rules = ow_economy::WorkRules::default();
+        let mut hire_rules = ow_economy::HireRules::default();
+        let mut regard_rules = ow_agents::RegardRules::default();
+        let mut street_rules = ow_agents::StreetRules::default();
+        let mut time_rules = TimeRules::default();
+        let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut tram_rules = ow_traffic::TramRules::default();
+        let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
+        let mut weather_rules = WeatherRules::default();
+        let mut ecology_rules = ow_ecology::EcologyRules::default();
+        let mut destruction_rules = ow_destruction::DestructionRules::default();
+        let mut brigade_rules = ow_destruction::BrigadeRules::default();
+        let mut hydrant_rules = ow_destruction::HydrantRules::default();
+        let mut gas_rules = ow_destruction::GasRules::default();
+        let mut dig_rules = ow_destruction::DigRules::default();
+        let mut main_rules = ow_destruction::MainRules::default();
+        let mut fire_rules = ow_destruction::FireRules::default();
+        let mut conflict_rules = ow_agents::ConflictRules::default();
+        let mut law_rules = ow_agents::LawRules::default();
+        let mut quake_rules = ow_destruction::QuakeRules::default();
+        let mut slide_rules = ow_destruction::SlideRules::default();
+        let mut works_rules = ow_traffic::WorksRules::default();
+        let mut emergency_rules = ow_traffic::EmergencyRules::default();
+        let mut haulout_rules = ow_wildlife::HauloutRules::default();
+        let mut snake_rules = ow_wildlife::SnakeRules::default();
+        let mut rescue_rules = ow_ocean::RescueRules::default();
+        let mut dog_rules = ow_wildlife::DogRules::default();
+        let mut fishing_rules = ow_wildlife::FishingRules::default();
+        let mut shot_rules = ow_flight::ShotRules::default();
+        let mut garage = garage::Garage::default();
+        let mut cab_rules = ow_economy::CabRules::default();
+        let mut lift_rules = ow_assembly::LiftRules::default();
+        let mut escalator_rules = ow_assembly::EscalatorRules::default();
+        let mut property_rules = ow_economy::PropertyRules::default();
+        let mut rest_rules = ow_character::RestRules::default();
+        let mut handling_rules = ow_character::HandlingRules::default();
+        let mut surf_rules = ow_ocean::SurfRules::default();
+        let mut wheel_rules = ow_assembly::WheelRules::default();
+        let mut train_rules = ow_assembly::TrainRules::default();
+        let mut volley_rules = ow_games::VolleyballRules::default();
+        let mut power_rules = ow_assembly::PowerRules::default();
+        let mut surge_rules = ow_ocean::SurgeRules::default();
+        let mut tsunami_rules = ow_ocean::TsunamiRules::default();
+        let mut current_rules = ow_ocean::CurrentRules::default();
+        let mut signal_rules = ow_assembly::SignalRules::default();
+        let mut sea_rules = ow_ocean::SeaRules::default();
+        let mut grunion_rules = ow_wildlife::GrunionRules::default();
+        let mut tide_rules = ow_ocean::TideRules::default();
+        let mut glow_rules = ow_ocean::GlowRules::default();
+        let mut view_rules = ow_session::ViewRules::default();
+        let mut lobby_rules = crate::LobbyRules::default();
+        let mut voice_rules = crate::VoiceRules::default();
+        let mut strike_rules = ow_bodies::StrikeRules::default();
+        let mut ragdoll_rules = ow_bodies::RagdollRules::default();
+        let mut rules = config.rules.clone();
+        rules.overlay(&config.scenario.rules);
+        let rule_problem = character_rules
+            .apply(&rules)
+            .and_then(|()| car_rules.apply(&rules))
+            .and_then(|()| gear.apply(&rules))
+            .and_then(|()| economy.apply(&rules))
+            .and_then(|()| work_rules.apply(&rules))
+            .and_then(|()| hire_rules.apply(&rules))
+            .and_then(|()| regard_rules.apply(&rules))
+            .and_then(|()| street_rules.apply(&rules))
+            .and_then(|()| time_rules.apply(&rules))
+            .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| tram_rules.apply(&rules))
+            .and_then(|()| wildlife_rules.apply(&rules))
+            .and_then(|()| weather_rules.apply(&rules))
+            .and_then(|()| ecology_rules.apply(&rules))
+            .and_then(|()| destruction_rules.apply(&rules))
+            .and_then(|()| fire_rules.apply(&rules))
+            .and_then(|()| conflict_rules.apply(&rules))
+            .and_then(|()| law_rules.apply(&rules))
+            .and_then(|()| quake_rules.apply(&rules))
+            .and_then(|()| slide_rules.apply(&rules))
+            .and_then(|()| works_rules.apply(&rules))
+            .and_then(|()| emergency_rules.apply(&rules))
+            .and_then(|()| brigade_rules.apply(&rules))
+            .and_then(|()| lift_rules.apply(&rules))
+            .and_then(|()| escalator_rules.apply(&rules))
+            .and_then(|()| hydrant_rules.apply(&rules))
+            .and_then(|()| main_rules.apply(&rules))
+            .and_then(|()| gas_rules.apply(&rules))
+            .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| haulout_rules.apply(&rules))
+            .and_then(|()| snake_rules.apply(&rules))
+            .and_then(|()| rescue_rules.apply(&rules))
+            .and_then(|()| dog_rules.apply(&rules))
+            .and_then(|()| fishing_rules.apply(&rules))
+            .and_then(|()| shot_rules.apply(&rules))
+            .and_then(|()| garage.fuel.apply(&rules))
+            .and_then(|()| garage.electric.apply(&rules))
+            .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| garage.ground.apply(&rules))
+            .and_then(|()| cab_rules.apply(&rules))
+            .and_then(|()| property_rules.apply(&rules))
+            .and_then(|()| rest_rules.apply(&rules))
+            .and_then(|()| handling_rules.apply(&rules))
+            .and_then(|()| surf_rules.apply(&rules))
+            .and_then(|()| wheel_rules.apply(&rules))
+            .and_then(|()| train_rules.apply(&rules))
+            .and_then(|()| volley_rules.apply(&rules))
+            .and_then(|()| power_rules.apply(&rules))
+            .and_then(|()| surge_rules.apply(&rules))
+            .and_then(|()| current_rules.apply(&rules))
+            .and_then(|()| tsunami_rules.apply(&rules))
+            .and_then(|()| signal_rules.apply(&rules))
+            .and_then(|()| sea_rules.apply(&rules))
+            .and_then(|()| tide_rules.apply(&rules))
+            .and_then(|()| grunion_rules.apply(&rules))
+            .and_then(|()| glow_rules.apply(&rules))
+            .and_then(|()| view_rules.apply(&rules))
+            .and_then(|()| lobby_rules.apply(&rules))
+            .and_then(|()| voice_rules.apply(&rules))
+            .and_then(|()| ragdoll_rules.apply(&rules))
+            .and_then(|()| strike_rules.apply(&rules))
+            .err()
+            .map(|error| error.to_string());
+        let weather_model =
+            WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
+        let config_at_start = config.clone();
+        let rides = rides::Rides::new(wheel_rules, &config.wheels);
+        let landmarks = landmarks::Landmarks::new(&config.landmarks);
+        let trains = trains::Trains::new(train_rules, &config.landmarks);
+        let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
+        Self {
+            ground: {
+                let mut ground = GroundTiles::new(TERRAIN_LAYER, BUILT_LAYER, &config.state);
+                ground.leave_out(&config.cleared());
+                ground
+            },
+            config,
+            character_rules,
+            car_rules,
+            players: BTreeMap::new(),
+            cars: Vec::new(),
+            crafts: Vec::new(),
+            craft_spawned: [false; 6],
+            gear,
+            town: Town::new(
+                economy,
+                (work_rules, hire_rules, regard_rules, street_rules),
+                conflict_rules,
+                law_rules,
+                // With conflict off nobody strikes anyone either.
+                ow_bodies::StrikeRules {
+                    enabled: strike_rules.enabled * conflict_rules.enabled,
+                    ..strike_rules
+                },
+            ),
+            traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
+            brigade: brigade::Brigade::new(brigade_rules),
+            hydrants: hydrants::Hydrants::new(hydrant_rules),
+            water_mains: water_mains::WaterMains::new(main_rules),
+            gas: gas::GasMains::new(gas_rules),
+            holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
+            medics: medics::Medics::new(emergency_rules),
+            haulouts: haulout::Haulouts::new(haulout_rules),
+            snakes: snakes::Snakes::new(snake_rules),
+            rescues: rescue::Rescues::new(rescue_rules),
+            trams: trams::Trams::new(tram_rules),
+            pads: pads::Pads::default(),
+            ladders: ladders::Ladders::default(),
+            lift_rules,
+            escalator_rules,
+            lift_watch: LiftWatch::default(),
+            scooters: scooters::Scooters::default(),
+            kerb: kerb::Kerb::default(),
+            wildlife: wildlife::Wildlife::new(wildlife_rules),
+            damage: damage::Damage::new(destruction_rules, fire_rules, book),
+            noise: noise::Hearsay::default(),
+            quakes: quake::Quakes::new(quake_rules),
+            works: traffic::Works::new(works_rules),
+            slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
+            pets: pet::Pets::new(dog_rules),
+            fishing: fishing::Fishing::new(fishing_rules),
+            equipment: equipment::Equipment::new(shot_rules),
+            garage,
+            cab_rules,
+            signal_rules,
+            masts: ow_assembly::Masts::default(),
+            houses: town::Houses::new(property_rules),
+            haul: haul::Haul::new(handling_rules),
+            surf: surf::Surfing::new(surf_rules),
+            rides,
+            landmarks,
+            trains,
+            courts,
+            power: power::Power::new(power_rules),
+            surges: surge::Surges::new(surge_rules, tsunami_rules, current_rules),
+            eclipse: None,
+            runs: grunion::Runs::new(grunion_rules),
+            swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
+            rest_rules,
+            ragdoll_rules,
+            view_rules,
+            lobby_rules,
+            voice_rules,
+            parked: BTreeMap::new(),
+            arriving: BTreeMap::new(),
+            arriving_rides: BTreeMap::new(),
+            moved: BTreeMap::new(),
+            across: BTreeMap::new(),
+            across_told: (0, 0),
+            viewers: Vec::new(),
+            ceded: Vec::new(),
+            waiting: BTreeMap::new(),
+            script: script::ScenarioScript::default(),
+            stage: stage::Stage::new(&config_at_start.scenario.props),
+            playback: None,
+            config_at_start,
+            time_rules,
+            clock_lead_s: 0.0,
+            weather_model,
+            year: ow_ecology::YearModel::new(ecology_rules),
+            thicket: thicket::Thicket::default(),
+            weather: Weather::fair(),
+            weather_told: None,
+            props: Vec::new(),
+            craft_watch: CraftWatch::default(),
+            world_spawned: false,
+            cars_due,
+            crafts_due,
+            spawn_waited: 0,
+            origin: None,
+            rule_problem,
+            load_problem,
+        }
+    }
+
+    /// Every rule this session reads, with the value in force: the
+    /// presets with the scenario's and the session's rules laid over
+    /// them. Written out with `RuleSet::to_text`, it is a rule file that
+    /// names everything that can be changed.
+    pub fn rules_in_force(&self) -> RuleSet {
+        let mut rules = self.character_rules.rule_set();
+        for part in [
+            self.car_rules.rule_set(),
+            self.gear.rule_set(),
+            self.town.economy.rule_set(),
+            self.town.work.rule_set(),
+            self.time_rules.rule_set(),
+            self.weather_model.rules().rule_set(),
+            self.year.rules().rule_set(),
+            self.traffic.rules.rule_set(),
+            self.trams.rules.rule_set(),
+            self.wildlife.rules.rule_set(),
+            self.damage.rules.rule_set(),
+            self.damage.fire_rules.rule_set(),
+            self.town.conflict.rule_set(),
+            self.town.law.rule_set(),
+            self.quakes.rules.rule_set(),
+            self.slides.rules.rule_set(),
+            self.works.rules.rule_set(),
+            self.brigade.rules.rule_set(),
+            self.lift_rules.rule_set(),
+            self.escalator_rules.rule_set(),
+            self.hydrants.rules.rule_set(),
+            self.water_mains.rules.rule_set(),
+            self.gas.rules.rule_set(),
+            self.holes.rules.rule_set(),
+            self.medics.rules.rule_set(),
+            self.haulouts.rules.rule_set(),
+            self.snakes.rules.rule_set(),
+            self.rescues.rules.rule_set(),
+            self.pets.rules.rule_set(),
+            self.fishing.rules.rule_set(),
+            self.equipment.rules.rule_set(),
+            self.garage.fuel.rule_set(),
+            self.garage.tune.rule_set(),
+            self.cab_rules.rule_set(),
+            self.houses.rules.rule_set(),
+            self.haul.rules.rule_set(),
+            self.surf.rules.rule_set(),
+            self.rides.rules.rule_set(),
+            self.trains.rules.rule_set(),
+            self.courts.rules.rule_set(),
+            self.power.rules.rule_set(),
+            self.surges.rules.rule_set(),
+            self.surges.tsunami_rules.rule_set(),
+            self.surges.inflow.rules.rule_set(),
+            self.signal_rules.rule_set(),
+            self.swell.rules.rule_set(),
+            self.swell.tide.rule_set(),
+            self.runs.rules.rule_set(),
+            self.view_rules.rule_set(),
+            self.lobby_rules.rule_set(),
+            self.voice_rules.rule_set(),
+            self.ragdoll_rules.rule_set(),
+            self.town.strike.rule_set(),
+        ] {
+            rules.overlay(&part);
+        }
+        rules
+    }
+
+    /// How many players are in the session.
+    pub fn player_count(&self) -> usize {
+        self.players.len()
+    }
+
+    /// Where a player's feet are, if that player is in the session.
+    pub fn player_place(&self, peer: PeerId) -> Option<Geodetic> {
+        self.players.get(&peer).map(|player| player.place)
+    }
+
+    /// The broad way a player is moving.
+    pub fn player_activity(&self, peer: PeerId) -> Option<PlayerActivity> {
+        self.players.get(&peer).map(|player| self.activity(player))
+    }
+
+    /// A player's health, 0 to 1.
+    pub fn player_health(&self, peer: PeerId) -> Option<f64> {
+        self.players
+            .get(&peer)
+            .map(|player| player.character.health / self.character_rules.health.max(1.0))
+    }
+
+    /// Where the aeroplane, the boat, the submersible and the motorcycle are, those that
+    /// have been put out, with what a player in each would be doing.
+    pub fn craft_places(&self) -> Vec<(PlayerActivity, Geodetic)> {
+        self.crafts
+            .iter()
+            .map(|unit| (unit.craft_activity(), unit.place))
+            .collect()
+    }
+
+    /// Where each car is.
+    pub fn car_places(&self) -> Vec<Geodetic> {
+        self.car_spots().collect()
+    }
+
+    /// Where each car that is still on this server stands.
+    fn car_spots(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        self.cars
+            .iter()
+            .filter(|unit| !unit.gone)
+            .map(|unit| unit.place)
+    }
+
+    /// The height of the terrain under a place, once it has arrived.
+    pub fn ground_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        self.ground.height_m(latitude_rad, longitude_rad)
+    }
+
+    /// How many static bodies the streamed world has in the physics adapter.
+    pub fn world_body_count(&self) -> usize {
+        self.ground.body_count()
+    }
+
+    /// The index of the step of the scenario a player is on, counted from 0,
+    /// and whether the scenario is finished.
+    pub fn scenario_progress(&self, peer: PeerId) -> Option<(Option<usize>, bool)> {
+        self.players
+            .get(&peer)
+            .map(|player| (player.runner.current_step(), player.runner.is_finished()))
+    }
+
+    fn activity(&self, player: &Player) -> PlayerActivity {
+        if let Some(activity) = self.special_activity(player) {
+            activity
+        } else if player.driving.is_some() {
+            PlayerActivity::Driving
+        } else if !player.world_known || player.awaits_vehicle {
+            PlayerActivity::Waiting
+        } else if player.composure.is_down() {
+            PlayerActivity::Down
+        } else if player.seat.is_some() {
+            PlayerActivity::OnWheel
+        } else if let Some(berth) = player.berth {
+            if self.trains.is_carousel(berth) {
+                PlayerActivity::OnCarousel
+            } else {
+                PlayerActivity::OnTrain
+            }
+        } else if player.hoist.is_some() {
+            PlayerActivity::OnLift
+        } else if player.bus.is_some() {
+            PlayerActivity::OnBus
+        } else if player.surf.is_some() {
+            PlayerActivity::Surfing
+        } else {
+            match player.character.mode {
+                Mode::OnFoot => PlayerActivity::OnFoot,
+                Mode::Falling => PlayerActivity::Falling,
+                Mode::Climbing => PlayerActivity::Climbing,
+                Mode::Swimming if player.character.head_under => PlayerActivity::Diving,
+                Mode::Swimming => PlayerActivity::Swimming,
+            }
+        }
+    }
+
+    fn person_appearance(&self) -> Appearance {
+        Appearance::Figure {
+            kind: StandIn::Person,
+            size: Vec3::new(
+                (self.character_rules.radius_m * 1.7) as f32,
+                self.character_rules.height_m as f32,
+                (self.character_rules.radius_m * 0.9) as f32,
+            ),
+            color: PERSON_COLOR,
+            ground_drop: 0.0,
+            dents: ow_session::Dents::NONE,
+        }
+    }
+
+    fn person_transform(place: Geodetic, facing_rad: f64) -> Transform {
+        let frame = LocalFrame::at(place);
+        let rotation = frame.orientation() * DQuat::from_rotation_y(-facing_rad);
+        Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
+    }
+
+    /// The capsule other things collide with where a person stands.
+    fn person_body(&self, physics: &mut dyn PhysicsPort, place: Geodetic) -> Option<BodyId> {
+        if !physics.capabilities().collisions {
+            return None;
+        }
+        let frame = LocalFrame::at(place);
+        let body = physics
+            .create_body(BodyDesc::new(
+                BodyKind::Kinematic,
+                Transform::from_translation(frame.origin)
+                    .with_rotation(frame.orientation().as_quat()),
+            ))
+            .ok()?;
+        let radius = self.character_rules.radius_m as f32;
+        let half = (self.character_rules.height_m as f32 * 0.5 - radius).max(0.01);
+        let mut collider = ColliderDesc::new(Shape::Capsule {
+            half_height_m: half,
+            radius_m: radius,
+        });
+        collider.offset_m = Vec3::new(0.0, half + radius, 0.0);
+        let _ = physics.add_collider(body, collider);
+        Some(body)
+    }
+
+    /// Where the player who joins when `already` are here stands: metres
+    /// behind the start and to its right. The first stands on the start
+    /// and the rest in rows behind it, clear of what is parked ahead and
+    /// to the left.
+    fn joining_spot(already: usize) -> (f64, f64) {
+        if already == 0 {
+            return (0.0, 0.0);
+        }
+        let slot = already - 1;
+        let row = (slot / JOINING_ROW) as f64 + 1.0;
+        let column = (slot % JOINING_ROW) as f64;
+        (row * JOINING_ROWS_APART_M, column * JOINING_ABREAST_M)
+    }
+
+    fn join(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        // Later players start in rows behind the first.
+        let frame = LocalFrame::at(Geodetic::new(
+            self.config.start.latitude_rad,
+            self.config.start.longitude_rad,
+            0.0,
+        ));
+        let ahead = ow_character::heading_vector(self.config.heading_rad);
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let (back_m, right_m) = Self::joining_spot(self.players.len());
+        let mut place = Geodetic::from_ecef(frame.to_world(right * right_m - ahead * back_m));
+        place.height_m = 0.0;
+        let mut character =
+            Character::new(DVec3::ZERO, self.config.heading_rad, &self.character_rules);
+        let mut inventory = self.starting_inventory();
+        let mut errand = None;
+        let mut regard = ow_agents::Regard::default();
+        let mut homes = Vec::new();
+        let mut brings = Vec::new();
+        let seconds = context.clock.simulated_seconds();
+        // The first player of a session carried on from a save is the
+        // one who saved it.
+        if let (Some(save), true) = (&self.config.load, self.players.is_empty()) {
+            character.health = f64::from(save.health) * self.character_rules.health;
+            // It may be more than there is room for until whoever helps carry
+            // it is there. Nothing of it is lost for that.
+            let room_kg = inventory.capacity_kg;
+            inventory = Inventory::new(save.money_cents, f64::INFINITY);
+            for (item, count) in &save.belongings {
+                // A thing the catalogue no longer lists is left behind.
+                let _ = inventory.add(item, *count, &self.town.catalogue);
+            }
+            inventory.capacity_kg = room_kg;
+            homes = save.homes.clone();
+            brings = save.company.clone();
+            regard = ow_agents::Regard::kept(
+                save.regard
+                    .iter()
+                    .map(|(id, thinks)| (*id, f64::from(*thinks))),
+            );
+            inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
+            errand = save
+                .errand
+                .clone()
+                .map(|kept| town::Errand::taken_up(kept, seconds));
+        }
+        // Someone who left a short while ago is put back where they
+        // were, with what they had.
+        self.parked.retain(|_, parked| parked.until_s >= seconds);
+        let token = context
+            .world
+            .resource::<crate::Members>()
+            .and_then(|members| members.of(peer))
+            .map_or(0, |member| member.token);
+        let mut back = false;
+        let mut handed = false;
+        let mut fighter = town::Fighter::default();
+        let mut deck_m = self.config.deck_m;
+        let mut wheel = None;
+        let mut brought = None;
+        let mut rode = None;
+        if let Some(parked) = self.parked.remove(&token) {
+            brought = parked.brought;
+            rode = parked.rode;
+            wheel = parked.car;
+            place = parked.place;
+            place.height_m = 0.0;
+            deck_m = parked.deck_m;
+            character.facing_rad = parked.facing_rad;
+            character.health = parked.health;
+            fighter.injuries = parked.injuries;
+            inventory = parked.inventory;
+            errand = parked.errand;
+            regard = parked.regard;
+            homes = parked.homes;
+            brings = parked.brings;
+            handed = parked.handed;
+            back = true;
+        }
+        let (entity, net_id) = spawn_replicated(
+            context.world,
+            Self::person_transform(place, character.facing_rad),
+            Appearance::Hidden,
+        );
+        if !self.players.is_empty() || back {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "a player {}; {} in the session",
+                    if handed {
+                        "was handed over from another server"
+                    } else if back {
+                        "came back to where they were"
+                    } else {
+                        "joined"
+                    },
+                    self.players.len() + 1
+                ),
+            );
+        }
+        self.players.insert(
+            peer,
+            Player {
+                entity,
+                net_id,
+                character,
+                place,
+                body: None,
+                driving: None,
+                riding: None,
+                air: None,
+                gear_presses: 0,
+                grapple_presses: 0,
+                choice_presses: 0,
+                bag_presses: 0,
+                push_presses: 0,
+                phone_presses: 0,
+                phone: phone::Phone::default(),
+                strike_presses: 0,
+                digs_from_s: 0.0,
+                fighter,
+                holds: None,
+                keeps_hold: false,
+                lifts: None,
+                errand,
+                regard,
+                homes,
+                brings,
+                painted: None,
+                attention: ow_agents::Attention::default(),
+                inventory,
+                panel: Panel::Closed,
+                tank_kg: self.gear.jetpack.fuel_kg.max(0.0),
+                above_m: 0.0,
+                climb_m_s: 0.0,
+                speed_m_s: 0.0,
+                runner: Runner::new(self.config.scenario.clone()),
+                use_presses: 0,
+                footsteps: 0,
+                landings: 0,
+                splashes: 0,
+                world_known: false,
+                deck_m,
+                deck_waited: 0,
+                awaits_vehicle: false,
+                news: Vec::new(),
+                kept: BTreeMap::new(),
+                script_done: false,
+                script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
+                said: None,
+                surf: None,
+                seat: None,
+                berth: None,
+                bag_pace: 1.0,
+                sits: None,
+                bus: None,
+                hoist: None,
+                extra: None,
+                surfed: None,
+                composure: ow_agents::Composure::Calm,
+                fall: None,
+                ragdoll: None,
+                sprinting: false,
+            },
+        );
+        // Someone who left at the wheel is back at it, if nobody has
+        // taken the car since.
+        if let Some(index) = wheel {
+            self.enter_car(peer, index, context);
+        }
+        // Someone handed over at the wheel is given their car as soon
+        // as there is ground to stand it on.
+        if let Some(car) = brought {
+            self.arriving.insert(peer, car);
+        }
+        if let Some(ride) = rode {
+            self.arriving_rides.insert(peer, ride);
+        }
+        // Until it is under them they are told to wait, not that they
+        // stand or fall where it was.
+        if (brought.is_some() || rode.is_some())
+            && let Some(player) = self.players.get_mut(&peer)
+        {
+            player.awaits_vehicle = true;
+        }
+    }
+
+    fn leave(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        self.forget_moved(peer);
+        self.take_out(peer, context, true);
+    }
+
+    /// Takes a player out of the world. Their place is kept for a
+    /// while when `keep` is set and they have a private number.
+    fn take_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>, keep: bool) {
+        let Some(mut player) = self.players.remove(&peer) else {
+            return;
+        };
+        if let Some(ragdoll) = player.ragdoll.take() {
+            ragdoll.end(context.ports.physics.as_mut(), context.world);
+        }
+        context.world.despawn(player.entity);
+        if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
+            eyes.forget(peer);
+        }
+        // Their place is kept for a while, unless they were put out.
+        let token = context
+            .world
+            .resource::<crate::Members>()
+            .and_then(|members| {
+                members
+                    .left()
+                    .iter()
+                    .find(|(left, _)| *left == peer)
+                    .map(|(_, member)| member.token)
+            })
+            .unwrap_or(0);
+        if keep && token != 0 && self.lobby_rules.rejoin_seconds > 0.0 {
+            self.parked.insert(
+                token,
+                Parked {
+                    place: player.place,
+                    deck_m: player.world_known.then_some(player.place.height_m),
+                    facing_rad: player.character.facing_rad,
+                    health: player.character.health,
+                    injuries: player.fighter.injuries,
+                    inventory: player.inventory.clone(),
+                    errand: player.errand.clone(),
+                    regard: player.regard.clone(),
+                    homes: player.homes.clone(),
+                    brings: Vec::new(),
+                    car: player.driving,
+                    brought: None,
+                    rode: None,
+                    until_s: context.clock.simulated_seconds() + self.lobby_rules.rejoin_seconds,
+                    handed: false,
+                },
+            );
+        }
+        if let Some(body) = player.body {
+            let _ = context.ports.physics.remove_body(body);
+        }
+        if let Some(unit) = player.driving.and_then(|index| self.cars.get_mut(index)) {
+            unit.driver = None;
+        }
+        if let Some(index) = player.riding {
+            self.release_craft(index);
+        }
+    }
+
+    /// Stands a car on the ground at a place, facing a compass direction
+    /// in radians, with a share of its strength from 0 to 1, painted
+    /// `color`. It stands on
+    /// the terrain, or on the deck `deck_m` says is there. Gives the
+    /// number the car is known by, or `None` while there is no ground
+    /// there or the physics will not have it.
+    fn put_car(
+        &mut self,
+        at: Geodetic,
+        deck_m: Option<f64>,
+        heading_rad: f64,
+        health: f64,
+        color: [f32; 4],
+        context: &mut ServerContext<'_>,
+    ) -> Option<usize> {
+        let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+        let physics = context.ports.physics.as_mut();
+        let height = deck_m
+            .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+            .unwrap_or(terrain);
+        let electric = is_electric(color);
+        let mut car = Car::new(self.car_rules);
+        car.electric = electric;
+        let rules = self.car_rules;
+        let place = Geodetic::new(
+            at.latitude_rad,
+            at.longitude_rad,
+            height + f64::from(car.rest_height_m()) + 0.05,
+        );
+        let car_frame = LocalFrame::at(place);
+        let rotation = (car_frame.orientation() * DQuat::from_rotation_y(-heading_rad)).as_quat();
+        let transform = Transform::from_translation(car_frame.origin).with_rotation(rotation);
+        let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
+        desc.continuous_collision = true;
+        desc.angular_damping = 0.3;
+        let body = physics.create_body(desc).ok()?;
+        // A heavy floor and a light cabin, sized so the body balances
+        // at its origin and weighs what the rules say.
+        let (w, l) = (rules.width_m as f32, rules.length_m as f32);
+        let floor_half = Vec3::new(w * 0.5, 0.15, l * 0.5);
+        let cabin_half = Vec3::new(w * 0.45, 0.33, l * 0.3);
+        let (floor_y, cabin_y) = (-0.1_f32, 0.4_f32);
+        let mass = rules.mass_kg as f32;
+        // Balance: floor mass times its drop equals cabin mass times its lift.
+        let cabin_mass = mass * (-floor_y) / (cabin_y - floor_y);
+        let floor_mass = mass - cabin_mass;
+        let volume = |half: Vec3| 8.0 * half.x * half.y * half.z;
+        for (half, y, part_mass) in [
+            (floor_half, floor_y, floor_mass),
+            (cabin_half, cabin_y, cabin_mass),
+        ] {
+            let mut collider = ColliderDesc::new(Shape::Cuboid {
+                half_extents_m: half,
+            });
+            collider.offset_m = Vec3::new(0.0, y, 0.0);
+            collider.density_kg_m3 = part_mass / volume(half);
+            collider.friction = 0.4;
+            let _ = physics.add_collider(body, collider);
+        }
+        let (entity, net_id) = spawn_replicated(
+            context.world,
+            transform,
+            Appearance::Figure {
+                kind: StandIn::Car,
+                size: drawn_size(Vec3::new(w, rules.height_m as f32, l), color),
+                color,
+                ground_drop: car.rest_height_m(),
+                dents: ow_session::Dents::of(1.0 - health, [0.0; 4]),
+            },
+        );
+        let unit = CarUnit {
+            car,
+            body,
+            entity,
+            net_id,
+            driver: None,
+            place,
+            heading_rad,
+            health,
+            blows: [0.0; 4],
+            look: CarLook::as_made([color[0], color[1], color[2]]),
+            electric,
+            ground: ow_terrain::Ground::default(),
+            fuel: 1.0,
+            charging: None,
+            stages: [0; ow_vehicles::TUNED_PARTS],
+            mending: false,
+            gone: false,
+        };
+        // A car takes the place of one that was driven off, if any.
+        match self.cars.iter().position(|unit| unit.gone) {
+            Some(index) => {
+                if let Some(slot) = self.cars.get_mut(index) {
+                    *slot = unit;
+                }
+                Some(index)
+            }
+            None => {
+                self.cars.push(unit);
+                Some(self.cars.len() - 1)
+            }
+        }
+    }
+
+    /// Where to put something out that would go `at` metres ahead and to the
+    /// right of the start: there, or behind the start or on its other side when
+    /// a building is in the way within `room_m` metres. `spot` says where such
+    /// a place is on the map.
+    fn clear_of_buildings(
+        &self,
+        spot: &dyn Fn(f64, f64) -> Geodetic,
+        at: (f64, f64),
+        room_m: f64,
+    ) -> (f64, f64) {
+        let is_clear = |(ahead_m, right_m): (f64, f64)| {
+            let place = spot(ahead_m, right_m);
+            !self
+                .ground
+                .built_tiles()
+                .flat_map(|tile| &tile.buildings)
+                .filter(|building| building.roof != Roof::Deck)
+                .any(|building| is_within(place, building, room_m))
+        };
+        let (ahead_m, right_m) = at;
+        [
+            at,
+            (-ahead_m, right_m),
+            (-ahead_m, -right_m),
+            (ahead_m, -right_m),
+        ]
+        .into_iter()
+        .find(|place| is_clear(*place))
+        .unwrap_or(at)
+    }
+
+    /// How far ahead and to the right the car and the loose objects are moved
+    /// together, in metres, to lie on nobody's volleyball court and out of reach of
+    /// the sea.
+    fn clear_of_courts_and_sea(&self, spot: &impl Fn(f64, f64) -> Geodetic) -> (f64, f64) {
+        let is_clear = |(ahead_m, right_m): (f64, f64)| {
+            [CAR_PARKED_AT_M, LOOSE_AT_M].into_iter().all(|at| {
+                let place = spot(at.0 + ahead_m, at.1 + right_m);
+                let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
+                let is_dry = self
+                    .ground
+                    .height_m(place.latitude_rad, place.longitude_rad)
+                    .is_none_or(|height_m| height_m > dry_m);
+                is_dry && !self.courts.is_on_one(place, COURT_ROOM_M)
+            })
+        };
+        (0..COURT_TRIES)
+            .flat_map(|ring| {
+                let far_m = f64::from(ring) * COURT_STEP_M;
+                [(0.0, far_m), (0.0, -far_m), (far_m, 0.0), (-far_m, 0.0)]
+            })
+            .find(|shift| is_clear(*shift))
+            .unwrap_or_default()
+    }
+
+    /// Parks the car and sets out the loose objects, once the ground under
+    /// the start has arrived.
+    fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
+        if self.scenario_brings_its_own() {
+            self.world_spawned = true;
+            return;
+        }
+        let start = self.config.start;
+        let frame = LocalFrame::at(Geodetic::new(start.latitude_rad, start.longitude_rad, 0.0));
+        let ahead = ow_character::heading_vector(self.config.heading_rad);
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let spot = |forward_m: f64, right_m: f64| {
+            let mut at = Geodetic::from_ecef(frame.to_world(ahead * forward_m + right * right_m));
+            at.height_m = 0.0;
+            at
+        };
+        let shift = self.clear_of_courts_and_sea(&spot);
+        let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
+        // The car of a session carried on from a save stands where it was
+        // left, as it was left.
+        let kept = self.config.load.as_ref().and_then(|save| save.car);
+        let car_at = kept.map_or_else(
+            || {
+                let at = self.clear_of_buildings(&spot, CAR_PARKED_AT_M, CAR_ROOM_M);
+                spot(at.0, at.1)
+            },
+            |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
+        );
+        let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
+        let car_health = kept.map_or(1.0, |car| f64::from(car.health));
+        if !self
+            .ground
+            .is_ready_at(car_at.latitude_rad, car_at.longitude_rad)
+        {
+            return;
+        }
+        let Some(terrain) = self
+            .ground
+            .height_m(car_at.latitude_rad, car_at.longitude_rad)
+        else {
+            return;
+        };
+        let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
+        if let Some(deck_m) = car_deck_m
+            && self.spawn_waited < DECK_WAIT_TICKS
+            && deck_under(context.ports.physics.as_ref(), car_at, deck_m, terrain).is_none()
+        {
+            self.spawn_waited += 1;
+            return;
+        }
+        self.world_spawned = true;
+        let look = kept.and_then(|car| car.look);
+        let index = self.put_car(
+            car_at,
+            car_deck_m,
+            car_heading_rad,
+            car_health,
+            look.map_or(CAR_COLOR, |look| opaque(look.made_rgb)),
+            context,
+        );
+        if let (Some(index), Some(look)) = (index, look) {
+            self.paint_car(index, look.now_rgb, context);
+        }
+        if let (Some(index), Some(car)) = (index, kept) {
+            self.fit_car(index, car.fit);
+        }
+        let starts_at_home = self.starts_at_home();
+        // They go to one side of the start or another together.
+        let pile = self.clear_of_buildings(&spot, LOOSE_AT_M, LOOSE_ROOM_M);
+        let side = (pile.0 / LOOSE_AT_M.0, pile.1 / LOOSE_AT_M.1);
+        let physics = context.ports.physics.as_mut();
+
+        // Loose objects need something to rest on, and do not lie about
+        // where people live.
+        if !physics.capabilities().collisions || starts_at_home {
+            return;
+        }
+        let crate_color = [0.55, 0.38, 0.2, 1.0];
+        let ball_color = [0.9, 0.85, 0.2, 1.0];
+        let loose: [LooseThing; 5] = [
+            (
+                5.0,
+                -2.5,
+                Shape::Cuboid {
+                    half_extents_m: Vec3::splat(0.3),
+                },
+                Vec3::splat(0.6),
+                crate_color,
+                PrimitiveShape::Cuboid,
+                180.0,
+            ),
+            (
+                5.7,
+                -2.6,
+                Shape::Cuboid {
+                    half_extents_m: Vec3::splat(0.3),
+                },
+                Vec3::splat(0.6),
+                crate_color,
+                PrimitiveShape::Cuboid,
+                180.0,
+            ),
+            (
+                5.35,
+                -2.55,
+                Shape::Cuboid {
+                    half_extents_m: Vec3::splat(0.3),
+                },
+                Vec3::splat(0.6),
+                crate_color,
+                PrimitiveShape::Cuboid,
+                180.0,
+            ),
+            (
+                3.0,
+                -1.2,
+                Shape::Sphere { radius_m: 0.22 },
+                Vec3::splat(0.44),
+                ball_color,
+                PrimitiveShape::Sphere,
+                90.0,
+            ),
+            (
+                4.0,
+                1.0,
+                Shape::Sphere { radius_m: 0.22 },
+                Vec3::splat(0.44),
+                ball_color,
+                PrimitiveShape::Sphere,
+                90.0,
+            ),
+        ];
+        for (index, (forward_m, right_m, shape, size, color, look, density)) in
+            loose.into_iter().enumerate()
+        {
+            let at = spot(forward_m * side.0, right_m * side.1);
+            let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
+                continue;
+            };
+            let ground = self
+                .config
+                .deck_m
+                .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+                .unwrap_or(terrain);
+            // The third crate is stacked on the first two.
+            let lift = if index == 2 { 0.95 } else { 0.35 };
+            let prop_frame = LocalFrame::at(Geodetic::new(
+                at.latitude_rad,
+                at.longitude_rad,
+                ground + lift,
+            ));
+            let transform = Transform::from_translation(prop_frame.origin)
+                .with_rotation(prop_frame.orientation().as_quat());
+            let Ok(body) = physics.create_body(BodyDesc::new(BodyKind::Dynamic, transform)) else {
+                continue;
+            };
+            let mut collider = ColliderDesc::new(shape);
+            collider.density_kg_m3 = density;
+            collider.restitution = if look == PrimitiveShape::Sphere {
+                0.6
+            } else {
+                0.1
+            };
+            let _ = physics.add_collider(body, collider);
+            let mass_kg = physics.body_mass(body).map_or(1.0, |mass| mass.mass_kg);
+            let (entity, _) = spawn_replicated(
+                context.world,
+                transform,
+                Appearance::Primitive {
+                    shape: look,
+                    size,
+                    color,
+                },
+            );
+            self.props.push(Prop {
+                body,
+                entity,
+                mass_kg,
+            });
+        }
+    }
+
+    /// Where a wheel's ray meets the world.
+    fn wheel_contact(
+        ground: &GroundTiles,
+        physics: &dyn PhysicsPort,
+        body: BodyId,
+        mount: DVec3,
+        down: Vec3,
+        reach: f32,
+    ) -> Option<WheelContact> {
+        let mut best: Option<WheelContact> = physics
+            .raycast(mount, down, f64::from(reach), Some(body))
+            .map(|hit| WheelContact {
+                distance_m: hit.distance_m as f32,
+                normal: hit.normal,
+            });
+        // The terrain itself, from its data, so a wheel is held up even
+        // where no collider has arrived or the adapter has none.
+        let at = Geodetic::from_ecef(mount);
+        let frame = LocalFrame::at(at);
+        if let Some((terrain, normal)) = terrain_at(ground, at) {
+            let straight = down.as_dvec3().dot(frame.up * -1.0);
+            if straight > MIN_WHEEL_DOWN {
+                let distance = ((at.height_m - terrain) / straight).max(0.0) as f32;
+                if distance < reach && best.is_none_or(|held| distance < held.distance_m) {
+                    best = Some(WheelContact {
+                        distance_m: distance,
+                        normal: frame.direction_to_world(normal.as_dvec3()).as_vec3(),
+                    });
+                }
+            }
+        }
+        best
+    }
+
+    fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
+        let towed = self.towed_cars(context.ports.physics.as_ref());
+        let physics = context.ports.physics.as_mut();
+        for unit in &mut self.cars {
+            if unit.gone {
+                continue;
+            }
+            let (Ok(state), Ok(mass)) =
+                (physics.body_state(unit.body), physics.body_mass(unit.body))
+            else {
+                continue;
+            };
+            let center = mass.center_of_mass;
+            let rotation = state.transform.rotation;
+            let frame = LocalFrame::at_ecef(center);
+            let down = rotation.rotate(-Vec3::Y);
+
+            let input = unit.driver.and_then(|peer| inputs.of(peer)).copied();
+            let forward_speed = state.linear_velocity.dot(rotation.rotate(-Vec3::Z));
+            let controls = match input {
+                None => towed.iter().find(|(body, _)| *body == unit.body).map_or(
+                    CarControls {
+                        handbrake: true,
+                        ..CarControls::default()
+                    },
+                    |(_, controls)| *controls,
+                ),
+                Some(input) => {
+                    // A damaged car limps. A wrecked one does not go, nor
+                    // does one with an empty tank.
+                    let power = if unit.has_fuel(&self.garage.fuel) {
+                        ow_destruction::power_left(unit.health, &self.damage.rules) as f32
+                    } else {
+                        0.0
+                    };
+                    crate::play::lead::car_controls(&input, forward_speed, power)
+                }
+            };
+
+            let reach = unit.car.reach_m();
+            let mounts = unit.car.mounts();
+            let contacts: [Option<WheelContact>; WHEELS] = std::array::from_fn(|i| {
+                let mount = center + rotation.rotate(mounts[i]).as_dvec3();
+                Self::wheel_contact(&self.ground, physics, unit.body, mount, down, reach)
+            });
+            let view = CarView {
+                rotation,
+                linear_velocity: state.linear_velocity,
+                angular_velocity: state.angular_velocity,
+                gravity: (frame.up * -GRAVITY_M_S2).as_vec3(),
+            };
+            for force in unit.car.step(dt, &controls, &view, &contacts) {
+                let _ = physics.apply_force_at_point(
+                    unit.body,
+                    force.force,
+                    center + force.offset_m.as_dvec3(),
+                );
+            }
+
+            if unit.driver.is_some() {
+                unit.burn(f64::from(dt), &self.garage);
+            }
+
+            // A car must never end up under the ground it was driving on.
+            let mut at = Geodetic::from_ecef(center);
+            if let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+                && at.height_m < terrain + 0.15
+            {
+                at.height_m = terrain + f64::from(unit.car.rest_height_m());
+                let lifted = Transform::from_translation(
+                    state.transform.translation + (at.to_ecef() - center),
+                )
+                .with_rotation(rotation);
+                let _ = physics.set_body_transform(unit.body, lifted);
+                let up = frame.up.as_vec3();
+                let sinking = state.linear_velocity.dot(up).min(0.0);
+                let _ = physics.set_body_velocity(
+                    unit.body,
+                    state.linear_velocity - up * sinking,
+                    state.angular_velocity,
+                );
+            }
+            unit.place = at;
+            let facing = frame.direction_to_local((rotation * -Vec3::Z).as_dvec3());
+            unit.heading_rad = facing.x.atan2(-facing.z);
+            if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
+                // The figure is drawn about the balance point.
+                *transform = Transform::from_translation(center).with_rotation(rotation);
+            }
+        }
+    }
+
+    /// Acts on a press of the use control: into or out of a car, or a kick.
+    fn use_pressed(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let in_a_car = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.driving.is_some());
+        let car_in_reach = self.players.get(&peer).is_some_and(|player| {
+            let here = player.place.to_ecef();
+            self.cars.iter().any(|unit| {
+                !unit.gone
+                    && unit.driver.is_none()
+                    && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+            })
+        });
+        let panel_open = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.panel != Panel::Closed);
+        if !in_a_car && !panel_open && self.use_lift(peer) {
+            return;
+        }
+        let seconds = context.clock.simulated_seconds();
+        if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
+            return;
+        }
+        if self.use_bus(peer, context) {
+            return;
+        }
+        if self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.sits.is_some())
+        {
+            self.use_bench(peer);
+            return;
+        }
+        if self.is_aboard(peer) {
+            self.use_ride(peer);
+            return;
+        }
+        if self.leave_train(peer) {
+            return;
+        }
+        if self.leave_court(peer, context) {
+            return;
+        }
+        if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
+            return;
+        }
+        if !in_a_car && self.use_craft(peer, context) {
+            return;
+        }
+        if !in_a_car
+            && !car_in_reach
+            && !panel_open
+            && (self.use_ride(peer) || self.board_train(peer))
+        {
+            return;
+        }
+        if !in_a_car && !car_in_reach && !panel_open && self.give_aid(peer, context) {
+            return;
+        }
+        // What lies at their feet comes before who stands about.
+        if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
+            return;
+        }
+        // A car within reach comes before a passer-by, as the prompt
+        // says it does: whoever stands by a car door means the car. An
+        // open panel is closed first all the same.
+        if !in_a_car && (panel_open || !car_in_reach) && self.use_town(peer, context) {
+            return;
+        }
+        // The dog, when no car is nearer to hand.
+        if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.join_court(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_bench(peer) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.let_go_along(peer, context) {
+            return;
+        }
+        // Somebody else's car comes last: there is one outside most doors.
+        if !in_a_car && !car_in_reach && self.use_kerb(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.untie_near(peer, context) {
+            return;
+        }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let physics = context.ports.physics.as_mut();
+        if let Some(index) = player.driving {
+            let Some(unit) = self.cars.get_mut(index) else {
+                player.driving = None;
+                return;
+            };
+            let Ok(state) = physics.body_state(unit.body) else {
+                return;
+            };
+            if state.linear_velocity.length() > EXIT_SPEED_M_S {
+                return;
+            }
+            let beside = state.transform.translation
+                + state
+                    .transform
+                    .rotation
+                    .rotate(Vec3::new(-EXIT_SIDE_M, 0.0, 0.0))
+                    .as_dvec3();
+            let mut place = Geodetic::from_ecef(beside);
+            place.height_m = self
+                .ground
+                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
+                .unwrap_or(place.height_m);
+            let facing = player.character.facing_rad;
+            let (health, stamina_s) = (player.character.health, player.character.stamina_s);
+            player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
+            player.character.health = health;
+            player.character.stamina_s = stamina_s;
+            player.place = place;
+            player.driving = None;
+            unit.driver = None;
+            if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
+                *appearance = Appearance::Hidden;
+            }
+            return;
+        }
+        if !player.character.is_alive() {
+            return;
+        }
+        let here = player.place.to_ecef();
+        let nearest_car = self
+            .cars
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| !unit.gone && unit.driver.is_none())
+            .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((index, distance)) = nearest_car
+            && distance <= CAR_REACH_M
+        {
+            // A sound car is got into. A damaged one, or one by a filling
+            // station with room in its tank, is looked over first.
+            if self
+                .cars
+                .get(index)
+                .is_some_and(|unit| unit.health < 1.0 || self.can_fill_up(index))
+            {
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Car { car: index };
+                }
+            } else {
+                self.enter_car(peer, index, context);
+            }
+            return;
+        }
+        // Otherwise kick the nearest loose thing.
+        let frame = LocalFrame::at(player.place);
+        let nearest = self
+            .props
+            .iter()
+            .filter_map(|prop| {
+                let at = physics.body_state(prop.body).ok()?.transform.translation;
+                Some((prop, at.distance(here)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((prop, distance)) = nearest
+            && distance <= KICK_REACH_M
+        {
+            let ahead = ow_character::heading_vector(player.character.facing_rad);
+            let kick = frame.direction_to_world(ahead + DVec3::new(0.0, 0.35, 0.0));
+            let _ =
+                physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
+        }
+    }
+
+    /// Puts a player on foot into a car nobody is driving.
+    fn enter_car(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
+        let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
+        else {
+            return;
+        };
+        if unit.gone || unit.driver.is_some() || player.driving.is_some() {
+            return;
+        }
+        player.driving = Some(index);
+        player.phone.drove = Some(unit.net_id);
+        player.panel = Panel::Closed;
+        unit.driver = Some(peer);
+        // Work on a car stops when it is driven off.
+        unit.mending = false;
+        if let Some(body) = player.body.take() {
+            let _ = context.ports.physics.remove_body(body);
+        }
+        if let Some(appearance) = context.world.get_mut::<Appearance>(player.entity) {
+            *appearance = Appearance::Hidden;
+        }
+    }
+
+    fn prompt(
+        &self,
+        physics: &dyn PhysicsPort,
+        peer: PeerId,
+        player: &Player,
+        hour: f64,
+        seconds: f64,
+    ) -> String {
+        if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            // Only offered while it can be done: nobody gets out at speed.
+            let flat = ow_vehicles::has_flat_tyres(unit.stages);
+            return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
+                true if unit.electric && unit.fuel < self.garage.electric.low_below => {
+                    self.low_battery_words(unit)
+                }
+                true if !unit.has_fuel(&self.garage.fuel) => {
+                    "The tank is empty. Press E to get out".to_owned()
+                }
+                true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true => "Press E to get out".to_owned(),
+                false if flat => "The tyres are flat".to_owned(),
+                false => String::new(),
+            };
+        }
+        // With full hands E sets the load down, whatever else is near.
+        if let Some(prompt) = Self::load_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.bench_prompt(player).filter(|_| player.sits.is_some()) {
+            return prompt;
+        }
+        // Nobody on a wave gets into the boat it carries them past.
+        if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
+            return prompt;
+        }
+        if let Some(prompt) = self.rescue_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.lift_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.film_prompt(player, seconds) {
+            return prompt;
+        }
+        if let Some(prompt) = self.bus_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.craft_prompt(player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.surf_prompt(peer) {
+            return prompt;
+        }
+        if player.seat.is_some() {
+            return self.ride_prompt(peer).unwrap_or_default();
+        }
+        if player.berth.is_some() {
+            return self.train_prompt(player, seconds).unwrap_or_default();
+        }
+        if let Some(prompt) = self.game_prompt(peer) {
+            return prompt;
+        }
+        let here = player.place.to_ecef();
+        if self.cars.iter().any(|unit| {
+            !unit.gone
+                && unit.driver.is_none()
+                && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+        }) {
+            if self.car_tow_near(player).is_some() {
+                "Press E to drive, or C with E to untie the rope".to_owned()
+            } else {
+                "Press E to drive".to_owned()
+            }
+        } else {
+            self.ride_prompt(peer)
+                .or_else(|| self.aid_prompt(player))
+                .or_else(|| self.lying_prompt(player))
+                .or_else(|| self.train_prompt(player, seconds))
+                .or_else(|| self.town_prompt(player, hour))
+                .or_else(|| self.pet_prompt(player.place, Some(peer)))
+                .or_else(|| self.court_prompt(player))
+                .or_else(|| self.fishing_prompt(physics, peer))
+                .or_else(|| self.bench_prompt(player))
+                .or_else(|| self.company_prompt(peer, player))
+                .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.loose_prompt(physics, player))
+                .or_else(|| self.hand_prompt(player))
+                .or_else(|| Self::errand_prompt(player))
+                .unwrap_or_default()
+        }
+    }
+
+    fn walk(&mut self, inputs: &PlayerInputs, dt: f64, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
+        let physics = context.ports.physics.as_mut();
+        let peers: Vec<PeerId> = self.players.keys().copied().collect();
+        let conflict = self.town.conflict;
+        let strike = self.town.strike;
+        let people_in_the_way = self.town.people_standing();
+        let surf_rules = self.surf.rules;
+        let surf_map = self.surf_map();
+        let sea_level = self.config.ocean.level_m();
+        let mut rides_ended: Vec<(PeerId, f64, bool)> = Vec::new();
+        let players_at: Vec<(PeerId, DVec3)> = self
+            .players
+            .iter()
+            .map(|(peer, player)| (*peer, player.place.to_ecef()))
+            .collect();
+        for peer in peers {
+            let input = inputs.of(peer).copied().unwrap_or_default();
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            let limp = player
+                .ragdoll
+                .as_ref()
+                .is_some_and(ragdoll::Ragdoll::is_limp);
+            if player.riding.is_some() || player.air.is_some() || limp {
+                // Moved already, with the vehicles and the flying gear, or
+                // by the physics while they lie limp.
+                continue;
+            }
+            let before = player.place;
+            let was_known = player.world_known;
+            let was_falling = player.character.mode == Mode::Falling;
+            let mut jumped = false;
+            let mut knocked_by_fall: Option<f64> = None;
+            let mut speed = 0.0;
+            if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+                player.place = unit.place;
+                player.world_known = true;
+                speed = f64::from(unit.car.speed_m_s.abs());
+            } else if player.is_carried() {
+                // Carried by the wheel or the bus already.
+                player.world_known = true;
+                speed = f64::from(player.speed_m_s);
+            } else {
+                let frame = LocalFrame::at(Geodetic::new(
+                    player.place.latitude_rad,
+                    player.place.longitude_rad,
+                    0.0,
+                ));
+                // Breathing gear that is carried makes a breath last longer.
+                // and sore legs or a raised guard slow them.
+                let pace = player.pace(&strike) * self.thicket.pace_at(player.place);
+                let mut rules = self.character_rules.at_pace(pace);
+                rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
+                // Someone with a board paddles faster than they swim.
+                if player
+                    .inventory
+                    .has_gear(ow_inventory::GearKind::Board, &self.town.catalogue)
+                {
+                    let times = surf_rules.paddle_times.max(1.0);
+                    rules.swim_speed_m_s *= times;
+                    rules.swim_sprint_speed_m_s *= times;
+                }
+                // Nobody climbs with their hands full, nor up somebody else.
+                let here = player.place.to_ecef();
+                let is_by_someone = people_in_the_way
+                    .iter()
+                    .chain(
+                        players_at
+                            .iter()
+                            .filter(|(who, _)| *who != peer)
+                            .map(|(_, at)| at),
+                    )
+                    .any(|at| at.distance(here) < rules.radius_m * 2.0 + rules.climb_reach_m);
+                if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
+                    rules.climb_reach_m = 0.0;
+                }
+                let escalators_m_s = self.escalator_rules.goes_m_s(self.power.is_on());
+                let around = Around {
+                    frame,
+                    ground: &self.ground,
+                    physics: &*physics,
+                    ocean: &self.config.ocean,
+                    inflow: &self.surges.inflow,
+                    seconds,
+                    ignore: player.body,
+                    rules: &rules,
+                    people: &people_in_the_way,
+                    ladders: self.ladders.all(),
+                    escalators: (self.ladders.escalators(), escalators_m_s),
+                };
+                // Nobody moves until everything solid around them is there.
+                let mut ready = self
+                    .ground
+                    .is_ready_at(player.place.latitude_rad, player.place.longitude_rad);
+                // Whoever is to stand on a deck is put on it, though there
+                // may be room under it.
+                let mut on_deck = None;
+                if ready
+                    && !player.world_known
+                    && let Some(deck_m) = player.deck_m
+                    && let Some((terrain, _)) = terrain_at(&self.ground, player.place)
+                    && deck_m > terrain + FOOTING_STEP_M
+                {
+                    on_deck = deck_under(physics, player.place, deck_m, terrain);
+                    if on_deck.is_none() && player.deck_waited < DECK_WAIT_TICKS {
+                        player.deck_waited += 1;
+                        ready = false;
+                    }
+                }
+                if let Some(deck_m) = on_deck {
+                    player.place.height_m = deck_m;
+                } else if ready && !player.world_known {
+                    // First footing: on whatever is highest here, unless
+                    // that is a roof with room under it. Then the start is
+                    // indoors, on the floor. An adapter may or may not
+                    // show a building's walls before its first step, and
+                    // this must come out the same either way.
+                    if let Some(ground) = around.ground(0.0, 0.0, f64::MAX / 4.0) {
+                        let terrain = ground.height_m;
+                        let floor = around
+                            .ground(0.0, 0.0, terrain + FOOTING_STEP_M)
+                            .map_or(terrain, |g| g.height_m);
+                        let top = if around
+                            .roof_above_m(floor + FOOTING_STEP_M, FOOTING_REACH_M)
+                            .is_some()
+                        {
+                            floor
+                        } else {
+                            around
+                                .ground(0.0, 0.0, terrain + FOOTING_REACH_M)
+                                .map_or(terrain, |g| g.height_m)
+                        };
+                        player.place.height_m = top;
+                        if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
+                            player.place.height_m = top + aloft;
+                            player.character.mode = Mode::Falling;
+                            player.character.velocity.y = -(FREEFALL_START_M_S);
+                        }
+                    }
+                }
+                player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);
+                if ready {
+                    // Someone knocked down lies where they are until
+                    // they are up again.
+                    player.composure.pass(dt, &conflict);
+                    if !player.composure.is_down() {
+                        player.composure = ow_agents::Composure::Calm;
+                    }
+                    let down = player.composure.is_down();
+                    let intent = Intent {
+                        forward: if down { 0.0 } else { input.forward },
+                        right: if down { 0.0 } else { input.right },
+                        heading_rad: if down {
+                            player.character.facing_rad as f32
+                        } else {
+                            input.heading_rad
+                        },
+                        sprint: input.sprint && !down,
+                        jump: input.jump && !down,
+                        dive: input.crouch && !down,
+                    };
+                    if let Some(mut ride) = player.surf.take() {
+                        // On a wave: carried with its crest, trimming
+                        // along its face.
+                        let ((east, north), heading) =
+                            ride.step(dt, f64::from(intent.right), seconds, &surf_rules);
+                        let to = surf_map.place(east, north);
+                        let depth = self
+                            .ground
+                            .height_m(to.latitude_rad, to.longitude_rad)
+                            .map(|floor| sea_level - floor);
+                        let came_off = intent.dive || intent.forward < -0.5 || down;
+                        match depth {
+                            Some(depth)
+                                if depth > surf_rules.end_depth_m
+                                    && !came_off
+                                    && player.character.is_alive() =>
+                            {
+                                // Before the crest and low on its face.
+                                let face_m = surf_rules.face_m(depth);
+                                let (ahead_m, up_m) = surf::rider_on(face_m);
+                                let (toward_east, toward_north) = surf_rules.toward();
+                                let at = surf_map.place(
+                                    east + toward_east * ahead_m,
+                                    north + toward_north * ahead_m,
+                                );
+                                let local = frame.to_local(at.to_ecef());
+                                let was = player.character.position;
+                                let height = sea_level + up_m;
+                                player.character.position = DVec3::new(local.x, height, local.z);
+                                player.character.velocity =
+                                    (player.character.position - was) / dt.max(1e-6);
+                                player.character.velocity.y = 0.0;
+                                player.character.facing_rad = heading;
+                                player.character.mode = Mode::Swimming;
+                                player.surf = Some(ride);
+                            }
+                            _ => rides_ended.push((peer, ride.ridden_m, came_off)),
+                        }
+                        player.world_known = true;
+                        player.sprinting = false;
+                    } else {
+                        let report = player.character.step(dt, &intent, &rules, &around);
+                        // A hard landing on the ground that is survived
+                        // knocks the player down.
+                        if let Some(landed_m_s) = report.landed_m_s
+                            && landed_m_s >= conflict.fall_knock_m_s
+                            && player.character.mode == Mode::OnFoot
+                            && player.character.health > 0.0
+                            && player.composure.knock(landed_m_s, &conflict)
+                        {
+                            knocked_by_fall = Some(landed_m_s);
+                            // It is the legs that take it.
+                            let sore = (landed_m_s / conflict.fall_knock_m_s.max(0.1) - 0.5)
+                                .clamp(0.0, 1.0);
+                            player.fighter.injuries.harm(ow_bodies::Region::Legs, sore);
+                            player.fall =
+                                Some(town::stumble(&frame, player.character.facing_rad, 0));
+                        }
+                        player.world_known = report.world_known;
+                        player.footsteps += u32::from(report.footstep);
+                        player.splashes += u32::from(report.splashed);
+                        player.landings +=
+                            u32::from(report.landed_m_s.is_some_and(|speed| speed > 1.0));
+                        player.sprinting = report.gait == Gait::Sprint;
+                        jumped = !was_falling && report.gait == Gait::Jump;
+                    }
+                    let moved = Geodetic::from_ecef(frame.to_world(player.character.position));
+                    player.place = Geodetic::new(
+                        moved.latitude_rad,
+                        moved.longitude_rad,
+                        player.character.position.y,
+                    );
+                    let v = player.character.velocity;
+                    speed = (v.x * v.x + v.z * v.z).sqrt();
+                    let floor = around.ground(0.0, 0.0, player.place.height_m + 1.0).map_or(
+                        player.place.height_m,
+                        |ground| {
+                            around
+                                .water_m(0.0, 0.0)
+                                .map_or(ground.height_m, |water| water.max(ground.height_m))
+                        },
+                    );
+                    let above = player.place.height_m - floor;
+                    player.above_m = above.max(0.0) as f32;
+                    player.climb_m_s = v.y as f32;
+                    Self::begin_freefall(player, above);
+                } else {
+                    player.world_known = false;
+                }
+            }
+
+            player.speed_m_s = speed as f32;
+            if let Some(landed_m_s) = knocked_by_fall {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!("a player who landed at {landed_m_s:.0} m/s was knocked down"),
+                );
+            }
+            // The body others collide with, and the figure clients see.
+            let standing = player.driving.is_none()
+                && player.bus.is_none()
+                && player.hoist.is_none()
+                && player.world_known
+                && player.air.is_none();
+            if standing && player.body.is_none() {
+                let place = player.place;
+                let body = {
+                    let this = &*self;
+                    this.person_body(physics, place)
+                };
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.body = body;
+                }
+            }
+            let surfing = self
+                .players
+                .get(&peer)
+                .is_some_and(|player| player.surf.is_some());
+            let look = if surfing {
+                Self::surfer_appearance()
+            } else {
+                let mut look = self.person_appearance();
+                if let (Appearance::Figure { kind, color, .. }, Some(player)) =
+                    (&mut look, self.players.get(&peer))
+                {
+                    *kind = if let Some(berth) = player.berth {
+                        self.trains.pose(berth)
+                    } else if player.sits.is_some() || player.seat.is_some() {
+                        StandIn::Sitting
+                    } else if player.character.mode == Mode::Swimming {
+                        StandIn::Swimming
+                    } else if player.character.mode == Mode::Climbing {
+                        if player.character.is_on_ladder() {
+                            StandIn::OnLadder
+                        } else if player.character.is_vaulting() {
+                            StandIn::Vaulting
+                        } else {
+                            StandIn::Climbing
+                        }
+                    } else if player.holds.is_some() || player.lifts.is_some() {
+                        StandIn::Guarding
+                    } else {
+                        player.fighter.figure(&strike)
+                    };
+                    *color = self.color_of(player, seconds);
+                }
+                look
+            };
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            let mut transform = Self::person_transform(player.place, player.character.facing_rad);
+            // Getting up from where they lay, limb by limb.
+            if let Some(ragdoll) = player.ragdoll.take() {
+                match player.composure.risen_share(&conflict) {
+                    Some(share) => {
+                        ragdoll.show_rising(share, &transform, context.world);
+                        player.ragdoll = Some(ragdoll);
+                    }
+                    None => ragdoll.end(physics, context.world),
+                }
+            }
+            if player.composure.is_flat() {
+                // Flat on their back, half a body's depth off the ground.
+                let mut lying = player.place;
+                lying.height_m += LYING_LIFT_M;
+                let upright = Self::person_transform(lying, player.character.facing_rad);
+                let back = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2).as_quat();
+                transform = upright.with_rotation(upright.rotation * back);
+            }
+            if let Some(body) = player.body {
+                let upright = Transform::from_translation(transform.translation)
+                    .with_rotation(LocalFrame::at(player.place).orientation().as_quat());
+                let _ = physics.set_body_transform(body, upright);
+            }
+            if player.ragdoll.is_none()
+                && let Some(held) = context.world.get_mut::<Transform>(player.entity)
+            {
+                *held = transform;
+            }
+            if player.ragdoll.is_none()
+                && let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
+            {
+                let wanted = if standing { look } else { Appearance::Hidden };
+                if *appearance != wanted {
+                    *appearance = wanted;
+                }
+            }
+
+            let moved_m = before.to_ecef().distance(player.place.to_ecef());
+            let activity = match (player.driving.is_some(), player.character.mode) {
+                (true, _) => Activity::Driving,
+                (false, Mode::Swimming) => Activity::Swimming,
+                (false, _) => Activity::OnFoot,
+            };
+            let news = player.runner.observe(&Observation {
+                dt_seconds: dt,
+                activity,
+                // A jump in place is not travel; a teleport is not either,
+                // nor is being put on the ground when it arrives.
+                moved_m: if was_known && moved_m < 50.0 {
+                    moved_m
+                } else {
+                    0.0
+                },
+                speed_m_s: speed,
+                sprinting: player.sprinting,
+                jumped,
+                looked_rad: f64::from(input.looked_rad),
+                latitude_deg: player.place.latitude_rad.to_degrees(),
+                longitude_deg: player.place.longitude_rad.to_degrees(),
+                script_done: player.script_done,
+            });
+            player.news.extend(news);
+        }
+        for (peer, ridden_m, came_off) in rides_ended {
+            self.end_ride(peer, ridden_m, came_off, context);
+        }
+    }
+
+    fn tell(&self, tick: u64, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
+        let hour = self.hour(seconds);
+        if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
+            for (peer, player) in &self.players {
+                eyes.set(*peer, player.place.to_ecef(), Some(player.net_id));
+            }
+        }
+        // Across a network, a player is told how they are as often as
+        // they are told of the world.
+        let tick_hz = 1.0 / context.clock.step_seconds();
+        if context.ports.net.capabilities().remote
+            && !tick.is_multiple_of(self.view_rules.send_every_ticks(tick_hz))
+        {
+            return;
+        }
+        let heard: Vec<(PeerId, u32)> = context
+            .world
+            .resource::<PlayerInputs>()
+            .map(|inputs| {
+                inputs
+                    .peers()
+                    .filter_map(|peer| Some((peer, inputs.of(peer)?.sequence)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (peer, player) in &self.players {
+            let breath_s =
+                self.character_rules.breath_s + player.inventory.extra_air_s(&self.town.catalogue);
+            let unit = player.driving.and_then(|index| self.cars.get(index));
+            let steps = player.runner.scenario().steps.len() as u16;
+            let craft = self.ridden(player);
+            let status = PlayerStatus {
+                tick,
+                follow: Some(craft.map_or_else(
+                    || unit.map_or(player.net_id, |unit| unit.net_id),
+                    |craft| craft.net_id,
+                )),
+                activity: self.activity(player),
+                speed_m_s: unit.map_or(player.speed_m_s, |unit| unit.car.speed_m_s),
+                health: (player.character.health / self.character_rules.health.max(1.0)) as f32,
+                stamina: (player.character.stamina_s / self.character_rules.stamina_s.max(1.0))
+                    as f32,
+                gear: unit.map_or(0, |unit| unit.car.gear),
+                engine_rpm: unit.map_or(0.0, |unit| unit.car.engine_rpm),
+                above_m: player.above_m,
+                climb_m_s: player.climb_m_s,
+                fuel: self.fuel(player),
+                vehicle_damage: unit.map_or(0.0, |unit| (1.0 - unit.health) as f32),
+                ground: craft
+                    .map(|craft| craft.ground)
+                    .or(unit.map(|unit| unit.ground))
+                    .unwrap_or_default(),
+                air: (player.character.air_s / breath_s.max(1.0)) as f32,
+                footsteps: player.footsteps,
+                landings: player.landings,
+                splashes: player.splashes,
+                prompt: {
+                    let prompt =
+                        self.prompt(context.ports.physics.as_ref(), *peer, player, hour, seconds);
+                    // Something just said is shown before what the use
+                    // control would do; it gives way after a few seconds.
+                    match &player.said {
+                        Some((said, until)) if context.clock.simulated_seconds() < *until => {
+                            said.clone()
+                        }
+                        _ => prompt,
+                    }
+                },
+                scenario_title: player.runner.scenario().title.clone(),
+                scenario_text: player.runner.told(
+                    player.place.latitude_rad.to_degrees(),
+                    player.place.longitude_rad.to_degrees(),
+                ),
+                scenario_progress: player.runner.progress() as f32,
+                scenario_step: (
+                    player
+                        .runner
+                        .current_step()
+                        .map_or(0, |step| step as u16 + 1),
+                    steps,
+                ),
+                money_cents: player.inventory.money_cents,
+                panel: self.panel_lines(player, context.clock.simulated_seconds()),
+                world_seconds: self
+                    .world_time(context.clock.simulated_seconds())
+                    .unix_seconds,
+                shaking_m_s: self.quakes.shaking_m_s() as f32,
+                weather: self.weather,
+                wheels: self.rides.states(),
+                wave_height_m: self.wave_height_m() as f32,
+                sea_level_m: self.tide_level_m() as f32,
+                grunion: self.grunion() as f32,
+                sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
+                power_on: self.power.is_on(),
+                line: Self::line(player),
+                injuries: player.fighter.injuries.to_bytes(),
+                slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
+                    as f32,
+                stages: player
+                    .driving
+                    .and_then(|index| self.cars.get(index))
+                    .map_or([0; ow_vehicles::TUNED_PARTS], |unit| unit.stages),
+                growth: self.year.growth(),
+                signals: self.traffic.signals_near(player.place, context.world),
+                plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
+                input_sequence: heard
+                    .iter()
+                    .find(|(from, _)| from == peer)
+                    .map_or(0, |(_, sequence)| *sequence),
+            };
+            // A status that is lost is replaced by the next tick's.
+            let _ = context
+                .ports
+                .net
+                .send(*peer, Delivery::Unreliable, status.encode());
+        }
+    }
+}
+
+impl ServerModule for PlayServer {
+    fn name(&self) -> &str {
+        "play"
+    }
+
+    fn start(&mut self, context: &mut ServerContext<'_>) {
+        context.world.insert_resource(self.view_rules);
+        context.world.insert_resource(self.lobby_rules);
+        context.world.insert_resource(self.voice_rules);
+        context.world.insert_resource(crate::Eyes::default());
+        context.world.insert_resource(crate::Greeting {
+            start: Some(ow_session::StartPlace {
+                latitude_rad: self.config.start.latitude_rad,
+                longitude_rad: self.config.start.longitude_rad,
+                heading_rad: self.config.heading_rad,
+            }),
+            rules: self.rules_in_force().to_text(),
+        });
+        if let Some(problem) = &self.rule_problem {
+            context.ports.telemetry.log(
+                Severity::Warning,
+                "play",
+                &format!("rules not applied: {problem}"),
+            );
+        }
+        if let Some(problem) = &self.load_problem {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Warning, "play", problem);
+        }
+        if let Some(save) = &self.config.load {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "carrying on from a save: {} things in the world are not as built",
+                    save.damage.len()
+                ),
+            );
+        }
+    }
+
+    fn tick(&mut self, context: &mut ServerContext<'_>) {
+        let dt = context.clock.scaled_step_seconds();
+        let (inputs, peers, gone) = self.take_inputs(context);
+        for peer in gone {
+            self.leave(peer, context);
+        }
+        self.take_handovers(context);
+        self.keep_time(context);
+        self.take_across(context);
+        self.seat_arrivals(context);
+        self.mount_arrivals(context);
+        for peer in &peers {
+            if !self.players.contains_key(peer) && self.may_join(*peer, context) {
+                self.join(*peer, context);
+            }
+        }
+        self.step_weather(context);
+        self.step_tide(context.clock.simulated_seconds());
+        self.step_grunion(context);
+        self.step_eclipses(context);
+        self.step_swell(dt);
+        self.step_script(context);
+        self.step_power(context);
+
+        // The ground around every player, and around where the car waits.
+        let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
+        places.extend(self.car_spots());
+        places.extend(self.crafts.iter().map(|unit| unit.place));
+        places.extend(self.stage.awaited());
+        // And around the neighbours' players who can see over the edge:
+        // what goes about on this side of it is put out for them too.
+        places.extend(self.viewers.iter().copied());
+        // And where a neighbour's player is about to arrive.
+        places.extend(
+            self.parked
+                .values()
+                .filter(|parked| parked.handed)
+                .map(|parked| parked.place),
+        );
+        if places.is_empty() {
+            places.push(self.config.start);
+        }
+        let how = if self.config.lockstep || self.config.record {
+            context.ports.geodata.settle();
+            MakeTiles::AtOnce
+        } else {
+            MakeTiles::AsTheyCome
+        };
+        let finished = context.timed("play.ground", |context| {
+            let ports = &mut *context.ports;
+            self.ground.update(
+                &places,
+                how,
+                GroundPorts {
+                    geodata: ports.geodata.as_mut(),
+                    physics: ports.physics.as_mut(),
+                    task: ports.task.as_mut(),
+                    telemetry: ports.telemetry.as_mut(),
+                },
+            )
+        });
+
+        // Gravity points at the middle of the Earth from where play is, and
+        // the physics origin stays near it.
+        let middle = places[0].to_ecef();
+        let up = LocalFrame::at(places[0]).up;
+        context
+            .ports
+            .physics
+            .set_gravity((up * -GRAVITY_M_S2).as_vec3());
+        if self
+            .origin
+            .is_none_or(|origin| origin.distance(middle) > ORIGIN_LAG_M)
+        {
+            self.origin = Some(middle);
+            context.ports.physics.set_origin(middle);
+        }
+
+        if !self.world_spawned {
+            self.spawn_world(context);
+        } else if !self.cars_due.is_empty() {
+            self.stand_cars_due(context);
+        }
+        if !self.crafts_due.is_empty() {
+            self.stand_crafts_due(context);
+        }
+        if self.craft_spawned.contains(&false) {
+            self.spawn_crafts(context);
+        }
+
+        for (peer, presses) in inputs
+            .peers()
+            .filter_map(|peer| Some((peer, inputs.of(peer)?.use_presses)))
+            .collect::<Vec<_>>()
+        {
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if presses != player.use_presses {
+                player.use_presses = presses;
+                let surfs = player.surf.is_some();
+                let crouches = inputs.of(peer).is_some_and(|input| input.crouch);
+                if !surfs && !self.use_load(peer, crouches, context) {
+                    self.use_pressed(peer, context);
+                }
+            }
+            let Some(input) = inputs.of(peer).copied() else {
+                continue;
+            };
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.gear_presses != player.gear_presses {
+                player.gear_presses = input.gear_presses;
+                self.gear_pressed(peer, &input);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.grapple_presses != player.grapple_presses {
+                player.grapple_presses = input.grapple_presses;
+                self.grapple_pressed(peer, &input, context);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.bag_presses != player.bag_presses {
+                player.bag_presses = input.bag_presses;
+                self.bag_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.phone_presses != player.phone_presses {
+                player.phone_presses = input.phone_presses;
+                self.phone_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.push_presses != player.push_presses {
+                player.push_presses = input.push_presses;
+                let guards = player.fighter.bout.is_guarding();
+                let free = player.lifts.is_none();
+                if free
+                    && !self.hit_ball(peer)
+                    && !(guards && self.take_hold(peer, input.seen_tick, context))
+                {
+                    self.push_pressed(peer, input.seen_tick, context);
+                }
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.strike_presses != player.strike_presses {
+                player.strike_presses = input.strike_presses;
+                let heading_rad = f64::from(input.heading_rad);
+                if !self.throw_load(peer, &input, context)
+                    && !self.send_off(peer, &input, context)
+                    && !self.dig(peer, heading_rad, context)
+                {
+                    self.strike_pressed(peer, heading_rad);
+                }
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.choice_presses != player.choice_presses {
+                player.choice_presses = input.choice_presses;
+                self.choose(peer, input.choice, context);
+            }
+        }
+
+        context.timed("play.vehicles", |context| {
+            self.step_footing(context);
+            self.drive(&inputs, dt as f32, context);
+            self.step_pads(context);
+            self.step_scooters(dt, context);
+            self.step_charging(dt, context);
+            self.step_skateboards(context);
+            self.step_crafts(&inputs, dt, context);
+            self.step_special(&inputs, dt, context);
+            self.show_aboard(context.clock.simulated_seconds(), context);
+            self.step_surf(&inputs, context);
+            self.step_rides(&inputs, dt, context);
+            self.step_benches(&inputs, dt, context);
+            self.step_trains(dt, context);
+            self.step_landmarks(how, finished, context);
+            self.step_bus_riders(&inputs, context);
+            self.step_lifts(dt, &inputs, context);
+            self.step_extras(dt, context);
+        });
+        context.timed("play.walk", |context| {
+            self.settle_ladders();
+            self.step_limp_players(dt, context);
+            self.walk(&inputs, dt, context);
+        });
+        context.timed("play.events", |context| {
+            self.step_courts(&inputs, dt, context);
+            self.step_quake(context);
+            self.step_slides(dt, context);
+            self.step_holes(context);
+            self.step_surge(context);
+            self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
+        });
+        context.timed("play.town", |context| self.step_town(dt, context));
+        context.timed("play.equipment", |context| {
+            self.step_equipment(dt, context);
+            self.step_haul(&inputs, dt, context);
+        });
+        context.timed("play.traffic", |context| {
+            self.step_trams(dt, context);
+            self.step_works(context);
+            self.step_brigade(dt, context);
+            self.step_water_mains(context);
+            self.step_gas(dt, context);
+            self.step_hydrants(dt, context);
+            self.step_medics(dt, context);
+            self.step_haulouts(dt, context);
+            self.step_snakes(dt, context);
+            self.step_rescues(dt, context);
+            self.step_phones(dt, context);
+            self.step_fetches(dt, context);
+            self.step_traffic(dt, context);
+            self.step_kerb(dt, context);
+            self.step_houses(context);
+        });
+        context.timed("play.animals", |context| {
+            self.step_thicket(context);
+            self.step_wildlife(dt, context);
+            self.step_pets(dt, context);
+            self.step_fishing(dt, context);
+        });
+        context.timed("play.damage", |context| self.step_damage(dt, context));
+        for player in self.players.values_mut() {
+            if let Some(Air::Jetpack(pack)) = &player.air {
+                player.tank_kg = pack.fuel_kg.max(0.0);
+            }
+        }
+
+        for prop in &self.props {
+            if let (Ok(state), Some(transform)) = (
+                context.ports.physics.body_state(prop.body),
+                context.world.get_mut::<Transform>(prop.entity),
+            ) {
+                transform.translation = state.transform.translation;
+                transform.rotation = state.transform.rotation;
+            }
+        }
+        self.step_stage(context);
+        self.step_noise(context);
+        self.hand_over(context);
+        self.show_across(context.clock.tick().0, context);
+        self.tell(context.clock.tick().0, context);
+        self.after_tick(&inputs, &peers, context);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joining_players_stand_apart_and_behind_the_start() {
+        let spots: Vec<(f64, f64)> = (0..32).map(PlayServer::joining_spot).collect();
+        assert_eq!(spots[0], (0.0, 0.0));
+        for (index, a) in spots.iter().enumerate() {
+            // Nobody stands ahead of the start, where the car is parked.
+            assert!(a.0 >= 0.0 && a.1 >= 0.0, "{a:?}");
+            for b in &spots[index + 1..] {
+                assert!((a.0 - b.0).hypot(a.1 - b.1) >= 1.4, "{a:?} {b:?}");
+            }
+        }
+    }
+    #[test]
+    fn free_play_has_no_steps_and_no_waves_until_the_weather_raises_them() {
+        let config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
+        assert!(config.scenario.steps.is_empty());
+        assert!(config.ocean.waves.is_empty());
+        let server = PlayServer::new(config);
+        assert_eq!(server.player_count(), 0);
+        assert!(server.rule_problem.is_none());
+    }
+
+    #[test]
+    fn a_misspelt_rule_is_reported() {
+        let mut config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
+        config.rules = RuleSet::parse("car.mas_kg 900").unwrap();
+        assert!(PlayServer::new(config).rule_problem.is_some());
+    }
+
+    #[test]
+    fn the_rules_in_force_name_every_model_and_read_back() {
+        let mut config = PlayConfig::free_play(Geodetic::from_degrees(34.0, -118.5, 0.0), 0.0);
+        config.rules = RuleSet::parse("weather.wind_scale 2\ntraffic.density 0.5\n").unwrap();
+        let server = PlayServer::new(config.clone());
+        let rules = server.rules_in_force();
+        assert_eq!(rules.get("weather.wind_scale"), Some(2.0));
+        assert_eq!(rules.get("traffic.density"), Some(0.5));
+        for name in [
+            "character.jump_height_m",
+            "economy.starting_money",
+            "time.speed",
+            "wildlife.density",
+        ] {
+            assert!(rules.get(name).is_some(), "{name} is missing");
+        }
+        assert!(rules.len() > 60, "only {} rules", rules.len());
+        // Written out and read back, it starts the same session.
+        config.rules = RuleSet::parse(&rules.to_text()).unwrap();
+        let again = PlayServer::new(config);
+        assert!(again.rule_problem.is_none(), "{:?}", again.rule_problem);
+        assert_eq!(again.rules_in_force(), rules);
+    }
+
+    #[test]
+    fn the_person_faces_north_at_heading_zero_and_east_at_a_quarter_turn() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 10.0);
+        let frame = LocalFrame::at(place);
+        let north = PlayServer::person_transform(place, 0.0);
+        let faces = north.rotation.rotate(-Vec3::Z).as_dvec3();
+        assert!(faces.dot(frame.north) > 0.999, "{faces:?}");
+        let east = PlayServer::person_transform(place, std::f64::consts::FRAC_PI_2);
+        let faces = east.rotation.rotate(-Vec3::Z).as_dvec3();
+        assert!(faces.dot(frame.east) > 0.999, "{faces:?}");
+        assert!(north.rotation.rotate(Vec3::Y).as_dvec3().dot(frame.up) > 0.999);
+    }
+}

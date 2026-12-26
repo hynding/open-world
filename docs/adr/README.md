@@ -1,0 +1,183 @@
+# Architecture decision records
+
+One short file per decision: context, options, decision, consequences. A record
+is required for a new or changed port, a new dependency, a format change, a new
+core crate, and any exception to the engineering standards.
+
+| No. | Decision |
+| --- | --- |
+| [0001](0001-standard-library-only-core.md) | The core uses the standard library only |
+| [0002](0002-own-entity-store.md) | The core owns its entity store |
+| [0003](0003-server-and-client-halves.md) | Server and client halves from the first commit |
+| [0004](0004-core-crate-order.md) | Fixed core crate order, and the added `ow-wire` crate |
+| [0005](0005-port-shape.md) | The shape every port follows |
+| [0006](0006-working-null-adapters.md) | Three null adapters do real work |
+| [0007](0007-local-ci.md) | Checks run from a local script, with no hosted workflows |
+| [0008](0008-earth-and-streaming-core-crates.md) | Core crates for the Earth, terrain, streaming and sky |
+| [0009](0009-tileset-index-and-tile-store.md) | The tileset index, the tile store and the Earth viewer |
+| [0010](0010-built-layer-and-regional-tilesets.md) | The built layer, regional tilesets and world states |
+| [0011](0011-physics-and-play.md) | Physics and play |
+| [0012](0012-air-water-and-traversal-gear.md) | Air, water and traversal gear |
+| [0013](0013-people-shops-and-belongings.md) | People, shops and belongings |
+| [0014](0014-weather-traffic-wildlife-scripts-and-replays.md) | Weather, traffic, wildlife, scripts and replays |
+| [0015](0015-damage-debris-and-saved-games.md) | Damage, debris and saved games |
+| [0016](0016-knock-downs-fear-and-fines.md) | Knock-downs, fear and fines |
+| [0017](0017-pushes-and-the-law.md) | Pushes and the law |
+| [0018](0018-the-submersible.md) | The submersible |
+| [0019](0019-earthquakes.md) | Earthquakes |
+| [0020](0020-the-pet-dog.md) | The pet dog |
+| [0021](0021-fishing.md) | Fishing |
+| [0022](0022-the-bicycle.md) | The bicycle |
+| [0023](0023-crashes-with-traffic.md) | Crashes with cars in traffic |
+| [0024](0024-people-stand-in-the-way.md) | People stand in a walker's way |
+| [0025](0025-surfing.md) | Surfing |
+| [0026](0026-storm-surge.md) | A storm surge |
+| [0027](0027-what-each-client-is-sent.md) | What each client is sent |
+| [0028](0028-joining-talking-and-being-put-out.md) | Joining, talking and being put out |
+| [0029](0029-your-own-steps-at-once.md) | Your own steps are shown at once |
+| [0030](0030-what-a-second-physics-adapter-found.md) | What a second physics adapter found |
+| [0031](0031-a-crowd-takes-turns.md) | In a crowd, far things take turns |
+| [0032](0032-several-servers-for-one-map.md) | Several servers for one map, and a player handed between them |
+| [0033](0033-a-driven-car-crosses-with-its-driver.md) | A driven car is handed between servers with its driver |
+| [0034](0034-neighbouring-servers-share-one-street.md) | Neighbouring servers share one street |
+| [0035](0035-who-goes-first-where-roads-meet.md) | Who goes first where roads meet |
+| [0036](0036-rain-and-clouds-are-drawn-through-the-same-port.md) | Rain and clouds are drawn through the same port |
+| [0037](0037-a-session-saves-itself.md) | A session saves itself while it is played |
+| [0038](0038-ripples-tilt-the-sea-without-moving-it.md) | Ripples tilt the sea without moving it |
+| [0039](0039-machines-are-trees-of-parts.md) | Machines are trees of parts, and the big wheel is the first |
+| [0040](0040-the-power-can-be-cut.md) | The power can be cut |
+| [0041](0041-one-swell-is-drawn-and-floated-on.md) | One swell is drawn and floated on |
+| [0042](0042-people-cross-where-the-cars-stop.md) | People cross where the cars stop |
+| [0043](0043-street-lights-are-worked-out-from-the-roads.md) | Street lights are worked out from the roads |
+| [0044](0044-parked-cars-are-worked-out-and-wake-when-wanted.md) | Parked cars are worked out from the roads and wake when wanted |
+| [0045](0045-moderators-are-known-by-their-device.md) | Moderators are known by their device |
+| [0046](0046-servers-say-what-they-are-to-whoever-asks.md) | Servers say what they are to whoever asks |
+| [0047](0047-walls-stop-whoever-is-off-the-ground.md) | Walls stop whoever is off the ground |
+| [0048](0048-games-are-rules-of-their-own-that-know-only-their-court.md) | Games are rules of their own that know only their court |
+| [0049](0049-windows-are-one-picture-laid-over-every-wall.md) | Windows are one picture laid over every wall |
+| [0050](0050-streets-are-painted-from-their-kind.md) | Streets are painted from their kind |
+| [0051](0051-main-roads-have-lanes.md) | Main roads have lanes, and junctions are painted |
+| [0052](0052-things-along-the-street.md) | Things along the street stand where the tile says a street would |
+| [0053](0053-shops-have-fronts.md) | Shops have fronts |
+| [0054](0054-bridges-one-way-roads-and-motorways.md) | Bridges, one-way roads and motorways |
+| [0055](0055-things-the-map-knows-stand-where-it-has-them.md) | What the map knows to stand along a street stands where the map has it |
+| [0056](0056-buses-run-between-the-real-stops.md) | Buses run between the real stops |
+| [0057](0057-walls-fences-and-power-lines.md) | Walls, fences, hedges and power lines stand where the map has them |
+| [0058](0058-people-go-on-along-the-next-road.md) | People go on along the next road |
+| [0059](0059-fences-and-hedges-break.md) | Fences, hedges and power poles come down |
+| [0060](0060-an-address-says-which-certificate-to-expect.md) | An address says which certificate to expect |
+| [0061](0061-voices-carry-as-far-as-the-server-lets-them.md) | Voices carry as far as the server lets them |
+| [0062](0062-voices-carry-over-the-edge-between-servers.md) | Voices carry over the edge between servers |
+| [0063](0063-echo-is-taken-out-by-a-port.md) | Echo is taken out by a port that is given both sides |
+| [0070](0070-bodies-can-be-joined.md) | Bodies can be joined |
+| [0071](0071-what-living-bodies-are-made-of.md) | What living bodies are made of is a crate of its own |
+| [0072](0072-people-fall-limb-by-limb.md) | People fall limb by limb |
+| [0073](0073-animals-have-bodies.md) | Animals have bodies |
+| [0074](0074-strikes-guards-and-injury.md) | Strikes, guards and injury |
+| [0080](0080-landmarks-stand-in-place-of-the-map-s-blocks.md) | Landmarks stand in place of the blocks the map has |
+| [0081](0081-riding-a-train-of-a-landmark.md) | Players ride the trains of landmarks |
+| [0082](0082-decks-stand-on-piles.md) | A deck is open underneath and stands on piles |
+| [0083](0083-carousels-and-halls-people-walk-into.md) | Landmarks have carousels, and halls people walk into |
+| [0090](0090-buildings-differ.md) | Buildings differ in front, door and roof |
+| [0091](0091-ground-has-a-grain-seen-from-near.md) | Ground has a grain that is seen from near |
+| [0092](0092-cars-of-four-kinds-and-trees-with-leaves.md) | Cars of four kinds, and trees that have clumps and fronds |
+| [0093](0093-detail-only-near-by-and-meshes-packed.md) | Doors and leaves only near by, and meshes counted as packed |
+| [0094](0094-the-sun-casts-shadows.md) | The sun casts shadows where the device can draw them |
+| [0095](0095-walls-and-guard-rails-break.md) | Garden walls and guard rails break when hit hard enough |
+| [0096](0096-drivers-pass-on-the-other-side.md) | Drivers pass someone slow on the other side of the road |
+| [0097](0097-trams-run-on-the-tracks.md) | Trams run on the tracks, and cars wait for them |
+| [0098](0098-helicopters-hold-what-their-pilot-asks.md) | Helicopters hold what their pilot asks |
+| [0099](0099-the-crew-trims-the-sail.md) | A sailing dinghy goes by the wind there is; the crew trims the sail and the player steers |
+| [0100](0100-sounds-are-made-from-arithmetic.md) | Sounds are made from arithmetic in `ow-sound`, each with its real loudness, and measured |
+| [0101](0101-the-audio-port-muffles-echoes-and-moves-sounds.md) | The audio port can muffle a sound, echo it, and change its pitch as it passes |
+| [0102](0102-who-says-what-is-heard.md) | Clients work out what goes on; the server tells of what struck, broke or happened |
+| [0103](0103-radio-stations-are-written-as-they-play.md) | Radio stations compose their music and speech as they play; nothing is recorded or sent |
+| [0110](0110-timed-challenges.md) | Timed challenges |
+| [0111](0111-a-replay-is-held-to-its-course.md) | A replay is held to its course |
+| [0120](0120-tiles-are-made-beside-the-frame.md) | Tiles are made beside the frame and the tick |
+| [0130](0130-what-can-be-held-worn-and-fired-is-in-the-catalogue.md) | What can be held, worn, thrown and fired is in the catalogue |
+| [0131](0131-what-someone-holds-is-placed-by-whoever-draws-it.md) | What someone holds is placed by whoever draws it |
+| [0132](0132-shots-are-points-that-the-core-flies.md) | Shots are points that the core flies |
+| [0133](0133-taking-hold-and-nets-hold-nobody-for-long.md) | Taking hold of someone, and nets, hold nobody for long |
+| [0134](0134-loose-things-are-carried-by-force.md) | Loose things are carried by force |
+| [0135](0135-people-give-errands.md) | People give errands |
+| [0136](0136-a-car-tows-another.md) | A car tows another |
+| [0137](0137-paint-and-prices.md) | Cars can be painted and prices move |
+| [0138](0138-people-remember-and-can-be-hired.md) | People remember, and can be hired |
+| [0139](0139-people-sit-on-benches.md) | Players sit down on benches |
+| [0140](0140-wild-plants-are-worked-out-from-the-land.md) | Wild plants are worked out from the land |
+| [0141](0141-rain-feeds-the-land.md) | Rain feeds the plants and the plants feed the animals |
+| [0142](0142-the-ground-is-coloured-by-the-season.md) | The ground is coloured by the season |
+| [0143](0143-trunks-are-solid-and-scrub-slows.md) | Trunks are solid and scrub slows people |
+| [0144](0144-the-wind-moves-leaves.md) | The wind moves leaves |
+| [0150](0150-a-full-bag-slows-and-cars-burn-petrol.md) | A full bag slows people, and cars burn petrol |
+| [0151](0151-cars-take-better-parts.md) | Cars take better parts |
+| [0152](0152-players-own-houses.md) | Players own houses |
+| [0153](0153-shots-frighten-animals.md) | Shots frighten animals and hurt none |
+| [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
+| [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
+| [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |
+| [0157](0157-aircraft-burn-fuel-and-rides-are-kept.md) | Aircraft burn fuel, and what a player rides is kept |
+| [0158](0158-shots-put-street-lamps-out.md) | Shots put street lamps out |
+| [0159](0159-players-walk-into-their-houses.md) | Players walk into the houses they own |
+| [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |
+| [0161](0161-people-have-bodies-and-walk.md) | People are drawn with rounded bodies and their own looks, and walk and run |
+| [0162](0162-white-water.md) | Boats leave wakes of foam, and breakers are drawn as waves |
+| [0163](0163-motorcycles-and-bicycles-in-traffic.md) | Motorcycles and bicycles go along with the traffic, and riders fall off when struck |
+| [0164](0164-music-on-the-street.md) | Somebody plays outside some shops, and people stop to listen |
+| [0165](0165-street-markets.md) | Markets are held in streets without cars |
+| [0166](0166-townspeople-take-the-tram.md) | Townspeople take the tram |
+| [0167](0167-a-band-plays-of-an-evening.md) | A band plays of an evening where markets are held |
+| [0168](0168-scooters-are-hired-by-the-minute.md) | Scooters are hired by the minute |
+| [0169](0169-rain-brings-steep-banks-down.md) | Rain brings steep banks down on the roads |
+| [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |
+| [0171](0171-shots-break-shop-windows.md) | Shots break shop windows |
+| [0172](0172-boats-fill-up-at-piers.md) | Boats fill up at piers |
+| [0173](0173-spikes-let-tyres-down.md) | Spikes let a car's tyres down |
+| [0180](0180-road-works-close-a-lane.md) | Road works close a lane |
+| [0181](0181-edges-in-reach-are-climbed.md) | Edges in reach are climbed |
+| [0182](0182-gamepads-and-touch-screens-press-keys.md) | Gamepads and touch screens press keys |
+| [0183](0183-a-few-buildings-are-unfinished.md) | A few buildings are unfinished |
+| [0184](0184-pictures-are-taken-with-a-camera-of-their-own.md) | Pictures are taken with a camera of their own |
+| [0185](0185-settings-belong-to-the-player-and-are-lists.md) | Settings belong to the player and are lists |
+| [0186](0186-the-bay-has-seasons.md) | The bay has seasons |
+| [0187](0187-ambulances-come-for-the-ill.md) | Ambulances come for the ill |
+| [0188](0188-police-cars-come-after-those-who-drive.md) | Police cars come after those who drive |
+| [0189](0189-a-sky-with-the-moon-and-the-real-stars.md) | A sky with the moon and the real stars |
+| [0190](0190-the-sea-rises-and-falls-with-the-real-tide.md) | The sea rises and falls with the real tide |
+| [0191](0191-grunion-run-on-their-nights.md) | Grunion run on their nights |
+| [0192](0192-ladders-down-the-sides-of-piers.md) | Ladders down the sides of piers |
+| [0193](0193-lifeguards-fetch-swimmers-in-trouble.md) | Lifeguards fetch swimmers in trouble |
+| [0194](0194-a-phone-that-calls-cabs.md) | A phone that calls cabs |
+| [0195](0195-whales-leap-and-sea-lions-haul-out.md) | Whales leap and sea lions haul out |
+| [0196](0196-fire-engines-come-to-burning-trees.md) | Fire engines come to burning trees |
+| [0197](0197-small-animals-are-drawn-and-snakes-are-played.md) | Small animals are drawn by each client, and rattlesnakes are played |
+| [0198](0198-eclipses-happen-when-they-do.md) | Eclipses happen when they do |
+| [0199](0199-gamepads-shake-through-the-platform-port.md) | Gamepads shake through the platform port |
+| [0200](0200-broken-hydrants-send-water-up.md) | Broken hydrants send water up |
+| [0201](0201-a-car-left-behind-is-brought-by-phone.md) | A car left behind is brought by phone |
+| [0202](0202-headlights-follow-from-what-has-moved.md) | Headlights follow from what has moved |
+| [0203](0203-lifts-ride-outside-the-wall.md) | Lifts ride outside the wall |
+| [0204](0204-measures-are-turned-as-they-are-drawn.md) | Measures are turned into feet and miles as they are drawn |
+| [0205](0205-water-mains-burst-under-the-road.md) | Water mains burst under the road, and lifts go on without the mains |
+| [0206](0206-tsunamis-and-phones-without-a-signal.md) | Tsunami advisories, and phones without a signal |
+| [0207](0207-film-crews-take-the-place-of-a-stage.md) | Film crews take the place of a stage |
+| [0208](0208-lawn-sprinklers-follow-from-the-clock.md) | Lawn sprinklers follow from the clock |
+| [0209](0209-who-turns-is-told-apart-from-how-cars-look.md) | Who signals a turn is told in the player's status |
+| [0210](0210-umbrellas-are-the-clients-own.md) | Umbrellas are put up by the client |
+| [0211](0211-a-ridden-skateboard-stays-in-the-bag.md) | A skateboard that is ridden stays in the bag |
+| [0212](0212-the-client-decides-what-is-read-aloud.md) | The client decides what is read aloud |
+| [0213](0213-gas-leaks-until-the-brigade-comes.md) | Gas leaks until the fire brigade shuts it off |
+| [0214](0214-cars-look-as-hard-as-they-were-hit.md) | Cars look as hard as they were hit |
+| [0215](0215-keys-for-one-hand.md) | Keys for one hand |
+| [0216](0216-an-aeroplane-on-floats.md) | An aeroplane on floats |
+| [0217](0217-digging-leaves-the-ground-whole.md) | Digging leaves the ground whole |
+| [0218](0218-electric-cars-charge-at-street-lights.md) | Electric cars charge at street lights |
+| [0219](0219-what-cannot-be-seen-to-move-is-not-sent.md) | What cannot be seen to move is not sent |
+| [0220](0220-a-rising-sea-runs-in-over-the-shore.md) | A rising sea runs in over the shore |
+| [0221](0221-letters-on-the-screen.md) | Letters on the screen |
+| [0222](0222-the-ground-holds-a-car.md) | The ground under a car holds it, or holds it back |
+| [0223](0223-marks-are-left-by-each-client.md) | Each client leaves its own player's marks |
+| [0224](0224-other-languages-are-phrasebooks-on-the-client.md) | Other languages are phrasebooks on the client |
+| [0225](0225-the-tall-stairs-of-stations-move.md) | The tall stairs of stations move |
+| [0226](0226-pools-and-ponds-are-openings-in-the-ground.md) | Pools and ponds are openings in the ground, held by the terrain tile |

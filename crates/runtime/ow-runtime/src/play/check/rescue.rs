@@ -1,0 +1,175 @@
+//! The headless check of swimmers in trouble.
+//!
+//! A swimmer off the beach calls for help. A lifeguard runs along the sand, swims
+//! out, tows them in and kneels beside them until they are up. Then a player swims
+//! out to another, takes hold and brings them in alone. With the rule off nobody
+//! gets into trouble by themselves.
+
+use super::medics::count;
+use super::strike::resource;
+use super::{Coast, Session, expect};
+use crate::play::{GetIntoTrouble, RescueWatch};
+use ow_port_physics::PhysicsPort;
+use ow_session::{PlayerActivity, StandIn};
+
+/// The longest a lifeguard may take to bring someone in, in seconds.
+const BROUGHT_IN_WITHIN_S: f64 = 200.0;
+/// The longest a player may take to swim out, and to bring someone in, in seconds.
+const SWIMS_WITHIN_S: f64 = 150.0;
+/// How often it is looked how things stand, in seconds.
+const LOOKS_EVERY_S: f64 = 0.25;
+
+/// What the check of swimmers in trouble measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RescueReport {
+    /// How long the lifeguard took to have a swimmer on the beach, in seconds.
+    pub lifeguard_s: f64,
+    /// How long the player took to do the same, in seconds.
+    pub player_s: f64,
+    /// How many frames the sessions took.
+    pub frames: u32,
+}
+
+/// Starts by the sea with somebody in trouble. No lifeguard sets out before
+/// `sets_out_after_s` seconds.
+fn by_the_sea(physics: Box<dyn PhysicsPort>, sets_out_after_s: f64) -> Result<Session, String> {
+    let coast = Coast::new()?;
+    let beach = coast.place(0.0, -45.0);
+    let mut session = Session::start(physics, coast, |config| {
+        config.start = beach;
+        for (rule, value) in [
+            ("rescue.calls_an_hour", 0.0),
+            ("rescue.sets_out_after_s", sets_out_after_s),
+            ("time.fixed_hour", 12.0),
+            ("ecology.plants", 0.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the beach", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    let none: RescueWatch = resource(&session);
+    expect(none.in_trouble == 0, || {
+        format!("somebody is in trouble with no calls to come: {none:?}")
+    })?;
+    for _ in 0..40 {
+        let server = session.simulation.server_mut().ok_or("no server half")?;
+        server.world_mut().insert_resource(GetIntoTrouble);
+        session.run("someone getting into trouble", 0.1)?;
+        if resource::<RescueWatch>(&session).in_trouble > 0 {
+            return Ok(session);
+        }
+    }
+    Err("nobody can get into trouble off the made-up beach".to_owned())
+}
+
+/// Swims or walks toward a swimmer until the player is told they can take hold.
+fn swims_to_them(session: &mut Session) -> Result<(), String> {
+    let mut here = session.run("looking for them", 0.1)?;
+    for _ in 0..(SWIMS_WITHIN_S / LOOKS_EVERY_S) as u32 {
+        let watch: RescueWatch = resource(session);
+        let swimmer = watch.swimmer.ok_or("the swimmer is gone")?;
+        let at = session.frame.to_local(swimmer.to_ecef());
+        if session.status().prompt.contains("take hold") {
+            session.set(|input| input.forward = 0.0);
+            return Ok(());
+        }
+        session.set(|input| {
+            input.heading_rad = (at.x - here.east_m).atan2(-at.z - here.north_m) as f32;
+            input.forward = 1.0;
+            input.sprint = true;
+        });
+        here = session.run("swimming out", LOOKS_EVERY_S)?;
+    }
+    Err(format!(
+        "the player did not get to the swimmer: {:?}",
+        resource::<RescueWatch>(session)
+    ))
+}
+
+/// Has two swimmers brought in on `physics` and reports how that went, or says
+/// what went wrong.
+pub fn check_rescue(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RescueReport, String> {
+    // The lifeguard by themselves.
+    let mut session = by_the_sea(physics(), 1.0)?;
+    let (mut waved, mut towed, mut knelt, mut waited_s) = (0, 0, 0, 0.0);
+    let mut lifeguard_s = 0.0;
+    loop {
+        session.run("waiting for the lifeguard", LOOKS_EVERY_S)?;
+        waited_s += LOOKS_EVERY_S;
+        let watch: RescueWatch = resource(&session);
+        waved += count(&session, StandIn::Struggling);
+        towed += count(&session, StandIn::Floating);
+        if watch.is_ashore {
+            knelt = knelt.max(count(&session, StandIn::Kneeling));
+            if lifeguard_s <= 0.0 {
+                lifeguard_s = waited_s;
+            }
+        }
+        if watch.helped > 0 {
+            break;
+        }
+        expect(waited_s < BROUGHT_IN_WITHIN_S, || {
+            format!("nobody was brought in after {waited_s} s: {watch:?}")
+        })?;
+    }
+    let watch: RescueWatch = resource(&session);
+    expect(
+        waved > 0 && towed > 0 && knelt == 2 && watch.by_lifeguard == 1 && watch.by_player == 0,
+        || format!("waved {waved}, towed {towed}, knelt {knelt}: {watch:?}"),
+    )?;
+    session.run("both walking off", 125.0)?;
+    let after: RescueWatch = resource(&session);
+    expect(after.swimmer.is_none() && after.lifeguard.is_none(), || {
+        format!("they are still about: {after:?}")
+    })?;
+    let mut frames = session.frames;
+    drop(session);
+
+    // Another, whom the player gets to first.
+    let mut session = by_the_sea(physics(), 1_000.0)?;
+    let before = session.frames;
+    swims_to_them(&mut session)?;
+    session.set(|input| input.use_presses += 1);
+    session.run("taking hold", 0.5)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("let go"), || {
+        format!("has no hold of the swimmer: {prompt:?}")
+    })?;
+    session.set(|input| {
+        input.heading_rad = 0.0;
+        input.forward = 1.0;
+        input.sprint = false;
+    });
+    let mut waited_s = 0.0;
+    while resource::<RescueWatch>(&session).by_player == 0 {
+        session.run("bringing them in", LOOKS_EVERY_S)?;
+        waited_s += LOOKS_EVERY_S;
+        expect(waited_s < SWIMS_WITHIN_S, || {
+            format!(
+                "the player did not bring them in: {:?}",
+                resource::<RescueWatch>(&session)
+            )
+        })?;
+    }
+    let player_s = f64::from(session.frames - before) / super::RATE_HZ;
+    frames += session.frames;
+    Ok(RescueReport {
+        lifeguard_s,
+        player_s,
+        frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn swimmers_in_trouble_are_brought_in_on_the_null_engine() {
+        let report = check_rescue(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(report.lifeguard_s > 20.0, "{report:?}");
+    }
+}

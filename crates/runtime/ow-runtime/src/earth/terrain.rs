@@ -1,0 +1,1100 @@
+//! Streaming terrain tiles from the geodata port to the renderer.
+
+use crate::ClientPorts;
+use crate::earth::tiles::{
+    Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
+};
+use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
+use crate::steps::Step;
+use ow_ecology::{Growth, color_ground};
+use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_math::{DVec3, Transform};
+use ow_port_codec::CodecPort;
+use ow_port_render::{
+    Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc, MaterialHandle, MeshData,
+    MeshHandle, RenderError, RenderPort, Ripple, Swell, TextureData, TextureHandle,
+};
+use ow_port_task::TaskId;
+use ow_port_telemetry::Severity;
+use ow_terrain::{
+    BasinMesh, BasinPart, TerrainTile, WaterMesh, build_basin_mesh, build_mesh, build_water_mesh,
+    skirt_height_m,
+};
+use ow_world::{QualitySettings, View};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// The largest side, in pixels, of a tile picture that will be accepted.
+const MAX_PICTURE_SIZE_PX: u32 = 2_048;
+/// The colour of ground whose picture is missing or unreadable.
+const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
+/// Ground is rough: it has no mirror-like shine.
+const GROUND_ROUGHNESS: f32 = 1.0;
+/// The coarsest level of tiles with a fine pattern on the ground. Coarser
+/// ones are not drawn as near as it is seen.
+const GRAIN_FROM_LEVEL: u8 = 14;
+/// How much darker or lighter the pattern makes the ground at the most, as a
+/// share of its colour.
+const GRAIN_DEPTH: f32 = 0.45;
+/// How far from the eye the pattern starts to be left out, and where it is
+/// gone, in metres.
+const GRAIN_FADES_M: [f32; 2] = [40.0, 140.0];
+/// The ground is coloured anew when the grass has become greener or drier by
+/// this much, as a share of all it can be.
+const GRASS_SEEN: f64 = 0.12;
+/// How soon the pictures of tiles already drawn are made anew, against the
+/// urgency of tiles that are still to come.
+const REPAINT_PRIORITY: f32 = 0.0;
+/// Heights are drawn at true scale.
+const TRUE_SCALE: f64 = 1.0;
+/// The level of the sea's surface, in metres above the ellipsoid.
+const SEA_LEVEL_M: f64 = 0.0;
+/// Water is drawn over ground lower than this far above the sea's level,
+/// in metres, so it reaches a little way under the shore.
+const WATER_REACH_M: f64 = 0.3;
+/// The coarsest level whose sea goes up and down with the tide. A tile of it is
+/// some 5 km across; in coarser ones the tide would not be seen.
+const TIDE_FROM_LEVEL: u8 = 12;
+/// The level of the sea between the tides, in metres above the ellipsoid, which
+/// the depths under such a tile's water are for.
+const MEAN_TIDE_M: f64 = 0.79;
+/// Water that goes with the tide is drawn over ground lower than this far above
+/// that level, in metres: the highest tides reach 1.4 m over it.
+const TIDE_REACH_M: f64 = 1.7;
+/// The ground between so low and so high is drawn as sand the sea has wetted, in
+/// metres above the ellipsoid, and it takes so many metres to fade in from below, where
+/// the water over it deepens, and from above.
+const WET_SAND_M: (f64, f64) = (-4.0, 1.7);
+const WET_FADES_M: (f64, f64) = (3.0, 0.7);
+/// The colour of that sand, as a picture has it: red, green, blue, and nothing.
+const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
+/// It lies no farther than this from ground as low as the open sea's, both in
+/// metres.
+const SEA_WITHIN_M: f64 = 60.0;
+const SEA_BESIDE_M: f64 = -0.9;
+/// And it lies farther than this from open sea that has no floor, in metres: out in the
+/// bay the heights rise to the surface where the floor that is known ends, and that is
+/// no beach.
+const NO_FLOOR_WITHIN_M: f64 = 250.0;
+/// A change of the tide smaller than this is not worth drawing, in metres.
+const TIDE_SEEN_M: f64 = 0.005;
+/// Ground this near the sea's level, in metres, with only such ground around
+/// it, is open sea in heights that give the sea no floor.
+const FLAT_SEA_WITHIN_M: f32 = 0.1;
+/// How far under the sea's surface such ground is drawn, beside what keeps it
+/// under the water of coarse tiles, and the most it is altogether, in metres.
+const FLAT_SEA_DEPTH_M: f64 = 3.0;
+const FLAT_SEA_DEPTH_MOST_M: f64 = 100.0;
+/// The colour of the water's surface: a deep blue-green that lets the
+/// ground beneath show through near the shore.
+const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
+/// Water between the ripples is smooth enough to glint in the sun.
+const WATER_ROUGHNESS: f32 = 0.12;
+/// The coarsest level of tiles whose water moves with the swell. The
+/// vertices of coarser ones are too far apart to follow it.
+const SWELL_FROM_LEVEL: u8 = 14;
+/// How many terrain samples apart the vertices of water that moves are.
+const SWELL_CELL_SAMPLES: u16 = 1;
+/// How many terrain samples apart the vertices of other water are.
+const FLAT_CELL_SAMPLES: u16 = 4;
+/// How far from the eye the swell starts to be left out, and where it is
+/// gone, in metres. Past the first the tiles soon become coarse.
+const SWELL_FADES_M: [f32; 2] = [700.0, 1_400.0];
+/// The depth of water at which a vertex says there is all the room for
+/// waves that it can say, in metres.
+const SWELL_FULL_DEPTH_M: f64 = 12.0;
+/// The wind the ripples are drawn for, in metres per second: a light sea
+/// breeze.
+pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
+/// The way that wind blows, in radians clockwise from north: onshore at
+/// Santa Monica, toward the east-north-east.
+pub(crate) const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
+/// The seed of the ripples.
+const RIPPLE_SEED: u64 = 0x5EA;
+/// How rough the sides and rims of pools are, and still water, 0 to 1.
+const BASIN_ROUGHNESS: f32 = 0.7;
+const STILL_WATER_ROUGHNESS: f32 = 0.08;
+/// The clear water of a pool and the murky water of a pond, as linear red, green and
+/// blue, and how much of what is under it it hides.
+const POOL_WATER: [f32; 4] = [0.01, 0.2, 0.3, 0.55];
+const POND_WATER: [f32; 4] = [0.02, 0.045, 0.035, 0.88];
+/// How many times finer than the sea's the ripples on still water are, and how steep
+/// they are against those.
+const STILL_FINER: f64 = 9.0;
+const STILL_STEEPNESS: f32 = 0.45;
+/// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
+/// in 4 and a picture coordinate in 8.
+const BYTES_PER_VERTEX: u64 = 24;
+/// Bytes per vertex colour.
+const BYTES_PER_COLOR: u64 = 8;
+
+/// The water surface over a tile's sea.
+#[derive(Clone, Copy)]
+struct Water {
+    mesh: MeshHandle,
+    instance: InstanceHandle,
+    place: WaterPlace,
+}
+
+/// Where a water surface lies.
+#[derive(Clone, Copy)]
+struct WaterPlace {
+    /// Its middle between the tides, in Earth-centred metres.
+    center: DVec3,
+    /// Which way is up there, when it goes with the tide.
+    up: Option<DVec3>,
+}
+
+impl WaterPlace {
+    /// Where the surface is drawn when the tide has the sea at `level_m`.
+    fn transform(&self, level_m: f64) -> Transform {
+        let up = self.up.unwrap_or(DVec3::ZERO);
+        Transform::from_translation(self.center + up * (level_m - MEAN_TIDE_M))
+    }
+}
+
+/// One tile held by the renderer.
+pub(crate) struct DrawnTile {
+    mesh: MeshHandle,
+    texture: Option<TextureHandle>,
+    material: MaterialHandle,
+    instance: InstanceHandle,
+    /// The place the mesh is measured from, in Earth-centred metres.
+    center: DVec3,
+    /// The water surface over the tile's sea, when it has any.
+    water: Option<Water>,
+    /// Its pools and ponds: what is solid of them, and their water.
+    basins: Vec<(MeshHandle, InstanceHandle)>,
+    /// The heights, kept for ground queries, and the picture's file.
+    tile: TerrainTile,
+    /// The grass its picture was coloured for.
+    grass: f64,
+}
+
+impl DrawnTile {
+    /// Whether the ground now looks otherwise than it is drawn.
+    fn is_faded(&self, growth: Growth) -> bool {
+        self.texture.is_some() && (self.grass - growth.grass).abs() > f64::EPSILON
+    }
+}
+
+/// Counts describing what the terrain layer holds.
+pub type TerrainStats = LayerStats;
+
+/// How many patches of the sea's waves fit across a tile of a level.
+fn patches_across(level: u8) -> f64 {
+    2.0_f64.powi(i32::from(PATCH_LEVEL) - i32::from(level))
+}
+
+/// The larger waves on the water of the tiles of a level: the server's
+/// own, so that what floats lies on what is drawn.
+fn sea_swell(level: u8) -> Vec<Swell> {
+    if level < SWELL_FROM_LEVEL {
+        return Vec::new();
+    }
+    let across = patches_across(level);
+    swell_trains()
+        .into_iter()
+        .map(|train| Swell {
+            turns: [train.across_east, train.across_north]
+                .map(|turns| (f64::from(turns) * across) as f32),
+            share: train.share as f32,
+            period_s: train.wave.period_s() as f32,
+            phase_rad: train.wave.phase_rad as f32,
+        })
+        .collect()
+}
+
+/// The small waves on the water of the tiles of a level.
+///
+/// They are made for a tile of [`PATCH_LEVEL`] and go round as many times
+/// in a larger one as such tiles fit across it, so the same waves run on
+/// over the edges between tiles of any size.
+fn sea_ripples(level: u8) -> Vec<Ripple> {
+    let across = patches_across(level);
+    let sea = ow_ocean::ripples(
+        MAX_RIPPLES,
+        patch_m(),
+        SEA_BREEZE_M_S,
+        SEA_BREEZE_TOWARD_RAD,
+        RIPPLE_SEED,
+    );
+    sea.into_iter()
+        .map(|train| Ripple {
+            turns: [train.across_east, train.across_north]
+                .map(|turns| (f64::from(turns) * across) as f32),
+            steepness: train.steepness as f32,
+            period_s: train.period_s as f32,
+            phase_rad: train.phase_rad as f32,
+        })
+        .collect()
+}
+
+/// A mesh ready for the renderer, with the place it is measured from in
+/// Earth-centred metres.
+struct Placeable {
+    mesh: MeshData,
+    center: DVec3,
+}
+
+impl Placeable {
+    /// The memory it takes, in bytes.
+    fn bytes(&self) -> u64 {
+        self.mesh.positions.len() as u64 * BYTES_PER_VERTEX
+            + self.mesh.colors.len() as u64 * BYTES_PER_COLOR
+            + self.mesh.indices.len() as u64 * index_bytes(self.mesh.positions.len())
+    }
+}
+
+/// The pools and ponds of a tile: what is solid, the clear water, and the murky.
+type Basins = [Placeable; 3];
+
+/// The pools and ponds of a tile, ready for the renderer.
+fn basins_of(tile: &TerrainTile) -> Option<Basins> {
+    let BasinMesh {
+        center,
+        solid,
+        clear,
+        murky,
+    } = build_basin_mesh(tile)?;
+    let (east_m, north_m) = patch_m();
+    let share = |of_m: f32, patch_m: f64| of_m * (STILL_FINER / patch_m) as f32;
+    let placeable = |part: BasinPart| Placeable {
+        center,
+        mesh: MeshData {
+            positions: part.positions,
+            normals: part.normals,
+            uvs: part
+                .flat_m
+                .into_iter()
+                .map(|[east, north]| [share(east, east_m), share(north, north_m)])
+                .collect(),
+            colors: part.colors,
+            indices: part.indices,
+        },
+    };
+    Some([solid, clear, murky].map(placeable))
+}
+
+/// Everything there is to a terrain tile before the renderer has it.
+pub(crate) struct MadeTile {
+    tile: TerrainTile,
+    ground: Placeable,
+    water: Option<Placeable>,
+    basins: Option<Basins>,
+    /// The tile's picture, or why it could not be read. `None` when it has
+    /// none.
+    picture: Option<Result<TextureData, String>>,
+    /// The grass that picture was coloured for.
+    grass: f64,
+    /// The size of the tile's file, in bytes.
+    file_bytes: u64,
+}
+
+/// For each sample of a square of `side` by `side`, row by row, whether there is one
+/// that is so within `reach` samples of it, to either side and up and down.
+fn near(side: i32, reach: i32, is_so: &dyn Fn(i32, i32) -> bool) -> Vec<bool> {
+    // First along each row, then along each column of what that gives.
+    let spread = |is_so: &dyn Fn(i32, i32) -> bool| {
+        let mut found = Vec::with_capacity((side * side) as usize);
+        for row in 0..side {
+            let mut last = (0..reach.min(side)).rev().find(|at| is_so(*at, row));
+            for column in 0..side {
+                let next = column + reach;
+                if next < side && is_so(next, row) {
+                    last = Some(next);
+                }
+                found.push(last.is_some_and(|at| at >= column - reach));
+            }
+        }
+        found
+    };
+    let at = |found: &[bool], column: i32, row: i32| {
+        found
+            .get((row * side + column) as usize)
+            .is_some_and(|is_so| *is_so)
+    };
+    let along = spread(is_so);
+    // Rows and columns change places for the second, and back again in what it gives.
+    let across = spread(&|row, column| at(&along, column, row));
+    (0..side * side)
+        .map(|index| at(&across, index / side, index % side))
+        .collect()
+}
+
+/// Colours the strand of a tile, where the tide comes and goes, as wet sand. The
+/// picture from above was taken with the sea over it, and shows water there.
+fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
+    let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
+    let last = i32::from(tile.samples().max(2)) - 1;
+    let step_m = across_m / f64::from(last);
+    let (lowest, _) = tile.height_range_m();
+    if tile.id().level < TIDE_FROM_LEVEL || f64::from(lowest) > SEA_BESIDE_M {
+        return;
+    }
+    // Only beside the open sea, for a marsh that lies as low is no strand, nor is
+    // the edge of the sea floor.
+    let side = last + 1;
+    let within = |far_m: f64, is_so: &dyn Fn(i32, i32) -> bool| {
+        near(side, (far_m / step_m).ceil().max(1.0) as i32, is_so)
+    };
+    let by_sea = within(SEA_WITHIN_M, &|column, row| {
+        f64::from(tile.height_m(column, row)) < SEA_BESIDE_M
+    });
+    let by_no_floor = within(NO_FLOOR_WITHIN_M, &|column, row| {
+        (row - 1..=row + 1).all(|row| {
+            (column - 1..=column + 1).all(|column| {
+                (tile.height_m(column, row) - SEA_LEVEL_M as f32).abs() <= FLAT_SEA_WITHIN_M
+            })
+        })
+    });
+    let is_strand: Vec<bool> = by_sea
+        .iter()
+        .zip(by_no_floor)
+        .map(|(by_sea, by_no_floor)| *by_sea && !by_no_floor)
+        .collect();
+    let (width, height) = (picture.width.max(1), picture.height.max(1));
+    let pixels = picture.pixels.as_chunks_mut::<4>().0;
+    for (at, pixel) in pixels.iter_mut().enumerate() {
+        let (x, y) = (at as u32 % width, at as u32 / width);
+        let u = (f64::from(x) + 0.5) / f64::from(width);
+        let v = 1.0 - (f64::from(y) + 0.5) / f64::from(height);
+        let cell = |share: f64| (share * f64::from(last)).round() as i32;
+        if !is_strand
+            .get((cell(v) * side + cell(u)) as usize)
+            .is_some_and(|is_strand| *is_strand)
+        {
+            continue;
+        }
+        let ground_m = tile.sample_height_m(u, v);
+        let (from, to) = WET_SAND_M;
+        let wet = ((ground_m - from) / WET_FADES_M.0)
+            .min((to - ground_m) / WET_FADES_M.1)
+            .clamp(0.0, 1.0);
+        for (channel, sand) in pixel.iter_mut().zip(WET_SAND) {
+            let was = f64::from(*channel);
+            *channel = (was + (sand - was) * wet).round() as u8;
+        }
+    }
+}
+
+/// The picture of a tile as the land looks with this growth, or why it could
+/// not be read.
+fn picture_of(
+    codec: &dyn CodecPort,
+    tile: &TerrainTile,
+    growth: Growth,
+) -> Result<TextureData, String> {
+    let mut picture = codec
+        .decode_image(tile.imagery(), MAX_PICTURE_SIZE_PX)
+        .map_err(|error| error.to_string())?;
+    color_ground(&mut picture.pixels, growth);
+    color_strand(&mut picture, tile);
+    Ok(picture)
+}
+
+/// Reads a terrain tile and says how to make everything of it that takes any
+/// time: the ground first, and then the picture on it.
+fn make(
+    codec: Arc<dyn CodecPort>,
+    id: TileId,
+    bytes: &[u8],
+    growth: Growth,
+) -> Result<Step<Result<MadeTile, String>>, String> {
+    let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
+    if tile.id() != id {
+        return Err("the tile's own address does not match its file".to_owned());
+    }
+    let sunk = tile.with_open_sea_sunk(
+        SEA_LEVEL_M as f32,
+        FLAT_SEA_WITHIN_M,
+        flat_sea_depth_m(&tile) as f32,
+    );
+    let drawn = sunk.as_ref().unwrap_or(&tile);
+    let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
+    let water = water_of(drawn);
+    let basins = basins_of(&tile);
+    let file_bytes = bytes.len() as u64;
+    Ok(Step::more(move || {
+        let picture =
+            (!tile.imagery().is_empty()).then(|| picture_of(codec.as_ref(), &tile, growth));
+        Step::Done(Ok(MadeTile {
+            ground: Placeable {
+                center: mesh.center,
+                mesh: MeshData {
+                    positions: mesh.positions,
+                    normals: mesh.normals,
+                    uvs: mesh.uvs,
+                    colors: Vec::new(),
+                    indices: mesh.indices,
+                },
+            },
+            water,
+            basins,
+            picture,
+            grass: growth.grass,
+            tile,
+            file_bytes,
+        }))
+    }))
+}
+
+/// How far under the sea's surface the ground of a tile is drawn where its
+/// heights are flat at it, in metres. The water's vertices are far apart in a
+/// coarse tile, and halfway between two it is this much under the Earth's
+/// curve.
+fn flat_sea_depth_m(tile: &TerrainTile) -> f64 {
+    let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
+    let cell_m = across_m * f64::from(FLAT_CELL_SAMPLES) / f64::from(tile.samples().max(2) - 1);
+    // Across the diagonal of a cell.
+    let sag_m = 2.0 * cell_m * cell_m / (8.0 * MEAN_RADIUS_M);
+    (FLAT_SEA_DEPTH_M + sag_m).min(FLAT_SEA_DEPTH_MOST_M)
+}
+
+/// The water surface over a tile's sea. A tile with no ground below the
+/// sea's level has none.
+fn water_of(tile: &TerrainTile) -> Option<Placeable> {
+    // Only ground truly under the sea counts; a shore at the sea's own
+    // level is not water.
+    let (level_m, reach_m) = if tile.id().level >= TIDE_FROM_LEVEL {
+        (MEAN_TIDE_M, TIDE_REACH_M)
+    } else {
+        (SEA_LEVEL_M, WATER_REACH_M)
+    };
+    if f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M {
+        return None;
+    }
+    let moves = tile.id().level >= SWELL_FROM_LEVEL;
+    let cells = if moves {
+        SWELL_CELL_SAMPLES
+    } else {
+        FLAT_CELL_SAMPLES
+    };
+    let WaterMesh {
+        surface: water,
+        depths_m,
+    } = build_water_mesh(tile, level_m, reach_m, cells)?;
+    // How much room for waves there is at each vertex, for a surface
+    // that has them.
+    let colors: Vec<[f32; 4]> = if moves {
+        depths_m
+            .iter()
+            .map(|depth_m| {
+                let share = f64::from(*depth_m) / SWELL_FULL_DEPTH_M;
+                [1.0, 1.0, 1.0, share.clamp(0.0, 1.0) as f32]
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(Placeable {
+        center: water.center,
+        mesh: MeshData {
+            positions: water.positions,
+            normals: water.normals,
+            uvs: water.uvs,
+            colors,
+            indices: water.indices,
+        },
+    })
+}
+
+/// How terrain tiles are built.
+pub(crate) struct TerrainContent {
+    /// The material the water of every tile of a level shares, by level,
+    /// made when first needed.
+    water_materials: BTreeMap<u8, MaterialHandle>,
+    /// What every pool and pond is made of, and their water, made when first needed.
+    basin_materials: Option<[MaterialHandle; 3]>,
+    /// How the land stands, for the colour of the ground.
+    growth: Growth,
+    /// Where the tide has the sea, in metres above the ellipsoid.
+    tide_level_m: f64,
+}
+
+impl Default for TerrainContent {
+    fn default() -> Self {
+        Self {
+            water_materials: BTreeMap::new(),
+            basin_materials: None,
+            growth: Growth::default(),
+            tide_level_m: MEAN_TIDE_M,
+        }
+    }
+}
+
+impl TerrainContent {
+    /// Adds the pools and ponds of a tile. A renderer that refuses them leaves the tile
+    /// without.
+    fn basins(
+        &mut self,
+        render: &mut dyn RenderPort,
+        basins: Basins,
+    ) -> Vec<(MeshHandle, InstanceHandle)> {
+        if self.basin_materials.is_none() {
+            let solid = MaterialDesc {
+                roughness: BASIN_ROUGHNESS,
+                double_sided: true,
+                ..MaterialDesc::default()
+            };
+            let mut ripples = sea_ripples(PATCH_LEVEL);
+            for train in &mut ripples {
+                train.steepness *= STILL_STEEPNESS;
+            }
+            let water = |base_color: [f32; 4]| MaterialDesc {
+                base_color,
+                roughness: STILL_WATER_ROUGHNESS,
+                alpha_blend: true,
+                double_sided: true,
+                ripples: ripples.clone(),
+                ..MaterialDesc::default()
+            };
+            let mut make = |material: MaterialDesc| render.create_material(material).ok();
+            self.basin_materials =
+                match [solid, water(POOL_WATER), water(POND_WATER)].map(&mut make) {
+                    [Some(solid), Some(clear), Some(murky)] => Some([solid, clear, murky]),
+                    _ => None,
+                };
+        }
+        let Some(materials) = self.basin_materials else {
+            return Vec::new();
+        };
+        basins
+            .into_iter()
+            .zip(materials)
+            .filter(|(part, _)| !part.mesh.indices.is_empty())
+            .filter_map(|(part, material)| {
+                let mesh = render.create_mesh(part.mesh).ok()?;
+                let mut instance =
+                    InstanceDesc::new(mesh, material, Transform::from_translation(part.center));
+                instance.casts_shadows = false;
+                instance.visible = false;
+                match render.spawn_instance(instance) {
+                    Ok(instance) => Some((mesh, instance)),
+                    Err(_) => {
+                        let _ = render.destroy_mesh(mesh);
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Adds the water surface over a tile's sea. A renderer that refuses it
+    /// leaves the tile without, which is not worth losing the ground for.
+    fn water(
+        &mut self,
+        render: &mut dyn RenderPort,
+        level: u8,
+        water: Placeable,
+    ) -> Option<(Water, u64)> {
+        let material = match self.water_materials.get(&level) {
+            Some(material) => *material,
+            None => {
+                let material = render
+                    .create_material(MaterialDesc {
+                        base_color: WATER_COLOR,
+                        roughness: WATER_ROUGHNESS,
+                        alpha_blend: true,
+                        double_sided: true,
+                        ripples: sea_ripples(level),
+                        swell: sea_swell(level),
+                        swell_room_m: ow_ocean::room_for_waves_m(SWELL_FULL_DEPTH_M) as f32,
+                        swell_fades_m: SWELL_FADES_M,
+                        ..MaterialDesc::default()
+                    })
+                    .ok()?;
+                self.water_materials.insert(level, material);
+                material
+            }
+        };
+        let bytes = water.bytes();
+        let center = water.center;
+        let up = (level >= TIDE_FROM_LEVEL).then(|| LocalFrame::at(Geodetic::from_ecef(center)).up);
+        let mesh = render.create_mesh(water.mesh).ok()?;
+        let place = WaterPlace { center, up };
+        match render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: place.transform(self.tide_level_m),
+            casts_shadows: false,
+            visible: false,
+        }) {
+            Ok(instance) => Some((
+                Water {
+                    mesh,
+                    instance,
+                    place,
+                },
+                bytes,
+            )),
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
+                None
+            }
+        }
+    }
+}
+
+/// The fine pattern of the ground of a tile, if it is seen from near.
+fn grain_of(id: TileId) -> Option<Grain> {
+    let north_m = TileId::size_rad(id.level) * MEAN_RADIUS_M;
+    let east_m = north_m * id.bounds().center().latitude_rad.cos();
+    (id.level >= GRAIN_FROM_LEVEL && east_m > 0.0).then_some(Grain {
+        metres_per_uv: [east_m as f32, north_m as f32],
+        depth: GRAIN_DEPTH,
+        fades_m: GRAIN_FADES_M,
+    })
+}
+
+/// The material of the ground of a tile with a picture, or without.
+fn ground_material(id: TileId, texture: Option<TextureHandle>) -> MaterialDesc {
+    MaterialDesc {
+        base_color: if texture.is_some() {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            BARE_GROUND_COLOR
+        },
+        base_color_texture: texture,
+        roughness: GROUND_ROUGHNESS,
+        grain: grain_of(id),
+        ..MaterialDesc::default()
+    }
+}
+
+/// Puts a new picture on a tile that is drawn. The tile stays as it was if
+/// the renderer refuses.
+fn repaint(
+    render: &mut dyn RenderPort,
+    id: TileId,
+    drawn: &mut DrawnTile,
+    is_shown: bool,
+    picture: TextureData,
+) {
+    let Ok(texture) = render.create_texture(picture) else {
+        return;
+    };
+    let Ok(material) = render.create_material(ground_material(id, Some(texture))) else {
+        let _ = render.destroy_texture(texture);
+        return;
+    };
+    let Ok(instance) = render.spawn_instance(InstanceDesc {
+        mesh: drawn.mesh,
+        material,
+        transform: Transform::from_translation(drawn.center),
+        casts_shadows: false,
+        visible: is_shown,
+    }) else {
+        let _ = render.destroy_material(material);
+        let _ = render.destroy_texture(texture);
+        return;
+    };
+    let _ = render.despawn_instance(std::mem::replace(&mut drawn.instance, instance));
+    let _ = render.destroy_material(std::mem::replace(&mut drawn.material, material));
+    if let Some(old) = drawn.texture.replace(texture) {
+        let _ = render.destroy_texture(old);
+    }
+}
+
+impl TileContent for TerrainContent {
+    type Made = MadeTile;
+    // Ground is quick to make; the number of tiles a frame is limit enough.
+    const BYTES_IN_FRAME: usize = usize::MAX;
+    type Drawn = DrawnTile;
+
+    fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
+        let (codec, growth) = (Arc::clone(&ports.codec), self.growth);
+        Box::new(move |bytes| {
+            make(codec, id, bytes, growth).unwrap_or_else(|why| Step::Done(Err(why)))
+        })
+    }
+
+    fn place(
+        &mut self,
+        ports: &mut ClientPorts,
+        id: TileId,
+        made: MadeTile,
+        problems: &mut ProblemLog,
+    ) -> Result<Built<DrawnTile>, String> {
+        let MadeTile {
+            tile,
+            ground,
+            water,
+            basins,
+            picture,
+            grass,
+            file_bytes,
+        } = made;
+        let mut size = ground.bytes() + file_bytes;
+        let (low, high) = tile.height_range_m();
+        let failed = |error: RenderError| error.to_string();
+        let picture = match picture {
+            Some(Err(error)) => {
+                let message = format!(
+                    "picture of tile {}/{}/{} unreadable: {error}",
+                    id.level, id.x, id.y
+                );
+                problems.log(ports.telemetry.as_mut(), Severity::Warning, &message);
+                None
+            }
+            Some(Ok(picture)) => Some(picture),
+            None => None,
+        };
+        let render = ports.render.as_mut();
+        let mesh_handle = render.create_mesh(ground.mesh).map_err(failed)?;
+        let texture = match picture {
+            Some(picture) => {
+                size += picture.pixels.len() as u64;
+                match render.create_texture(picture) {
+                    Ok(handle) => Some(handle),
+                    Err(error) => {
+                        let _ = render.destroy_mesh(mesh_handle);
+                        return Err(failed(error));
+                    }
+                }
+            }
+            None => None,
+        };
+        let release = |render: &mut dyn RenderPort| {
+            if let Some(texture) = texture {
+                let _ = render.destroy_texture(texture);
+            }
+            let _ = render.destroy_mesh(mesh_handle);
+        };
+        let material = match render.create_material(ground_material(id, texture)) {
+            Ok(handle) => handle,
+            Err(error) => {
+                release(render);
+                return Err(failed(error));
+            }
+        };
+        let instance = match render.spawn_instance(InstanceDesc {
+            mesh: mesh_handle,
+            material,
+            transform: Transform::from_translation(ground.center),
+            casts_shadows: false,
+            visible: false,
+        }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                let _ = render.destroy_material(material);
+                release(render);
+                return Err(failed(error));
+            }
+        };
+        let water = water
+            .and_then(|water| self.water(render, id.level, water))
+            .map(|(water, bytes)| {
+                size += bytes;
+                water
+            });
+        let basins = basins.map_or_else(Vec::new, |basins| {
+            size += basins.iter().map(Placeable::bytes).sum::<u64>();
+            self.basins(render, basins)
+        });
+        Ok(Built {
+            drawn: DrawnTile {
+                mesh: mesh_handle,
+                texture,
+                material,
+                instance,
+                center: ground.center,
+                water,
+                basins,
+                tile,
+                grass,
+            },
+            bytes: size,
+            low_m: f64::from(low),
+            high_m: f64::from(high),
+        })
+    }
+
+    fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile, visible: bool) {
+        let _ = render.set_instance_visible(drawn.instance, visible);
+        if let Some(water) = drawn.water {
+            let _ = render.set_instance_visible(water.instance, visible);
+        }
+        for (_, instance) in &drawn.basins {
+            let _ = render.set_instance_visible(*instance, visible);
+        }
+    }
+
+    fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile) {
+        // Each handle was created by this layer and is released once, so a
+        // failure here could only mean the renderer already dropped it.
+        let _ = render.despawn_instance(drawn.instance);
+        if let Some(water) = drawn.water {
+            let _ = render.despawn_instance(water.instance);
+            let _ = render.destroy_mesh(water.mesh);
+        }
+        for (mesh, instance) in &drawn.basins {
+            let _ = render.despawn_instance(*instance);
+            let _ = render.destroy_mesh(*mesh);
+        }
+        let _ = render.destroy_material(drawn.material);
+        if let Some(texture) = drawn.texture {
+            let _ = render.destroy_texture(texture);
+        }
+        let _ = render.destroy_mesh(drawn.mesh);
+    }
+}
+
+/// Streams one terrain layer: asks the geodata port for the tiles the view
+/// needs, builds them a few per frame, and frees them when memory runs short.
+pub struct TerrainLayer {
+    tiles: TileLayer<TerrainContent>,
+    growth: Growth,
+    /// The tile whose picture is being made anew, and the grass it is for.
+    repainting: Option<(TaskId, TileId, f64)>,
+}
+
+impl TerrainLayer {
+    /// A layer that has asked for nothing yet. `layer` and `state` name the
+    /// tileset, such as `terrain` and `base`. A tileset with no terrain for
+    /// `state` is drawn with its `base` terrain.
+    pub fn new(layer: &str, state: &str, settings: QualitySettings) -> Self {
+        Self {
+            tiles: TileLayer::new(
+                layer,
+                state,
+                Some(crate::earth::BASE_STATE),
+                Need::Required,
+                settings,
+                TerrainContent::default(),
+            ),
+            growth: Growth::default(),
+            repainting: None,
+        }
+    }
+
+    /// Says how the land stands, for the colour of the ground. The tiles
+    /// already drawn are coloured anew one after another.
+    pub(crate) fn set_growth(&mut self, growth: Growth) {
+        // Before there is anything drawn the first growth told is the one.
+        let is_new = self.tiles.finest_level_held().is_none();
+        if is_new || (growth.grass - self.growth.grass).abs() >= GRASS_SEEN {
+            self.growth = growth;
+            self.tiles.rework_content(|content| content.growth = growth);
+        }
+    }
+
+    /// Has the sea near the coast drawn where the tide has it, `level_m` metres
+    /// above the ellipsoid.
+    pub(crate) fn set_tide(&mut self, render: &mut dyn RenderPort, level_m: f64) {
+        self.tiles.rework(|content, _, drawn, _| {
+            if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M
+                && let Some(water) = drawn.water.filter(|water| water.place.up.is_some())
+            {
+                let _ =
+                    render.set_instance_transform(water.instance, water.place.transform(level_m));
+            }
+        });
+        self.tiles.rework_content(|content| {
+            if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M {
+                content.tide_level_m = level_m;
+            }
+        });
+    }
+
+    /// Takes the picture that was being made and starts on the next: of the
+    /// tiles that are shown first.
+    fn repaint_faded(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
+        if let Some((job, painted, grass)) = self.repainting {
+            let Some((_, output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+                return;
+            };
+            self.repainting = None;
+            let picture = output.downcast::<Result<TextureData, String>>();
+            let mut picture = picture.ok().and_then(|picture| picture.ok());
+            self.tiles.rework(|_, id, drawn, is_shown| {
+                if id == painted {
+                    // One that failed is not tried again for this growth.
+                    drawn.grass = grass;
+                    if let Some(picture) = picture.take() {
+                        repaint(ports.render.as_mut(), id, drawn, is_shown, picture);
+                    }
+                }
+            });
+        }
+        let growth = self.growth;
+        let next = self
+            .tiles
+            .held()
+            .filter(|(_, drawn, _)| drawn.is_faded(growth))
+            .max_by_key(|(_, _, is_shown)| *is_shown)
+            .map(|(id, drawn, _)| (id, drawn.tile.clone()));
+        if let Some((id, tile)) = next {
+            let codec = Arc::clone(&ports.codec);
+            let job = ports.task.spawn(
+                REPAINT_PRIORITY,
+                Box::new(move || Box::new(picture_of(codec.as_ref(), &tile, growth))),
+            );
+            self.repainting = Some((job, id, growth.grass));
+        }
+    }
+
+    /// Changes the quality settings, for example when the player picks
+    /// another tier.
+    pub fn set_settings(&mut self, settings: QualitySettings) {
+        self.tiles.set_settings(settings);
+    }
+
+    /// What the layer holds, as of the last update.
+    pub fn stats(&self) -> TerrainStats {
+        self.tiles.stats()
+    }
+
+    /// The credit that must be shown for the data, once the index has
+    /// arrived.
+    pub fn attribution(&self) -> Option<&str> {
+        self.tiles.index().map(|index| index.attribution.as_str())
+    }
+
+    /// True once the index has arrived and nothing is being fetched or
+    /// built: what is drawn is the best the tileset has for the view.
+    pub fn is_settled(&self) -> bool {
+        !self.tiles.has_failed() && self.tiles.is_settled() && self.repainting.is_none()
+    }
+
+    /// True when the tileset's index could not be read, so nothing will
+    /// ever be drawn.
+    pub fn has_failed(&self) -> bool {
+        self.tiles.has_failed()
+    }
+
+    /// The height of the ground above the ellipsoid at a place, in metres,
+    /// from the finest tile loaded there. `None` where nothing is loaded.
+    pub fn ground_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let finest = self.tiles.finest_level_held()?;
+        (0..=finest).rev().find_map(|level| {
+            let id = TileId::containing(level, latitude_rad, longitude_rad);
+            let drawn = self.tiles.get(id)?;
+            let bounds = id.bounds();
+            let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
+            let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
+            Some(drawn.tile.sample_height_m(u, v))
+        })
+    }
+
+    /// The level of the finest tile loaded at a place.
+    pub(crate) fn level_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<u8> {
+        (0..=self.tiles.finest_level_held()?).rev().find(|level| {
+            let id = TileId::containing(*level, latitude_rad, longitude_rad);
+            self.tiles.get(id).is_some()
+        })
+    }
+
+    /// Runs one frame of streaming for `view`, taking this layer's answers
+    /// from `inbox`. `error_scale` multiplies the allowed screen error; pass
+    /// the governor's scale, or 1 for the tier's own detail.
+    pub fn update(
+        &mut self,
+        ports: &mut ClientPorts,
+        inbox: &mut TileInbox,
+        view: &View,
+        error_scale: f64,
+    ) {
+        self.tiles.update(ports, inbox, view, error_scale);
+        self.repaint_faded(ports, inbox);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_waves_run_over_the_edge_of_any_tile() {
+        let ripples = sea_ripples(PATCH_LEVEL);
+        assert_eq!(ripples.len(), MAX_RIPPLES);
+        for ripple in &ripples {
+            assert_eq!(ripple.turns.map(f32::fract), [0.0, 0.0]);
+        }
+        for coarser in 1..=2_u8 {
+            for (one, other) in ripples.iter().zip(sea_ripples(PATCH_LEVEL - coarser)) {
+                let times = f32::from(1_u16 << coarser);
+                assert_eq!(one.turns.map(|turns| turns * times), other.turns);
+                assert_eq!(one.period_s, other.period_s);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_near_is_found_to_every_side() {
+        let is_so = |column: i32, row: i32| (column, row) == (2, 5) || (column, row) == (8, 0);
+        let found = near(9, 2, &is_so);
+        for row in 0..9 {
+            for column in 0..9 {
+                let is_near = [(2, 5), (8, 0)]
+                    .into_iter()
+                    .any(|(x, y): (i32, i32)| (x - column).abs() <= 2 && (y - row).abs() <= 2);
+                assert_eq!(
+                    found[(row * 9 + column) as usize],
+                    is_near,
+                    "{column}, {row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_sea_floor_is_no_beach() {
+        const SAMPLES: u16 = 17;
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let side = usize::from(SAMPLES) + 2;
+        // Without a floor in the west, and a floor from the middle on.
+        let heights = (0..side * side)
+            .map(|at| if at % side < 9 { 0.0 } else { -40.0 })
+            .collect();
+        let tile = TerrainTile::new(id, SAMPLES, heights, Vec::new()).unwrap();
+        let mut picture = TextureData {
+            width: 64,
+            height: 64,
+            pixels: [10, 20, 90, 255].repeat(64 * 64),
+            format: ow_port_render::TextureFormat::Rgba8Srgb,
+            repeat: false,
+        };
+        let before = picture.pixels.clone();
+        color_strand(&mut picture, &tile);
+        assert_eq!(picture.pixels, before);
+    }
+
+    /// The middle of the picture of a tile near the coast whose ground is at
+    /// `middle_m` there and falls to the west to `west_m`, blue all over before.
+    fn middle_of_strand(west_m: f32, middle_m: f32) -> [u8; 4] {
+        const SAMPLES: u16 = 17;
+        const PIXELS: u32 = 33;
+        let tile = TerrainTile::new(
+            TileId::containing(PATCH_LEVEL, 0.594, -2.068),
+            SAMPLES,
+            (0..19 * 19)
+                .map(|at| (at % 19 - 1) as f32 / 8.0)
+                .map(|along| west_m + (middle_m - west_m) * along)
+                .collect(),
+            Vec::new(),
+        )
+        .unwrap();
+        let mut picture = TextureData {
+            width: PIXELS,
+            height: PIXELS,
+            format: ow_port_render::TextureFormat::Rgba8Srgb,
+            pixels: [20, 40, 90, 255].repeat((PIXELS * PIXELS) as usize),
+            repeat: false,
+        };
+        color_strand(&mut picture, &tile);
+        let middle = (PIXELS * PIXELS / 2 * 4) as usize;
+        [0, 1, 2, 3].map(|channel| picture.pixels[middle + channel])
+    }
+
+    #[test]
+    fn the_strand_is_sand_where_the_picture_shows_the_sea() {
+        let [red, _, blue, _] = middle_of_strand(-6.0, 0.4);
+        assert!(red > 130 && blue < 110, "{red} {blue}");
+        // The land behind the beach, the deep sea and a marsh stay as they are.
+        for (west_m, middle_m) in [(-6.0, 3.0), (-20.0, -12.0), (0.2, 0.6)] {
+            let kept = middle_of_strand(west_m, middle_m);
+            assert_eq!(kept, [20, 40, 90, 255], "{west_m} {middle_m}");
+        }
+    }
+}

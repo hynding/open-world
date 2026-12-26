@@ -1,0 +1,1160 @@
+//! What the player sees over the scene while playing: the task in hand,
+//! health and stamina, speed, a prompt and a small map.
+
+use ow_built::{Road, RoadKind};
+use ow_geo::{GeoRect, Geodetic};
+use ow_port_platform::Viewport;
+use ow_port_ui::{Anchor, PlacedWidget, Widget};
+use ow_session::{PlayerActivity, PlayerStatus};
+use std::sync::Arc;
+
+/// Soreness below this, of 255, is not worth a word.
+const WORTH_SAYING: u8 = 20;
+/// Soreness from this, of 255, is a bad hurt.
+const BADLY: u8 = 150;
+/// The side of the map in pixels.
+const MAP_SIDE_PX: u32 = 168;
+/// How far the map reaches from the player to its edge, in metres.
+const MAP_RANGE_M: f64 = 260.0;
+/// How many frames pass between redraws of the map.
+const MAP_REDRAW_FRAMES: u32 = 6;
+/// The radius used to turn angles on the globe into metres on the map.
+const EARTH_RADIUS_M: f64 = 6_378_137.0;
+/// The gap between the interface and the edge of the screen, in logical pixels.
+const MARGIN_PX: f32 = 14.0;
+/// The height of ordinary interface text, in logical pixels.
+const TEXT_PX: f32 = 18.0;
+
+const LAND: [u8; 4] = [46, 54, 48, 215];
+const WATER: [u8; 4] = [38, 66, 98, 215];
+const ROAD: [u8; 4] = [150, 150, 146, 255];
+const MAIN_ROAD: [u8; 4] = [222, 206, 150, 255];
+const PATH: [u8; 4] = [110, 120, 104, 255];
+const RIM: [u8; 4] = [235, 235, 235, 255];
+const PLAYER: [u8; 4] = [255, 255, 255, 255];
+/// The colour of the way to a place the player asked for.
+const WAY: [u8; 4] = [40, 210, 255, 255];
+/// How wide a character of the HUD's text is, as a share of its size.
+const GLYPH_WIDTH_SHARE: f32 = 0.58;
+/// How much room there is right of the middle for what the player is told, before the
+/// time and the weather, in logical pixels.
+const TOLD_ROOM_PX: f32 = 350.0;
+/// How far down the screen what is told, the money and the time and weather reach, in
+/// logical pixels. No name in the world is written there.
+pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
+/// A prompt longer than this is split at its sentences, in characters.
+const PROMPT_LINE_CHARS: usize = 44;
+/// The height of a line of an open list, in logical pixels.
+const PANEL_LINE_PX: f32 = 26.0;
+/// How far down the screen an open list starts, in logical pixels.
+const PANEL_TOP_PX: f32 = 150.0;
+/// And where a touch screen's buttons are shown, which may be a phone's: ten
+/// lines have to fit.
+const HIGH_PANEL_TOP_PX: f32 = 92.0;
+/// Below how much height a window is laid out like a phone's screen, in logical
+/// pixels.
+const LOW_SCREEN_PX: f32 = 480.0;
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// How far above the bottom of the window talk begins, in pixels: clear
+/// of the credits.
+const TALK_ABOVE_PX: f32 = 60.0;
+/// How many characters of what is being typed to say are shown.
+const SAY_SHOWN: usize = 48;
+/// How far above the bottom edge the line about voices is, in pixels:
+/// under the talk and over the data credit.
+const VOICE_ABOVE_PX: f32 = 38.0;
+/// How many things said are shown at once.
+const TALK_LINES: usize = 5;
+const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
+
+/// How far down the screen the small map is where the bottom right corner is
+/// taken, in logical pixels.
+const HIGH_MAP_TOP_PX: f32 = 96.0;
+
+/// About how wide a line of text is drawn, in logical pixels.
+pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
+    text.chars().count() as f32 * size_px * GLYPH_WIDTH_SHARE
+}
+
+/// Which line of an open list on a touch screen is at a distance from the top
+/// of the screen in logical pixels, counted from 0.
+pub(crate) fn panel_line_at_px(y_px: f32) -> Option<usize> {
+    let line = (y_px - HIGH_PANEL_TOP_PX) / PANEL_LINE_PX;
+    (line >= 0.0).then_some(line as usize)
+}
+
+/// How far down the middle of a line of an open list on a touch screen is, in
+/// logical pixels.
+#[cfg(test)]
+pub(crate) fn panel_line_middle_px(line: usize) -> f32 {
+    HIGH_PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
+}
+
+/// A small round map, drawn with the player's heading at the top.
+pub struct Minimap {
+    side: u32,
+    range_m: f64,
+    pixels: Vec<u8>,
+    image: Arc<[u8]>,
+    revision: u64,
+}
+
+impl Default for Minimap {
+    fn default() -> Self {
+        Self::new(MAP_SIDE_PX, MAP_RANGE_M)
+    }
+}
+
+impl Minimap {
+    /// An empty map `side_px` pixels across that reaches `range_m` metres
+    /// from its middle to its edge.
+    pub fn new(side_px: u32, range_m: f64) -> Self {
+        let side = side_px.clamp(16, Widget::MAX_IMAGE_SIDE_PX);
+        let pixels = vec![0; (side * side * 4) as usize];
+        Self {
+            side,
+            range_m: range_m.max(10.0),
+            image: pixels.clone().into(),
+            pixels,
+            revision: 0,
+        }
+    }
+
+    fn put(&mut self, x: i32, y: i32, color: [u8; 4]) {
+        let side = self.side as i32;
+        if x < 0 || y < 0 || x >= side || y >= side {
+            return;
+        }
+        // Only inside the round face.
+        let half = side as f32 * 0.5;
+        let (dx, dy) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
+        if dx * dx + dy * dy > (half - 1.0) * (half - 1.0) {
+            return;
+        }
+        let at = ((y * side + x) * 4) as usize;
+        if let Some(pixel) = self.pixels.get_mut(at..at + 4) {
+            pixel.copy_from_slice(&color);
+        }
+    }
+
+    /// Draws a line `width` pixels wide between two points given in pixels.
+    fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: [u8; 4]) {
+        let reach = width * 0.5 + 0.5;
+        let side = self.side as f32;
+        let (x0, x1) = (a.0.min(b.0) - reach, a.0.max(b.0) + reach);
+        let (y0, y1) = (a.1.min(b.1) - reach, a.1.max(b.1) + reach);
+        if x1 < 0.0 || y1 < 0.0 || x0 > side || y0 > side {
+            return;
+        }
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length_squared = dx * dx + dy * dy;
+        // How far along a row the line can reach from its middle there, with
+        // a pixel to spare. A line that hardly climbs may fill the row.
+        let across = |py: f32| {
+            let reach_px = (width * 0.5 * length_squared.sqrt() / dy.abs()) + 1.0;
+            let middle = a.0 + py * dx / dy;
+            (middle - reach_px, middle + reach_px)
+        };
+        for y in y0.max(0.0) as i32..=y1.min(side - 1.0) as i32 {
+            let (from, to) = if dy.abs() > 0.5 {
+                let (from, to) = across(y as f32 + 0.5 - a.1);
+                (x0.max(from), x1.min(to))
+            } else {
+                (x0, x1)
+            };
+            if to < 0.0 {
+                continue;
+            }
+            for x in from.max(0.0) as i32..=to.min(side - 1.0) as i32 {
+                let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+                let along = if length_squared > 0.0 {
+                    ((px * dx + py * dy) / length_squared).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (ex, ey) = (px - dx * along, py - dy * along);
+                if ex * ex + ey * ey <= width * width * 0.25 {
+                    self.put(x, y, color);
+                }
+            }
+        }
+    }
+
+    /// Everywhere that may be on the map when it is drawn around `center`,
+    /// whichever way it is turned. Roads that lie wholly outside it need not
+    /// be given to [`Minimap::draw`].
+    pub fn reach(&self, center: Geodetic) -> GeoRect {
+        let north_rad = self.reach_rad();
+        let east_rad = north_rad / center.latitude_rad.cos().max(0.01);
+        GeoRect {
+            west_rad: center.longitude_rad - east_rad,
+            south_rad: center.latitude_rad - north_rad,
+            east_rad: center.longitude_rad + east_rad,
+            north_rad: center.latitude_rad + north_rad,
+        }
+    }
+
+    /// How far from its middle the map looks for roads, in radians.
+    fn reach_rad(&self) -> f64 {
+        self.range_m * 1.5 / EARTH_RADIUS_M
+    }
+
+    /// Redraws the map around `center` with `heading_rad` at the top.
+    ///
+    /// `is_water` says whether a latitude and longitude, in radians, is
+    /// open water; `marks` are other things to show, as places; `way` is
+    /// a line to follow, drawn over the roads, with its end marked.
+    pub fn draw<'a>(
+        &mut self,
+        center: Geodetic,
+        heading_rad: f64,
+        roads: impl Iterator<Item = &'a Road>,
+        marks: &[Geodetic],
+        way: &[Geodetic],
+        is_water: impl Fn(f64, f64) -> bool,
+    ) {
+        let side = self.side as i32;
+        let half = self.side as f64 * 0.5;
+        let scale = half / self.range_m;
+        let (sin, cos) = heading_rad.sin_cos();
+        let metres_per_lon = EARTH_RADIUS_M * center.latitude_rad.cos().max(0.01);
+        // Pixel of a place: east and north in metres, turned so the heading
+        // points up the picture.
+        let pixel = |latitude_rad: f64, longitude_rad: f64| {
+            let east = (longitude_rad - center.longitude_rad) * metres_per_lon;
+            let north = (latitude_rad - center.latitude_rad) * EARTH_RADIUS_M;
+            let right = east * cos - north * sin;
+            let up = east * sin + north * cos;
+            ((half + right * scale) as f32, (half - up * scale) as f32)
+        };
+
+        self.pixels.fill(0);
+        // Land and water, from a coarse grid of the ground.
+        const CELL: i32 = 8;
+        for cell_y in 0..=(side / CELL) {
+            for cell_x in 0..=(side / CELL) {
+                let (px, py) = (
+                    f64::from(cell_x * CELL + CELL / 2),
+                    f64::from(cell_y * CELL + CELL / 2),
+                );
+                let right = (px - half) / scale;
+                let up = (half - py) / scale;
+                let east = right * cos + up * sin;
+                let north = -right * sin + up * cos;
+                let latitude = center.latitude_rad + north / EARTH_RADIUS_M;
+                let longitude = center.longitude_rad + east / metres_per_lon;
+                let color = if is_water(latitude, longitude) {
+                    WATER
+                } else {
+                    LAND
+                };
+                for y in cell_y * CELL..(cell_y + 1) * CELL {
+                    for x in cell_x * CELL..(cell_x + 1) * CELL {
+                        self.put(x, y, color);
+                    }
+                }
+            }
+        }
+
+        // Roads, the lesser ones first so main roads lie on top.
+        let reach = self.reach(center);
+        let mut near: Vec<&Road> = roads
+            .filter(|road| {
+                road.points.iter().any(|p| {
+                    reach.contains(
+                        p.point.latitude_deg.to_radians(),
+                        p.point.longitude_deg.to_radians(),
+                    )
+                })
+            })
+            .collect();
+        let rank = |kind: RoadKind| match kind {
+            RoadKind::Path | RoadKind::Rail => 0,
+            RoadKind::Service => 1,
+            RoadKind::Residential | RoadKind::Runway => 2,
+            RoadKind::Minor => 3,
+            RoadKind::Major | RoadKind::Motorway => 4,
+        };
+        near.sort_by_key(|road| rank(road.kind));
+        for road in near {
+            let (color, least) = match rank(road.kind) {
+                0 => (PATH, 1.0),
+                4 => (MAIN_ROAD, 3.0),
+                3 => (ROAD, 2.2),
+                _ => (ROAD, 1.5),
+            };
+            let width = (f64::from(road.width_m) * scale).max(least) as f32;
+            for pair in road.points.windows(2) {
+                let a = pixel(
+                    pair[0].point.latitude_deg.to_radians(),
+                    pair[0].point.longitude_deg.to_radians(),
+                );
+                let b = pixel(
+                    pair[1].point.latitude_deg.to_radians(),
+                    pair[1].point.longitude_deg.to_radians(),
+                );
+                self.line(a, b, width, color);
+            }
+        }
+
+        // The way to follow, and a ring where it ends.
+        for pair in way.windows(2) {
+            let a = pixel(pair[0].latitude_rad, pair[0].longitude_rad);
+            let b = pixel(pair[1].latitude_rad, pair[1].longitude_rad);
+            self.line(a, b, 2.6, WAY);
+        }
+        if let Some(end) = way.last() {
+            let (x, y) = pixel(end.latitude_rad, end.longitude_rad);
+            for step in 0..24 {
+                let angle = step as f32 / 24.0 * std::f32::consts::TAU;
+                self.put(
+                    (x + angle.cos() * 5.0) as i32,
+                    (y + angle.sin() * 5.0) as i32,
+                    WAY,
+                );
+            }
+        }
+
+        // Other things of note: a red square each.
+        for mark in marks {
+            let (x, y) = pixel(mark.latitude_rad, mark.longitude_rad);
+            for dy in -3..=3 {
+                for dx in -3..=3 {
+                    let edge = dx == -3 || dx == 3 || dy == -3 || dy == 3;
+                    self.put(
+                        x as i32 + dx,
+                        y as i32 + dy,
+                        if edge { PLAYER } else { [214, 40, 34, 255] },
+                    );
+                }
+            }
+        }
+
+        // The player: an arrow pointing up, in the middle.
+        let c = half as f32;
+        self.line((c, c - 7.0), (c - 5.0, c + 6.0), 2.4, PLAYER);
+        self.line((c, c - 7.0), (c + 5.0, c + 6.0), 2.4, PLAYER);
+        self.line((c - 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
+        self.line((c + 5.0, c + 6.0), (c, c + 2.5), 2.4, PLAYER);
+
+        // A rim, with a tick where north is.
+        let rim = half as f32 - 2.0;
+        let steps = (self.side * 4) as i32;
+        for step in 0..steps {
+            let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+            self.put(
+                (c + angle.cos() * rim) as i32,
+                (c + angle.sin() * rim) as i32,
+                RIM,
+            );
+        }
+        let north = (-(sin as f32), -(cos as f32));
+        self.line(
+            (c + north.0 * (rim - 9.0), c + north.1 * (rim - 9.0)),
+            (c + north.0 * rim, c + north.1 * rim),
+            3.5,
+            [240, 70, 60, 255],
+        );
+
+        self.image = self.pixels.clone().into();
+        self.revision += 1;
+    }
+
+    /// The map as a widget.
+    pub fn widget(&self) -> Widget {
+        Widget::Image {
+            width_px: self.side,
+            height_px: self.side,
+            revision: self.revision,
+            rgba: Arc::clone(&self.image),
+        }
+    }
+
+    /// The colour of one pixel, for tests.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * self.side + x) * 4) as usize;
+        self.pixels
+            .get(at..at + 4)
+            .and_then(|pixel| pixel.try_into().ok())
+            .unwrap_or([0; 4])
+    }
+
+    /// The side of the map in pixels.
+    pub fn side_px(&self) -> u32 {
+        self.side
+    }
+}
+
+/// The interface shown while playing.
+#[derive(Default)]
+pub struct Hud {
+    map: Minimap,
+    frames: u32,
+    /// Whether there is no room for everything at once, or the bottom right
+    /// corner is taken by a touch screen's buttons.
+    crowded: bool,
+}
+
+impl Hud {
+    /// The clock and the weather, for the top right under the money: the
+    /// local solar time at a longitude in degrees east, the kind of
+    /// weather and the temperature in degrees Celsius, such as
+    /// "14:05  rain, 14 C". The degree sign is left out: the text ports'
+    /// fonts need not have it.
+    pub fn sky_line(status: &PlayerStatus, longitude_deg: f64) -> PlacedWidget {
+        let hour = Self::hour(status, longitude_deg);
+        let minutes = (hour * 60.0).floor() as u32;
+        PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-MARGIN_PX, MARGIN_PX + TEXT_PX + 10.0],
+            widget: Widget::Text {
+                text: format!(
+                    "{:02}:{:02}  {}, {:.0} C",
+                    minutes / 60 % 24,
+                    minutes % 60,
+                    status.weather.kind.words(),
+                    status.weather.temperature_c
+                ),
+                size_px: TEXT_PX - 2.0,
+                color: SOFT,
+            },
+        }
+    }
+
+    /// The hour of the day by the sun at a longitude in degrees, 0 to 24.
+    pub fn hour(status: &PlayerStatus, longitude_deg: f64) -> f64 {
+        (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0)
+    }
+
+    /// Lines for what a player who cannot hear it would have heard, such as
+    /// "[a car horn, to the left]", under the time of day.
+    pub fn captions(lines: &[String]) -> Vec<PlacedWidget> {
+        let first_px = MARGIN_PX + 2.0 * (TEXT_PX + 10.0) + 8.0;
+        lines
+            .iter()
+            .enumerate()
+            .map(|(below, line)| PlacedWidget {
+                anchor: Anchor::TopRight,
+                offset_px: [-MARGIN_PX, first_px + below as f32 * (TEXT_PX + 6.0)],
+                widget: Widget::Text {
+                    text: line.clone(),
+                    size_px: TEXT_PX,
+                    color: WHITE,
+                },
+            })
+            .collect()
+    }
+
+    /// An interface that has drawn nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True on the frames when the map should be redrawn: the first, and
+    /// then a few times a second.
+    pub fn map_is_due(&mut self) -> bool {
+        let due = self.frames.is_multiple_of(MAP_REDRAW_FRAMES);
+        self.frames = self.frames.wrapping_add(1);
+        due
+    }
+
+    /// Says whether the bottom right corner is taken, so that the small map
+    /// and the speed go to the left side.
+    pub fn set_crowded(&mut self, crowded: bool) {
+        self.crowded = crowded;
+    }
+
+    /// The map, to redraw when [`Hud::map_is_due`] says so.
+    pub fn map_mut(&mut self) -> &mut Minimap {
+        &mut self.map
+    }
+
+    /// The widgets for talk: the last things said, what the player is
+    /// typing to say, and a notice in the middle when the session has
+    /// ended or the server said no.
+    pub fn talk_widgets(lines: &[String], saying: Option<&str>, notice: &str) -> Vec<PlacedWidget> {
+        let text = |anchor, offset_px, text: String, size_px| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text,
+                size_px,
+                color: WHITE,
+            },
+        };
+        let mut widgets = Vec::new();
+        let mut y = -TALK_ABOVE_PX;
+        if let Some(saying) = saying {
+            // The end of it, which is where the player is.
+            let from = saying.chars().count().saturating_sub(SAY_SHOWN);
+            let end: String = saying.chars().skip(from).collect();
+            widgets.push(Self::told(format!("Say: {end}_")));
+        }
+        for line in lines.iter().rev().take(TALK_LINES) {
+            widgets.push(text(
+                Anchor::BottomLeft,
+                [MARGIN_PX, y],
+                line.clone(),
+                TEXT_PX - 2.0,
+            ));
+            y -= TEXT_PX + 2.0;
+        }
+        if !notice.is_empty() {
+            widgets.push(text(
+                Anchor::Center,
+                [0.0, 0.0],
+                notice.to_owned(),
+                TEXT_PX + 2.0,
+            ));
+        }
+        widgets
+    }
+
+    /// The line about voices: that the player is being heard, or why not,
+    /// and who is speaking nearby. `None` when there is nothing to say.
+    pub fn voice_widget(talking: bool, problem: &str, speaking: &[String]) -> Option<PlacedWidget> {
+        let mut parts = Vec::new();
+        if !problem.is_empty() {
+            parts.push(format!("Nobody hears you: {problem}"));
+        } else if talking {
+            parts.push("You are speaking".to_owned());
+        }
+        if !speaking.is_empty() {
+            parts.push(format!("Speaking: {}", speaking.join(", ")));
+        }
+        (!parts.is_empty()).then(|| PlacedWidget {
+            anchor: Anchor::BottomLeft,
+            offset_px: [MARGIN_PX, -VOICE_ABOVE_PX],
+            widget: Widget::Text {
+                text: parts.join("  |  "),
+                size_px: TEXT_PX - 2.0,
+                color: WHITE,
+            },
+        })
+    }
+
+    /// Something the player is told, at the top from the middle on, a line down so that
+    /// it clears the money. What is too long for that starts further left.
+    pub fn told(words: String) -> PlacedWidget {
+        let width = words.chars().count() as f32 * TEXT_PX * GLYPH_WIDTH_SHARE;
+        PlacedWidget {
+            anchor: Anchor::TopCenter,
+            offset_px: [(TOLD_ROOM_PX - width).min(0.0), MARGIN_PX + TEXT_PX + 12.0],
+            widget: Widget::Text {
+                text: words,
+                size_px: TEXT_PX,
+                color: WHITE,
+            },
+        }
+    }
+
+    /// The widgets of an open list: a heading, what was said, and the choices.
+    pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
+        let top_px = if self.crowded {
+            HIGH_PANEL_TOP_PX
+        } else {
+            PANEL_TOP_PX
+        };
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.is_empty())
+            .map(|(number, line)| PlacedWidget {
+                anchor: Anchor::TopLeft,
+                offset_px: [MARGIN_PX, top_px + PANEL_LINE_PX * number as f32],
+                widget: Widget::Text {
+                    text: line.clone(),
+                    size_px: if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
+                    color: if number == 1 { SOFT } else { WHITE },
+                },
+            })
+            .collect()
+    }
+
+    /// Whether the interface has to be laid out for a phone: a touch screen's
+    /// buttons are shown, or the window is too low for a list and the map one
+    /// over the other.
+    pub fn is_crowded(buttons: bool, viewport: Viewport) -> bool {
+        buttons || viewport.height_px as f32 / viewport.scale_factor.max(0.1) < LOW_SCREEN_PX
+    }
+
+    /// Draws widgets larger, each as much farther from its anchor. Pictures
+    /// keep their size, and what has none of its own is told by
+    /// [`ow_port_ui::UiFrame::enlarged`].
+    pub fn enlarge(widgets: &mut [PlacedWidget], scale: f32) {
+        for placed in widgets {
+            placed.offset_px = placed.offset_px.map(|offset| offset * scale);
+            if let Widget::Text { size_px, .. } = &mut placed.widget {
+                *size_px *= scale;
+            }
+        }
+    }
+
+    /// The widgets for a player's status. `typing` is the name being
+    /// typed into the search, while one is, and `guidance` a line about
+    /// the way to a place, or empty.
+    pub fn widgets(
+        &self,
+        status: &PlayerStatus,
+        typing: Option<&str>,
+        guidance: &str,
+    ) -> Vec<PlacedWidget> {
+        let text = |anchor, offset_px, text: String, size_px, color| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text,
+                size_px,
+                color,
+            },
+        };
+        let mut widgets = Vec::new();
+
+        // The task in hand, top left.
+        let mut y = MARGIN_PX;
+        if !status.scenario_title.is_empty() && status.scenario_step.1 > 0 {
+            let step = if status.scenario_step.0 > 0 {
+                format!(
+                    "{}  ({} of {})",
+                    status.scenario_title, status.scenario_step.0, status.scenario_step.1
+                )
+            } else {
+                format!("{}  (done)", status.scenario_title)
+            };
+            widgets.push(text(Anchor::TopLeft, [MARGIN_PX, y], step, TEXT_PX, SOFT));
+            y += TEXT_PX + 8.0;
+            if status.scenario_text.is_empty() {
+                widgets.push(text(
+                    Anchor::TopLeft,
+                    [MARGIN_PX, y],
+                    "All done. Carry on as you like.".to_owned(),
+                    TEXT_PX + 4.0,
+                    WHITE,
+                ));
+            } else {
+                widgets.push(text(
+                    Anchor::TopLeft,
+                    [MARGIN_PX, y],
+                    status.scenario_text.clone(),
+                    TEXT_PX + 4.0,
+                    WHITE,
+                ));
+                y += TEXT_PX + 14.0;
+                widgets.push(PlacedWidget {
+                    anchor: Anchor::TopLeft,
+                    offset_px: [MARGIN_PX, y],
+                    widget: Widget::Progress {
+                        fraction: status.scenario_progress.clamp(0.0, 1.0),
+                        label: String::new(),
+                    },
+                });
+            }
+        }
+
+        widgets.extend(self.list_widgets(&status.panel));
+
+        // The search, or the way to what was found, top middle, a line
+        // down so that it clears the money however long it is.
+        let finding = match typing {
+            Some(name) => format!("Find: {name}_"),
+            None => guidance.to_owned(),
+        };
+        if !finding.is_empty() {
+            widgets.push(Self::told(finding));
+        }
+
+        // Money, top right.
+        if status.activity != PlayerActivity::Waiting {
+            widgets.push(text(
+                Anchor::TopRight,
+                [-MARGIN_PX, MARGIN_PX],
+                ow_inventory::money_text(status.money_cents),
+                TEXT_PX,
+                WHITE,
+            ));
+        }
+
+        if status.activity == PlayerActivity::Waiting {
+            widgets.push(text(
+                Anchor::Center,
+                [0.0, 60.0],
+                "Loading the ground around you...".to_owned(),
+                TEXT_PX + 2.0,
+                WHITE,
+            ));
+        }
+        // What the player is told or offered, in the middle above the
+        // bars: a sentence to a line when it is long, the last lowest.
+        let lines = prompt_lines(&status.prompt);
+        let size = TEXT_PX + 4.0;
+        for (above, line) in lines.iter().rev().enumerate() {
+            let width = line.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
+            widgets.push(text(
+                Anchor::BottomCenter,
+                [-width * 0.5, -110.0 - above as f32 * (size + 6.0)],
+                line.clone(),
+                size,
+                WHITE,
+            ));
+        }
+
+        if self.crowded && !status.panel.is_empty() {
+            // The open list needs the room of all the rest.
+            return widgets;
+        }
+
+        // Health and stamina, bottom middle.
+        widgets.push(PlacedWidget {
+            anchor: Anchor::BottomCenter,
+            offset_px: [-110.0, -64.0],
+            widget: Widget::Progress {
+                fraction: status.health.clamp(0.0, 1.0),
+                label: "Health".to_owned(),
+            },
+        });
+        widgets.push(PlacedWidget {
+            anchor: Anchor::BottomCenter,
+            offset_px: [110.0, -64.0],
+            widget: Widget::Progress {
+                fraction: status.stamina.clamp(0.0, 1.0),
+                label: "Stamina".to_owned(),
+            },
+        });
+
+        // What hurts, over the bars, the worst first.
+        let sore = sore_words(&status.injuries);
+        if !sore.is_empty() {
+            let size = TEXT_PX;
+            let width = sore.chars().count() as f32 * size * GLYPH_WIDTH_SHARE;
+            widgets.push(text(
+                Anchor::BottomCenter,
+                [-width * 0.5, -86.0],
+                sore,
+                size,
+                SOFT,
+            ));
+        }
+
+        // Speed, above the map.
+        let side = self.map.side as f32;
+        let speed = match status.activity {
+            PlayerActivity::Driving => {
+                let gear = match status.gear {
+                    gear if gear < 0 => "R".to_owned(),
+                    gear => gear.to_string(),
+                };
+                let is_electric = status.engine_rpm <= 0.0;
+                let km_h = status.speed_m_s.abs() * 3.6;
+                let mut line = match (is_electric, status.gear < 0) {
+                    (false, _) => {
+                        format!(
+                            "{km_h:.0} km/h   gear {gear}   {:.0} rpm",
+                            status.engine_rpm
+                        )
+                    }
+                    (true, true) => format!("{km_h:.0} km/h   electric   R"),
+                    (true, false) => format!("{km_h:.0} km/h   electric"),
+                };
+                if status.vehicle_damage >= 0.995 {
+                    line.push_str("   wrecked");
+                } else if status.vehicle_damage > 0.005 {
+                    line.push_str(&format!(
+                        "   car {:.0}%",
+                        (1.0 - status.vehicle_damage) * 100.0
+                    ));
+                }
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   {} {:.0}%",
+                        if is_electric { "charge" } else { "fuel" },
+                        (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
+                    ));
+                }
+                line
+            }
+            PlayerActivity::Swimming => format!("Swimming  {:.1} m/s", status.speed_m_s),
+            PlayerActivity::OnWheel => format!("{:.0} m up", status.above_m),
+            PlayerActivity::Surfing => format!("Surfing  {:.0} km/h", status.speed_m_s * 3.6),
+            PlayerActivity::Diving => format!(
+                "Diving  {:.1} m/s   breath {:.0}%",
+                status.speed_m_s.hypot(status.climb_m_s),
+                status.air.clamp(0.0, 1.0) * 100.0
+            ),
+            PlayerActivity::Submerged => format!(
+                "Submersible  {:.1} km/h   {:.0} m down   {:+.1} m/s",
+                status.speed_m_s.abs() * 3.6,
+                (-status.above_m).max(0.0),
+                status.climb_m_s
+            ),
+            PlayerActivity::Sailing => sailing(status),
+            PlayerActivity::OnLift => format!("{:+.1} m/s", status.speed_m_s),
+            PlayerActivity::Boating
+            | PlayerActivity::JetSkiing
+            | PlayerActivity::Riding
+            | PlayerActivity::OnBus
+            | PlayerActivity::OnTrain
+            | PlayerActivity::OnCarousel => {
+                let mut line = format!("{:.0} km/h", status.speed_m_s.abs() * 3.6);
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
+                    ));
+                }
+                line
+            }
+            activity
+                if matches!(
+                    activity,
+                    PlayerActivity::Flying | PlayerActivity::Helicopter
+                ) || activity.airborne() =>
+            {
+                // Speed along the path, height over the ground or sea, and
+                // the rate of climb or descent.
+                let mut line = format!(
+                    "{}  {:.0} km/h   {:.0} m up   {:+.1} m/s",
+                    match activity {
+                        PlayerActivity::Flying => "Flying",
+                        PlayerActivity::Helicopter => "Helicopter",
+                        PlayerActivity::Freefall => "Freefall",
+                        PlayerActivity::Wingsuit => "Wingsuit",
+                        PlayerActivity::Parachute => "Parachute",
+                        PlayerActivity::Jetpack => "Jetpack",
+                        _ => "On the line",
+                    },
+                    status.speed_m_s.hypot(status.climb_m_s) * 3.6,
+                    status.above_m,
+                    status.climb_m_s
+                );
+                if status.fuel >= 0.0 {
+                    line.push_str(&format!(
+                        "   fuel {:.0}%",
+                        status.fuel.clamp(0.0, 1.0) * 100.0
+                    ));
+                }
+                line
+            }
+            _ => format!("{:.1} m/s", status.speed_m_s),
+        };
+        let (anchor, speed_px, map_px) = if self.crowded {
+            (
+                Anchor::TopLeft,
+                [MARGIN_PX, HIGH_MAP_TOP_PX + side + 6.0],
+                [MARGIN_PX, HIGH_MAP_TOP_PX],
+            )
+        } else {
+            (
+                Anchor::BottomRight,
+                [-MARGIN_PX, -(MARGIN_PX + side + 30.0)],
+                [-MARGIN_PX, -(MARGIN_PX + 24.0)],
+            )
+        };
+        widgets.push(text(anchor, speed_px, speed, TEXT_PX, WHITE));
+        widgets.push(PlacedWidget {
+            anchor,
+            offset_px: map_px,
+            widget: self.map.widget(),
+        });
+        widgets
+    }
+}
+
+/// How fast a dinghy goes and what wind it has to go by.
+fn sailing(status: &PlayerStatus) -> String {
+    format!(
+        "Sailing  {:.0} km/h   wind {:.0} km/h from the {}",
+        status.speed_m_s.abs() * 3.6,
+        status.weather.wind_speed_m_s() * 3.6,
+        status.weather.wind_from()
+    )
+}
+
+/// What to say of a body with these regions sore, each from 0 to 255 in the
+/// order they are sent: nothing when none is worth a word.
+fn sore_words(injuries: &[u8; 4]) -> String {
+    let mut sore: Vec<(u8, &str)> = injuries
+        .iter()
+        .copied()
+        .zip(ow_bodies::Region::ALL.map(ow_bodies::Region::name))
+        .filter(|(how, _)| *how >= WORTH_SAYING)
+        .collect();
+    sore.sort_by_key(|(how, _)| std::cmp::Reverse(*how));
+    if sore.is_empty() {
+        return String::new();
+    }
+    let words: Vec<String> = sore
+        .into_iter()
+        .map(|(how, name)| {
+            if how >= BADLY {
+                format!("{name} (badly)")
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect();
+    format!("Hurt: {}", words.join(", "))
+}
+
+/// A prompt as the lines it is shown in: whole when it is short, and a
+/// sentence to a line when it is long.
+pub(crate) fn prompt_lines(prompt: &str) -> Vec<String> {
+    if prompt.is_empty() {
+        return Vec::new();
+    }
+    if prompt.chars().count() <= PROMPT_LINE_CHARS {
+        return vec![prompt.to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut rest = prompt;
+    while let Some(end) = rest.find(". ") {
+        let (sentence, after) = rest.split_at(end + 1);
+        lines.push(sentence.trim().to_owned());
+        rest = after.trim_start();
+    }
+    if !rest.is_empty() {
+        lines.push(rest.to_owned());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_built::{GeoPoint, RoadPoint};
+
+    fn road(kind: RoadKind, points: &[(f64, f64)]) -> Road {
+        Road {
+            points: points
+                .iter()
+                .map(|(latitude, longitude)| RoadPoint {
+                    point: GeoPoint::new(*longitude, *latitude),
+                    height_m: 0.0,
+                })
+                .collect(),
+            width_m: 8.0,
+            kind,
+            ..Road::default()
+        }
+    }
+
+    #[test]
+    fn what_hurts_is_said_worst_first() {
+        assert_eq!(sore_words(&[0, 5, 0, 0]), "");
+        assert_eq!(sore_words(&[0, 60, 0, 200]), "Hurt: legs (badly), chest");
+    }
+
+    #[test]
+    fn a_line_on_the_map_is_every_pixel_whose_middle_is_within_it() {
+        let ends = [
+            ((10.0, 12.0), (50.3, 47.9)),
+            ((-40.0, 30.0), (120.0, 31.0)),
+            ((30.0, -9.0), (30.4, 80.0)),
+            ((20.0, 60.0), (55.5, 20.1)),
+            ((30.0, 30.0), (30.0, 30.0)),
+            ((12.0, 40.2), (52.0, 40.9)),
+        ];
+        for (a, b) in ends {
+            for width in [1.0_f32, 2.2, 7.5] {
+                let mut map = Minimap::new(64, 200.0);
+                map.line(a, b, width, ROAD);
+                let mut plain = Minimap::new(64, 200.0);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                for y in 0..64 {
+                    for x in 0..64 {
+                        let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+                        let along =
+                            ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                        let (ex, ey) = (px - dx * along, py - dy * along);
+                        if ex * ex + ey * ey <= width * width * 0.25 {
+                            plain.put(x, y, ROAD);
+                        }
+                    }
+                }
+                assert!(map.pixels == plain.pixels, "{a:?} {b:?} {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_map_turns_with_the_heading_and_shows_roads_water_and_marks() {
+        let center = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        // 0.001 degrees of latitude is about 111 m.
+        let north_road = road(RoadKind::Major, &[(34.0, -118.5), (34.002, -118.5)]);
+        let mark = Geodetic::from_degrees(34.0, -118.499, 0.0); // 92 m east
+        let south_is_sea = |latitude: f64, _: f64| latitude < center.latitude_rad - 1e-5;
+
+        let mut map = Minimap::new(160, 200.0);
+        map.draw(
+            center,
+            0.0,
+            [&north_road].into_iter(),
+            &[mark],
+            &[],
+            south_is_sea,
+        );
+        // Facing north: the road runs up from the middle, the sea is below.
+        assert_eq!(map.pixel(80, 30), MAIN_ROAD);
+        assert_eq!(map.pixel(40, 30), LAND);
+        assert_eq!(map.pixel(60, 130), WATER);
+        assert_eq!(map.pixel(80 + 37, 80), [214, 40, 34, 255]);
+        // Outside the round face nothing is drawn.
+        assert_eq!(map.pixel(2, 2), [0; 4]);
+        let first = map.widget();
+
+        // A way to follow is drawn over everything but the marks.
+        let east = Geodetic::new(
+            center.latitude_rad,
+            center.longitude_rad + 100.0 / (EARTH_RADIUS_M * center.latitude_rad.cos()),
+            0.0,
+        );
+        map.draw(
+            center,
+            0.0,
+            [&north_road].into_iter(),
+            &[],
+            &[center, east],
+            south_is_sea,
+        );
+        assert_eq!(map.pixel(100, 80), WAY);
+        assert_eq!(map.pixel(125, 80), WAY, "the ring at the end");
+
+        // Facing east: the road now runs off to the left, the sea is right.
+        map.draw(
+            center,
+            std::f64::consts::FRAC_PI_2,
+            [&north_road].into_iter(),
+            &[mark],
+            &[],
+            south_is_sea,
+        );
+        assert_eq!(map.pixel(30, 80), MAIN_ROAD);
+        assert_eq!(map.pixel(130, 60), WATER);
+        assert_eq!(map.pixel(80, 80 - 37), [214, 40, 34, 255]);
+        let Widget::Image {
+            revision,
+            rgba,
+            width_px,
+            ..
+        } = map.widget()
+        else {
+            panic!("the map is an image");
+        };
+        assert_eq!(revision, 3);
+        assert_eq!(rgba.len(), 160 * 160 * 4);
+        assert_eq!(width_px, 160);
+        assert_ne!(first, map.widget());
+    }
+
+    #[test]
+    fn the_interface_says_what_the_player_needs() {
+        let mut hud = Hud::new();
+        assert!(hud.map_is_due());
+        assert!(!hud.map_is_due());
+        let status = PlayerStatus {
+            activity: PlayerActivity::Driving,
+            speed_m_s: 10.0,
+            gear: 2,
+            engine_rpm: 3_000.0,
+            health: 1.0,
+            stamina: 0.5,
+            prompt: "Press E to get out".to_owned(),
+            scenario_title: "Controls: driving".to_owned(),
+            scenario_text: "Reach 50 km/h.".to_owned(),
+            scenario_progress: 0.72,
+            scenario_step: (3, 5),
+            ..PlayerStatus::default()
+        };
+        let widgets = hud.widgets(&status, None, "");
+        let texts: Vec<&str> = widgets
+            .iter()
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"Controls: driving  (3 of 5)"));
+        assert!(texts.contains(&"Reach 50 km/h."));
+        assert!(texts.contains(&"Press E to get out"));
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with("36 km/h   gear 2"))
+        );
+        assert_eq!(
+            widgets
+                .iter()
+                .filter(|placed| matches!(placed.widget, Widget::Progress { .. }))
+                .count(),
+            3
+        );
+        assert!(
+            widgets
+                .iter()
+                .any(|placed| matches!(placed.widget, Widget::Image { .. }))
+        );
+
+        // An open list, money, and the search or the way.
+        let shopping = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            money_cents: 24_817,
+            panel: vec![
+                "Quiet Wave Pantry, a grocer. You have $248.17.".to_owned(),
+                "Sam: Anything else?".to_owned(),
+                "1 Bottle of water: $1.83".to_owned(),
+                "0 Leave".to_owned(),
+            ],
+            ..PlayerStatus::default()
+        };
+        let texts = |widgets: &[PlacedWidget]| -> Vec<String> {
+            widgets
+                .iter()
+                .filter_map(|placed| match &placed.widget {
+                    Widget::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let sky = Hud::sky_line(
+            &PlayerStatus {
+                // 22:00 UTC is 14:06 by the sun at 118.5 degrees west.
+                world_seconds: 22.0 * 3_600.0,
+                ..PlayerStatus::default()
+            },
+            -118.5,
+        );
+        assert_eq!(texts(&[sky]), vec!["14:06  clear, 20 C".to_owned()]);
+        let shown = texts(&hud.widgets(&shopping, Some("pie"), "Pier: 400 m"));
+        assert!(shown.contains(&"1 Bottle of water: $1.83".to_owned()));
+        assert!(shown.contains(&"$248.17".to_owned()));
+        assert!(shown.contains(&"Find: pie_".to_owned()));
+        assert!(!shown.contains(&"Pier: 400 m".to_owned()));
+        let shown = texts(&hud.widgets(&shopping, None, "Pier: 400 m"));
+        assert!(shown.contains(&"Pier: 400 m".to_owned()));
+
+        // Free play shows no task; waiting says so.
+        let waiting = PlayerStatus {
+            activity: PlayerActivity::Waiting,
+            scenario_title: "Free play".to_owned(),
+            ..PlayerStatus::default()
+        };
+        let widgets = hud.widgets(&waiting, None, "");
+        assert!(widgets.iter().any(|placed| matches!(&placed.widget,
+            Widget::Text { text, .. } if text.starts_with("Loading"))));
+        assert!(!widgets.iter().any(|placed| matches!(&placed.widget,
+            Widget::Text { text, .. } if text.contains("Free play"))));
+    }
+
+    #[test]
+    fn a_long_prompt_is_shown_a_sentence_to_a_line() {
+        assert!(prompt_lines("").is_empty());
+        assert_eq!(prompt_lines("Press E to drive"), ["Press E to drive"]);
+        assert_eq!(
+            prompt_lines("You knocked someone down. Fine: $75.00. Someone has called the police."),
+            [
+                "You knocked someone down.",
+                "Fine: $75.00.",
+                "Someone has called the police."
+            ]
+        );
+    }
+}

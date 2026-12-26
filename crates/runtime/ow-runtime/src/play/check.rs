@@ -1,0 +1,2057 @@
+//! The headless play check.
+//!
+//! One scripted session on a made-up stretch of coast: stand, walk to the
+//! car, get in, drive, stop, get out, run down the beach, swim, come back
+//! and walk into the wall of a house. It runs the whole path (controls over the network port, the play
+//! session on the server, status and snapshots back) and is the same for
+//! every physics adapter, so an adapter's own tests can call it.
+
+use crate::play::KerbWatch;
+use crate::play::{PlayConfig, PlayServer};
+use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
+use ow_built::{
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Place, Pole, PoleKind, Road,
+    RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+};
+use ow_destruction::DamageBook;
+use ow_economy::ShopKind;
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_null::NullGeodata;
+use ow_port_geodata::TileAddress;
+use ow_port_physics::PhysicsPort;
+use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
+use ow_sound::Noise;
+use ow_terrain::{Basin, BasinCorner, BasinKind, TerrainTile};
+use ow_world::TilesetIndex;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+mod along;
+mod animals;
+mod attempt;
+mod bench;
+mod blackout;
+mod body_lead;
+mod breach;
+mod bridge;
+mod brigade;
+mod bus;
+mod buskers;
+mod carousel;
+mod challenge;
+mod charging;
+mod climb;
+mod collide;
+mod company;
+mod concert;
+mod course;
+mod craft_lead;
+mod crossing;
+mod crowd;
+mod cycle;
+mod damage;
+mod day;
+mod deck;
+mod dig;
+mod drive_lead;
+mod equipment;
+mod escalator;
+mod fence;
+mod fetch;
+mod film;
+mod fire;
+mod fishing;
+mod garage;
+mod gas;
+mod handover;
+mod haul;
+mod haulout;
+mod helicopter;
+mod home;
+mod hydrant;
+mod jet_ski;
+mod junctions;
+mod kerb;
+mod knock;
+mod ladder;
+mod lamp;
+mod landmark;
+mod law;
+mod lift;
+mod market;
+mod medics;
+mod off_road;
+mod pass;
+mod pet;
+mod phone;
+mod pool;
+mod pursuit;
+mod quake;
+mod ragdoll;
+mod replay;
+mod rescue;
+mod rewind;
+mod riders;
+mod round;
+mod sail;
+mod scooter;
+mod seaplane;
+mod session;
+mod shared;
+mod shove;
+mod skateboard;
+mod slide;
+mod snakes;
+mod solid;
+mod sound;
+mod strike;
+mod sub;
+mod surf;
+mod surge;
+mod swim_lead;
+mod thicket;
+mod tide;
+mod together;
+mod tow;
+mod town;
+mod train;
+mod tram;
+mod traversal;
+mod voice;
+mod volley;
+mod walls;
+mod water_main;
+mod waves;
+mod wheel;
+mod works;
+
+pub use along::{AlongReport, check_along};
+pub use animals::{AnimalsReport, check_animals};
+pub use attempt::{Attempt, attempt_scenario};
+pub use bench::{BenchReport, check_bench};
+pub use blackout::{BlackoutReport, check_blackout};
+pub use body_lead::{BodyLeadReport, check_body_lead};
+pub use breach::{BreachReport, check_breach};
+pub use bridge::{BridgeReport, check_bridge};
+pub use brigade::{BrigadeReport, check_brigade};
+pub use bus::{BusReport, check_bus};
+pub use buskers::{BuskerReport, check_buskers};
+pub use carousel::{CarouselReport, check_carousel};
+pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
+pub use charging::{ChargingReport, check_charging};
+pub use climb::{ClimbReport, check_climb};
+pub use collide::{CollideReport, check_collide};
+pub use company::{CompanyReport, check_company};
+pub use concert::{ConcertReport, check_concert};
+pub use course::{CourseReport, check_course};
+pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
+pub use crossing::{CrossingReport, check_crossing};
+pub use crowd::{CROWD, CrowdReport, check_crowd, check_crowd_timed};
+pub use cycle::{CycleReport, check_cycle};
+pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
+pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
+pub use deck::{DeckReport, check_deck};
+pub use dig::{DigReport, check_dig};
+pub use drive_lead::{DriveLeadReport, check_drive_lead};
+pub use equipment::{EquipmentReport, check_equipment};
+pub use escalator::{EscalatorReport, check_escalator};
+pub use fence::{
+    FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
+    check_power_pole,
+};
+pub use fetch::{FetchReport, check_fetch};
+pub use film::{FilmReport, check_film};
+pub use fire::{FireReport, check_fire};
+pub use fishing::{FishingReport, check_fishing};
+pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
+pub use gas::{GasReport, check_gas};
+pub use handover::{HandoverReport, check_handover};
+pub use haul::{HaulReport, check_haul};
+pub use haulout::{HauloutReport, check_haulout};
+pub use helicopter::{HelicopterReport, check_helicopter};
+pub use home::{HomeReport, check_home};
+pub use hydrant::{HydrantReport, check_hydrant};
+pub use jet_ski::{JetSkiReport, check_jet_ski};
+pub use junctions::{JunctionReport, check_junctions};
+pub use kerb::{KerbReport, check_kerb};
+pub use knock::{KnockReport, check_knock};
+pub use ladder::{LadderReport, check_ladder};
+pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
+pub use landmark::{LandmarkReport, check_landmark};
+pub use law::{LawReport, check_law};
+pub use lift::{LiftReport, check_lift};
+pub use market::{MarketReport, check_market};
+pub use medics::{MedicsReport, check_medics};
+pub use off_road::{Drive, OffRoadReport, check_off_road};
+pub use pass::{PassReport, check_pass};
+pub use pet::{PetReport, check_pet};
+pub use phone::{PhoneReport, check_phone};
+pub use pool::{PoolReport, check_pool};
+pub use pursuit::{PursuitReport, check_pursuit};
+pub use quake::{QuakeReport, check_quake};
+pub use ragdoll::{RagdollReport, check_ragdoll};
+pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
+pub use rescue::{RescueReport, check_rescue};
+pub use rewind::{RewindReport, check_rewind};
+pub use riders::{RidersReport, check_riders};
+pub use round::{RoundReport, check_round};
+pub use sail::{SailReport, check_sail};
+pub use scooter::{ScooterReport, check_scooter};
+pub use seaplane::{SeaplaneReport, check_seaplane};
+pub use session::{SessionReport, check_session};
+pub use shared::{SharedReport, check_shared};
+pub use shove::{ShoveReport, check_shove};
+pub use skateboard::{SkateboardReport, check_skateboard};
+pub use slide::{SlideReport, check_slide};
+pub use snakes::{SnakeReport, check_snakes};
+pub use solid::{SolidReport, check_solid};
+pub use sound::{SoundReport, check_sound};
+pub use strike::{StrikeReport, check_strike};
+pub use sub::{SubReport, check_sub};
+pub use surf::{SurfReport, check_surf};
+pub use surge::{SurgeReport, check_surge};
+pub use swim_lead::{SwimLeadReport, check_swim_lead};
+pub use thicket::{ThicketReport, check_thicket};
+pub use tide::{TideReport, check_tide};
+pub use together::{TogetherReport, check_together};
+pub use tow::{TowReport, check_tow};
+pub use town::{TownReport, check_town};
+pub use train::{TrainReport, check_train};
+pub use tram::{TramReport, check_tram, check_tram_riders};
+pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
+pub use volley::{VolleyReport, check_volley};
+pub use walls::{WallsReport, check_walls};
+pub use water_main::{WaterMainReport, check_water_main};
+pub use waves::{WavesReport, check_waves};
+pub use wheel::{WheelReport, check_wheel};
+pub use works::{WorksReport, check_works};
+
+/// The simulation and frame rate of the check, in hertz.
+const RATE_HZ: f64 = 60.0;
+/// The tile level of the made-up coast; tiles are about 300 m across.
+const LEVEL: u8 = 16;
+/// Heights along one side of a tile, so samples are under 5 m apart.
+const SAMPLES: u16 = 65;
+/// How many tiles the coast reaches from the start in each direction.
+const RINGS: u32 = 3;
+/// How many steps the stair of the made-up station has, half its width, and how long its
+/// platform is, in metres.
+const STAIR_STEPS: u32 = 20;
+const STAIR_HALF_M: f64 = 1.1;
+const PLATFORM_LONG_M: f64 = 12.0;
+/// The height of the flat ground the session starts on, in metres.
+const LAND_M: f64 = 10.0;
+/// How much the land rises for each metre north of the start.
+const LAND_RISE: f64 = 0.03;
+/// The beach begins this many metres south of the start.
+const BEACH_STARTS_M: f64 = 20.0;
+/// The beach ends this many metres south of the start, at the sea floor.
+const BEACH_ENDS_M: f64 = 100.0;
+/// The height of the sea floor, in metres: 6 m under a sea at zero.
+const SEA_FLOOR_M: f64 = -6.0;
+/// The middle of the made-up house, in metres east of the start.
+const HOUSE_EAST_M: f64 = -30.0;
+/// The middle of the made-up house, in metres north of the start.
+const HOUSE_NORTH_M: f64 = 25.0;
+/// The aeroplane's distance east of the start, in metres.
+const HANGAR_EAST_M: f64 = 30.0;
+/// Half the width of the house from west to east, in metres.
+const HOUSE_HALF_WIDTH_M: f64 = 6.0;
+/// Half the depth of the house from south to north, in metres.
+const HOUSE_HALF_DEPTH_M: f64 = 5.0;
+/// The height of the house's walls, in metres.
+const HOUSE_HEIGHT_M: f32 = 6.0;
+/// The height of the block that stands in the sea, in metres from the
+/// bottom.
+const MOLE_HEIGHT_M: f32 = 9.0;
+/// How far north of the start the row of helipads is, in metres.
+const HELIPADS_NORTH_M: f64 = 15.0;
+/// The height of the top of the made-up deck, in metres.
+const DECK_M: f64 = 16.0;
+/// Half the length of each side of the made-up deck, in metres.
+const DECK_HALF_M: f64 = 20.0;
+/// The height of the made-up cabin's walls, in metres.
+const CABIN_HEIGHT_M: f32 = 4.0;
+/// The middle of the made-up shop, in metres east of the start.
+const SHOP_EAST_M: f64 = 40.0;
+/// The middle of the made-up shop, in metres north of the start.
+const SHOP_NORTH_M: f64 = 30.0;
+/// The made-up street runs east and west this many metres north of the start.
+const STREET_NORTH_M: f64 = 14.0;
+/// Half the width of the made-up tower, how high it is, and how far before its wall
+/// the middle of its street is, in metres.
+const TOWER_HALF_M: f64 = 12.0;
+const TOWER_HIGH_M: f32 = 40.0;
+const STREET_BEFORE_TOWER_M: f64 = 8.0;
+/// How far north of the start a footpath before the made-up shop runs, and
+/// one behind it, far from the street, and their width, in metres.
+const FOOTPATH_NORTH_M: f64 = 21.0;
+const BACK_PATH_NORTH_M: f64 = 48.0;
+const FOOTPATH_WIDTH_M: f32 = 3.0;
+/// How far north of the far tram track a path runs by its stop, in metres.
+const FAR_PATH_M: f64 = 13.0;
+/// How far the made-up street reaches east and west of the start, in metres.
+const STREET_REACH_M: f64 = 120.0;
+/// The width of the made-up street, in metres.
+const STREET_WIDTH_M: f32 = 7.0;
+/// How many young trees stand in the row a car is driven at.
+const SAPLINGS: u32 = 31;
+/// How far apart the young trees stand, in metres: less than a car is wide.
+const SAPLING_GAP_M: f64 = 1.4;
+/// Where the middle of the row is, in metres east of the start: in front
+/// of the parked car.
+const SAPLINGS_EAST_M: f64 = 3.5;
+/// Where the road with one street light runs, in metres east of the
+/// start: its light stands beside it, in front of the parked car.
+const LIT_ROAD_EAST_M: f64 = -1.5;
+/// Half the length of that road, in metres: room for one light.
+const LIT_ROAD_HALF_M: f64 = 27.6;
+/// How far to each side of the car's way the fence and the hedge run, and
+/// how far behind the fence the hedge is, in metres.
+const FENCE_HALF_M: f64 = 8.0;
+const HEDGE_BEYOND_M: f64 = 40.0;
+/// How far east of the start the furnished road runs, and how far north it
+/// begins and ends, in metres. What stands on its pavement is in the car's
+/// way.
+const FURNISHED_ROAD_M: (f64, f64, f64) = (-4.4, 110.0, 230.0);
+/// Where the made-up bridge crosses over the motorway, in metres east and
+/// north of the start: in front of the parked car.
+const BRIDGE_MIDDLE_M: (f64, f64) = (3.5, 145.0);
+/// How high the bridge is above the ground there, in metres.
+const BRIDGE_UP_M: f64 = 6.5;
+/// Half the length of the level part of the bridge, in metres.
+const BRIDGE_LEVEL_HALF_M: f64 = 25.0;
+/// Where the bridge begins and ends, in metres north of the start.
+const BRIDGE_BEGINS_M: f64 = 60.0;
+const BRIDGE_ENDS_M: f64 = 230.0;
+/// How far west and east of the start the motorway goes, in metres.
+const MOTORWAY_REACH_M: f64 = 260.0;
+/// How tall the young trees are, in metres.
+const SAPLING_HEIGHT_M: f32 = 5.0;
+/// How many trees the grove has along each side.
+const GROVE_SIDE: u32 = 7;
+/// How far apart the grove's trees stand, in metres.
+const GROVE_GAP_M: f64 = 6.0;
+/// How tall the grove's trees are, in metres.
+const GROVE_TREE_HEIGHT_M: f32 = 8.0;
+/// The radius of their crowns, in metres.
+const GROVE_CROWN_M: f32 = 2.5;
+/// How far east of the grove's middle the tree that stands apart is, in
+/// metres: further than fire can pass in any wind the check uses.
+const GROVE_APART_EAST_M: f64 = 160.0;
+/// Where the tree beside the start is, in metres east and north of it.
+const GROVE_BESIDE_START_M: (f64, f64) = (-2.5, 1.0);
+/// How far inside the south wall a walker may be found, in metres, before
+/// the check says they walked through it.
+const WALL_SLACK_M: f64 = 0.1;
+/// How far a person's feet may be under the ground, in metres, before the
+/// check says they fell through.
+const FEET_SLACK_M: f64 = 0.35;
+/// How far a car's balance point may be under the ground, in metres.
+const CAR_SLACK_M: f64 = 0.05;
+
+/// Where the road with bus stops runs: how far east of the start, how far
+/// north its ends are and how wide it is, in metres.
+const BUS_ROAD_EAST_M: f64 = -20.0;
+const BUS_ROAD_ENDS_M: (f64, f64) = (-10.0, 220.0);
+const BUS_ROAD_WIDTH_M: f32 = 14.0;
+/// Where the paved way for the first car runs: how far east of the start, how far
+/// north its ends are and how wide it is, in metres.
+const DRIVEWAY_EAST_M: f64 = 3.0;
+const DRIVEWAY_NORTH_M: [f64; 2] = [-5.0, 70.0];
+const DRIVEWAY_WIDTH_M: f32 = 8.0;
+/// How far from the edge of that road the steep bank of some checks begins, how
+/// wide it is, in metres, and how much it rises for each.
+const BANK_FROM_ROAD_M: f64 = 1.0;
+const BANK_WIDE_M: f64 = 25.0;
+const BANK_STEEP: f64 = 0.9;
+/// How far north of the start its bus stops are, in metres.
+const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
+
+/// Where the tracks of the trams are, in metres from the start: how far north
+/// the one trams come by and the one they leave by are, how far east each
+/// begins and ends, where the crossover leaves the one and joins the other,
+/// and where trams stop on each.
+const TRACKS_NORTH_M: (f64, f64) = (40.0, 44.0);
+const TRACKS_EAST_M: (f64, f64) = (-500.0, 90.0);
+const CROSSOVER_EAST_M: (f64, f64) = (-60.0, -95.0);
+const TRAM_STOPS_EAST_M: [f64; 2] = [40.0, -250.0];
+
+/// What the scripted session measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayReport {
+    /// How far the person walked to the car, in metres.
+    pub walked_m: f64,
+    /// How far the car was driven, in metres.
+    pub drove_m: f64,
+    /// The fastest the car went, in metres per second.
+    pub top_speed_m_s: f64,
+    /// How far the person swam, in metres.
+    pub swam_m: f64,
+    /// The lowest the followed person or car was against the ground under
+    /// them at any moment, in metres. Negative is below the ground.
+    pub lowest_clearance_m: f64,
+    /// How far short of the house's south wall the walker's middle was
+    /// stopped, in metres. `None` on an adapter without shape casts, where
+    /// nothing but the ground is solid.
+    pub wall_gap_m: Option<f64>,
+    /// How many frames the session took.
+    pub frames: u32,
+}
+
+/// The height of the made-up coast, in metres, at a distance north of the
+/// start in metres.
+fn coast_height_m(north_m: f64) -> f64 {
+    if north_m >= -BEACH_STARTS_M {
+        LAND_M + LAND_RISE * north_m.clamp(0.0, 400.0)
+    } else if north_m > -BEACH_ENDS_M {
+        let along = (-north_m - BEACH_STARTS_M) / (BEACH_ENDS_M - BEACH_STARTS_M);
+        LAND_M + (SEA_FLOOR_M - LAND_M) * along
+    } else {
+        SEA_FLOOR_M
+    }
+}
+
+/// The made-up coast.
+pub(super) struct Coast {
+    start: Geodetic,
+    tiles: Vec<TerrainTile>,
+    /// Whether the coast has a shop and a street with people on it.
+    town: bool,
+    /// How far north of the start a footpath runs along the street, in
+    /// metres.
+    footpath_north_m: Option<f64>,
+    /// A row of trees across the way north: how many metres north of the
+    /// start it stands, how tall its trees are in metres, and how far
+    /// apart they stand in metres.
+    saplings: Option<(f64, f32, f64)>,
+    /// A square grove of trees with its middle this many metres north of
+    /// the start, one tree standing well apart from it to the east, and
+    /// one beside the start.
+    grove_north_m: Option<f64>,
+    /// A timber cabin, the size of the house with a pitched roof, across
+    /// the way north with its middle this many metres north of the start.
+    cabin_north_m: Option<f64>,
+    /// A building like the house straight ahead of the aeroplane, with its
+    /// middle this many metres north of the start.
+    hangar_north_m: Option<f64>,
+    /// A block that stands in the sea and out of it, with its middle this
+    /// many metres north of the start: less than none, for the sea is south.
+    mole_north_m: Option<f64>,
+    /// A short road with one street light, which stands in the way of a
+    /// car going north this many metres north of the start.
+    lit_road_north_m: Option<f64>,
+    /// How far north of the start a power pole stands in the car's way, in
+    /// metres.
+    pole_north_m: Option<f64>,
+    /// How far north of the start a fence runs across the car's way, in
+    /// metres, with a hedge behind it.
+    fence_north_m: Option<f64>,
+    /// What the first barrier across the way is, and the one beyond it.
+    barrier_kinds: (BarrierKind, BarrierKind),
+    /// Whether a main road runs north with what stands on its pavement in
+    /// the car's way.
+    furnished_road: bool,
+    /// Whether trams run past the start, across the road with bus stops.
+    tram_tracks: bool,
+    /// Where a bicycle stand is, in metres east and north of the start.
+    bicycle_stand_at_m: Option<(f64, f64)>,
+    /// How many helipads lie in a row east of the start.
+    helipads: u32,
+    /// Whether a main road with two bus stops on it runs north, west of the
+    /// start.
+    bus_road: bool,
+    /// Whether the ground where the first car stands is paved, and north of it.
+    driveway: bool,
+    /// Where a bench stands, in metres east and north of the start, if one
+    /// does.
+    bench_at_m: Option<(f64, f64)>,
+    /// Where a fire hydrant stands, in metres east and north of the start.
+    hydrant_at_m: Option<(f64, f64)>,
+    /// How far north of the start the middle of a tower stands, in metres, with a
+    /// street before it.
+    tower_north_m: Option<f64>,
+    /// What the shop deals in.
+    shop_kind: ShopKind,
+    /// Whether a street goes over a motorway on a bridge, across the way
+    /// north.
+    bridge: bool,
+    /// How high the walls of the house are, in metres.
+    house_height_m: f32,
+    /// Whether four roads with junctions of every kind lie to the north.
+    crossroads: bool,
+    /// A wide deck, like a pier's, with room below it and its middle this
+    /// many metres north of the start.
+    deck_north_m: Option<f64>,
+    /// A stair of a raised station, tall enough to move, that begins this many metres
+    /// north of the start and climbs north to its platform.
+    stair_north_m: Option<f64>,
+}
+
+impl Coast {
+    fn new() -> Result<Self, String> {
+        Self::reaching(RINGS)
+    }
+
+    /// The coast with a steep bank along the east side of the road that buses
+    /// take.
+    fn with_bank() -> Result<Self, String> {
+        let foot_m = BUS_ROAD_EAST_M + f64::from(BUS_ROAD_WIDTH_M) * 0.5 + BANK_FROM_ROAD_M;
+        let mut coast = Self::shaped(RINGS, |east_m, north_m| {
+            coast_height_m(north_m) + (east_m - foot_m).clamp(0.0, BANK_WIDE_M) * BANK_STEEP
+        })?;
+        coast.bus_road = true;
+        Ok(coast)
+    }
+
+    /// The coast out to `rings` tiles from the start in each direction.
+    fn reaching(rings: u32) -> Result<Self, String> {
+        Self::shaped(rings, |_, north_m| coast_height_m(north_m))
+    }
+
+    /// The same with the height of the ground at each place, in metres east and
+    /// north of the start.
+    fn shaped(rings: u32, height_m: impl Fn(f64, f64) -> f64) -> Result<Self, String> {
+        let start = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
+        let frame = LocalFrame::at(start);
+        let at = TileId::containing(LEVEL, start.latitude_rad, start.longitude_rad);
+        let side = usize::from(SAMPLES) + 2;
+        let mut tiles = Vec::new();
+        for y in at.y.saturating_sub(rings)..=at.y + rings {
+            for x in at.x.saturating_sub(rings)..=at.x + rings {
+                let id = TileId::new(LEVEL, x, y).ok_or("the coast runs off the globe")?;
+                let bounds = id.bounds();
+                let step = 1.0 / f64::from(SAMPLES - 1);
+                let mut heights = Vec::with_capacity(side * side);
+                for row in 0..side {
+                    for column in 0..side {
+                        // The stored grid has a ring of one sample outside the tile.
+                        let v = (row as f64 - 1.0) * step;
+                        let u = (column as f64 - 1.0) * step;
+                        let place = Geodetic::new(
+                            bounds.south_rad + v * bounds.height_rad(),
+                            bounds.west_rad + u * bounds.width_rad(),
+                            0.0,
+                        );
+                        let local = frame.to_local(place.to_ecef());
+                        heights.push(height_m(local.x, -local.z) as f32);
+                    }
+                }
+                tiles.push(
+                    TerrainTile::new(id, SAMPLES, heights, Vec::new())
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+        }
+        Ok(Self {
+            start,
+            tiles,
+            town: false,
+            footpath_north_m: None,
+            saplings: None,
+            grove_north_m: None,
+            cabin_north_m: None,
+            hangar_north_m: None,
+            mole_north_m: None,
+            crossroads: false,
+            bridge: false,
+            lit_road_north_m: None,
+            pole_north_m: None,
+            fence_north_m: None,
+            barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
+            furnished_road: false,
+            tram_tracks: false,
+            bicycle_stand_at_m: None,
+            helipads: 0,
+            bus_road: false,
+            driveway: false,
+            bench_at_m: None,
+            hydrant_at_m: None,
+            tower_north_m: None,
+            shop_kind: ShopKind::Grocery,
+            deck_north_m: None,
+            stair_north_m: None,
+            house_height_m: HOUSE_HEIGHT_M,
+        })
+    }
+
+    /// Digs a swimming pool, `size_m` metres from west to east and from south to north,
+    /// whose near side is `north_m` metres north of the start.
+    fn dig_pool(&mut self, north_m: f64, size_m: (f64, f64), depth_m: f64) {
+        let (half, far_m) = (size_m.0 * 0.5, north_m + size_m.1);
+        let places = [
+            (-half, north_m),
+            (half, north_m),
+            (half, far_m),
+            (-half, far_m),
+        ]
+        .map(|(east_m, north_m)| (self.place(east_m, north_m), coast_height_m(north_m)));
+        for tile in &mut self.tiles {
+            let bounds = tile.id().bounds();
+            let corners = places.map(|(at, ground_m)| BasinCorner {
+                u: (at.longitude_rad - bounds.west_rad) / bounds.width_rad(),
+                v: (at.latitude_rad - bounds.south_rad) / bounds.height_rad(),
+                ground_m,
+            });
+            let basin = Basin {
+                kind: BasinKind::Pool,
+                corners: corners.to_vec(),
+                level_m: pool_level_m(north_m, far_m),
+                depth_m,
+            };
+            *tile = tile.clone().with_basins(vec![basin]);
+        }
+    }
+
+    /// The place a distance east and north of the start, in metres.
+    pub(super) fn place(&self, east_m: f64, north_m: f64) -> Geodetic {
+        let frame = LocalFrame::at(self.start);
+        Geodetic::from_ecef(frame.to_world(ow_math::DVec3::new(east_m, 0.0, -north_m)))
+    }
+
+    /// The coast with a shop on it and a street with people.
+    pub(super) fn with_town() -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.town = true;
+        Ok(coast)
+    }
+
+    /// The made-up house: four walls and a flat roof on the high ground.
+    fn house(&self) -> Building {
+        Building {
+            height_m: self.house_height_m,
+            ..self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
+        }
+    }
+
+    /// The made-up shop: a building like the house, with a door in the
+    /// middle of its south wall.
+    fn shop(&self, building: u32) -> (Building, Place) {
+        let block = self.block(SHOP_EAST_M, SHOP_NORTH_M);
+        let place = Place {
+            building,
+            edge: 0,
+            along: 0.5,
+            // Over the ground, which climbs towards the back of its room.
+            floor_m: block.base_m + 0.3,
+            kind: self.shop_kind.index(),
+            seed: 41,
+        };
+        (block, place)
+    }
+
+    /// The coast with roads that meet: a main road, with a road across it
+    /// and a street off it, and streets that cross each other behind.
+    fn with_crossroads() -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.crossroads = true;
+        Ok(coast)
+    }
+
+    /// The roads that meet, cut where they do, as the map's are.
+    fn crossing_roads(&self) -> Vec<Road> {
+        use RoadKind::{Major, Minor, Residential};
+        // Metres east and north of the start.
+        let (side, lit) = ((-80.0, 60.0), (40.0, 60.0));
+        let (middle, back) = ((-80.0, 140.0), (40.0, 140.0));
+        [
+            (Major, 14.0, (-200.0, 60.0), side),
+            (Major, 14.0, side, lit),
+            (Major, 14.0, lit, (200.0, 60.0)),
+            (Minor, 10.0, (40.0, 5.0), lit),
+            (Minor, 10.0, lit, back),
+            (Minor, 10.0, back, (40.0, 220.0)),
+            (Residential, 7.0, side, middle),
+            (Residential, 7.0, middle, (-80.0, 220.0)),
+            (Residential, 7.0, (-160.0, 140.0), middle),
+            (Residential, 7.0, middle, back),
+        ]
+        .into_iter()
+        .map(|(kind, width_m, from, to)| Road {
+            points: [from, to]
+                .into_iter()
+                .map(|(east_m, north_m)| {
+                    let at = self.place(east_m, north_m);
+                    RoadPoint {
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        height_m: coast_height_m(north_m) as f32,
+                    }
+                })
+                .collect(),
+            width_m,
+            kind,
+            ..Road::default()
+        })
+        .collect()
+    }
+
+    /// A road running north just west of the car's way, short enough to
+    /// have one street light, a distance north of the start.
+    fn lit_road(&self, north_m: f64) -> Road {
+        let end = |north_m: f64| {
+            let at = self.place(LIT_ROAD_EAST_M, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: vec![
+                end(north_m - LIT_ROAD_HALF_M),
+                end(north_m + LIT_ROAD_HALF_M),
+            ],
+            width_m: STREET_WIDTH_M,
+            kind: RoadKind::Residential,
+            ..Road::default()
+        }
+    }
+
+    /// The street that goes over a bridge, and the one-way motorway that
+    /// runs east under it.
+    fn bridged_roads(&self) -> [Road; 2] {
+        let point = |east_m: f64, north_m: f64, up_m: f64| {
+            let at = self.place(east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: (coast_height_m(north_m) + up_m) as f32,
+            }
+        };
+        let (east_m, middle_m) = BRIDGE_MIDDLE_M;
+        let level_m = coast_height_m(middle_m) + BRIDGE_UP_M;
+        let deck = |north_m: f64| point(east_m, north_m, level_m - coast_height_m(north_m));
+        let street = Road {
+            points: vec![
+                point(east_m, 5.0, 0.0),
+                point(east_m, BRIDGE_BEGINS_M, 0.0),
+                deck(middle_m - BRIDGE_LEVEL_HALF_M),
+                deck(middle_m + BRIDGE_LEVEL_HALF_M),
+                point(east_m, BRIDGE_ENDS_M, 0.0),
+                point(east_m, BRIDGE_ENDS_M + 20.0, 0.0),
+            ],
+            width_m: 10.0,
+            kind: RoadKind::Minor,
+            bridges: vec![(1, 4)],
+            ..Road::default()
+        };
+        let motorway = Road {
+            points: vec![
+                point(-MOTORWAY_REACH_M, middle_m, 0.0),
+                point(MOTORWAY_REACH_M, middle_m, 0.0),
+            ],
+            width_m: 14.0,
+            kind: RoadKind::Motorway,
+            one_way: true,
+            ..Road::default()
+        };
+        [street, motorway]
+    }
+
+    /// A main road running north, west of the start, and the bus stops on
+    /// the side of it towards the start.
+    fn bus_road(&self) -> (Road, [Standing; 2]) {
+        let point = |east_m: f64, north_m: f64| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let end = |north_m: f64| RoadPoint {
+            point: point(BUS_ROAD_EAST_M, north_m),
+            height_m: coast_height_m(north_m) as f32,
+        };
+        let road = Road {
+            points: vec![end(BUS_ROAD_ENDS_M.0), end(BUS_ROAD_ENDS_M.1)],
+            width_m: BUS_ROAD_WIDTH_M,
+            kind: RoadKind::Major,
+            ..Road::default()
+        };
+        let beside_m = BUS_ROAD_EAST_M + f64::from(BUS_ROAD_WIDTH_M) * 0.5 + 0.6;
+        let stops = BUS_STOPS_NORTH_M.map(|north_m| Standing {
+            kind: FittingKind::BusStop,
+            point: point(beside_m, north_m),
+            base_m: coast_height_m(north_m) as f32,
+        });
+        (road, stops)
+    }
+
+    /// Two tracks that come from the west to the end of the line, the
+    /// crossover before it, and a stop on each.
+    fn tram_tracks(&self) -> (Vec<Road>, [Standing; 2]) {
+        let point = |(east_m, north_m): (f64, f64)| {
+            let at = self.place(east_m, north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        let track = |points: &[(f64, f64)], one_way: bool| Road {
+            points: points
+                .iter()
+                .map(|at| RoadPoint {
+                    point: point(*at),
+                    height_m: coast_height_m(TRACKS_NORTH_M.0) as f32,
+                })
+                .collect(),
+            width_m: 3.0,
+            kind: RoadKind::Rail,
+            one_way,
+            ..Road::default()
+        };
+        let (south, north) = TRACKS_NORTH_M;
+        let (from, to) = TRACKS_EAST_M;
+        let (crosses, across) = CROSSOVER_EAST_M;
+        let tracks = vec![
+            track(&[(from, south), (crosses, south)], true),
+            track(&[(crosses, south), (to, south)], true),
+            track(&[(to, north), (across, north)], true),
+            track(&[(across, north), (from, north)], true),
+            track(&[(crosses, south), (across, north)], false),
+        ];
+        let stops =
+            [(TRAM_STOPS_EAST_M[0], south), (TRAM_STOPS_EAST_M[1], north)].map(|at| Standing {
+                kind: FittingKind::TramStop,
+                point: point(at),
+                base_m: coast_height_m(south) as f32,
+            });
+        (tracks, stops)
+    }
+
+    /// The helipad so many along the row, 20 m from the last.
+    fn helipad(&self, number: u32) -> Standing {
+        let at = self.place(60.0 + 20.0 * f64::from(number), HELIPADS_NORTH_M);
+        Standing {
+            kind: FittingKind::Helipad,
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+        }
+    }
+
+    /// A wall, a fence, a hedge or a guard rail across the car's way.
+    fn barrier(&self, kind: BarrierKind, north_m: f64) -> Barrier {
+        let end = |east_m: f64| {
+            let at = self.place(SAPLINGS_EAST_M + east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Barrier {
+            kind,
+            points: vec![end(-FENCE_HALF_M), end(FENCE_HALF_M)],
+            height_m: kind.usual_height_m() as f32,
+        }
+    }
+
+    /// A main road running north beside the car's way.
+    fn furnished_road(&self) -> Road {
+        let end = |north_m: f64| {
+            let at = self.place(FURNISHED_ROAD_M.0, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: vec![end(FURNISHED_ROAD_M.1), end(FURNISHED_ROAD_M.2)],
+            width_m: 12.0,
+            kind: RoadKind::Major,
+            ..Road::default()
+        }
+    }
+
+    /// The made-up street: straight, east to west, north of the start.
+    fn street(&self) -> Road {
+        self.street_like((0.0, STREET_NORTH_M), STREET_WIDTH_M, RoadKind::Residential)
+    }
+
+    /// A paved way north from where the first car stands.
+    fn driveway(&self) -> Road {
+        let point = |north_m: f64| {
+            let at = self.place(DRIVEWAY_EAST_M, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: DRIVEWAY_NORTH_M.map(point).to_vec(),
+            width_m: DRIVEWAY_WIDTH_M,
+            kind: RoadKind::Service,
+            ..Road::default()
+        }
+    }
+
+    /// A road from east to west whose middle is so far east and north of the
+    /// start.
+    fn street_like(&self, (middle_m, north_m): (f64, f64), width_m: f32, kind: RoadKind) -> Road {
+        let points = [-STREET_REACH_M, 0.0, STREET_REACH_M]
+            .into_iter()
+            .map(|east_m| {
+                let at = self.place(middle_m + east_m, north_m);
+                RoadPoint {
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    height_m: coast_height_m(north_m) as f32,
+                }
+            })
+            .collect();
+        Road {
+            points,
+            width_m,
+            kind,
+            ..Road::default()
+        }
+    }
+
+    /// Four walls and a flat roof on the high ground, the size of the
+    /// house, with its middle a distance east and north of the start.
+    fn block(&self, middle_east_m: f64, middle_north_m: f64) -> Building {
+        let corner = |east_m: f64, north_m: f64| {
+            let at = self.place(middle_east_m + east_m, middle_north_m + north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-HOUSE_HALF_WIDTH_M, -HOUSE_HALF_DEPTH_M),
+                corner(HOUSE_HALF_WIDTH_M, -HOUSE_HALF_DEPTH_M),
+                corner(HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
+                corner(-HOUSE_HALF_WIDTH_M, HOUSE_HALF_DEPTH_M),
+            ],
+            base_m: coast_height_m(middle_north_m - HOUSE_HALF_DEPTH_M) as f32,
+            height_m: HOUSE_HEIGHT_M,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200, 190, 170],
+            roof_color: [120, 70, 60],
+        }
+    }
+
+    /// The made-up deck: wide and flat, with its middle a distance north
+    /// of the start.
+    fn wide_deck(&self, middle_north_m: f64) -> Building {
+        let corner = |east_m: f64, north_m: f64| {
+            let at = self.place(east_m, middle_north_m + north_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-DECK_HALF_M, -DECK_HALF_M),
+                corner(DECK_HALF_M, -DECK_HALF_M),
+                corner(DECK_HALF_M, DECK_HALF_M),
+                corner(-DECK_HALF_M, DECK_HALF_M),
+            ],
+            base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
+            height_m: (DECK_M - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            roof: Roof::Deck,
+            ..self.block(0.0, 0.0)
+        }
+    }
+
+    /// The made-up stair to a platform, one step to a piece, and the platform.
+    fn station_stair(&self, foot_north_m: f64) -> Vec<Building> {
+        let (deep_m, rise_m) = ow_built::ESCALATOR_STEP_M;
+        let foot_m = coast_height_m(foot_north_m);
+        let slab = |(from_m, to_m): (f64, f64), top_m: f64| {
+            let corner = |east_m: f64, north_m: f64| {
+                let at = self.place(east_m, foot_north_m + north_m);
+                GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+            };
+            Building {
+                footprint: vec![
+                    corner(-STAIR_HALF_M, from_m),
+                    corner(STAIR_HALF_M, from_m),
+                    corner(STAIR_HALF_M, to_m),
+                    corner(-STAIR_HALF_M, to_m),
+                ],
+                base_m: (foot_m - rise_m) as f32,
+                height_m: (top_m + rise_m) as f32,
+                roof: Roof::Deck,
+                ..self.block(0.0, 0.0)
+            }
+        };
+        let end = |step: u32| f64::from(step) * deep_m;
+        let mut made: Vec<Building> = (0..STAIR_STEPS)
+            .map(|step| slab((end(step), end(step + 1)), f64::from(step + 1) * rise_m))
+            .collect();
+        let top_m = end(STAIR_STEPS);
+        made.push(slab(
+            (top_m, top_m + PLATFORM_LONG_M),
+            f64::from(STAIR_STEPS + 1) * rise_m,
+        ));
+        made
+    }
+
+    /// The made-up tower: square, with a flat roof high up.
+    fn tower(&self, north_m: f64) -> Building {
+        let corner = |east_m: f64, north_side_m: f64| {
+            let at = self.place(east_m, north_m + north_side_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-TOWER_HALF_M, -TOWER_HALF_M),
+                corner(TOWER_HALF_M, -TOWER_HALF_M),
+                corner(TOWER_HALF_M, TOWER_HALF_M),
+                corner(-TOWER_HALF_M, TOWER_HALF_M),
+            ],
+            base_m: coast_height_m(north_m - TOWER_HALF_M) as f32,
+            height_m: TOWER_HIGH_M,
+            ..self.block(0.0, 0.0)
+        }
+    }
+
+    /// The made-up cabin: low, with a pitched roof, across the way north.
+    fn cabin(&self, north_m: f64) -> Building {
+        let mut cabin = self.block(SAPLINGS_EAST_M, north_m);
+        cabin.height_m = CABIN_HEIGHT_M;
+        cabin.roof = Roof::Gabled;
+        cabin.roof_height_m = 1.5;
+        cabin
+    }
+
+    /// A row of young trees from west to east, close enough together
+    /// that a car going north must strike one.
+    fn saplings(&self, north_m: f64, height_m: f32, gap_m: f64) -> Vec<Tree> {
+        (0..SAPLINGS)
+            .map(|index| {
+                let east_m =
+                    (f64::from(index) - f64::from(SAPLINGS - 1) * 0.5) * gap_m + SAPLINGS_EAST_M;
+                let at = self.place(east_m, north_m);
+                Tree {
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                    height_m,
+                    crown_radius_m: 1.2,
+                    kind: TreeKind::Broadleaf,
+                }
+            })
+            .collect()
+    }
+
+    /// A tree of the grove's kind a distance east and north of the start.
+    fn grove_tree(&self, east_m: f64, north_m: f64) -> Tree {
+        let at = self.place(east_m, north_m);
+        Tree {
+            point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+            base_m: coast_height_m(north_m) as f32,
+            height_m: GROVE_TREE_HEIGHT_M,
+            crown_radius_m: GROVE_CROWN_M,
+            kind: TreeKind::Broadleaf,
+        }
+    }
+
+    /// The grove: a square of trees with their crowns nearly touching,
+    /// then the tree that stands apart, then the tree beside the start.
+    fn grove(&self, north_m: f64) -> Vec<Tree> {
+        let half = f64::from(GROVE_SIDE - 1) * 0.5;
+        let mut trees: Vec<Tree> = (0..GROVE_SIDE * GROVE_SIDE)
+            .map(|index| {
+                let (row, column) = (index / GROVE_SIDE, index % GROVE_SIDE);
+                self.grove_tree(
+                    (f64::from(column) - half) * GROVE_GAP_M,
+                    north_m + (f64::from(row) - half) * GROVE_GAP_M,
+                )
+            })
+            .collect();
+        trees.push(self.grove_tree(GROVE_APART_EAST_M, north_m));
+        trees.push(self.grove_tree(GROVE_BESIDE_START_M.0, GROVE_BESIDE_START_M.1));
+        trees
+    }
+
+    pub(super) fn geodata(&self) -> NullGeodata {
+        let mut index = TilesetIndex::new("terrain", "base", SAMPLES, "made up for a check");
+        let mut built = TilesetIndex::new("built", "base", SAMPLES, "made up for a check");
+        let mut geodata = NullGeodata::new();
+        let house_at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
+        let house_tile = TileId::containing(LEVEL, house_at.latitude_rad, house_at.longitude_rad);
+        for tile in &self.tiles {
+            let id = tile.id();
+            index.add_range(LEVEL, id.x, id.y, id.x, id.y);
+            built.add_range(LEVEL, id.x, id.y, id.x, id.y);
+            let mut things = BuiltTile::empty(id);
+            if id == house_tile {
+                things.buildings.push(self.house());
+            }
+            if let Some(north_m) = self.deck_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.wide_deck(north_m));
+                }
+            }
+            if let Some(north_m) = self.stair_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.extend(self.station_stair(north_m));
+                }
+            }
+            if let Some(north_m) = self.hangar_north_m {
+                let at = self.place(HANGAR_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.block(HANGAR_EAST_M, north_m));
+                }
+            }
+            if let Some(north_m) = self.mole_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(Building {
+                        height_m: MOLE_HEIGHT_M,
+                        ..self.block(0.0, north_m)
+                    });
+                }
+            }
+            if let Some(north_m) = self.tower_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.tower(north_m));
+                    let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
+                    things
+                        .roads
+                        .push(self.street_like(street, 6.0, RoadKind::Residential));
+                }
+            }
+            if let Some(north_m) = self.cabin_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.cabin(north_m));
+                }
+            }
+            if let Some((north_m, height_m, gap_m)) = self.saplings {
+                things
+                    .trees
+                    .extend(
+                        self.saplings(north_m, height_m, gap_m)
+                            .into_iter()
+                            .filter(|tree| {
+                                id.bounds().contains(
+                                    tree.point.latitude_deg.to_radians(),
+                                    tree.point.longitude_deg.to_radians(),
+                                )
+                            }),
+                    );
+            }
+            if let Some(north_m) = self.grove_north_m {
+                things
+                    .trees
+                    .extend(self.grove(north_m).into_iter().filter(|tree| {
+                        id.bounds().contains(
+                            tree.point.latitude_deg.to_radians(),
+                            tree.point.longitude_deg.to_radians(),
+                        )
+                    }));
+            }
+            if self.furnished_road {
+                let at = self.place(FURNISHED_ROAD_M.0, FURNISHED_ROAD_M.1);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.roads.push(self.furnished_road());
+                }
+            }
+            if let Some(north_m) = self.pole_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.poles.push(Pole {
+                        kind: PoleKind::Timber,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                        height_m: PoleKind::Timber.usual_height_m() as f32,
+                    });
+                }
+            }
+            if let Some(north_m) = self.fence_north_m {
+                let at = self.place(SAPLINGS_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.barriers.extend([
+                        self.barrier(self.barrier_kinds.0, north_m),
+                        self.barrier(self.barrier_kinds.1, north_m + HEDGE_BEYOND_M),
+                    ]);
+                }
+            }
+            if let Some(north_m) = self.lit_road_north_m {
+                let at = self.place(LIT_ROAD_EAST_M, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.roads.push(self.lit_road(north_m));
+                }
+            }
+            if self.crossroads
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.roads.extend(self.crossing_roads());
+            }
+            for (kind, at_m) in [
+                (FittingKind::Bench, self.bench_at_m),
+                (FittingKind::Hydrant, self.hydrant_at_m),
+                (FittingKind::BicycleStand, self.bicycle_stand_at_m),
+            ] {
+                let Some((east_m, north_m)) = at_m else {
+                    continue;
+                };
+                let at = self.place(east_m, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.standing.push(Standing {
+                        kind,
+                        point: GeoPoint::new(
+                            at.longitude_rad.to_degrees(),
+                            at.latitude_rad.to_degrees(),
+                        ),
+                        base_m: coast_height_m(north_m) as f32,
+                    });
+                }
+            }
+            if self.bus_road
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (road, stops) = self.bus_road();
+                things.roads.push(road);
+                things.standing.extend(stops);
+            }
+            if id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad) {
+                things
+                    .standing
+                    .extend((1..=self.helipads).map(|number| self.helipad(number)));
+            }
+            if self.tram_tracks
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let (tracks, stops) = self.tram_tracks();
+                things.roads.extend(tracks);
+                things.standing.extend(stops);
+            }
+            if self.bridge
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.roads.extend(self.bridged_roads());
+            }
+            if self.town {
+                let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
+                if id == TileId::containing(LEVEL, shop_at.latitude_rad, shop_at.longitude_rad) {
+                    let (block, place) = self.shop(things.buildings.len() as u32);
+                    things.buildings.push(block);
+                    things.places.push(place);
+                }
+                if id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+                {
+                    things.roads.push(self.street());
+                    if self.driveway {
+                        things.roads.push(self.driveway());
+                    }
+                }
+            }
+            if let Some(north_m) = self.footpath_north_m
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let mut middles = vec![(0.0, north_m)];
+                if self.tram_tracks {
+                    // And one by the stop on the other track.
+                    middles.push((TRAM_STOPS_EAST_M[1], TRACKS_NORTH_M.1 + FAR_PATH_M));
+                }
+                things.roads.extend(
+                    middles
+                        .into_iter()
+                        .map(|at| self.street_like(at, FOOTPATH_WIDTH_M, RoadKind::Path)),
+                );
+            }
+            geodata.insert_tile(
+                TileAddress {
+                    layer: "built".to_owned(),
+                    state: "base".to_owned(),
+                    level: LEVEL,
+                    x: id.x,
+                    y: id.y,
+                },
+                things.encode(),
+            );
+            geodata.insert_tile(
+                TileAddress {
+                    layer: "terrain".to_owned(),
+                    state: "base".to_owned(),
+                    level: LEVEL,
+                    x: id.x,
+                    y: id.y,
+                },
+                tile.encode(),
+            );
+        }
+        geodata.insert_index("terrain", "base", index.to_text().into_bytes());
+        geodata.insert_index("built", "base", built.to_text().into_bytes());
+        geodata
+    }
+
+    /// The height of the ground at a place, as the tiles give it.
+    fn height_m(&self, at: Geodetic) -> Option<f64> {
+        let tile = self.tiles.iter().find(|tile| {
+            tile.id()
+                .bounds()
+                .contains(at.latitude_rad, at.longitude_rad)
+        })?;
+        let bounds = tile.id().bounds();
+        let u = (at.longitude_rad - bounds.west_rad) / bounds.width_rad();
+        let v = (at.latitude_rad - bounds.south_rad) / bounds.height_rad();
+        let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
+        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
+    }
+}
+
+/// How high the water of a pool stands that lies between two places north of the start, in
+/// metres: half way between the ground at either side.
+fn pool_level_m(north_m: f64, far_m: f64) -> f64 {
+    (coast_height_m(north_m) + coast_height_m(far_m)) * 0.5
+}
+
+/// What the script and the client share.
+#[derive(Default)]
+struct Shared {
+    input: PlayerInput,
+    status: Option<PlayerStatus>,
+    followed: Option<Geodetic>,
+    /// The way the followed entity faces, in radians clockwise from north.
+    facing_rad: f64,
+    /// The shape the followed entity is drawn as, when it is a figure.
+    figure: Option<StandIn>,
+    /// Where everyone else drawn as a person is.
+    people: Vec<Geodetic>,
+    /// Where every car in traffic is: every car but the player's own.
+    traffic: Vec<Geodetic>,
+    /// The cars that signal a turn: whether to the right, and how each stands.
+    signalling: std::collections::BTreeMap<ow_session::NetId, (bool, ow_math::Transform)>,
+    /// The lowest point of every car and bus drawn, right under its middle.
+    wheels: Vec<Geodetic>,
+    /// How many birds and how many dolphins are drawn.
+    animals: (usize, usize),
+    /// How many helicopters with a still rotor are drawn.
+    helicopters: usize,
+    /// How many people are drawn at the bars, the helm or the tiller.
+    riders: usize,
+    /// Where every dog drawn is.
+    dogs: Vec<Geodetic>,
+    /// Where everyone who plays the guitar is.
+    guitars: Vec<Geodetic>,
+    /// Where every stall of a market is.
+    stalls: Vec<Geodetic>,
+    /// Where every stage of a band is.
+    stages: Vec<Geodetic>,
+    /// How many people moved to music.
+    dancers: usize,
+    /// The trunks and heads drawn by themselves, of people lying limp.
+    parts: Vec<(StandIn, Geodetic)>,
+    /// How many of the people are shopkeepers at their counters.
+    keepers: usize,
+    /// What the server has said is not as built.
+    damage: DamageBook,
+    /// Every noise the server has told of, in order.
+    noises: Vec<Noise>,
+}
+
+fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    // A poisoned lock still holds the last state written, which is all the
+    // check reads.
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The client: sends the scripted controls and notes what comes back.
+struct Scripted(Arc<Mutex<Shared>>);
+
+impl ClientModule for Scripted {
+    fn name(&self) -> &str {
+        "scripted_player"
+    }
+
+    fn frame(&mut self, context: &mut ClientContext<'_>) {
+        let mut shared = lock(&self.0);
+        shared.input.sequence = shared.input.sequence.wrapping_add(1);
+        let input = shared.input;
+        context.send_input(&input);
+        shared.status = context.status.cloned();
+        if shared.damage != *context.damage.0 {
+            shared.damage = context.damage.0.clone();
+        }
+        shared.noises.extend(context.noises);
+        let followed = context
+            .status
+            .and_then(|status| status.follow)
+            .and_then(|id| {
+                context
+                    .snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == id)
+            });
+        shared.followed = followed.map(|entity| Geodetic::from_ecef(entity.transform.translation));
+        if let (Some(entity), Some(at)) = (followed, shared.followed) {
+            let nose = entity
+                .transform
+                .rotation
+                .rotate(-ow_math::Vec3::Z)
+                .as_dvec3();
+            let local = LocalFrame::at(at).direction_to_local(nose);
+            shared.facing_rad = local.x.atan2(-local.z);
+        }
+        shared.figure = followed.and_then(|entity| match entity.appearance {
+            Appearance::Figure { kind, .. } => Some(kind),
+            _ => None,
+        });
+        let me = followed.map(|entity| entity.id);
+        shared.people = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                Some(entity.id) != me
+                    && matches!(
+                        entity.appearance,
+                        // Someone lying limp is where their trunk is.
+                        Appearance::Figure {
+                            kind: StandIn::Person
+                                | StandIn::Striking
+                                | StandIn::Guarding
+                                | StandIn::Sitting
+                                | StandIn::Kneeling
+                                | StandIn::Hosing
+                                | StandIn::Riding
+                                | StandIn::Strumming
+                                | StandIn::Dancing
+                                | StandIn::Swimming
+                                | StandIn::Torso,
+                            ..
+                        }
+                    )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.keepers = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Person,
+                        color,
+                        ..
+                    } if color == super::server::KEEPER_COLOR
+                )
+            })
+            .count();
+        let drawn_as = |wanted: StandIn| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .filter(|entity| {
+                    matches!(entity.appearance, Appearance::Figure { kind, .. } if kind == wanted)
+                })
+                .count()
+        };
+        shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.riders = drawn_as(StandIn::Riding);
+        shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
+        shared.dogs = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Dog,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.guitars = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Strumming,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        let figures = |wanted: StandIn| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .filter(move |entity| {
+                    matches!(entity.appearance, Appearance::Figure { kind, .. } if kind == wanted)
+                })
+                .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+        };
+        shared.stages = figures(StandIn::Stage).collect();
+        shared.dancers = figures(StandIn::Dancing).count();
+        shared.stalls = figures(StandIn::Stall).collect();
+        shared.parts = context
+            .snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.appearance {
+                Appearance::Figure {
+                    kind: kind @ (StandIn::Torso | StandIn::Head),
+                    ..
+                } => Some((kind, Geodetic::from_ecef(entity.transform.translation))),
+                _ => None,
+            })
+            .collect();
+        shared.wheels = context
+            .snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Car | StandIn::Bus,
+                    ground_drop,
+                    ..
+                } => {
+                    let below =
+                        entity.transform.rotation * ow_math::Vec3::new(0.0, -ground_drop, 0.0);
+                    let at = entity.transform.translation + below.as_dvec3();
+                    Some(Geodetic::from_ecef(at))
+                }
+                _ => None,
+            })
+            .collect();
+        shared.signalling = context
+            .status
+            .iter()
+            .flat_map(|status| &status.signals)
+            .filter_map(|signal| {
+                let mut entities = context.snapshot.entities.iter();
+                let car = entities.find(|entity| entity.id == signal.id)?;
+                Some((signal.id, (signal.to_right, car.transform)))
+            })
+            .collect();
+        shared.traffic = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                Some(entity.id) != me
+                    && matches!(
+                        entity.appearance,
+                        Appearance::Figure {
+                            kind: StandIn::Car | StandIn::Bus | StandIn::Bike,
+                            color,
+                            ..
+                        } if !super::server::OWN_COLORS.contains(&color)
+                    )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+    }
+}
+
+/// The running session.
+struct Session {
+    simulation: Simulation,
+    shared: Arc<Mutex<Shared>>,
+    coast: Coast,
+    frame: LocalFrame,
+    frames: u32,
+    lowest_clearance_m: f64,
+    top_speed_m_s: f64,
+    /// Where the player was the frame before: metres east and north.
+    before: Option<(f64, f64)>,
+}
+
+/// One moment of the session, as the client saw it.
+#[derive(Debug, Clone, Copy)]
+struct Moment {
+    activity: PlayerActivity,
+    speed_m_s: f64,
+    /// Metres east of the start.
+    east_m: f64,
+    /// Metres north of the start.
+    north_m: f64,
+    /// Metres above the ellipsoid.
+    height_m: f64,
+    /// Metres above the ground.
+    clearance_m: f64,
+    /// Metres above the ground or the sea, as the server tells it.
+    above_m: f64,
+    /// Speed upward in metres per second.
+    climb_m_s: f64,
+    /// Health left, 0 to 1.
+    health: f64,
+    /// Fuel left, 0 to 1, or negative with no tank.
+    fuel: f64,
+    /// Breath left, 0 to 1.
+    air: f64,
+    /// The compass direction of travel since the frame before, in radians,
+    /// when it moved enough to tell.
+    course_rad: Option<f64>,
+    /// The shape the player, or what they ride, is drawn as.
+    figure: Option<StandIn>,
+}
+
+impl Moment {
+    fn distance_m(&self, other: &Moment) -> f64 {
+        (self.east_m - other.east_m).hypot(self.north_m - other.north_m)
+    }
+}
+
+impl Session {
+    /// Begins free play at the coast's start on `physics`, with everything
+    /// else a null adapter. `adjust` may change how the session starts.
+    fn start(
+        physics: Box<dyn PhysicsPort>,
+        coast: Coast,
+        adjust: impl FnOnce(&mut PlayConfig),
+    ) -> Result<Self, String> {
+        let mut server_ports = ServerPorts::null();
+        server_ports.physics = physics;
+        Self::start_on(server_ports, coast, adjust)
+    }
+
+    /// Begins free play at the coast's start on a set of server adapters;
+    /// the tiles come from the coast whatever the set holds.
+    fn start_on(
+        mut server_ports: ServerPorts,
+        coast: Coast,
+        adjust: impl FnOnce(&mut PlayConfig),
+    ) -> Result<Self, String> {
+        server_ports.geodata = Box::new(coast.geodata());
+        let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
+        let mut config = PlayConfig::free_play(coast.start, 0.0);
+        // A flat sea, so heights in the water can be checked to the centimetre.
+        let _ = config.rules.set("sea.waves", 0.0);
+        // The made-up coast is laid out from a sea that stays at 0.
+        let _ = config.rules.set("tide.enabled", 0.0);
+        adjust(&mut config);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        simulation
+            .server_mut()
+            .ok_or("no server half")?
+            .add_module(Box::new(PlayServer::new(config)));
+        simulation
+            .client_mut()
+            .ok_or("no client half")?
+            .add_module(Box::new(Scripted(shared.clone())));
+        Ok(Self {
+            simulation,
+            shared,
+            frame: LocalFrame::at(coast.start),
+            coast,
+            frames: 0,
+            lowest_clearance_m: f64::INFINITY,
+            top_speed_m_s: 0.0,
+            before: None,
+        })
+    }
+
+    fn set(&self, change: impl FnOnce(&mut PlayerInput)) {
+        change(&mut lock(&self.shared).input);
+    }
+
+    /// What the server last told the player.
+    fn status(&self) -> PlayerStatus {
+        lock(&self.shared).status.clone().unwrap_or_default()
+    }
+
+    /// Where everyone else drawn as a person is, in metres east and north
+    /// of the start.
+    fn people(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .people
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// How many people are out on the streets: everyone drawn as a person
+    /// but the player and the shopkeepers at their counters.
+    fn people_out(&self) -> usize {
+        let shared = lock(&self.shared);
+        shared.people.len().saturating_sub(shared.keepers)
+    }
+
+    /// Where every dog the client is shown is, in metres east and north
+    /// of the start.
+    fn dogs(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .dogs
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// Where every stall of a market is, in metres east and north
+    /// of the start.
+    fn stalls(&self) -> Vec<(f64, f64)> {
+        self.around(&lock(&self.shared).stalls)
+    }
+
+    /// The same for the stages of bands.
+    fn stages(&self) -> Vec<(f64, f64)> {
+        self.around(&lock(&self.shared).stages)
+    }
+
+    /// How many people who move to music the client drew last.
+    fn dancers(&self) -> usize {
+        lock(&self.shared).dancers
+    }
+
+    /// Places as metres east and north of the start.
+    fn around(&self, places: &[Geodetic]) -> Vec<(f64, f64)> {
+        places
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// The way whatever the player is or sits in faces, in radians clockwise
+    /// from north.
+    fn facing_rad(&self) -> f64 {
+        lock(&self.shared).facing_rad
+    }
+
+    /// How many people the client drew at the bars, the helm or the tiller.
+    fn riders(&self) -> usize {
+        lock(&self.shared).riders
+    }
+
+    /// How many helicopters with a still rotor the client drew last.
+    fn helicopters(&self) -> usize {
+        lock(&self.shared).helicopters
+    }
+
+    /// How many birds and how many dolphins the client is shown.
+    fn animals(&self) -> (usize, usize) {
+        lock(&self.shared).animals
+    }
+
+    /// Where every car in traffic is, in metres east and north of the
+    /// start. Cars parked at the kerb are not in traffic.
+    fn traffic(&self) -> Vec<(f64, f64)> {
+        let parked: Vec<Geodetic> = self
+            .simulation
+            .server()
+            .and_then(|server| server.world().resource::<KerbWatch>())
+            .map(|kerb| kerb.out.iter().map(|(at, _)| *at).collect())
+            .unwrap_or_default();
+        let is_parked = |place: &&Geodetic| {
+            parked
+                .iter()
+                .any(|at| at.to_ecef().distance(place.to_ecef()) < 0.5)
+        };
+        lock(&self.shared)
+            .traffic
+            .iter()
+            .filter(|place| !is_parked(place))
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// How far over the ground, in metres, the wheels of the car or the bus furthest
+    /// from standing on it are, or nothing when there are none.
+    fn furthest_off_the_road_m(&self) -> Option<f64> {
+        lock(&self.shared)
+            .wheels
+            .iter()
+            .filter_map(|at| Some(at.height_m - self.coast.height_m(*at)?))
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+    }
+
+    /// Runs one frame and returns what the client then knows, once it
+    /// follows something.
+    fn step(&mut self) -> Result<Option<Moment>, String> {
+        self.simulation.advance(1.0 / RATE_HZ);
+        self.frames += 1;
+        let shared = lock(&self.shared);
+        let (Some(status), Some(place)) = (&shared.status, shared.followed) else {
+            return Ok(None);
+        };
+        let ground = self
+            .coast
+            .height_m(place)
+            .ok_or_else(|| format!("the player left the made-up coast at {place:?}"))?;
+        let local = self.frame.to_local(place.to_ecef());
+        let course_rad = self.before.and_then(|(east, north)| {
+            let (d_east, d_north) = (local.x - east, -local.z - north);
+            (d_east.hypot(d_north) > 0.01).then(|| d_east.atan2(d_north))
+        });
+        let moment = Moment {
+            activity: status.activity,
+            speed_m_s: f64::from(status.speed_m_s),
+            east_m: local.x,
+            north_m: -local.z,
+            height_m: place.height_m,
+            clearance_m: place.height_m - ground,
+            above_m: f64::from(status.above_m),
+            climb_m_s: f64::from(status.climb_m_s),
+            health: f64::from(status.health),
+            fuel: f64::from(status.fuel),
+            air: f64::from(status.air),
+            course_rad,
+            figure: shared.figure,
+        };
+        drop(shared);
+        self.before = Some((moment.east_m, moment.north_m));
+        if moment.activity != PlayerActivity::Waiting {
+            self.lowest_clearance_m = self.lowest_clearance_m.min(moment.clearance_m);
+            let slack = if moment.activity == PlayerActivity::Driving {
+                self.top_speed_m_s = self.top_speed_m_s.max(moment.speed_m_s);
+                CAR_SLACK_M
+            } else {
+                FEET_SLACK_M
+            };
+            if moment.clearance_m < -slack {
+                return Err(format!(
+                    "fell through the ground on frame {}: {moment:?}",
+                    self.frames
+                ));
+            }
+        }
+        Ok(Some(moment))
+    }
+
+    /// Runs frames until `done` says so, for at most `seconds`.
+    fn until(
+        &mut self,
+        what: &str,
+        seconds: f64,
+        mut done: impl FnMut(&Moment) -> bool,
+    ) -> Result<Moment, String> {
+        let mut last = None;
+        for _ in 0..(seconds * RATE_HZ) as u32 {
+            if let Some(moment) = self.step()? {
+                if done(&moment) {
+                    return Ok(moment);
+                }
+                last = Some(moment);
+            }
+        }
+        Err(format!(
+            "{what} did not happen within {seconds} s; last seen {last:?}"
+        ))
+    }
+
+    /// Runs frames for `seconds` and returns the last moment.
+    fn run(&mut self, what: &str, seconds: f64) -> Result<Moment, String> {
+        let mut frames = (seconds * RATE_HZ) as u32;
+        self.until(what, seconds + 1.0, |_| {
+            frames = frames.saturating_sub(1);
+            frames == 0
+        })
+    }
+}
+
+fn expect(condition: bool, message: impl FnOnce() -> String) -> Result<(), String> {
+    if condition { Ok(()) } else { Err(message()) }
+}
+
+/// Plays the scripted session on `physics` and reports what happened, or
+/// says what went wrong.
+///
+/// Everything else is a null adapter. An adapter without collisions is
+/// carried by the terrain data alone, so the same session passes on the
+/// null adapter and on a real one.
+pub fn check_play(physics: Box<dyn PhysicsPort>) -> Result<PlayReport, String> {
+    use PlayerActivity::{Driving, OnFoot, Swimming};
+    let solid_walls = physics.capabilities().shape_casts;
+    let mut session = Session::start(physics, Coast::new()?, |_| {})?;
+
+    // Stand.
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    let stood = session.run("standing still", 1.0)?;
+    expect(
+        stood.clearance_m.abs() < 0.15
+            && stood.distance_m(&Moment {
+                east_m: 0.0,
+                north_m: 0.0,
+                ..stood
+            }) < 0.5,
+        || format!("the person does not stand where they started: {stood:?}"),
+    )?;
+
+    // Walk towards the car, which is parked ahead and to the right.
+    let towards_car = (3.5_f64).atan2(7.0) as f32;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.heading_rad = towards_car;
+    });
+    let near_car = session.until("walking 5 m", 8.0, |m| m.distance_m(&stood) >= 5.0)?;
+    let walked_m = near_car.distance_m(&stood);
+    expect(near_car.north_m > 3.5 && near_car.east_m > 1.5, || {
+        format!("walking did not go where the camera looked: {near_car:?}")
+    })?;
+    session.set(|input| input.forward = 0.0);
+    session.run("stopping", 0.5)?;
+
+    // Get in and drive north.
+    session.set(|input| {
+        input.use_presses += 1;
+        input.heading_rad = 0.0;
+    });
+    let seated = session.until("getting into the car", 1.0, |m| m.activity == Driving)?;
+    session.run("sitting in the car", 1.0)?;
+    session.set(|input| input.forward = 1.0);
+    session.run("driving north", 4.0)?;
+    session.set(|input| input.right = 0.35);
+    session.run("steering right", 1.5)?;
+    session.set(|input| input.right = 0.0);
+    let fast = session.run("driving on", 3.0)?;
+    let top_speed_m_s = session.top_speed_m_s;
+    expect(top_speed_m_s > 8.0, || {
+        format!("the car only reached {top_speed_m_s:.1} m/s")
+    })?;
+    expect(fast.east_m - seated.east_m > 2.0, || {
+        format!("steering right did not take the car east: {seated:?} to {fast:?}")
+    })?;
+
+    // Stop with the handbrake and get out.
+    session.set(|input| {
+        input.forward = 0.0;
+        input.jump = true;
+    });
+    let parked = session.until("stopping the car", 20.0, |m| m.speed_m_s < 0.3)?;
+    let drove_m = parked.distance_m(&seated);
+    expect(drove_m > 30.0, || {
+        format!("the car only went {drove_m:.1} m")
+    })?;
+    expect((0.1..1.6).contains(&parked.clearance_m), || {
+        format!("the car does not rest on its wheels: {parked:?}")
+    })?;
+    session.set(|input| {
+        input.jump = false;
+        input.use_presses += 1;
+    });
+    let out = session.until("getting out of the car", 1.0, |m| m.activity == OnFoot)?;
+    expect(out.distance_m(&parked) < 4.0, || {
+        format!("the driver got out far from the car: {parked:?} then {out:?}")
+    })?;
+
+    // Run down the beach into the sea, heading for the water west of where
+    // the session started so the car is not in the way.
+    let to_sea = (-out.east_m - 30.0).atan2(-out.north_m - 110.0) as f32;
+    session.set(|input| {
+        input.forward = 1.0;
+        input.sprint = true;
+        input.heading_rad = to_sea;
+    });
+    let afloat = session.until("reaching the sea", 240.0, |m| m.activity == Swimming)?;
+    expect(afloat.north_m < -65.0, || {
+        format!("swimming began on dry land: {afloat:?}")
+    })?;
+    session.set(|input| {
+        input.sprint = false;
+        input.heading_rad = std::f32::consts::PI;
+    });
+    let swum = session.run("swimming out", 10.0)?;
+    let swam_m = swum.distance_m(&afloat);
+    expect(swum.activity == Swimming && swam_m > 3.0, || {
+        format!("the swimmer did not get anywhere: {afloat:?} to {swum:?}")
+    })?;
+    expect((-2.2..0.3).contains(&swum.height_m), || {
+        format!("the swimmer is not at the surface: {swum:?}")
+    })?;
+
+    // And back out.
+    session.set(|input| input.heading_rad = 0.0);
+    let ashore = session.until("walking back up the beach", 120.0, |m| {
+        m.activity == OnFoot && m.north_m > -60.0
+    })?;
+    expect(ashore.clearance_m.abs() < 0.3, || {
+        format!("the person is not on the beach: {ashore:?}")
+    })?;
+
+    // Walk at the middle of the house's south wall. With an engine that
+    // sweeps shapes the wall stops the walker; without one only the ground
+    // is solid, and the walker ends up indoors.
+    let wall_north_m = HOUSE_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let to_house = (HOUSE_EAST_M - ashore.east_m).atan2(wall_north_m - ashore.north_m) as f32;
+    session.set(|input| {
+        input.sprint = true;
+        input.heading_rad = to_house;
+    });
+    session.until("walking up to the house", 120.0, |m| {
+        m.north_m > wall_north_m - 3.0
+    })?;
+    session.set(|input| {
+        input.sprint = false;
+        input.heading_rad = 0.0;
+    });
+    let at_wall = session.run("pushing at the wall", 8.0)?;
+    let wall_gap_m = if solid_walls {
+        let gap_m = wall_north_m - at_wall.north_m;
+        expect(gap_m > -WALL_SLACK_M, || {
+            format!("the walker went through the wall of the house: {at_wall:?}")
+        })?;
+        expect(gap_m < 1.5, || {
+            format!("the walker never reached the wall of the house: {at_wall:?}")
+        })?;
+        Some(gap_m)
+    } else {
+        None
+    };
+    expect(at_wall.clearance_m.abs() < 0.3, || {
+        format!("the walker left the ground at the house: {at_wall:?}")
+    })?;
+
+    Ok(PlayReport {
+        walked_m,
+        drove_m,
+        top_speed_m_s,
+        swam_m,
+        wall_gap_m,
+        lowest_clearance_m: session.lowest_clearance_m,
+        frames: session.frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullPhysics;
+
+    #[test]
+    fn the_coast_slopes_from_land_to_a_sea_floor() {
+        assert_eq!(coast_height_m(0.0), 10.0);
+        assert!((coast_height_m(100.0) - 13.0).abs() < 1e-9);
+        assert!((coast_height_m(-60.0) - 2.0).abs() < 1e-9);
+        assert_eq!(coast_height_m(-500.0), -6.0);
+        let coast = Coast::new().unwrap();
+        let height = coast.height_m(coast.start).unwrap();
+        assert!((height - 10.0).abs() < 0.05, "{height}");
+    }
+
+    #[test]
+    fn a_player_walks_drives_and_swims_on_the_null_adapter() {
+        let report = check_play(Box::new(NullPhysics::new())).unwrap();
+        assert!(report.lowest_clearance_m > -FEET_SLACK_M, "{report:?}");
+        assert!(report.swam_m > 3.0, "{report:?}");
+        assert_eq!(report.wall_gap_m, None, "the null adapter has no walls");
+    }
+}

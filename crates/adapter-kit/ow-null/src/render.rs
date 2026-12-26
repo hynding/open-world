@@ -1,0 +1,227 @@
+//! A renderer that draws nothing but tracks every resource.
+
+use ow_math::{DVec3, Transform};
+use ow_port_render::{
+    CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightHandle,
+    MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderCapabilities, RenderError,
+    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle,
+};
+use std::collections::BTreeMap;
+
+/// A render adapter with no output. It validates what it is given and keeps
+/// the scene in memory, so tests can inspect what the core asked to be drawn.
+#[derive(Debug, Default)]
+pub struct NullRender {
+    next_handle: u64,
+    meshes: BTreeMap<MeshHandle, u64>,
+    textures: BTreeMap<TextureHandle, u64>,
+    materials: BTreeMap<MaterialHandle, MaterialDesc>,
+    instances: BTreeMap<InstanceHandle, InstanceDesc>,
+    lights: BTreeMap<LightHandle, LightDesc>,
+    camera: CameraDesc,
+    environment: EnvironmentDesc,
+    pictures: Vec<String>,
+    sea: SeaDesc,
+    origin: DVec3,
+}
+
+impl NullRender {
+    /// An empty scene.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn allocate(&mut self) -> u64 {
+        self.next_handle += 1;
+        self.next_handle
+    }
+
+    /// The description of a live instance, for tests.
+    pub fn instance(&self, handle: InstanceHandle) -> Option<&InstanceDesc> {
+        self.instances.get(&handle)
+    }
+
+    /// Every live instance, ordered by handle.
+    pub fn instances(&self) -> impl Iterator<Item = (InstanceHandle, &InstanceDesc)> {
+        self.instances.iter().map(|(handle, desc)| (*handle, desc))
+    }
+
+    /// The description of a live material, for tests.
+    pub fn material(&self, handle: MaterialHandle) -> Option<&MaterialDesc> {
+        self.materials.get(&handle)
+    }
+
+    /// The camera most recently set.
+    pub fn camera(&self) -> &CameraDesc {
+        &self.camera
+    }
+
+    /// The sea most recently set.
+    pub fn sea(&self) -> &SeaDesc {
+        &self.sea
+    }
+
+    /// The environment most recently set.
+    pub fn environment(&self) -> &EnvironmentDesc {
+        &self.environment
+    }
+
+    /// The origin most recently set, in world metres.
+    pub fn origin(&self) -> DVec3 {
+        self.origin
+    }
+}
+
+impl RenderPort for NullRender {
+    fn capabilities(&self) -> RenderCapabilities {
+        RenderCapabilities::headless("null")
+    }
+
+    fn create_mesh(&mut self, mesh: MeshData) -> Result<MeshHandle, RenderError> {
+        mesh.validate()?;
+        let handle = MeshHandle(self.allocate());
+        self.meshes.insert(handle, mesh.triangle_count() as u64);
+        Ok(handle)
+    }
+
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError> {
+        self.meshes
+            .remove(&mesh)
+            .map(|_| ())
+            .ok_or(RenderError::UnknownHandle(mesh.0))
+    }
+
+    fn create_texture(&mut self, texture: TextureData) -> Result<TextureHandle, RenderError> {
+        texture.validate()?;
+        let handle = TextureHandle(self.allocate());
+        self.textures.insert(handle, texture.pixels.len() as u64);
+        Ok(handle)
+    }
+
+    fn destroy_texture(&mut self, texture: TextureHandle) -> Result<(), RenderError> {
+        self.textures
+            .remove(&texture)
+            .map(|_| ())
+            .ok_or(RenderError::UnknownHandle(texture.0))
+    }
+
+    fn create_material(&mut self, material: MaterialDesc) -> Result<MaterialHandle, RenderError> {
+        material.validate()?;
+        let pictures = [material.base_color_texture, material.emissive_texture];
+        for texture in pictures.into_iter().flatten() {
+            if !self.textures.contains_key(&texture) {
+                return Err(RenderError::UnknownHandle(texture.0));
+            }
+        }
+        let handle = MaterialHandle(self.allocate());
+        self.materials.insert(handle, material);
+        Ok(handle)
+    }
+
+    fn destroy_material(&mut self, material: MaterialHandle) -> Result<(), RenderError> {
+        self.materials
+            .remove(&material)
+            .map(|_| ())
+            .ok_or(RenderError::UnknownHandle(material.0))
+    }
+
+    fn spawn_instance(&mut self, instance: InstanceDesc) -> Result<InstanceHandle, RenderError> {
+        if !self.meshes.contains_key(&instance.mesh) {
+            return Err(RenderError::UnknownHandle(instance.mesh.0));
+        }
+        if !self.materials.contains_key(&instance.material) {
+            return Err(RenderError::UnknownHandle(instance.material.0));
+        }
+        let handle = InstanceHandle(self.allocate());
+        self.instances.insert(handle, instance);
+        Ok(handle)
+    }
+
+    fn set_instance_transform(
+        &mut self,
+        instance: InstanceHandle,
+        transform: Transform,
+    ) -> Result<(), RenderError> {
+        let desc = self
+            .instances
+            .get_mut(&instance)
+            .ok_or(RenderError::UnknownHandle(instance.0))?;
+        desc.transform = transform;
+        Ok(())
+    }
+
+    fn set_instance_visible(
+        &mut self,
+        instance: InstanceHandle,
+        visible: bool,
+    ) -> Result<(), RenderError> {
+        let desc = self
+            .instances
+            .get_mut(&instance)
+            .ok_or(RenderError::UnknownHandle(instance.0))?;
+        desc.visible = visible;
+        Ok(())
+    }
+
+    fn despawn_instance(&mut self, instance: InstanceHandle) -> Result<(), RenderError> {
+        self.instances
+            .remove(&instance)
+            .map(|_| ())
+            .ok_or(RenderError::UnknownHandle(instance.0))
+    }
+
+    fn spawn_light(&mut self, light: LightDesc) -> Result<LightHandle, RenderError> {
+        let handle = LightHandle(self.allocate());
+        self.lights.insert(handle, light);
+        Ok(handle)
+    }
+
+    fn update_light(&mut self, light: LightHandle, desc: LightDesc) -> Result<(), RenderError> {
+        let slot = self
+            .lights
+            .get_mut(&light)
+            .ok_or(RenderError::UnknownHandle(light.0))?;
+        *slot = desc;
+        Ok(())
+    }
+
+    fn despawn_light(&mut self, light: LightHandle) -> Result<(), RenderError> {
+        self.lights
+            .remove(&light)
+            .map(|_| ())
+            .ok_or(RenderError::UnknownHandle(light.0))
+    }
+
+    fn set_camera(&mut self, camera: CameraDesc) {
+        self.camera = camera;
+    }
+
+    fn set_environment(&mut self, environment: EnvironmentDesc) {
+        self.environment = environment;
+    }
+
+    fn set_sea(&mut self, sea: SeaDesc) {
+        self.sea = sea;
+    }
+
+    fn set_origin(&mut self, origin: DVec3) {
+        self.origin = origin;
+    }
+
+    fn take_picture(&mut self, name: &str) -> Result<String, RenderError> {
+        self.pictures.push(name.to_owned());
+        Ok("nowhere".to_owned())
+    }
+
+    fn stats(&self) -> RenderStats {
+        RenderStats {
+            meshes: self.meshes.len(),
+            textures: self.textures.len(),
+            materials: self.materials.len(),
+            instances: self.instances.len(),
+            lights: self.lights.len(),
+            mesh_triangles: self.meshes.values().sum(),
+            texture_bytes: self.textures.values().sum(),
+        }
+    }
+}

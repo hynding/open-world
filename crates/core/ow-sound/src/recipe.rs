@@ -1,0 +1,785 @@
+//! The sounds there are, how loud each is, and what each should be like.
+
+use crate::synth;
+use ow_destruction::Material;
+
+/// A sound of the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Recipe {
+    /// A shoe on paving.
+    StepPaving,
+    /// A foot in dry sand.
+    StepSand,
+    /// A foot in grass.
+    StepGrass,
+    /// A shoe on the boards of a pier.
+    StepBoards,
+    /// A shoe in a puddle.
+    StepWet,
+    /// Both feet coming down from a jump.
+    Land,
+    /// Someone going into the water.
+    Splash,
+    /// One stroke of a swimmer.
+    Stroke,
+
+    /// A car's engine, turning slowly: at [`Recipe::made_at`] turns a minute.
+    EngineLow,
+    /// The same engine turning fast.
+    EngineHigh,
+    /// The motor of an electric car, with the hum it has to make when slow,
+    /// at [`Recipe::made_at`] metres a second.
+    ElectricMotor,
+    /// A bus's diesel engine.
+    Diesel,
+    /// A motorcycle's engine.
+    Motorcycle,
+    /// A boat's outboard motor.
+    Outboard,
+    /// A light aeroplane's engine and propeller.
+    Propeller,
+    /// A helicopter's engine and rotor.
+    Rotor,
+    /// A jetpack.
+    Jet,
+    /// A submersible's electric motor, heard from inside.
+    Thrusters,
+    /// The freewheel of a bicycle and its chain.
+    Freewheel,
+    /// Tyres on dry road, at [`Recipe::made_at`] metres a second.
+    Tyres,
+    /// Tyres on wet road.
+    TyresWet,
+    /// Tyres on earth, sand and small stones.
+    TyresLoose,
+    /// Tyres sliding.
+    Skid,
+    /// Water along a hull or a board.
+    HullWash,
+    /// Air going past the ears, at [`Recipe::made_at`] metres a second.
+    AirRush,
+    /// Cloth of a parachute or a wingsuit in the wind.
+    Flutter,
+    /// A car's horn.
+    Horn,
+    /// A bus's horn.
+    BusHorn,
+    /// The siren of an ambulance, rising and falling.
+    Siren,
+    /// A bus letting the air out of its brakes.
+    AirBrake,
+    /// A car door closing.
+    Door,
+    /// A starter motor and the engine catching.
+    Starter,
+
+    /// Rain on the ground.
+    Rain,
+    /// Rain on a car's roof.
+    RainOnRoof,
+    /// Wind in the open.
+    Wind,
+    /// Wind in leaves.
+    Leaves,
+    /// Lightning that struck near by.
+    ThunderNear,
+    /// Lightning that struck far off.
+    ThunderFar,
+
+    /// One wave breaking on a beach and drawing back.
+    Breaker,
+    /// The sea from some way off: many waves at once.
+    Surf,
+    /// Being under water.
+    Underwater,
+
+    /// A town from some way off.
+    City,
+    /// Crickets at night.
+    Crickets,
+    /// Tree frogs calling on a wet night.
+    Frogs,
+    /// The tail of a rattlesnake.
+    Rattle,
+    /// The hum of a power line or a transformer.
+    Hum,
+
+    /// A gull.
+    Gull,
+    /// A crow.
+    Crow,
+    /// A red-tailed hawk.
+    Hawk,
+    /// A small bird singing.
+    Songbird,
+    /// A dog barking twice.
+    Bark,
+    /// A coyote howling.
+    Howl,
+    /// A deer that has been startled.
+    Snort,
+    /// A dolphin whistling.
+    DolphinWhistle,
+    /// A dolphin breathing out.
+    DolphinBlow,
+    /// A sea lion barking, over and over.
+    SeaLionBark,
+    /// A whale breathing out.
+    WhaleBlow,
+
+    /// Many people talking at once.
+    Murmur,
+    /// The breath knocked out of someone.
+    Oof,
+    /// Someone who has been startled.
+    Yelp,
+    /// People on a ride going over the top.
+    Screams,
+    /// People cheering a point.
+    Cheer,
+
+    /// Something struck that did not break.
+    Struck(Material),
+    /// Something breaking.
+    Broken(Material),
+    /// A fist landing.
+    Punch,
+    /// A ball struck with the hand.
+    Ball,
+    /// A referee's whistle.
+    Whistle,
+    /// A grappling hook being fired.
+    Hook,
+    /// A parachute opening.
+    Canopy,
+    /// Something burning.
+    Fire,
+    /// The ground shaking.
+    Quake,
+
+    /// The chain that draws a train up a roller coaster's lift.
+    Lift,
+    /// A roller coaster's train at speed, at [`Recipe::made_at`] metres a
+    /// second.
+    Coaster,
+    /// The motor and the bearings of a big wheel.
+    BigWheel,
+    /// The organ of a carousel, playing a waltz.
+    Organ,
+
+    /// A choice made.
+    Tick,
+    /// A list opening.
+    Open,
+    /// Money changing hands.
+    Coins,
+    /// Something to tell the player.
+    Notice,
+}
+
+/// What a sound should measure like, for being what it says it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Nature {
+    /// How long it is, from least to most, in seconds.
+    pub seconds: (f32, f32),
+    /// Where the pitch that half of its power is below lies, in hertz.
+    pub middle_hz: (f32, f32),
+    /// Where its strongest single pitch lies, in hertz, when it has one that
+    /// matters.
+    pub strongest_hz: Option<(f32, f32)>,
+    /// How noisy it is, from least to most: 0 is a pure tone.
+    pub noisiness: (f32, f32),
+}
+
+/// How loud a loop is kept, and how loud the loudest twentieth of a second
+/// of anything that is played once is, as shares of full scale.
+const LOOP_LEVEL: f32 = 0.1;
+const ONCE_LEVEL: f32 = 0.18;
+
+impl Recipe {
+    /// Every sound there is.
+    pub fn all() -> impl Iterator<Item = Self> {
+        use Recipe::*;
+        const PLAIN: [Recipe; 77] = [
+            StepPaving,
+            StepSand,
+            StepGrass,
+            StepBoards,
+            StepWet,
+            Land,
+            Splash,
+            Stroke,
+            EngineLow,
+            EngineHigh,
+            ElectricMotor,
+            Diesel,
+            Motorcycle,
+            Outboard,
+            Propeller,
+            Rotor,
+            Jet,
+            Thrusters,
+            Freewheel,
+            Tyres,
+            TyresWet,
+            TyresLoose,
+            Skid,
+            HullWash,
+            AirRush,
+            Flutter,
+            Horn,
+            BusHorn,
+            Siren,
+            AirBrake,
+            Door,
+            Starter,
+            Rain,
+            RainOnRoof,
+            Wind,
+            Leaves,
+            ThunderNear,
+            ThunderFar,
+            Breaker,
+            Surf,
+            Underwater,
+            City,
+            Crickets,
+            Frogs,
+            Rattle,
+            Hum,
+            Gull,
+            Crow,
+            Hawk,
+            Songbird,
+            Bark,
+            Howl,
+            Snort,
+            DolphinWhistle,
+            DolphinBlow,
+            SeaLionBark,
+            WhaleBlow,
+            Murmur,
+            Oof,
+            Yelp,
+            Screams,
+            Cheer,
+            Punch,
+            Ball,
+            Whistle,
+            Hook,
+            Canopy,
+            Fire,
+            Quake,
+            Lift,
+            Coaster,
+            BigWheel,
+            Organ,
+            Tick,
+            Open,
+            Coins,
+            Notice,
+        ];
+        PLAIN
+            .into_iter()
+            .chain(Material::ALL.map(Struck))
+            .chain(Material::ALL.map(Broken))
+    }
+
+    /// Whether it goes round and round.
+    pub fn is_loop(self) -> bool {
+        use Recipe::*;
+        matches!(
+            self,
+            EngineLow
+                | EngineHigh
+                | ElectricMotor
+                | Diesel
+                | Motorcycle
+                | Outboard
+                | Propeller
+                | Rotor
+                | Jet
+                | Thrusters
+                | Freewheel
+                | Tyres
+                | TyresWet
+                | TyresLoose
+                | Skid
+                | HullWash
+                | AirRush
+                | Flutter
+                | Siren
+                | Rain
+                | RainOnRoof
+                | Wind
+                | Leaves
+                | Surf
+                | Underwater
+                | City
+                | Crickets
+                | Frogs
+                | Rattle
+                | Hum
+                | Murmur
+                | Fire
+                | Quake
+                | Lift
+                | Coaster
+                | BigWheel
+                | Organ
+        )
+    }
+
+    /// How loud the real thing is a metre away as it was made here, in
+    /// decibels. Of what is all around, how loud it is where it is heard.
+    pub fn level_db(self) -> f32 {
+        use Recipe::*;
+        match self {
+            StepPaving | StepBoards | StepWet => 56.0,
+            StepSand | StepGrass => 48.0,
+            Land => 66.0,
+            Splash => 78.0,
+            Stroke => 60.0,
+
+            EngineLow => 72.0,
+            EngineHigh => 86.0,
+            ElectricMotor => 60.0,
+            Diesel => 88.0,
+            Motorcycle => 92.0,
+            Outboard => 92.0,
+            Propeller => 112.0,
+            Rotor => 110.0,
+            Jet => 118.0,
+            Thrusters => 60.0,
+            Freewheel => 54.0,
+            Tyres => 86.0,
+            TyresWet => 90.0,
+            TyresLoose => 86.0,
+            Skid => 96.0,
+            HullWash => 74.0,
+            AirRush => 80.0,
+            Flutter => 78.0,
+            Horn | BusHorn => 108.0,
+            Siren => 112.0,
+            AirBrake => 88.0,
+            Door => 74.0,
+            Starter => 76.0,
+
+            Rain => 62.0,
+            RainOnRoof => 66.0,
+            Wind => 54.0,
+            Leaves => 52.0,
+            ThunderNear | ThunderFar => 164.0,
+
+            Breaker => 96.0,
+            Surf => 58.0,
+            Underwater => 56.0,
+
+            City => 50.0,
+            Crickets => 44.0,
+            Frogs => 52.0,
+            Rattle => 66.0,
+            Hum => 48.0,
+
+            Gull => 92.0,
+            Crow => 92.0,
+            Hawk => 94.0,
+            Songbird => 82.0,
+            Bark => 96.0,
+            Howl => 100.0,
+            Snort => 84.0,
+            DolphinWhistle => 82.0,
+            DolphinBlow => 84.0,
+            SeaLionBark => 98.0,
+            WhaleBlow => 100.0,
+
+            Murmur => 66.0,
+            Oof => 74.0,
+            Yelp => 86.0,
+            Screams => 98.0,
+            Cheer => 86.0,
+
+            Struck(Material::Steel | Material::Aluminium) => 82.0,
+            Struck(Material::Glass) => 74.0,
+            Struck(Material::Fabric | Material::Soil | Material::Plant) => 66.0,
+            Struck(_) => 76.0,
+            Broken(Material::Steel | Material::Concrete | Material::Masonry) => 112.0,
+            Broken(Material::Fabric | Material::Rope | Material::Soil) => 84.0,
+            Broken(_) => 100.0,
+            Punch => 74.0,
+            Ball => 78.0,
+            Whistle => 96.0,
+            Hook => 90.0,
+            Canopy => 92.0,
+            Fire => 72.0,
+            Quake => 84.0,
+
+            Lift => 84.0,
+            Coaster => 98.0,
+            BigWheel => 68.0,
+            Organ => 84.0,
+
+            Tick | Open => 56.0,
+            Coins | Notice => 62.0,
+        }
+    }
+
+    /// What it was made at, where it changes with speed: turns a minute of
+    /// an engine, metres a second of what moves. 1 of everything else.
+    pub fn made_at(self) -> f32 {
+        use Recipe::*;
+        match self {
+            EngineLow => 1_500.0,
+            EngineHigh => 4_000.0,
+            ElectricMotor => 10.0,
+            Diesel => 1_200.0,
+            Motorcycle => 3_000.0,
+            Outboard => 3_000.0,
+            Propeller => 2_400.0,
+            Rotor => 410.0,
+            Freewheel => 5.0,
+            Tyres | TyresWet => 14.0,
+            TyresLoose => 9.0,
+            Coaster => 14.0,
+            HullWash => 8.0,
+            AirRush => 25.0,
+            _ => 1.0,
+        }
+    }
+
+    /// The strongest pitch an engine should have at the speed it was made
+    /// at: how often it fires, in hertz.
+    fn fires_hz(self) -> f32 {
+        use Recipe::*;
+        // Of an engine that fires once in two turns, half its cylinders fire
+        // each turn.
+        let each_turn = match self {
+            Motorcycle => 1.0,
+            Diesel | Outboard => 3.0,
+            _ => 2.0,
+        };
+        self.made_at() / 60.0 * each_turn
+    }
+
+    /// What it should measure like. An engine's pitch is how often it fires;
+    /// the calls of animals are where field guides put them.
+    pub fn nature(self) -> Nature {
+        use Recipe::*;
+        let like = |seconds, middle_hz, noisiness| Nature {
+            seconds,
+            middle_hz,
+            strongest_hz: None,
+            noisiness,
+        };
+        let pitched = |seconds, middle_hz, strongest_hz, noisiness| Nature {
+            seconds,
+            middle_hz,
+            strongest_hz: Some(strongest_hz),
+            noisiness,
+        };
+        let engine = |middle_hz| {
+            let fires = self.fires_hz();
+            // The firing itself or one of its first overtones.
+            pitched(
+                (1.0, 4.0),
+                middle_hz,
+                (fires * 0.95, fires * 4.1),
+                (0.0, 0.4),
+            )
+        };
+        match self {
+            StepPaving => like((0.08, 0.4), (300.0, 2_500.0), (0.0, 0.6)),
+            StepSand => like((0.1, 0.5), (900.0, 5_000.0), (0.1, 1.0)),
+            StepGrass => like((0.1, 0.5), (400.0, 4_500.0), (0.05, 1.0)),
+            StepBoards => like((0.1, 0.5), (120.0, 700.0), (0.0, 0.4)),
+            StepWet => like((0.1, 0.6), (700.0, 5_000.0), (0.05, 1.0)),
+            Land => like((0.1, 0.6), (70.0, 500.0), (0.0, 0.4)),
+            Splash => like((0.6, 2.5), (500.0, 4_000.0), (0.05, 1.0)),
+            Stroke => like((0.3, 1.2), (400.0, 3_500.0), (0.02, 1.0)),
+
+            EngineLow => engine((60.0, 500.0)),
+            EngineHigh => engine((130.0, 1_100.0)),
+            ElectricMotor => like((1.0, 6.0), (200.0, 1_500.0), (0.0, 0.3)),
+            Diesel => engine((60.0, 700.0)),
+            Motorcycle => engine((60.0, 700.0)),
+            Outboard => engine((140.0, 1_200.0)),
+            Propeller => engine((80.0, 700.0)),
+            Rotor => engine((40.0, 700.0)),
+            Jet => like((1.5, 6.0), (250.0, 3_000.0), (0.1, 1.0)),
+            Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
+            Freewheel => like((1.0, 4.0), (1_500.0, 7_000.0), (0.02, 1.0)),
+            Tyres => like((1.5, 6.0), (500.0, 1_300.0), (0.02, 0.9)),
+            TyresLoose => like((1.0, 6.0), (400.0, 3_000.0), (0.1, 1.0)),
+            TyresWet => like((1.5, 6.0), (1_500.0, 6_000.0), (0.2, 1.0)),
+            Skid => pitched((0.8, 4.0), (700.0, 2_200.0), (600.0, 2_000.0), (0.0, 0.3)),
+            HullWash => like((1.5, 8.0), (250.0, 2_000.0), (0.05, 1.0)),
+            AirRush => like((1.5, 8.0), (200.0, 1_500.0), (0.02, 0.9)),
+            Flutter => like((1.0, 5.0), (300.0, 2_500.0), (0.05, 1.0)),
+            Horn => pitched((0.3, 1.0), (380.0, 2_200.0), (380.0, 2_200.0), (0.0, 0.05)),
+            BusHorn => pitched((0.4, 1.4), (250.0, 1_600.0), (250.0, 1_600.0), (0.0, 0.05)),
+            Siren => like((3.0, 6.0), (600.0, 2_600.0), (0.0, 0.1)),
+            AirBrake => like((0.4, 1.8), (2_500.0, 9_000.0), (0.2, 1.0)),
+            Door => like((0.15, 0.8), (70.0, 700.0), (0.0, 0.4)),
+            Starter => like((0.6, 1.8), (150.0, 2_000.0), (0.0, 0.5)),
+
+            Rain => like((3.0, 12.0), (2_000.0, 8_000.0), (0.4, 1.0)),
+            RainOnRoof => like((3.0, 12.0), (500.0, 3_000.0), (0.05, 1.0)),
+            Wind => like((6.0, 30.0), (150.0, 900.0), (0.0, 0.5)),
+            Leaves => like((6.0, 30.0), (2_000.0, 6_500.0), (0.2, 1.0)),
+            ThunderNear => like((4.0, 12.0), (80.0, 900.0), (0.0, 0.5)),
+            ThunderFar => like((5.0, 14.0), (40.0, 250.0), (0.0, 0.2)),
+
+            Breaker => like((4.0, 9.0), (250.0, 2_500.0), (0.02, 1.0)),
+            Surf => like((8.0, 30.0), (250.0, 1_500.0), (0.02, 1.0)),
+            Underwater => like((4.0, 20.0), (60.0, 500.0), (0.0, 0.2)),
+
+            City => like((8.0, 30.0), (90.0, 700.0), (0.0, 0.3)),
+            Rattle => like((1.0, 6.0), (4_000.0, 11_000.0), (0.3, 1.0)),
+            Frogs => like((2.0, 10.0), (900.0, 3_200.0), (0.0, 0.5)),
+            Crickets => pitched(
+                (3.0, 12.0),
+                (3_800.0, 5_500.0),
+                (3_800.0, 5_500.0),
+                (0.0, 0.1),
+            ),
+            Hum => pitched((1.0, 6.0), (110.0, 500.0), (110.0, 500.0), (0.0, 0.05)),
+
+            Gull => pitched((1.0, 4.0), (900.0, 3_500.0), (800.0, 3_500.0), (0.0, 0.2)),
+            Crow => like((0.5, 2.5), (900.0, 2_500.0), (0.0, 0.5)),
+            Hawk => like((1.0, 3.5), (1_800.0, 4_500.0), (0.0, 0.5)),
+            Songbird => pitched(
+                (1.0, 4.0),
+                (2_500.0, 7_500.0),
+                (2_500.0, 7_500.0),
+                (0.0, 0.2),
+            ),
+            Bark => like((0.3, 1.4), (400.0, 1_800.0), (0.0, 0.4)),
+            Howl => pitched((2.0, 7.0), (350.0, 1_500.0), (300.0, 1_500.0), (0.0, 0.1)),
+            Snort => like((0.2, 1.0), (800.0, 4_000.0), (0.1, 1.0)),
+            DolphinWhistle => pitched(
+                (0.4, 2.0),
+                (5_000.0, 14_000.0),
+                (5_000.0, 14_000.0),
+                (0.0, 0.2),
+            ),
+            DolphinBlow => like((0.4, 1.5), (800.0, 5_000.0), (0.2, 1.0)),
+            SeaLionBark => like((0.8, 3.0), (250.0, 1_500.0), (0.0, 0.4)),
+            WhaleBlow => like((1.0, 4.0), (300.0, 3_000.0), (0.1, 1.0)),
+
+            Murmur => like((5.0, 20.0), (250.0, 1_200.0), (0.0, 0.4)),
+            Oof => like((0.2, 0.8), (150.0, 1_200.0), (0.0, 0.3)),
+            Yelp => like((0.2, 0.9), (400.0, 1_800.0), (0.0, 0.2)),
+            Screams => like((1.5, 5.0), (700.0, 2_200.0), (0.0, 0.3)),
+            Cheer => like((1.0, 4.0), (400.0, 1_800.0), (0.0, 0.4)),
+
+            Struck(material) => {
+                let middle_hz = match material {
+                    Material::Glass => (1_800.0, 8_000.0),
+                    Material::Steel => (300.0, 3_000.0),
+                    Material::Aluminium => (700.0, 5_000.0),
+                    Material::Wood | Material::Plastic => (200.0, 1_800.0),
+                    Material::Plant | Material::Rope => (300.0, 4_500.0),
+                    Material::Concrete | Material::Masonry => (100.0, 1_200.0),
+                    Material::Fabric | Material::Soil => (50.0, 600.0),
+                };
+                like((0.08, 1.8), middle_hz, (0.0, 1.0))
+            }
+            Broken(material) => {
+                let middle_hz = match material {
+                    Material::Glass => (2_500.0, 9_000.0),
+                    Material::Steel | Material::Aluminium => (250.0, 3_500.0),
+                    Material::Wood | Material::Plastic | Material::Plant => (300.0, 4_500.0),
+                    Material::Fabric | Material::Rope => (600.0, 7_000.0),
+                    Material::Concrete | Material::Masonry => (70.0, 1_500.0),
+                    Material::Soil => (50.0, 900.0),
+                };
+                like((0.4, 4.0), middle_hz, (0.0, 1.0))
+            }
+            Punch => like((0.08, 0.5), (70.0, 900.0), (0.0, 0.5)),
+            Ball => like((0.08, 0.5), (150.0, 1_200.0), (0.0, 0.4)),
+            Whistle => pitched(
+                (0.4, 1.5),
+                (2_400.0, 4_200.0),
+                (2_400.0, 4_200.0),
+                (0.0, 0.1),
+            ),
+            Hook => like((0.4, 1.6), (300.0, 4_500.0), (0.0, 1.0)),
+            Canopy => like((0.5, 2.0), (100.0, 1_800.0), (0.0, 0.8)),
+            Fire => like((4.0, 15.0), (150.0, 3_000.0), (0.0, 0.8)),
+            Quake => like((4.0, 15.0), (30.0, 350.0), (0.0, 0.2)),
+
+            Lift => like((1.0, 6.0), (300.0, 3_500.0), (0.0, 0.8)),
+            Coaster => like((1.5, 8.0), (150.0, 1_500.0), (0.0, 0.7)),
+            BigWheel => like((2.0, 10.0), (90.0, 700.0), (0.0, 0.3)),
+            Organ => like((12.0, 60.0), (250.0, 1_500.0), (0.0, 0.1)),
+
+            Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
+            Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
+            Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
+            Notice => like((0.3, 1.5), (500.0, 2_000.0), (0.0, 0.1)),
+        }
+    }
+
+    /// Works the sound out: one channel at [`crate::RATE_HZ`], from -1 to 1.
+    /// The same every time.
+    pub fn render(self) -> Vec<f32> {
+        let tape = synth::make(self);
+        if self.is_loop() {
+            tape.kept(LOOP_LEVEL)
+        } else {
+            tape.trimmed().kept(ONCE_LEVEL)
+        }
+    }
+
+    /// The sound as the bytes of a WAV file.
+    pub fn wav(self) -> Vec<u8> {
+        crate::wav(&self.render())
+    }
+
+    /// A few words for a player who cannot hear it, or `None` for what goes
+    /// on all the time.
+    pub fn caption(self) -> Option<&'static str> {
+        use Recipe::*;
+        Some(match self {
+            Horn | BusHorn => "horn",
+            Siren => "a siren",
+            Skid => "tyres screeching",
+            ThunderNear | ThunderFar => "thunder",
+            Bark => "dog barking",
+            Howl => "coyote howling",
+            Snort => "deer snorting",
+            SeaLionBark => "sea lion barking",
+            Rattle => "rattlesnake rattling",
+            WhaleBlow => "a whale breathing out",
+            Yelp | Oof => "someone cries out",
+            Screams => "screams from the ride",
+            Cheer => "cheering",
+            Whistle => "whistle",
+            Punch => "a blow",
+            Broken(Material::Glass) => "glass breaking",
+            Broken(Material::Steel | Material::Aluminium) => "metal crashing",
+            Broken(Material::Concrete | Material::Masonry) => "a wall coming down",
+            Broken(Material::Wood | Material::Plant) => "wood splintering",
+            Broken(_) => "something breaking",
+            Struck(_) => "a thud",
+            Fire => "fire crackling",
+            Quake => "the ground rumbling",
+            Jet => "a jetpack",
+            Propeller => "an aeroplane",
+            Rotor => "a helicopter",
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Measured, RATE_HZ, read_wav};
+
+    #[test]
+    fn every_sound_measures_like_what_it_is() {
+        let mut wrong = Vec::new();
+        for recipe in Recipe::all() {
+            let samples = recipe.render();
+            assert!(samples.iter().all(|one| one.is_finite()), "{recipe:?}");
+            let is = Measured::of(&samples, RATE_HZ);
+            let nature = recipe.nature();
+            let mut check = |what: &str, value: f32, (least, most): (f32, f32)| {
+                if !(least..=most).contains(&value) {
+                    wrong.push(format!("{recipe:?}: {what} {value}, not {least} to {most}"));
+                }
+            };
+            check("seconds", is.seconds, nature.seconds);
+            check("middle", is.middle_hz, nature.middle_hz);
+            check("noisiness", is.noisiness, nature.noisiness);
+            if let Some(range) = nature.strongest_hz {
+                check("strongest", is.strongest_hz, range);
+            }
+            check("peak", is.peak, (0.12, 0.951));
+            if !recipe.is_loop() {
+                // Whatever happens at once is loud at once.
+                check("first sample", samples[0].abs(), (0.0, 0.01));
+                check("last sample", samples[samples.len() - 1].abs(), (0.0, 0.01));
+            }
+            // Heard on a telephone or a laptop too, but for what is felt
+            // more than heard.
+            let felt = matches!(
+                recipe,
+                Recipe::Quake | Recipe::ThunderFar | Recipe::Struck(_) | Recipe::Broken(_)
+            );
+            check(
+                "share on small loudspeakers",
+                is.on_small_speakers,
+                (if felt { 0.02 } else { 0.25 }, 1.0),
+            );
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_loop_goes_round_without_a_seam() {
+        for recipe in Recipe::all().filter(|recipe| recipe.is_loop()) {
+            let samples = recipe.render();
+            let last = samples.len() - 1;
+            // The step from the end to the start is no greater than the
+            // steps the sound takes anyway.
+            let step = (samples[0] - samples[last]).abs();
+            let mut steps: Vec<f32> = samples.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+            steps.sort_by(f32::total_cmp);
+            let usual = steps[steps.len() * 995 / 1_000];
+            assert!(
+                step <= usual * 1.5 + 1e-3,
+                "{recipe:?}: {step} beside {usual}"
+            );
+            // And neither end is quieter than the rest.
+            let part = |from: usize| {
+                let window = &samples[from..from + 1_600];
+                (window.iter().map(|one| one * one).sum::<f32>() / 1_600.0).sqrt()
+            };
+            let mut whole: Vec<f32> = (0..samples.len() / 1_600)
+                .map(|n| part(n * 1_600))
+                .collect();
+            whole.sort_by(f32::total_cmp);
+            let (quietest, loudest) = (whole[0], whole[whole.len() - 1]);
+            for end in [part(0), part(samples.len() - 1_600)] {
+                assert!(
+                    end >= quietest * 0.7 && end <= loudest * 1.4,
+                    "{recipe:?}: {end} at an end, {quietest} to {loudest} within"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sound_is_the_same_every_time_and_reads_back_as_a_file() {
+        for recipe in [Recipe::Gull, Recipe::Rain, Recipe::Broken(Material::Glass)] {
+            let samples = recipe.render();
+            assert_eq!(samples, recipe.render());
+            let (rate, channels, read) = read_wav(&recipe.wav()).unwrap();
+            assert_eq!((rate, channels, read.len()), (RATE_HZ, 1, samples.len()));
+        }
+    }
+
+    #[test]
+    fn loudness_is_in_the_order_ears_would_put_it() {
+        use Recipe::*;
+        let order = [
+            StepSand,
+            StepPaving,
+            Murmur,
+            EngineLow,
+            Tyres,
+            Bark,
+            Horn,
+            Rotor,
+            Propeller,
+            Jet,
+            ThunderNear,
+        ];
+        for pair in order.windows(2) {
+            assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
+        }
+        assert_eq!(Recipe::all().count(), 74 + 25);
+    }
+}

@@ -1,0 +1,149 @@
+//! The headless check of the tide.
+//!
+//! Two sessions on the made-up coast cover the morning of the highest tide of
+//! 2022, with the clock running fast. In one a player swims off the beach at
+//! high water and rests; by low water the sea must have left them standing on
+//! the sand. In the other a player sits in the boat, which must go down with
+//! the sea. Both are told where it stands, and that must be where it stood on
+//! the day.
+
+use super::traversal::walk_to;
+use super::{Coast, Session, expect};
+use ow_port_physics::PhysicsPort;
+use ow_session::PlayerActivity;
+use ow_sky::WorldTime;
+
+/// How many times faster than real the clock runs.
+const CLOCK_TIMES: f64 = 400.0;
+/// The hours of the day looked at, in universal time: from two hours before
+/// high water to a little after low water.
+const FROM_UTC_H: u32 = 14;
+const FOR_H: f64 = 10.2;
+/// How far north of the start the player swims to, in metres: over sand that
+/// high water covers 2.4 m deep and low water leaves dry.
+const SWIM_NORTH_M: f64 = -71.5;
+/// Where the boat is moored, in metres north of the start.
+const BOAT_NORTH_M: f64 = -78.0;
+/// The highest and the lowest level of the sea on the day, in metres, and how
+/// far the sea told may be from it.
+const DAY_M: (f64, f64) = (2.10, -0.58);
+const LEVEL_SLACK_M: f64 = 0.1;
+
+/// What the check of the tide measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TideReport {
+    /// The highest level of the sea told, in metres.
+    pub high_m: f64,
+    /// The lowest, in metres.
+    pub low_m: f64,
+    /// How far the boat went down from its highest to its lowest, in metres.
+    pub boat_fell_m: f64,
+    /// How many frames the sessions took.
+    pub frames: u32,
+}
+
+/// The lowest and the highest of something, in metres.
+#[derive(Clone, Copy)]
+struct Reach(f64, f64);
+
+impl Reach {
+    const NONE: Self = Self(f64::INFINITY, f64::NEG_INFINITY);
+
+    fn take(&mut self, height_m: f64) {
+        self.0 = self.0.min(height_m);
+        self.1 = self.1.max(height_m);
+    }
+}
+
+/// Begins a session on the morning of the tide.
+fn morning(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
+    let mut session = Session::start(physics, Coast::new()?, |config| {
+        config.start_time = WorldTime::from_utc(2022, 12, 23, FROM_UTC_H, 0, 0.0);
+        for (name, value) in [("tide.enabled", 1.0), ("time.speed", CLOCK_TIMES)] {
+            let _ = config.rules.set(name, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    Ok(session)
+}
+
+/// Lets the morning go by. Gives the levels of the sea that were told and the
+/// heights the player was at.
+fn wait_for_low_water(session: &mut Session) -> Result<(Reach, Reach), String> {
+    let until = WorldTime::from_utc(2022, 12, 23, FROM_UTC_H, 0, 0.0).plus_seconds(FOR_H * 3_600.0);
+    let (mut sea, mut player) = (Reach::NONE, Reach::NONE);
+    while session.status().world_seconds < until.unix_seconds {
+        let Some(moment) = session.step()? else {
+            continue;
+        };
+        sea.take(f64::from(session.status().sea_level_m));
+        player.take(moment.height_m);
+    }
+    Ok((sea, player))
+}
+
+/// Lets the tide go out under a swimmer and a boat on the adapters `physics`
+/// makes and reports how it went, or says what went wrong.
+pub fn check_tide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TideReport, String> {
+    use PlayerActivity::{Boating, OnFoot, Swimming};
+    let mut session = morning(physics())?;
+    walk_to(&mut session, "swimming out", (0.0, SWIM_NORTH_M), 2.0, 60.0)?;
+    session.set(|input| input.forward = 0.0);
+    let afloat = session.status().activity;
+    expect(afloat == Swimming, || {
+        format!("at high water the player should swim, not be {afloat:?}")
+    })?;
+    let (sea, _) = wait_for_low_water(&mut session)?;
+    for (what, told_m, day_m) in [("high", sea.1, DAY_M.0), ("low", sea.0, DAY_M.1)] {
+        expect((told_m - day_m).abs() < LEVEL_SLACK_M, || {
+            format!("{what} water at {told_m:.2} m, not {day_m:.2} m as on the day")
+        })?;
+    }
+    let ashore = session.status().activity;
+    expect(ashore == OnFoot, || {
+        format!("at low water the player should stand on the sand, not be {ashore:?}")
+    })?;
+    let mut frames = session.frames;
+    drop(session);
+
+    let mut session = morning(physics())?;
+    walk_to(
+        &mut session,
+        "swimming to the boat",
+        (0.0, BOAT_NORTH_M),
+        2.0,
+        60.0,
+    )?;
+    session.set(|input| {
+        input.forward = 0.0;
+        input.use_presses += 1;
+    });
+    session.until("getting into the boat", 3.0, |m| m.activity == Boating)?;
+    session.run("settling in the boat", 2.0)?;
+    let (sea, boat) = wait_for_low_water(&mut session)?;
+    let (sea_fell_m, boat_fell_m) = (sea.1 - sea.0, boat.1 - boat.0);
+    expect((boat_fell_m - sea_fell_m).abs() < LEVEL_SLACK_M, || {
+        format!("the sea fell {sea_fell_m:.2} m and the boat {boat_fell_m:.2} m")
+    })?;
+    frames += session.frames;
+
+    Ok(TideReport {
+        high_m: sea.1,
+        low_m: sea.0,
+        boat_fell_m,
+        frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tide_leaves_a_swimmer_on_the_sand_and_lowers_the_boat() {
+        let report = check_tide(|| Box::new(ow_null::NullPhysics::new())).unwrap();
+        assert!(report.boat_fell_m > 2.0, "{report:?}");
+    }
+}

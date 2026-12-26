@@ -1,0 +1,535 @@
+//! From what there is to hear to what the audio port plays.
+//!
+//! Each frame the rest of the module says what sounds and how loud it really
+//! is. The mixer works out what is left of it where the ear is, lets the ear
+//! get used to the loudest of it, and starts, changes and stops the port's
+//! voices to match. Nothing drowned by something louder is played, which is
+//! also what keeps the number of voices down.
+
+use super::radio::{Playing, Receivers};
+use super::scene::{Around, Shut};
+use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, VoiceHandle};
+use ow_sound::{Ear, EarRules, Recipe, clear_below_hz, delay_s, level_at_db, louder_together_db};
+use std::collections::BTreeMap;
+
+/// The most sounds that go on and on at once. The quietest beyond that are
+/// left out.
+const MOST_LOOPS: usize = 26;
+/// The most sounds on their way that are kept.
+const MOST_WAITING: usize = 64;
+/// How long a sound that goes on takes to end when nothing makes it any
+/// more, in seconds.
+const ENDS_S: f32 = 0.25;
+/// How long the ear minds a sound that is played once, in seconds.
+const MINDED_S: f64 = 0.3;
+/// The mixer has done the work of distance by the time it asks for a sound,
+/// so the port is told of distances at which it does none, in metres.
+const NO_FALL_OFF_M: (f32, f32) = (1.0e7, 1.0e9);
+/// What a wall between a sound and the ear takes from it, in decibels, and
+/// the pitch it leaves nothing above, in hertz.
+const BEHIND_WALL: (f32, f32) = (11.0, 900.0);
+/// The same for being indoors with the sound outside or the other way
+/// round, in a vehicle with its windows up, and under water.
+const THROUGH_HOUSE: (f32, f32) = (22.0, 700.0);
+const THROUGH_WINDOWS: (f32, f32) = (14.0, 1_600.0);
+const THROUGH_WATER: (f32, f32) = (26.0, 450.0);
+/// Nothing is between the ear and what is nearer than this, in metres.
+const AT_HAND_M: f64 = 3.0;
+/// How long a line for someone who cannot hear stays, in seconds.
+const CAPTION_S: f64 = 3.0;
+/// The most of them at once.
+const MOST_CAPTIONS: usize = 4;
+/// How loud a sound must come out to be worth a line, as a gain.
+const CAPTION_GAIN: f32 = 0.12;
+/// A sound this share of the way to one side is said to be on it.
+const ASIDE: f64 = 0.35;
+
+/// What makes a sound that goes on: a word for the kind of thing, and which
+/// of them.
+pub(super) type Source = (&'static str, u64);
+
+/// Something that sounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Sounding {
+    pub(super) recipe: Recipe,
+    /// How loud it is a metre away, or where the ear is if it has no place,
+    /// in decibels.
+    pub(super) level_db: f32,
+    /// How fast it is played: 1 as it was made.
+    pub(super) pitch: f32,
+    /// Where it is, in Earth-centred metres, and how fast it moves, in
+    /// metres per second. `None` for what is all around, or the player's
+    /// own.
+    pub(super) from: Option<(DVec3, Vec3)>,
+    pub(super) bus: AudioBus,
+}
+
+impl Sounding {
+    /// A sound as it was made, at a place that stands still.
+    pub(super) fn at(recipe: Recipe, place: DVec3) -> Self {
+        Self {
+            from: Some((place, Vec3::ZERO)),
+            ..Self::here(recipe)
+        }
+    }
+
+    /// A sound of the player's own.
+    pub(super) fn here(recipe: Recipe) -> Self {
+        Self {
+            recipe,
+            level_db: recipe.level_db(),
+            pitch: 1.0,
+            from: None,
+            bus: AudioBus::Effects,
+        }
+    }
+
+    /// What is all around, so loud in decibels.
+    pub(super) fn around(recipe: Recipe, level_db: f32) -> Self {
+        Self {
+            level_db,
+            bus: AudioBus::Ambience,
+            ..Self::here(recipe)
+        }
+    }
+
+    pub(super) fn louder(self, by_db: f32) -> Self {
+        Self {
+            level_db: self.level_db + by_db,
+            ..self
+        }
+    }
+
+    pub(super) fn pitched(self, pitch: f32) -> Self {
+        Self { pitch, ..self }
+    }
+
+    pub(super) fn moving(self, velocity: Vec3) -> Self {
+        Self {
+            from: self.from.map(|(place, _)| (place, velocity)),
+            ..self
+        }
+    }
+}
+
+/// What is left of a sound where the ear is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Arrives {
+    level_db: f32,
+    clear_below_hz: f32,
+    echo: f32,
+}
+
+/// Something heard, in words.
+struct Caption {
+    words: &'static str,
+    side: &'static str,
+    until: f64,
+}
+
+/// Plays what is heard. See the module.
+pub(super) struct Mixer {
+    ear: Ear,
+    /// Whether everything is played in the middle.
+    mono: bool,
+    loaded: BTreeMap<Recipe, Option<SoundHandle>>,
+    /// Loaded when there is a frame to spare, so that the first of each does
+    /// not come late.
+    to_load: Vec<Recipe>,
+    /// Whether a sound has been made ready in this frame.
+    has_loaded: bool,
+    loops: BTreeMap<(Source, Recipe), VoiceHandle>,
+    /// What goes on in this frame.
+    wanted: BTreeMap<(Source, Recipe), Sounding>,
+    /// What is played once, and when its sound sets out, in seconds of the
+    /// mixer's clock.
+    waiting: Vec<(f64, Sounding)>,
+    /// How loud what was started of late is, and until when it is minded.
+    minded: Vec<(f64, f32)>,
+    seconds: f64,
+    rng: SeededRng,
+    captions: Vec<Caption>,
+    /// The radios that play, which are made as they are heard.
+    receivers: Receivers,
+    /// What was played once, and how loud, for tests.
+    #[cfg(test)]
+    pub(super) played: Vec<(Recipe, f32)>,
+    /// How what goes on was last asked for, for tests.
+    #[cfg(test)]
+    pub(super) held: Vec<PlayDesc>,
+}
+
+impl Mixer {
+    /// Hears by other rules. The ear gets used to what is loud anew.
+    pub(super) fn hear_as(&mut self, rules: EarRules, mono: bool) {
+        self.ear = Ear::new(rules);
+        self.mono = mono;
+    }
+
+    pub(super) fn new(rules: EarRules, mono: bool) -> Self {
+        use Recipe::*;
+        Self {
+            ear: Ear::new(rules),
+            mono,
+            loaded: BTreeMap::new(),
+            // The last is made first: what takes longest, while the player
+            // still waits for the world.
+            to_load: vec![
+                Horn,
+                Door,
+                Punch,
+                Splash,
+                Land,
+                StepWet,
+                StepBoards,
+                StepSand,
+                StepGrass,
+                StepPaving,
+                Tyres,
+                EngineHigh,
+                EngineLow,
+                Diesel,
+                Leaves,
+                Breaker,
+                ThunderFar,
+                ThunderNear,
+                Surf,
+                Wind,
+                City,
+                Cheer,
+                Screams,
+                Murmur,
+            ],
+            has_loaded: false,
+            loops: BTreeMap::new(),
+            wanted: BTreeMap::new(),
+            waiting: Vec::new(),
+            minded: Vec::new(),
+            seconds: 0.0,
+            rng: SeededRng::new(0x736f_756e_6473),
+            captions: Vec::new(),
+            receivers: Receivers::default(),
+            #[cfg(test)]
+            played: Vec::new(),
+            #[cfg(test)]
+            held: Vec::new(),
+        }
+    }
+
+    /// Makes a sound ready before the rest that are waiting to be.
+    pub(super) fn wants(&mut self, recipe: Recipe) {
+        self.to_load.push(recipe);
+    }
+
+    /// Makes one sound ready, if any is still waiting to be.
+    pub(super) fn make_ready(&mut self, audio: &mut dyn AudioPort) {
+        self.has_loaded = false;
+        if let Some(recipe) = self.to_load.pop() {
+            let _ = self.sound(audio, recipe, true);
+        }
+    }
+
+    /// Something goes on sounding in this frame. It ends by not being said.
+    pub(super) fn hold(&mut self, source: Source, sounding: Sounding) {
+        self.wanted.insert((source, sounding.recipe), sounding);
+    }
+
+    /// A radio plays in this frame. It ends by not being said.
+    pub(super) fn on_air(&mut self, playing: Playing) {
+        self.receivers.wanted.push(playing);
+    }
+
+    /// What the player's own radio says now, in words, if it speaks.
+    pub(super) fn said(&self) -> Option<&str> {
+        self.receivers.said()
+    }
+
+    /// Something sounds once, a little different each time.
+    pub(super) fn once(&mut self, sounding: Sounding) {
+        let pitch = sounding.pitch * self.rng.range(0.95, 1.05) as f32;
+        self.exactly_once(Sounding { pitch, ..sounding });
+    }
+
+    /// Something sounds once, just as it was made.
+    pub(super) fn exactly_once(&mut self, sounding: Sounding) {
+        if self.waiting.len() < MOST_WAITING {
+            self.waiting.push((self.seconds, sounding));
+        }
+    }
+
+    /// The lines for someone who cannot hear, the newest last.
+    pub(super) fn captions(&self) -> impl Iterator<Item = String> {
+        self.captions
+            .iter()
+            .map(|caption| format!("[{}{}]", caption.words, caption.side))
+    }
+
+    /// The radios that play now.
+    #[cfg(test)]
+    pub(super) fn stations(&self) -> Vec<(super::radio::Set, ow_sound::Station)> {
+        self.receivers.stations()
+    }
+
+    /// How many sounds go on now.
+    #[cfg(test)]
+    pub(super) fn going_on(&self) -> impl Iterator<Item = Recipe> {
+        self.loops.keys().map(|(_, recipe)| *recipe)
+    }
+
+    /// A sound made ready for the port: made now if it must be, but no more
+    /// than one that can wait in a frame.
+    fn sound(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        recipe: Recipe,
+        can_wait: bool,
+    ) -> Option<SoundHandle> {
+        if let Some(loaded) = self.loaded.get(&recipe) {
+            return *loaded;
+        }
+        if can_wait && self.has_loaded {
+            return None;
+        }
+        self.has_loaded = true;
+        // An adapter that cannot take a sound simply stays silent for it.
+        let handle = audio.load_sound(&recipe.wav()).ok();
+        self.loaded.insert(recipe, handle);
+        handle
+    }
+
+    fn arrives(sounding: &Sounding, ear: &Transform, around: &Around) -> Arrives {
+        Self::arriving(sounding.level_db, sounding.from, sounding.bus, ear, around)
+    }
+
+    /// What is left of something so loud a metre away, in decibels.
+    fn arriving(
+        level_db: f32,
+        from: Option<(DVec3, Vec3)>,
+        bus: AudioBus,
+        ear: &Transform,
+        around: &Around,
+    ) -> Arrives {
+        let Some((place, _)) = from else {
+            return Arrives {
+                level_db,
+                clear_below_hz: f32::INFINITY,
+                // One's own steps ring in a hall too.
+                echo: if bus == AudioBus::Effects {
+                    around.echo * 0.5
+                } else {
+                    0.0
+                },
+            };
+        };
+        let away_m = place.distance(ear.translation);
+        let mut level_db = level_at_db(level_db, away_m as f32);
+        let mut clear_hz = clear_below_hz(away_m as f32);
+        if away_m > AT_HAND_M {
+            let between = match around.shut {
+                Shut::Out if around.is_behind_wall(place) => Some(BEHIND_WALL),
+                Shut::Out => None,
+                Shut::House if around.is_behind_wall(place) => Some(THROUGH_HOUSE),
+                Shut::House => None,
+                Shut::Vehicle => Some(THROUGH_WINDOWS),
+                Shut::Water => Some(THROUGH_WATER),
+            };
+            if let Some((takes_db, leaves_hz)) = between {
+                level_db -= takes_db;
+                clear_hz = clear_hz.min(leaves_hz);
+            }
+        }
+        Arrives {
+            level_db,
+            clear_below_hz: clear_hz,
+            // Of what is far off, more comes by way of the walls.
+            echo: (around.echo * (1.0 + (away_m / 40.0).min(1.0) as f32)).min(1.0),
+        }
+    }
+
+    fn desc(&self, sounding: &Sounding, arrives: &Arrives, gain: f32, looped: bool) -> PlayDesc {
+        PlayDesc {
+            position: sounding.from.filter(|_| !self.mono).map(|(place, _)| place),
+            velocity: sounding.from.map_or(Vec3::ZERO, |(_, velocity)| velocity),
+            gain,
+            pitch: sounding.pitch,
+            looped,
+            reference_distance_m: NO_FALL_OFF_M.0,
+            max_distance_m: NO_FALL_OFF_M.1,
+            clear_below_hz: arrives.clear_below_hz,
+            echo: arrives.echo,
+            bus: sounding.bus,
+        }
+    }
+
+    /// Plays this frame.
+    pub(super) fn play(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        ear: &Transform,
+        around: &Around,
+        elapsed_s: f64,
+    ) {
+        let elapsed_s = if elapsed_s.is_finite() {
+            elapsed_s.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.seconds += elapsed_s;
+        self.has_loaded = false;
+        let now = self.seconds;
+
+        // What has come all the way here by now.
+        let mut come = Vec::new();
+        self.waiting.retain(|(since, sounding)| {
+            let way_m = sounding
+                .from
+                .map_or(0.0, |(place, _)| place.distance(ear.translation));
+            let is_here = now - since >= delay_s(way_m);
+            if is_here {
+                come.push(*sounding);
+            }
+            !is_here
+        });
+        let come: Vec<(Sounding, Arrives)> = come
+            .into_iter()
+            .map(|sounding| (sounding, Self::arrives(&sounding, ear, around)))
+            .collect();
+        let going: Vec<((Source, Recipe), Sounding, Arrives)> = std::mem::take(&mut self.wanted)
+            .into_iter()
+            .map(|(key, sounding)| (key, sounding, Self::arrives(&sounding, ear, around)))
+            .collect();
+
+        let on_air: Vec<(Playing, Arrives)> = std::mem::take(&mut self.receivers.wanted)
+            .into_iter()
+            .map(|playing| {
+                let mut arrives =
+                    Self::arriving(playing.level_db, playing.from, AudioBus::Music, ear, around);
+                arrives.clear_below_hz = arrives.clear_below_hz.min(playing.clear_below_hz);
+                (playing, arrives)
+            })
+            .collect();
+
+        self.minded.retain(|(until, _)| *until > now);
+        self.minded.extend(
+            come.iter()
+                .map(|(_, arrives)| (now + MINDED_S, arrives.level_db)),
+        );
+        let loudest_db = going
+            .iter()
+            .map(|(_, _, arrives)| arrives.level_db)
+            .chain(self.minded.iter().map(|(_, level_db)| *level_db))
+            .chain(on_air.iter().map(|(_, arrives)| arrives.level_db))
+            .fold(f32::NEG_INFINITY, louder_together_db);
+        self.ear.hear(loudest_db, elapsed_s as f32);
+
+        self.play_going(audio, going);
+        self.play_radios(audio, on_air, elapsed_s);
+        self.captions.retain(|caption| caption.until > now);
+        for (sounding, arrives) in come {
+            let Some(gain) = self.ear.gain(arrives.level_db) else {
+                continue;
+            };
+            if let Some(sound) = self.sound(audio, sounding.recipe, false) {
+                let _ = audio.play(sound, self.desc(&sounding, &arrives, gain, false));
+            }
+            #[cfg(test)]
+            self.played.push((sounding.recipe, gain));
+            if gain >= CAPTION_GAIN {
+                self.caption(&sounding, ear);
+            }
+        }
+        if !self.has_loaded {
+            self.make_ready(audio);
+        }
+    }
+
+    fn play_radios(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        on_air: Vec<(Playing, Arrives)>,
+        elapsed_s: f64,
+    ) {
+        let heard: Vec<(Playing, PlayDesc)> = on_air
+            .into_iter()
+            .filter_map(|(playing, arrives)| {
+                let gain = self.ear.gain(arrives.level_db)?;
+                let as_sounding = Sounding {
+                    from: playing.from,
+                    bus: AudioBus::Music,
+                    // Only where it is and what it goes to are asked of it.
+                    ..Sounding::here(Recipe::Tick)
+                };
+                let desc = self.desc(&as_sounding, &arrives, gain, false);
+                Some((playing, desc))
+            })
+            .collect();
+        self.receivers.play(audio, &heard, elapsed_s);
+    }
+
+    /// Brings the voices that go on in line with what goes on.
+    fn play_going(
+        &mut self,
+        audio: &mut dyn AudioPort,
+        going: Vec<((Source, Recipe), Sounding, Arrives)>,
+    ) {
+        let mut heard: Vec<(f32, (Source, Recipe), Sounding, Arrives)> = going
+            .into_iter()
+            .filter_map(|(key, sounding, arrives)| {
+                Some((self.ear.gain(arrives.level_db)?, key, sounding, arrives))
+            })
+            .collect();
+        heard.sort_by(|a, b| b.0.total_cmp(&a.0));
+        heard.truncate(MOST_LOOPS);
+        let mut ending = std::mem::take(&mut self.loops);
+        #[cfg(test)]
+        self.held.clear();
+        for (gain, key, sounding, arrives) in heard {
+            let desc = self.desc(&sounding, &arrives, gain, true);
+            #[cfg(test)]
+            self.held.push(desc);
+            if let Some(voice) = ending.remove(&key)
+                && audio.update_voice(voice, desc).is_ok()
+            {
+                self.loops.insert(key, voice);
+                continue;
+            }
+            if let Some(sound) = self.sound(audio, sounding.recipe, true)
+                && let Ok(voice) = audio.play(sound, desc)
+            {
+                self.loops.insert(key, voice);
+            }
+        }
+        for voice in ending.into_values() {
+            let _ = audio.stop(voice, ENDS_S);
+        }
+    }
+
+    fn caption(&mut self, sounding: &Sounding, ear: &Transform) {
+        let Some(words) = sounding.recipe.caption() else {
+            return;
+        };
+        let side = sounding.from.map_or("", |(place, _)| {
+            let way = (place - ear.translation).normalize_or(DVec3::ZERO);
+            let right = way.dot(ear.rotation.rotate(Vec3::X).as_dvec3());
+            if right > ASIDE {
+                ", to the right"
+            } else if right < -ASIDE {
+                ", to the left"
+            } else if way.dot(ear.rotation.rotate(-Vec3::Z).as_dvec3()) < 0.0 {
+                ", behind"
+            } else {
+                ""
+            }
+        });
+        self.captions.retain(|caption| caption.words != words);
+        self.captions.push(Caption {
+            words,
+            side,
+            until: self.seconds + CAPTION_S,
+        });
+        if self.captions.len() > MOST_CAPTIONS {
+            self.captions.remove(0);
+        }
+    }
+}

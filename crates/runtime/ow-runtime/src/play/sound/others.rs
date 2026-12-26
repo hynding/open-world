@@ -1,0 +1,594 @@
+//! Everyone and everything else that moves: traffic, craft, animals,
+//! people, rides.
+
+use super::mixer::{Mixer, Sounding};
+use super::own::{tyres, wash, with_speed};
+use super::radio::Passing;
+use super::scene::{Ride, SoundScene, Underfoot};
+use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use crate::car_mesh::looks_electric;
+use ow_geo::Geodetic;
+use ow_math::{DVec3, SeededRng, Vec3};
+use ow_port_audio::AudioBus;
+use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
+use ow_sound::Recipe;
+use ow_terrain::Ground;
+use std::collections::BTreeMap;
+
+/// How far off anything that moves is listened for, in metres. Loud craft are
+/// heard from further.
+const NEAR_M: f64 = 350.0;
+const FAR_M: f64 = 2_500.0;
+/// How quickly a speed that is worked out from places follows them, in
+/// seconds.
+const STEADIES_S: f64 = 0.15;
+/// Something that is suddenly this much faster was put there, not driven, in
+/// metres per second.
+const TOO_FAST_M_S: f64 = 150.0;
+/// How long a car's engine runs on after it has stopped, in seconds. A
+/// parked one, which has not moved, is silent.
+const RUNS_ON_S: f64 = 60.0;
+/// What has not gone this far from where it was first seen is parked, in
+/// metres. Less than that is settling on its wheels.
+const SET_OFF_M: f64 = 3.0;
+/// A driver changes up at these speeds, in metres per second.
+const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
+/// How fast an engine turns at rest, just after a change up and just before
+/// one, in turns a minute.
+const TURNS: (f32, f32, f32) = (800.0, 1_500.0, 2_900.0);
+/// A bus's diesel turns this much slower.
+const DIESEL_SHARE: f32 = 0.55;
+/// How much faster the siren of a police car goes up and down than that of an
+/// ambulance.
+const YELP: f32 = 1.35;
+/// How much slower that of a fire engine does.
+const WAIL: f32 = 0.78;
+/// How much higher water sounds in a jet than along a hull.
+const HISS: f32 = 1.6;
+/// The same for gas that leaks, and for gas that burns.
+const GAS_HISS: f32 = 2.4;
+const ROARS: f32 = 0.7;
+/// The speeds, in turns a minute, between which a car's low sound gives way
+/// to its high one.
+const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
+/// How far someone goes with each step, in metres, and how far off steps are
+/// heard at all.
+const STRIDE_M: f64 = 0.76;
+const STEPS_WITHIN_M: f64 = 25.0;
+/// How near people have to be to be heard talking, in metres, and how many
+/// of them it takes.
+const TALK_WITHIN_M: f64 = 30.0;
+const TALK_FROM: usize = 3;
+/// How many people the murmur was made of.
+const MURMURING: f32 = 12.0;
+/// How steeply a train has to go up to be on the lift, and down to be over
+/// the top, as the upward part of its way, and how fast the lift can be, in
+/// metres per second.
+const CLIMBS_FROM: f64 = 0.12;
+const DROPS_FROM: f64 = -0.35;
+const LIFT_UP_TO_M_S: f64 = 5.0;
+/// How long after one drop the next is screamed at, in seconds.
+const SCREAMS_EVERY_S: f64 = 6.0;
+/// A gull and a hawk have about these wing spans, in metres; a pelican's is
+/// wider than any and a crow's narrower.
+const PELICAN_FROM_M: f32 = 1.8;
+const CROW_UP_TO_M: f32 = 1.1;
+/// A gull is lighter in colour than this and a hawk darker, 0 to 1.
+const GULL_FROM: f32 = 0.6;
+
+/// A sound and how much of the whole it is.
+type Share = (Sounding, f32);
+
+/// A car's engine at some turns a minute, at a place or as one's own: its
+/// low and its high sound, whichever of them are heard.
+pub(super) fn engine(rpm: f32, from: Option<(DVec3, Vec3)>) -> impl Iterator<Item = Share> {
+    let (low, high) = GIVES_WAY_RPM;
+    let share = ((rpm - low) / (high - low)).clamp(0.0, 1.0);
+    [
+        (Recipe::EngineLow, 1.0 - share),
+        (Recipe::EngineHigh, share),
+    ]
+    .into_iter()
+    .filter(|(_, share)| *share > 0.01)
+    .map(move |(recipe, share)| {
+        // Between the two, both are as loud as the engine is there: it grows
+        // with its speed as the two recipes say.
+        let (slow, fast) = (Recipe::EngineLow, Recipe::EngineHigh);
+        let along = (rpm / slow.made_at()).log2() / (fast.made_at() / slow.made_at()).log2();
+        let level_db = slow.level_db() + (fast.level_db() - slow.level_db()) * along;
+        let sounding = Sounding {
+            level_db: level_db + 10.0 * share.log10(),
+            pitch: rpm / recipe.made_at(),
+            from,
+            ..Sounding::here(recipe)
+        };
+        (sounding, share)
+    })
+}
+
+/// The motor of an electric car at a speed in metres per second: it whines
+/// higher the faster it goes.
+pub(super) fn motor(speed_m_s: f32) -> Sounding {
+    let recipe = Recipe::ElectricMotor;
+    Sounding::here(recipe).pitched((0.6 + 0.4 * speed_m_s / recipe.made_at()).min(2.0))
+}
+
+/// How fast the engine of something in traffic turns at a speed in metres
+/// per second, in turns a minute.
+fn turns_at(speed_m_s: f32) -> f32 {
+    let (idle, after, before) = TURNS;
+    if speed_m_s < 0.5 {
+        return idle;
+    }
+    let gear = GEARS_M_S
+        .windows(2)
+        .find(|gear| speed_m_s < gear[1])
+        .map_or((23.0, 40.0), |gear| (gear[0], gear[1]));
+    let along = ((speed_m_s - gear.0) / (gear.1 - gear.0)).clamp(0.0, 1.0);
+    let from = if gear.0 == 0.0 { idle } else { after };
+    from + (before - from) * along
+}
+
+/// Something that moves, as it was last seen.
+#[derive(Debug, Clone, Copy)]
+struct Mover {
+    at: DVec3,
+    /// Where it was first seen.
+    first: DVec3,
+    velocity: DVec3,
+    /// How long ago it last moved, in seconds, if it has been seen to set
+    /// off.
+    still_s: Option<f64>,
+    /// How far it has gone since its last step, in metres.
+    stride_m: f64,
+    /// How long since it was last screamed on, in seconds.
+    quiet_s: f64,
+    /// The frame it was last seen in.
+    seen: u64,
+}
+
+impl Mover {
+    /// Whether its engine runs.
+    fn runs(&self) -> bool {
+        self.still_s.is_some_and(|still_s| still_s < RUNS_ON_S)
+    }
+}
+
+/// What is remembered of what moves.
+#[derive(Default)]
+pub(super) struct Others {
+    movers: BTreeMap<(bool, u64), Mover>,
+    frame: u64,
+    /// The time everyone shares at the frame before, in seconds.
+    before_s: Option<f64>,
+}
+
+/// How often an animal calls and how likely it is to at each chance.
+struct Calls {
+    recipe: Recipe,
+    every_s: f64,
+    chance: f64,
+}
+
+fn calls(recipe: Recipe, every_s: f64, chance: f64) -> Option<Calls> {
+    Some(Calls {
+        recipe,
+        every_s,
+        chance,
+    })
+}
+
+/// Whether an animal calls between two moments of the time everyone shares.
+/// It follows from who it is and the time alone, so that everyone near by
+/// hears the same call.
+fn calls_between(id: NetId, before_s: f64, now_s: f64, calls: &Calls) -> bool {
+    let turn = (now_s / calls.every_s).floor();
+    let mut rng = SeededRng::new(id.0).fork(turn as u64);
+    let at_s = (turn + rng.range(0.0, 0.95)) * calls.every_s;
+    rng.next_f64() < calls.chance && (before_s..now_s).contains(&at_s)
+}
+
+impl Others {
+    fn follow(&mut self, key: (bool, u64), at: DVec3, elapsed_s: f64) -> Mover {
+        let frame = self.frame;
+        let mover = self.movers.entry(key).or_insert(Mover {
+            at,
+            first: at,
+            velocity: DVec3::ZERO,
+            still_s: None,
+            stride_m: 0.0,
+            quiet_s: SCREAMS_EVERY_S,
+            seen: frame,
+        });
+        mover.seen = frame;
+        mover.quiet_s += elapsed_s;
+        if elapsed_s > 1e-6 {
+            let went = (at - mover.at) / elapsed_s;
+            if went.length() < TOO_FAST_M_S {
+                let share = 1.0 - (-elapsed_s / STEADIES_S).exp();
+                mover.velocity += (went - mover.velocity) * share;
+            }
+            mover.at = at;
+        }
+        let speed = mover.velocity.length();
+        mover.stride_m += speed * elapsed_s;
+        let has_set_off = mover.still_s.is_some() || at.distance(mover.first) > SET_OFF_M;
+        if speed > 0.5 && has_set_off {
+            mover.still_s = Some(0.0);
+        } else if let Some(still_s) = &mut mover.still_s {
+            *still_s += elapsed_s;
+        }
+        *mover
+    }
+
+    /// Sounds all of it, and says which cars go by.
+    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) -> Vec<Passing> {
+        let mut passing = Vec::new();
+        self.frame += 1;
+        let before_s = self.before_s.replace(scene.seconds);
+        let ear = scene.ear.translation;
+        let mut talking: Vec<DVec3> = Vec::new();
+        for entity in &scene.snapshot.entities {
+            let Appearance::Figure {
+                kind, size, color, ..
+            } = &entity.appearance
+            else {
+                continue;
+            };
+            let at = entity.transform.translation;
+            let away_m = at.distance(ear);
+            let is_loud = matches!(
+                kind,
+                StandIn::Plane
+                    | StandIn::Seaplane
+                    | StandIn::Jetpacker
+                    | StandIn::HelicopterRunning
+            );
+            if entity.id == scene.own || away_m > if is_loud { FAR_M } else { NEAR_M } {
+                continue;
+            }
+            let mover = self.follow((false, entity.id.0), at, scene.elapsed_s);
+            if *kind == StandIn::Car && mover.runs() {
+                passing.push(Passing {
+                    car: entity.id,
+                    at,
+                    velocity: mover.velocity.as_vec3(),
+                    away_m,
+                });
+            }
+            match kind {
+                StandIn::Person if away_m < TALK_WITHIN_M => {
+                    talking.push(at);
+                    if away_m < STEPS_WITHIN_M {
+                        self.steps(entity, &mover, scene, mixer);
+                    }
+                }
+                _ => vehicle(entity, *kind, *size, &mover, scene, mixer),
+            }
+            if let Some(calls) = calls_of(*kind, *size, *color, &mover, scene)
+                && let Some(before_s) = before_s
+                && calls_between(entity.id, before_s, scene.seconds, &calls)
+            {
+                mixer.once(Sounding::at(calls.recipe, at));
+            }
+        }
+        if talking.len() >= TALK_FROM {
+            let middle = talking.iter().fold(DVec3::ZERO, |sum, at| sum + *at);
+            let middle = middle / talking.len() as f64;
+            let many_db = 10.0 * (talking.len() as f32 / MURMURING).log10();
+            mixer.hold(
+                ("talk", 0),
+                Sounding {
+                    bus: AudioBus::Ambience,
+                    ..Sounding::at(Recipe::Murmur, middle).louder(many_db)
+                },
+            );
+        }
+        self.rides(scene, mixer);
+        let frame = self.frame;
+        self.movers.retain(|_, mover| mover.seen == frame);
+        passing
+    }
+
+    fn steps(
+        &mut self,
+        entity: &ReplicatedEntity,
+        mover: &Mover,
+        scene: &SoundScene<'_>,
+        mixer: &mut Mixer,
+    ) {
+        if mover.stride_m < STRIDE_M || mover.velocity.length() < 0.4 {
+            return;
+        }
+        if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
+            held.stride_m = 0.0;
+        }
+        // What is under the player is mostly under those around them.
+        let recipe = match scene.around.underfoot {
+            Underfoot::Boards => Recipe::StepBoards,
+            Underfoot::Sand => Recipe::StepSand,
+            Underfoot::Grass => Recipe::StepGrass,
+            Underfoot::Paving => Recipe::StepPaving,
+        };
+        mixer.once(Sounding::at(recipe, mover.at));
+    }
+
+    /// The rides near by.
+    fn rides(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        for (index, ride) in scene.rides.iter().enumerate() {
+            let source = ("ride", index as u64);
+            match ride {
+                Ride::Wheel(hub, rate_rad_s) => {
+                    if rate_rad_s.abs() > 2e-3 {
+                        mixer.hold(source, Sounding::at(Recipe::BigWheel, *hub));
+                    }
+                }
+                Ride::Train(at) => {
+                    let mover = self.follow((true, index as u64), *at, scene.elapsed_s);
+                    let speed = mover.velocity.length();
+                    if speed < 0.3 {
+                        continue;
+                    }
+                    let climb = mover.velocity.dot(at.normalize_or(DVec3::Y)) / speed;
+                    let velocity = mover.velocity.as_vec3();
+                    if climb > CLIMBS_FROM && speed < LIFT_UP_TO_M_S {
+                        mixer.hold(source, Sounding::at(Recipe::Lift, *at).moving(velocity));
+                        continue;
+                    }
+                    let recipe = Recipe::Coaster;
+                    let fast = speed as f32;
+                    mixer.hold(
+                        source,
+                        Sounding::at(recipe, *at)
+                            .moving(velocity)
+                            .louder(with_speed(recipe, fast, 30.0))
+                            .pitched((fast / recipe.made_at()).powf(0.5).clamp(0.4, 1.6)),
+                    );
+                    if climb < DROPS_FROM && mover.quiet_s > SCREAMS_EVERY_S {
+                        mixer.once(Sounding::at(Recipe::Screams, *at).moving(velocity));
+                        if let Some(held) = self.movers.get_mut(&(true, index as u64)) {
+                            held.quiet_s = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What goes on sounding of something that is driven or flown.
+fn vehicle(
+    entity: &ReplicatedEntity,
+    kind: StandIn,
+    size: Vec3,
+    mover: &Mover,
+    scene: &SoundScene<'_>,
+    mixer: &mut Mixer,
+) {
+    let id = entity.id.0;
+    let velocity = mover.velocity.as_vec3();
+    let speed = velocity.length();
+    let from = Some((entity.transform.translation, velocity));
+    let wetness = scene.status.weather.wetness;
+    let runs = mover.runs();
+    let mut hold = |what: &'static str, sounding: Sounding| {
+        mixer.hold((what, id), Sounding { from, ..sounding });
+    };
+    match kind {
+        StandIn::Car if runs => {
+            if looks_electric(size) {
+                hold("engine", motor(speed));
+            } else {
+                for (sounding, _) in engine(turns_at(speed), from) {
+                    hold("engine", sounding);
+                }
+            }
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+        }
+        StandIn::Bus if runs => {
+            let recipe = Recipe::Diesel;
+            let pitch = turns_at(speed * 1.4) * DIESEL_SHARE / recipe.made_at();
+            let work_db = if speed > 0.5 { 0.0 } else { -8.0 };
+            hold(
+                "engine",
+                Sounding::here(recipe).louder(work_db).pitched(pitch),
+            );
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres.louder(3.0));
+            }
+        }
+        StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere
+            if runs || kind != StandIn::PoliceCar =>
+        {
+            for (sounding, _) in engine(turns_at(speed), from) {
+                hold("engine", sounding);
+            }
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+            if kind == StandIn::PoliceCarHurrying {
+                hold("siren", Sounding::here(Recipe::Siren).pitched(YELP));
+            }
+        }
+        StandIn::FireEngine | StandIn::FireEngineHurrying | StandIn::FireEngineThere
+            if runs || kind != StandIn::FireEngine =>
+        {
+            let pitch = turns_at(speed) * DIESEL_SHARE / Recipe::Diesel.made_at();
+            hold("engine", Sounding::here(Recipe::Diesel).pitched(pitch));
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres.louder(3.0));
+            }
+            if kind == StandIn::FireEngineHurrying {
+                hold(
+                    "siren",
+                    Sounding::here(Recipe::Siren).louder(2.0).pitched(WAIL),
+                );
+            }
+        }
+        StandIn::SnakeRattling => hold("rattle", Sounding::here(Recipe::Rattle)),
+        StandIn::BrokenHydrant => hold(
+            "hydrant",
+            Sounding::here(Recipe::HullWash).pitched(HISS).louder(6.0),
+        ),
+        StandIn::GasLeak => hold(
+            "gas",
+            Sounding::here(Recipe::HullWash)
+                .pitched(GAS_HISS)
+                .louder(-3.0),
+        ),
+        StandIn::GasFlame => hold(
+            "gas",
+            Sounding::here(Recipe::HullWash).pitched(ROARS).louder(4.0),
+        ),
+        StandIn::Hosing => hold("hose", Sounding::here(Recipe::HullWash).pitched(HISS)),
+        StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere
+            if runs || kind != StandIn::Ambulance =>
+        {
+            let pitch = turns_at(speed * 1.2) * DIESEL_SHARE / Recipe::Diesel.made_at();
+            hold(
+                "engine",
+                Sounding::here(Recipe::Diesel).louder(-4.0).pitched(pitch),
+            );
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
+                hold("tyres", tyres);
+            }
+            if kind == StandIn::AmbulanceHurrying {
+                hold("siren", Sounding::here(Recipe::Siren));
+            }
+        }
+        // The hum of its motors, and its wheels on the rails.
+        StandIn::Tram if runs => {
+            let pitch = 0.6 + 0.8 * (speed / 16.0).min(1.0);
+            hold(
+                "engine",
+                Sounding::here(Recipe::Thrusters).louder(4.0).pitched(pitch),
+            );
+            if let Some(wheels) = tyres(speed, 0.0, Ground::Paved) {
+                hold("tyres", wheels.louder(6.0));
+            }
+        }
+        StandIn::Bike if runs && size.x >= MOTORCYCLE_FROM_M => {
+            let recipe = Recipe::Motorcycle;
+            hold(
+                "engine",
+                Sounding::here(recipe).pitched(turns_at(speed) * 1.3 / recipe.made_at()),
+            );
+        }
+        StandIn::Bike if speed > 0.8 => {
+            let recipe = Recipe::Freewheel;
+            hold(
+                "engine",
+                Sounding::here(recipe).pitched((speed / recipe.made_at()).clamp(0.3, 2.0)),
+            );
+        }
+        StandIn::Plane | StandIn::Seaplane if runs => {
+            let pitch = 0.75 + 0.35 * (speed / 50.0).min(1.0);
+            hold("engine", Sounding::here(Recipe::Propeller).pitched(pitch));
+        }
+        StandIn::HelicopterRunning => hold("engine", Sounding::here(Recipe::Rotor)),
+        StandIn::Boat if runs => {
+            let pitch = 0.45 + 0.75 * (speed / 14.0).min(1.0);
+            hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
+            hold("wash", wash(speed));
+        }
+        StandIn::JetSki if runs => {
+            let pitch = 0.6 + 1.0 * (speed / 25.0).min(1.0);
+            hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
+            hold("wash", wash(speed));
+        }
+        StandIn::Jetpacker => hold("engine", Sounding::here(Recipe::Jet)),
+        StandIn::Submersible if runs => hold("engine", Sounding::here(Recipe::Thrusters)),
+        StandIn::Flier => hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0)),
+        StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
+        StandIn::Surfer | StandIn::Dinghy => hold("wash", wash(speed)),
+        _ => {}
+    }
+}
+
+/// Whether a whale of a size in metres whose underside is at `at` has its back
+/// out of the sea.
+fn whale_is_up(at: DVec3, size: Vec3) -> bool {
+    Geodetic::from_ecef(at).height_m + f64::from(size.y) > 0.0
+}
+
+/// The voice of an animal, if it is one that has any now.
+fn calls_of(
+    kind: StandIn,
+    size: Vec3,
+    color: [f32; 4],
+    mover: &Mover,
+    scene: &SoundScene<'_>,
+) -> Option<Calls> {
+    let by_day = scene.sun_rad > 0.0;
+    match kind {
+        // Pelicans hardly ever make a sound once they are grown.
+        StandIn::Bird if size.x > PELICAN_FROM_M || !by_day => None,
+        StandIn::Bird if size.x < CROW_UP_TO_M => calls(Recipe::Crow, 11.0, 0.25),
+        StandIn::Bird if color[1] > GULL_FROM => calls(Recipe::Gull, 8.0, 0.5),
+        StandIn::Bird => calls(Recipe::Hawk, 28.0, 0.5),
+        StandIn::Dog => calls(Recipe::Bark, 14.0, 0.35),
+        StandIn::Coyote if !by_day => calls(Recipe::Howl, 40.0, 0.5),
+        // A deer snorts when it runs from something.
+        StandIn::Deer if mover.velocity.length() > 5.0 => calls(Recipe::Snort, 3.0, 0.5),
+        StandIn::Dolphin if scene.status.activity == PlayerActivity::Diving => {
+            calls(Recipe::DolphinWhistle, 5.0, 0.6)
+        }
+        StandIn::Dolphin => calls(Recipe::DolphinBlow, 12.0, 0.6),
+        // It is heard breathing only while its back is out of the water.
+        StandIn::Whale if whale_is_up(mover.at, size) => calls(Recipe::WhaleBlow, 7.0, 0.2),
+        StandIn::SeaLion => calls(Recipe::SeaLionBark, 14.0, 0.5),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_climbs_through_each_gear_and_drops_at_the_change() {
+        assert_eq!(turns_at(0.0), TURNS.0);
+        assert!(turns_at(4.9) > 2_800.0);
+        assert!((1_500.0..1_600.0).contains(&turns_at(5.1)));
+        assert!(turns_at(60.0) <= TURNS.2);
+    }
+
+    #[test]
+    fn an_engine_is_as_loud_between_its_two_sounds_as_on_either_side() {
+        let level_db = |rpm: f32| {
+            engine(rpm, None)
+                .map(|(sounding, _)| sounding.level_db)
+                .fold(f32::NEG_INFINITY, ow_sound::louder_together_db)
+        };
+        let mut last = level_db(800.0);
+        for step in 9..60 {
+            let next = level_db(step as f32 * 100.0);
+            assert!(next > last && next < last + 2.0, "{step}: {last} to {next}");
+            last = next;
+        }
+        for (sounding, _) in engine(2_600.0, None) {
+            assert!((0.5..2.0).contains(&sounding.pitch), "{sounding:?}");
+        }
+    }
+
+    #[test]
+    fn an_animal_calls_now_and_then_at_the_same_moments_for_everyone() {
+        let calls = calls(Recipe::Gull, 8.0, 0.5).unwrap();
+        let heard = |step_s: f64| {
+            let steps = (800.0 / step_s) as u32;
+            (1..=steps)
+                .filter(|step| {
+                    let now = f64::from(*step) * step_s;
+                    calls_between(NetId(7), now - step_s, now, &calls)
+                })
+                .count()
+        };
+        let times = heard(1.0 / 60.0);
+        assert!((25..75).contains(&times), "{times}");
+        // A client that draws half as often hears no fewer, but for one that
+        // falls between two turns.
+        assert!(times.abs_diff(heard(1.0 / 30.0)) <= 2);
+    }
+}

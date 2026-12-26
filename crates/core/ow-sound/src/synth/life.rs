@@ -1,0 +1,384 @@
+//! What lives: animals and people.
+
+use crate::tape::{AH, EE, EH, Mouth, OH, OO, Tape, scattered};
+use ow_math::SeededRng;
+use std::f32::consts::{PI, TAU};
+
+/// Rising and falling over some seconds.
+fn hump(t: f32, seconds: f32) -> f32 {
+    (PI * (t / seconds).clamp(0.0, 1.0)).sin()
+}
+
+pub(super) fn crickets() -> Tape {
+    // Each chirps two or three times a second, three rubs to a chirp.
+    let seconds = 6.0;
+    let mut out = Tape::blank(seconds);
+    for (one, (hz, chirps, loud)) in [
+        (4_350.0, 13, 1.0),
+        (4_620.0, 14, 0.7),
+        (4_480.0, 12, 0.45),
+        (4_900.0, 15, 0.3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rub = Tape::tone(0.022, move |_| hz, &[1.0, 0.12]).shaped(|t| hump(t, 0.022));
+        for chirp in 0..chirps {
+            let at = (chirp as f32 + one as f32 * 0.23) * seconds / chirps as f32;
+            for rubs in 0..3 {
+                out = out.round(&rub, at + rubs as f32 * 0.038, loud);
+            }
+        }
+    }
+    out.with(
+        &Tape::noise(seconds + 0.3, 501)
+            .band(5_200.0, 3.0)
+            .seamless(0.3),
+        0.03,
+    )
+}
+
+/// How many times a second the throat of a tree frog beats.
+const FROG_HZ: f32 = 88.0;
+
+pub(super) fn frogs() -> Tape {
+    // Pacific tree frogs: two syllables, the second longer and rising, and each frog in
+    // the gaps of the others.
+    let seconds = 6.0;
+    let mut out = Tape::blank(seconds);
+    for (one, (hz, calls, loud)) in [
+        (2_250.0, 7, 1.0),
+        (2_420.0, 6, 0.75),
+        (2_080.0, 7, 0.5),
+        (2_560.0, 5, 0.35),
+        (2_330.0, 8, 0.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let syllable = |long: f32, rises: f32| {
+            Tape::tone(long, move |t| hz * (1.0 + rises * t / long), &[1.0, 0.1])
+                .shaped(move |t| hump(t, long) * (PI * FROG_HZ * t).sin().powi(2))
+        };
+        let (first, second) = (syllable(0.09, 0.02), syllable(0.17, 0.12));
+        for call in 0..calls {
+            let at = (call as f32 + one as f32 * 0.31) * seconds / calls as f32;
+            out = out.round(&first, at, loud * 0.8);
+            out = out.round(&second, at + 0.13, loud);
+        }
+    }
+    out
+}
+
+/// How many times a second the tail of a rattlesnake goes.
+const RATTLES_HZ: f32 = 56.0;
+
+pub(super) fn rattle() -> Tape {
+    // Hollow rings that knock together too fast to tell apart.
+    let seconds = 2.0;
+    Tape::noise(seconds + 0.25, 581)
+        .band(7_200.0, 1.1)
+        .shaped(|t| 0.25 + 0.75 * (t * RATTLES_HZ * std::f32::consts::PI).sin().powi(2))
+        .shaped(|t| 1.0 + 0.12 * (t * std::f32::consts::TAU * 1.5).sin())
+        .seamless(0.25)
+}
+
+/// A call that goes from one pitch to another by way of a third.
+fn call(seconds: f32, hz: [f32; 3], overtones: &[f32], rough: f32, seed: u64) -> Tape {
+    let pitch = move |t: f32| {
+        let share = t / seconds;
+        let (a, b) = if share < 0.35 {
+            (hz[0], hz[1])
+        } else {
+            (hz[1], hz[2])
+        };
+        let within = if share < 0.35 {
+            share / 0.35
+        } else {
+            (share - 0.35) / 0.65
+        };
+        a + (b - a) * within
+    };
+    Tape::tone(seconds, pitch, overtones)
+        .with(
+            &Tape::noise(seconds, seed).sweeping(move |t| pitch(t) * 2.0, 3.0),
+            rough,
+        )
+        .shaped(|t| hump(t, seconds).sqrt())
+}
+
+pub(super) fn gull() -> Tape {
+    // A long cry and then quicker ones, each falling.
+    let mut out = Tape::blank(2.4);
+    let mut at = 0.0;
+    for (index, seconds) in [0.55, 0.3, 0.26, 0.24, 0.24].into_iter().enumerate() {
+        let high = 1.0 - 0.05 * index as f32;
+        let cry = call(
+            seconds,
+            [1_050.0 * high, 1_550.0 * high, 1_000.0 * high],
+            &[0.8, 1.0, 0.6, 0.3, 0.15],
+            0.35,
+            510 + index as u64,
+        );
+        out = out.with_at(&cry, at, 1.0 - 0.1 * index as f32);
+        at += seconds + 0.09;
+    }
+    out
+}
+
+pub(super) fn crow() -> Tape {
+    let caw = |seed: u64| {
+        Tape::tone(
+            0.32,
+            |t| 470.0 - 120.0 * t,
+            &[0.4, 0.8, 1.0, 0.9, 0.6, 0.4, 0.2],
+        )
+        .with(&Tape::noise(0.32, seed).band(1_500.0, 1.0), 1.6)
+        .shaped(|t| hump(t, 0.32).sqrt() * (0.6 + 0.4 * (TAU * 68.0 * t).sin()))
+    };
+    Tape::blank(1.5)
+        .with(&caw(521), 1.0)
+        .with_at(&caw(522), 0.52, 0.9)
+        .with_at(&caw(523), 1.05, 0.8)
+}
+
+pub(super) fn hawk() -> Tape {
+    // One hoarse scream that falls away.
+    Tape::tone(1.9, |t| 2_900.0 - 480.0 * t, &[1.0, 0.45, 0.15])
+        .with(
+            &Tape::noise(1.9, 531).sweeping(|t| 3_100.0 - 450.0 * t, 1.6),
+            1.6,
+        )
+        .shaped(|t| (t / 0.08).min(1.0) * (1.0 - t / 1.9).powf(0.7))
+}
+
+pub(super) fn songbird() -> Tape {
+    // Three clear notes, a trill, and a flourish.
+    let note = |seconds: f32, from: f32, to: f32| {
+        Tape::tone(
+            seconds,
+            move |t| from + (to - from) * t / seconds,
+            &[1.0, 0.06],
+        )
+        .shaped(move |t| hump(t, seconds))
+    };
+    let mut out = Tape::blank(2.4);
+    for (at, seconds, from, to) in [
+        (0.0, 0.14, 3_600.0, 3_500.0),
+        (0.22, 0.14, 3_600.0, 3_500.0),
+        (0.44, 0.16, 4_700.0, 4_300.0),
+        (1.42, 0.12, 3_300.0, 5_200.0),
+        (1.58, 0.2, 5_200.0, 3_800.0),
+        (1.86, 0.1, 4_100.0, 4_900.0),
+    ] {
+        out = out.with_at(&note(seconds, from, to), at, 1.0);
+    }
+    let trill = note(0.04, 5_300.0, 4_300.0);
+    for at in 0..12 {
+        out = out.with_at(&trill, 0.7 + at as f32 * 0.055, 0.8);
+    }
+    out
+}
+
+pub(super) fn bark() -> Tape {
+    let one = |seed: u64| {
+        Tape::voice(
+            0.19,
+            |t| 330.0 + 260.0 * hump(t, 0.13) - 500.0 * t,
+            (EH, AH),
+            1.2,
+            seed,
+        )
+        .struck(0.012, 0.055)
+        .driven(3.0)
+    };
+    Tape::blank(0.8)
+        .with(&one(541), 1.0)
+        .with_at(&one(542), 0.34, 0.9)
+}
+
+pub(super) fn howl() -> Tape {
+    // It climbs, holds, and slides off; then a few yips.
+    let long = Tape::tone(
+        3.0,
+        |t| {
+            let climb = 480.0 + 560.0 * (t / 0.7).min(1.0);
+            let slide = 330.0 * ((t - 1.9) / 1.1).clamp(0.0, 1.0);
+            climb - slide + 9.0 * (TAU * 5.2 * t).sin()
+        },
+        &[1.0, 0.35, 0.12, 0.05],
+    )
+    .shaped(|t| (t / 0.25).min(1.0) * ((3.0 - t) / 0.6).min(1.0));
+    let yip = call(0.16, [620.0, 1_250.0, 760.0], &[1.0, 0.5, 0.2], 0.1, 551);
+    let mut out = Tape::blank(4.4).with(&long, 1.0);
+    for (at, loud) in [(3.15, 0.8), (3.45, 0.7), (3.68, 0.8), (4.0, 0.5)] {
+        out = out.with_at(&yip, at, loud);
+    }
+    out
+}
+
+pub(super) fn snort() -> Tape {
+    Tape::noise(0.5, 561)
+        .band(1_700.0, 0.6)
+        .struck(0.012, 0.09)
+        .with(&Tape::noise(0.5, 562).low(400.0).struck(0.004, 0.03), 0.8)
+}
+
+pub(super) fn dolphin_whistle() -> Tape {
+    Tape::tone(
+        1.0,
+        |t| 7_600.0 + 3_300.0 * (TAU * 1.5 * t).sin() + 1_400.0 * t,
+        &[1.0],
+    )
+    .shaped(|t| hump(t, 1.0).sqrt())
+}
+
+pub(super) fn dolphin_blow() -> Tape {
+    Tape::noise(0.9, 571)
+        .band(2_400.0, 0.45)
+        .struck(0.03, 0.13)
+        .with_at(
+            &Tape::noise(0.4, 572).band(1_300.0, 0.7).struck(0.12, 0.05),
+            0.35,
+            0.35,
+        )
+}
+
+pub(super) fn sea_lion_bark() -> Tape {
+    // Hoarse, lower than a dog, and never only once.
+    let one = |seed: u64| {
+        Tape::voice(
+            0.26,
+            |t| 210.0 + 90.0 * hump(t, 0.2) - 160.0 * t,
+            (OH, AH),
+            1.6,
+            seed,
+        )
+        .struck(0.02, 0.09)
+        .driven(4.0)
+    };
+    Tape::blank(2.0)
+        .with(&one(573), 1.0)
+        .with_at(&one(574), 0.42, 0.9)
+        .with_at(&one(575), 0.85, 1.0)
+        .with_at(&one(576), 1.3, 0.8)
+}
+
+pub(super) fn whale_blow() -> Tape {
+    Tape::noise(2.4, 577)
+        .band(900.0, 0.5)
+        .struck(0.08, 0.5)
+        .with(&Tape::noise(2.4, 578).low(350.0).struck(0.05, 0.3), 0.7)
+}
+
+/// One syllable of someone's talk.
+fn syllable(hz: f32, mouths: (Mouth, Mouth), seed: u64) -> Tape {
+    Tape::voice(0.2, move |t| hz * (1.06 - 0.5 * t), mouths, 0.25, seed).shaped(|t| hump(t, 0.2))
+}
+
+pub(super) fn murmur() -> Tape {
+    // A dozen people, none of whom can be made out.
+    let seconds = 9.0;
+    let mouths = [AH, OH, EE, EH, OO];
+    let mut rng = SeededRng::new(581);
+    let mut out = Tape::blank(seconds);
+    for one in 0..12_u64 {
+        let low = one % 2 == 0;
+        let hz = if low {
+            rng.range(95.0, 135.0)
+        } else {
+            rng.range(180.0, 235.0)
+        } as f32;
+        // Each has a few syllables of their own, said over and over in a
+        // different order.
+        let said: Vec<Tape> = (0..4)
+            .map(|at| {
+                let from = mouths[(rng.next_u64() % 5) as usize];
+                let to = mouths[(rng.next_u64() % 5) as usize];
+                let lilt = rng.range(0.9, 1.15) as f32;
+                syllable(hz * lilt, (from, to), 590 + one * 8 + at)
+            })
+            .collect();
+        let near = rng.range(0.4, 1.0) as f32;
+        let mut at = rng.range(0.0, 1.0) as f32;
+        while at < seconds {
+            for _ in 0..3 + rng.next_u64() % 7 {
+                let which = (rng.next_u64() % 4) as usize;
+                out = out.round(&said[which], at, near * rng.range(0.6, 1.1) as f32);
+                at += rng.range(0.15, 0.24) as f32;
+            }
+            at += rng.range(0.3, 1.8) as f32;
+        }
+    }
+    let feet = Tape::noise(seconds + 0.5, 691)
+        .band(900.0, 0.5)
+        .seamless(0.5);
+    out.with(&feet, 0.05)
+}
+
+pub(super) fn oof() -> Tape {
+    Tape::voice(0.42, |t| 165.0 - 130.0 * t, (AH, OO), 1.4, 701).struck(0.02, 0.1)
+}
+
+pub(super) fn yelp() -> Tape {
+    Tape::voice(
+        0.5,
+        |t| 420.0 + 420.0 * hump(t, 0.4) - 160.0 * t,
+        (AH, EH),
+        0.3,
+        711,
+    )
+    .shaped(|t| (t / 0.03).min(1.0) * (1.0 - t / 0.5).powf(0.6))
+}
+
+pub(super) fn screams() -> Tape {
+    let mut out = Tape::blank(3.2);
+    for (index, (at, hz, seconds)) in [
+        (0.0, 720.0, 2.6),
+        (0.12, 890.0, 2.3),
+        (0.3, 640.0, 2.7),
+        (0.45, 1_020.0, 1.9),
+        (0.2, 330.0, 2.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let one = Tape::voice(
+            seconds,
+            move |t| {
+                let slide = 1.0 + 0.22 * hump(t, seconds) - 0.1 * t / seconds;
+                hz * slide * (1.0 + 0.018 * (TAU * 6.3 * t + index as f32).sin())
+            },
+            (AH, EH),
+            0.5,
+            720 + index as u64,
+        )
+        .shaped(move |t| (t / 0.1).min(1.0) * ((seconds - t) / 0.7).min(1.0));
+        out = out.with_at(&one, at, 1.0);
+    }
+    out
+}
+
+pub(super) fn cheer() -> Tape {
+    let mut out = Tape::blank(2.4);
+    let mut rng = SeededRng::new(731);
+    for one in 0..7 {
+        let hz = rng.range(190.0, 460.0) as f32;
+        let shout = Tape::voice(
+            1.3,
+            move |t| hz * (1.0 + 0.25 * hump(t, 1.3)),
+            if one % 2 == 0 { (OO, AH) } else { (EH, AH) },
+            0.5,
+            740 + one,
+        )
+        .shaped(|t| hump(t, 1.3).sqrt());
+        out = out.with_at(&shout, rng.range(0.0, 0.5) as f32, 0.7);
+    }
+    let clap = Tape::noise(0.04, 751)
+        .band(1_400.0, 1.2)
+        .struck(0.001, 0.008);
+    for (at, size) in scattered(1.9, 26.0, 752) {
+        out = out.with_at(&clap, 0.3 + at, 1.2 * (0.4 + size));
+    }
+    out
+}
