@@ -6,6 +6,7 @@
 //! columns, as many as are up so far, a crane over the taller ones and a
 //! hoarding around it all.
 
+use crate::lights::STREET_LIGHTS_FROM_LEVEL;
 use crate::polygon::{holds_point, signed_area_m2};
 use crate::tile::{
     Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
@@ -13,7 +14,7 @@ use crate::tile::{
 };
 
 /// One in this many of the buildings that could be is a building site.
-const ONE_IN: u64 = 60;
+const ONE_IN: u64 = 12;
 /// How high such a building is to be, least and most, in metres.
 const HEIGHT_M: (f32, f32) = (9.0, 60.0);
 /// How much ground it covers, least and most, in square metres.
@@ -39,7 +40,7 @@ const GROUND_FROM_M: f64 = 60.0;
 /// metres.
 const LEVEL_WITHIN_M: f64 = 1.5;
 /// A building to be this high has a crane, in metres.
-const CRANE_FROM_M: f32 = 13.0;
+const CRANE_FROM_M: f32 = 11.0;
 /// How far over the finished roof the arm of a crane is, in metres.
 const CRANE_OVER_M: f32 = 9.0;
 /// How wide its mast and its arm are, in metres.
@@ -300,7 +301,8 @@ fn beam(
 }
 
 /// Makes building sites of a few of the buildings in a tile, the same ones
-/// whoever reads it. A site keeps its building's place in the list, as its
+/// whoever reads it. Coarser tiles do not say which are in use, so in those
+/// every building is whole. A site keeps its building's place in the list, as its
 /// lowest floor, and the rest of it is added at the end. Returns how many
 /// there are.
 pub fn begin_sites(tile: &mut BuiltTile) -> usize {
@@ -308,6 +310,9 @@ pub fn begin_sites(tile: &mut BuiltTile) -> usize {
 }
 
 fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
+    if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
+        return 0;
+    }
     let chosen: Vec<Chosen> = (0..tile.buildings.len())
         .filter_map(|index| choose(tile, index, one_in))
         .collect();
@@ -371,7 +376,7 @@ mod tests {
         let origin = GeoPoint::new(-118.49, 34.01);
         let plan = Plan::at(origin);
         let at = |east: f64, north: f64| plan.point((east, north));
-        let id = ow_geo::TileId::containing(14, 34.01_f64.to_radians(), (-118.49_f64).to_radians());
+        let id = ow_geo::TileId::containing(15, 34.01_f64.to_radians(), (-118.49_f64).to_radians());
         let mut tile = BuiltTile::empty(id);
         tile.buildings.push(Building {
             footprint: vec![at(0.0, 0.0), at(0.0, 30.0), at(20.0, 30.0), at(20.0, 0.0)],

@@ -10,10 +10,11 @@ being built.
 
 ## Decision
 
-- As a built tile is read, about one in sixty of its larger plain buildings
-  becomes a building site. Which ones follows from where they stand, so that the
+- As a built tile is read, about one in twelve of its larger plain
+  buildings that are free to become a building site, seventeen in the first
+  region. Which ones follows from where they stand, so that the
   server and every client choose the same and nothing is sent.
-- Buildings in use are left alone: any with a shop, a name on the map, a landing
+- Buildings in use are not free to: any with a shop, a name on the map, a landing
   place or a neighbour joined on, and any whose hoarding would come within four
   metres of a street or stand on a slope.
 - A site is made of what tiles already hold. Its floors and its crane are decks
@@ -26,6 +27,6 @@ being built.
 
 - Built tiles do not change and need no rebuilding.
 - These places are invented, not reported. `ONE_IN` in `works.rs` sets how many.
-- A tile for far away holds fewer shops and names, so that now and then a
-  building looks unfinished from afar and is finished close by.
+- Tiles for far away do not say which buildings are in use, so a site looks
+  finished from afar and unfinished from where street lights are drawn.
 - Nobody works on the site yet, and nothing on it moves or is ever completed.
