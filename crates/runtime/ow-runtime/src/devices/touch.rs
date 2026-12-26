@@ -23,6 +23,9 @@ const STICK_WIDTH: f32 = 0.42;
 const STICK_TOP: f32 = 0.4;
 /// How far the view turns for a drag of one logical pixel, in radians.
 const LOOK_RAD_PER_PX: f64 = 0.006;
+/// How little a finger may have moved for it to have tapped what is on the screen, in
+/// logical pixels.
+const POKE_PX: f32 = 6.0;
 /// How far beyond a button's rim a finger still presses it, in logical
 /// pixels.
 const NEAR_PX: f32 = 8.0;
@@ -260,6 +263,8 @@ pub(super) struct Touches {
     fingers: Vec<Finger>,
     /// Keys pressed and let go since last read.
     taps: Vec<Key>,
+    /// Where the world was tapped since last read.
+    pokes: Vec<(f32, f32)>,
     discs: Vec<Disc>,
 }
 
@@ -300,6 +305,13 @@ impl Touches {
                         && let Role::Press(key, false) = finger.role
                     {
                         self.taps.push(key);
+                    }
+                    let moved = (finger.at.0 - finger.from.0).hypot(finger.at.1 - finger.from.1);
+                    if finger.id == id
+                        && matches!(finger.role, Role::Look | Role::Stick)
+                        && moved <= POKE_PX
+                    {
+                        self.pokes.push(finger.at);
                     }
                     finger.id != id
                 });
@@ -346,6 +358,11 @@ impl Touches {
     /// Keys pressed and let go since the last time this was called.
     pub(super) fn take_taps(&mut self) -> Vec<Key> {
         std::mem::take(&mut self.taps)
+    }
+
+    /// Where the world, and no button, was tapped since the last time this was called.
+    pub(super) fn take_pokes(&mut self) -> Vec<(f32, f32)> {
+        std::mem::take(&mut self.pokes)
     }
 
     /// The keys that are down, what the stick and drags ask for, and how

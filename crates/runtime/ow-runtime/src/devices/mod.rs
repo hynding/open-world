@@ -12,7 +12,7 @@ mod touch;
 mod words;
 
 use crate::Settings;
-use ow_port_platform::{InputEvent, Key, Viewport};
+use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{PlayerActivity, PlayerStatus};
 use pad::Pad;
@@ -320,6 +320,16 @@ impl Devices {
                 out.push(InputEvent::Key { key, pressed });
             }
         }
+        // One that touched the world is a click there.
+        for (x, y) in self.touches.take_pokes() {
+            out.push(InputEvent::PointerAt { x, y });
+            for pressed in [true, false] {
+                out.push(InputEvent::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed,
+                });
+            }
+        }
         (out, steering)
     }
 
@@ -485,6 +495,30 @@ mod tests {
         let aside = Aside::default();
         let moment = Moment::of(Some(status), Viewport::default(), &aside);
         devices.read(input, &moment, 0.1, &Settings::default(), false)
+    }
+
+    #[test]
+    fn a_finger_that_taps_the_world_clicks_there_and_one_that_drags_does_not() {
+        let mut devices = Devices::new(true);
+        let status = status(PlayerActivity::OnFoot, "", &[]);
+        let (down, up) = (TouchPhase::Started, TouchPhase::Ended);
+        let (tapped, _) = read(
+            &mut devices,
+            &status,
+            &[touch(1, down, 400.0, 90.0), touch(1, up, 400.0, 90.0)],
+        );
+        assert_eq!(tapped[0], InputEvent::PointerAt { x: 400.0, y: 90.0 });
+        assert_eq!(tapped.len(), 3, "{tapped:?}");
+        let (dragged, _) = read(
+            &mut devices,
+            &status,
+            &[
+                touch(1, down, 400.0, 90.0),
+                touch(1, TouchPhase::Moved, 440.0, 90.0),
+                touch(1, up, 440.0, 90.0),
+            ],
+        );
+        assert!(dragged.is_empty(), "{dragged:?}");
     }
 
     #[test]
