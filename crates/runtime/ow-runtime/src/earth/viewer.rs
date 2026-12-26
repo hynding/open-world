@@ -2143,7 +2143,10 @@ impl ClientModule for EarthViewer {
                 (context.status, context.snapshot),
                 underfoot,
                 elapsed,
-                &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+                (
+                    &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+                    &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
+                ),
             );
         }
         self.dust.update(

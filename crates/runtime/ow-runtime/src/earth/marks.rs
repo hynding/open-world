@@ -46,7 +46,7 @@ const FOOT_M: [(f64, f64, f64); 2] = [(-0.14, 0.03, 0.11), (0.055, 0.14, 0.075)]
 const FOOT_ASIDE_M: f64 = 0.11;
 /// The colour of each mark, as linear red, green and blue, and how much of what is
 /// under it it hides.
-const ON_EARTH: [f32; 4] = [0.05, 0.035, 0.02, 0.5];
+const ON_EARTH: [f32; 4] = [0.17, 0.12, 0.07, 0.6];
 const ON_SAND: [f32; 4] = [0.2, 0.155, 0.1, 0.5];
 const ON_ROAD: [f32; 4] = [0.008, 0.008, 0.009, 0.6];
 /// The marks drawn as one thing, and the most such things: the oldest goes first.
@@ -61,6 +61,9 @@ const FADES_IN: f64 = 20.0;
 /// The height of the ground at a latitude and longitude in radians, in metres above
 /// the ellipsoid, where it is known.
 type GroundM<'a> = &'a dyn Fn(f64, f64) -> Option<f64>;
+
+/// Whether a place, in Earth-centred metres, is on a road, a path or a pavement.
+type IsPaved<'a> = &'a dyn Fn(DVec3) -> bool;
 
 /// A flat four-sided mark: its corners in Earth-centred metres, and its colour.
 type Mark = ([DVec3; 4], [f32; 4]);
@@ -182,18 +185,27 @@ impl MarkLayer {
     }
 
     /// Goes on with the tracks behind the wheels, or ends them.
-    fn roll(&mut self, status: &PlayerStatus, on: &OnWheels, dt: f64, ground_m: GroundM<'_>) {
+    fn roll(
+        &mut self,
+        status: &PlayerStatus,
+        on: &OnWheels,
+        dt: f64,
+        (ground_m, is_paved): (GroundM<'_>, IsPaved<'_>),
+    ) {
         let now = on.transform.translation;
         let went = self.was.replace(now).map_or(DVec3::ZERO, |was| now - was);
         let slides = self.slides(status, on, went, dt);
-        let color = match status.ground {
-            Ground::Paved => slides.then_some(ON_ROAD),
-            Ground::Earth => Some(ON_EARTH),
-            Ground::Sand => Some(ON_SAND),
-        };
-        let Some(color) = color.filter(|_| went.length() < PUT_ELSEWHERE_M) else {
+        if went.length() >= PUT_ELSEWHERE_M {
             self.tracks = [None; 2];
             return;
+        }
+        // The server says what is under the middle of the vehicle. A wheel may already be
+        // on a path, or still on the grass beside a road.
+        let color_at = |at: DVec3| match status.ground {
+            Ground::Paved => slides.then_some(ON_ROAD),
+            _ if is_paved(at) => slides.then_some(ON_ROAD),
+            Ground::Earth => Some(ON_EARTH),
+            Ground::Sand => Some(ON_SAND),
         };
         let half_m = (on.width_m * TYRE_SHARE).max(TYRE_LEAST_M) * 0.5;
         // The middle of a vehicle is higher over the ground than its wheels.
@@ -217,7 +229,10 @@ impl MarkLayer {
                 (Some([left, right]), Some(to)) => {
                     if to[0].distance(left).max(to[1].distance(right)) >= PIECE_M {
                         *track = Some(to);
-                        self.lay(([left, right, to[1], to[0]], color));
+                        let middle = (left + right + to[0] + to[1]) * 0.25;
+                        if let Some(color) = color_at(middle) {
+                            self.lay(([left, right, to[1], to[0]], color));
+                        }
                     }
                 }
                 _ => *track = edge,
@@ -273,20 +288,20 @@ impl MarkLayer {
     }
 
     /// Shows the marks, with those made since the last frame, `dt` seconds ago.
-    /// `underfoot` is what the player walks on.
+    /// `underfoot` is what the player walks on. `is_paved` is asked for each wheel.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         (status, snapshot): (Option<&PlayerStatus>, &Snapshot),
         underfoot: Underfoot,
         dt: f64,
-        ground_m: GroundM<'_>,
+        (ground_m, is_paved): (GroundM<'_>, IsPaved<'_>),
     ) {
         let dt = dt.clamp(0.0, 1.0);
         self.seconds += dt;
         let wheels = status.and_then(|status| Some((status, on_wheels(status, snapshot)?)));
         if let Some((status, on)) = wheels {
-            self.roll(status, &on, dt, ground_m);
+            self.roll(status, &on, dt, (ground_m, is_paved));
         } else {
             (self.tracks, self.was, self.before) = ([None; 2], None, None);
         }
@@ -393,6 +408,8 @@ mod tests {
         layer: MarkLayer,
         frame: LocalFrame,
         status: PlayerStatus,
+        /// Where a path begins, in metres south: north of that all is path.
+        path_from_m: f64,
     }
 
     impl Scene {
@@ -407,6 +424,7 @@ mod tests {
                     ground,
                     ..PlayerStatus::default()
                 },
+                path_from_m: f64::NEG_INFINITY,
             }
         }
 
@@ -435,7 +453,9 @@ mod tests {
                 (Some(&self.status), &snapshot),
                 Underfoot::Sand,
                 DT,
-                &|_, _| Some(5.0),
+                (&|_, _| Some(5.0), &|at| {
+                    self.frame.to_local(at).z < self.path_from_m
+                }),
             );
         }
 
@@ -466,6 +486,17 @@ mod tests {
             }
             assert!(scene.marks() > before + 20, "{}", scene.marks());
         }
+    }
+
+    #[test]
+    fn tracks_end_where_a_wheel_comes_onto_a_path() {
+        let mut scene = Scene::new(Ground::Earth, PlayerActivity::Driving);
+        scene.path_from_m = -6.0;
+        for step in 0..60 {
+            scene.at(f64::from(step) * 0.2, 12.0, StandIn::Car);
+        }
+        // From 1.3 m behind the start to 6 m north of it, on two sides.
+        assert!((22..=30).contains(&scene.marks()), "{}", scene.marks());
     }
 
     #[test]

@@ -26,6 +26,9 @@ const PUFF_M: (f32, f32) = (0.45, 1.9);
 /// goes with.
 const RISES_M_S: f32 = 0.45;
 const DRIFTS_SHARE: f32 = 0.6;
+/// How far the middle of a puff is over the ground at least, as a share of its size, so
+/// that the ground does not cut it in two.
+const OVER_GROUND: f32 = 0.4;
 /// How much of what is behind the middle of a fresh puff it hides.
 const HIDES: f32 = 0.5;
 /// The most puffs there are at once.
@@ -186,13 +189,19 @@ impl DustLayer {
                 let share = dust.age_s / LASTS_S;
                 let mut rng = SeededRng::new(dust.seed);
                 let mut rough = || rng.next_f64() as f32;
-                let at = frame.to_local(dust.at).as_vec3()
-                    + Vec3::Y * (RISES_M_S * dust.age_s)
-                    + wind * (DRIFTS_SHARE * dust.age_s);
                 let size = PUFF_M.0 + (PUFF_M.1 - PUFF_M.0) * share.sqrt();
+                let foot = frame.to_local(dust.at).as_vec3();
+                let at = foot
+                    + Vec3::Y * (RISES_M_S * dust.age_s).max(size * OVER_GROUND)
+                    + wind * (DRIFTS_SHARE * dust.age_s);
                 let hides = HIDES * dust.thick * (1.0 - share) * (share * 30.0).min(1.0);
                 let [red, green, blue] = dust.color.map(|part| part * lit);
-                puff(at, from, size, [red, green, blue, hides], &mut rough)
+                let mut piece = puff(at, from, size, [red, green, blue, hides], &mut rough);
+                // Its edge, where it has thinned out, ends on the ground and not in it.
+                for [_, up, _] in &mut piece.1.positions {
+                    *up = up.max(foot.y);
+                }
+                piece
             })
             .collect();
         let material = match self.material {

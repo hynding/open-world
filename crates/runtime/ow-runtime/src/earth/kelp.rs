@@ -46,11 +46,17 @@ const STEM_M: f32 = 0.035;
 const LEANS_M: f64 = 1.6;
 const SWAYS_M: f32 = 0.7;
 /// How long and wide the strands of a mat are, in metres, how many a plant has, how many
-/// pieces each is made of, and how high it lies on the water, in metres.
-const STRAND_M: (f64, f64) = (4.5, 0.55);
-const STRANDS: usize = 4;
-const PIECES: usize = 3;
+/// pieces each is made of near the eye and further off, and how high it lies on the
+/// water, in metres.
+const STRAND_M: (f64, f64) = (4.0, 0.1);
+const STRANDS: usize = 6;
+const PIECES: (usize, usize) = (7, 3);
 const LIES_M: f64 = 0.04;
+/// How long and wide the blades along a strand are, in metres, and how near the eye they
+/// are drawn. Further off a strand is as much wider instead.
+const FLOATING_BLADE_M: (f64, f64) = (0.75, 0.17);
+const FLOATING_WITHIN_M: f64 = 45.0;
+const FAR_WIDER: f64 = 2.6;
 /// How much nearer the eye than it is a mat is taken to be, as a share.
 const DEPTH_BIAS_FRACTION: f32 = 0.003;
 /// The colours of a stem, a blade and a mat, as linear red, green and blue.
@@ -217,44 +223,90 @@ fn push_stems(mesh: &mut MeshData, foot: Vec3, tall_m: f64, seed: u64) {
 }
 
 /// Adds the strands a plant spreads on the water, `lift_m` giving how high the water is
-/// so many metres east and south of the plant.
-fn push_mat(mesh: &mut MeshData, top: Vec3, seed: u64, lift_m: &dyn Fn(f64, f64) -> f64) {
-    let mut rng = SeededRng::new(seed).fork(77);
+/// so many metres east and south of the plant. Those near have their blades.
+fn push_mat(
+    mesh: &mut MeshData,
+    top: Vec3,
+    seed: u64,
+    is_near: bool,
+    lift_m: &dyn Fn(f64, f64) -> f64,
+) {
+    let on_water = |(east, south): (f64, f64)| {
+        top + DVec3::new(east, lift_m(east, south) + LIES_M, south).as_vec3()
+    };
+    let (pieces, wide_m) = if is_near {
+        (PIECES.0, STRAND_M.1)
+    } else {
+        (PIECES.1, STRAND_M.1 * FAR_WIDER)
+    };
+    let plant = SeededRng::new(seed).fork(77);
     // All go with the current, more or less.
-    let drawn = rng.range(-0.5, 0.5);
-    for _ in 0..STRANDS {
-        let (sin, cos) = (drawn + rng.range(-0.8, 0.8)).sin_cos();
-        let long_m = STRAND_M.0 * rng.range(0.5, 1.0);
-        let start = (rng.range(-1.2, 1.2), rng.range(-1.2, 1.2));
-        let bows = rng.range(-0.8, 0.8);
-        let tint = rng.range(0.7, 1.3) as f32;
+    let drawn = plant.fork(0).range(-0.5, 0.5);
+    for strand in 0..STRANDS {
+        let mut rng = plant.fork(strand as u64 + 1);
+        let (sin, cos) = (drawn + rng.range(-0.7, 0.7)).sin_cos();
+        let long_m = STRAND_M.0 * rng.range(0.4, 1.0);
+        let start = (rng.range(-1.6, 1.6), rng.range(-1.6, 1.6));
+        let bows = rng.range(-1.4, 1.4);
+        let winds = rng.range(0.0, TAU);
+        let tint = rng.range(0.7, 1.4) as f32;
         let color = [MAT[0] * tint, MAT[1] * tint, MAT[2] * tint, 1.0];
-        let point = |share: f64, side: f64| {
-            let aside = side * STRAND_M.1 * 0.5 * (1.0 - share * share * 0.8)
-                + bows * (share * share - share);
+        let point = |share: f64, aside_m: f64| {
+            let aside = aside_m
+                + bows * (share * share - share)
+                + 0.12 * ((share * 9.0 + winds).sin() - winds.sin());
             let along = share * long_m;
-            let (east, south) = (
+            (
                 start.0 + cos * along - sin * aside,
                 start.1 + sin * along + cos * aside,
-            );
-            top + DVec3::new(east, lift_m(east, south) + LIES_M, south).as_vec3()
+            )
         };
-        for piece in 0..PIECES {
+        let half_m = |share: f64| wide_m * 0.5 * (1.0 - share * share * 0.7);
+        for piece in 0..pieces {
             let (from, to) = (
-                piece as f64 / PIECES as f64,
-                (piece + 1) as f64 / PIECES as f64,
+                piece as f64 / pieces as f64,
+                (piece + 1) as f64 / pieces as f64,
             );
+            let edge = |share: f64, side: f64| on_water(point(share, side * half_m(share)));
             push_piece(
                 mesh,
                 [
-                    point(from, -1.0),
-                    point(from, 1.0),
-                    point(to, 1.0),
-                    point(to, -1.0),
+                    edge(from, -1.0),
+                    edge(from, 1.0),
+                    edge(to, 1.0),
+                    edge(to, -1.0),
                 ],
                 Vec3::Y,
                 [color; 4],
             );
+            if !is_near {
+                continue;
+            }
+            // A blade to either side, trailing the way the strand is drawn.
+            for side in [-1.0, 1.0] {
+                let at = from + (to - from) * rng.range(0.0, 1.0);
+                let (blade_sin, blade_cos) = (side * rng.range(0.35, 1.1)).sin_cos();
+                let way = (
+                    cos * blade_cos - sin * blade_sin,
+                    sin * blade_cos + cos * blade_sin,
+                );
+                let blade_m = FLOATING_BLADE_M.0 * rng.range(0.6, 1.2);
+                let root = point(at, 0.0);
+                let out = |along: f64, aside: f64| {
+                    let (along, aside) = (along * blade_m, aside * FLOATING_BLADE_M.1 * 0.5);
+                    on_water((
+                        root.0 + way.0 * along - way.1 * aside,
+                        root.1 + way.1 * along + way.0 * aside,
+                    ))
+                };
+                let shade = rng.range(0.8, 1.5) as f32;
+                push_piece(
+                    mesh,
+                    [out(0.0, 0.0), out(0.4, 1.0), out(1.0, 0.0), out(0.4, -1.0)],
+                    Vec3::Y,
+                    [[color[0] * shade, color[1] * shade, color[2] * shade, 1.0]; 4],
+                );
+            }
         }
     }
 }
@@ -361,7 +413,8 @@ impl KelpLayer {
             let lift_m =
                 |east: f64, south: f64| ocean.height_m(east_m + east, north_m - south, sea.seconds);
             let at = frame.to_local(top.to_ecef()).as_vec3();
-            push_mat(&mut mesh, at, plant.seed, &lift_m);
+            let is_near = f64::from(at.x.hypot(at.z)) < FLOATING_WITHIN_M;
+            push_mat(&mut mesh, at, plant.seed, is_near, &lift_m);
         }
         self.mats = show(render, mesh, mat, &frame);
     }
