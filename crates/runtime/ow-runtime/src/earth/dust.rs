@@ -1,4 +1,5 @@
-//! The dust wheels throw up where the ground is dry and not paved. Only what the
+//! The dust wheels and hooves throw up where the ground is dry and not paved, and the
+//! spray wheels throw up from a wet road. Only what the
 //! player drives or rides does it: the server says what is under that.
 
 use super::flames::{as_one, puff};
@@ -47,6 +48,13 @@ const PUT_ELSEWHERE_M: f64 = 8.0;
 /// The dust of earth and of sand, as linear red, green and blue.
 const EARTH: [f32; 3] = [0.42, 0.32, 0.21];
 const SAND: [f32; 3] = [0.6, 0.51, 0.36];
+/// The colour of spray, how wet a road is before wheels throw any up, 0 to 1, how fast
+/// they go when they begin to and when they throw up the most, in metres per second, and
+/// how much of it there is at most, against dust.
+const SPRAY: [f32; 3] = [0.6, 0.63, 0.66];
+const SPRAY_WET_FROM: f64 = 0.45;
+const SPRAY_FROM_M_S: (f32, f32) = (6.0, 24.0);
+const SPRAY_SHARE: f32 = 0.7;
 
 /// One puff.
 #[derive(Debug, Clone, Copy)]
@@ -72,10 +80,17 @@ pub(crate) struct DustLayer {
     material: Option<MaterialHandle>,
 }
 
-/// How thick the dust is behind a car, 0 to 1, and its colour, if there is any.
+/// How thick the dust or the spray is behind a car, 0 to 1, and its colour, if there is
+/// any.
 fn thrown_up(status: &PlayerStatus) -> Option<(f32, [f32; 3])> {
     let color = match status.ground {
-        Ground::Paved => return None,
+        Ground::Paved => {
+            let (from, to) = SPRAY_FROM_M_S;
+            let fast = ((status.speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
+            let wet = (status.weather.wetness - SPRAY_WET_FROM) / (1.0 - SPRAY_WET_FROM);
+            let thick = SPRAY_SHARE * fast.sqrt() * wet.clamp(0.0, 1.0) as f32;
+            return (thick > 0.0).then_some((thick, SPRAY));
+        }
         Ground::Earth => EARTH,
         Ground::Sand => SAND,
     };
@@ -100,7 +115,7 @@ impl DustLayer {
                     ..
                 } => Some((status, entity.transform, size, &TWO_TRAILS[..])),
                 Appearance::Figure {
-                    kind: StandIn::Bike,
+                    kind: StandIn::Bike | StandIn::Horse,
                     size,
                     ..
                 } => Some((status, entity.transform, size, &ONE_TRAIL[..])),
@@ -289,5 +304,11 @@ mod tests {
         assert!(dust_after(Ground::Sand, 0.0) > 0);
         assert_eq!(dust_after(Ground::Paved, 0.0), 0);
         assert_eq!(dust_after(Ground::Earth, 0.8), 0);
+    }
+
+    #[test]
+    fn wheels_throw_up_spray_from_a_wet_road() {
+        assert!(dust_after(Ground::Paved, 0.9) > 0);
+        assert_eq!(dust_after(Ground::Paved, 0.3), 0);
     }
 }

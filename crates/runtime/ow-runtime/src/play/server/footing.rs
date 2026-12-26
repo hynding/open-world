@@ -13,11 +13,15 @@ const LOOK_EVERY_TICKS: u64 = 6;
 const DECK_FROM_M: f64 = 0.5;
 
 impl Craft {
-    /// Whether it goes over the ground on tyres or small wheels of its own.
-    fn is_on_tyres(&self) -> bool {
+    /// Whether it goes over the ground on tyres, small wheels or hooves.
+    fn goes_on_ground(&self) -> bool {
         matches!(
             self,
-            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) | Self::Skateboard(_)
+            Self::Bike(_)
+                | Self::Cycle(_)
+                | Self::Scooter(_)
+                | Self::Skateboard(_)
+                | Self::Horse { .. }
         )
     }
 }
@@ -38,7 +42,8 @@ impl PlayServer {
                 }
             }
             for index in 0..self.crafts.len() {
-                let ridden = |unit: &&CraftUnit| unit.rider.is_some() && unit.craft.is_on_tyres();
+                let ridden =
+                    |unit: &&CraftUnit| unit.rider.is_some() && unit.craft.goes_on_ground();
                 let Some(place) = self.crafts.get(index).filter(ridden).map(|unit| unit.place)
                 else {
                     continue;
