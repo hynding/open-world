@@ -2,7 +2,9 @@
 //! tide, and tells the players, whose own machines draw the fish.
 
 use super::PlayServer;
+use crate::ServerContext;
 use ow_ocean::TideRules;
+use ow_port_telemetry::Severity;
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
 use ow_wildlife::{GrunionNight, GrunionRules};
 
@@ -55,20 +57,28 @@ impl PlayServer {
     }
 
     /// One tick of the runs.
-    pub(super) fn step_grunion(&mut self, simulated_seconds: f64) {
+    pub(super) fn step_grunion(&mut self, context: &mut ServerContext<'_>) {
         if self.runs.look_in > 0 {
             self.runs.look_in -= 1;
             return;
         }
         self.runs.look_in = LOOK_EVERY_TICKS;
-        let now = self.world_time(simulated_seconds);
+        let now = self.world_time(context.clock.simulated_seconds());
         let night = GrunionNight {
             day_of_year: (now.unix_seconds / SECONDS_PER_DAY).rem_euclid(YEAR_DAYS),
             moon_days: moon(now).days_since_new_or_full(),
             since_high_hours: since_high_hours(&self.swell.tide, now),
             sun_deg: sun_elevation_rad(now, self.config.start).to_degrees(),
         };
-        self.runs.strength = self.runs.rules.strength(&night);
+        let strength = self.runs.rules.strength(&night);
+        if strength > 0.0 && self.runs.strength <= 0.0 {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "the grunion are running on the beaches",
+            );
+        }
+        self.runs.strength = strength;
     }
 }
 

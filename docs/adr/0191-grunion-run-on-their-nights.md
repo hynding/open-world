@@ -20,7 +20,7 @@ tide (0190) are now both there to go by.
   from the ground and the level of the sea, and how each one lies from the square's
   number and the clock. So players who stand together see the same fish and none is
   sent, however many there are.
-- They come only to ground that rises gently from the water, no more than 420 are
+- They come only to ground that rises gently from the water, no more than 600 are
   drawn, and only within 45 m of the eye.
 
 ## Consequences

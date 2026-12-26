@@ -2804,7 +2804,7 @@ impl ServerModule for PlayServer {
         }
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
-        self.step_grunion(context.clock.simulated_seconds());
+        self.step_grunion(context);
         self.step_swell(dt);
         self.step_script(context);
         self.step_power(context);

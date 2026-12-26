@@ -26,12 +26,12 @@ const CELL_M: f64 = 2.5;
 /// its middle.
 const BAND_RAD: f64 = 0.005;
 /// How many fish there are in such a square at the height of a run.
-const PER_CELL: f64 = 9.0;
+const PER_CELL: f64 = 16.0;
 /// The most drawn at one time.
-const MOST: usize = 420;
+const MOST: usize = 600;
 /// How often they are drawn anew, in seconds, how often the strand is looked over,
 /// in seconds, and how far the eye goes before it is again, in metres.
-const DRAWN_EVERY_S: f64 = 0.05;
+const DRAWN_EVERY_S: f64 = 0.066;
 const LOOKED_EVERY_S: f64 = 4.0;
 const LOOKED_AFTER_M: f64 = 6.0;
 /// How long one stays on the sand, from the wave that brings it to the one that
@@ -63,9 +63,9 @@ const RINGS: [(f32, f32); 6] = [
 /// The corners of a ring.
 const CORNERS: usize = 6;
 /// The colours of the back, the side and the belly, linear.
-const BACK: [f32; 4] = [0.10, 0.20, 0.20, 1.0];
-const SIDE: [f32; 4] = [0.62, 0.68, 0.72, 1.0];
-const BELLY: [f32; 4] = [0.80, 0.82, 0.82, 1.0];
+const BACK: [f32; 4] = [0.16, 0.30, 0.30, 1.0];
+const SIDE: [f32; 4] = [0.86, 0.91, 0.95, 1.0];
+const BELLY: [f32; 4] = [0.95, 0.95, 0.95, 1.0];
 /// Mixed into a square's number to seed the fish that come to it.
 const SALT: u64 = 0x0067_7275_6e69_6f6e;
 
