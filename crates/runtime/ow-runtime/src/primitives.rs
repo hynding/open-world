@@ -8,6 +8,7 @@ use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
+use crate::horse_mesh::push_horse;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::night_mesh::{push_bobcat, push_raccoon};
 use crate::plane_mesh::push_plane;
@@ -1051,6 +1052,8 @@ pub(crate) fn figure_mesh_of(
                 tail_color,
             );
         }
+        // Its legs are drawn apart, for they step.
+        StandIn::Horse => push_horse(&mut mesh, size, floor, color),
         StandIn::Raccoon => push_raccoon(&mut mesh, size, floor, color),
         StandIn::Bobcat => push_bobcat(&mut mesh, size, floor, color),
         StandIn::Rabbit => {

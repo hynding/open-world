@@ -120,9 +120,11 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         Craft::Boat(boat) => (boat.heading_rad, 0.0, 0.0, 0.0, false),
         Craft::Dinghy(dinghy) => (dinghy.hull.heading_rad, 0.0, dinghy.heel_rad, 0.0, false),
         Craft::JetSki(ski) => (ski.hull.heading_rad, 0.0, ski.lean_rad, 0.0, false),
-        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) | Craft::Skateboard(bike) => {
-            (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false)
-        }
+        Craft::Bike(bike)
+        | Craft::Cycle(bike)
+        | Craft::Scooter(bike)
+        | Craft::Skateboard(bike)
+        | Craft::Horse { horse: bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false),
         Craft::Sub(sub) => (sub.heading_rad, 0.0, 0.0, 0.0, false),
     }
 }
@@ -167,7 +169,11 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
                 _ => {}
             }
         }
-        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) | Craft::Skateboard(bike) => {
+        Craft::Bike(bike)
+        | Craft::Cycle(bike)
+        | Craft::Scooter(bike)
+        | Craft::Skateboard(bike)
+        | Craft::Horse { horse: bike, .. } => {
             bike.heading_rad = mark.heading_rad;
             bike.speed_m_s = ahead_m_s.max(0.0);
             bike.lean_rad = mark.bank_rad;

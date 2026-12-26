@@ -11,7 +11,7 @@ use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
     Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
-    freefall_pitch_rad, helicopter_controls, jetpack_controls, plane_controls, run_dry,
+    freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of, plane_controls, run_dry,
     stand_on_jets, sub_controls, wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
@@ -34,8 +34,8 @@ use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideK
 use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, ScooterRules, SkateboardRules,
-    Sub, SubControls, SubRules,
+    DinghyControls, DinghyRules, FuelRules, HorseRules, JetSki, JetSkiRules, Pace, ScooterRules,
+    SkateboardRules, Sub, SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -130,6 +130,14 @@ const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
 pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+/// The coats horses have: bay, chestnut, grey, black and palomino.
+const COATS: [[f32; 4]; 5] = [
+    [0.13, 0.055, 0.027, 1.0],
+    [0.24, 0.09, 0.035, 1.0],
+    [0.42, 0.41, 0.4, 1.0],
+    [0.022, 0.019, 0.018, 1.0],
+    [0.5, 0.3, 0.12, 1.0],
+];
 const SKATEBOARD_COLOR: [f32; 4] = [0.75, 0.2, 0.12, 1.0];
 const SCOOTER_COLOR: [f32; 4] = [0.12, 0.62, 0.28, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
@@ -331,6 +339,7 @@ pub(crate) struct GearRules {
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
     pub(crate) skateboard: SkateboardRules,
+    pub(crate) horse: HorseRules,
     pub(crate) sub: SubRules,
 }
 
@@ -354,6 +363,7 @@ impl GearRules {
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 skateboard: SkateboardRules::default(),
+                horse: HorseRules::default(),
                 sub: SubRules::arcade(),
             }
         } else {
@@ -373,6 +383,7 @@ impl GearRules {
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 skateboard: SkateboardRules::default(),
+                horse: HorseRules::default(),
                 sub: SubRules::realistic(),
             }
         }
@@ -404,6 +415,7 @@ impl GearRules {
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
         self.skateboard.apply(rules)?;
+        self.horse.apply(rules)?;
         self.bike.apply(rules)
     }
 
@@ -512,6 +524,12 @@ pub(super) enum Craft {
     Scooter(Bike),
     /// A skateboard, for as long as somebody is on it.
     Skateboard(Bike),
+    /// A horse, saddled.
+    Horse {
+        horse: Bike,
+        /// Which coat it has, by its number.
+        coat: u8,
+    },
     Sub(Sub),
 }
 
@@ -523,9 +541,11 @@ impl Craft {
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Dinghy(_) => PlayerActivity::Sailing,
             Self::JetSki(_) => PlayerActivity::JetSkiing,
-            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) | Self::Skateboard(_) => {
-                PlayerActivity::Riding
-            }
+            Self::Bike(_)
+            | Self::Cycle(_)
+            | Self::Scooter(_)
+            | Self::Skateboard(_)
+            | Self::Horse { .. } => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
         }
     }
@@ -537,9 +557,11 @@ impl Craft {
             Self::Boat(boat) => boat.velocity(),
             Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::JetSki(ski) => ski.hull.velocity(),
-            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) | Self::Skateboard(bike) => {
-                bike.velocity()
-            }
+            Self::Bike(bike)
+            | Self::Cycle(bike)
+            | Self::Scooter(bike)
+            | Self::Skateboard(bike)
+            | Self::Horse { horse: bike, .. } => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
         }
     }
@@ -556,6 +578,7 @@ impl Craft {
             Self::Cycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
             Self::Skateboard(_) => "ride the skateboard",
+            Self::Horse { .. } => "mount the horse",
             Self::Sub(_) => "take the submersible",
         }
     }
@@ -597,9 +620,11 @@ impl Craft {
             Self::Boat(boat)
             | Self::Dinghy(Dinghy { hull: boat, .. })
             | Self::JetSki(JetSki { hull: boat, .. }) => boat.heading_rad,
-            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) | Self::Skateboard(bike) => {
-                bike.heading_rad
-            }
+            Self::Bike(bike)
+            | Self::Cycle(bike)
+            | Self::Scooter(bike)
+            | Self::Skateboard(bike)
+            | Self::Horse { horse: bike, .. } => bike.heading_rad,
             Self::Sub(sub) => sub.heading_rad,
         }
     }
@@ -677,6 +702,7 @@ impl CraftUnit {
             | Craft::Cycle(_)
             | Craft::Scooter(_)
             | Craft::Skateboard(_)
+            | Craft::Horse { .. }
             | Craft::Sub(_) => return None,
         };
         rules.is_burnt().then_some(holds_l.max(1.0))
@@ -701,6 +727,15 @@ impl CraftUnit {
     pub(super) fn craft_activity(&self) -> PlayerActivity {
         self.craft.activity()
     }
+}
+
+/// The colour of a horse by the number of its coat. The numbers go round.
+fn coat_color(coat: u8) -> [f32; 4] {
+    let [first, ..] = COATS;
+    COATS
+        .get(usize::from(coat) % COATS.len())
+        .copied()
+        .unwrap_or(first)
 }
 
 /// The frame a thing at a place is moved in: on the ellipsoid under it, so
@@ -882,6 +917,7 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
+                Craft::Horse { .. } if slow => "Press E to get off".to_owned(),
                 _ if slow => "Press E to get out".to_owned(),
                 _ => String::new(),
             });
@@ -1271,6 +1307,17 @@ impl PlayServer {
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             },
+            Craft::Horse { coat, .. } => Appearance::Figure {
+                kind: StandIn::Horse,
+                size: Vec3::new(
+                    self.gear.horse.width_m as f32,
+                    self.gear.horse.height_m as f32,
+                    self.gear.horse.length_m as f32,
+                ),
+                color: coat_color(coat),
+                ground_drop: 0.0,
+                dents: ow_session::Dents::NONE,
+            },
             Craft::Cycle(_) => Appearance::Figure {
                 kind: StandIn::Bike,
                 size: Vec3::new(
@@ -1410,6 +1457,9 @@ impl PlayServer {
                 .telemetry
                 .log(Severity::Info, "play", "a player got on a bicycle");
         }
+        if matches!(self.crafts[index].craft, Craft::Horse { .. }) {
+            self.mounted_a_horse(context);
+        }
         self.mount(peer, index, context);
         true
     }
@@ -1497,7 +1547,8 @@ impl PlayServer {
             | Craft::Bike(_)
             | Craft::Cycle(_)
             | Craft::Scooter(_)
-            | Craft::Skateboard(_) => {
+            | Craft::Skateboard(_)
+            | Craft::Horse { .. } => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
@@ -1736,6 +1787,7 @@ impl PlayServer {
                 Craft::Cycle(_) => Wheels::Bicycle,
                 Craft::Scooter(_) => Wheels::Scooter,
                 Craft::Skateboard(_) => Wheels::Skateboard,
+                Craft::Horse { .. } => Wheels::Hooves,
                 _ => Wheels::Motorcycle,
             };
             let (position, rotation) = match &mut unit.craft {
@@ -2109,9 +2161,11 @@ impl PlayServer {
                 Craft::Bike(bike)
                 | Craft::Cycle(bike)
                 | Craft::Scooter(bike)
-                | Craft::Skateboard(bike) => {
+                | Craft::Skateboard(bike)
+                | Craft::Horse { horse: bike, .. } => {
                     let moving = match wheels {
-                        Wheels::Motorcycle | Wheels::Floats => gear.bike,
+                        // A horse goes by its own rules, below.
+                        Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => gear.bike,
                         Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
                         Wheels::Skateboard => gear.skateboard.moving(bike.speed_m_s),
                         Wheels::Bicycle => {
@@ -2145,7 +2199,18 @@ impl PlayServer {
                     if wheels == Wheels::Motorcycle {
                         power_w = bike.power_w(&controls, &moving);
                     }
-                    let (east, south) = bike.step(dt, &moving, &controls, slope);
+                    let is_horse = wheels == Wheels::Hooves;
+                    let (east, south) = if is_horse {
+                        let pace = input.as_ref().map_or(Pace::Walk, pace_of);
+                        gear.horse.step(bike, dt, &controls, pace, slope)
+                    } else {
+                        bike.step(dt, &moving, &controls, slope)
+                    };
+                    let mass_kg = if is_horse {
+                        gear.horse.mass_kg
+                    } else {
+                        moving.mass_kg
+                    };
                     let mut motion = DVec3::new(east, 0.0, south);
                     let feet = DVec3::new(0.0, here, 0.0);
                     let blocked = around
@@ -2157,32 +2222,42 @@ impl PlayServer {
                         let (solid, body) = around.sweep_body(feet, motion)?;
                         let prop = self.props.iter().find(|prop| prop.body == body)?;
                         (solid.distance_m <= blocked.distance_m
-                            && f64::from(prop.mass_kg) <= moving.mass_kg * SHOVED_MASS_SHARE)
+                            && f64::from(prop.mass_kg) <= mass_kg * SHOVED_MASS_SHARE)
                             .then_some((solid.distance_m, body, f64::from(prop.mass_kg)))
                     });
-                    if let Some((distance_m, body, mass_kg)) = loose {
+                    if let Some((distance_m, body, shoved_kg)) = loose {
                         let along = motion.normalize_or(DVec3::ZERO);
                         let sent_m_s = (bike.speed_m_s * SHOVE_AHEAD_SHARE).max(SHOVE_LEAST_M_S);
-                        shoved.push((body, frame.direction_to_world(along) * (sent_m_s * mass_kg)));
-                        bike.speed_m_s *= moving.mass_kg / (moving.mass_kg + mass_kg);
+                        shoved.push((
+                            body,
+                            frame.direction_to_world(along) * (sent_m_s * shoved_kg),
+                        ));
+                        bike.speed_m_s *= mass_kg / (mass_kg + shoved_kg);
                         motion = along * (distance_m - 0.05).max(0.0);
                     } else if let Some(blocked) = blocked {
-                        // Into a wall: the bike stops and the rider feels it.
+                        // Into a wall: the bike stops and the rider feels it. A horse
+                        // stops of itself.
                         let hit = bike.speed_m_s;
                         bike.speed_m_s = 0.0;
                         motion =
                             motion.normalize_or(DVec3::ZERO) * (blocked.distance_m - 0.05).max(0.0);
-                        if let Some(peer) = unit.rider.filter(|_| hit > 4.0) {
+                        if let Some(peer) = unit.rider.filter(|_| hit > 4.0 && !is_horse) {
                             thrown.push((peer, usize::MAX, hit));
                         }
                     }
                     let (next, water) =
                         surface(&around, motion.x, motion.z, here + 1.5).unwrap_or((here, None));
-                    if water.is_some_and(|level| level - next > BIKE_WADE_M) {
+                    let wades_m = if is_horse {
+                        gear.horse.wades_m
+                    } else {
+                        BIKE_WADE_M
+                    };
+                    if water.is_some_and(|level| level - next > wades_m) {
                         // Too deep to ride: it stops where it was.
                         bike.speed_m_s = 0.0;
                         motion = DVec3::ZERO;
-                        if let Some(peer) = unit.rider {
+                        // A horse goes no further in, and keeps its rider.
+                        if let Some(peer) = unit.rider.filter(|_| !is_horse) {
                             thrown.push((peer, index, 0.0));
                         }
                     }

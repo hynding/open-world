@@ -72,6 +72,7 @@ pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
 mod charging;
+mod horses;
 mod open_ground;
 mod pads;
 mod scooters;
@@ -103,6 +104,7 @@ pub use fishing::FishingWatch;
 pub use gas::{GasWatch, LeakGas};
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
+pub use horses::{HorseWatch, Stable};
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use lifts::LiftWatch;
@@ -315,6 +317,8 @@ pub struct PlayConfig {
     pub courts: Vec<PlacedCourt>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
+    /// The stables of the world, where horses wait to be ridden.
+    pub stables: Vec<Stable>,
 }
 
 impl PlayConfig {
@@ -354,6 +358,7 @@ impl PlayConfig {
             landmarks: Vec::new(),
             courts: Vec::new(),
             cab_stops: Vec::new(),
+            stables: Vec::new(),
         }
     }
 
@@ -832,6 +837,7 @@ pub struct PlayServer {
     escalator_rules: ow_assembly::EscalatorRules,
     lift_watch: LiftWatch,
     scooters: scooters::Scooters,
+    horses: horses::Horses,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
@@ -1174,6 +1180,7 @@ impl PlayServer {
             escalator_rules,
             lift_watch: LiftWatch::default(),
             scooters: scooters::Scooters::default(),
+            horses: horses::Horses::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -3202,6 +3209,7 @@ impl ServerModule for PlayServer {
             self.drive(&inputs, dt as f32, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
+            self.step_horses(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
             self.step_crafts(&inputs, dt, context);

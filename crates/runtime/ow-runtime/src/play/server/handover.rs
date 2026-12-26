@@ -877,7 +877,8 @@ impl PlayServer {
                                 RideKind::Motorcycle
                                 | RideKind::Bicycle
                                 | RideKind::Scooter
-                                | RideKind::JetSki,
+                                | RideKind::JetSki
+                                | RideKind::Horse,
                             ) => " riding",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
@@ -944,6 +945,7 @@ fn handed_flyer(
         throttle: throttle.clamp(0.0, 1.0) as f32,
         on_ground,
         fuel: fuel as f32,
+        look: 0,
     }
 }
 
@@ -961,6 +963,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         throttle: 0.0,
         on_ground: false,
         fuel: fuel as f32,
+        look: 0,
     };
     Some(match craft {
         // It goes in its rider's bag.
@@ -973,6 +976,13 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             },
             heading_rad: bike.heading_rad,
             speed_m_s: bike.speed_m_s.max(0.0) as f32,
+            ..still
+        },
+        Craft::Horse { horse, coat } => HandedRide {
+            kind: RideKind::Horse,
+            heading_rad: horse.heading_rad,
+            speed_m_s: horse.speed_m_s.max(0.0) as f32,
+            look: *coat,
             ..still
         },
         Craft::Boat(boat) => HandedRide {
@@ -1059,6 +1069,10 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
         RideKind::Motorcycle => Craft::Bike(bike),
         RideKind::Bicycle => Craft::Cycle(bike),
         RideKind::Scooter => Craft::Scooter(bike),
+        RideKind::Horse => Craft::Horse {
+            horse: bike,
+            coat: ride.look,
+        },
         RideKind::Boat => {
             let mut boat = Boat::new(at, ride.heading_rad);
             boat.speed_m_s = speed_m_s;
@@ -1137,6 +1151,10 @@ mod tests {
             Craft::Bike(bike),
             Craft::Cycle(bike),
             Craft::Scooter(bike),
+            Craft::Horse {
+                horse: bike,
+                coat: 3,
+            },
             Craft::Plane {
                 flyer,
                 floats: true,

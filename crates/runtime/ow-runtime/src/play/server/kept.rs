@@ -29,6 +29,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Scooter(_) => RideKind::Scooter,
         // It is in its rider's bag.
         Craft::Skateboard(_) => return None,
+        Craft::Horse { .. } => RideKind::Horse,
         Craft::Sub(_) => RideKind::Submersible,
     })
 }
@@ -43,7 +44,11 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         RideKind::Submersible => Some(3),
         RideKind::Bicycle => Some(4),
         RideKind::Helicopter => Some(5),
-        RideKind::Dinghy | RideKind::JetSki | RideKind::Seaplane | RideKind::Scooter => None,
+        RideKind::Dinghy
+        | RideKind::JetSki
+        | RideKind::Seaplane
+        | RideKind::Scooter
+        | RideKind::Horse => None,
     }
 }
 
@@ -75,7 +80,8 @@ impl PlayServer {
     /// The motorcycles, boats and aircraft a player would miss: those by
     /// houses that are owned, those near the player, and those of the save
     /// they carried on from that nobody has come near yet. A helicopter that
-    /// waits on a helipad is the pad's, and a scooter is only on hire.
+    /// waits on a helipad is the pad's, a scooter is only on hire, and a horse
+    /// belongs to its stables.
     pub(super) fn kept_crafts(&self, player: &Player) -> Vec<KeptCraft> {
         let here = player.place.to_ecef();
         self.crafts
@@ -84,7 +90,7 @@ impl PlayServer {
                 let at = unit.place.to_ecef();
                 (at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at))
                     && !self.pads.put_out_at(at)
-                    && !matches!(unit.craft, Craft::Scooter(_))
+                    && !matches!(unit.craft, Craft::Scooter(_) | Craft::Horse { .. })
             })
             .filter_map(|unit| self.kept_craft(unit))
             .chain(self.crafts_due.iter().copied())
@@ -136,6 +142,7 @@ impl PlayServer {
             };
             let still = HandedRide {
                 kind: kept.kind,
+                look: 0,
                 heading_rad: kept.heading_rad,
                 speed_m_s: 0.0,
                 height_m,

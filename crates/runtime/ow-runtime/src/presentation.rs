@@ -5,6 +5,7 @@ use crate::body::{Body, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
+use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
 use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
@@ -40,6 +41,11 @@ const WALKED_M: f64 = 1.5;
 /// turns a minute at 60 ticks a second.
 const ROTOR_TURN_RAD: f64 = 0.7;
 
+/// How long the gait of a horse takes to follow its speed, in seconds, and the fastest it
+/// is taken to go, in metres per second: what is further on has been put there.
+const STEADIES_S: f64 = 0.25;
+const FASTEST_HORSE_M_S: f32 = 20.0;
+
 struct Drawn {
     instance: InstanceHandle,
     appearance: Appearance,
@@ -47,11 +53,12 @@ struct Drawn {
     is_under_umbrella: bool,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
-    /// The part of it that turns: the rotor of a helicopter or the sail of a
-    /// dinghy.
-    turning: Option<InstanceHandle>,
-    /// How far that was turned last, in radians.
-    turned_rad: f64,
+    /// The parts of it that move by themselves, and where the renderer was last told
+    /// they are: the rotor of a helicopter, the sail of a dinghy or the legs of a horse.
+    parts: Vec<(InstanceHandle, Transform)>,
+    /// How many strides a horse has gone, and how fast it goes, in metres per second.
+    strides: f32,
+    speed_m_s: f32,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -78,10 +85,34 @@ enum Shape {
     Rotor(u32),
     /// The mast and the sail of a dinghy, by the bits of its length.
     Rig(u32),
+    /// A part of the leg of a horse, by the bits of the colour of its coat.
+    Leg(LegPart, [u32; 4]),
 }
 
 /// The colour of the material figures share; their own colours are per vertex.
 const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+impl Drawn {
+    /// Has it step on to where it is `since_s` seconds later, if it goes on legs.
+    fn strides_on(&mut self, to: &Transform, since_s: f64) {
+        let is_horse = matches!(
+            self.appearance,
+            Appearance::Figure {
+                kind: StandIn::Horse,
+                ..
+            }
+        );
+        if !is_horse || since_s <= 0.0 {
+            return;
+        }
+        let went_m = self.transform.translation.distance(to.translation);
+        let speed_m_s = ((went_m / since_s) as f32).min(FASTEST_HORSE_M_S);
+        let share = (since_s / STEADIES_S).min(1.0) as f32;
+        self.speed_m_s += (speed_m_s - self.speed_m_s) * share;
+        let strides = went_m as f32 / horse_stride_m(self.speed_m_s);
+        self.strides = (self.strides + strides).rem_euclid(1.0);
+    }
+}
 
 /// Keeps the renderer's scene in step with the latest snapshot: one instance
 /// per replicated entity, created, moved and removed as the snapshot changes.
@@ -95,6 +126,8 @@ pub struct Presenter {
     /// The people near enough to be drawn limb by limb.
     people: People,
     umbrellas: Umbrellas,
+    /// How long it is since the scene was drawn before, in seconds.
+    since_s: f64,
 }
 
 /// Who has an umbrella up.
@@ -157,6 +190,7 @@ impl Presenter {
     /// time goes on. Without a place everybody is drawn as from afar.
     pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
         self.people.look(eye, dt_seconds);
+        self.since_s = dt_seconds;
     }
 
     /// Says which escalators there are, and how each carries whoever stands on it, in
@@ -199,6 +233,7 @@ impl Presenter {
                 breaker_mesh([r, g, b, 1.0])
             }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
+            (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
             (Shape::Solid(PrimitiveShape::Plane), _) => plane_mesh(),
@@ -320,28 +355,43 @@ impl Presenter {
         Ok(())
     }
 
-    /// What turns on a figure, where on it, and how far it is turned by now,
-    /// in radians: a rotor by the tick, and a sail by the wind.
-    fn turning_part(
+    /// Which part of a figure number `part` of those that move by themselves is, and
+    /// where on it that is by now: a rotor by the tick, a sail by the wind, and the legs
+    /// of a horse by how far it has gone.
+    fn part_of(
         &self,
-        appearance: &Appearance,
+        drawn: &Drawn,
         placed: &Transform,
+        part: usize,
         tick: u64,
-    ) -> Option<(Shape, Vec3, f64)> {
+    ) -> Option<(Shape, Transform)> {
         let Appearance::Figure {
             kind,
             size,
+            color,
             ground_drop,
             ..
-        } = appearance
+        } = &drawn.appearance
         else {
             return None;
         };
+        let turned = |at: Vec3, angle: f64| {
+            Transform::from_translation(at.as_dvec3())
+                .with_rotation(Quat::from_rotation_y(angle as f32))
+        };
         let rotor = Shape::Rotor(size.x.to_bits());
-        let turned = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
         match kind {
-            StandIn::Helicopter => Some((rotor, hub(*size, *ground_drop), 0.0)),
-            StandIn::HelicopterRunning => Some((rotor, hub(*size, *ground_drop), turned)),
+            StandIn::Horse => {
+                let legs = horse_legs(*size, drawn.strides, drawn.speed_m_s);
+                let (leg, at) = legs.get(part)?;
+                Some((Shape::Leg(*leg, color.map(f32::to_bits)), *at))
+            }
+            _ if part > 0 => None,
+            StandIn::Helicopter => Some((rotor, turned(hub(*size, *ground_drop), 0.0))),
+            StandIn::HelicopterRunning => {
+                let turned_rad = (tick as f64 * ROTOR_TURN_RAD).rem_euclid(std::f64::consts::TAU);
+                Some((rotor, turned(hub(*size, *ground_drop), turned_rad)))
+            }
             StandIn::Dinghy => {
                 let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
                 let bow = placed.rotation.rotate(-Vec3::Z).as_dvec3();
@@ -349,53 +399,54 @@ impl Presenter {
                 let off_bow_rad = self.wind_from_rad - bow.x.atan2(-bow.z);
                 Some((
                     Shape::Rig(size.z.to_bits()),
-                    mast_foot(*size, *ground_drop),
-                    boom_rad(off_bow_rad),
+                    turned(mast_foot(*size, *ground_drop), boom_rad(off_bow_rad)),
                 ))
             }
             _ => None,
         }
     }
 
-    /// Draws the part of a figure that turns. `moved` says that the figure
-    /// itself has.
-    fn turn_part(
+    /// Draws the parts of a figure that move by themselves, where they are by now.
+    fn move_parts(
         &mut self,
         id: NetId,
         placed: &Transform,
-        moved: bool,
         tick: u64,
         render: &mut dyn RenderPort,
     ) -> Result<(), RenderError> {
-        let Some(drawn) = self.drawn.get(&id) else {
-            return Ok(());
-        };
-        let Some((shape, from, angle)) = self.turning_part(&drawn.appearance, placed, tick) else {
-            return Ok(());
-        };
-        let turning = drawn.turning;
-        if turning.is_some() && !moved && drawn.turned_rad == angle {
-            return Ok(());
-        }
-        let transform = Transform {
-            translation: placed.translation + placed.rotation.rotate(from).as_dvec3(),
-            rotation: placed.rotation * Quat::from_rotation_y(angle as f32),
-            scale: Vec3::ONE,
-        };
-        let turning = match turning {
-            Some(turning) => {
-                render.set_instance_transform(turning, transform)?;
-                turning
+        for number in 0.. {
+            let Some(drawn) = self.drawn.get(&id) else {
+                break;
+            };
+            let Some((shape, on)) = self.part_of(drawn, placed, number, tick) else {
+                break;
+            };
+            let transform = Transform {
+                translation: placed.translation
+                    + placed.rotation.rotate(on.translation.as_vec3()).as_dvec3(),
+                rotation: placed.rotation * on.rotation,
+                scale: on.scale,
+            };
+            match drawn.parts.get(number).copied() {
+                Some((_, was)) if was == transform => continue,
+                Some((part, _)) => {
+                    render.set_instance_transform(part, transform)?;
+                    if let Some(drawn) = self.drawn.get_mut(&id)
+                        && let Some((_, was)) = drawn.parts.get_mut(number)
+                    {
+                        *was = transform;
+                    }
+                }
+                None => {
+                    let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
+                    let material = self.material(FIGURE_MATERIAL, render)?;
+                    let part =
+                        render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+                    if let Some(drawn) = self.drawn.get_mut(&id) {
+                        drawn.parts.push((part, transform));
+                    }
+                }
             }
-            None => {
-                let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
-                let material = self.material(FIGURE_MATERIAL, render)?;
-                render.spawn_instance(InstanceDesc::new(mesh, material, transform))?
-            }
-        };
-        if let Some(drawn) = self.drawn.get_mut(&id) {
-            drawn.turning = Some(turning);
-            drawn.turned_rad = angle;
         }
         Ok(())
     }
@@ -463,8 +514,8 @@ impl Presenter {
                 if let Some(light) = drawn.light {
                     render.despawn_light(light)?;
                 }
-                if let Some(turning) = drawn.turning {
-                    render.despawn_instance(turning)?;
+                for (part, _) in drawn.parts {
+                    render.despawn_instance(part)?;
                 }
                 render.despawn_instance(drawn.instance)
             }
@@ -528,13 +579,15 @@ impl Presenter {
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
-                let moved = drawn.transform != transform;
-                if moved {
+                if drawn.transform != transform {
                     render.set_instance_transform(drawn.instance, transform)?;
+                    drawn.strides_on(&transform, self.since_s);
                     drawn.transform = transform;
+                } else {
+                    drawn.speed_m_s = 0.0;
                 }
                 self.shine(entity.id, &transform, render)?;
-                self.turn_part(entity.id, &transform, moved, snapshot.tick, render)?;
+                self.move_parts(entity.id, &transform, snapshot.tick, render)?;
                 continue;
             }
             self.remove(entity.id, render)?;
@@ -548,31 +601,32 @@ impl Presenter {
                     appearance: entity.appearance.clone(),
                     is_under_umbrella: umbrella,
                     light: None,
-                    turning: None,
-                    turned_rad: 0.0,
+                    parts: Vec::new(),
+                    strides: 0.0,
+                    speed_m_s: 0.0,
                     transform,
                 },
             );
             self.shine(entity.id, &transform, render)?;
-            self.turn_part(entity.id, &transform, true, snapshot.tick, render)?;
+            self.move_parts(entity.id, &transform, snapshot.tick, render)?;
         }
         Ok(())
     }
 }
 
-/// A motorcycle or a bicycle that someone may sit on: where it is, its size and
+/// What has two wheels or four hooves and someone may sit on: what it is, where it is, its size and
 /// how far it reaches below its origin, in metres.
-type Mounted = (Transform, Vec3, f32);
+type Mounted = (StandIn, Transform, Vec3, f32);
 
 /// An entity as something to sit on, if it is one.
 fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
     match &entity.appearance {
         Appearance::Figure {
-            kind: StandIn::Bike,
+            kind: kind @ (StandIn::Bike | StandIn::Horse),
             size,
             ground_drop,
             ..
-        } => Some((entity.transform, *size, *ground_drop)),
+        } => Some((*kind, entity.transform, *size, *ground_drop)),
         _ => None,
     }
 }
@@ -584,9 +638,11 @@ fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Opt
     }
     mounts
         .iter()
-        .find(|(at, size, drop)| sits_on(&entity.transform, at, StandIn::Bike, *size, *drop))
-        .map(|(_, size, _)| {
-            if size.x >= MOTORCYCLE_FROM_M {
+        .find(|(kind, at, size, drop)| sits_on(&entity.transform, at, *kind, *size, *drop))
+        .map(|(kind, _, size, _)| {
+            if *kind == StandIn::Horse {
+                Mount::Horse
+            } else if size.x >= MOTORCYCLE_FROM_M {
                 Mount::Motorcycle
             } else if size.x < SKATEBOARD_BELOW_M {
                 Mount::Skateboard

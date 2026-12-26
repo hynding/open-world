@@ -7,6 +7,7 @@ use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
 use crate::car_mesh::looks_electric;
+use crate::horse_mesh::horse_stride_m;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
@@ -51,6 +52,12 @@ const ROARS: f32 = 0.7;
 /// The speeds, in turns a minute, between which a car's low sound gives way
 /// to its high one.
 const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
+/// How far off the hooves of a horse are heard, in metres.
+const HOOVES_WITHIN_M: f64 = 60.0;
+/// The speeds a horse goes over from a walk to a trot at, and from a trot to a gallop, in
+/// metres per second.
+const TROTS_FROM_M_S: f32 = 2.4;
+const GALLOPS_FROM_M_S: f32 = 5.7;
 /// How far someone goes with each step, in metres, and how far off steps are
 /// heard at all.
 const STRIDE_M: f64 = 0.76;
@@ -263,6 +270,9 @@ impl Others {
                         self.steps(entity, &mover, scene, mixer);
                     }
                 }
+                StandIn::Horse if away_m < HOOVES_WITHIN_M => {
+                    self.steps(entity, &mover, scene, mixer);
+                }
                 _ => vehicle(entity, *kind, *size, &mover, scene, mixer),
             }
             if let Some(calls) = calls_of(*kind, *size, *color, &mover, scene)
@@ -297,20 +307,41 @@ impl Others {
         scene: &SoundScene<'_>,
         mixer: &mut Mixer,
     ) {
-        if mover.stride_m < STRIDE_M || mover.velocity.length() < 0.4 {
+        let speed_m_s = mover.velocity.length();
+        let is_horse = matches!(
+            entity.appearance,
+            Appearance::Figure {
+                kind: StandIn::Horse,
+                ..
+            }
+        );
+        let stride_m = if is_horse {
+            f64::from(hoof_beat_m(speed_m_s as f32))
+        } else {
+            STRIDE_M
+        };
+        if mover.stride_m < stride_m || speed_m_s < 0.4 {
             return;
         }
         if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
             held.stride_m = 0.0;
         }
         // What is under the player is mostly under those around them.
-        let recipe = match scene.around.underfoot {
-            Underfoot::Boards => Recipe::StepBoards,
-            Underfoot::Sand => Recipe::StepSand,
-            Underfoot::Grass => Recipe::StepGrass,
-            Underfoot::Paving => Recipe::StepPaving,
-        };
-        mixer.once(Sounding::at(recipe, mover.at));
+        let underfoot = scene.around.underfoot;
+        mixer.once(if is_horse {
+            Sounding {
+                from: Some((mover.at, mover.velocity.as_vec3())),
+                ..hoof_beat(underfoot, speed_m_s as f32)
+            }
+        } else {
+            let recipe = match underfoot {
+                Underfoot::Boards => Recipe::StepBoards,
+                Underfoot::Sand => Recipe::StepSand,
+                Underfoot::Grass => Recipe::StepGrass,
+                Underfoot::Paving => Recipe::StepPaving,
+            };
+            Sounding::at(recipe, mover.at)
+        });
     }
 
     /// The rides near by.
@@ -354,6 +385,31 @@ impl Others {
             }
         }
     }
+}
+
+/// How far a horse goes from one beat of its hooves to the next, in metres: four to a
+/// stride at a walk, two at a trot, and three at a gallop.
+pub(super) fn hoof_beat_m(speed_m_s: f32) -> f32 {
+    let beats = if speed_m_s < TROTS_FROM_M_S {
+        4.0
+    } else if speed_m_s < GALLOPS_FROM_M_S {
+        2.0
+    } else {
+        3.0
+    };
+    horse_stride_m(speed_m_s) / beats
+}
+
+/// The beat of a hoof: heavier than a foot, and a clop on what is hard.
+pub(super) fn hoof_beat(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
+    let (recipe, pitch) = match underfoot {
+        Underfoot::Boards => (Recipe::StepBoards, 0.8),
+        Underfoot::Paving => (Recipe::StepBoards, 1.9),
+        Underfoot::Sand => (Recipe::StepSand, 0.6),
+        Underfoot::Grass => (Recipe::StepGrass, 0.55),
+    };
+    let fast_db = 8.0 * (speed_m_s / GALLOPS_FROM_M_S).min(1.0);
+    Sounding::here(recipe).louder(4.0 + fast_db).pitched(pitch)
 }
 
 /// What goes on sounding of something that is driven or flown.

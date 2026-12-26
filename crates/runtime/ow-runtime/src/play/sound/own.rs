@@ -2,12 +2,12 @@
 //! their ears, and the lists they open.
 
 use super::mixer::{Mixer, Sounding};
-use super::others::{engine, motor};
+use super::others::{engine, hoof_beat, hoof_beat_m, motor};
 use super::scene::{SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
 use ow_math::Vec3;
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, PlayerActivity, PlayerStatus};
+use ow_session::{Appearance, PlayerActivity, PlayerStatus, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 
@@ -53,6 +53,9 @@ pub(super) struct Own {
     /// How long tyres go on sliding, in seconds.
     sliding_s: f64,
     since_stroke_s: f64,
+    /// How far the horse under the player has gone since a hoof was last heard, in
+    /// metres.
+    since_hoof_m: f32,
 }
 
 /// How much louder something is that grows with speed: at `tenfold_db`
@@ -107,8 +110,22 @@ impl Own {
             self.what_changed(&before, scene, mixer);
             self.slides(&before, scene, mixer);
         }
+        self.hooves(scene, mixer);
         self.goes_on(scene, mixer);
         self.before = Some(status.clone());
+    }
+
+    /// The hooves of the horse under the player.
+    fn hooves(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+        let speed_m_s = scene.status.speed_m_s;
+        if !rides_a(scene, |kind, _| kind == StandIn::Horse) {
+            return;
+        }
+        self.since_hoof_m += speed_m_s * scene.elapsed_s as f32;
+        if self.since_hoof_m > hoof_beat_m(speed_m_s) {
+            self.since_hoof_m = 0.0;
+            mixer.once(hoof_beat(scene.around.underfoot, speed_m_s));
+        }
     }
 
     fn what_changed(&self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
@@ -205,7 +222,7 @@ impl Own {
                 air_db = Some(-16.0);
             }
             PlayerActivity::Riding => {
-                if rides_motorcycle(scene) {
+                if rides_a(scene, |_, size| size.x >= MOTORCYCLE_FROM_M) {
                     let rpm = 1_300.0 + speed * 170.0;
                     let recipe = Recipe::Motorcycle;
                     hold(
@@ -214,7 +231,7 @@ impl Own {
                             .louder((speed / 30.0).min(1.0) * 4.0 - 4.0)
                             .pitched(rpm / recipe.made_at()),
                     );
-                } else if speed > 0.8 {
+                } else if speed > 0.8 && rides_a(scene, |kind, _| kind == StandIn::Bike) {
                     let recipe = Recipe::Freewheel;
                     hold(
                         "own engine",
@@ -224,6 +241,7 @@ impl Own {
                     );
                 }
                 if status.ground != Ground::Paved
+                    && rides_a(scene, |kind, _| kind == StandIn::Bike)
                     && let Some(tyres) = tyres(speed, status.weather.wetness, status.ground)
                 {
                     hold("own tyres", tyres.louder(TWO_WHEELS_DB));
@@ -340,17 +358,16 @@ pub(super) fn wash(speed_m_s: f32) -> Sounding {
         .pitched((speed_m_s / recipe.made_at()).powf(0.2).clamp(0.6, 1.4))
 }
 
-fn rides_motorcycle(scene: &SoundScene<'_>) -> bool {
+/// Whether what the player is drawn as, which is what they ride, is of a kind and a size
+/// that `is` says yes to.
+fn rides_a(scene: &SoundScene<'_>, is: impl Fn(StandIn, Vec3) -> bool) -> bool {
     scene
         .snapshot
         .entities
         .iter()
         .find(|entity| entity.id == scene.own)
         .is_some_and(|entity| match &entity.appearance {
-            Appearance::Figure {
-                size: Vec3 { x, .. },
-                ..
-            } => *x >= MOTORCYCLE_FROM_M,
+            Appearance::Figure { kind, size, .. } => is(*kind, *size),
             _ => false,
         })
 }

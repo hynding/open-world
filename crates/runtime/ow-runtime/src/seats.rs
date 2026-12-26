@@ -2,6 +2,7 @@
 //! or a bicycle, and where they stand on a scooter or a skateboard.
 
 use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M};
+use crate::horse_mesh::{HORSE_SEAT_AHEAD_SHARE, HORSE_SEAT_UP_SHARE};
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
 use std::f32::consts::FRAC_PI_2;
@@ -69,6 +70,10 @@ pub(crate) fn seat(
             let back = *SADDLE_BACK_SHARES.get(number)?;
             let hips = size.y * SADDLE_UP_SHARE;
             (Vec3::new(0.0, hips, back * size.z), 0.0)
+        }
+        StandIn::Horse if number == 0 => {
+            let ahead_m = size.z * HORSE_SEAT_AHEAD_SHARE;
+            (Vec3::new(0.0, size.y * HORSE_SEAT_UP_SHARE, -ahead_m), 0.0)
         }
         StandIn::Dinghy if number == 0 => {
             // On the high edge, facing in. A turn about Y is to port.

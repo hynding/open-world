@@ -199,6 +199,7 @@ impl Recording {
             landmarks: Vec::new(),
             courts: Vec::new(),
             cab_stops: Vec::new(),
+            stables: Vec::new(),
         })
     }
 

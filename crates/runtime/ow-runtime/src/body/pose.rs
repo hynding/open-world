@@ -128,6 +128,7 @@ pub(crate) enum Mount {
     Bicycle,
     Scooter,
     Skateboard,
+    Horse,
 }
 
 /// How far a bicycle goes for each turn of its pedals, in metres.
@@ -161,6 +162,15 @@ const ON_BICYCLE: Reach = Reach {
     ankles_m: (0.2, 0.51),
     cranks_m: 0.17,
     spread_rad: 0.05,
+    hips_up_m: SITS_UP_M,
+};
+/// The reins are held low before the saddle, and the feet hang in the stirrups.
+const ON_HORSE: Reach = Reach {
+    leans_rad: 0.05,
+    hands_m: (0.36, -0.12, 0.1),
+    ankles_m: (0.1, 0.66),
+    cranks_m: 0.0,
+    spread_rad: 0.42,
     hips_up_m: SITS_UP_M,
 };
 /// Someone stands on it with one foot before the other and the knees a little
@@ -200,6 +210,7 @@ impl Pose {
             Mount::Bicycle => ON_BICYCLE,
             Mount::Scooter => ON_SCOOTER,
             Mount::Skateboard => return Self::on_skateboard(),
+            Mount::Horse => ON_HORSE,
         };
         // Only pedals go round.
         let turns_rad = if mount == Mount::Bicycle {

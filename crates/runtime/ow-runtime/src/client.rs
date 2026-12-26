@@ -666,6 +666,10 @@ impl Client {
                     kind: StandIn::Seaplane,
                     ..
                 } => Wheels::Floats,
+                Appearance::Figure {
+                    kind: StandIn::Horse,
+                    ..
+                } => Wheels::Hooves,
                 Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
                 _ => self.craft_lead.wheels_of(0.0),
             };

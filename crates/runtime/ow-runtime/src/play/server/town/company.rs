@@ -591,6 +591,7 @@ impl PlayServer {
                     Craft::Cycle(_)
                     | Craft::Scooter(_)
                     | Craft::Skateboard(_)
+                    | Craft::Horse { .. }
                     | Craft::Dinghy(_) => return None,
                 };
             } else if let Some(seat) = player.bus {

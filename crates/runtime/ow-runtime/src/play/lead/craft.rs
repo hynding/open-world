@@ -23,7 +23,7 @@ use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
     Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Footing, GroundRules, JetSki,
-    Sub, SubControls,
+    Pace, Sub, SubControls,
 };
 use std::collections::VecDeque;
 
@@ -183,6 +183,8 @@ pub(crate) enum Wheels {
     Bicycle,
     Scooter,
     Skateboard,
+    /// Four hooves.
+    Hooves,
     Floats,
 }
 
@@ -192,6 +194,18 @@ pub(crate) fn sub_controls(input: &PlayerInput) -> SubControls {
         throttle: f64::from(input.forward),
         helm: f64::from(input.right),
         dive: key(input.crouch) - key(input.jump),
+    }
+}
+
+/// How a rider's keys ask a horse to go: at a trot, at a gallop with the key for
+/// sprinting, and at a walk with the key for crouching.
+pub(crate) fn pace_of(input: &PlayerInput) -> Pace {
+    if input.forward <= 0.0 || input.crouch {
+        Pace::Walk
+    } else if input.sprint {
+        Pace::Gallop
+    } else {
+        Pace::Trot
     }
 }
 
@@ -573,17 +587,18 @@ impl Shadow {
                 wheels,
             } => {
                 let moving = match wheels {
-                    Wheels::Motorcycle | Wheels::Floats => rules.bike,
+                    Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => rules.bike,
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
                 };
-                let (east, south) = bike.step(
-                    dt,
-                    &moving.over(around.footing),
-                    &bike_controls(input),
-                    around.slope,
-                );
+                let controls = bike_controls(input);
+                let (east, south) = if *wheels == Wheels::Hooves {
+                    let pace = pace_of(input);
+                    rules.horse.step(bike, dt, &controls, pace, around.slope)
+                } else {
+                    bike.step(dt, &moving.over(around.footing), &controls, around.slope)
+                };
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
             }
             Self::Swinging {

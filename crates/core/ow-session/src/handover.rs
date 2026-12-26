@@ -149,11 +149,13 @@ pub enum RideKind {
     Scooter,
     /// An aeroplane on floats.
     Seaplane,
+    /// A horse.
+    Horse,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -164,6 +166,7 @@ impl RideKind {
         Self::JetSki,
         Self::Scooter,
         Self::Seaplane,
+        Self::Horse,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -179,6 +182,7 @@ impl RideKind {
             Self::JetSki => 8,
             Self::Scooter => 9,
             Self::Seaplane => 10,
+            Self::Horse => 11,
         }
     }
 
@@ -190,7 +194,10 @@ impl RideKind {
     /// True for what keeps to the ground, and so arrives at the height
     /// of the ground whatever height it left at.
     pub fn keeps_to_the_ground(self) -> bool {
-        matches!(self, Self::Motorcycle | Self::Bicycle | Self::Scooter)
+        matches!(
+            self,
+            Self::Motorcycle | Self::Bicycle | Self::Scooter | Self::Horse
+        )
     }
 
     /// True for what lies on or in the water and can go astern there.
@@ -231,6 +238,8 @@ pub struct HandedRide {
     pub on_ground: bool,
     /// How full its tank is, from 0 to 1. Full for what has none.
     pub fuel: f32,
+    /// Which coat a horse has, by its number. 0 for anything else.
+    pub look: u8,
 }
 
 /// The lowest a handed vehicle may be said to be, in metres.
@@ -326,6 +335,7 @@ impl Handover {
                 w.f32(ride.throttle);
                 w.u8(u8::from(ride.on_ground));
                 w.f32(ride.fuel);
+                w.u8(ride.look);
             }
         }
         w.into_bytes()
@@ -409,6 +419,7 @@ impl Handover {
                         _ => return Err(HandoverError::OutOfRange),
                     },
                     fuel: r.f32()?,
+                    look: r.u8()?,
                 };
                 let slowest = if kind.floats() {
                     -MAX_HANDED_SPEED_M_S
@@ -631,6 +642,7 @@ mod tests {
                 throttle: 0.75,
                 on_ground: kind.flies(),
                 fuel: 0.4,
+                look: 0,
             });
             assert_eq!(
                 Handover::decode(&rider.encode(42)).unwrap(),

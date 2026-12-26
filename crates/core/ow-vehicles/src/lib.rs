@@ -20,6 +20,7 @@ mod car;
 mod electric;
 mod fuel;
 mod ground;
+mod horse;
 mod jet_ski;
 mod sail;
 mod sub;
@@ -31,6 +32,7 @@ pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContac
 pub use electric::ElectricRules;
 pub use fuel::FuelRules;
 pub use ground::{Footing, GroundRules};
+pub use horse::{HorseRules, Pace};
 pub use jet_ski::{JetSki, JetSkiRules};
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
 pub use sub::{Sub, SubControls, SubRules};

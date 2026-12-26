@@ -232,11 +232,13 @@ pub enum StandIn {
     Raccoon,
     /// A bobcat, measured as a deer is.
     Bobcat,
+    /// A horse with a saddle on, measured as a deer is.
+    Horse,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 75] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -311,6 +313,7 @@ impl StandIn {
         Self::Hole,
         Self::Raccoon,
         Self::Bobcat,
+        Self::Horse,
     ];
 }
 

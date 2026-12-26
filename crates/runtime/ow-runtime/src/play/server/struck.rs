@@ -37,6 +37,7 @@ pub(super) const HURTS_MOST: f64 = 0.7;
 /// How wide and long a motorcycle with its rider is where it strikes, in
 /// metres.
 const BIKE_SIZE_M: (f32, f32) = (0.7, 2.0);
+const HORSE_SIZE_M: (f32, f32) = (0.7, 2.3);
 const SCOOTER_SIZE_M: (f32, f32) = (0.5, 1.2);
 /// The same for an aeroplane: its nose and body, not its wings.
 const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
@@ -150,6 +151,7 @@ impl PlayServer {
                 Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
                 Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
+                Craft::Horse { .. } => ("a horse", HORSE_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
