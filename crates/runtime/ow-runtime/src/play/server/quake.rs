@@ -18,11 +18,11 @@ use super::PlayServer;
 use super::breach::{BuildingKey, wall_of};
 use super::damage::PaneKey;
 use crate::ServerContext;
-use ow_built::WALL_SECTIONS;
+use ow_built::{GeoPoint, WALL_SECTIONS, wall_section_near};
 use ow_destruction::{Material, Quake, aftershocks, share_failing};
 use ow_math::{DVec3, SeededRng};
 use ow_port_telemetry::Severity;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Walls this near a player come down as rubble; farther off they are
 /// only written in the book, in metres.
@@ -47,6 +47,9 @@ const RUN_SECONDS: f64 = 20.0;
 const TOLD_FOR_S: f64 = 6.0;
 /// The chance that a building losing one section loses a second.
 const SECOND_SECTION_CHANCE: f64 = 0.3;
+/// The chance that what a shop loses is the wall about one of its windows, which has
+/// the least to hold it up.
+const FRONT_GOES_CHANCE: f64 = 0.7;
 /// Mixed into the seed of which walls give way.
 const QUAKE_SALT: u64 = 0x0071_7561_6b65;
 /// Mixed into the seed of the aftershocks.
@@ -162,6 +165,15 @@ impl Quakes {
     }
 }
 
+/// A place in Earth-centred metres as the map has it.
+fn on_map(at: DVec3) -> GeoPoint {
+    let place = ow_geo::Geodetic::from_ecef(at);
+    GeoPoint {
+        longitude_deg: place.longitude_rad.to_degrees(),
+        latitude_deg: place.latitude_rad.to_degrees(),
+    }
+}
+
 impl PlayServer {
     /// Starts an earthquake of `magnitude` under the first player.
     /// Returns false when one is already going on, when the rules switch
@@ -189,6 +201,14 @@ impl PlayServer {
         let rng = SeededRng::new(self.config.weather_seed ^ QUAKE_SALT).fork(u64::from(number));
         let mut due = Vec::new();
         let (mut shaken, mut damaged) = (0_u32, BTreeSet::new());
+        // The wide openings of shops, by building: the wall about them is the weakest.
+        let mut fronts: BTreeMap<BuildingKey, Vec<DVec3>> = BTreeMap::new();
+        for (tile, worked) in self.ground.built_worked() {
+            for window in &worked.windows {
+                let of_it = fronts.entry((tile.id, window.building)).or_default();
+                of_it.push(window.middle);
+            }
+        }
         for tile in self.ground.built_tiles() {
             for (index, building) in tile.buildings.iter().enumerate() {
                 shaken += 1;
@@ -208,7 +228,13 @@ impl PlayServer {
                 damaged.insert(key);
                 let sections = 1 + u32::from(rng.chance(SECOND_SECTION_CHANCE));
                 for _ in 0..sections {
-                    let section = rng.index(WALL_SECTIONS as usize) as u32;
+                    let anywhere = rng.index(WALL_SECTIONS as usize) as u32;
+                    let section = fronts
+                        .get(&key)
+                        .filter(|_| rng.chance(FRONT_GOES_CHANCE))
+                        .and_then(|openings| openings.get(rng.index(openings.len())))
+                        .and_then(|middle| wall_section_near(building, on_map(*middle)))
+                        .map_or(anywhere, |(section, _)| section);
                     let after_s = quake.seconds * rng.range(WALLS_GO_BETWEEN.0, WALLS_GO_BETWEEN.1);
                     due.push((after_s, key, section));
                 }
