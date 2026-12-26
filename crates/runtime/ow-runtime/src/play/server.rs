@@ -34,6 +34,7 @@ mod equipment;
 mod fire;
 mod fishing;
 mod garage;
+mod grunion;
 mod handover;
 mod haul;
 mod kept;
@@ -755,6 +756,8 @@ pub struct PlayServer {
     surges: surge::Surges,
     /// The sea's waves and what raises them.
     swell: swell::Swell,
+    /// When the grunion come ashore.
+    runs: grunion::Runs,
     /// How bodies fall limp.
     /// How sitting down does someone good.
     rest_rules: ow_character::RestRules,
@@ -916,6 +919,7 @@ impl PlayServer {
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
+        let mut grunion_rules = ow_wildlife::GrunionRules::default();
         let mut tide_rules = ow_ocean::TideRules::default();
         let mut glow_rules = ow_ocean::GlowRules::default();
         let mut view_rules = ow_session::ViewRules::default();
@@ -964,6 +968,7 @@ impl PlayServer {
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
+            .and_then(|()| grunion_rules.apply(&rules))
             .and_then(|()| glow_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
@@ -1029,6 +1034,7 @@ impl PlayServer {
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
+            runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
             ragdoll_rules,
@@ -1107,6 +1113,7 @@ impl PlayServer {
             self.surges.rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
+            self.runs.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
             self.voice_rules.rule_set(),
@@ -2709,6 +2716,7 @@ impl PlayServer {
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
                 sea_level_m: self.tide_level_m() as f32,
+                grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
                 line: Self::line(player),
@@ -2796,6 +2804,7 @@ impl ServerModule for PlayServer {
         }
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
+        self.step_grunion(context.clock.simulated_seconds());
         self.step_swell(dt);
         self.step_script(context);
         self.step_power(context);

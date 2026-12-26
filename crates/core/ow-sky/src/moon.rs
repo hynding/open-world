@@ -25,6 +25,25 @@ pub struct Moon {
     pub is_waxing: bool,
 }
 
+/// How long the moon takes from new to full, on average, in days.
+const HALF_MONTH_DAYS: f64 = 14.765;
+
+impl Moon {
+    /// How long ago the moon was last new or full, in days, to within about a
+    /// day.
+    pub fn days_since_new_or_full(&self) -> f64 {
+        // How far round from the sun it is, 0 when new and half a turn when full,
+        // or from full on.
+        let from_new = (1.0 - 2.0 * self.lit_share).clamp(-1.0, 1.0).acos();
+        let round = if self.is_waxing {
+            from_new
+        } else {
+            std::f64::consts::PI - from_new
+        };
+        round / std::f64::consts::PI * HALF_MONTH_DAYS
+    }
+}
+
 /// Where the moon is and how much of it is lit at a moment.
 pub fn moon(time: WorldTime) -> Moon {
     let days = days_since_epoch(time);
@@ -79,6 +98,18 @@ mod tests {
         let last_quarter = moon(WorldTime::from_utc(2024, 9, 24, 18, 50, 0.0));
         assert!((last_quarter.lit_share - 0.5).abs() < 0.02);
         assert!(!last_quarter.is_waxing);
+    }
+
+    #[test]
+    fn it_says_how_long_ago_it_was_new_or_full() {
+        for (day, hour, since) in [(5, 14, 2.5), (11, 6, 8.2), (20, 14, 2.5), (24, 19, 6.7)] {
+            let days =
+                moon(WorldTime::from_utc(2024, 9, day, hour, 0, 0.0)).days_since_new_or_full();
+            assert!(
+                (days - since).abs() < 1.0,
+                "{days} not {since} on the {day}th"
+            );
+        }
     }
 
     #[test]

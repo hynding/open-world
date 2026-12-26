@@ -451,6 +451,9 @@ pub struct PlayerStatus {
     /// the ground's heights: where the tide has it. The rise of a storm surge
     /// is not in it, which is shown as water of its own.
     pub sea_level_m: f32,
+    /// How many grunion are on the sand at the water's edge, 0 for none to 1 for
+    /// a good run.
+    pub grunion: f32,
     /// How brightly the sea glows where it is stirred, 0 for not at all to 1.
     pub sea_glow: f32,
     /// Whether the power is on where the player is.
@@ -581,6 +584,7 @@ impl PlayerStatus {
         }
         w.short_f32(self.wave_height_m);
         w.f32(self.sea_level_m);
+        w.u8((self.grunion.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8(u8::from(self.power_on));
         w.u8(u8::from(self.line.is_some()));
@@ -652,6 +656,7 @@ impl PlayerStatus {
             wheels: Vec::new(),
             wave_height_m: 0.0,
             sea_level_m: 0.0,
+            grunion: 0.0,
             sea_glow: 0.0,
             power_on: true,
             line: None,
@@ -734,6 +739,7 @@ impl PlayerStatus {
         if level_m.is_finite() {
             status.sea_level_m = level_m;
         }
+        status.grunion = f32::from(r.u8()?) / 255.0;
         status.sea_glow = f32::from(r.u8()?) / 255.0;
         status.power_on = r.u8()? != 0;
         if r.u8()? != 0 {
@@ -859,6 +865,7 @@ mod tests {
             input_sequence: 4_000_000_000,
             wave_height_m: 1.5,
             sea_level_m: -0.625,
+            grunion: 0.4,
             sea_glow: 0.6,
             power_on: false,
             line: Some(HeldLine {

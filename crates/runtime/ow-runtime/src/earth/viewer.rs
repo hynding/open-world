@@ -4,6 +4,7 @@ use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
+use crate::earth::grunion::GrunionLayer;
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
@@ -229,6 +230,7 @@ pub struct EarthViewer {
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
+    grunion: GrunionLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
@@ -500,6 +502,7 @@ impl EarthViewer {
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
+            grunion: GrunionLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
@@ -1822,6 +1825,19 @@ impl ClientModule for EarthViewer {
             elapsed,
         );
         self.glow.update(context.ports, context.snapshot, eye, glow);
+        let run = context.status.map_or(0.0, |status| status.grunion);
+        if let Some(terrain) = &self.terrain {
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            self.grunion.update(
+                context.ports,
+                eye,
+                (f64::from(run), self.sea_level_m),
+                sea.seconds,
+                &ground_m,
+            );
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("sea.grunion", self.grunion.count() as f64);
+        }
         self.beacons
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         self.spouts
