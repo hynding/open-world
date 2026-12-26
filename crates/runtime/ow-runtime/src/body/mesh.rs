@@ -495,7 +495,7 @@ fn push_guitar(mesh: &mut MeshData) {
 
 /// The lower end of an umbrella's stick, in the hand, and the upper, from between the
 /// hips, in metres.
-pub(crate) const STICK: (Vec3, Vec3) = (Vec3::new(0.19, 0.34, -0.37), Vec3::new(0.07, 1.16, -0.1));
+pub(crate) const STICK: (Vec3, Vec3) = (Vec3::new(0.19, 0.34, -0.37), Vec3::new(0.07, 1.2, -0.1));
 /// How thick the stick is, in metres.
 const STICK_M: f32 = 0.014;
 /// The rings of its cloth from the top out: how wide each is and how far below the top.
@@ -503,6 +503,8 @@ const CLOTH_RINGS_M: [(f32, f32); 3] = [(0.21, 0.035), (0.39, 0.11), (0.54, 0.24
 /// How many ribs it has, and how bright the cloth is from below.
 const RIBS: usize = 8;
 const FROM_BELOW: f32 = 0.6;
+/// How much of the lean of the stick the cloth has: it is held nearly level.
+const CLOTH_LEANS: f32 = 0.35;
 const STEEL: [f32; 4] = [0.4, 0.4, 0.42, 1.0];
 
 /// An umbrella over the head of whoever holds it.
@@ -510,11 +512,16 @@ fn push_umbrella(mesh: &mut MeshData) {
     let (hand, top) = STICK;
     let along = top - hand;
     let way = along.normalize_or(Vec3::Y);
-    let turned = Quat::from_rotation_z((-way.x).atan2(way.y)) * Quat::from_rotation_x(way.z.asin());
+    let turned = |share: f32| {
+        Quat::from_rotation_z((-way.x).atan2(way.y) * share)
+            * Quat::from_rotation_x(way.z.asin() * share)
+    };
     let mut own = MeshData::default();
     let stick = Vec3::new(STICK_M, along.length(), STICK_M);
     push_box(&mut own, Vec3::new(0.0, -stick.y * 0.5, 0.0), stick, STEEL);
     own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    add(mesh, &own, (top, turned(1.0)), Vec3::ONE, WHITE);
+    let mut cloth = MeshData::default();
     let place = |ring: usize, rib: usize| {
         let Some((wide_m, down_m)) = ring.checked_sub(1).and_then(|r| CLOTH_RINGS_M.get(r)) else {
             return Vec3::ZERO;
@@ -530,11 +537,11 @@ fn push_umbrella(mesh: &mut MeshData) {
         for (corners, normal, light) in [([a, b, c], normal, 1.0), ([a, c, b], -normal, FROM_BELOW)]
         {
             for corner in corners {
-                own.indices.push(own.positions.len() as u32);
-                own.positions.push(corner.to_array());
-                own.normals.push(normal.to_array());
-                own.uvs.push([0.0, 0.0]);
-                own.colors.push([light, light, light, 1.0]);
+                cloth.indices.push(cloth.positions.len() as u32);
+                cloth.positions.push(corner.to_array());
+                cloth.normals.push(normal.to_array());
+                cloth.uvs.push([0.0, 0.0]);
+                cloth.colors.push([light, light, light, 1.0]);
             }
         }
     };
@@ -546,7 +553,7 @@ fn push_umbrella(mesh: &mut MeshData) {
             face([a, d, c]);
         }
     }
-    add(mesh, &own, (top, turned), Vec3::ONE, WHITE);
+    add(mesh, &cloth, (top, turned(CLOTH_LEANS)), Vec3::ONE, WHITE);
 }
 
 /// How much a helmet stands out from the skull.
