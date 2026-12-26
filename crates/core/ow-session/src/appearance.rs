@@ -186,11 +186,17 @@ pub enum StandIn {
     Kneeling,
     /// A person on a ladder, facing it, measured as they are standing.
     OnLadder,
+    /// Someone in the water who can no longer swim and waves for help, measured as
+    /// one who swims is.
+    Struggling,
+    /// Someone in the water on their back, head towards +Z, measured as one who
+    /// swims is.
+    Floating,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 60] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -249,6 +255,8 @@ impl StandIn {
         Self::PoliceCarThere,
         Self::Kneeling,
         Self::OnLadder,
+        Self::Struggling,
+        Self::Floating,
     ];
 }
 

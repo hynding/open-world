@@ -352,6 +352,8 @@ impl Presenter {
                     | StandIn::Climbing
                     | StandIn::Vaulting
                     | StandIn::OnLadder
+                    | StandIn::Struggling
+                    | StandIn::Floating
                     | StandIn::Kneeling
                     | StandIn::Swimming),
                 size,
@@ -546,6 +548,8 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::OnLadder
+        | StandIn::Struggling
+        | StandIn::Floating
         | StandIn::Kneeling
         | StandIn::Swimming
         | StandIn::Surfer

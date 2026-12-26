@@ -746,6 +746,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::OnLadder
+        | StandIn::Struggling
+        | StandIn::Floating
         | StandIn::Kneeling
         | StandIn::Swimming => {
             let looks = looks.with_guitar(kind == StandIn::Strumming);

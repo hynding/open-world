@@ -48,6 +48,7 @@ mod power;
 mod quake;
 mod ragdoll;
 mod replay;
+mod rescue;
 mod rides;
 mod script;
 mod stage;
@@ -90,6 +91,7 @@ use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use pet::PetWatch;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
+pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
@@ -749,6 +751,7 @@ pub struct PlayServer {
     slides: slide::Slides,
     works: traffic::Works,
     medics: medics::Medics,
+    rescues: rescue::Rescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
@@ -913,6 +916,7 @@ impl PlayServer {
         let mut slide_rules = ow_destruction::SlideRules::default();
         let mut works_rules = ow_traffic::WorksRules::default();
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
+        let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
@@ -960,6 +964,7 @@ impl PlayServer {
             .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
+            .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
@@ -1019,6 +1024,7 @@ impl PlayServer {
             ),
             traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
             medics: medics::Medics::new(emergency_rules),
+            rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
@@ -1107,6 +1113,7 @@ impl PlayServer {
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
             self.medics.rules.rule_set(),
+            self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -2024,6 +2031,9 @@ impl PlayServer {
         if self.leave_court(peer, context) {
             return;
         }
+        if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
+            return;
+        }
         if !in_a_car && self.use_craft(peer, context) {
             return;
         }
@@ -2210,6 +2220,9 @@ impl PlayServer {
         }
         // Nobody on a wave gets into the boat it carries them past.
         if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
+            return prompt;
+        }
+        if let Some(prompt) = self.rescue_prompt(peer, player) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player) {
@@ -2995,6 +3008,7 @@ impl ServerModule for PlayServer {
             self.step_trams(dt, context);
             self.step_works(context);
             self.step_medics(dt, context);
+            self.step_rescues(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);

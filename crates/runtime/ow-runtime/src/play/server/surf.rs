@@ -25,6 +25,10 @@ const RIDGE_LONG_M: f32 = 70.0;
 /// height it is thicker by.
 const RIDGE_THICK_M: f32 = 5.0;
 const RIDGE_THICKER: f32 = 5.0;
+/// In what steps a ridge is told to have grown, in metres, and to have whitened, as
+/// a share. What it looks like is sent anew at every step, so not at every tick.
+const FACE_STEP_M: f64 = 0.04;
+const WHITE_STEP: f64 = 1.0 / 16.0;
 /// The lowest face worth drawing, in metres.
 const RIDGE_FROM_M: f64 = 0.12;
 /// How many crests ahead of and behind a player are looked at.
@@ -210,8 +214,10 @@ impl PlayServer {
                 let transform = Transform::from_translation(frame.origin).with_rotation(
                     (frame.orientation() * DQuat::from_rotation_y(-toward_rad)).as_quat(),
                 );
-                let white = rules.white_share(depth) as f32;
-                let size = Vec3::new(RIDGE_LONG_M, face as f32, thick_m(face));
+                let in_steps = |value: f64, step: f64| (value / step).round() * step;
+                let white = in_steps(rules.white_share(depth), WHITE_STEP) as f32;
+                let shown_m = in_steps(face, FACE_STEP_M);
+                let size = Vec3::new(RIDGE_LONG_M, shown_m as f32, thick_m(shown_m));
                 let look = Appearance::Figure {
                     kind: StandIn::Breaker,
                     size,

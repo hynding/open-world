@@ -147,3 +147,4 @@ core crate, and any exception to the engineering standards.
 | [0190](0190-the-sea-rises-and-falls-with-the-real-tide.md) | The sea rises and falls with the real tide |
 | [0191](0191-grunion-run-on-their-nights.md) | Grunion run on their nights |
 | [0192](0192-ladders-down-the-sides-of-piers.md) | Ladders down the sides of piers |
+| [0193](0193-lifeguards-fetch-swimmers-in-trouble.md) | Lifeguards fetch swimmers in trouble |

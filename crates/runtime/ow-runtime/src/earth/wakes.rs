@@ -152,7 +152,7 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
             let swims = match kind {
                 StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => true,
                 // People stir up little foam, but enough to glow.
-                StandIn::Swimming => glows,
+                StandIn::Swimming | StandIn::Struggling | StandIn::Floating => glows,
                 _ => false,
             };
             if !swims {

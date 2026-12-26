@@ -131,6 +131,15 @@ impl PlayServer {
         Room::Nowhere
     }
 
+    /// Whether no building or pier is within `clear_m` metres of a place.
+    pub(super) fn is_clear_of_buildings(&self, at: Geodetic, clear_m: f64) -> bool {
+        let level = Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
+        let mut taken = self.taken_around(&LocalFrame::at(level));
+        taken.roads.clear();
+        taken.trees.clear();
+        taken.is_free((0.0, 0.0), clear_m)
+    }
+
     /// Everything that takes up room within reach of a frame's origin.
     fn taken_around(&self, frame: &LocalFrame) -> Taken {
         let flat = |point: &GeoPoint| {

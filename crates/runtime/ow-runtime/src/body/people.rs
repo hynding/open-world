@@ -27,6 +27,8 @@ const STANDS_M_S: f32 = 0.08;
 const STRUMS_PER_S: f32 = 1.6;
 /// How often someone who dances sways to one side and back in a second.
 const SWAYS_PER_S: f32 = 1.1;
+/// How often someone who calls for help waves, in times a second.
+const WAVES_PER_S: f32 = 0.9;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
 
@@ -225,6 +227,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Dancing => Pose::dancing(turns_rad),
         StandIn::Climbing => Pose::climbing(turns_rad),
+        StandIn::Struggling => Pose::struggling(turns_rad),
         StandIn::OnLadder => Pose::on_ladder(turns_rad),
         StandIn::Vaulting => Pose::vaulting(),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
@@ -272,6 +275,9 @@ impl Drawn {
         }
         if body.kind == StandIn::Strumming {
             self.turns_rad = (self.turns_rad + STRUMS_PER_S * TAU * dt).rem_euclid(TAU);
+        }
+        if body.kind == StandIn::Struggling {
+            self.turns_rad = (self.turns_rad + WAVES_PER_S * TAU * dt).rem_euclid(TAU);
         }
         if body.kind == StandIn::Dancing {
             self.turns_rad = (self.turns_rad + SWAYS_PER_S * TAU * dt).rem_euclid(TAU);

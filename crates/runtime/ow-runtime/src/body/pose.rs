@@ -367,6 +367,8 @@ impl Pose {
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
             StandIn::Climbing => Self::climbing(0.0),
+            StandIn::Struggling => Self::struggling(0.0),
+            StandIn::Floating => Self::floating(),
             StandIn::OnLadder => Self::on_ladder(0.0),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
@@ -473,6 +475,51 @@ impl Pose {
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
         treads.toward(&crawls, lies)
+    }
+
+    /// Upright in the water with the head just out of it, waving one arm and beating
+    /// the water with the other.
+    pub(crate) fn struggling(turns_rad: f32) -> Self {
+        let (wave, kick) = (turns_rad.sin(), (turns_rad * 2.0).sin());
+        let side = |shoulder_rad: f32, out_rad: f32, elbow_rad: f32, kick: f32| Side {
+            hip_rad: 0.5 + 0.35 * kick,
+            knee_rad: 1.0 + 0.3 * kick,
+            spread_rad: 0.1,
+            foot_rad: -0.7,
+            shoulder_rad,
+            out_rad,
+            elbow_rad,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [
+                side(0.9 + 0.35 * kick, 0.8, 0.6, kick),
+                side(2.85, 0.3 + 0.35 * wave, 0.2, -kick),
+            ],
+            leans_rad: -0.12,
+            twists_rad: 0.12 * wave,
+            hips_up_m: Some(TREADS_UP_M),
+        }
+    }
+
+    /// On the back at the surface, limp, as someone towed is.
+    pub(crate) fn floating() -> Self {
+        let side = Side {
+            hip_rad: -LIES_LEGS_RAD,
+            knee_rad: 0.15,
+            spread_rad: 0.08,
+            foot_rad: -0.6,
+            shoulder_rad: 0.0,
+            out_rad: 0.45,
+            elbow_rad: 0.2,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side, side],
+            leans_rad: -LIES_RAD,
+            hips_up_m: Some(LIES_UP_M),
+            ..Self::default()
+        }
     }
 
     /// On a ladder, `up_m` metres up from where they took it: a hand and the

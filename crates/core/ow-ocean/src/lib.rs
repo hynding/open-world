@@ -13,6 +13,7 @@
 mod buoyancy;
 mod chop;
 mod glow;
+mod rescue;
 mod surf;
 mod surface;
 mod surge;
@@ -22,6 +23,7 @@ mod tide;
 pub use buoyancy::{SEA_WATER_DENSITY_KG_M3, float_acceleration_m_s2, submerged_fraction};
 pub use chop::{Ripple, mean_square_slope, ripples};
 pub use glow::{GlowRules, sea_glow};
+pub use rescue::RescueRules;
 pub use surf::{Ride, SurfRules};
 pub use surface::{GRAVITY_M_S2, Ocean, Wave};
 pub use surge::{Surge, SurgeRules};
