@@ -58,7 +58,7 @@ struct Style {
 
 const fn style(station: Station) -> Style {
     match station {
-        Station::Undertow => Style {
+        Station::Undertow | Station::Stage => Style {
             beats_a_minute: (148.0, 168.0),
             swing: 0.5,
             scale: &[0, 2, 3, 5, 7, 8, 11],
@@ -487,7 +487,7 @@ impl Song {
         }
         let fills = bar % PART_BARS == PART_BARS - 1;
         match self.station {
-            Station::Undertow => self.surf(&mut page, chord, part, fills),
+            Station::Undertow | Station::Stage => self.surf(&mut page, chord, part, fills),
             Station::Porchlight => self.mellow(&mut page, chord, part),
             Station::DosMareas => self.cumbia(&mut page, chord, part),
             Station::Halogen => self.dance(&mut page, chord, part, fills),
@@ -524,7 +524,7 @@ impl Song {
     fn ending(&self, page: &mut Page, chord: Chord) {
         let root = self.key + chord.0;
         let (bass, chords) = match self.station {
-            Station::Undertow => (Tone::Bass, Tone::Twang),
+            Station::Undertow | Station::Stage => (Tone::Bass, Tone::Twang),
             Station::Porchlight => (Tone::Bass, Tone::Keys),
             Station::DosMareas => (Tone::Bass, Tone::Reeds),
             Station::Halogen => (Tone::Bass, Tone::Pad),

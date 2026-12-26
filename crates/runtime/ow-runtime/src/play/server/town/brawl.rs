@@ -253,6 +253,8 @@ impl Person {
             StandIn::Guarding
         } else if self.plays() {
             StandIn::Strumming
+        } else if self.dances() {
+            StandIn::Dancing
         } else if self.sits() {
             StandIn::Sitting
         } else {

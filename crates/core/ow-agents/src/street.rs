@@ -58,12 +58,42 @@ rule_struct! {
         /// The share of stalls with somebody at them who came for the market,
         /// from 0 to 1.
         visitors_per_stall: 0.8,
+        /// 1 has concerts held in the streets that have markets; 0 has none.
+        concerts: 1.0,
+        /// How many days a week they are held: Thursday first, then Friday,
+        /// Saturday, Sunday, Wednesday, Tuesday and Monday.
+        concert_days_a_week: 1.0,
+        /// The hour of the day from which a band plays.
+        concert_from_hour: 17.0,
+        /// The hour of the day at which it stops.
+        concert_until_hour: 21.0,
+        /// They are held while at least this share of those who would be out
+        /// are not kept in by the weather, from 0 to 1.
+        concert_weather: 0.5,
+        /// How many people have come when it begins.
+        concert_crowd: 28.0,
+        /// The share of those who walk by a concert that stay for some of it,
+        /// from 0 to 1.
+        concert_share: 0.4,
+        /// The shortest that someone stays, in seconds.
+        stays_least_s: 60.0,
+        /// The longest that someone stays, in seconds.
+        stays_most_s: 400.0,
     }
 }
 
 /// How early each day of the week becomes a market day as there are more of
 /// them, from Thursday on.
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
+/// The same for the days of concerts.
+const CONCERT_DAYS: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 6.0, 5.0, 4.0];
+
+/// Whether the day of a moment is among so many a week, by their order.
+fn is_one_of_the_days(local_hours: f64, order: &[f64; 7], days_a_week: f64) -> bool {
+    // The days are counted from a Thursday.
+    let weekday = (local_hours / 24.0).floor().rem_euclid(7.0) as usize;
+    order.get(weekday).is_some_and(|place| *place < days_a_week)
+}
 
 impl StreetRules {
     /// Which turn at playing it is, counted from long ago, and whether anyone
@@ -102,14 +132,30 @@ impl StreetRules {
     /// Whether markets are held at a moment of local time, given as in
     /// [`Self::turn`].
     pub fn market_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
-        // The days are counted from a Thursday.
-        let weekday = (local_hours / 24.0).floor().rem_euclid(7.0) as usize;
-        let place = MARKET_DAYS.get(weekday).copied().unwrap_or(f64::MAX);
-        let hour = local_hours.rem_euclid(24.0);
         self.markets >= 0.5
-            && place < self.market_days_a_week
-            && (self.market_from_hour..self.market_until_hour).contains(&hour)
+            && is_one_of_the_days(local_hours, &MARKET_DAYS, self.market_days_a_week)
+            && (self.market_from_hour..self.market_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
             && outdoor_share >= self.market_weather
+    }
+
+    /// Whether concerts are held at a moment of local time, given as in
+    /// [`Self::turn`].
+    pub fn concert_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.concerts >= 0.5
+            && is_one_of_the_days(local_hours, &CONCERT_DAYS, self.concert_days_a_week)
+            && (self.concert_from_hour..self.concert_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.concert_weather
+    }
+
+    /// Whether someone with a number stays for some of the concert of another,
+    /// and if so for how long, in seconds.
+    pub fn stays(&self, who: u64, concert: u64) -> Option<f64> {
+        let mut rng = SeededRng::new(who).fork(concert);
+        let least_s = self.stays_least_s.max(0.0);
+        (rng.next_f64() < self.concert_share)
+            .then(|| rng.range(least_s, self.stays_most_s.max(least_s + 1.0)))
     }
 
     /// Whether someone with a number stops at the stall of another, and if so
@@ -163,6 +209,20 @@ mod tests {
             ..rules
         };
         assert!((0..7).all(|day| daily.market_is_held(f64::from(day) * 24.0 + 9.0, 1.0)));
+    }
+
+    #[test]
+    fn concerts_are_held_on_thursday_evenings() {
+        let rules = StreetRules::default();
+        let held = |day: u32, hour: f64| {
+            let hours = f64::from(day) * 24.0 + hour;
+            rules.concert_is_held(hours, 1.0)
+        };
+        // 19 December 2024 was a Thursday.
+        assert!(held(20_076, 18.0) && held(20_083, 20.5));
+        assert!(!held(20_076, 12.0) && !held(20_077, 18.0));
+        let stay = (0..1_000).filter_map(|who| rules.stays(who, 7)).count();
+        assert!((330..470).contains(&stay), "{stay}");
     }
 
     #[test]

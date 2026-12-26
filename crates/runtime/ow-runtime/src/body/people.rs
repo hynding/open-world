@@ -25,6 +25,8 @@ const PUT_THERE_M: f64 = 3.0;
 const STANDS_M_S: f32 = 0.08;
 /// How often someone with a guitar strikes its strings, per second.
 const STRUMS_PER_S: f32 = 1.6;
+/// How often someone who dances sways to one side and back in a second.
+const SWAYS_PER_S: f32 = 1.1;
 /// A joint that turned less than this has not moved, in radians.
 const STILL_RAD: f32 = 0.004;
 
@@ -221,6 +223,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
         StandIn::Strumming => walks.strumming(turns_rad),
+        StandIn::Dancing => Pose::dancing(turns_rad),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
@@ -256,6 +259,9 @@ impl Drawn {
         }
         if body.kind == StandIn::Strumming {
             self.turns_rad = (self.turns_rad + STRUMS_PER_S * TAU * dt).rem_euclid(TAU);
+        }
+        if body.kind == StandIn::Dancing {
+            self.turns_rad = (self.turns_rad + SWAYS_PER_S * TAU * dt).rem_euclid(TAU);
         }
         let changes = body.kind != self.body.kind
             || body.carries != self.body.carries
@@ -365,6 +371,9 @@ mod tests {
         assert!(swings > 0.15, "{swings}");
         show(StandIn::Person, 30);
         assert_eq!(show(StandIn::Person, 10), (14, 0.0));
+        show(StandIn::Dancing, 30);
+        let (parts, swings) = show(StandIn::Dancing, 90);
+        assert!(parts == 14 && swings > 0.15, "{parts} {swings}");
     }
 
     #[test]

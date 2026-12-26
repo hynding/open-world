@@ -1,5 +1,6 @@
 //! Radios in cars: the player's own, and the nearest that goes by. Whoever
-//! plays the guitar on the street is heard as a radio is.
+//! plays the guitar on the street or in a band on a stage is heard as a radio
+//! is.
 //!
 //! Which station a car is tuned to follows from the car alone, and what a
 //! station plays from the time everyone shares, so nothing about radios is
@@ -36,6 +37,11 @@ const NEARER_M: f64 = 4.0;
 const GUITAR_DB: f32 = 74.0;
 const GUITAR_WITHIN_M: f64 = 70.0;
 const GUITARS_APART_S: f64 = 3_600.0;
+/// The same for a band on a stage, and how far above the ground its
+/// loudspeakers are, in metres.
+const BAND_DB: f32 = 92.0;
+const BAND_WITHIN_M: f64 = 220.0;
+const SPEAKERS_UP_M: f64 = 2.2;
 /// A car that has lost this share of its strength has no power.
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
@@ -240,32 +246,37 @@ impl Radios {
         }
     }
 
-    /// Whoever plays the guitar nearest by, if anybody does.
+    /// Whoever plays nearest by, if anybody does: a band on a stage before
+    /// somebody with a guitar.
     fn on_the_street(&mut self, scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
         let before = self.playing.take();
-        let nearest = scene
-            .snapshot
-            .entities
-            .iter()
-            .filter(|entity| {
-                matches!(
-                    entity.appearance,
-                    Appearance::Figure {
-                        kind: StandIn::Strumming,
-                        ..
-                    }
-                )
-            })
-            .map(|entity| {
-                let at = entity.transform.translation;
-                let away_m = at.distance(scene.ear.translation);
-                let is_kept = before == Some(entity.id);
-                let kept_m = if is_kept { NEARER_M } else { 0.0 };
-                (entity.id, at, away_m - kept_m)
-            })
-            .filter(|(.., away_m)| *away_m < GUITAR_WITHIN_M)
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        let Some((id, at, _)) = nearest else {
+        let nearest = |wanted: StandIn, within_m: f64| {
+            scene
+                .snapshot
+                .entities
+                .iter()
+                .filter(|entity| {
+                    matches!(entity.appearance, Appearance::Figure { kind, .. } if kind == wanted)
+                })
+                .map(|entity| {
+                    let at = entity.transform.translation;
+                    let away_m = at.distance(scene.ear.translation);
+                    let is_kept = before == Some(entity.id);
+                    let kept_m = if is_kept { NEARER_M } else { 0.0 };
+                    (entity.id, at, away_m - kept_m)
+                })
+                .filter(|(.., away_m)| *away_m < within_m)
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+        };
+        let band = nearest(StandIn::Stage, BAND_WITHIN_M).map(|(id, at, _)| {
+            let up = at.normalize_or(DVec3::Y);
+            (id, at + up * SPEAKERS_UP_M, Station::Stage, BAND_DB)
+        });
+        let found = band.or_else(|| {
+            nearest(StandIn::Strumming, GUITAR_WITHIN_M)
+                .map(|(id, at, _)| (id, at, Station::Street, GUITAR_DB))
+        });
+        let Some((id, at, station, level_db)) = found else {
             return false;
         };
         self.playing = Some(id);
@@ -275,8 +286,8 @@ impl Radios {
         let mut rng = SeededRng::new(0x6775_6974).fork(id.0);
         mixer.on_air(Playing {
             set: Set::Of(id),
-            station: Station::Street,
-            level_db: GUITAR_DB,
+            station,
+            level_db,
             clear_below_hz: f32::INFINITY,
             from: Some((at, Vec3::ZERO)),
             seconds: scene.seconds + rng.range(0.0, GUITARS_APART_S),

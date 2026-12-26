@@ -334,6 +334,7 @@ impl Pose {
             }
             StandIn::Guarding => Self::guarding(stands),
             StandIn::Strumming => stands.strumming(0.0),
+            StandIn::Dancing => Self::dancing(0.0),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -467,6 +468,26 @@ impl Pose {
         self.leans_rad = 0.04;
         self.twists_rad = 0.0;
         self
+    }
+
+    /// Someone who moves to music with their feet where they are, `turns_rad`
+    /// through a sway to the right and back: the knees give twice in it, and
+    /// the arms swing before them.
+    pub(crate) fn dancing(turns_rad: f32) -> Self {
+        let mut pose = Self::standing();
+        let gives = 0.5 - 0.5 * (turns_rad * 2.0).cos();
+        let sway = turns_rad.sin();
+        for (side, way) in pose.sides.iter_mut().zip([-1.0, 1.0]) {
+            side.hip_rad = 0.12 + 0.16 * gives;
+            side.knee_rad = 0.24 + 0.32 * gives;
+            side.foot_rad = 0.0;
+            side.shoulder_rad = 0.45 + 0.3 * way * sway;
+            side.out_rad = 0.25;
+            side.elbow_rad = 1.45 + 0.25 * gives;
+        }
+        pose.twists_rad = 0.16 * sway;
+        pose.leans_rad = 0.03 + 0.05 * gives;
+        pose
     }
 
     /// The same with the right arm hanging still, for what is in its hand.

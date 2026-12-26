@@ -116,7 +116,10 @@ pub fn check_market(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Market
     });
     let stopped = session.run("walking into the table", 2.0)?;
     session.set(|input| input.forward = 0.0);
-    expect((stopped.north_m - north_m).abs() > 1.2, || {
+    // An adapter without collisions has nothing that stops anyone.
+    let is_solid = physics().capabilities().collisions;
+    let outside_m = (stopped.north_m - north_m) * side_m.signum();
+    expect(!is_solid || outside_m > 1.2, || {
         format!("the table let the player through: {stopped:?}")
     })?;
     let mut browsing = 0;

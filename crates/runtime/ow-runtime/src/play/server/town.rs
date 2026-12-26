@@ -11,6 +11,7 @@ mod aim;
 mod brawl;
 mod buskers;
 mod company;
+mod concert;
 mod crossing;
 mod grip;
 mod knock;
@@ -45,6 +46,7 @@ use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buskers::Music;
 use company::{Hired, Passenger};
+use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
@@ -299,6 +301,8 @@ pub(super) struct Town {
     street_watch: StreetWatch,
     /// The markets that can be held.
     markets: Vec<Market>,
+    /// The stages that can be put up.
+    concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
     shops: Vec<ShopUnit>,
@@ -454,6 +458,7 @@ impl Town {
             street,
             street_watch: StreetWatch::default(),
             markets: Vec::new(),
+            concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
             shops: Vec::new(),
             people: Vec::new(),
@@ -805,6 +810,11 @@ impl Town {
         for market in &mut self.markets {
             if gone.contains(&market.tile) {
                 market.clear(physics);
+            }
+        }
+        for concert in &mut self.concerts {
+            if gone.contains(&concert.tile) {
+                concert.clear(physics, world);
             }
         }
         self.people.retain_mut(|person| {
@@ -1244,11 +1254,13 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
+            if turn.has_market || turn.has_concert {
+                self.town
+                    .look_for_markets(&players, &self.ceded, &self.ground);
+            }
             let market = self.town.set_markets_out(
                 turn.has_market,
                 &players,
-                &self.ceded,
-                &self.ground,
                 context.ports.physics.as_mut(),
                 context.world,
             );
@@ -1258,6 +1270,25 @@ impl PlayServer {
                     "play",
                     &format!(
                         "a market of {stalls} stalls is held at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            let concert = self.town.set_concerts_up(
+                turn.has_concert,
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some((people, at)) = concert {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a band plays to {people} people at {:.5}, {:.5}",
                         at.latitude_deg(),
                         at.longitude_deg()
                     ),

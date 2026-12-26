@@ -39,6 +39,7 @@ mod carousel;
 mod challenge;
 mod collide;
 mod company;
+mod concert;
 mod course;
 mod craft_lead;
 mod crossing;
@@ -111,6 +112,7 @@ pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
 pub use company::{CompanyReport, check_company};
+pub use concert::{ConcertReport, check_concert};
 pub use course::{CourseReport, check_course};
 pub use craft_lead::{CraftLeadReport, LedLeg, check_craft_lead};
 pub use crossing::{CrossingReport, check_crossing};
@@ -1089,6 +1091,10 @@ struct Shared {
     guitars: Vec<Geodetic>,
     /// Where every stall of a market is.
     stalls: Vec<Geodetic>,
+    /// Where every stage of a band is.
+    stages: Vec<Geodetic>,
+    /// How many people moved to music.
+    dancers: usize,
     /// The trunks and heads drawn by themselves, of people lying limp.
     parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
@@ -1166,6 +1172,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Sitting
                                 | StandIn::Riding
                                 | StandIn::Strumming
+                                | StandIn::Dancing
                                 | StandIn::Swimming
                                 | StandIn::Torso,
                             ..
@@ -1232,21 +1239,19 @@ impl ClientModule for Scripted {
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
             .collect();
-        shared.stalls = context
-            .snapshot
-            .entities
-            .iter()
-            .filter(|entity| {
-                matches!(
-                    entity.appearance,
-                    Appearance::Figure {
-                        kind: StandIn::Stall,
-                        ..
-                    }
-                )
-            })
-            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
-            .collect();
+        let figures = |wanted: StandIn| {
+            context
+                .snapshot
+                .entities
+                .iter()
+                .filter(move |entity| {
+                    matches!(entity.appearance, Appearance::Figure { kind, .. } if kind == wanted)
+                })
+                .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+        };
+        shared.stages = figures(StandIn::Stage).collect();
+        shared.dancers = figures(StandIn::Dancing).count();
+        shared.stalls = figures(StandIn::Stall).collect();
         shared.parts = context
             .snapshot
             .entities
@@ -1420,8 +1425,22 @@ impl Session {
     /// Where every stall of a market is, in metres east and north
     /// of the start.
     fn stalls(&self) -> Vec<(f64, f64)> {
-        lock(&self.shared)
-            .stalls
+        self.around(&lock(&self.shared).stalls)
+    }
+
+    /// The same for the stages of bands.
+    fn stages(&self) -> Vec<(f64, f64)> {
+        self.around(&lock(&self.shared).stages)
+    }
+
+    /// How many people who move to music the client drew last.
+    fn dancers(&self) -> usize {
+        lock(&self.shared).dancers
+    }
+
+    /// Places as metres east and north of the start.
+    fn around(&self, places: &[Geodetic]) -> Vec<(f64, f64)> {
+        places
             .iter()
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());

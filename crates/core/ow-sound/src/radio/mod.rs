@@ -47,6 +47,9 @@ pub enum Station {
     /// One person with a guitar on a street corner. Nobody speaks before
     /// their songs, and no dial has it.
     Street,
+    /// A band on a stage, which plays what Undertow does. It does not speak
+    /// either, and is on no dial.
+    Stage,
 }
 
 /// What a station can speak of besides itself.
@@ -77,6 +80,7 @@ impl Station {
             Self::Halogen => "Halogen",
             Self::LampRoom => "The Lamp Room",
             Self::Street => "Someone with a guitar",
+            Self::Stage => "A band",
         }
     }
 
@@ -89,13 +93,14 @@ impl Station {
             Self::Halogen => "dance",
             Self::LampRoom => "jazz",
             Self::Street => "guitar by itself",
+            Self::Stage => "surf guitar on a stage",
         }
     }
 
     /// What its songs are played at, so that all stations are as loud.
     fn gain(self) -> f32 {
         match self {
-            Self::Undertow => 0.34,
+            Self::Undertow | Self::Stage => 0.34,
             Self::Porchlight => 0.52,
             Self::DosMareas => 0.44,
             Self::Halogen => 0.45,
@@ -175,7 +180,7 @@ impl Radio {
         self.song = Song::new(self.station, slot);
         self.notes.clear();
         self.next_bar = 0;
-        if self.station == Station::Street {
+        if matches!(self.station, Station::Street | Station::Stage) {
             self.said.clear();
             self.speaker = None;
             return;
@@ -310,10 +315,16 @@ mod tests {
     }
 
     #[test]
-    fn a_guitar_on_the_street_is_as_loud_and_waits_between_its_songs() {
-        let station = Station::Street;
-        assert!(!Station::ALL.contains(&station));
-        for number in 5..9 {
+    fn who_plays_on_the_street_is_as_loud_and_waits_between_its_songs() {
+        let [street, stage] = [Station::Street, Station::Stage];
+        assert!(!Station::ALL.contains(&street) && !Station::ALL.contains(&stage));
+        for (station, number) in [
+            (street, 5),
+            (street, 6),
+            (street, 7),
+            (street, 8),
+            (stage, 5),
+        ] {
             let begins_s = slot_s(station, number);
             let waits = heard(station, begins_s, 9.9, 2_000);
             assert!(waits.iter().all(|sample| *sample == 0.0));

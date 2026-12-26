@@ -127,6 +127,7 @@ core crate, and any exception to the engineering standards.
 | [0164](0164-music-on-the-street.md) | Somebody plays outside some shops, and people stop to listen |
 | [0165](0165-street-markets.md) | Markets are held in streets without cars |
 | [0166](0166-townspeople-take-the-tram.md) | Townspeople take the tram |
+| [0167](0167-a-band-plays-of-an-evening.md) | A band plays of an evening where markets are held |
 | [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |
 | [0171](0171-shots-break-shop-windows.md) | Shots break shop windows |
 | [0172](0172-boats-fill-up-at-piers.md) | Boats fill up at piers |

@@ -1,4 +1,5 @@
-//! People who play the guitar outside shops, and those who stop to listen.
+//! People who play the guitar outside shops, and those who stop to listen, to
+//! them, to a band or at a market.
 //!
 //! Whether somebody plays outside a shop follows from the shop and the hour
 //! alone. They are people like any other: they talk, they run from trouble,
@@ -53,6 +54,17 @@ const LOOKED_AT_DEG: f64 = 0.003;
 const STANDS_AT: [(f64, f64); 3] = [(-0.3, 2.0), (0.32, 2.05), (0.0, 1.95)];
 /// How near a stall those who walk by see what it has, in metres.
 const SEES_WITHIN_M: f64 = 6.5;
+/// How near their place someone is in it, in metres.
+const THERE_M: f64 = 0.4;
+/// How near a stage those who walk by decide whether to stay, in metres.
+const HEARS_WITHIN_M: f64 = 24.0;
+/// How many rows the crowd before a stage has at most, how many stand in one,
+/// how far from the middle of the stage the first is, and how far apart rows
+/// and people are, in metres.
+const CROWD_ROWS: usize = 5;
+const CROWD_ACROSS: usize = 9;
+const CROWD_FROM_M: f64 = 4.9;
+const CROWD_APART_M: f64 = 1.25;
 /// The case for coins: where its middle is before their feet, in metres, its
 /// size and its colours: the leather and the lining.
 const CASE_AHEAD_M: f64 = 1.05;
@@ -80,42 +92,77 @@ pub(super) enum Music {
         left_s: f64,
         /// What they leave as they go, in cents.
         leaves_cents: i64,
-        is_stall: bool,
+        kind: StageKind,
     },
     /// Going back to the path they walk along.
     Leaves,
 }
 
-/// Someone who plays, or a stall: what people stop for.
+/// What people stop for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StageKind {
+    /// Someone who plays the guitar.
+    Guitar,
+    /// A stall of a market.
+    Stall,
+    /// A band.
+    Concert,
+}
+
+/// Someone who plays, a stall or a band: what people stop for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Stage {
     pub(super) id: u64,
     pub(super) at: Geodetic,
     /// The compass direction it faces, in radians.
     pub(super) faces_rad: f64,
-    pub(super) is_stall: bool,
+    pub(super) kind: StageKind,
 }
 
 impl Stage {
-    /// The places before it, by how far to the side of straight ahead, in
-    /// radians, and how far off, in metres.
-    fn places(&self) -> &'static [(f64, f64)] {
-        if self.is_stall {
-            &STANDS_AT
-        } else {
-            &LISTENS_AT
+    /// How many places there are before it.
+    pub(super) fn places(&self) -> usize {
+        match self.kind {
+            StageKind::Guitar => LISTENS_AT.len(),
+            StageKind::Stall => STANDS_AT.len(),
+            StageKind::Concert => CROWD_ROWS * CROWD_ACROSS,
         }
+    }
+
+    /// A place before it, by how far to the side of straight ahead it is, in
+    /// radians, and how far off, in metres.
+    fn place_at(&self, place: usize) -> (f64, f64) {
+        let known: &[(f64, f64)] = match self.kind {
+            StageKind::Guitar => &LISTENS_AT,
+            StageKind::Stall => &STANDS_AT,
+            StageKind::Concert => return in_the_crowd(place),
+        };
+        known.get(place).copied().unwrap_or((0.0, 2.0))
     }
 
     /// Where the place of a number before it is, and which way to look there.
     pub(super) fn spot(&self, place: usize) -> (Geodetic, f64) {
-        let (aside_rad, away_m) = self.places().get(place).copied().unwrap_or((0.0, 2.0));
+        let (aside_rad, away_m) = self.place_at(place);
         let way = self.faces_rad + aside_rad;
         let frame = LocalFrame::at(self.at);
         let (east, north) = (way.sin() * away_m, way.cos() * away_m);
         let at = offset(&frame, east, north, self.at.height_m);
         (at, way + std::f64::consts::PI)
     }
+}
+
+/// Where a place in the crowd before a stage is, from the middle of the first
+/// row outwards and back: how far to the side of straight ahead, in radians,
+/// and how far from the middle of the stage, in metres.
+fn in_the_crowd(place: usize) -> (f64, f64) {
+    let (row, number) = (place / CROWD_ACROSS, place % CROWD_ACROSS);
+    // 0, 1, -1, 2, -2 and so on, and no two rows alike.
+    let side = if number.is_multiple_of(2) { -0.5 } else { 0.5 };
+    let step = (number as f64 / 2.0).ceil() * side * 2.0;
+    let uneven = ((place * 7 + row * 3) % 5) as f64 / 5.0 - 0.4;
+    let aside_m = (step + uneven * 0.5) * CROWD_APART_M;
+    let ahead_m = CROWD_FROM_M + (row as f64 + uneven * 0.4) * CROWD_APART_M;
+    (aside_m.atan2(ahead_m), aside_m.hypot(ahead_m))
 }
 
 impl Music {
@@ -135,7 +182,7 @@ impl Music {
             faces_rad,
             left_s,
             leaves_cents,
-            is_stall: stage.is_stall,
+            kind: stage.kind,
         }
     }
 }
@@ -164,6 +211,12 @@ pub struct StreetWatch {
     pub browsing: usize,
     /// How many times someone from the street has stopped at a stall.
     pub browsed: u32,
+    /// How many times a band has begun to play.
+    pub concerts: u32,
+    /// How many stand before a stage now.
+    pub crowd: usize,
+    /// How many times someone from the street has joined them.
+    pub joined: u32,
 }
 
 /// A moment on the streets, as it matters to whoever plays there.
@@ -173,6 +226,8 @@ pub(super) struct Turn {
     pub(super) plays: bool,
     /// Whether markets are held.
     pub(super) has_market: bool,
+    /// Whether concerts are.
+    pub(super) has_concert: bool,
 }
 
 /// The number of a shop that buskers are chosen by.
@@ -204,6 +259,15 @@ pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodeti
 }
 
 impl Person {
+    /// Whether they stand in their place before a band.
+    pub(super) fn dances(&self) -> bool {
+        matches!(
+            self.music,
+            Some(Music::Stops { kind: StageKind::Concert, at, .. })
+                if apart(self.place, at).0 < THERE_M
+        )
+    }
+
     /// Whether they play on the street now.
     pub(super) fn plays(&self) -> bool {
         matches!(self.music, Some(Music::Plays { .. }))
@@ -368,12 +432,13 @@ impl Town {
         }
         let mut stages: Vec<Stage> = self.stalls_out().collect();
         self.street_watch.stalls = stages.len();
+        stages.extend(self.concerts_on());
         let playing = self.people.iter().filter(|person| person.plays());
         stages.extend(playing.map(|person| Stage {
             id: person.id,
             at: person.place,
             faces_rad: person.heading_rad,
-            is_stall: false,
+            kind: StageKind::Guitar,
         }));
         let mut taken: Vec<(u64, usize)> = self
             .people
@@ -440,10 +505,10 @@ impl Town {
                     let here = person.place;
                     let near = stages.iter().find(|stage| {
                         let (away_m, up_m) = apart(here, stage.at);
-                        let within_m = if stage.is_stall {
-                            SEES_WITHIN_M
-                        } else {
-                            rules.gathers_within_m
+                        let within_m = match stage.kind {
+                            StageKind::Guitar => rules.gathers_within_m,
+                            StageKind::Stall => SEES_WITHIN_M,
+                            StageKind::Concert => HEARS_WITHIN_M,
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
@@ -453,19 +518,23 @@ impl Town {
                         continue;
                     };
                     person.heard = Some(stage.id);
-                    let stops = if stage.is_stall {
-                        rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
-                    } else {
-                        rules.listens(person.id, stage.id)
+                    let stops = match stage.kind {
+                        StageKind::Guitar => rules.listens(person.id, stage.id),
+                        StageKind::Stall => {
+                            rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
+                        }
+                        StageKind::Concert => {
+                            rules.stays(person.id, stage.id).map(|for_s| (for_s, 0))
+                        }
                     };
                     let Some((for_s, leaves_cents)) = stops else {
                         continue;
                     };
                     let there = taken.iter().filter(|(to, _)| *to == stage.id).count();
-                    if !stage.is_stall && there as f64 >= rules.listeners_most {
+                    if stage.kind == StageKind::Guitar && there as f64 >= rules.listeners_most {
                         continue;
                     }
-                    let spot = (0..stage.places().len())
+                    let spot = (0..stage.places())
                         .filter(|place| !taken.contains(&(stage.id, *place)))
                         .map(|place| (place, stage.spot(place)))
                         .find(|(_, (at, _))| {
@@ -476,23 +545,24 @@ impl Town {
                         });
                     if let Some((place, spot)) = spot {
                         taken.push((stage.id, place));
-                        self.street_watch.browsed += u32::from(stage.is_stall);
+                        self.street_watch.browsed += u32::from(stage.kind == StageKind::Stall);
+                        self.street_watch.joined += u32::from(stage.kind == StageKind::Concert);
                         person.music = Some(Music::stops(stage, place, spot, for_s, leaves_cents));
                     }
                 }
             }
         }
-        let stops_at = |stall: bool| {
-            let stops = self.people.iter().filter(|person| {
-                matches!(person.music, Some(Music::Stops { is_stall, .. }) if is_stall == stall)
-            });
+        let stops_at = |wanted: StageKind| {
+            let stops = self.people.iter().filter(
+                |person| matches!(person.music, Some(Music::Stops { kind, .. }) if kind == wanted),
+            );
             stops.count()
         };
-        let (listening, browsing) = (stops_at(false), stops_at(true));
+        self.street_watch.listening = stops_at(StageKind::Guitar);
+        self.street_watch.browsing = stops_at(StageKind::Stall);
+        self.street_watch.crowd = stops_at(StageKind::Concert);
         let plays = self.people.iter().filter(|person| person.plays()).count();
         self.street_watch.playing = plays;
-        self.street_watch.listening = listening;
-        self.street_watch.browsing = browsing;
     }
 
     /// Whether the person of a number plays on the street now.
@@ -554,6 +624,7 @@ impl PlayServer {
             number,
             plays,
             has_market: self.town.street.market_is_held(local_hours, outdoors),
+            has_concert: self.town.street.concert_is_held(local_hours, outdoors),
         }
     }
 

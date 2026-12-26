@@ -141,11 +141,17 @@ pub enum StandIn {
     /// table stands. The size is width, height and depth; the origin is on the
     /// ground under its middle.
     Stall,
+    /// A stage for a band: a deck under a roof on posts, open towards -Z, with
+    /// loudspeakers. The size is width, height and depth; the origin is on the
+    /// ground under its middle.
+    Stage,
+    /// Someone who moves to music where they stand.
+    Dancing,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -184,6 +190,8 @@ impl StandIn {
         Self::Breaker,
         Self::Strumming,
         Self::Stall,
+        Self::Stage,
+        Self::Dancing,
     ];
 }
 

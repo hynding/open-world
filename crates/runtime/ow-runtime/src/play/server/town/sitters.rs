@@ -63,7 +63,7 @@ impl Person {
         if let Some(Appearance::Figure { kind, .. }) = world.get_mut::<Appearance>(self.entity)
             && matches!(
                 kind,
-                StandIn::Person | StandIn::Sitting | StandIn::Strumming
+                StandIn::Person | StandIn::Sitting | StandIn::Strumming | StandIn::Dancing
             )
         {
             *kind = pose;

@@ -4,7 +4,7 @@
 //! near shops has room beside it for enough stalls: a street without cars.
 //! A stall is a shop whose keeper stands in the open.
 
-use super::buskers::{Music, Stage, is_in_building, is_on_road, number_of};
+use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road, number_of};
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Person, ShopUnit, Stretch, Town,
     VANISH_BEYOND_M, apart, offset,
@@ -43,7 +43,7 @@ const CLOTHS: [[f32; 4]; 6] = [
     [0.7, 0.68, 0.6, 1.0],
 ];
 /// How far each corner of a stall may be over or under its middle, in metres.
-const LEVEL_WITHIN_M: f64 = 0.35;
+pub(super) const LEVEL_WITHIN_M: f64 = 0.35;
 /// How far a stall stays from the doors of shops, from trees and from the
 /// middle of other footpaths, in metres.
 const CLEAR_OF_DOORS_M: f64 = 3.2;
@@ -69,7 +69,7 @@ type Pitch = (Geodetic, f64);
 pub(super) struct Market {
     pub(super) tile: TileId,
     /// Its stalls, as places among the shops.
-    stalls: std::ops::Range<usize>,
+    pub(super) stalls: std::ops::Range<usize>,
     /// Whether it has been looked at since a player came near, and if so
     /// whether it was held then.
     seen: Option<bool>,
@@ -94,15 +94,10 @@ impl Town {
         &mut self,
         is_held: bool,
         players: &[DVec3],
-        ceded: &[ServerArea],
-        ground: &GroundTiles,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Option<(usize, Geodetic)> {
         let mut put_out = None;
-        if is_held {
-            self.look_for_markets(players, ceded, ground);
-        }
         for index in 0..self.markets.len() {
             let Some(market) = self.markets.get(index) else {
                 continue;
@@ -157,7 +152,12 @@ impl Town {
 
     /// Finds where a market can be held in the tiles near `players` that
     /// have not been looked over yet.
-    fn look_for_markets(&mut self, players: &[DVec3], ceded: &[ServerArea], ground: &GroundTiles) {
+    pub(super) fn look_for_markets(
+        &mut self,
+        players: &[DVec3],
+        ceded: &[ServerArea],
+        ground: &GroundTiles,
+    ) {
         let near: Vec<TileId> = self
             .stretches
             .iter()
@@ -337,12 +337,17 @@ impl Town {
             && !self.is_near(middle, CLEAR_OF_PATHS_M, |other| {
                 other.kind == RoadKind::Path && !std::ptr::eq(other, stretch)
             })
-            && !is_by_tree(ground, middle))
+            && !is_by_tree(ground, middle, CLEAR_OF_TREES_M))
         .then_some((middle, faces_rad))
     }
 
     /// Whether a road that `is_one` picks has its middle this near a place.
-    fn is_near(&self, at: Geodetic, within_m: f64, is_one: impl Fn(&Stretch) -> bool) -> bool {
+    pub(super) fn is_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+        is_one: impl Fn(&Stretch) -> bool,
+    ) -> bool {
         let place = at.to_ecef();
         self.stretches
             .values()
@@ -414,13 +419,13 @@ impl Town {
                 let place = PlayServer::person_transform(place, faces_rad);
                 spawn_replicated(world, place, look).0
             });
-            solid.extend(solid_of(physics, at, faces_rad));
+            solid.extend(solid_of(physics, at, faces_rad, &stall_solids(STALL_M)));
             // Some are at the stalls already.
             let stall = Stage {
                 id: number_of(unit),
                 at,
                 faces_rad,
-                is_stall: true,
+                kind: StageKind::Stall,
             };
             let mut rng = SeededRng::new(stall.id).fork(1);
             if rng.next_f64() < self.street.visitors_per_stall {
@@ -455,26 +460,32 @@ impl Town {
                     id: number_of(unit),
                     at: unit.counter,
                     faces_rad: ahead.x.atan2(-ahead.z),
-                    is_stall: true,
+                    kind: StageKind::Stall,
                 }
             })
     }
 }
 
-/// Makes a stall solid.
-fn solid_of(physics: &mut dyn PhysicsPort, at: Geodetic, faces_rad: f64) -> Option<BodyId> {
+/// Makes something solid that stands at a place: `boxes` are the middle and the
+/// size of each of its parts, in metres.
+pub(super) fn solid_of(
+    physics: &mut dyn PhysicsPort,
+    at: Geodetic,
+    faces_rad: f64,
+    boxes: &[(Vec3, Vec3)],
+) -> Option<BodyId> {
     let place = PlayServer::person_transform(at, faces_rad);
     let body = physics
         .create_body(BodyDesc::new(BodyKind::Static, place))
         .ok()?;
-    for (offset_m, size_m) in stall_solids(STALL_M) {
+    for (offset_m, size_m) in boxes {
         let shape = Shape::Cuboid {
-            half_extents_m: size_m * 0.5,
+            half_extents_m: *size_m * 0.5,
         };
         let _ = physics.add_collider(
             body,
             ColliderDesc {
-                offset_m,
+                offset_m: *offset_m,
                 ..ColliderDesc::new(shape)
             },
         );
@@ -489,13 +500,13 @@ fn before((at, faces_rad): Pitch) -> Geodetic {
     offset(&LocalFrame::at(at), east, north, at.height_m)
 }
 
-/// Whether a stall at a place would stand under or in a tree.
-fn is_by_tree(ground: &GroundTiles, at: Geodetic) -> bool {
+/// Whether a tree stands this near a place, in metres.
+pub(super) fn is_by_tree(ground: &GroundTiles, at: Geodetic, within_m: f64) -> bool {
     ground.built_tiles().any(|tile| {
         tile.trees.iter().any(|tree| {
             let point = tree.point;
             let foot = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, at.height_m);
-            apart(at, foot).0 < CLEAR_OF_TREES_M
+            apart(at, foot).0 < within_m
         })
     })
 }
