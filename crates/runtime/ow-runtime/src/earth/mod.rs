@@ -31,6 +31,7 @@ mod landmarks;
 mod marks;
 mod photo;
 mod pins;
+mod puddles;
 mod rain;
 mod rim;
 mod sky;

@@ -17,6 +17,7 @@ use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pins::covers;
+use crate::earth::puddles::PuddleLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
@@ -263,6 +264,7 @@ pub struct EarthViewer {
     spouts: SpoutLayer,
     dust: DustLayer,
     marks: MarkLayer,
+    puddles: PuddleLayer,
     kelp: KelpLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -561,6 +563,7 @@ impl EarthViewer {
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
             marks: MarkLayer::default(),
+            puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
             escalators: EscalatorLayer::default(),
             hoses: HoseLayer::default(),
@@ -2200,6 +2203,18 @@ impl ClientModule for EarthViewer {
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
                 ),
             );
+            self.puddles.update(
+                context.ports,
+                eye,
+                elapsed,
+                weather.map_or((0.0, 0.0), |now| (now.wetness, now.rain_mm_h)),
+                (
+                    &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+                    &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
+                ),
+            );
+            let puddles = self.puddles.count() as f64;
+            context.ports.telemetry.gauge("puddles", puddles);
         }
         self.dust.update(
             context.ports,
