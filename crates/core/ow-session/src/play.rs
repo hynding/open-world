@@ -14,13 +14,25 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 45;
+pub const PLAY_FORMAT_VERSION: u32 = 46;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
 pub const MAX_PANEL_LINES: usize = 12;
 /// The most big wheels a status tells of.
 pub const MAX_WHEELS: usize = 8;
+
+/// The most turn signals a status tells of.
+pub const MAX_SIGNALS: usize = 16;
+
+/// A vehicle that signals that it is about to turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signal {
+    /// The vehicle.
+    pub id: NetId,
+    /// Whether it turns right, and not left.
+    pub to_right: bool,
+}
 
 /// The kinds of message that cross between a client and the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -484,6 +496,8 @@ pub struct PlayerStatus {
     pub growth: Growth,
     /// How many wild plants there are against what is usual, 0 to 1.
     pub plants: f32,
+    /// The vehicles near the player that signal a turn, at most [`MAX_SIGNALS`].
+    pub signals: Vec<Signal>,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -616,6 +630,12 @@ impl PlayerStatus {
             w.u8(share);
         }
         w.short_f32(self.plants);
+        let signals = self.signals.len().min(MAX_SIGNALS);
+        w.varint(signals as u64);
+        for signal in &self.signals[..signals] {
+            w.varint(signal.id.0);
+            w.u8(u8::from(signal.to_right));
+        }
         w.into_bytes()
     }
 
@@ -676,6 +696,7 @@ impl PlayerStatus {
             stages: [0; 3],
             growth: Growth::SPRING,
             plants: 1.0,
+            signals: Vec::new(),
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -775,6 +796,16 @@ impl PlayerStatus {
         let plants = r.short_f32()?;
         if plants.is_finite() {
             status.plants = plants.clamp(0.0, 1.0);
+        }
+        let signals = r.varint()?;
+        if signals > MAX_SIGNALS as u64 {
+            return Err(WireError::BlockTooLarge(signals));
+        }
+        for _ in 0..signals {
+            status.signals.push(Signal {
+                id: NetId(r.varint()?),
+                to_right: r.u8()? != 0,
+            });
         }
         Ok(status)
     }
@@ -894,6 +925,10 @@ mod tests {
                 scrub: 1.0,
             },
             plants: 0.5,
+            signals: vec![Signal {
+                id: NetId(70_000),
+                to_right: true,
+            }],
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

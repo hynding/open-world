@@ -14,6 +14,7 @@ mod emergency;
 mod junctions;
 mod passing;
 mod riders;
+mod signals;
 mod works;
 
 use super::PlayServer;

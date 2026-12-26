@@ -6,10 +6,12 @@
 //! lines and go on in their turn, drive round the corners without jumping,
 //! and never be in the same place as one another.
 
-use super::{Coast, RATE_HZ, Session, expect};
+use super::{Coast, RATE_HZ, Session, expect, lock};
 use crate::play::server::TrafficWatch;
+use ow_math::{Transform, Vec3};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{NetId, PlayerActivity};
+use std::collections::BTreeMap;
 
 /// How long the traffic is watched, in seconds.
 const WATCH_SECONDS: f64 = 240.0;
@@ -23,6 +25,10 @@ const SAME_PLACE_M: f64 = 1.7;
 const STEP_MOST_M: f64 = 0.5;
 /// The longest anyone may stand first in line at a sign, in seconds.
 const WAIT_MOST_S: f64 = 60.0;
+
+/// The least of its new way that is to the side of its old one for a car to have turned,
+/// 0 to 1.
+const TURNED: f32 = 0.5;
 
 /// What the check of junctions measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +49,9 @@ pub struct JunctionReport {
     pub overlaps: (u32, u32),
     /// How many times a driver moved over into the lane beside theirs.
     pub moved_over: u32,
+    /// How many cars signalled a turn and then turned that way, and how many turned the
+    /// other.
+    pub signalled: (u32, u32),
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -81,12 +90,33 @@ fn watch(physics: Box<dyn PhysicsPort>, minded: f64) -> Result<JunctionReport, S
         largest_step_m: 0.0,
         overlaps: (0, 0),
         moved_over: 0,
+        signalled: (0, 0),
         frames: 0,
     };
+    let mut signalling: BTreeMap<NetId, [(bool, Transform); 2]> = BTreeMap::new();
     for _ in 0..(WATCH_SECONDS * RATE_HZ) as u32 {
         session.step()?;
         report.frames += 1;
         report.at_line_most = report.at_line_most.max(traffic(&session).at_line);
+        let now = lock(&session.shared).signalling.clone();
+        for (id, latest) in &now {
+            let seen = signalling.entry(*id).or_insert([*latest; 2]);
+            seen[1] = *latest;
+        }
+        signalling.retain(|id, [first, last]| {
+            let still = now.contains_key(id);
+            if !still {
+                let ahead = last.1.rotation.rotate(Vec3::Z * -1.0);
+                let to_right = ahead.dot(first.1.rotation.rotate(Vec3::X));
+                // One that went out of sight on its way has not turned.
+                if to_right.abs() > TURNED {
+                    let as_told = (to_right > 0.0) == first.0;
+                    report.signalled.0 += u32::from(as_told);
+                    report.signalled.1 += u32::from(!as_told);
+                }
+            }
+            still
+        });
         let cars = session.traffic();
         report.overlaps.1 += cars.len() as u32;
         for (index, at) in cars.iter().enumerate() {
@@ -127,6 +157,9 @@ pub fn check_junctions(
     })?;
     expect(report.largest_step_m < STEP_MOST_M, || {
         format!("a car jumped: {report:?}")
+    })?;
+    expect(report.signalled.0 >= 5 && report.signalled.1 == 0, || {
+        format!("cars do not turn the way they signal: {report:?}")
     })?;
     expect(report.moved_over >= 1, || {
         format!("nobody passed anyone on the road with two lanes: {report:?}")

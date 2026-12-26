@@ -1967,6 +1967,9 @@ impl ClientModule for EarthViewer {
             Outside {
                 sun_rad: by_light_rad,
                 rain_mm_h: weather.map_or(0.0, |weather| weather.rain_mm_h),
+                signals: context
+                    .status
+                    .map_or(&[], |status| status.signals.as_slice()),
             },
         );
         let wheels = self.wheel_states(context);

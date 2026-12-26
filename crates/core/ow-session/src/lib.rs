@@ -45,8 +45,8 @@ pub use lobby::{
 pub use look::CarLook;
 pub use moderators::{ModeratorError, ModeratorList};
 pub use play::{
-    HeldLine, MAX_PANEL_LINES, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION, PlayerActivity,
-    PlayerInput, PlayerStatus, message_kind,
+    HeldLine, MAX_PANEL_LINES, MAX_SIGNALS, MAX_WHEELS, MessageKind, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, Signal, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};

@@ -163,3 +163,4 @@ core crate, and any exception to the engineering standards.
 | [0206](0206-tsunamis-and-phones-without-a-signal.md) | Tsunami advisories, and phones without a signal |
 | [0207](0207-film-crews-take-the-place-of-a-stage.md) | Film crews take the place of a stage |
 | [0208](0208-lawn-sprinklers-follow-from-the-clock.md) | Lawn sprinklers follow from the clock |
+| [0209](0209-who-turns-is-told-apart-from-how-cars-look.md) | Who signals a turn is told in the player's status |

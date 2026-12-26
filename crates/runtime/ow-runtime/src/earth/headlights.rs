@@ -1,7 +1,7 @@
 //! The headlights and tail lights of what drives, after dark and in the rain, and its
-//! brake lights at any hour.
+//! brake lights and turn signals at any hour.
 //!
-//! Nothing of them is sent: whatever has moved of late has its engine running and its
+//! Only who signals a turn is sent: whatever has moved of late has its engine running and its
 //! lights on. Every vehicle near enough shows its lamps with a glow round them, all in
 //! one mesh; the few nearest throw real light on the road.
 
@@ -13,7 +13,7 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, LightDesc, LightHandle, LightKind, MaterialDesc, MaterialHandle,
     MeshData, MeshHandle, RenderPort,
 };
-use ow_session::{Appearance, NetId, Snapshot, StandIn};
+use ow_session::{Appearance, NetId, Signal, Snapshot, StandIn};
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
@@ -49,10 +49,22 @@ const BEAM_DOWN_RAD: f64 = 0.09;
 /// Colours, as linear red, green and blue.
 const HEAD: [f32; 3] = [1.0, 0.93, 0.78];
 const TAIL: [f32; 3] = [1.0, 0.03, 0.02];
+const SIGNAL: [f32; 3] = [1.0, 0.36, 0.01];
+/// How often a turn signal comes on, in times a second, and the share of the time it is
+/// on for.
+const BLINKS_HZ: f64 = 1.5;
+const BLINK_SHARE: f64 = 0.55;
+/// How far a turn signal is outside the lamp beside it and below it, in shares of the
+/// vehicle's width and height; and how far from the middle those of a vehicle with one
+/// lamp are.
+const SIGNAL_BESIDE: (f32, f32) = (0.07, 0.03);
+const SIGNAL_OF_ONE: f32 = 0.3;
 /// How wide a lamp and the glow round it are, from their middle, in metres, for
 /// headlights and tail lights.
 const LAMP_M: (f32, f32) = (0.1, 0.08);
 const GLOW_M: (f32, f32) = (0.7, 0.32);
+/// The same for turn signals.
+const SIGNAL_M: (f32, f32) = (0.09, 0.45);
 /// How much of what is behind it the glow hides next to the lamp; and at a share of the
 /// way to its edge, how much of that is left.
 const GLOW_HIDES: f32 = 0.3;
@@ -147,6 +159,8 @@ impl Mover {
 struct Shining {
     away_m: f64,
     brakes: bool,
+    /// Whether the turn signals of its right or left side are lit.
+    signals_right: Option<bool>,
     at: Transform,
     size: Vec3,
     ground_drop: f32,
@@ -248,6 +262,21 @@ impl Shining {
                 push_lamp(mesh, (lamp - eye).as_vec3(), ahead, color, (lamp_m, glow_m));
             }
         }
+        let Some(to_right) = self.signals_right else {
+            return;
+        };
+        let side = if to_right { 1.0 } else { -1.0 };
+        for (beside, end) in [(self.lamps.head, -1.0), (self.lamps.tail, 1.0)] {
+            let across = if beside.0 > 0.0 {
+                beside.0 + SIGNAL_BESIDE.0
+            } else {
+                SIGNAL_OF_ONE
+            };
+            let place = (across, beside.1 - SIGNAL_BESIDE.1);
+            let ahead = self.at.rotation.rotate(Vec3::Z * end);
+            let lamp = self.at.transform_point(self.lamp(place, side, end));
+            push_lamp(mesh, (lamp - eye).as_vec3(), ahead, SIGNAL, SIGNAL_M);
+        }
     }
 
     /// The light it throws ahead.
@@ -273,11 +302,13 @@ impl Shining {
 
 /// What the lights go by.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Outside {
+pub(crate) struct Outside<'a> {
     /// How high the sun would be for the light there is, in radians.
     pub(crate) sun_rad: f64,
     /// How hard it rains, in millimetres an hour.
     pub(crate) rain_mm_h: f64,
+    /// Who signals a turn.
+    pub(crate) signals: &'a [Signal],
 }
 
 impl HeadlightLayer {
@@ -291,7 +322,7 @@ impl HeadlightLayer {
         eye: DVec3,
         seconds: f64,
         driven: Option<NetId>,
-        outside: Outside,
+        outside: Outside<'_>,
     ) {
         let render = ports.render.as_mut();
         if let Some((mesh, instance)) = self.drawn.take() {
@@ -299,7 +330,7 @@ impl HeadlightLayer {
             let _ = render.destroy_mesh(mesh);
         }
         let is_on = outside.sun_rad < ON_BELOW_RAD || outside.rain_mm_h > ON_IN_RAIN_MM_H;
-        let mut shining = self.running(snapshot, eye, seconds, driven);
+        let mut shining = self.running(snapshot, eye, seconds, driven, outside.signals);
         shining.sort_by(|a, b| a.away_m.total_cmp(&b.away_m));
         let beams: Vec<LightDesc> = shining
             .iter()
@@ -325,6 +356,7 @@ impl HeadlightLayer {
         eye: DVec3,
         seconds: f64,
         driven: Option<NetId>,
+        signals: &[Signal],
     ) -> Vec<Shining> {
         let mut movers = BTreeMap::new();
         let mut running = Vec::new();
@@ -351,9 +383,16 @@ impl HeadlightLayer {
             mover.sees(at, seconds, driven == Some(entity.id));
             movers.insert(entity.id, mover);
             if mover.runs(seconds) {
+                // Each blinks in its own time.
+                let blink = seconds * BLINKS_HZ + entity.id.0 as f64 * 0.37;
+                let signals_right = signals
+                    .iter()
+                    .find(|signal| signal.id == entity.id && blink.fract() < BLINK_SHARE)
+                    .map(|signal| signal.to_right);
                 running.push(Shining {
                     away_m,
                     brakes: mover.brakes(),
+                    signals_right,
                     at: entity.transform,
                     size,
                     ground_drop,
@@ -422,11 +461,12 @@ mod tests {
     use super::*;
     use ow_session::ReplicatedEntity;
 
-    const NIGHT: Outside = Outside {
+    const NIGHT: Outside<'static> = Outside {
         sun_rad: -0.5,
         rain_mm_h: 0.0,
+        signals: &[],
     };
-    const DAY: Outside = Outside {
+    const DAY: Outside<'static> = Outside {
         sun_rad: 0.8,
         ..NIGHT
     };
@@ -501,10 +541,11 @@ mod tests {
 
     #[test]
     fn headlights_are_white_from_the_front_and_tail_lights_red_from_behind() {
-        let colors_from = |eye_z: f64| {
+        let colors_from = |eye_z: f64, signals_right: Option<bool>| {
             let car = Shining {
                 away_m: 30.0,
                 brakes: false,
+                signals_right,
                 at: Transform::IDENTITY,
                 size: Vec3::new(1.8, 1.45, 4.4),
                 ground_drop: 0.5,
@@ -514,14 +555,22 @@ mod tests {
                 },
             };
             let mut mesh = MeshData::default();
-            car.push(&mut mesh, DVec3::new(0.0, 1.0, eye_z), true);
+            car.push(
+                &mut mesh,
+                DVec3::new(0.0, 1.0, eye_z),
+                signals_right.is_none(),
+            );
             mesh.normals = vec![[0.0, 1.0, 0.0]; mesh.positions.len()];
             assert_eq!(mesh.validate(), Ok(()));
             mesh.colors
         };
-        let ahead = colors_from(-30.0);
+        let ahead = colors_from(-30.0, None);
         assert!(!ahead.is_empty() && ahead.iter().all(|color| color[1] > 0.5));
-        let behind = colors_from(30.0);
+        let behind = colors_from(30.0, None);
         assert!(!behind.is_empty() && behind.iter().all(|color| color[1] < 0.1));
+        for eye_z in [-30.0, 30.0] {
+            let signal = colors_from(eye_z, Some(true));
+            assert!(!signal.is_empty() && signal.iter().all(|color| color[1] == SIGNAL[1]));
+        }
     }
 }

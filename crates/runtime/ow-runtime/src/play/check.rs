@@ -1194,6 +1194,8 @@ struct Shared {
     people: Vec<Geodetic>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
+    /// The cars that signal a turn: whether to the right, and how each stands.
+    signalling: std::collections::BTreeMap<ow_session::NetId, (bool, ow_math::Transform)>,
     /// The lowest point of every car and bus drawn, right under its middle.
     wheels: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
@@ -1399,6 +1401,16 @@ impl ClientModule for Scripted {
                     Some(Geodetic::from_ecef(at))
                 }
                 _ => None,
+            })
+            .collect();
+        shared.signalling = context
+            .status
+            .iter()
+            .flat_map(|status| &status.signals)
+            .filter_map(|signal| {
+                let mut entities = context.snapshot.entities.iter();
+                let car = entities.find(|entity| entity.id == signal.id)?;
+                Some((signal.id, (signal.to_right, car.transform)))
             })
             .collect();
         shared.traffic = context
