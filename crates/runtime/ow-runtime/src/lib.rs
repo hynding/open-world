@@ -36,6 +36,7 @@ mod server_board;
 mod settings;
 mod simulation;
 mod slide_mesh;
+mod snake_mesh;
 mod stage_mesh;
 mod stall_mesh;
 mod steps;

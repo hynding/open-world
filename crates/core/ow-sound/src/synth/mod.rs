@@ -60,6 +60,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Hum => machines::hum(),
 
         Crickets => life::crickets(),
+        Rattle => life::rattle(),
         Gull => life::gull(),
         Crow => life::crow(),
         Hawk => life::hawk(),

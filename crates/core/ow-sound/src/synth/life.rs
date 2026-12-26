@@ -38,6 +38,19 @@ pub(super) fn crickets() -> Tape {
     )
 }
 
+/// How many times a second the tail of a rattlesnake goes.
+const RATTLES_HZ: f32 = 56.0;
+
+pub(super) fn rattle() -> Tape {
+    // Hollow rings that knock together too fast to tell apart.
+    let seconds = 2.0;
+    Tape::noise(seconds + 0.25, 581)
+        .band(7_200.0, 1.1)
+        .shaped(|t| 0.25 + 0.75 * (t * RATTLES_HZ * std::f32::consts::PI).sin().powi(2))
+        .shaped(|t| 1.0 + 0.12 * (t * std::f32::consts::TAU * 1.5).sin())
+        .seamless(0.25)
+}
+
 /// A call that goes from one pitch to another by way of a third.
 fn call(seconds: f32, hz: [f32; 3], overtones: &[f32], rough: f32, seed: u64) -> Tape {
     let pitch = move |t: f32| {

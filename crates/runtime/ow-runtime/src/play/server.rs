@@ -68,6 +68,7 @@ mod open_ground;
 mod pads;
 mod scooters;
 mod slide;
+mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
@@ -102,6 +103,7 @@ pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use slide::{SlideWatch, Slip};
+pub use snakes::SnakeWatch;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
@@ -764,6 +766,7 @@ pub struct PlayServer {
     brigade: brigade::Brigade,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
+    snakes: snakes::Snakes,
     rescues: rescue::Rescues,
     pets: pet::Pets,
     fishing: fishing::Fishing,
@@ -932,6 +935,7 @@ impl PlayServer {
         let mut works_rules = ow_traffic::WorksRules::default();
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
         let mut haulout_rules = ow_wildlife::HauloutRules::default();
+        let mut snake_rules = ow_wildlife::SnakeRules::default();
         let mut rescue_rules = ow_ocean::RescueRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
@@ -983,6 +987,7 @@ impl PlayServer {
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
+            .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
@@ -1046,6 +1051,7 @@ impl PlayServer {
             brigade: brigade::Brigade::new(brigade_rules),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
+            snakes: snakes::Snakes::new(snake_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
@@ -1138,6 +1144,7 @@ impl PlayServer {
             self.brigade.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
+            self.snakes.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
@@ -3045,6 +3052,7 @@ impl ServerModule for PlayServer {
             self.step_brigade(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
+            self.step_snakes(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_traffic(dt, context);

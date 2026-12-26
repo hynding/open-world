@@ -92,6 +92,8 @@ pub enum Recipe {
     City,
     /// Crickets at night.
     Crickets,
+    /// The tail of a rattlesnake.
+    Rattle,
     /// The hum of a power line or a transformer.
     Hum,
 
@@ -191,7 +193,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 73] = [
+        const PLAIN: [Recipe; 74] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -233,6 +235,7 @@ impl Recipe {
             Underwater,
             City,
             Crickets,
+            Rattle,
             Hum,
             Gull,
             Crow,
@@ -302,6 +305,7 @@ impl Recipe {
                 | Underwater
                 | City
                 | Crickets
+                | Rattle
                 | Hum
                 | Murmur
                 | Fire
@@ -358,6 +362,7 @@ impl Recipe {
 
             City => 50.0,
             Crickets => 44.0,
+            Rattle => 66.0,
             Hum => 48.0,
 
             Gull => 92.0,
@@ -509,6 +514,7 @@ impl Recipe {
             Underwater => like((4.0, 20.0), (60.0, 500.0), (0.0, 0.2)),
 
             City => like((8.0, 30.0), (90.0, 700.0), (0.0, 0.3)),
+            Rattle => like((1.0, 6.0), (4_000.0, 11_000.0), (0.3, 1.0)),
             Crickets => pitched(
                 (3.0, 12.0),
                 (3_800.0, 5_500.0),
@@ -622,6 +628,7 @@ impl Recipe {
             Howl => "coyote howling",
             Snort => "deer snorting",
             SeaLionBark => "sea lion barking",
+            Rattle => "rattlesnake rattling",
             WhaleBlow => "a whale breathing out",
             Yelp | Oof => "someone cries out",
             Screams => "screams from the ride",
@@ -752,6 +759,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 70 + 25);
+        assert_eq!(Recipe::all().count(), 71 + 25);
     }
 }

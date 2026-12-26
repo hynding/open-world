@@ -201,11 +201,15 @@ pub enum StandIn {
     /// A person who holds a fire hose before them, with water coming out of it
     /// toward -Z.
     Hosing,
+    /// A snake stretched out over the ground, its head towards -Z.
+    Snake,
+    /// A rattlesnake coiled up, with its head raised and its tail going.
+    SnakeRattling,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 66] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -270,6 +274,8 @@ impl StandIn {
         Self::FireEngineHurrying,
         Self::FireEngineThere,
         Self::Hosing,
+        Self::Snake,
+        Self::SnakeRattling,
     ];
 }
 

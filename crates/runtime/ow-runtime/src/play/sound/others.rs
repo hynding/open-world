@@ -408,6 +408,7 @@ fn vehicle(
                 );
             }
         }
+        StandIn::SnakeRattling => hold("rattle", Sounding::here(Recipe::Rattle)),
         StandIn::Hosing => hold("hose", Sounding::here(Recipe::HullWash).pitched(HISS)),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere
             if runs || kind != StandIn::Ambulance =>

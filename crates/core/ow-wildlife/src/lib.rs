@@ -17,6 +17,7 @@ mod grunion;
 mod haulout;
 mod herd;
 mod insects;
+mod snake;
 mod species;
 
 pub use dog::{Dog, DogMood, DogRules, DogSees};
@@ -27,4 +28,5 @@ pub use haulout::{HauloutRules, heave_rad, turned_rad};
 pub use insects::{
     Flight, LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
 };
+pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};

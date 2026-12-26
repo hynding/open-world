@@ -36,9 +36,9 @@ pub use server::{
     CrossingWatch, DamageWatch, EquipmentWatch, FishingWatch, Flood, GetIntoTrouble,
     HOST_FUNCTIONS, HaulWatch, HauloutWatch, HouseWatch, Ignite, KerbWatch, LawWatch, MedicsWatch,
     NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch, RescueWatch,
-    RiderWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, StreetWatch, StrikeWatch, SurfWatch,
-    SurgeWatch, TakeIll, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, VolleyWatch,
-    WheelWatch, WildlifeWatch, WorksWatch,
+    RiderWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, StreetWatch, StrikeWatch,
+    SurfWatch, SurgeWatch, TakeIll, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
+    VolleyWatch, WheelWatch, WildlifeWatch, WorksWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

@@ -10,6 +10,7 @@ use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use crate::slide_mesh::{push_heap, push_stone};
+use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::push_surfboard;
@@ -946,6 +947,10 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
+        StandIn::Snake | StandIn::SnakeRattling => {
+            let is_coiled = kind == StandIn::SnakeRattling;
+            push_snake(&mut mesh, size, floor, color, is_coiled);
+        }
         StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => {
             push_swimmer(&mut mesh, kind, size, floor, color);
         }
@@ -1273,6 +1278,8 @@ mod figure_tests {
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
             (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
             (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
+            (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
+            (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
             (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
