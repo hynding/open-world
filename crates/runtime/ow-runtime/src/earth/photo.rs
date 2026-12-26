@@ -6,6 +6,7 @@
 //! scene without the interface, apart from the credits the map asks for.
 
 use super::CameraPose;
+use crate::play::text_width_px;
 use crate::{Device, Steering};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, wrap_angle};
@@ -55,7 +56,7 @@ const SAID_S: f64 = 4.0;
 /// The size of its words, and their distance from the bottom edge, in logical
 /// pixels.
 const WORDS_PX: f32 = 16.0;
-const WORDS_UP_PX: f32 = 40.0;
+const WORDS_UP_PX: f32 = 52.0;
 const WORDS_IN_PX: f32 = 16.0;
 
 /// The camera of photo mode.
@@ -279,7 +280,7 @@ impl Photo {
             let minutes = (hour.rem_euclid(24.0) * 60.0) as u32;
             let world = if waits { "" } else { " The world goes on." };
             let now = format!(
-                "Lens {:.0}\u{b0}, light {:+.1}, {:02}:{:02}.",
+                "Lens {:.0} degrees, light {:+.1}, {:02}:{:02}.",
                 self.lens_rad.to_degrees(),
                 self.stops,
                 minutes / 60,
@@ -306,7 +307,11 @@ impl Photo {
         let (anchor, offset_px) = if device == Device::Touch {
             (Anchor::TopLeft, [WORDS_IN_PX, WORDS_IN_PX])
         } else {
-            (Anchor::BottomCenter, [0.0, -WORDS_UP_PX])
+            let widest_px = text
+                .lines()
+                .map(|line| text_width_px(line, WORDS_PX))
+                .fold(0.0, f32::max);
+            (Anchor::BottomCenter, [-widest_px * 0.5, -WORDS_UP_PX])
         };
         vec![PlacedWidget {
             anchor,

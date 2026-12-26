@@ -60,8 +60,8 @@ const PICTURING: &[(&str, Key)] = &[
     ("Wider", Key::X),
     ("Up", Key::E),
     ("Down", Key::Q),
-    ("Lighter", Key::I),
-    ("Darker", Key::B),
+    ("Light", Key::I),
+    ("Dark", Key::B),
 ];
 
 /// One button on the screen.
@@ -166,8 +166,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         top(&[
             ("Leave", Key::P),
             ("Reset", Key::Digit0),
-            ("Earlier", Key::Comma),
-            ("Later", Key::Period),
+            ("Hour-", Key::Comma),
+            ("Hour+", Key::Period),
         ])
     } else if activity == PlayerActivity::Driving {
         top(&[
