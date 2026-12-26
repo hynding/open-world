@@ -10,8 +10,8 @@
 use super::server::{Post, posts_of};
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, ShopWindow, barriers_mesh, bridges_mesh,
-    buildings_solid, deck_height_m, house_doors, shop_windows,
+    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, ShopWindow, barriers_mesh, begin_sites,
+    bridges_mesh, buildings_solid, deck_height_m, house_doors, shop_windows,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -95,7 +95,9 @@ impl Collidable for BuiltTile {
     type Worked = BuiltWork;
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
-        BuiltTile::decode(bytes).map_err(|error| error.to_string())
+        let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
+        begin_sites(&mut tile);
+        Ok(tile)
     }
 
     fn solid(&self) -> Option<Solid> {

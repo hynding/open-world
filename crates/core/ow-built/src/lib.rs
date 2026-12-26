@@ -27,6 +27,7 @@ mod room;
 mod shopfront;
 mod tile;
 mod tree;
+mod works;
 
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
@@ -56,3 +57,4 @@ pub use tile::{
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,
     TreeKind,
 };
+pub use works::begin_sites;

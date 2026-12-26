@@ -88,8 +88,8 @@ const MOST_PILES: f64 = 1_200.0;
 const PILE_M: (f64, f64) = (0.45, 0.07);
 /// How far in from the edge of the deck the piles are at least, in metres.
 const PILE_INSET_M: f64 = 0.6;
-/// The colour of piles, as sRGB: old wood, dark with water.
-const PILE_COLOR: [u8; 3] = [78, 64, 50];
+/// How bright piles are beside the edge of what they carry, 0 to 1.
+const PILE_SHADE: f32 = 0.5;
 /// The number of sides of a tree's crown.
 const CROWN_SIDES: usize = 6;
 /// The number of sides of a tree's trunk.
@@ -699,7 +699,13 @@ fn add_underside(
         let around: Vec<(f64, f64)> = turned.iter().map(|c| (c.0 - x, c.1 - y)).collect();
         holds_origin(&around)
     };
-    let wood = linear(PILE_COLOR, 1.0);
+    let [red, green, blue, alpha] = color;
+    let dark = [
+        red * PILE_SHADE,
+        green * PILE_SHADE,
+        blue * PILE_SHADE,
+        alpha,
+    ];
     let half = PILE_M.0.min(deep_m * PILE_M.1) / 2.0;
     for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
         let x = from_x + PILE_INSET_M + i as f64 * apart;
@@ -724,7 +730,7 @@ fn add_underside(
                     at(side + 1, 0.0),
                     at(side, 0.0),
                 ],
-                wood,
+                dark,
             );
         }
     }

@@ -13,9 +13,10 @@ use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door, Fitting,
     GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree, TreeLook,
-    add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, buildings_look_as,
-    buildings_mesh_as, door_of, door_steps, facade_pictures, fittings, house_doors, is_of_a_line,
-    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
+    buildings_look_as, buildings_mesh_as, door_of, door_steps, facade_pictures, fittings,
+    house_doors, is_of_a_line, street_lights, street_lights_meshes, streets_mesh, trees_look_as,
+    trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -965,6 +966,7 @@ fn make(
     if tile.id != id {
         return Err("the tile's own address does not match its file".to_owned());
     }
+    begin_sites(&mut tile);
     make_room(&mut tile, cleared);
     let buildings = BuiltMesh::new(&tile);
     let making = Making {

@@ -1,0 +1,462 @@
+//! Building sites: a few of a town's buildings stand unfinished.
+//!
+//! No map says which buildings are being built, so a small share of the
+//! larger ones is chosen by where they stand. Everyone who reads a tile
+//! chooses the same ones and makes the same thing of them: floors on
+//! columns, as many as are up so far, a crane over the taller ones and a
+//! hoarding around it all.
+
+use crate::polygon::{holds_point, signed_area_m2};
+use crate::tile::{
+    Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
+    Roof,
+};
+
+/// One in this many of the buildings that could be is a building site.
+const ONE_IN: u64 = 60;
+/// How high such a building is to be, least and most, in metres.
+const HEIGHT_M: (f32, f32) = (9.0, 60.0);
+/// How much ground it covers, least and most, in square metres.
+const AREA_M2: (f64, f64) = (220.0, 2_600.0);
+/// The most corners its outline has.
+const CORNERS_AT_MOST: usize = 8;
+/// From one floor to the next, in metres.
+const STOREY_M: f32 = 3.4;
+/// How thick a floor is, in metres.
+const SLAB_M: f32 = 0.28;
+/// How far outside the walls the hoarding stands, in metres.
+const HOARDING_OUT_M: f64 = 1.4;
+/// How high the hoarding is, in metres.
+const HOARDING_HIGH_M: f32 = 2.2;
+/// How wide the gate in it is, in metres.
+const GATE_M: f64 = 5.0;
+/// How far from the edge of a street the hoarding keeps, in metres: room for
+/// the pavement.
+const PAVEMENT_M: f64 = 4.0;
+/// Roads nearer than this say how the ground lies, in metres.
+const GROUND_FROM_M: f64 = 60.0;
+/// How far up or down those may be for the ground to count as level, in
+/// metres.
+const LEVEL_WITHIN_M: f64 = 1.5;
+/// A building to be this high has a crane, in metres.
+const CRANE_FROM_M: f32 = 13.0;
+/// How far over the finished roof the arm of a crane is, in metres.
+const CRANE_OVER_M: f32 = 9.0;
+/// How wide its mast and its arm are, in metres.
+const CRANE_WIDE_M: (f64, f64) = (1.5, 1.1);
+/// How far its arm reaches ahead and behind, in metres.
+const CRANE_REACH_M: (f64, f64) = (30.0, 10.0);
+/// How deep the arm is, in metres.
+const CRANE_ARM_M: f32 = 1.3;
+/// Fresh concrete and a crane's paint, as sRGB red, green and blue.
+const CONCRETE: [u8; 3] = [168, 166, 160];
+const CRANE: [u8; 3] = [222, 176, 40];
+
+/// Metres east and north of a corner of the building, on ground taken as
+/// flat.
+struct Plan {
+    origin: GeoPoint,
+    metres_per_lon: f64,
+}
+
+impl Plan {
+    fn at(origin: GeoPoint) -> Self {
+        Self {
+            origin,
+            metres_per_lon: METRES_PER_DEGREE * origin.latitude_deg.to_radians().cos().max(0.01),
+        }
+    }
+
+    fn metres(&self, point: GeoPoint) -> (f64, f64) {
+        (
+            (point.longitude_deg - self.origin.longitude_deg) * self.metres_per_lon,
+            (point.latitude_deg - self.origin.latitude_deg) * METRES_PER_DEGREE,
+        )
+    }
+
+    fn point(&self, (east, north): (f64, f64)) -> GeoPoint {
+        GeoPoint::new(
+            self.origin.longitude_deg + east / self.metres_per_lon,
+            self.origin.latitude_deg + north / METRES_PER_DEGREE,
+        )
+    }
+}
+
+/// A number that depends on where something stands and on nothing else.
+fn drawn_from(point: GeoPoint) -> u64 {
+    // To a tenth of a metre, so that it does not hang on rounding.
+    let steps = |degrees: f64| (degrees * 1e6).round() as i64 as u64;
+    let mut mixed = steps(point.longitude_deg)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(steps(point.latitude_deg));
+    for _ in 0..2 {
+        mixed = (mixed ^ (mixed >> 31)).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    }
+    mixed ^ (mixed >> 32)
+}
+
+fn distance_to_line(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+    let (east, north) = (to.0 - from.0, to.1 - from.1);
+    let long = east * east + north * north;
+    let along = if long > 0.0 {
+        (((at.0 - from.0) * east + (at.1 - from.1) * north) / long).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (at.0 - from.0 - east * along).hypot(at.1 - from.1 - north * along)
+}
+
+/// An outline moved outwards. It must run counter-clockwise.
+fn widened(corners: &[(f64, f64)], out_m: f64) -> Vec<(f64, f64)> {
+    let count = corners.len();
+    let corner = |index: usize| corners.get(index % count).copied().unwrap_or((0.0, 0.0));
+    let outward = |a: (f64, f64), b: (f64, f64)| {
+        let (east, north) = (b.0 - a.0, b.1 - a.1);
+        let long = east.hypot(north).max(1e-6);
+        (north / long, -east / long)
+    };
+    (0..count)
+        .map(|index| {
+            let (before, here, after) =
+                (corner(index + count - 1), corner(index), corner(index + 1));
+            let (a, b) = (outward(before, here), outward(here, after));
+            // Along the line between the two, farther the sharper it is.
+            let share = out_m / (1.0 + a.0 * b.0 + a.1 * b.1).max(0.3);
+            (here.0 + (a.0 + b.0) * share, here.1 + (a.1 + b.1) * share)
+        })
+        .collect()
+}
+
+/// A line around the outline with a gate in the middle of its longest side.
+fn with_a_gate(ring: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let count = ring.len();
+    let corner = |index: usize| ring.get(index % count).copied().unwrap_or((0.0, 0.0));
+    let long = |index: usize| {
+        let (a, b) = (corner(index), corner(index + 1));
+        (b.0 - a.0).hypot(b.1 - a.1)
+    };
+    let side = (0..count)
+        .max_by(|a, b| long(*a).total_cmp(&long(*b)))
+        .unwrap_or(0);
+    let (from, to) = (corner(side), corner(side + 1));
+    let along = |metres: f64| {
+        let share = 0.5 + metres / long(side).max(GATE_M * 2.0);
+        (
+            from.0 + (to.0 - from.0) * share,
+            from.1 + (to.1 - from.1) * share,
+        )
+    };
+    let mut line = vec![along(GATE_M / 2.0)];
+    line.extend((1..=count).map(|on| corner(side + on)));
+    line.push(along(-GATE_M / 2.0));
+    line
+}
+
+/// What is needed to turn a building into a site.
+struct Chosen {
+    index: usize,
+    plan: Plan,
+    ring: Vec<(f64, f64)>,
+    middle: (f64, f64),
+    drawn: u64,
+}
+
+/// Whether a building of a tile is to be a site.
+fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
+    let building = tile.buildings.get(index)?;
+    let size = building.footprint.len();
+    if building.roof != Roof::Flat
+        || !(HEIGHT_M.0..=HEIGHT_M.1).contains(&building.height_m)
+        || !(4..=CORNERS_AT_MOST).contains(&size)
+    {
+        return None;
+    }
+    let plan = Plan::at(*building.footprint.first()?);
+    let mut corners: Vec<(f64, f64)> = building
+        .footprint
+        .iter()
+        .map(|point| plan.metres(*point))
+        .collect();
+    let area = signed_area_m2(&corners);
+    if !(AREA_M2.0..=AREA_M2.1).contains(&area.abs()) {
+        return None;
+    }
+    if area < 0.0 {
+        corners.reverse();
+    }
+    let sum = corners
+        .iter()
+        .fold((0.0, 0.0), |sum, c| (sum.0 + c.0, sum.1 + c.1));
+    let middle = (sum.0 / size as f64, sum.1 / size as f64);
+    let drawn = drawn_from(plan.point(middle));
+    if !drawn.is_multiple_of(one_in) || !holds_point(&corners, middle) {
+        return None;
+    }
+
+    // Nobody trades in it, lands on it or knows it by name.
+    let number = u32::try_from(index).ok()?;
+    let ring = widened(&corners, HOARDING_OUT_M);
+    let holds = |point: GeoPoint| holds_point(&ring, plan.metres(point));
+    if tile.places.iter().any(|place| place.building == number)
+        || tile.standing.iter().any(|thing| holds(thing.point))
+        || tile.labels.iter().any(|label| holds(label.point))
+        || tile.trees.iter().any(|tree| holds(tree.point))
+    {
+        return None;
+    }
+    // It stands by itself.
+    let mut others = tile.buildings.iter().enumerate();
+    if others.any(|(other, near)| {
+        let first = near.footprint.first().map(|point| plan.metres(*point));
+        let far = first.is_none_or(|at| (at.0 - middle.0).hypot(at.1 - middle.1) > 300.0);
+        other != index
+            && !far
+            && (near.footprint.iter().any(|point| holds(*point)) || {
+                let outline: Vec<(f64, f64)> =
+                    near.footprint.iter().map(|p| plan.metres(*p)).collect();
+                ring.iter().any(|corner| holds_point(&outline, *corner))
+            })
+    }) {
+        return None;
+    }
+    // Clear of every way, on ground as level as the streets around it say.
+    let mut near_a_street = false;
+    for road in &tile.roads {
+        let keeps = f64::from(road.width_m) * 0.5
+            + if matches!(road.kind, RoadKind::Path | RoadKind::Service) {
+                0.3
+            } else {
+                PAVEMENT_M
+            };
+        for pair in road.points.windows(2) {
+            let [a, b] = pair else { continue };
+            let (from, to) = (plan.metres(a.point), plan.metres(b.point));
+            let away = distance_to_line(middle, from, to);
+            if away > 200.0 {
+                continue;
+            }
+            let count = ring.len();
+            let crosses = (0..count).any(|index| {
+                let (Some(c), Some(d)) = (ring.get(index), ring.get((index + 1) % count)) else {
+                    return false;
+                };
+                // Looked along every couple of metres of the hoarding.
+                let steps = ((d.0 - c.0).hypot(d.1 - c.1) / 2.0).ceil().max(1.0) as usize;
+                (0..steps).any(|step| {
+                    let share = step as f64 / steps as f64;
+                    let at = (c.0 + (d.0 - c.0) * share, c.1 + (d.1 - c.1) * share);
+                    distance_to_line(at, from, to) < keeps
+                })
+            });
+            if crosses {
+                return None;
+            }
+            if away < GROUND_FROM_M {
+                near_a_street = true;
+                let ground = f64::from(a.height_m.min(b.height_m));
+                if (ground - f64::from(building.base_m)).abs() > LEVEL_WITHIN_M {
+                    return None;
+                }
+            }
+        }
+    }
+    near_a_street.then_some(Chosen {
+        index,
+        plan,
+        ring,
+        middle,
+        drawn,
+    })
+}
+
+/// A box with nothing drawn on it: `wide` metres about a line from one place
+/// to another, `high` metres up from `base_m`.
+fn beam(
+    plan: &Plan,
+    (from, to): ((f64, f64), (f64, f64)),
+    wide: f64,
+    (base_m, high): (f32, f32),
+) -> Building {
+    let (east, north) = (to.0 - from.0, to.1 - from.1);
+    let long = east.hypot(north).max(1e-6);
+    let (aside_east, aside_north) = (-north / long * wide * 0.5, east / long * wide * 0.5);
+    let corner = |at: (f64, f64), side: f64| {
+        plan.point((at.0 + aside_east * side, at.1 + aside_north * side))
+    };
+    Building {
+        footprint: vec![
+            corner(from, -1.0),
+            corner(to, -1.0),
+            corner(to, 1.0),
+            corner(from, 1.0),
+        ],
+        base_m,
+        height_m: high,
+        roof: Roof::Deck,
+        roof_height_m: 0.0,
+        wall_color: CRANE,
+        roof_color: CRANE,
+    }
+}
+
+/// Makes building sites of a few of the buildings in a tile, the same ones
+/// whoever reads it. A site keeps its building's place in the list, as its
+/// lowest floor, and the rest of it is added at the end. Returns how many
+/// there are.
+pub fn begin_sites(tile: &mut BuiltTile) -> usize {
+    begin_sites_of(tile, ONE_IN)
+}
+
+fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
+    let chosen: Vec<Chosen> = (0..tile.buildings.len())
+        .filter_map(|index| choose(tile, index, one_in))
+        .collect();
+    for site in &chosen {
+        let Some(building) = tile.buildings.get_mut(site.index) else {
+            continue;
+        };
+        let (base_m, height_m) = (building.base_m, building.height_m);
+        let storeys = (height_m / STOREY_M).round().max(2.0) as u64;
+        // Two floors at least, and never quite all.
+        let up = 2 + (site.drawn >> 20) % (storeys - 1).max(1);
+        building.roof = Roof::Deck;
+        building.height_m = SLAB_M;
+        building.roof_height_m = 0.0;
+        (building.wall_color, building.roof_color) = (CONCRETE, CONCRETE);
+        let floor = building.clone();
+        for storey in 1..up {
+            tile.buildings.push(Building {
+                base_m: base_m + storey as f32 * STOREY_M,
+                // The columns stand on the floor below.
+                roof_height_m: STOREY_M - SLAB_M,
+                ..floor.clone()
+            });
+        }
+        if height_m >= CRANE_FROM_M {
+            let (mast, arm) = CRANE_WIDE_M;
+            let top_m = base_m + height_m + CRANE_OVER_M;
+            let turned = (site.drawn >> 40) as f64 % 360.0;
+            let (sin, cos) = turned.to_radians().sin_cos();
+            let on = |metres: f64| (site.middle.0 + sin * metres, site.middle.1 + cos * metres);
+            let foot = (on(-mast / 2.0), on(mast / 2.0));
+            tile.buildings
+                .push(beam(&site.plan, foot, mast, (base_m, top_m - base_m)));
+            let (ahead, behind) = CRANE_REACH_M;
+            let reach = (on(-behind), on(ahead));
+            tile.buildings
+                .push(beam(&site.plan, reach, arm, (top_m, CRANE_ARM_M)));
+        }
+        tile.barriers.push(Barrier {
+            kind: BarrierKind::Fence,
+            points: with_a_gate(&site.ring)
+                .into_iter()
+                .map(|at| RoadPoint {
+                    point: site.plan.point(at),
+                    height_m: base_m,
+                })
+                .collect(),
+            height_m: HOARDING_HIGH_M,
+        });
+    }
+    chosen.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::{Place, Road};
+
+    /// A block 20 by 30 metres beside a street.
+    fn town() -> BuiltTile {
+        let origin = GeoPoint::new(-118.49, 34.01);
+        let plan = Plan::at(origin);
+        let at = |east: f64, north: f64| plan.point((east, north));
+        let id = ow_geo::TileId::containing(14, 34.01_f64.to_radians(), (-118.49_f64).to_radians());
+        let mut tile = BuiltTile::empty(id);
+        tile.buildings.push(Building {
+            footprint: vec![at(0.0, 0.0), at(0.0, 30.0), at(20.0, 30.0), at(20.0, 0.0)],
+            base_m: 20.0,
+            height_m: 17.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200, 190, 180],
+            roof_color: [120, 120, 120],
+        });
+        let on = |east: f64| RoadPoint {
+            point: at(east, -14.0),
+            height_m: 20.2,
+        };
+        tile.roads.push(Road {
+            points: vec![on(-50.0), on(80.0)],
+            width_m: 12.0,
+            kind: RoadKind::Minor,
+            ..Road::default()
+        });
+        tile
+    }
+
+    #[test]
+    fn a_site_has_floors_a_crane_and_a_hoarding_with_a_gate() {
+        let mut tile = town();
+        assert_eq!(begin_sites_of(&mut tile, 1), 1);
+        assert!(tile.buildings.iter().all(|part| part.roof == Roof::Deck));
+        // The lowest floor is where the building was, and a mast and an arm
+        // come last.
+        assert_eq!(
+            (tile.buildings[0].base_m, tile.buildings[0].height_m),
+            (20.0, SLAB_M)
+        );
+        let floors = tile.buildings.len() - 2;
+        assert!((2..=5).contains(&floors), "{floors}");
+        assert!((tile.buildings[1].base_m - 20.0 - STOREY_M).abs() < 1e-4);
+        let arm = &tile.buildings[floors + 1];
+        assert!((arm.base_m - 46.0).abs() < 1e-3);
+        let fence = &tile.barriers[0];
+        let plan = Plan::at(GeoPoint::new(-118.49, 34.01));
+        let line: Vec<(f64, f64)> = fence.points.iter().map(|p| plan.metres(p.point)).collect();
+        let (first, last) = (line[0], line[line.len() - 1]);
+        assert!(((first.0 - last.0).hypot(first.1 - last.1) - GATE_M).abs() < 0.01);
+        let low = line.iter().map(|at| at.0).fold(f64::INFINITY, f64::min);
+        assert!((low + HOARDING_OUT_M).abs() < 0.01, "{line:?}");
+        // And it is made the same way by everyone.
+        let mut again = town();
+        begin_sites_of(&mut again, 1);
+        assert_eq!(again, tile);
+    }
+
+    #[test]
+    fn what_is_in_use_or_in_the_way_is_left_alone() {
+        let left = |change: &dyn Fn(&mut BuiltTile)| {
+            let mut tile = town();
+            change(&mut tile);
+            let before = tile.clone();
+            begin_sites_of(&mut tile, 1) == 0 && tile == before
+        };
+        assert!(!left(&|_| ()));
+        assert!(left(&|tile| tile.buildings[0].height_m = 5.0));
+        assert!(left(&|tile| tile.buildings[0].roof = Roof::Gabled));
+        assert!(left(&|tile| tile.places.push(Place {
+            building: 0,
+            edge: 0,
+            along: 0.5,
+            floor_m: 20.0,
+            kind: 0,
+            seed: 1,
+        })));
+        // The street comes too near, the ground falls away, or there is no
+        // street at all.
+        assert!(left(&|tile| tile.roads[0].width_m = 24.0));
+        assert!(left(&|tile| {
+            for point in &mut tile.roads[0].points {
+                point.height_m = 12.0;
+            }
+        }));
+        assert!(left(&|tile| tile.roads.clear()));
+        // Another building joins on to it.
+        assert!(left(&|tile| {
+            let mut next = tile.buildings[0].clone();
+            next.height_m = 5.0;
+            tile.buildings.push(next);
+        }));
+    }
+}
