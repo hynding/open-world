@@ -59,15 +59,20 @@ const MEAN_TIDE_M: f64 = 0.79;
 /// that level, in metres: the highest tides reach 1.4 m over it.
 const TIDE_REACH_M: f64 = 1.7;
 /// The ground between so low and so high is drawn as sand the sea has wetted, in
-/// metres above the ellipsoid, and it takes so many metres up or down to fade in.
+/// metres above the ellipsoid, and it takes so many metres to fade in from below, where
+/// the water over it deepens, and from above.
 const WET_SAND_M: (f64, f64) = (-4.0, 1.7);
-const WET_FADES_M: f64 = 0.7;
+const WET_FADES_M: (f64, f64) = (3.0, 0.7);
 /// The colour of that sand, as a picture has it: red, green, blue, and nothing.
 const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
 /// It lies no farther than this from ground as low as the open sea's, both in
 /// metres.
 const SEA_WITHIN_M: f64 = 60.0;
 const SEA_BESIDE_M: f64 = -0.9;
+/// And it lies farther than this from open sea that has no floor, in metres: out in the
+/// bay the heights rise to the surface where the floor that is known ends, and that is
+/// no beach.
+const NO_FLOOR_WITHIN_M: f64 = 250.0;
 /// A change of the tide smaller than this is not worth drawing, in metres.
 const TIDE_SEEN_M: f64 = 0.005;
 /// Ground this near the sea's level, in metres, with only such ground around
@@ -239,6 +244,37 @@ pub(crate) struct MadeTile {
     file_bytes: u64,
 }
 
+/// For each sample of a square of `side` by `side`, row by row, whether there is one
+/// that is so within `reach` samples of it, to either side and up and down.
+fn near(side: i32, reach: i32, is_so: &dyn Fn(i32, i32) -> bool) -> Vec<bool> {
+    // First along each row, then along each column of what that gives.
+    let spread = |is_so: &dyn Fn(i32, i32) -> bool| {
+        let mut found = Vec::with_capacity((side * side) as usize);
+        for row in 0..side {
+            let mut last = (0..reach.min(side)).rev().find(|at| is_so(*at, row));
+            for column in 0..side {
+                let next = column + reach;
+                if next < side && is_so(next, row) {
+                    last = Some(next);
+                }
+                found.push(last.is_some_and(|at| at >= column - reach));
+            }
+        }
+        found
+    };
+    let at = |found: &[bool], column: i32, row: i32| {
+        found
+            .get((row * side + column) as usize)
+            .is_some_and(|is_so| *is_so)
+    };
+    let along = spread(is_so);
+    // Rows and columns change places for the second, and back again in what it gives.
+    let across = spread(&|row, column| at(&along, column, row));
+    (0..side * side)
+        .map(|index| at(&across, index / side, index % side))
+        .collect()
+}
+
 /// Colours the strand of a tile, where the tide comes and goes, as wet sand. The
 /// picture from above was taken with the sea over it, and shows water there.
 fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
@@ -249,17 +285,26 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     if tile.id().level < TIDE_FROM_LEVEL || f64::from(lowest) > SEA_BESIDE_M {
         return;
     }
-    // Only beside the open sea: a marsh that lies as low is no strand.
-    let reach = (SEA_WITHIN_M / step_m).ceil().max(1.0) as i32;
+    // Only beside the open sea, for a marsh that lies as low is no strand, nor is
+    // the edge of the sea floor.
     let side = last + 1;
-    let by_sea: Vec<bool> = (0..side * side)
-        .map(|at| {
-            let (column, row) = (at % side, at / side);
-            (row - reach..=row + reach).any(|row| {
-                (column - reach..=column + reach)
-                    .any(|column| f64::from(tile.height_m(column, row)) < SEA_BESIDE_M)
+    let within = |far_m: f64, is_so: &dyn Fn(i32, i32) -> bool| {
+        near(side, (far_m / step_m).ceil().max(1.0) as i32, is_so)
+    };
+    let by_sea = within(SEA_WITHIN_M, &|column, row| {
+        f64::from(tile.height_m(column, row)) < SEA_BESIDE_M
+    });
+    let by_no_floor = within(NO_FLOOR_WITHIN_M, &|column, row| {
+        (row - 1..=row + 1).all(|row| {
+            (column - 1..=column + 1).all(|column| {
+                (tile.height_m(column, row) - SEA_LEVEL_M as f32).abs() <= FLAT_SEA_WITHIN_M
             })
         })
+    });
+    let is_strand: Vec<bool> = by_sea
+        .iter()
+        .zip(by_no_floor)
+        .map(|(by_sea, by_no_floor)| *by_sea && !by_no_floor)
         .collect();
     let (width, height) = (picture.width.max(1), picture.height.max(1));
     let pixels = picture.pixels.as_chunks_mut::<4>().0;
@@ -268,16 +313,16 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
         let u = (f64::from(x) + 0.5) / f64::from(width);
         let v = 1.0 - (f64::from(y) + 0.5) / f64::from(height);
         let cell = |share: f64| (share * f64::from(last)).round() as i32;
-        if !by_sea
+        if !is_strand
             .get((cell(v) * side + cell(u)) as usize)
-            .is_some_and(|by_sea| *by_sea)
+            .is_some_and(|is_strand| *is_strand)
         {
             continue;
         }
         let ground_m = tile.sample_height_m(u, v);
         let (from, to) = WET_SAND_M;
-        let wet = ((ground_m - from) / WET_FADES_M)
-            .min((to - ground_m) / WET_FADES_M)
+        let wet = ((ground_m - from) / WET_FADES_M.0)
+            .min((to - ground_m) / WET_FADES_M.1)
             .clamp(0.0, 1.0);
         for (channel, sand) in pixel.iter_mut().zip(WET_SAND) {
             let was = f64::from(*channel);
@@ -852,6 +897,46 @@ mod tests {
                 assert_eq!(one.period_s, other.period_s);
             }
         }
+    }
+
+    #[test]
+    fn what_is_near_is_found_to_every_side() {
+        let is_so = |column: i32, row: i32| (column, row) == (2, 5) || (column, row) == (8, 0);
+        let found = near(9, 2, &is_so);
+        for row in 0..9 {
+            for column in 0..9 {
+                let is_near = [(2, 5), (8, 0)]
+                    .into_iter()
+                    .any(|(x, y): (i32, i32)| (x - column).abs() <= 2 && (y - row).abs() <= 2);
+                assert_eq!(
+                    found[(row * 9 + column) as usize],
+                    is_near,
+                    "{column}, {row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_sea_floor_is_no_beach() {
+        const SAMPLES: u16 = 17;
+        let id = TileId::containing(PATCH_LEVEL, 0.594, -2.068);
+        let side = usize::from(SAMPLES) + 2;
+        // Without a floor in the west, and a floor from the middle on.
+        let heights = (0..side * side)
+            .map(|at| if at % side < 9 { 0.0 } else { -40.0 })
+            .collect();
+        let tile = TerrainTile::new(id, SAMPLES, heights, Vec::new()).unwrap();
+        let mut picture = TextureData {
+            width: 64,
+            height: 64,
+            pixels: [10, 20, 90, 255].repeat(64 * 64),
+            format: ow_port_render::TextureFormat::Rgba8Srgb,
+            repeat: false,
+        };
+        let before = picture.pixels.clone();
+        color_strand(&mut picture, &tile);
+        assert_eq!(picture.pixels, before);
     }
 
     /// The middle of the picture of a tile near the coast whose ground is at
