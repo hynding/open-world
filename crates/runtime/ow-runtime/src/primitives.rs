@@ -964,6 +964,23 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
+        StandIn::GasLeak | StandIn::GasFlame => {
+            // Broken edges of asphalt about a dark crack.
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + 0.01, 0.0),
+                Vec3::new(w * 0.3, 0.02, l),
+                shade(color, 0.3),
+            );
+            for (side, along, high) in [(-1.0, 0.2, 0.09), (1.0, -0.15, 0.12)] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(side * w * 0.32, floor + high * 0.5, along * l),
+                    Vec3::new(w * 0.36, high, l * 0.6),
+                    shade(color, 1.4),
+                );
+            }
+        }
         StandIn::Snake | StandIn::SnakeRattling => {
             let is_coiled = kind == StandIn::SnakeRattling;
             push_snake(&mut mesh, size, floor, color, is_coiled);
@@ -1302,6 +1319,8 @@ mod figure_tests {
                 0.0,
                 0.0111,
             ),
+            (StandIn::GasLeak, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
+            (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
             (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),

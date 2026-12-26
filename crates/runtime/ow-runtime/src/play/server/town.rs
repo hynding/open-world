@@ -1454,7 +1454,11 @@ impl PlayServer {
                 .filter(|unit| !unit.gone && unit.driver.is_some())
                 .map(|unit| (unit.place, unit.heading_rad, f64::from(unit.car.speed_m_s))),
         );
-        self.town.wet = self.hydrants.places().collect();
+        self.town.wet = self
+            .hydrants
+            .places()
+            .chain(self.gas.leaks().map(|(_, place)| place))
+            .collect();
         self.town.walk(
             dt,
             &self.ground,

@@ -1,5 +1,6 @@
-//! The flames and the smoke of burning trees. Nothing of them is sent: they follow
-//! from the damage record, the wind and the clock.
+//! The flames and the smoke of burning trees, and gas that comes out of the road.
+//! Nothing of them is sent but where they are: they follow from the damage record, the
+//! wind and the clock.
 
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
@@ -55,12 +56,36 @@ const SMOKE_HIDES: f32 = 0.7;
 const NIGHT_SHARE: f32 = 0.12;
 const NIGHT_TO_DAY_RAD: (f64, f64) = (-0.12, 0.12);
 
-/// A tree on fire, as it is drawn.
+/// How wide a flame of gas is, as a share of the radius it is drawn with.
+const GAS_WIDE_SHARE: f32 = 0.34;
+/// How light the air over gas that leaks looks by day, how much of what is behind it that
+/// hides, how many wisps of it there are, how long one is seen, in seconds, and how large
+/// it gets, in metres.
+const WISP: f32 = 0.75;
+const WISP_HIDES: f32 = 0.16;
+const WISPS: usize = 16;
+const WISP_S: f32 = 2.6;
+const WISP_M: f32 = 0.55;
+
+/// What burns, or does not yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Burns {
+    /// A tree.
+    Tree,
+    /// Gas, with a clear flame.
+    Gas,
+    /// Gas that does not burn: only the air trembles over it.
+    Unlit,
+}
+
+/// Something on fire, as it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fire {
-    /// The middle of its crown, in Earth-centred metres.
+    /// What it is.
+    pub(crate) burns: Burns,
+    /// The middle of its crown, or where gas comes out, in Earth-centred metres.
     pub(crate) crown: DVec3,
-    /// How wide its crown is from the middle, in metres.
+    /// How wide its crown is from the middle, or a third of how high gas burns, in metres.
     pub(crate) radius_m: f32,
 }
 
@@ -110,7 +135,20 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
         // It leaps up, comes off the leaves and goes out.
         let size = (age * PI).sin();
         let height = radius * long * (0.35 + 0.65 * size);
-        let foot = Vec3::new(turn.cos() * out, up * 0.7 + age * 0.45, turn.sin() * out) * radius;
+        let foot = match fire.burns {
+            Burns::Tree => {
+                Vec3::new(turn.cos() * out, up * 0.7 + age * 0.45, turn.sin() * out) * radius
+            }
+            // Out of one hole, and up.
+            Burns::Gas | Burns::Unlit => {
+                let spreads = GAS_WIDE_SHARE * (0.3 + age);
+                Vec3::new(
+                    turn.cos() * out * spreads,
+                    age * 1.9,
+                    turn.sin() * out * spreads,
+                ) * radius
+            }
+        };
         let (right, _) = across(foot, eye);
         let mut mesh = MeshData::default();
         for (high, broad, color, hides) in TONGUE {
@@ -163,23 +201,53 @@ fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
         let size = radius * (PUFF_SHARE.0 + (PUFF_SHARE.1 - PUFF_SHARE.0) * age.sqrt());
         let hides = SMOKE_HIDES * (1.0 - age).powf(1.5) * (age * 12.0).min(1.0);
         let grey = lit * SMOKE * (0.7 + 0.6 * share()) * (1.0 + age);
-        let (right, up) = across(at, eye);
-        let mut mesh = MeshData::default();
-        mesh.positions.push(at.to_array());
-        mesh.colors.push([grey, grey, grey * 1.04, hides]);
-        for side in 0..SIDES {
-            let (sin, cos) = (side as f32 / SIDES as f32 * TAU).sin_cos();
-            let far = size * (0.75 + 0.5 * share());
-            mesh.positions
-                .push((at + (right * cos + up * sin) * far).to_array());
-            mesh.colors.push([grey, grey, grey * 1.04, 0.0]);
-            let side = side as u32;
-            mesh.indices
-                .extend([0, side + 1, (side + 1) % SIDES as u32 + 1]);
-        }
-        (at.distance(eye), mesh)
+        puff(at, eye, size, [grey, grey, grey * 1.04, hides], &mut share)
     };
     (0..PUFFS).map(one).collect()
+}
+
+/// The wisps over gas that does not burn, `lit` as a share of by day.
+fn wisps(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piece> {
+    let mut rng = rng_of(fire).fork(2);
+    let one = |number| {
+        let mut share = || rng.next_f64() as f32;
+        let age = through(seconds, WISP_S, number as f32 / WISPS as f32);
+        let gone_s = age * WISP_S;
+        let at = Vec3::new(share() - 0.5, 0.0, share() - 0.5) * (0.4 + age)
+            + Vec3::Y * (0.1 + gone_s * (0.9 + 0.5 * share()))
+            + wind * (DRIFTS_SHARE * gone_s);
+        let hides = WISP_HIDES * (1.0 - age) * (age * 8.0).min(1.0);
+        let grey = lit * WISP;
+        let size = WISP_M * (0.3 + 0.7 * age.sqrt());
+        puff(at, eye, size, [grey, grey, grey, hides], &mut share)
+    };
+    (0..WISPS).map(one).collect()
+}
+
+/// A round piece at `at` that faces the eye, thinning out to its ragged edge.
+fn puff(
+    at: Vec3,
+    eye: Vec3,
+    size_m: f32,
+    color: [f32; 4],
+    share: &mut impl FnMut() -> f32,
+) -> Piece {
+    let (right, up) = across(at, eye);
+    let [red, green, blue, _] = color;
+    let mut mesh = MeshData::default();
+    mesh.positions.push(at.to_array());
+    mesh.colors.push(color);
+    for side in 0..SIDES {
+        let (sin, cos) = (side as f32 / SIDES as f32 * TAU).sin_cos();
+        let far = size_m * (0.75 + 0.5 * share());
+        mesh.positions
+            .push((at + (right * cos + up * sin) * far).to_array());
+        mesh.colors.push([red, green, blue, 0.0]);
+        let side = side as u32;
+        mesh.indices
+            .extend([0, side + 1, (side + 1) % SIDES as u32 + 1]);
+    }
+    (at.distance(eye), mesh)
 }
 
 /// The pieces as one mesh, the furthest from the eye first, as what is seen through
@@ -257,8 +325,16 @@ impl FlameLayer {
             let at = Transform::from_translation(frame.origin)
                 .with_rotation(frame.orientation().as_quat());
             let from = frame.to_local(eye).as_vec3();
-            let mut pieces = smoke(&fire, from, wind, seconds, lit(sun_rad));
-            pieces.extend(flames(&fire, from, wind, seconds));
+            let light = lit(sun_rad);
+            let pieces = match fire.burns {
+                Burns::Tree => {
+                    let mut pieces = smoke(&fire, from, wind, seconds, light);
+                    pieces.extend(flames(&fire, from, wind, seconds));
+                    pieces
+                }
+                Burns::Gas => flames(&fire, from, wind, seconds),
+                Burns::Unlit => wisps(&fire, from, wind, seconds, light),
+            };
             let Ok(mesh) = render.create_mesh(as_one(pieces)) else {
                 continue;
             };
@@ -280,6 +356,7 @@ mod tests {
 
     fn fire(east: f64) -> Fire {
         Fire {
+            burns: Burns::Tree,
             crown: Geodetic::from_degrees(34.0 + east * 1e-5, -118.5, 12.0).to_ecef(),
             radius_m: 3.0,
         }
@@ -306,6 +383,25 @@ mod tests {
             assert!((20.0..60.0).contains(&most(1)), "{} m up", most(1));
             assert!(most(0) > 20.0, "{} m downwind", most(0));
         }
+    }
+
+    #[test]
+    fn gas_burns_upward_out_of_one_place_and_trembles_before() {
+        let gas = |burns| Fire {
+            burns,
+            radius_m: 1.1,
+            ..fire(0.0)
+        };
+        let eye = Vec3::new(0.0, 1.0, 15.0);
+        let flame = as_one(flames(&gas(Burns::Gas), eye, Vec3::ZERO, 7.3));
+        let high = flame.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
+        assert!((2.0..4.5).contains(&high), "{high} m high");
+        for at in flame.positions.iter().filter(|at| at[1] < 0.5) {
+            assert!(at[0].hypot(at[2]) < 0.8, "{at:?} is not over the hole");
+        }
+        let air = as_one(wisps(&gas(Burns::Unlit), eye, Vec3::ZERO, 7.3, 1.0));
+        assert!(air.colors.iter().all(|color| color[3] <= WISP_HIDES));
+        assert!(air.positions.iter().all(|at| at[1] < 5.0));
     }
 
     #[test]

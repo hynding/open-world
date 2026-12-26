@@ -43,6 +43,9 @@ const YELP: f32 = 1.35;
 const WAIL: f32 = 0.78;
 /// How much higher water sounds in a jet than along a hull.
 const HISS: f32 = 1.6;
+/// The same for gas that leaks, and for gas that burns.
+const GAS_HISS: f32 = 2.4;
+const ROARS: f32 = 0.7;
 /// The speeds, in turns a minute, between which a car's low sound gives way
 /// to its high one.
 const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
@@ -412,6 +415,16 @@ fn vehicle(
         StandIn::BrokenHydrant => hold(
             "hydrant",
             Sounding::here(Recipe::HullWash).pitched(HISS).louder(6.0),
+        ),
+        StandIn::GasLeak => hold(
+            "gas",
+            Sounding::here(Recipe::HullWash)
+                .pitched(GAS_HISS)
+                .louder(-3.0),
+        ),
+        StandIn::GasFlame => hold(
+            "gas",
+            Sounding::here(Recipe::HullWash).pitched(ROARS).louder(4.0),
         ),
         StandIn::Hosing => hold("hose", Sounding::here(Recipe::HullWash).pitched(HISS)),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere

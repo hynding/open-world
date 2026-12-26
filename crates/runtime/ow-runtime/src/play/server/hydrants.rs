@@ -186,7 +186,7 @@ impl PlayServer {
     }
 
     /// The trees that burn within so many metres of a place.
-    fn burning_beside(&self, place: Geodetic, within_m: f64) -> Vec<(TileId, u32)> {
+    pub(super) fn burning_beside(&self, place: Geodetic, within_m: f64) -> Vec<(TileId, u32)> {
         let frame = LocalFrame::at(place);
         self.ground
             .built_tiles()

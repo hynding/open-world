@@ -77,6 +77,7 @@ mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
+mod gas;
 mod trail;
 mod volley;
 mod water_mains;
@@ -91,6 +92,7 @@ pub use damage::DamageWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
+pub use gas::{GasWatch, LeakGas};
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use hydrants::HydrantWatch;
@@ -784,6 +786,7 @@ pub struct PlayServer {
     hydrants: hydrants::Hydrants,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
+    gas: gas::GasMains,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     snakes: snakes::Snakes,
@@ -953,6 +956,7 @@ impl PlayServer {
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
+        let mut gas_rules = ow_destruction::GasRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -1019,6 +1023,7 @@ impl PlayServer {
             .and_then(|()| lift_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
+            .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
@@ -1086,6 +1091,7 @@ impl PlayServer {
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
+            gas: gas::GasMains::new(gas_rules),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             snakes: snakes::Snakes::new(snake_rules),
@@ -1187,6 +1193,7 @@ impl PlayServer {
             self.lift_rules.rule_set(),
             self.hydrants.rules.rule_set(),
             self.water_mains.rules.rule_set(),
+            self.gas.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
@@ -3128,6 +3135,7 @@ impl ServerModule for PlayServer {
             self.step_works(context);
             self.step_brigade(dt, context);
             self.step_water_mains(context);
+            self.step_gas(dt, context);
             self.step_hydrants(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);

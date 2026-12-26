@@ -1,9 +1,9 @@
-//! Fire engines that come to burning trees.
+//! Fire engines that come to burning trees and to gas that leaks.
 //!
 //! Somebody reports a fire near a player. A fire engine sets out from out of sight,
 //! hurries there with its siren on and stops on the road. Its crew of two take a hose
 //! each to the nearest burning trees and put them out one after another, until nothing
-//! within reach burns, and drive off.
+//! within reach burns, and drive off. Gas they wet in the same way, until it is shut off.
 
 use super::PlayServer;
 use super::damage::Damage;
@@ -43,15 +43,23 @@ pub struct BrigadeWatch {
     pub hosing: usize,
 }
 
-/// A burning tree.
+/// What a crew is needed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// A burning tree of a tile, by its place in it.
+    Tree(TileId, u32),
+    /// Gas that leaks, by the number of the leak.
+    Gas(u32),
+}
+
+/// Something a crew is needed at, and where.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fire {
-    tile: TileId,
-    index: u32,
+    at: At,
     place: Geodetic,
 }
 
-/// One of the crew, and the tree they are at.
+/// One of the crew, and what they are at.
 struct Firefighter {
     person: Medic,
     /// 1 for the one on the right, and -1 for the one on the left.
@@ -101,8 +109,8 @@ impl Brigade {
 }
 
 impl PlayServer {
-    /// The burning trees of the tiles that are held.
-    fn burning_trees(&self) -> Vec<Fire> {
+    /// The burning trees of the tiles that are held, and the gas that leaks.
+    fn emergencies(&self) -> Vec<Fire> {
         self.ground
             .built_tiles()
             .flat_map(|tile| {
@@ -117,12 +125,15 @@ impl PlayServer {
                         );
                         let height_m = self.ground.height_m(latitude, longitude)?;
                         Some(Fire {
-                            tile: tile.id,
-                            index: key.index,
+                            at: At::Tree(tile.id, key.index),
                             place: Geodetic::new(latitude, longitude, height_m),
                         })
                     })
             })
+            .chain(self.gas.reported().map(|(number, place)| Fire {
+                at: At::Gas(number),
+                place,
+            }))
             .collect()
     }
 
@@ -145,7 +156,7 @@ impl PlayServer {
         context.world.insert_resource(self.brigade.watch);
     }
 
-    /// Reports the burning tree nearest to a player, if an engine can come to it.
+    /// Reports the burning tree or the gas nearest to a player, if an engine can come to it.
     fn report_fire(&mut self, context: &mut ServerContext<'_>) {
         let rules = self.brigade.rules;
         let near = |place: Geodetic| {
@@ -155,7 +166,7 @@ impl PlayServer {
                 .fold(f64::INFINITY, f64::min)
         };
         let fire = self
-            .burning_trees()
+            .emergencies()
             .into_iter()
             .map(|fire| (near(fire.place), fire))
             .filter(|(away_m, _)| *away_m <= rules.reported_within_m)
@@ -177,7 +188,11 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "a burning tree {away_m:.0} m from a player was reported, at {:.6}, {:.6}",
+                "{} {away_m:.0} m from a player was reported, at {:.6}, {:.6}",
+                match fire.at {
+                    At::Tree(..) => "a burning tree",
+                    At::Gas(_) => "a gas leak",
+                },
                 fire.place.latitude_rad.to_degrees(),
                 fire.place.longitude_rad.to_degrees()
             ),
@@ -285,7 +300,7 @@ impl PlayServer {
     /// The burning trees the hoses reach from a place where some burnt.
     fn fires_within_reach(&self, place: Geodetic) -> Vec<Fire> {
         let reach_m = self.brigade.rules.hoses_reach_m;
-        let mut fires = self.burning_trees();
+        let mut fires = self.emergencies();
         fires.retain(|fire| apart(fire.place, place).0 <= reach_m);
         fires
     }
@@ -308,7 +323,7 @@ impl PlayServer {
             // while others burn.
             let is_same = |fire: &Fire| {
                 let at = firefighter.at;
-                at.is_some_and(|at| (at.tile, at.index) == (fire.tile, fire.index))
+                at.is_some_and(|other| other.at == fire.at)
             };
             if !fires.iter().any(is_same) {
                 let away_m = |fire: &Fire| apart(fire.place, person.place).0;
@@ -327,7 +342,7 @@ impl PlayServer {
                 continue;
             };
             if fires.len() > 1 {
-                fires.retain(|other| (other.tile, other.index) != (fire.tile, fire.index));
+                fires.retain(|other| other.at != fire.at);
             }
             let way = LocalFrame::at(person.place).to_local(fire.place.to_ecef());
             let away_m = way.x.hypot(way.z).max(1e-6);
@@ -342,18 +357,36 @@ impl PlayServer {
             person.heading_rad = way.x.atan2(-way.z);
             person.show(StandIn::Hosing, context.world);
             firefighter.hosed_s += dt;
-            if firefighter.hosed_s >= self.brigade.rules.douses_s {
-                let key = Damage::tree_key(fire.index);
-                let mut condition = self.damage.book.condition(fire.tile, key);
-                condition.burning = false;
-                self.damage.book.set(fire.tile, key, condition);
-                firefighter.at = None;
-                self.brigade.watch.put_out += 1;
-                context
-                    .ports
-                    .telemetry
-                    .log(Severity::Info, "play", "a fire crew put out a tree");
+            match fire.at {
+                At::Tree(tile, index) => {
+                    if firefighter.hosed_s < self.brigade.rules.douses_s {
+                        continue;
+                    }
+                    let key = Damage::tree_key(index);
+                    let mut condition = self.damage.book.condition(tile, key);
+                    condition.burning = false;
+                    self.damage.book.set(tile, key, condition);
+                    self.brigade.watch.put_out += 1;
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a fire crew put out a tree",
+                    );
+                }
+                At::Gas(number) => {
+                    if firefighter.hosed_s < self.gas.rules.shut_off_after_s {
+                        continue;
+                    }
+                    self.gas.shut_off(number);
+                    self.tell_near(place, "The fire crew has shut the gas off.", context);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a fire crew shut the gas off",
+                    );
+                }
             }
+            firefighter.at = None;
         }
         self.brigade.watch.hosing = hosing;
         back == crew.len()

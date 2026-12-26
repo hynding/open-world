@@ -33,7 +33,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 40] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 42] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -121,6 +121,14 @@ pub const HOST_FUNCTIONS: [(&str, &str); 40] = [
     (
         "burst_main()",
         "bursts a water main under the road near the player; false if the rules have none",
+    ),
+    (
+        "leak_gas()",
+        "has a gas main leak under the road near by; false if none may",
+    ),
+    (
+        "light_gas()",
+        "has gas that leaks catch fire; false if none does",
     ),
     ("power()", "whether the power is on"),
     (
@@ -274,6 +282,8 @@ impl ScriptHost for Host<'_> {
                 Bool(self.server.power.ask(seconds))
             }
             "burst_main" => Bool(self.server.water_mains.ask(0.0)),
+            "leak_gas" => Bool(self.server.gas.ask(0.0)),
+            "light_gas" => Bool(self.server.gas.light()),
             "power" => Bool(self.server.power.is_on()),
             "rain" => Float(weather.rain_mm_h),
             "wind" => Float(weather.wind_speed_m_s()),

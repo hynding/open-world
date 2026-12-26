@@ -2,7 +2,7 @@
 
 use crate::Cleared;
 use crate::ClientPorts;
-use crate::earth::flames::Fire;
+use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::ShopSign;
 use crate::earth::hearing::Flat;
 use crate::earth::sprinklers::HouseFront;
@@ -1531,6 +1531,7 @@ impl BuiltLayer {
                 burning.filter_map(|(index, _)| {
                     let tree = drawn.trees.get(*index as usize)?;
                     Some(Fire {
+                        burns: Burns::Tree,
                         crown: Geodetic::from_degrees(
                             tree.point.latitude_deg,
                             tree.point.longitude_deg,

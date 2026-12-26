@@ -2,7 +2,7 @@
 
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
-use crate::earth::flames::FlameLayer;
+use crate::earth::flames::{Burns, Fire, FlameLayer};
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
@@ -2013,10 +2013,28 @@ impl ClientModule for EarthViewer {
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
-        let fires = self.built.as_ref().map(BuiltLayer::fires);
+        let mut fires = self
+            .built
+            .as_ref()
+            .map(BuiltLayer::fires)
+            .unwrap_or_default();
+        fires.extend(context.snapshot.entities.iter().filter_map(|entity| {
+            let Appearance::Figure { kind, size, .. } = entity.appearance else {
+                return None;
+            };
+            Some(Fire {
+                burns: match kind {
+                    StandIn::GasLeak => Burns::Unlit,
+                    StandIn::GasFlame => Burns::Gas,
+                    _ => return None,
+                },
+                crown: entity.transform.translation,
+                radius_m: size.y / 3.0,
+            })
+        }));
         self.flames.update(
             context.ports,
-            &fires.unwrap_or_default(),
+            &fires,
             eye,
             self.viewed_seconds,
             weather,

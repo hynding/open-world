@@ -212,11 +212,16 @@ pub enum StandIn {
     /// camera on rails, lamps and a screen. The size is width, height and depth; the
     /// origin is on the ground under its middle.
     FilmSet,
+    /// A crack in the road that gas comes out of. Its height is what the flame's would
+    /// be.
+    GasLeak,
+    /// The same with the gas burning.
+    GasFlame,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 70] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -285,6 +290,8 @@ impl StandIn {
         Self::SnakeRattling,
         Self::BrokenHydrant,
         Self::FilmSet,
+        Self::GasLeak,
+        Self::GasFlame,
     ];
 }
 

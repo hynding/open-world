@@ -26,6 +26,7 @@ mod condition;
 mod debris;
 mod fire;
 mod fracture;
+mod gas;
 mod hydrant;
 mod impact;
 mod material;
@@ -40,6 +41,7 @@ pub use condition::{
 pub use debris::{Debris, DebrisStage};
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
+pub use gas::GasRules;
 pub use hydrant::{HydrantRules, MainRules, leaves_m_s};
 pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
 pub use material::{Failure, Material};
