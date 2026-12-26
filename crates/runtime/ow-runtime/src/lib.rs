@@ -39,6 +39,7 @@ mod steps;
 pub mod test_scene;
 mod voice_relay;
 mod wild;
+mod works_mesh;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use fairground::PlacedWheel;

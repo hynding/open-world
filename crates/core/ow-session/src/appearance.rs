@@ -150,6 +150,13 @@ pub enum StandIn {
     /// A stone broken out of a bank, as large as it is said; the origin is its
     /// middle.
     Stone,
+    /// A traffic cone; the origin is its middle.
+    Cone,
+    /// A striped barrier across a closed lane, with lamps on it, that faces
+    /// -Z.
+    Barrier,
+    /// An orange sign on legs that warns of works, which faces -Z.
+    WorksSign,
     /// Earth that has come down in a heap, highest towards +Z. The size is
     /// width, height and depth; the origin is under its middle.
     Heap,
@@ -157,7 +164,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 45] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -199,6 +206,9 @@ impl StandIn {
         Self::Stage,
         Self::Dancing,
         Self::Stone,
+        Self::Cone,
+        Self::Barrier,
+        Self::WorksSign,
         Self::Heap,
     ];
 }

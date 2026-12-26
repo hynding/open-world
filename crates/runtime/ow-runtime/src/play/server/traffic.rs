@@ -13,6 +13,7 @@ mod buses;
 mod junctions;
 mod passing;
 mod riders;
+mod works;
 
 use super::PlayServer;
 use super::struck::Oncoming;
@@ -46,6 +47,8 @@ use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 use riders::{Ride, Rider, Shapes};
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) use works::Works;
+pub use works::WorksWatch;
 
 /// How near a player a car's place on a lane must be for the car to be
 /// put out, in metres.
@@ -578,6 +581,8 @@ pub(super) struct Traffic {
     /// Whether the lights are out for want of power.
     dark: bool,
     settled: BTreeSet<TileId>,
+    /// The stretches that road works close.
+    closed: Vec<works::Closure>,
     since_filled: u64,
     /// The player's cars and the cars in traffic that are touching: the
     /// number of the one and the id of the other.
@@ -684,6 +689,7 @@ impl Traffic {
             lights: BTreeMap::new(),
             dark: false,
             settled: BTreeSet::new(),
+            closed: Vec::new(),
             since_filled: FILL_EVERY_TICKS,
             touching: BTreeSet::new(),
             watch: TrafficWatch::default(),
@@ -1037,6 +1043,7 @@ impl Traffic {
                             away_m < room || (away_m < in_lane_m && *in_lane == (*tile, number))
                         })
                         || PlayServer::is_ceded(ceded, slot.home)
+                        || Self::is_closed(&self.closed, lane, (*tile, number), slot.along_m)
                     {
                         continue;
                     }
@@ -1766,7 +1773,9 @@ impl Traffic {
             } else {
                 usual
             };
-            let usual = usual.min(car.ride.fastest_m_s(&self.rules));
+            let usual = usual
+                .min(car.ride.fastest_m_s(&self.rules))
+                .min(self.past_works_m_s(car.place.to_ecef()));
             let usual = if car.is_flat {
                 usual.min(self.rules.flat_tyres_m_s.max(0.0))
             } else {
@@ -2185,6 +2194,7 @@ impl PlayServer {
             heading_rad: None,
         }));
         in_the_way.extend(self.traffic.riders_in_the_way());
+        in_the_way.extend(self.works.in_the_way());
         // Earth and stones that have come down in the road.
         in_the_way.extend(self.slides.in_the_way().into_iter().map(|place| InTheWay {
             place,

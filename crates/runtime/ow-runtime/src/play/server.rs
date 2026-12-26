@@ -98,7 +98,7 @@ pub use town::{
     StrikeWatch,
 };
 use town::{Panel, Town};
-pub use traffic::TrafficWatch;
+pub use traffic::{TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
@@ -736,6 +736,7 @@ pub struct PlayServer {
     noise: noise::Hearsay,
     quakes: quake::Quakes,
     slides: slide::Slides,
+    works: traffic::Works,
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
@@ -896,6 +897,7 @@ impl PlayServer {
         let mut law_rules = ow_agents::LawRules::default();
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut slide_rules = ow_destruction::SlideRules::default();
+        let mut works_rules = ow_traffic::WorksRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
@@ -938,6 +940,7 @@ impl PlayServer {
             .and_then(|()| law_rules.apply(&rules))
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| slide_rules.apply(&rules))
+            .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
@@ -1001,6 +1004,7 @@ impl PlayServer {
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
             quakes: quake::Quakes::new(quake_rules),
+            works: traffic::Works::new(works_rules),
             slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
@@ -1076,6 +1080,7 @@ impl PlayServer {
             self.town.law.rule_set(),
             self.quakes.rules.rule_set(),
             self.slides.rules.rule_set(),
+            self.works.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -2906,6 +2911,7 @@ impl ServerModule for PlayServer {
         });
         context.timed("play.traffic", |context| {
             self.step_trams(dt, context);
+            self.step_works(context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);

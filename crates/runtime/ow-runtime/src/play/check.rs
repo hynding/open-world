@@ -99,6 +99,7 @@ mod volley;
 mod walls;
 mod waves;
 mod wheel;
+mod works;
 
 pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
@@ -177,6 +178,7 @@ pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
+pub use works::{WorksReport, check_works};
 
 /// The simulation and frame rate of the check, in hertz.
 const RATE_HZ: f64 = 60.0;

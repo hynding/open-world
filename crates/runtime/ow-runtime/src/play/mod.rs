@@ -34,7 +34,7 @@ pub use server::{
     LawWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
     RiderWatch, ScooterWatch, Shake, SlideWatch, Slip, StreetWatch, StrikeWatch, SurfWatch,
     SurgeWatch, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, VolleyWatch,
-    WheelWatch, WildlifeWatch,
+    WheelWatch, WildlifeWatch, WorksWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

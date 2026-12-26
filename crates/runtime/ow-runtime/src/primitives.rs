@@ -11,6 +11,7 @@ use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use crate::slide_mesh::{push_heap, push_stone};
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
+use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::StandIn;
@@ -714,6 +715,9 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
+        StandIn::Cone => push_cone(&mut mesh, size, floor, color),
+        StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
+        StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
@@ -1139,6 +1143,9 @@ mod figure_tests {
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stone, Vec3::new(1.2, 0.9, 1.0), 0.45, 1.0),
+            (StandIn::Cone, Vec3::new(0.38, 0.74, 0.38), 0.37, 1.0),
+            (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),
+            (StandIn::WorksSign, Vec3::new(1.1, 1.75, 0.7), 0.875, 1.0),
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
