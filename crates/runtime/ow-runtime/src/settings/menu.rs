@@ -1,7 +1,7 @@
 //! The settings as lists to choose from, like every other list in the game.
 
 use super::{
-    ACTIONS, LOOK_PERCENT, Settings, TEXT_PERCENT, VIEW_DEG, VOLUME_PERCENT, after, percent,
+    ACTIONS, LOOK_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, percent,
 };
 use ow_port_platform::Key;
 
@@ -88,6 +88,13 @@ impl Menu {
                     format!("Dark ground behind text: {}", on(settings.contrast)),
                     format!("View: {} degrees", settings.view_deg),
                     format!("Camera stays still in earthquakes: {}", on(settings.steady)),
+                    format!(
+                        "Units: {}",
+                        match settings.units {
+                            Units::Metric => "metres, kilometres, Celsius",
+                            Units::Imperial => "feet, miles, Fahrenheit",
+                        }
+                    ),
                 ],
             ),
             Page::Sound => (
@@ -216,6 +223,12 @@ impl Menu {
             (Page::Screen, 2) => settings.contrast = !settings.contrast,
             (Page::Screen, 3) => settings.view_deg = after(&VIEW_DEG, settings.view_deg),
             (Page::Screen, 4) => settings.steady = !settings.steady,
+            (Page::Screen, 5) => {
+                settings.units = match settings.units {
+                    Units::Metric => Units::Imperial,
+                    Units::Imperial => Units::Metric,
+                };
+            }
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),

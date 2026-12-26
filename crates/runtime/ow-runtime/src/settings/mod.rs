@@ -6,9 +6,11 @@
 
 mod keys;
 mod menu;
+mod units;
 
 pub use keys::{ACTIONS, KeyMap};
 pub use menu::{Menu, Pressed};
+pub use units::Units;
 
 use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
@@ -43,6 +45,8 @@ pub struct Settings {
     pub steady: bool,
     /// How much is seen from top to bottom, in degrees.
     pub view_deg: u32,
+    /// The units measures are read in.
+    pub units: Units,
     /// How the world is heard.
     pub hearing: Hearing,
     /// How fast the view turns, as percent of the usual.
@@ -64,6 +68,7 @@ impl Default for Settings {
             contrast: false,
             steady: false,
             view_deg: 55,
+            units: Units::Metric,
             hearing: Hearing::default(),
             look_percent: 100,
             inverted: false,
@@ -110,6 +115,7 @@ impl Settings {
             ("contrast", bit(self.contrast)),
             ("steady_camera", bit(self.steady)),
             ("view_degrees", self.view_deg),
+            ("imperial_units", bit(self.units == Units::Imperial)),
             ("look_percent", self.look_percent),
             ("look_inverted", bit(self.inverted)),
             ("run_toggles", bit(self.run_toggles)),
@@ -151,6 +157,9 @@ impl Settings {
                 "contrast" => self.contrast = on,
                 "steady_camera" => self.steady = on,
                 "view_degrees" => self.view_deg = number.clamp(40, 100),
+                "imperial_units" => {
+                    self.units = if on { Units::Imperial } else { Units::Metric };
+                }
                 "look_percent" => self.look_percent = number.clamp(10, 400),
                 "look_inverted" => self.inverted = on,
                 "run_toggles" => self.run_toggles = on,
@@ -247,6 +256,7 @@ mod tests {
             text_percent: 140,
             contrast: true,
             view_deg: 70,
+            units: Units::Imperial,
             look_percent: 50,
             inverted: true,
             rumble: false,

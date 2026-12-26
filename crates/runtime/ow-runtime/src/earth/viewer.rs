@@ -203,6 +203,8 @@ pub struct EarthViewer {
     play: Option<Play>,
     config: EarthViewerConfig,
     camera: FlyCamera,
+    /// The units the player reads.
+    units: crate::settings::Units,
     terrain: Option<TerrainLayer>,
     built: Option<BuiltLayer>,
     /// The count of damage records from the server that the built layer
@@ -495,6 +497,7 @@ impl EarthViewer {
             }),
             menu: None,
             camera: FlyCamera::new(config.start),
+            units: crate::settings::Units::default(),
             terrain: None,
             built: None,
             damage_shown: None,
@@ -706,6 +709,8 @@ impl EarthViewer {
                 &speaking_now(&play.voice, session),
             ));
         }
+        // What people said stays as they said it.
+        let said = widgets.len();
         // An open list is read without names written across it.
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
@@ -783,6 +788,7 @@ impl EarthViewer {
                 widgets.extend(Hud::captions(&play.sound.captions()));
             }
         }
+        self.units.reword(widgets.iter_mut().skip(said));
         (placed, widgets)
     }
 
@@ -1817,6 +1823,7 @@ impl ClientModule for EarthViewer {
                 ..UiFrame::default()
             }
         } else {
+            self.units = context.settings.units;
             let text_scale = context.settings.text_scale(context.viewport);
             // The settings are drawn like any other list, in place of one.
             let settings = self.menu.as_ref().map(|menu| {
