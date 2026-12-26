@@ -100,6 +100,11 @@ impl Hydrants {
         self.jets.push(jet);
     }
 
+    /// Where it comes up.
+    pub(super) fn places(&self) -> impl Iterator<Item = Geodetic> {
+        self.jets.iter().map(|jet| jet.place)
+    }
+
     /// Where it comes up in the way of drivers.
     pub(super) fn in_roads(&self) -> impl Iterator<Item = Geodetic> {
         self.jets

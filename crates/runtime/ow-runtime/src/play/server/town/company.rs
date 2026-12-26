@@ -308,6 +308,7 @@ impl Town {
             done_with: None,
             place: at,
             heading_rad: facing_rad,
+            aside_m: 0.0,
             composure: Composure::Calm,
             thrown: None,
             fall: None,

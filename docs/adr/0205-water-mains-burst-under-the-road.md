@@ -18,6 +18,8 @@ town's networks. Broken hydrants already send water up (0200), the power can be 
   it as they do round a landslide. It runs until somebody has turned it off.
 - A lift whose power goes stands still for a few seconds and then goes on slowly, on
   standby power, to where it was going (`lift.standby_after_s`, `lift.standby_share`).
+- People walk round water that comes up, two metres from the middle of it, a hydrant's
+  too. They leave their way little by little and come back to it.
 
 ## Consequences
 

@@ -55,7 +55,7 @@ use market::Market;
 use onward::Onward;
 use ow_agents::{
     Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, StreetRules,
-    Thrown, Topic, Walker, identity, say, share_outdoors,
+    Thrown, Topic, Walker, going_round, identity, say, share_outdoors,
 };
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
@@ -130,6 +130,11 @@ const BESIDE_ROAD_M: f64 = 0.8;
 /// How far past the edge of a road that people park on they walk, in metres:
 /// on the far side of the parked cars.
 const BESIDE_PARKED_M: f64 = 2.6;
+/// How far from the middle of water that comes up out of the ground people walk, in
+/// metres.
+const WET_M: f64 = 2.0;
+/// How fast someone gets out of the way of it, in metres per second.
+const ASIDE_M_S: f64 = 1.5;
 /// How far around a walker others are looked for, in metres.
 const NOTICE_M: f64 = 30.0;
 /// How far above or below someone another may be and be noticed by them, in
@@ -337,6 +342,8 @@ struct Person {
     place: Geodetic,
     /// The compass direction they face, in radians.
     heading_rad: f64,
+    /// How far they are to the right of their way to go round water, in metres.
+    aside_m: f64,
     /// Whether they are going about their day, running, or down.
     composure: Composure,
     /// How they are moving while a blow carries them.
@@ -379,6 +386,8 @@ pub(super) struct Town {
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
+    /// Where water comes up out of the ground, which people walk round.
+    wet: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
@@ -539,6 +548,7 @@ impl Town {
             markets: Vec::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
+            wet: Vec::new(),
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
@@ -850,6 +860,7 @@ impl Town {
                         done_with: None,
                         place: at,
                         heading_rad: heading,
+                        aside_m: 0.0,
                         composure: Composure::Calm,
                         thrown: None,
                         fall: None,
@@ -1036,6 +1047,7 @@ impl Town {
     ) {
         let watch = &mut self.crossing_watch;
         let stretches = &self.stretches;
+        let wet_places = &self.wet;
         watch.waiting = 0;
         for person in &mut self.people {
             if person.composure.is_down()
@@ -1112,6 +1124,22 @@ impl Town {
                     },
                 }
             };
+            let wet: Vec<(f64, f64)> = wet_places
+                .iter()
+                .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                .map(|at| {
+                    let local = person.frame.to_local(at.to_ecef());
+                    (local.x, -local.z)
+                })
+                .collect();
+            let wanted_m = going_round(position, heading_rad, &wet, WET_M);
+            let most_m = ASIDE_M_S * dt;
+            person.aside_m += (wanted_m - person.aside_m).clamp(-most_m, most_m);
+            watch.most_aside_m = watch.most_aside_m.max(person.aside_m.abs());
+            let position = (
+                position.0 + heading_rad.cos() * person.aside_m,
+                position.1 - heading_rad.sin() * person.aside_m,
+            );
             let mut place = offset(&person.frame, position.0, position.1, person.place.height_m);
             if let Some(height) =
                 ground.surface_m(place.latitude_rad, place.longitude_rad, before.height_m)
@@ -1426,6 +1454,7 @@ impl PlayServer {
                 .filter(|unit| !unit.gone && unit.driver.is_some())
                 .map(|unit| (unit.place, unit.heading_rad, f64::from(unit.car.speed_m_s))),
         );
+        self.town.wet = self.hydrants.places().collect();
         self.town.walk(
             dt,
             &self.ground,

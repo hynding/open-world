@@ -26,4 +26,4 @@ pub use regard::{Deed, Regard, RegardRules, Stance};
 pub use routine::{Activity, Needs, activity_at, share_outdoors};
 pub use speech::{Topic, compass_words, say};
 pub use street::StreetRules;
-pub use walker::{Walker, WalkerStep};
+pub use walker::{Walker, WalkerStep, going_round};

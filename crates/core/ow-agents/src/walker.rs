@@ -67,6 +67,40 @@ fn point_on(line: &[(f64, f64)], along_m: f64) -> Option<((f64, f64), (f64, f64)
     last
 }
 
+/// How far before and behind a place someone who goes round it leaves their way, in
+/// metres.
+const LEAVES_WITHIN_M: f64 = 3.5;
+
+/// How far to their right someone at `position` who faces `heading_rad` has to be of their
+/// way to go round places nobody walks over, in metres, keeping `clear_m` metres from
+/// them. Negative is to the left. Places are in metres east and north.
+pub fn going_round(
+    position: (f64, f64),
+    heading_rad: f64,
+    places: &[(f64, f64)],
+    clear_m: f64,
+) -> f64 {
+    let ahead = (heading_rad.sin(), heading_rad.cos());
+    let right = (ahead.1, -ahead.0);
+    let mut aside_m = 0.0_f64;
+    for place in places {
+        let (dx, dy) = (place.0 - position.0, place.1 - position.1);
+        let along_m = dx * ahead.0 + dy * ahead.1;
+        let across_m = dx * right.0 + dy * right.1;
+        let lacks_m = clear_m - across_m.abs();
+        if along_m.abs() >= LEAVES_WITHIN_M || lacks_m <= 0.0 {
+            continue;
+        }
+        // Little by little, and all of it where they pass.
+        let share = (along_m / LEAVES_WITHIN_M * std::f64::consts::FRAC_PI_2).cos();
+        let away = lacks_m * (1.0 - (1.0 - share).powi(2)) * -(1.0_f64.copysign(across_m));
+        if away.abs() > aside_m.abs() {
+            aside_m = away;
+        }
+    }
+    aside_m
+}
+
 impl Walker {
     /// Where the walker is on a line now, without moving, as metres east
     /// and north and the compass direction faced. `None` for a line with
@@ -213,6 +247,27 @@ mod tests {
             assert!(!step.waiting, "{other:?}");
         }
         assert_eq!(walker.step(1.0, &[(5.0, 5.0)], &[]), None);
+    }
+
+    #[test]
+    fn whoever_goes_round_a_place_keeps_clear_of_it_and_comes_back() {
+        for (spot, goes_left) in [((0.0, 0.2), true), ((0.0, -0.2), false)] {
+            let mut before = None;
+            for step in 0..200 {
+                let east = f64::from(step) * 0.05 - 5.0;
+                // Heading east, the right-hand side is the south.
+                let at = (east, -going_round((east, 0.0), FRAC_PI_2, &[spot], 1.2));
+                let off_m = (at.0 - spot.0).hypot(at.1 - spot.1);
+                assert!(off_m > 1.0, "{off_m} m from it at {east}");
+                assert!(at.1.abs() < 1e-9 || (at.1 < 0.0) == goes_left);
+                if let Some(before) = before.replace(at.1) {
+                    let jump: f64 = at.1 - before;
+                    assert!(jump.abs() < 0.06, "a jump of {jump} at {east}");
+                }
+                assert!(east.abs() < LEAVES_WITHIN_M || at.1.abs() < 1e-9);
+            }
+        }
+        assert_eq!(going_round((0.0, 0.0), 0.0, &[(3.0, 0.0)], 1.2), 0.0);
     }
 
     #[test]

@@ -52,6 +52,9 @@ pub struct CrossingWatch {
     pub nearest_car_m: f64,
     /// The farthest anyone on their feet has moved in one tick, in metres.
     pub largest_step_m: f64,
+    /// The farthest anyone has gone aside from their way to go round water that comes up
+    /// out of the ground, in metres.
+    pub most_aside_m: f64,
 }
 
 impl Default for CrossingWatch {
@@ -65,6 +68,7 @@ impl Default for CrossingWatch {
             waiting: 0,
             nearest_car_m: f64::INFINITY,
             largest_step_m: 0.0,
+            most_aside_m: 0.0,
         }
     }
 }
