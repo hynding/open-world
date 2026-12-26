@@ -482,6 +482,8 @@ pub(super) struct Damage {
     /// How many street lamps something thrown or fired has broken.
     lamps_broken: u32,
     windows_broken: u32,
+    /// The feet of the hydrants that have come off since they were last looked at.
+    pub(super) hydrants_off: Vec<Geodetic>,
     fittings_down: u32,
     panels_down: u32,
     poles_down: u32,
@@ -507,6 +509,7 @@ impl Damage {
             lamps_broken: 0,
             windows_broken: 0,
             fittings_down: 0,
+            hydrants_off: Vec::new(),
             panels_down: 0,
             poles_down: 0,
         }
@@ -730,6 +733,27 @@ impl Damage {
         });
     }
 
+    /// Pushes what lies about up with `lift_n` newtons where it is over a place, within
+    /// so many metres of its middle and so many metres up.
+    pub(super) fn lift_pieces(
+        &self,
+        frame: LocalFrame,
+        (within_m, high_m): (f64, f64),
+        lift_n: f64,
+        physics: &mut dyn PhysicsPort,
+    ) {
+        let up = frame.up.as_vec3() * lift_n as f32;
+        for body in self.pieces.iter().filter_map(|piece| piece.body) {
+            let Ok(state) = physics.body_state(body) else {
+                continue;
+            };
+            let at = frame.to_local(state.transform.translation);
+            if at.x.hypot(at.z) < within_m && (0.0..high_m).contains(&at.y) {
+                let _ = physics.apply_force(body, up);
+            }
+        }
+    }
+
     /// Brings a tree or a street light down: the trunk in lengths and the
     /// crown, or the post and the lamp, moving the way the car that felled
     /// it was going.
@@ -785,6 +809,9 @@ impl Damage {
                 spin,
             );
             self.fittings_down += 1;
+            if kind == FittingKind::Hydrant {
+                self.hydrants_off.push(trunk.foot);
+            }
             return;
         }
         if let Top::Panel(side) = trunk.top {

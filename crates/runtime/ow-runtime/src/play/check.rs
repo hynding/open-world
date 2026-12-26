@@ -61,6 +61,7 @@ mod haul;
 mod haulout;
 mod helicopter;
 mod home;
+mod hydrant;
 mod jet_ski;
 mod junctions;
 mod kerb;
@@ -150,6 +151,7 @@ pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
 pub use helicopter::{HelicopterReport, check_helicopter};
 pub use home::{HomeReport, check_home};
+pub use hydrant::{HydrantReport, check_hydrant};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
@@ -423,6 +425,8 @@ pub(super) struct Coast {
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
+    /// Where a fire hydrant stands, in metres east and north of the start.
+    hydrant_at_m: Option<(f64, f64)>,
     /// What the shop deals in.
     shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
@@ -514,6 +518,7 @@ impl Coast {
             helipads: 0,
             bus_road: false,
             bench_at_m: None,
+            hydrant_at_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
@@ -1016,6 +1021,7 @@ impl Coast {
             }
             for (kind, at_m) in [
                 (FittingKind::Bench, self.bench_at_m),
+                (FittingKind::Hydrant, self.hydrant_at_m),
                 (FittingKind::BicycleStand, self.bicycle_stand_at_m),
             ] {
                 let Some((east_m, north_m)) = at_m else {

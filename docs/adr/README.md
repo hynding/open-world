@@ -154,3 +154,4 @@ core crate, and any exception to the engineering standards.
 | [0197](0197-small-animals-are-drawn-and-snakes-are-played.md) | Small animals are drawn by each client, and rattlesnakes are played |
 | [0198](0198-eclipses-happen-when-they-do.md) | Eclipses happen when they do |
 | [0199](0199-gamepads-shake-through-the-platform-port.md) | Gamepads shake through the platform port |
+| [0200](0200-broken-hydrants-send-water-up.md) | Broken hydrants send water up |

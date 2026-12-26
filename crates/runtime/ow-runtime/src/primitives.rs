@@ -947,6 +947,17 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
+        StandIn::BrokenHydrant => {
+            // The flange it was bolted to, and the end of the pipe.
+            for (across, high) in [(1.0, 0.03), (0.55, 0.1)] {
+                push_box(
+                    &mut mesh,
+                    Vec3::new(0.0, floor + high * 0.5, 0.0),
+                    Vec3::new(w * across, high, l * across),
+                    shade(color, across),
+                );
+            }
+        }
         StandIn::Snake | StandIn::SnakeRattling => {
             let is_coiled = kind == StandIn::SnakeRattling;
             push_snake(&mut mesh, size, floor, color, is_coiled);
@@ -1278,6 +1289,13 @@ mod figure_tests {
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
             (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
             (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
+            // Only the stub of its pipe is a mesh; the water is drawn apart.
+            (
+                StandIn::BrokenHydrant,
+                Vec3::new(0.32, 9.0, 0.32),
+                0.0,
+                0.0111,
+            ),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
             (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),

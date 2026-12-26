@@ -40,6 +40,7 @@ mod grunion;
 mod handover;
 mod haul;
 mod haulout;
+mod hydrants;
 mod kept;
 mod kerb;
 mod ladders;
@@ -88,6 +89,7 @@ pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
+pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use noise::NoiseWatch;
@@ -767,6 +769,7 @@ pub struct PlayServer {
     slides: slide::Slides,
     works: traffic::Works,
     brigade: brigade::Brigade,
+    hydrants: hydrants::Hydrants,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     snakes: snakes::Snakes,
@@ -932,6 +935,7 @@ impl PlayServer {
         let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
+        let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
         let mut law_rules = ow_agents::LawRules::default();
@@ -991,6 +995,7 @@ impl PlayServer {
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
+            .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
@@ -1054,6 +1059,7 @@ impl PlayServer {
             ),
             traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
             brigade: brigade::Brigade::new(brigade_rules),
+            hydrants: hydrants::Hydrants::new(hydrant_rules),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             snakes: snakes::Snakes::new(snake_rules),
@@ -1148,6 +1154,7 @@ impl PlayServer {
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
             self.brigade.rules.rule_set(),
+            self.hydrants.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
@@ -3063,6 +3070,7 @@ impl ServerModule for PlayServer {
             self.step_trams(dt, context);
             self.step_works(context);
             self.step_brigade(dt, context);
+            self.step_hydrants(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
             self.step_snakes(dt, context);

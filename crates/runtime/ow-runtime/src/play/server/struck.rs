@@ -29,7 +29,7 @@ const TRAFFIC_REACH_M: f32 = 0.1;
 const FEET_WITHIN_M: f32 = 1.6;
 /// How much slower the head of someone struck by a vehicle is thrown than
 /// their legs, as a share of the throw.
-const STRUCK_LOW: f32 = -0.4;
+pub(super) const STRUCK_LOW: f32 = -0.4;
 /// A vehicle this fast hurts someone as much as any does, in metres per
 /// second, and how sore it then leaves their legs, 0 to 1.
 pub(super) const HURTS_MOST_M_S: f64 = 15.0;
