@@ -51,7 +51,7 @@ const PLACE: u8 = 41;
 const STRETCHED_M: Vec3 = Vec3::new(0.26, 0.055, 1.05);
 const COILED_M: Vec3 = Vec3::new(0.42, 0.3, 0.42);
 /// The colour of its back.
-const COLOR: [f32; 4] = [0.30, 0.23, 0.13, 1.0];
+const COLOR: [f32; 4] = [0.36, 0.28, 0.16, 1.0];
 
 /// The rattlesnakes of a session, kept as a resource of the server's world for checks
 /// and tools to read.

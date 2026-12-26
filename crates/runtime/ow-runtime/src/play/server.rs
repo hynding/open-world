@@ -153,6 +153,8 @@ const LOOSE_ROOM_M: f64 = 2.2;
 const COURT_ROOM_M: f64 = 3.0;
 const COURT_STEP_M: f64 = 2.0;
 const COURT_TRIES: u32 = 30;
+/// How far over the level of the sea waves reach, in metres.
+const SEA_REACHES_M: f64 = 0.9;
 /// Buildings that start farther north or south than this from where something
 /// is put out are not in its way, in degrees: some 550 m.
 const NEAR_BUILDING_DEG: f64 = 0.005;
@@ -1702,12 +1704,18 @@ impl PlayServer {
     }
 
     /// How far ahead and to the right the car and the loose objects are moved
-    /// together, in metres, to lie on nobody's volleyball court.
-    fn clear_of_courts(&self, spot: &impl Fn(f64, f64) -> Geodetic) -> (f64, f64) {
+    /// together, in metres, to lie on nobody's volleyball court and out of reach of
+    /// the sea.
+    fn clear_of_courts_and_sea(&self, spot: &impl Fn(f64, f64) -> Geodetic) -> (f64, f64) {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             [CAR_PARKED_AT_M, LOOSE_AT_M].into_iter().all(|at| {
                 let place = spot(at.0 + ahead_m, at.1 + right_m);
-                !self.courts.is_on_one(place, COURT_ROOM_M)
+                let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
+                let is_dry = self
+                    .ground
+                    .height_m(place.latitude_rad, place.longitude_rad)
+                    .is_none_or(|height_m| height_m > dry_m);
+                is_dry && !self.courts.is_on_one(place, COURT_ROOM_M)
             })
         };
         (0..COURT_TRIES)
@@ -1735,7 +1743,7 @@ impl PlayServer {
             at.height_m = 0.0;
             at
         };
-        let shift = self.clear_of_courts(&spot);
+        let shift = self.clear_of_courts_and_sea(&spot);
         let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
         // The car of a session carried on from a save stands where it was
         // left, as it was left.

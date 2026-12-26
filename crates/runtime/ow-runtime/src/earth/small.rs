@@ -24,7 +24,7 @@ const LOOKED_EVERY_S: f64 = 2.0;
 const LOOKED_AFTER_M: f64 = 5.0;
 /// The share of wild plants a butterfly keeps to, and those a lizard lies beside, and
 /// the share of the plants along a creek that have a dragonfly.
-const BUTTERFLY_SHARE: f64 = 0.018;
+const BUTTERFLY_SHARE: f64 = 0.03;
 const LIZARD_SHARE: f64 = 0.012;
 const DRAGONFLY_SHARE: f64 = 0.06;
 /// The share of the trees of a town that have butterflies, how many a tree with
@@ -36,6 +36,8 @@ const TREE_HEIGHT_M: (f64, f64) = (0.8, 2.4);
 pub(crate) const LAMPS: usize = 5;
 const MOTHS_AT_LAMP: u64 = 6;
 const UNDER_LAMP_M: f64 = 0.55;
+/// How far over the top of its plant what flies sits, in metres.
+const OVER_PLANT_M: f64 = 0.03;
 /// How far outside the leaves of its plant a lizard lies, in metres.
 const LIZARD_OUT_M: f64 = 0.25;
 /// Mixed into a number, so that each use of it draws other lots.
@@ -96,7 +98,7 @@ pub(crate) fn home_at_plant(plant: &Plant, number: u64) -> Option<Home> {
         Small::Lizard if is_tree => (0.6, 0.0),
         Small::Lizard => (plant.radius_m + LIZARD_OUT_M, 0.0),
         _ if is_tree => (plant.radius_m, TREE_HEIGHT_M.0),
-        _ => (0.0, plant.height_m),
+        _ => (0.0, plant.height_m * 1.1 + OVER_PLANT_M),
     };
     let turned = SeededRng::new(seed).range(0.0, std::f64::consts::TAU);
     let north_rad = turned.cos() * out_m / ow_geo::MEAN_RADIUS_M;

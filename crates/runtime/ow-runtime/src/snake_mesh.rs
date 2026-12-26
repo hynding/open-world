@@ -28,7 +28,7 @@ const NECK: [Vec3; 4] = [
 fn thick(share: f32) -> f32 {
     let tail = (share / 0.35).min(1.0).powf(0.7);
     let nose = ((1.0 - share) / 0.03).min(1.0).sqrt().max(0.3);
-    let neck = 1.0 - 0.45 * (-((share - 0.9) / 0.03).powi(2)).exp();
+    let neck = 1.0 - 0.55 * (-((share - 0.9) / 0.03).powi(2)).exp();
     (0.12 + 0.88 * tail) * nose * neck
 }
 
@@ -58,7 +58,7 @@ fn coiled(share: f32) -> Vec3 {
     let rises = (1.0 - round / 0.12).max(0.0);
     Vec3::new(
         turn.sin() * out,
-        0.1 + 0.16 * (1.0 - round) + 0.6 * rises,
+        0.1 + 0.16 * (1.0 - round) + 0.35 * rises,
         turn.cos() * out,
     )
 }
@@ -74,7 +74,7 @@ pub(crate) fn push_snake(
     let along = if is_coiled { coiled } else { stretched };
     // As thick as it is long: about a thirtieth.
     let radius_m = if is_coiled {
-        size.x * 0.075
+        size.x * 0.06
     } else {
         size.y * 0.5
     };
@@ -105,7 +105,7 @@ pub(crate) fn push_snake(
                 .push((middle + out * (radius_m * thick(share))).to_array());
             mesh.normals.push(out.normalize_or(up).to_array());
             let light = match (cos > 0.2, is_dark) {
-                (true, true) => 0.38,
+                (true, true) => 0.3,
                 (true, false) => 1.0,
                 (false, _) => 1.35,
             };
