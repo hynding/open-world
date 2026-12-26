@@ -4,12 +4,12 @@ use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::ShopSign;
-use crate::earth::hearing::Flat;
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
 use crate::landmarks::make_room;
+use crate::paving::Flat;
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{

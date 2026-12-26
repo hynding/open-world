@@ -50,6 +50,8 @@ pub enum Recipe {
     Tyres,
     /// Tyres on wet road.
     TyresWet,
+    /// Tyres on earth, sand and small stones.
+    TyresLoose,
     /// Tyres sliding.
     Skid,
     /// Water along a hull or a board.
@@ -196,7 +198,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 75] = [
+        const PLAIN: [Recipe; 76] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -218,6 +220,7 @@ impl Recipe {
             Freewheel,
             Tyres,
             TyresWet,
+            TyresLoose,
             Skid,
             HullWash,
             AirRush,
@@ -297,6 +300,7 @@ impl Recipe {
                 | Freewheel
                 | Tyres
                 | TyresWet
+                | TyresLoose
                 | Skid
                 | HullWash
                 | AirRush
@@ -346,6 +350,7 @@ impl Recipe {
             Freewheel => 54.0,
             Tyres => 86.0,
             TyresWet => 90.0,
+            TyresLoose => 86.0,
             Skid => 96.0,
             HullWash => 74.0,
             AirRush => 80.0,
@@ -429,6 +434,7 @@ impl Recipe {
             Rotor => 410.0,
             Freewheel => 5.0,
             Tyres | TyresWet => 14.0,
+            TyresLoose => 9.0,
             Coaster => 14.0,
             HullWash => 8.0,
             AirRush => 25.0,
@@ -498,6 +504,7 @@ impl Recipe {
             Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
             Freewheel => like((1.0, 4.0), (1_500.0, 7_000.0), (0.02, 1.0)),
             Tyres => like((1.5, 6.0), (500.0, 1_300.0), (0.02, 0.9)),
+            TyresLoose => like((1.0, 6.0), (400.0, 3_000.0), (0.1, 1.0)),
             TyresWet => like((1.5, 6.0), (1_500.0, 6_000.0), (0.2, 1.0)),
             Skid => pitched((0.8, 4.0), (700.0, 2_200.0), (600.0, 2_000.0), (0.0, 0.3)),
             HullWash => like((1.5, 8.0), (250.0, 2_000.0), (0.05, 1.0)),
@@ -767,6 +774,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 72 + 25);
+        assert_eq!(Recipe::all().count(), 73 + 25);
     }
 }

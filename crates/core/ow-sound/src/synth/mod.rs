@@ -35,6 +35,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Freewheel => machines::freewheel(),
         Tyres => machines::tyres(),
         TyresWet => machines::tyres_wet(),
+        TyresLoose => machines::tyres_loose(),
         Skid => machines::skid(),
         HullWash => machines::hull_wash(),
         AirRush => machines::air_rush(),

@@ -402,7 +402,13 @@ pub fn check_spikes_in_traffic(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Re
 /// `physics` makes and reports what they did, or says what went wrong.
 pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<GarageReport, String> {
     use PlayerActivity::OnFoot;
-    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+    // On loose ground the tyres give out before the engine does.
+    let paved = || -> Result<Coast, String> {
+        let mut coast = Coast::with_town()?;
+        coast.driveway = true;
+        Ok(coast)
+    };
+    let mut session = Session::start(physics(), paved()?, |config| {
         config.carries = vec![("engine-kit".to_owned(), 3), ("petrol-can".to_owned(), 1)];
         for (rule, value) in DRIVEN_BY {
             let _ = config.rules.set(rule, value);
@@ -477,7 +483,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
             stages: parts,
         };
     }
-    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+    let mut session = Session::start(physics(), paved()?, |config| {
         config.load = Some(better);
         for (rule, value) in DRIVEN_BY {
             let _ = config.rules.set(rule, value);

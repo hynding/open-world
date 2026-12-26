@@ -296,6 +296,23 @@ pub(super) fn tyres_wet() -> Tape {
         .shaped(|t| 0.8 + 0.4 * wander(t, seconds, 5.0, 191))
 }
 
+pub(super) fn tyres_loose() -> Tape {
+    // Earth pressed together, and small stones that turn over in it.
+    let seconds = 3.0;
+    let mut rolls = Tape::noise(seconds + 0.4, 194)
+        .band(420.0, 0.5)
+        .with(&Tape::noise(seconds + 0.4, 195).band(1_900.0, 0.5), 0.35);
+    let stone = Tape::noise(0.05, 196)
+        .band(2_300.0, 0.8)
+        .struck(0.001, 0.009);
+    for (at, size) in scattered(seconds, 40.0, 197) {
+        rolls = rolls.with_at(&stone, at, 0.5 * size);
+    }
+    rolls
+        .seamless(0.4)
+        .shaped(|t| 0.75 + 0.5 * wander(t, seconds, 6.0, 194))
+}
+
 pub(super) fn skid() -> Tape {
     // Rubber that sticks and slips: two notes that waver, whole at the end.
     let seconds = 1.6;

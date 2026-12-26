@@ -340,6 +340,7 @@ dependencies = [
  "ow-math",
  "ow-rules",
  "ow-sound",
+ "ow-terrain",
  "ow-weather",
  "ow-wire",
 ]
@@ -399,6 +400,7 @@ version = "0.1.0"
 dependencies = [
  "ow-math",
  "ow-rules",
+ "ow-terrain",
 ]
 
 [[package]]

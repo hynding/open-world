@@ -78,6 +78,7 @@ mod law;
 mod lift;
 mod market;
 mod medics;
+mod off_road;
 mod pass;
 mod pet;
 mod phone;
@@ -177,6 +178,7 @@ pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
+pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
@@ -344,6 +346,11 @@ const CAR_SLACK_M: f64 = 0.05;
 const BUS_ROAD_EAST_M: f64 = -20.0;
 const BUS_ROAD_ENDS_M: (f64, f64) = (-10.0, 220.0);
 const BUS_ROAD_WIDTH_M: f32 = 14.0;
+/// Where the paved way for the first car runs: how far east of the start, how far
+/// north its ends are and how wide it is, in metres.
+const DRIVEWAY_EAST_M: f64 = 3.0;
+const DRIVEWAY_NORTH_M: [f64; 2] = [-5.0, 70.0];
+const DRIVEWAY_WIDTH_M: f32 = 8.0;
 /// How far from the edge of that road the steep bank of some checks begins, how
 /// wide it is, in metres, and how much it rises for each.
 const BANK_FROM_ROAD_M: f64 = 1.0;
@@ -445,6 +452,8 @@ pub(super) struct Coast {
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
+    /// Whether the ground where the first car stands is paved, and north of it.
+    driveway: bool,
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
@@ -543,6 +552,7 @@ impl Coast {
             bicycle_stand_at_m: None,
             helipads: 0,
             bus_road: false,
+            driveway: false,
             bench_at_m: None,
             hydrant_at_m: None,
             tower_north_m: None,
@@ -809,6 +819,23 @@ impl Coast {
     /// The made-up street: straight, east to west, north of the start.
     fn street(&self) -> Road {
         self.street_like((0.0, STREET_NORTH_M), STREET_WIDTH_M, RoadKind::Residential)
+    }
+
+    /// A paved way north from where the first car stands.
+    fn driveway(&self) -> Road {
+        let point = |north_m: f64| {
+            let at = self.place(DRIVEWAY_EAST_M, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        };
+        Road {
+            points: DRIVEWAY_NORTH_M.map(point).to_vec(),
+            width_m: DRIVEWAY_WIDTH_M,
+            kind: RoadKind::Service,
+            ..Road::default()
+        }
     }
 
     /// A road from east to west whose middle is so far east and north of the
@@ -1133,6 +1160,9 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
                 {
                     things.roads.push(self.street());
+                    if self.driveway {
+                        things.roads.push(self.driveway());
+                    }
                 }
             }
             if let Some(north_m) = self.footpath_north_m

@@ -627,7 +627,7 @@ mod tests {
         assert!(keys.is_empty(), "{keys:?}");
 
         let mut devices = Devices::new(true);
-        let (keys, steering) = frame(&mut devices, &[touch(1, TouchPhase::Started, 640.0, 690.0)]);
+        let (keys, steering) = frame(&mut devices, &[touch(1, TouchPhase::Started, 640.0, 652.0)]);
         assert_eq!(
             keys,
             [key(Key::Backspace, true), key(Key::Backspace, false)]

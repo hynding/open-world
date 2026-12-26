@@ -36,6 +36,7 @@ mod equipment;
 mod fetch;
 mod fire;
 mod fishing;
+mod footing;
 mod garage;
 mod grunion;
 mod handover;
@@ -506,6 +507,8 @@ struct CarUnit {
     look: CarLook,
     /// Whether it is electric.
     electric: bool,
+    /// What it stands on.
+    ground: ow_terrain::Ground,
     /// How full its tank or its battery is, 0 to 1.
     fuel: f64,
     /// The charging that is under way.
@@ -1057,6 +1060,7 @@ impl PlayServer {
             .and_then(|()| garage.fuel.apply(&rules))
             .and_then(|()| garage.electric.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| garage.ground.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
@@ -1744,6 +1748,7 @@ impl PlayServer {
             blows: [0.0; 4],
             look: CarLook::as_made([color[0], color[1], color[2]]),
             electric,
+            ground: ow_terrain::Ground::default(),
             fuel: 1.0,
             charging: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
@@ -2857,6 +2862,7 @@ impl PlayServer {
                 climb_m_s: player.climb_m_s,
                 fuel: self.fuel(player),
                 vehicle_damage: unit.map_or(0.0, |unit| (1.0 - unit.health) as f32),
+                ground: unit.map_or_else(Default::default, |unit| unit.ground),
                 air: (player.character.air_s / breath_s.max(1.0)) as f32,
                 footsteps: player.footsteps,
                 landings: player.landings,
@@ -3141,6 +3147,7 @@ impl ServerModule for PlayServer {
         }
 
         context.timed("play.vehicles", |context| {
+            self.step_footing(context);
             self.drive(&inputs, dt as f32, context);
             self.step_pads(context);
             self.step_scooters(dt, context);

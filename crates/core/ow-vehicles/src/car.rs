@@ -1,5 +1,6 @@
 //! A four-wheeled car.
 
+use crate::Footing;
 use ow_math::{Quat, Vec3};
 use ow_rules::rule_struct;
 
@@ -196,9 +197,8 @@ pub struct Car {
     pub wheel_angle_rad: [f32; WHEELS],
     /// How fast the car is moving forward, in metres per second.
     pub speed_m_s: f32,
-    /// The share of a dry road's grip the surface under the car gives, 0
-    /// to 1: 1 on a dry road, less on a wet one.
-    pub surface_grip: f32,
+    /// What the ground under the car does for it.
+    pub footing: Footing,
 }
 
 impl Car {
@@ -215,7 +215,7 @@ impl Car {
             grounded: [false; WHEELS],
             wheel_angle_rad: [0.0; WHEELS],
             speed_m_s: 0.0,
-            surface_grip: 1.0,
+            footing: Footing::default(),
         }
     }
 
@@ -405,7 +405,7 @@ impl Car {
                 (self.wheel_angle_rad[i] + v_along / radius * dt_seconds) % std::f32::consts::TAU;
 
             let locked = controls.handbrake && !front;
-            let grip = rules.tyre_grip as f32 * self.surface_grip.clamp(0.0, 1.0) * load;
+            let grip = rules.tyre_grip as f32 * self.footing.grip.clamp(0.0, 1.0) * load;
             // The force that would stop this corner of the car dead in one step.
             let stop_per_m_s = corner_mass / dt_seconds;
 
@@ -417,7 +417,7 @@ impl Car {
 
             let mut f_along = if front { drive_per_wheel_n } else { 0.0 };
             let mut brakes = rules.brake_force_n as f32 / WHEELS as f32 * brake
-                + rules.rolling_resistance as f32 * load;
+                + (rules.rolling_resistance as f32 + self.footing.drags.max(0.0)) * load;
             if locked {
                 brakes = brakes.max(grip);
             }

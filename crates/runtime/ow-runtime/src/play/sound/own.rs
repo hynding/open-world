@@ -9,6 +9,7 @@ use ow_math::Vec3;
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, PlayerActivity, PlayerStatus};
 use ow_sound::Recipe;
+use ow_terrain::Ground;
 
 /// How much quieter an engine is to whoever sits behind it with the windows
 /// up, in decibels, and how much louder than a metre away to whoever sits on
@@ -58,13 +59,15 @@ pub(super) fn with_speed(recipe: Recipe, speed_m_s: f32, tenfold_db: f32) -> f32
     (speed_m_s.max(0.1) / recipe.made_at()).log10() * tenfold_db
 }
 
-/// The sound of a road under tyres for whoever is a metre away, given how
+/// The sound of the ground under tyres for whoever is a metre away, given how
 /// wet it is, 0 to 1.
-pub(super) fn tyres(speed_m_s: f32, wetness: f64) -> Option<Sounding> {
+pub(super) fn tyres(speed_m_s: f32, wetness: f64, ground: Ground) -> Option<Sounding> {
     if speed_m_s < 1.0 {
         return None;
     }
-    let recipe = if wetness > SPLASHES_FROM {
+    let recipe = if ground != Ground::Paved {
+        Recipe::TyresLoose
+    } else if wetness > SPLASHES_FROM {
         Recipe::TyresWet
     } else {
         Recipe::Tyres
@@ -157,7 +160,8 @@ impl Own {
             }
         }
         self.sliding_s = (self.sliding_s - scene.elapsed_s).max(0.0);
-        if self.sliding_s > 0.0 && drives(status) {
+        // Tyres only howl on something hard.
+        if self.sliding_s > 0.0 && drives(status) && status.ground == Ground::Paved {
             let fast = (status.speed_m_s / 20.0).clamp(0.0, 1.0);
             mixer.hold(
                 ("skid", 0),
@@ -188,7 +192,7 @@ impl Own {
                         hold("own engine", sounding.louder(IN_CAR_DB));
                     }
                 }
-                if let Some(tyres) = tyres(speed, status.weather.wetness) {
+                if let Some(tyres) = tyres(speed, status.weather.wetness, status.ground) {
                     hold("own tyres", tyres.louder(IN_CAR_DB - 6.0));
                 }
                 air_db = Some(-16.0);

@@ -4,6 +4,7 @@ use crate::NetId;
 use ow_assembly::WheelState;
 use ow_ecology::Growth;
 use ow_math::Vec3;
+use ow_terrain::Ground;
 use ow_weather::{Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
@@ -14,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 48;
+pub const PLAY_FORMAT_VERSION: u32 = 49;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -428,6 +429,9 @@ pub struct PlayerStatus {
     /// How much of its strength the car being driven has lost to
     /// crashes, 0 for none to 1 for a wreck.
     pub vehicle_damage: f32,
+    /// What is under the wheels of the car being driven; paved for whoever drives
+    /// none.
+    pub ground: Ground,
     /// Breath left, 0 to 1.
     pub air: f32,
     /// Footsteps since the session began, for sound.
@@ -573,6 +577,7 @@ impl PlayerStatus {
         w.short_f32(self.climb_m_s);
         w.short_f32(self.fuel);
         w.short_f32(self.vehicle_damage);
+        w.u8(self.ground.number());
         w.short_f32(self.air);
         w.varint(u64::from(self.footsteps));
         w.varint(u64::from(self.landings));
@@ -666,6 +671,10 @@ impl PlayerStatus {
             climb_m_s: r.short_f32()?,
             fuel: r.short_f32()?,
             vehicle_damage: r.short_f32()?.clamp(0.0, 1.0),
+            ground: {
+                let code = r.u8()?;
+                Ground::from_number(code).ok_or(WireError::UnknownTag(code))?
+            },
             air: r.short_f32()?,
             footsteps: small(r.varint()?),
             landings: small(r.varint()?),
@@ -890,6 +899,7 @@ mod tests {
             climb_m_s: -4.5,
             fuel: 0.6,
             vehicle_damage: 0.35,
+            ground: Ground::Sand,
             air: 1.0,
             footsteps: 12,
             landings: 1,

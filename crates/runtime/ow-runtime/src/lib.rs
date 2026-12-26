@@ -25,6 +25,7 @@ mod landmarks;
 mod lobby;
 mod narrator;
 mod origin;
+mod paving;
 mod pieces;
 mod plane_mesh;
 pub mod play;

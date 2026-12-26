@@ -4,9 +4,10 @@
 use crate::PlacedLandmark;
 use crate::earth::BuiltLayer;
 use crate::earth::built::Standing;
+use crate::paving::{Flat, is_by_a_wall, is_road_at};
 use crate::play::inside_footprint;
 use crate::play::sound::{Around, Block, Shut, Underfoot};
-use ow_built::{Building, GeoPoint, Road, RoadKind};
+use ow_built::Building;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_audio::Space;
@@ -68,10 +69,6 @@ const PIER_OVER_M: f64 = 4.0;
 /// Sand reaches so far from the sea, in metres, and so high above it.
 const SAND_WITHIN_M: f64 = 160.0;
 const SAND_UP_TO_M: f64 = 5.5;
-/// How far a pavement reaches from the side of a street, in metres, and how
-/// far from a building the ground is still paved.
-const PAVED_BESIDE_M: f64 = 3.2;
-const PAVED_ABOUT_M: f64 = 4.0;
 
 /// The height of the ground at a latitude and longitude in radians, in
 /// metres above the ellipsoid, where it is known.
@@ -84,56 +81,6 @@ pub(crate) struct Surroundings {
     /// Where they were last worked out for, in Earth-centred metres, and
     /// how many frames ago.
     last: Option<(DVec3, u32)>,
-}
-
-/// How far a point is from the line between two others, all in metres east
-/// and north.
-fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
-    let way = (to.0 - from.0, to.1 - from.1);
-    let length2 = way.0 * way.0 + way.1 * way.1;
-    let off = (point.0 - from.0, point.1 - from.1);
-    let along = if length2 > 0.0 {
-        ((off.0 * way.0 + off.1 * way.1) / length2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (off.0 - way.0 * along).hypot(off.1 - way.1 * along)
-}
-
-/// Turns places on the map into metres east and north of one of them, near
-/// enough for what is within a few hundred metres.
-#[derive(Clone, Copy)]
-pub(crate) struct Flat {
-    longitude_deg: f64,
-    latitude_deg: f64,
-    metres_east: f64,
-    metres_north: f64,
-}
-
-impl Flat {
-    pub(crate) fn around(place: Geodetic) -> Self {
-        let metres_north = ow_geo::WGS84_A_M * PI / 180.0;
-        Self {
-            longitude_deg: place.longitude_rad.to_degrees(),
-            latitude_deg: place.latitude_rad.to_degrees(),
-            metres_east: metres_north * place.latitude_rad.cos(),
-            metres_north,
-        }
-    }
-
-    pub(crate) fn of(&self, point: GeoPoint) -> (f64, f64) {
-        (
-            (point.longitude_deg - self.longitude_deg) * self.metres_east,
-            (point.latitude_deg - self.latitude_deg) * self.metres_north,
-        )
-    }
-
-    fn back(&self, east_m: f64, north_m: f64) -> (f64, f64) {
-        (
-            (self.latitude_deg + north_m / self.metres_north).to_radians(),
-            (self.longitude_deg + east_m / self.metres_east).to_radians(),
-        )
-    }
 }
 
 /// The ground a building covers, in square metres.
@@ -215,38 +162,13 @@ fn underfoot(
             Underfoot::Paving
         };
     }
-    let is_paved = |road: &&Road| {
-        !matches!(road.kind, RoadKind::Rail)
-            && road.points.windows(2).any(|pair| {
-                let [from, to] = pair else { return false };
-                let beside = if road.kind == RoadKind::Path {
-                    0.0
-                } else {
-                    PAVED_BESIDE_M
-                };
-                from_line_m((0.0, 0.0), flat.of(from.point), flat.of(to.point))
-                    < f64::from(road.width_m) * 0.5 + beside
-            })
-    };
-    if standing.roads.iter().any(is_paved) {
+    if is_road_at(standing.roads.iter().copied(), flat) {
         return Underfoot::Paving;
     }
     if sea_m < SAND_WITHIN_M && ground < SAND_UP_TO_M {
         return Underfoot::Sand;
     }
-    let by_a_wall = standing.buildings.iter().any(|building| {
-        let corners: Vec<(f64, f64)> = building
-            .footprint
-            .iter()
-            .map(|corner| flat.of(*corner))
-            .collect();
-        inside_footprint(&corners, (0.0, 0.0))
-            || corners
-                .iter()
-                .zip(corners.iter().cycle().skip(1))
-                .any(|(from, to)| from_line_m((0.0, 0.0), *from, *to) < PAVED_ABOUT_M)
-    });
-    if by_a_wall {
+    if is_by_a_wall(standing.buildings.iter().copied(), flat) {
         Underfoot::Paving
     } else {
         Underfoot::Grass

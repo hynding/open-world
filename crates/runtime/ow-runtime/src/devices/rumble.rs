@@ -2,6 +2,7 @@
 
 use ow_port_platform::Rumble;
 use ow_session::PlayerStatus;
+use ow_terrain::Ground;
 
 /// How often what goes on for a while is sent again, in seconds, and how long each
 /// lasts, so that one runs into the next.
@@ -37,6 +38,12 @@ const ENGINE_MOST: f32 = 0.18;
 /// and by how much the hook is farther off than the line is long, as a share.
 const LINE_PULLS: f32 = 0.3;
 const TAUT_FROM: f32 = 0.97;
+
+/// How strongly rough ground is felt through a car, of 1, on earth and on sand, and
+/// how fast it goes over it when it is felt most, in metres per second.
+const EARTH_SHAKES: f32 = 0.3;
+const SAND_SHAKES: f32 = 0.14;
+const SHAKES_MOST_AT_M_S: f32 = 15.0;
 
 /// What the status said that is compared with the next.
 #[derive(Debug, Clone, Copy)]
@@ -99,13 +106,19 @@ impl Rumbler {
             let pulls = status
                 .line
                 .is_some_and(|line| line.to_hook_m.length() > line.length_m * TAUT_FROM);
-            let weak =
-                (turns * ENGINE_MOST)
-                    .max(shakes * 0.5)
-                    .max(if pulls { LINE_PULLS } else { 0.0 });
-            if shakes > 0.0 || weak > 0.0 {
+            let rough = match status.ground {
+                Ground::Paved => 0.0,
+                Ground::Earth => EARTH_SHAKES,
+                Ground::Sand => SAND_SHAKES,
+            } * (status.speed_m_s.abs() / SHAKES_MOST_AT_M_S).min(1.0);
+            let strong = shakes.max(rough * 0.5);
+            let weak = (turns * ENGINE_MOST)
+                .max(shakes * 0.5)
+                .max(rough)
+                .max(if pulls { LINE_PULLS } else { 0.0 });
+            if strong > 0.0 || weak > 0.0 {
                 rumbles.push(Rumble {
-                    strong: shakes,
+                    strong,
                     weak,
                     seconds: LASTS_S,
                 });
@@ -118,6 +131,23 @@ impl Rumbler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rough_ground_is_felt_while_a_car_goes_over_it() {
+        let over = |ground: Ground, speed_m_s: f32| {
+            let status = PlayerStatus {
+                ground,
+                speed_m_s,
+                ..PlayerStatus::default()
+            };
+            let felt = Rumbler::default().read(&status, 0.016);
+            felt.first().map_or(0.0, |rumble| rumble.weak)
+        };
+        assert_eq!(over(Ground::Paved, 15.0), 0.0);
+        assert_eq!(over(Ground::Earth, 0.0), 0.0);
+        assert!(over(Ground::Earth, 15.0) > over(Ground::Sand, 15.0));
+        assert!(over(Ground::Sand, 15.0) > over(Ground::Sand, 5.0));
+    }
 
     #[test]
     fn a_crash_is_felt_once_and_a_harder_one_more() {

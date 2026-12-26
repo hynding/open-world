@@ -12,7 +12,9 @@ use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
-use ow_vehicles::{ElectricRules, FuelRules, TuneRules, has_flat_tyres, with_tyres_flat};
+use ow_vehicles::{
+    ElectricRules, FuelRules, GroundRules, TuneRules, has_flat_tyres, with_tyres_flat,
+};
 
 /// What a garage asks for mending a car's flat tyres, in dollars.
 const TYRES_DOLLARS: f64 = 80.0;
@@ -27,6 +29,7 @@ pub(super) struct Garage {
     pub(super) fuel: FuelRules,
     pub(super) electric: ElectricRules,
     pub(super) tune: TuneRules,
+    pub(super) ground: GroundRules,
     /// How the charging of cars goes.
     pub(super) charging: super::charging::ChargingWatch,
 }

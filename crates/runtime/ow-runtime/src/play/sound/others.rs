@@ -12,6 +12,7 @@ use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
+use ow_terrain::Ground;
 use std::collections::BTreeMap;
 
 /// How far off anything that moves is listened for, in metres. Loud craft are
@@ -382,7 +383,7 @@ fn vehicle(
                     hold("engine", sounding);
                 }
             }
-            if let Some(tyres) = tyres(speed, wetness) {
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres);
             }
         }
@@ -394,7 +395,7 @@ fn vehicle(
                 "engine",
                 Sounding::here(recipe).louder(work_db).pitched(pitch),
             );
-            if let Some(tyres) = tyres(speed, wetness) {
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres.louder(3.0));
             }
         }
@@ -404,7 +405,7 @@ fn vehicle(
             for (sounding, _) in engine(turns_at(speed), from) {
                 hold("engine", sounding);
             }
-            if let Some(tyres) = tyres(speed, wetness) {
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres);
             }
             if kind == StandIn::PoliceCarHurrying {
@@ -416,7 +417,7 @@ fn vehicle(
         {
             let pitch = turns_at(speed) * DIESEL_SHARE / Recipe::Diesel.made_at();
             hold("engine", Sounding::here(Recipe::Diesel).pitched(pitch));
-            if let Some(tyres) = tyres(speed, wetness) {
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres.louder(3.0));
             }
             if kind == StandIn::FireEngineHurrying {
@@ -450,7 +451,7 @@ fn vehicle(
                 "engine",
                 Sounding::here(Recipe::Diesel).louder(-4.0).pitched(pitch),
             );
-            if let Some(tyres) = tyres(speed, wetness) {
+            if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres);
             }
             if kind == StandIn::AmbulanceHurrying {
@@ -464,7 +465,7 @@ fn vehicle(
                 "engine",
                 Sounding::here(Recipe::Thrusters).louder(4.0).pitched(pitch),
             );
-            if let Some(wheels) = tyres(speed, 0.0) {
+            if let Some(wheels) = tyres(speed, 0.0, Ground::Paved) {
                 hold("tyres", wheels.louder(6.0));
             }
         }

@@ -190,10 +190,10 @@ impl ClientContext<'_> {
             } else {
                 ow_destruction::power_left(health, self.breaking) as f32
             };
-            let grip = status.weather.grip() as f32;
+            self.car_lead.stands_on(status.ground, &status.weather);
             self.car_lead
                 .fitted_with(status.stages, status.engine_rpm <= 0.0);
-            self.car_lead.sent(input, self.elapsed_seconds, power, grip);
+            self.car_lead.sent(input, self.elapsed_seconds, power);
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);
         let ridden = match dry.map(|status| status.activity) {

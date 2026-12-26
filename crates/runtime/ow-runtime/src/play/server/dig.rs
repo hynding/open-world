@@ -267,7 +267,7 @@ impl PlayServer {
     }
 
     /// Whether a place is sand by the sea and not earth.
-    fn is_sand(&self, at: Geodetic) -> bool {
+    pub(super) fn is_sand(&self, at: Geodetic) -> bool {
         let sea_m = self.tide_level_m();
         let frame = LocalFrame::at(at);
         at.height_m - sea_m < SAND_UP_TO_M

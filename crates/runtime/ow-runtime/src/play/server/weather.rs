@@ -136,9 +136,6 @@ impl PlayServer {
                 height_m,
             },
         );
-        for unit in &mut self.cars {
-            unit.car.surface_grip = self.weather.grip() as f32;
-        }
         if self.weather_told == Some(self.weather.kind) {
             return;
         }

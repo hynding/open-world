@@ -12,9 +12,11 @@
 use ow_math::{DVec3, Quat, Vec3};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::PlayerInput;
+use ow_terrain::Ground;
 use ow_vehicles::{
-    Car, CarControls, CarRules, CarView, TuneRules, TuneStages, WHEELS, WheelContact,
+    Car, CarControls, CarRules, CarView, GroundRules, TuneRules, TuneStages, WHEELS, WheelContact,
 };
+use ow_weather::Weather;
 use std::collections::VecDeque;
 
 /// Pulling back brakes above this speed and reverses below it, in metres
@@ -114,6 +116,8 @@ pub(crate) struct CarLead {
     made: CarRules,
     /// What better parts do.
     tune: TuneRules,
+    /// What the ground does.
+    ground: GroundRules,
     /// How far the car's parts have been made better.
     stages: TuneStages,
     now: Pose,
@@ -140,6 +144,7 @@ impl CarLead {
             car,
             made: rules,
             tune: TuneRules::default(),
+            ground: GroundRules::default(),
             stages: TuneStages::default(),
             now: Pose::default(),
             velocity: Vec3::ZERO,
@@ -158,17 +163,21 @@ impl CarLead {
         in_force.apply(rules)?;
         let mut tune = TuneRules::default();
         tune.apply(rules)?;
+        let mut ground = GroundRules::default();
+        ground.apply(rules)?;
         *self = Self::new(in_force);
         self.tune = tune;
+        self.ground = ground;
         Ok(())
     }
 
     /// Forgets everything: the player is not driving, or not led.
     pub(crate) fn rest(&mut self) {
         if self.heard.is_some() || !self.unanswered.is_empty() {
-            let tune = self.tune;
+            let (tune, ground) = (self.tune, self.ground);
             *self = Self::new(self.made);
             self.tune = tune;
+            self.ground = ground;
         }
     }
 
@@ -182,16 +191,19 @@ impl CarLead {
         }
     }
 
+    /// Goes on over ground of this kind in this weather.
+    pub(crate) fn stands_on(&mut self, ground: Ground, weather: &Weather) {
+        self.car.footing = self.ground.footing(ground, weather.wetness, weather.grip());
+    }
+
     /// Notes controls as they are sent. `seconds` is how long they stand
-    /// for, `power` the share of its power the car has left and `grip`
-    /// the share of a dry road's grip there is, both 0 to 1.
-    pub(crate) fn sent(&mut self, input: &PlayerInput, seconds: f64, power: f32, grip: f32) {
+    /// for, and `power` the share of its power the car has left, 0 to 1.
+    pub(crate) fn sent(&mut self, input: &PlayerInput, seconds: f64, power: f32) {
         let seconds = if seconds.is_finite() {
             seconds.clamp(0.0, 0.25)
         } else {
             0.0
         };
-        self.car.surface_grip = grip;
         let steps = (seconds / STEP_MOST_S).ceil().max(1.0);
         for _ in 0..steps as u32 {
             self.step(input, (seconds / steps) as f32, power);
@@ -415,7 +427,7 @@ mod tests {
             if let Some((place_m, _)) = lead.place(DT) {
                 seen.push((start.z - place_m.z, f64::from(-server.now.place.z)));
             }
-            lead.sent(&input(tick), DT, 1.0, 1.0);
+            lead.sent(&input(tick), DT, 1.0);
         }
         seen
     }
@@ -453,7 +465,7 @@ mod tests {
                 forward: 1.0,
                 ..PlayerInput::default()
             };
-            lead.sent(&input, DT, 1.0, 1.0);
+            lead.sent(&input, DT, 1.0);
         }
         let (place_m, _) = lead.place(DT).unwrap();
         let ahead_m = (place_m - DVec3::new(6.0e6, 0.0, 0.0)).length();
