@@ -1444,6 +1444,27 @@ impl BuiltLayer {
         }
     }
 
+    /// The feet of the trees that stand within some metres of an eye.
+    pub(crate) fn trees_near(&self, eye: DVec3, within_m: f64) -> Vec<DVec3> {
+        let mut near = Vec::new();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            for (index, tree) in drawn.trees.iter().enumerate() {
+                let foot = Geodetic::from_degrees(
+                    tree.point.latitude_deg,
+                    tree.point.longitude_deg,
+                    f64::from(tree.base_m),
+                )
+                .to_ecef();
+                if foot.distance(eye) < within_m
+                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing
+                {
+                    near.push(foot);
+                }
+            }
+        }
+        near
+    }
+
     /// The trees on fire in the tiles being drawn.
     pub(crate) fn fires(&self) -> Vec<Fire> {
         self.tiles

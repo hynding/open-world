@@ -11,6 +11,7 @@ use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::HoseLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
+use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
@@ -36,6 +37,7 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{Appearance, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
+use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
 use std::collections::BTreeMap;
 
@@ -231,6 +233,7 @@ pub struct EarthViewer {
     spouts: SpoutLayer,
     hoses: HoseLayer,
     flames: FlameLayer,
+    small: SmallLife,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -508,6 +511,7 @@ impl EarthViewer {
             spouts: SpoutLayer::default(),
             hoses: HoseLayer::default(),
             flames: FlameLayer::default(),
+            small: SmallLife::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1328,6 +1332,44 @@ impl EarthViewer {
         }
     }
 
+    /// Shows the insects and lizards round the eye.
+    fn show_small_life(&mut self, context: &mut ClientContext<'_>, eye: DVec3, sun_rad: f64) {
+        let Some(weather) = self.sky.weather() else {
+            return;
+        };
+        let day = Outdoors {
+            air_c: weather.temperature_c,
+            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            rain_mm_h: weather.rain_mm_h,
+            sun_rad,
+            day_of_year: self.flora.day_of_year(),
+        };
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        if self.small.wants_a_look(eye, seconds) {
+            let within_m = small::SEEN_WITHIN_M;
+            let built = self.built.as_mut();
+            let (trees, lamps) = built.map_or_else(Default::default, |built| {
+                let lamps = built.lamps_near(eye, within_m, small::LAMPS);
+                (built.trees_near(eye, within_m), lamps)
+            });
+            let haunts = Haunts {
+                plants: self.flora.homes_near(eye, within_m),
+                trees,
+                lamps,
+            };
+            self.small.look(eye, seconds, haunts);
+        }
+        let entities = context.snapshot.entities.iter();
+        let near: Vec<DVec3> = entities
+            .filter(|entity| matches!(entity.appearance, Appearance::Figure { .. }))
+            .map(|entity| entity.transform.translation)
+            .filter(|at| at.distance(eye) < small::SEEN_WITHIN_M * 1.2)
+            .collect();
+        self.small.update(context.ports, &day, seconds, &near);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("wildlife.small", self.small.count() as f64);
+    }
+
     /// Draws the sun, the moon and the stars as they are now.
     fn draw_heavens(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
         let view = self.camera.view(context.viewport);
@@ -1820,6 +1862,7 @@ impl ClientModule for EarthViewer {
         self.draw_heavens(context, &light);
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
+        self.show_small_life(context, self.camera.eye(), light.sun_elevation_rad);
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         self.clouds

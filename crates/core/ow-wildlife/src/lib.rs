@@ -16,6 +16,7 @@ mod group;
 mod grunion;
 mod haulout;
 mod herd;
+mod insects;
 mod species;
 
 pub use dog::{Dog, DogMood, DogRules, DogSees};
@@ -23,4 +24,7 @@ pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
 pub use haulout::{HauloutRules, heave_rad, turned_rad};
+pub use insects::{
+    Flight, LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
+};
 pub use species::{Habitat, Species, WildlifeRules};

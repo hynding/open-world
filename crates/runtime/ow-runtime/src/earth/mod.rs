@@ -27,6 +27,7 @@ mod photo;
 mod rain;
 mod rim;
 mod sky;
+mod small;
 mod spouts;
 mod terrain;
 mod tiles;

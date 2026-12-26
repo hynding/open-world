@@ -7,6 +7,7 @@
 //! see, the meshes are made again a few at a time.
 
 use crate::ClientPorts;
+use crate::earth::small::{Home, home_at_plant};
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{Building, Road};
 use ow_destruction::{DamageBook, ObjectKind};
@@ -45,6 +46,8 @@ const GROWTH_SEEN: f64 = 0.06;
 /// How far a strong wind bends the tip of a blade of grass, in metres. What
 /// is stiffer says so in the mesh.
 const SWAY_M: f32 = 0.45;
+/// Mixed into the numbers of plants to tell which have something living by them.
+const SALT: u64 = 0x686f_6d65;
 /// Leaves are matt.
 const ROUGHNESS: f32 = 1.0;
 /// Bytes a vertex takes: a position, a normal and a colour.
@@ -90,6 +93,8 @@ struct Drawn {
     /// What casts shadows and what does not. Nothing at all where nothing
     /// grows.
     held: Vec<(MeshHandle, InstanceHandle)>,
+    /// Where something small lives by one of the plants.
+    homes: Vec<Home>,
     plants: usize,
     triangles: usize,
     bytes: u64,
@@ -137,6 +142,22 @@ fn fineness_under(land: &dyn Land, area: &GeoRect) -> (u8, u8) {
 }
 
 impl FloraLayer {
+    /// The day of the year the plants are drawn for, from 0 on 1 January.
+    pub(crate) fn day_of_year(&self) -> f64 {
+        self.season
+            .as_ref()
+            .map_or(Season::SPRING.day_of_year, |(season, _)| season.day_of_year)
+    }
+
+    /// Where something small lives by a plant within some metres of an eye.
+    pub(crate) fn homes_near(&self, eye: DVec3, within_m: f64) -> Vec<Home> {
+        let homes = self.drawn.values().flat_map(|drawn| &drawn.homes);
+        homes
+            .filter(|home| home.at.distance(eye) < within_m)
+            .copied()
+            .collect()
+    }
+
     /// A layer with nothing drawn yet.
     pub fn new() -> Self {
         Self {
@@ -459,11 +480,24 @@ fn make(
             plant.felled = plant.kind.form() == PlantForm::Tree && felled.contains(&plant.number);
         }
     }
+    let homes = if detail == Detail::Near {
+        let cell = SALT ^ u64::from(id.x) ^ u64::from(id.y).rotate_left(32);
+        plants
+            .iter()
+            .filter_map(|plant| {
+                let number = u64::from(plant.number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                home_at_plant(plant, cell ^ number)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut drawn = Drawn {
         detail,
         look,
         fineness,
         held: Vec::new(),
+        homes,
         plants: plants.len(),
         triangles: 0,
         bytes: 0,
