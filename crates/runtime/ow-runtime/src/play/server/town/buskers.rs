@@ -9,15 +9,14 @@
 use super::super::traffic::PATH_WITHIN_M;
 use super::riders::nearest_path;
 use super::{
-    APPEAR_WITHIN_M, BESIDE_PARKED_M, BESIDE_ROAD_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M,
-    ShopUnit, Stretch, Town, apart, inside, offset,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M, ShopUnit, Stretch, Town, apart,
+    inside, offset,
 };
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use crate::play::server::open_ground::from_side_m;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Composure, Deed};
-use ow_built::RoadKind;
+use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
@@ -50,6 +49,12 @@ const LISTENS_AT: [(f64, f64); 8] = [
 /// How far off a building's first corner may be for its walls to be looked at,
 /// in degrees: a few hundred metres.
 const LOOKED_AT_DEG: f64 = 0.003;
+/// How far to one side of a place every corner of a building has to be for it
+/// to be ruled out, in degrees: more than a map in degrees and one in metres
+/// differ over a few hundred metres, which is less than a centimetre.
+const ASIDE_DEG: f64 = 0.000_001;
+/// Less than a degree of latitude is anywhere, in metres.
+const LEAST_M_PER_DEG: f64 = 110_000.0;
 /// Where those who look a stall over stand, likewise from its keeper.
 const STANDS_AT: [(f64, f64); 3] = [(-0.3, 2.0), (0.32, 2.05), (0.0, 1.95)];
 /// How near a stall those who walk by see what it has, in metres.
@@ -241,21 +246,7 @@ pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodeti
     stretches
         .values()
         .flatten()
-        .filter(|stretch| stretch.kind != RoadKind::Path)
-        .any(|stretch| {
-            let beside_m = if stretch.kind == RoadKind::Residential {
-                BESIDE_PARKED_M
-            } else {
-                BESIDE_ROAD_M
-            };
-            let half_m = stretch.side_m - beside_m;
-            let local = stretch.frame.to_local(place);
-            let place = (local.x, -local.z);
-            stretch.line.windows(2).any(|side| match side {
-                [a, b] => from_side_m(place, *a, *b) < half_m,
-                _ => false,
-            })
-        })
+        .any(|stretch| stretch.is_driven_at(place))
 }
 
 impl Person {
@@ -584,30 +575,53 @@ fn midway(from: Geodetic, to: Geodetic) -> Geodetic {
 
 /// Whether a place is within the walls of a building.
 pub(super) fn is_in_building(ground: &GroundTiles, at: Geodetic) -> bool {
+    is_in_one(ground.built_tiles().flat_map(|tile| &tile.buildings), at)
+}
+
+/// Whether a building is near enough to a place for its walls to be looked
+/// at from anywhere this near the place, in metres.
+pub(super) fn is_looked_at(building: &Building, at: Geodetic, reach_m: f64) -> bool {
+    let north_deg = LOOKED_AT_DEG + reach_m / LEAST_M_PER_DEG;
+    let east_deg = LOOKED_AT_DEG + reach_m / (LEAST_M_PER_DEG * at.latitude_rad.cos().max(0.01));
+    building.footprint.first().is_some_and(|corner| {
+        (corner.longitude_deg - at.longitude_deg()).abs() < east_deg
+            && (corner.latitude_deg - at.latitude_deg()).abs() < north_deg
+    })
+}
+
+/// Whether a place is within the walls of one of these buildings.
+pub(super) fn is_in_one<'a>(
+    buildings: impl IntoIterator<Item = &'a Building>,
+    at: Geodetic,
+) -> bool {
     let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
-    ground.built_tiles().any(|tile| {
-        let near = tile.buildings.iter().filter(|building| {
-            building.footprint.first().is_some_and(|corner| {
-                let (east, north) = (
-                    corner.longitude_deg - at.longitude_rad.to_degrees(),
-                    corner.latitude_deg - at.latitude_rad.to_degrees(),
-                );
-                east.abs() < LOOKED_AT_DEG && north.abs() < LOOKED_AT_DEG
-            })
+    let (east_deg, north_deg) = (at.longitude_deg(), at.latitude_deg());
+    buildings.into_iter().any(|building| {
+        let is_looked_at = building.footprint.first().is_some_and(|corner| {
+            (corner.longitude_deg - east_deg).abs() < LOOKED_AT_DEG
+                && (corner.latitude_deg - north_deg).abs() < LOOKED_AT_DEG
         });
-        near.into_iter().any(|building| {
-            let corners: Vec<(f64, f64)> = building
-                .footprint
-                .iter()
-                .map(|corner| {
-                    let place =
-                        Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, 0.0);
-                    let local = frame.to_local(place.to_ecef());
-                    (local.x, -local.z)
-                })
-                .collect();
-            inside(&corners, (0.0, 0.0))
-        })
+        // Nobody is within walls that are all on one side of them, which is
+        // much quicker to find out than where every corner is in metres.
+        let all = |is_there: &dyn Fn(&GeoPoint) -> bool| building.footprint.iter().all(is_there);
+        if !is_looked_at
+            || all(&|corner| corner.longitude_deg > east_deg + ASIDE_DEG)
+            || all(&|corner| corner.longitude_deg < east_deg - ASIDE_DEG)
+            || all(&|corner| corner.latitude_deg > north_deg + ASIDE_DEG)
+            || all(&|corner| corner.latitude_deg < north_deg - ASIDE_DEG)
+        {
+            return false;
+        }
+        let corners: Vec<(f64, f64)> = building
+            .footprint
+            .iter()
+            .map(|corner| {
+                let place = Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, 0.0);
+                let local = frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect();
+        inside(&corners, (0.0, 0.0))
     })
 }
 

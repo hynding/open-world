@@ -38,6 +38,7 @@ pub(super) use property::{AtHome, House, Houses};
 pub use riders::RiderWatch;
 pub(super) use work::Errand;
 
+use super::open_ground::from_side_m;
 use super::ragdoll::{Fall, Ragdoll};
 use super::traffic::{Stop, stops_of};
 use super::trail::Trail;
@@ -215,6 +216,8 @@ struct Stretch {
     frame: LocalFrame,
     /// The road's centre line, in metres east and north.
     line: Vec<(f64, f64)>,
+    /// The least and the most of the line's points, in metres east and north.
+    bounds: ((f64, f64), (f64, f64)),
     /// The height of the road at each point of the line, in metres.
     heights: Vec<f64>,
     /// How far to the side of the line people walk, in metres.
@@ -222,6 +225,68 @@ struct Stretch {
     /// The junctions at the line's start and end, where there are any.
     stops: (Option<Stop>, Option<Stop>),
     slots: Vec<Slot>,
+}
+
+impl Stretch {
+    /// The least and the most of a line's points.
+    fn bounds_of(line: &[(f64, f64)]) -> ((f64, f64), (f64, f64)) {
+        line.iter().fold(
+            ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
+            |(least, most), point| {
+                (
+                    (least.0.min(point.0), least.1.min(point.1)),
+                    (most.0.max(point.0), most.1.max(point.1)),
+                )
+            },
+        )
+    }
+
+    /// The middle of the box around the line, at the height of its start.
+    fn middle(&self) -> Geodetic {
+        let (least, most) = self.bounds;
+        let height_m = self.heights.first().copied().unwrap_or(0.0);
+        let (east, north) = ((least.0 + most.0) * 0.5, (least.1 + most.1) * 0.5);
+        offset(&self.frame, east, north, height_m)
+    }
+
+    /// How far from its middle the line goes at most, in metres.
+    fn reach_m(&self) -> f64 {
+        let (least, most) = self.bounds;
+        (most.0 - least.0).hypot(most.1 - least.1) * 0.5
+    }
+
+    /// Whether a place may be this near the line, in metres. Quick, and
+    /// never wrong when it says no.
+    fn may_be_near(&self, (east, north): (f64, f64), within_m: f64) -> bool {
+        let (least, most) = self.bounds;
+        east >= least.0 - within_m
+            && east <= most.0 + within_m
+            && north >= least.1 - within_m
+            && north <= most.1 + within_m
+    }
+
+    /// Whether the middle of the road is this near a place in Earth-centred
+    /// metres.
+    fn is_near(&self, place: DVec3, within_m: f64) -> bool {
+        let local = self.frame.to_local(place);
+        let place = (local.x, -local.z);
+        self.may_be_near(place, within_m)
+            && self.line.windows(2).any(|side| match side {
+                [a, b] => from_side_m(place, *a, *b) < within_m,
+                _ => false,
+            })
+    }
+
+    /// Whether a place in Earth-centred metres is on the part of the road
+    /// that cars use.
+    fn is_driven_at(&self, place: DVec3) -> bool {
+        let beside_m = match self.kind {
+            RoadKind::Path => return false,
+            RoadKind::Residential => BESIDE_PARKED_M,
+            _ => BESIDE_ROAD_M,
+        };
+        self.is_near(place, self.side_m - beside_m)
+    }
 }
 
 struct Person {
@@ -660,6 +725,7 @@ impl Town {
             stretches.push(Stretch {
                 kind: road.kind,
                 frame,
+                bounds: Stretch::bounds_of(&line),
                 line,
                 heights,
                 side_m,
