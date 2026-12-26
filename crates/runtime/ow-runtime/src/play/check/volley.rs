@@ -4,8 +4,10 @@
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
 use crate::play::{PlacedCourt, VolleyWatch};
+use ow_geo::Geodetic;
+use ow_math::Transform;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity;
+use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// Where the middle of the court is, in metres east and north of the
 /// start. It runs east and west, on the flat before the beach.
@@ -41,6 +43,45 @@ fn watch(session: &Session) -> VolleyWatch {
         .and_then(|server| server.world().resource::<VolleyWatch>())
         .copied()
         .unwrap_or_default()
+}
+
+/// Starts a session in the middle of a court, and looks that neither the
+/// player's car nor the crates and balls beside it lie within its lines.
+fn starts_on_a_court(physics: Box<dyn PhysicsPort>) -> Result<(), String> {
+    let coast = Coast::new()?;
+    let court = PlacedCourt {
+        name: "the Test Beach".to_owned(),
+        middle: coast.start,
+        facing_rad: std::f64::consts::FRAC_PI_2,
+    };
+    let mut session = Session::start(physics, coast, |config| {
+        config.courts = vec![court];
+        let _ = config.rules.set("traffic.parked_share", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.run("the car being parked", 2.0)?;
+    let world = session.simulation.server().ok_or("no server")?.world();
+    let put_out: Vec<Geodetic> = world
+        .iter::<Appearance>()
+        .filter(|(_, look)| match look {
+            // Crates and balls, and not the net or the ball of the game.
+            Appearance::Primitive { size, .. } => (0.4..0.7).contains(&size.y),
+            Appearance::Figure { kind, .. } => *kind == StandIn::Car,
+            _ => false,
+        })
+        .filter_map(|(entity, _)| world.get::<Transform>(entity))
+        .map(|at| Geodetic::from_ecef(at.translation))
+        .collect();
+    let places = session.around(&put_out);
+    expect(!places.is_empty(), || "no car was parked".to_owned())?;
+    let inside = places
+        .iter()
+        .find(|(east_m, north_m)| east_m.abs() < 8.0 && north_m.abs() < 4.0);
+    expect(inside.is_none(), || {
+        format!("something stands on the court at {inside:?}")
+    })
 }
 
 /// Lays a court beside the start of a session and walks the player to it.
@@ -114,6 +155,7 @@ fn play(session: &mut Session) -> Result<(), String> {
 /// Plays volleyball on the adapters `physics` makes and reports how it
 /// went, or says what went wrong.
 pub fn check_volley(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<VolleyReport, String> {
+    starts_on_a_court(physics())?;
     let mut session = beside_a_court(physics(), &[])?;
     let prompt = session.status().prompt;
     expect(prompt.contains("volleyball at the Test Beach"), || {

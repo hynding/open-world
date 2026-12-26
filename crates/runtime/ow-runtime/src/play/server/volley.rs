@@ -179,6 +179,21 @@ impl Courts {
         }
     }
 
+    /// Whether a place is on a court or within `margin_m` metres of its lines.
+    pub(super) fn is_on_one(&self, at: Geodetic, margin_m: f64) -> bool {
+        self.courts.iter().any(|court| {
+            let middle = court.placed.middle;
+            let level = Geodetic::new(middle.latitude_rad, middle.longitude_rad, 0.0);
+            let here = Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
+            let local = LocalFrame::at(level).to_local(here.to_ecef());
+            let (sin, cos) = court.placed.facing_rad.sin_cos();
+            let along_m = local.x * sin - local.z * cos;
+            let across_m = local.x * cos + local.z * sin;
+            along_m.abs() < self.rules.long_m * 0.5 + margin_m
+                && across_m.abs() < self.rules.wide_m * 0.5 + margin_m
+        })
+    }
+
     /// The court a player has a place on, and which place.
     fn of(&self, peer: PeerId) -> Option<(usize, usize)> {
         self.courts.iter().enumerate().find_map(|(index, court)| {

@@ -134,6 +134,11 @@ const CAR_ROOM_M: f64 = 2.6;
 /// from the walls of buildings that is, in metres.
 const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
 const LOOSE_ROOM_M: f64 = 2.2;
+/// How far from the lines of a volleyball court both are, in metres, and how
+/// far off and in what steps a place clear of the courts is looked for.
+const COURT_ROOM_M: f64 = 3.0;
+const COURT_STEP_M: f64 = 2.0;
+const COURT_TRIES: u32 = 30;
 /// Buildings that start farther north or south than this from where something
 /// is put out are not in its way, in degrees: some 550 m.
 const NEAR_BUILDING_DEG: f64 = 0.005;
@@ -1620,6 +1625,24 @@ impl PlayServer {
         .unwrap_or(at)
     }
 
+    /// How far ahead and to the right the car and the loose objects are moved
+    /// together, in metres, to lie on nobody's volleyball court.
+    fn clear_of_courts(&self, spot: &impl Fn(f64, f64) -> Geodetic) -> (f64, f64) {
+        let is_clear = |(ahead_m, right_m): (f64, f64)| {
+            [CAR_PARKED_AT_M, LOOSE_AT_M].into_iter().all(|at| {
+                let place = spot(at.0 + ahead_m, at.1 + right_m);
+                !self.courts.is_on_one(place, COURT_ROOM_M)
+            })
+        };
+        (0..COURT_TRIES)
+            .flat_map(|ring| {
+                let far_m = f64::from(ring) * COURT_STEP_M;
+                [(0.0, far_m), (0.0, -far_m), (far_m, 0.0), (-far_m, 0.0)]
+            })
+            .find(|shift| is_clear(*shift))
+            .unwrap_or_default()
+    }
+
     /// Parks the car and sets out the loose objects, once the ground under
     /// the start has arrived.
     fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
@@ -1636,6 +1659,8 @@ impl PlayServer {
             at.height_m = 0.0;
             at
         };
+        let shift = self.clear_of_courts(&spot);
+        let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
         // The car of a session carried on from a save stands where it was
         // left, as it was left.
         let kept = self.config.load.as_ref().and_then(|save| save.car);
