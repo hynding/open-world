@@ -30,12 +30,12 @@ triangles of a new mesh.
 - The near-by look of a tile's buildings and trees (0093) is a job as well,
   one tile at a time. A look made before something in the tile was damaged is
   thrown away.
-- A page in a browser has one thread. Its task port says that it runs one job
-  at a time beside the frame, and keeps the jobs in a queue it goes through
-  between frames. A job cannot be cut short, so what makes a tile is written
-  as steps (read it, its lights, its street things, its buildings in four
-  parts, its streets, its fences, its trees), and where only one job runs at a time each step is a
-  job of its own. With threads to spare the steps run as one job.
+- A page in a browser has one thread, and a job cannot be cut short from
+  outside. So what makes a tile is written as steps (read it, its lights, its
+  street things, its buildings in four parts, its streets, its fences, its
+  trees). The task port takes work in steps as one job (`spawn_stepped`). On
+  threads the steps run one after another. A page's port does as many as there
+  is time for and lets the frame go on.
 - Where the task port runs jobs inline, the client makes no more in a frame
   than 16 KB of built tiles, and the server one tile of each layer a tick.
 - A run that must come out the same (lockstep, recordings, replays) makes

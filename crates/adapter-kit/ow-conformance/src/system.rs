@@ -80,6 +80,32 @@ pub fn check_task(port: &mut dyn TaskPort) -> Report {
         })
     });
 
+    report.check("stepped jobs go through every step and return once", || {
+        let ids: Vec<_> = (1..=16u64)
+            .map(|steps| {
+                let mut done = 0;
+                port.spawn_stepped(
+                    0.0,
+                    Box::new(move || {
+                        done += 1;
+                        (done == steps).then(|| Box::new(done) as TaskOutput)
+                    }),
+                )
+            })
+            .collect();
+        let results = poll_until(|| port.poll(), ids.len());
+        ensure_eq(results.len(), ids.len(), "results collected")?;
+        for (id, output) in results {
+            let index = ids.iter().position(|candidate| *candidate == id);
+            let index = index.ok_or("a result named an unknown task")? as u64;
+            let value = output
+                .downcast::<u64>()
+                .map_err(|_| "a result had the wrong type".to_owned())?;
+            ensure_eq(*value, index + 1, "steps done")?;
+        }
+        ensure_eq(port.pending(), 0, "pending after collecting")
+    });
+
     report
 }
 
