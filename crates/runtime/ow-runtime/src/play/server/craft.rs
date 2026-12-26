@@ -18,7 +18,7 @@ use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
 use ow_entity::Entity;
 use ow_flight::{
-    Canopy, CanopyRules, FlightControls, Flyer, Freefall, FreefallRules, Helicopter,
+    Canopy, CanopyRules, FlightControls, FloatRules, Flyer, Freefall, FreefallRules, Helicopter,
     HelicopterControls, HelicopterRules, Jetpack, JetpackRules, PlaneRules, WingsuitRules,
     air_density_kg_m3, heading_of,
 };
@@ -97,9 +97,14 @@ const RUNWAY_NORMAL_Y: f32 = 0.9;
 const LANDING_BANK_RAD: f64 = 0.45;
 /// The colour of the aeroplane.
 const PLANE_COLOR: [f32; 4] = [0.86, 0.86, 0.82, 1.0];
+/// The seaplane's colour, linear.
+const SEAPLANE_COLOR: [f32; 4] = [0.9, 0.62, 0.08, 1.0];
 /// How far to starboard of the boat the dinghy is moored, and to port the jet
 /// ski, in metres.
 const MOORED_BESIDE_M: f64 = 14.0;
+/// How far to starboard of the boat the seaplane is, clear of the dinghy with its wings,
+/// in metres.
+const SEAPLANE_BESIDE_M: f64 = 34.0;
 /// The colour of the jet ski.
 const JET_SKI_COLOR: [f32; 4] = [0.85, 0.22, 0.08, 1.0];
 /// The colour of the dinghy.
@@ -316,6 +321,7 @@ pub(crate) struct GearRules {
     pub(crate) jetpack: JetpackRules,
     pub(crate) grapple: GrappleRules,
     pub(crate) plane: PlaneRules,
+    pub(crate) floats: FloatRules,
     pub(crate) helicopter: HelicopterRules,
     pub(crate) boat: BoatRules,
     pub(crate) dinghy: DinghyRules,
@@ -338,6 +344,7 @@ impl GearRules {
                 jetpack: JetpackRules::arcade(),
                 grapple: GrappleRules::arcade(),
                 plane: PlaneRules::arcade(),
+                floats: FloatRules::default(),
                 helicopter: HelicopterRules::arcade(),
                 boat: BoatRules::arcade(),
                 dinghy: DinghyRules::arcade(),
@@ -356,6 +363,7 @@ impl GearRules {
                 jetpack: JetpackRules::realistic(),
                 grapple: GrappleRules::realistic(),
                 plane: PlaneRules::realistic(),
+                floats: FloatRules::default(),
                 helicopter: HelicopterRules::realistic(),
                 boat: BoatRules::realistic(),
                 dinghy: DinghyRules::realistic(),
@@ -369,6 +377,15 @@ impl GearRules {
         }
     }
 
+    /// The rules of an aeroplane on wheels, or of one on floats.
+    pub(crate) fn plane_on(&self, floats: bool) -> PlaneRules {
+        if floats {
+            self.floats.under(&self.plane)
+        } else {
+            self.plane
+        }
+    }
+
     /// Lays a rule set over the presets.
     pub(crate) fn apply(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         self.freefall.apply(rules)?;
@@ -377,6 +394,7 @@ impl GearRules {
         self.jetpack.apply(rules)?;
         self.grapple.apply(rules)?;
         self.plane.apply(rules)?;
+        self.floats.apply(rules)?;
         self.helicopter.apply(rules)?;
         self.boat.apply(rules)?;
         self.dinghy.apply(rules)?;
@@ -397,6 +415,7 @@ impl GearRules {
             self.jetpack.rule_set(),
             self.grapple.rule_set(),
             self.plane.rule_set(),
+            self.floats.rule_set(),
             self.helicopter.rule_set(),
             self.boat.rule_set(),
             self.dinghy.rule_set(),
@@ -471,6 +490,8 @@ impl Air {
 pub(super) enum Craft {
     Plane {
         flyer: Flyer,
+        /// It stands on floats and not on wheels alone.
+        floats: bool,
         throttle: f64,
         on_ground: bool,
         wrecked: bool,
@@ -549,6 +570,23 @@ impl Craft {
         }
     }
 
+    /// A seaplane at rest on water at `at`, its balance point `stands_m` metres over it.
+    pub(super) fn moored_seaplane(at: DVec3, stands_m: f64, heading_rad: f64) -> Self {
+        Self::Plane {
+            flyer: Flyer {
+                position: at + DVec3::Y * stands_m,
+                velocity: DVec3::ZERO,
+                heading_rad,
+                pitch_rad: 0.0,
+                bank_rad: 0.0,
+            },
+            floats: true,
+            throttle: 0.0,
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
     /// The compass direction it points, in radians.
     pub(super) fn heading_rad(&self) -> f64 {
         match self {
@@ -567,7 +605,7 @@ impl Craft {
     /// How high its place is above the ground it stands on, in metres.
     pub(super) fn stands_m(&self, gear: &GearRules) -> f64 {
         match self {
-            Self::Plane { .. } => gear.plane.gear_height_m,
+            Self::Plane { floats, .. } => gear.plane_on(*floats).gear_height_m,
             Self::Helicopter { .. } => gear.helicopter.gear_height_m,
             _ => 0.0,
         }
@@ -932,6 +970,7 @@ impl PlayServer {
                         context,
                         Craft::Plane {
                             flyer,
+                            floats: false,
                             throttle: 0.0,
                             on_ground: true,
                             wrecked: false,
@@ -1050,6 +1089,11 @@ impl PlayServer {
                     let ski = |at| Craft::JetSki(JetSki::new(at, bearing));
                     self.moor_beside(context, place, bearing, -MOORED_BESIDE_M, ski);
                 }
+                if self.gear.floats.present >= 0.5 && !self.has_one(RideKind::Seaplane) {
+                    let stands_m = self.gear.floats.stands_m;
+                    let seaplane = |at| Craft::moored_seaplane(at, stands_m, bearing);
+                    self.moor_beside(context, place, bearing, SEAPLANE_BESIDE_M, seaplane);
+                }
             } else if all_known {
                 // Dry land all round: no boat here.
                 self.craft_spawned[2] = true;
@@ -1126,17 +1170,25 @@ impl PlayServer {
         heading_rad: f64,
     ) -> usize {
         let appearance = match craft {
-            Craft::Plane { .. } => Appearance::Figure {
-                kind: StandIn::Plane,
-                size: Vec3::new(
-                    self.gear.plane.span_m as f32,
-                    (self.gear.plane.gear_height_m * 2.2) as f32,
-                    self.gear.plane.length_m as f32,
-                ),
-                color: PLANE_COLOR,
-                ground_drop: self.gear.plane.gear_height_m as f32,
-                dents: ow_session::Dents::NONE,
-            },
+            Craft::Plane { floats, .. } => {
+                let plane = &self.gear.plane;
+                let stands_m = self.gear.plane_on(floats).gear_height_m;
+                Appearance::Figure {
+                    kind: if floats {
+                        StandIn::Seaplane
+                    } else {
+                        StandIn::Plane
+                    },
+                    size: Vec3::new(
+                        plane.span_m as f32,
+                        (plane.gear_height_m * 1.2 + stands_m) as f32,
+                        plane.length_m as f32,
+                    ),
+                    color: if floats { SEAPLANE_COLOR } else { PLANE_COLOR },
+                    ground_drop: stands_m as f32,
+                    dents: ow_session::Dents::NONE,
+                }
+            }
             Craft::Helicopter { .. } => self.helicopter_look(false),
             Craft::Boat(_) => Appearance::Figure {
                 kind: StandIn::Boat,
@@ -1272,7 +1324,9 @@ impl PlayServer {
             .height_m(place.latitude_rad, place.longitude_rad);
         if bottom.is_some_and(|bottom| bottom < boat.height_m - BOAT_MOORING_DEPTH_M) {
             let up = DVec3::new(0.0, boat.height_m, 0.0);
-            self.add_craft(context, craft(up), place, bearing);
+            let craft = craft(up);
+            place.height_m += craft.stands_m(&self.gear);
+            self.add_craft(context, craft, place, bearing);
         }
     }
 
@@ -1370,6 +1424,7 @@ impl PlayServer {
         let velocity = unit.craft.velocity();
         let heading_rad = unit.craft.heading_rad();
         let stands_m = unit.craft.stands_m(&self.gear);
+        let on_floats = matches!(unit.craft, Craft::Plane { floats: true, .. });
         let frame = frame_under(unit.place);
         let facing = player.character.facing_rad;
         let fresh = |player: &mut Player, rules| {
@@ -1393,10 +1448,17 @@ impl PlayServer {
                     let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
                     let beside = DVec3::new(0.0, unit.place.height_m, 0.0) - right * 3.0;
                     let mut place = place_of(&frame, beside);
-                    place.height_m = self
+                    let stood_m = place.height_m - stands_m;
+                    let ground_m = self
                         .ground
                         .height_m(place.latitude_rad, place.longitude_rad)
-                        .unwrap_or(place.height_m - stands_m);
+                        .unwrap_or(stood_m);
+                    // Off a float it is into the water, and not to the bed of the sea.
+                    place.height_m = if on_floats {
+                        ground_m.max(stood_m)
+                    } else {
+                        ground_m
+                    };
                     fresh(player, &self.character_rules);
                     player.place = place;
                 } else {
@@ -1623,7 +1685,6 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let physics = &*context.ports.physics;
         let gear = self.gear;
-        let wing = gear.plane.wing();
         let weather = self.weather;
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
         let mut told: Vec<String> = Vec::new();
@@ -1667,10 +1728,12 @@ impl PlayServer {
             let (position, rotation) = match &mut unit.craft {
                 Craft::Plane {
                     flyer,
+                    floats,
                     throttle,
                     on_ground,
                     wrecked,
                 } => {
+                    let plane = gear.plane_on(*floats);
                     flyer.position = DVec3::new(0.0, height, 0.0);
                     let under = surface(&around, 0.0, 0.0, height + 2.0);
                     if under.is_none() && *on_ground {
@@ -1682,14 +1745,18 @@ impl PlayServer {
                     let slope = around
                         .ground(0.0, 0.0, height + 2.0)
                         .map_or(1.0, |ground| ground.normal.y);
-                    let rest = under
-                        .map(|(ground, water)| water.unwrap_or(ground) + gear.plane.gear_height_m);
+                    let rest =
+                        under.map(|(ground, water)| water.unwrap_or(ground) + plane.gear_height_m);
                     let wind_aloft = wind_of(
                         &weather,
                         under.map_or(UNKNOWN_GROUND_WIND_HEIGHT_M, |(ground, water)| {
                             height - water.unwrap_or(ground)
                         }),
                     );
+                    let mut wing = plane.wing();
+                    if *floats && water.is_some() {
+                        wing = gear.floats.in_water(wing);
+                    }
                     let mut controls = FlightControls::default();
                     match input {
                         Some(input) if !*wrecked => {
@@ -1719,7 +1786,7 @@ impl PlayServer {
                     // A person's body where the cabin is stands for the
                     // whole aeroplane.
                     let from = DVec3::new(0.0, height, 0.0);
-                    let feet = from - DVec3::new(0.0, gear.plane.gear_height_m, 0.0);
+                    let feet = from - DVec3::new(0.0, plane.gear_height_m, 0.0);
                     if let Some(met) = against_walls(&around, feet, flyer.position - from) {
                         flyer.position = from + met.moved;
                         let speed = flyer.velocity.length();
@@ -1734,8 +1801,10 @@ impl PlayServer {
                     } else if report.on_ground && !*wrecked {
                         let hard = report
                             .touchdown_m_s
-                            .is_some_and(|sink| sink > gear.plane.safe_touchdown_m_s);
-                        let ditched = water.is_some();
+                            .is_some_and(|sink| sink > plane.safe_touchdown_m_s);
+                        let ditched = water.is_some() && !*floats;
+                        // The bed of the sea is not what floats come down on.
+                        let slope = if water.is_some() { 1.0 } else { slope };
                         let bad_ground =
                             was_flying && (banked > LANDING_BANK_RAD || slope < RUNWAY_NORMAL_Y);
                         if hard || ditched || bad_ground {
@@ -2025,7 +2094,7 @@ impl PlayServer {
                 | Craft::Scooter(bike)
                 | Craft::Skateboard(bike) => {
                     let moving = match wheels {
-                        Wheels::Motorcycle => gear.bike,
+                        Wheels::Motorcycle | Wheels::Floats => gear.bike,
                         Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
                         Wheels::Skateboard => gear.skateboard.moving(bike.speed_m_s),
                         Wheels::Bicycle => {

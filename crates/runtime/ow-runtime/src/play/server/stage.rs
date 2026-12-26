@@ -102,7 +102,18 @@ impl PlayServer {
             PropKind::Car => return None,
             PropKind::Boat if sea_m - ground_m < BOAT_NEEDS_M => return None,
             PropKind::Boat => (Craft::Boat(Boat::new(up(sea_m), heading)), sea_m),
-            PropKind::Dinghy | PropKind::JetSki if sea_m - ground_m < BOAT_NEEDS_M => return None,
+            PropKind::Dinghy | PropKind::JetSki | PropKind::Seaplane
+                if sea_m - ground_m < BOAT_NEEDS_M =>
+            {
+                return None;
+            }
+            PropKind::Seaplane => {
+                let stands_m = self.gear.floats.stands_m;
+                (
+                    Craft::moored_seaplane(up(sea_m), stands_m, heading),
+                    sea_m + stands_m,
+                )
+            }
             PropKind::Dinghy => (Craft::Dinghy(Dinghy::new(up(sea_m), heading)), sea_m),
             PropKind::JetSki => (Craft::JetSki(JetSki::new(up(sea_m), heading)), sea_m),
             _ if ground_m < sea_m => return None,
@@ -123,6 +134,7 @@ impl PlayServer {
                 };
                 let parked = Craft::Plane {
                     flyer,
+                    floats: false,
                     throttle: 0.0,
                     on_ground: true,
                     wrecked: false,

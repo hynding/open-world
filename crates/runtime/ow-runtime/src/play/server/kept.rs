@@ -18,6 +18,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } if *wrecked => {
             return None;
         }
+        Craft::Plane { floats: true, .. } => RideKind::Seaplane,
         Craft::Plane { .. } => RideKind::Aeroplane,
         Craft::Helicopter { .. } => RideKind::Helicopter,
         Craft::Boat(_) => RideKind::Boat,
@@ -42,7 +43,7 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         RideKind::Submersible => Some(3),
         RideKind::Bicycle => Some(4),
         RideKind::Helicopter => Some(5),
-        RideKind::Dinghy | RideKind::JetSki | RideKind::Scooter => None,
+        RideKind::Dinghy | RideKind::JetSki | RideKind::Seaplane | RideKind::Scooter => None,
     }
 }
 
@@ -128,10 +129,10 @@ impl PlayServer {
                 // On the deck or the roof it stood on, and never in the
                 // ground. One that was over the sea has gone down in it.
                 let stood_m = kept.height_m.unwrap_or(ground_m).max(ground_m);
-                if stood_m < sea_m {
+                if stood_m < sea_m && kept.kind != RideKind::Seaplane {
                     continue;
                 }
-                stood_m
+                stood_m.max(sea_m)
             };
             let still = HandedRide {
                 kind: kept.kind,

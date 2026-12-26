@@ -881,7 +881,7 @@ impl PlayServer {
                             ) => " riding",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
-                            Some(RideKind::Aeroplane) => " flying",
+                            Some(RideKind::Aeroplane | RideKind::Seaplane) => " flying",
                             Some(RideKind::Helicopter) => " flying a helicopter",
                             None => "",
                         }
@@ -1002,6 +1002,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         },
         Craft::Plane {
             flyer,
+            floats,
             throttle,
             on_ground,
             wrecked,
@@ -1010,7 +1011,11 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
                 return None;
             }
             handed_flyer(
-                RideKind::Aeroplane,
+                if *floats {
+                    RideKind::Seaplane
+                } else {
+                    RideKind::Aeroplane
+                },
                 flyer,
                 *throttle,
                 *on_ground,
@@ -1075,7 +1080,7 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             sub.climb_m_s = f64::from(ride.climb_m_s);
             Craft::Sub(sub)
         }
-        RideKind::Aeroplane | RideKind::Helicopter => {
+        RideKind::Aeroplane | RideKind::Seaplane | RideKind::Helicopter => {
             let (sin, cos) = ride.heading_rad.sin_cos();
             let velocity = DVec3::new(sin * speed_m_s, f64::from(ride.climb_m_s), -cos * speed_m_s);
             let mut flyer = Flyer::new(at, velocity, ride.heading_rad);
@@ -1095,6 +1100,7 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             }
             Craft::Plane {
                 flyer,
+                floats: ride.kind == RideKind::Seaplane,
                 throttle: f64::from(ride.throttle),
                 on_ground: ride.on_ground,
                 wrecked: false,
@@ -1133,6 +1139,7 @@ mod tests {
             Craft::Scooter(bike),
             Craft::Plane {
                 flyer,
+                floats: true,
                 throttle: 0.5,
                 on_ground: false,
                 wrecked: false,
@@ -1180,6 +1187,7 @@ mod tests {
             handed_ride(
                 &Craft::Plane {
                     flyer,
+                    floats: false,
                     throttle: 0.0,
                     on_ground: true,
                     wrecked: true,

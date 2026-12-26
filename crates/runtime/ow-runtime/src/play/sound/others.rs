@@ -230,7 +230,10 @@ impl Others {
             let away_m = at.distance(ear);
             let is_loud = matches!(
                 kind,
-                StandIn::Plane | StandIn::Jetpacker | StandIn::HelicopterRunning
+                StandIn::Plane
+                    | StandIn::Seaplane
+                    | StandIn::Jetpacker
+                    | StandIn::HelicopterRunning
             );
             if entity.id == scene.own || away_m > if is_loud { FAR_M } else { NEAR_M } {
                 continue;
@@ -467,7 +470,7 @@ fn vehicle(
                 Sounding::here(recipe).pitched((speed / recipe.made_at()).clamp(0.3, 2.0)),
             );
         }
-        StandIn::Plane if runs => {
+        StandIn::Plane | StandIn::Seaplane if runs => {
             let pitch = 0.75 + 0.35 * (speed / 50.0).min(1.0);
             hold("engine", Sounding::here(Recipe::Propeller).pitched(pitch));
         }

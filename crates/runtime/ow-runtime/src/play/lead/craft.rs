@@ -47,6 +47,8 @@ const SETTLE_PER_S: f64 = 6.0;
 /// A correction past which the craft is drawn where it should be at once,
 /// in metres.
 const SNAP_M: f64 = 20.0;
+/// Floats less than this over the level of the sea are in it, in metres.
+const IN_WATER_M: f64 = 0.8;
 /// An aeroplane whose wheels are less than this above the ground is on it,
 /// in metres.
 const WHEELS_DOWN_M: f64 = 0.02;
@@ -173,13 +175,14 @@ pub(crate) fn run_dry(input: &PlayerInput, activity: PlayerActivity) -> PlayerIn
     left
 }
 
-/// What goes on two wheels.
+/// What goes on two wheels, or an aeroplane on floats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wheels {
     Motorcycle,
     Bicycle,
     Scooter,
     Skateboard,
+    Floats,
 }
 
 /// What a pilot's keys ask of a submersible.
@@ -205,6 +208,7 @@ pub(crate) fn bike_controls(input: &PlayerInput) -> BikeControls {
 enum Shadow {
     Plane {
         flyer: Flyer,
+        floats: bool,
         throttle: f64,
     },
     Helicopter(Helicopter),
@@ -307,6 +311,7 @@ impl Shadow {
         Some(match status.activity {
             PlayerActivity::Flying => Self::Plane {
                 flyer,
+                floats: wheels == Wheels::Floats,
                 throttle: 0.0,
             },
             PlayerActivity::Helicopter => Self::Helicopter(Helicopter {
@@ -372,8 +377,10 @@ impl Shadow {
     /// Whether the player still moves in the same sort of thing.
     fn is_for(&self, activity: PlayerActivity, now: Wheels) -> bool {
         match (self, activity) {
-            (Self::Plane { .. }, PlayerActivity::Flying)
-            | (Self::Helicopter(_), PlayerActivity::Helicopter)
+            (Self::Plane { floats, .. }, PlayerActivity::Flying) => {
+                *floats == (now == Wheels::Floats)
+            }
+            (Self::Helicopter(_), PlayerActivity::Helicopter)
             | (Self::Wingsuit(_), PlayerActivity::Wingsuit)
             | (Self::Canopy(_), PlayerActivity::Parachute)
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
@@ -491,11 +498,20 @@ impl Shadow {
         let density = air_density_kg_m3(self.position().y);
         let wind = around.wind;
         match self {
-            Self::Plane { flyer, throttle } => {
+            Self::Plane {
+                flyer,
+                floats,
+                throttle,
+            } => {
                 let controls = plane_controls(input, throttle, dt);
                 let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
                 let wind = if grounded { DVec3::ZERO } else { wind };
-                let wing = rules.plane.wing();
+                let plane = rules.plane_on(*floats);
+                let mut wing = plane.wing();
+                let foot_m = flyer.position.y - plane.gear_height_m;
+                if *floats && foot_m < around.sea_m + IN_WATER_M {
+                    wing = rules.floats.in_water(wing);
+                }
                 flyer.step(dt, &wing, &controls, wind, density, around.rest_m);
             }
             Self::Helicopter(craft) => {
@@ -554,7 +570,7 @@ impl Shadow {
                 wheels,
             } => {
                 let moving = match wheels {
-                    Wheels::Motorcycle => rules.bike,
+                    Wheels::Motorcycle | Wheels::Floats => rules.bike,
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),

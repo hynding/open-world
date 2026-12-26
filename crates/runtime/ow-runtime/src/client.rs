@@ -2,7 +2,7 @@
 
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Steering};
 use crate::narrator::{Narrator, Told};
-use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
+use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::seats::{aboard, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, OriginTracker, Presenter, Settings};
@@ -638,11 +638,14 @@ impl Client {
             return;
         };
         if status.tick == self.view.newest_tick() {
-            let length_m = match &entity.appearance {
-                Appearance::Figure { size, .. } => f64::from(size.z),
-                _ => 0.0,
+            let wheels = match &entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Seaplane,
+                    ..
+                } => Wheels::Floats,
+                Appearance::Figure { size, .. } => self.craft_lead.wheels_of(f64::from(size.z)),
+                _ => self.craft_lead.wheels_of(0.0),
             };
-            let wheels = self.craft_lead.wheels_of(length_m);
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),

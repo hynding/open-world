@@ -33,4 +33,4 @@ pub use fall::{Freefall, FreefallControls, FreefallRules};
 pub use jetpack::{Jetpack, JetpackControls, JetpackRules};
 pub use rotor::{Helicopter, HelicopterControls, HelicopterReport, HelicopterRules};
 pub use shot::{Shot, ShotRules, hits_person};
-pub use wing::{FlightControls, FlightReport, Flyer, PlaneRules, Wing, WingsuitRules};
+pub use wing::{FlightControls, FlightReport, FloatRules, Flyer, PlaneRules, Wing, WingsuitRules};

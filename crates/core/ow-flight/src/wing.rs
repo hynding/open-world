@@ -162,6 +162,52 @@ impl PlaneRules {
 }
 
 rule_struct! {
+    /// The floats an aeroplane stands on instead of wheels, with wheels of their own
+    /// for the land.
+    pub struct FloatRules under "floats" {
+        /// 1 when a seaplane is moored with the boats; 0 when none is.
+        present: 1.0,
+        /// What they add to the mass of the aeroplane, in kilograms.
+        mass_kg: 230.0,
+        /// What they add to the drag coefficient.
+        drag: 0.012,
+        /// Height of the balance point above the water at rest, in metres.
+        stands_m: 2.1,
+        /// The engine pulls so many times as hard as that of the same aeroplane on
+        /// wheels, and gives so many times its power.
+        engine_scale: 1.5,
+        /// How hard the water holds the floats back, as a share of the weight on them.
+        water_drag: 0.08,
+        /// How fast full steering turns it on the water, in radians per second.
+        water_steer_rad_s: 0.5,
+    }
+}
+
+impl FloatRules {
+    /// The rules of an aeroplane that is put on these floats.
+    pub fn under(&self, plane: &PlaneRules) -> PlaneRules {
+        PlaneRules {
+            mass_kg: plane.mass_kg + self.mass_kg.max(0.0),
+            drag_at_zero_lift: plane.drag_at_zero_lift + self.drag.max(0.0),
+            thrust_n: plane.thrust_n * self.engine_scale.max(0.0),
+            power_w: plane.power_w * self.engine_scale.max(0.0),
+            gear_height_m: self.stands_m,
+            ..*plane
+        }
+    }
+
+    /// The same wing while the floats are in the water, which has no brakes.
+    pub fn in_water(&self, wing: Wing) -> Wing {
+        Wing {
+            rolling_drag: self.water_drag.max(0.0),
+            wheel_brake: 0.0,
+            steer_rate_rad_s: self.water_steer_rad_s.max(0.0),
+            ..wing
+        }
+    }
+}
+
+rule_struct! {
     /// A wingsuit and the person in it.
     pub struct WingsuitRules under "wingsuit" {
         /// Mass of the person and gear, in kilograms.

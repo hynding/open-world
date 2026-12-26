@@ -9,6 +9,7 @@ use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
+use crate::plane_mesh::push_plane;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use crate::slide_mesh::{push_heap, push_stone};
@@ -736,7 +737,6 @@ pub(crate) fn figure_mesh_of(
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const GLASS: [f32; 4] = [0.16, 0.22, 0.27, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
-    const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
     let mut mesh = MeshData::default();
     let (w, h, l) = (size.x, size.y, size.z);
     let floor = -ground_drop;
@@ -782,78 +782,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::Helicopter | StandIn::HelicopterRunning => {
             push_helicopter(&mut mesh, size, floor, color);
         }
-        StandIn::Plane => {
-            let top = floor + h;
-            let body_h = h * 0.45;
-            let body_w = w * 0.11;
-            // Fuselage, engine cowl and propeller.
-            push_box(
-                &mut mesh,
-                Vec3::ZERO,
-                Vec3::new(body_w, body_h, l * 0.9),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, 0.0, -l * 0.47),
-                Vec3::new(body_w * 0.8, body_h * 0.7, l * 0.06),
-                DARK,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, 0.0, -l * 0.5 - 0.03),
-                Vec3::new(w * 0.17, 0.1, 0.05),
-                DARK,
-            );
-            // Cabin glass under a high wing.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_h * 0.32, -l * 0.17),
-                Vec3::new(body_w * 1.02, body_h * 0.42, l * 0.2),
-                GLASS,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_h * 0.5 + 0.06, -l * 0.12),
-                Vec3::new(w, 0.12, l * 0.19),
-                shade(color, 0.92),
-            );
-            // Tailplane and fin.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, body_h * 0.2, l * 0.42),
-                Vec3::new(w * 0.32, 0.08, l * 0.1),
-                shade(color, 0.92),
-            );
-            let fin_h = (top - body_h * 0.3).max(0.2);
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, top - fin_h * 0.5, l * 0.42),
-                Vec3::new(0.1, fin_h, l * 0.12),
-                TAIL,
-            );
-            // Three wheels and their legs.
-            let wheel_radius = (ground_drop * 0.18).max(0.05);
-            for (x, z) in [
-                (-w * 0.1, -l * 0.08),
-                (w * 0.1, -l * 0.08),
-                (0.0, -l * 0.34),
-            ] {
-                push_wheel(
-                    &mut mesh,
-                    Vec3::new(x, floor + wheel_radius, z),
-                    wheel_radius,
-                    0.14,
-                    DARK,
-                );
-                let leg_h = (ground_drop - wheel_radius - body_h * 0.4).max(0.05);
-                push_box(
-                    &mut mesh,
-                    Vec3::new(x * 0.8, floor + wheel_radius + leg_h * 0.5, z),
-                    Vec3::new(0.07, leg_h, 0.07),
-                    shade(color, 0.6),
-                );
-            }
+        StandIn::Plane | StandIn::Seaplane => {
+            push_plane(&mut mesh, size, floor, color, kind == StandIn::Seaplane);
         }
         StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
         StandIn::Breaker => {
@@ -1305,6 +1235,7 @@ mod figure_tests {
             (StandIn::FireEngine, Vec3::new(2.5, 3.1, 9.2), 0.52, 1.0),
             (StandIn::Tram, Vec3::new(2.65, 3.6, 13.3), 0.0, 1.0),
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
+            (StandIn::Seaplane, Vec3::new(11.0, 3.54, 8.3), 2.1, 1.0),
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),

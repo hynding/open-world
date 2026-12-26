@@ -26,6 +26,7 @@ mod lobby;
 mod narrator;
 mod origin;
 mod pieces;
+mod plane_mesh;
 pub mod play;
 mod ports;
 mod presentation;

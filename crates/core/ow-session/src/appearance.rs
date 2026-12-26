@@ -29,6 +29,9 @@ pub enum StandIn {
     /// origin is at the balance point, with the wheels reaching
     /// `ground_drop` below it.
     Plane,
+    /// The same aeroplane on floats, whose keels are `ground_drop` below the balance
+    /// point.
+    Seaplane,
     /// An open boat. The size is width, height and length; the origin is
     /// at the waterline amidships, with the keel `ground_drop` below it.
     Boat,
@@ -221,7 +224,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 70] = [
+    pub const ALL: [Self; 71] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -292,6 +295,7 @@ impl StandIn {
         Self::FilmSet,
         Self::GasLeak,
         Self::GasFlame,
+        Self::Seaplane,
     ];
 }
 
