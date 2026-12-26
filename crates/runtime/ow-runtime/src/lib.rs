@@ -13,6 +13,7 @@ mod breaker_mesh;
 mod car_mesh;
 mod carried;
 mod client;
+mod devices;
 pub mod earth;
 mod fairground;
 mod helicopter_mesh;
@@ -42,6 +43,7 @@ mod wild;
 mod works_mesh;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
+pub use devices::{Device, Devices, Steering};
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{

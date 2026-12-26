@@ -33,6 +33,11 @@ const STUCK_BELOW_M_S: f64 = 0.4;
 const STUCK_FOR_S: f64 = 2.0;
 /// How long another way is tried for, in seconds.
 const ANOTHER_WAY_FOR_S: f64 = 1.5;
+/// Stuck again within this of where it last was, it goes another way for
+/// longer than the time before, in metres.
+const SAME_PLACE_M: f64 = 12.0;
+/// The most times longer it does.
+const LONGER_AT_MOST: f64 = 4.0;
 /// The fastest the automatic player drives anything, in metres per second.
 const DRIVES_AT_MOST_M_S: f64 = 12.0;
 /// How hard it brakes for a place it is to turn at, in metres per second
@@ -114,6 +119,8 @@ struct Autopilot {
     /// another way, in seconds.
     stuck_s: f64,
     another_way_s: f64,
+    /// Where it was last stuck, and how many times over there it has been.
+    stuck_at: Option<(Geodetic, f64)>,
     /// Which side it tries next.
     side: f32,
     /// How long a helicopter has stood where it was to land, in seconds.
@@ -304,7 +311,16 @@ impl Autopilot {
         }
         if self.stuck_s > STUCK_FOR_S {
             self.stuck_s = 0.0;
-            self.another_way_s = ANOTHER_WAY_FOR_S;
+            let before = self.stuck_at.filter(|(place, _)| {
+                let (east, north) = towards(
+                    *place,
+                    (at.latitude_rad.to_degrees(), at.longitude_rad.to_degrees()),
+                );
+                east.hypot(north) < SAME_PLACE_M
+            });
+            let times = before.map_or(1.0, |(_, times)| (times + 1.0).min(LONGER_AT_MOST));
+            self.stuck_at = Some((at, times));
+            self.another_way_s = ANOTHER_WAY_FOR_S * times;
             self.side = -self.side;
         }
         if self.another_way_s > 0.0 {
@@ -490,6 +506,7 @@ pub fn attempt_scenario(
         before: None,
         stuck_s: 0.0,
         another_way_s: 0.0,
+        stuck_at: None,
         side: -1.0,
         landed_s: 0.0,
         goes_down: false,

@@ -1,6 +1,7 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
+use crate::Steering;
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
@@ -166,6 +167,8 @@ pub struct PlayControls {
     said: Option<String>,
     /// The save key was pressed and that has not yet been taken.
     save_asked: bool,
+    /// What sticks and drags ask for in the frame to come.
+    steering: Steering,
     sequence: u32,
 }
 
@@ -190,6 +193,7 @@ impl PlayControls {
             asked: None,
             said: None,
             save_asked: false,
+            steering: Steering::default(),
             sequence: 0,
         }
     }
@@ -300,6 +304,12 @@ impl PlayControls {
         self.held.pointer
     }
 
+    /// Tells the controls what sticks and drags ask for in the frame that
+    /// is handled next.
+    pub fn steer(&mut self, steering: Steering) {
+        self.steering = steering;
+    }
+
     /// Takes in a frame's input and returns the message for the server.
     pub fn handle(&mut self, input: &[InputEvent], elapsed_seconds: f64) -> PlayerInput {
         let before = self.rig.heading_rad;
@@ -368,6 +378,9 @@ impl PlayControls {
                         -f64::from(dy) * LOOK_RAD_PER_PX,
                     );
                 }
+                InputEvent::Pinch { scale } if scale.is_finite() && scale > 0.0 => {
+                    self.rig.zoom(1.0 / f64::from(scale));
+                }
                 InputEvent::Scroll { dy, .. } => self.rig.zoom(ZOOM_PER_LINE.powf(f64::from(dy))),
                 _ => {}
             }
@@ -383,11 +396,14 @@ impl PlayControls {
             axis(self.held.turn_right, self.held.turn_left) * KEY_TURN_RAD_S * dt,
             axis(self.held.look_up, self.held.look_down) * KEY_TURN_RAD_S * 0.6 * dt,
         );
+        let steering = std::mem::take(&mut self.steering);
+        self.rig.look(steering.turn_rad, steering.tilt_rad);
         self.sequence = self.sequence.wrapping_add(1);
         PlayerInput {
             sequence: self.sequence,
-            forward: axis(self.held.forward, self.held.back) as f32,
-            right: axis(self.held.right, self.held.left) as f32,
+            forward: (axis(self.held.forward, self.held.back) as f32 + steering.forward)
+                .clamp(-1.0, 1.0),
+            right: (axis(self.held.right, self.held.left) as f32 + steering.right).clamp(-1.0, 1.0),
             heading_rad: self.rig.heading_rad as f32,
             looked_rad: ow_math::wrap_angle(self.rig.heading_rad - before) as f32,
             sprint: self.held.sprint,

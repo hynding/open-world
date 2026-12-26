@@ -123,6 +123,17 @@ pub enum GamepadAxis {
     RightTrigger,
 }
 
+/// What a finger on a touch screen just did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchPhase {
+    /// It touched the screen.
+    Started,
+    /// It moved along the screen.
+    Moved,
+    /// It left the screen, or the device lost sight of it.
+    Ended,
+}
+
 /// One thing a player did with an input device.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InputEvent {
@@ -166,6 +177,17 @@ pub enum InputEvent {
         /// The ratio of the new finger spacing to the old.
         scale: f32,
     },
+    /// A finger touched the screen, moved along it or left it.
+    Touch {
+        /// Which finger: the same for as long as it stays on the screen.
+        id: u64,
+        /// What it did.
+        phase: TouchPhase,
+        /// Distance from the left edge in logical pixels.
+        x: f32,
+        /// Distance from the top edge in logical pixels.
+        y: f32,
+    },
     /// A gamepad button went down or came up.
     GamepadButton {
         /// Which gamepad, counted from 0.
@@ -175,7 +197,8 @@ pub enum InputEvent {
         /// True when it went down.
         pressed: bool,
     },
-    /// A gamepad axis moved to a new value, -1 to 1 for sticks and 0 to 1 for triggers.
+    /// A gamepad axis moved to a new value: -1 to 1 for sticks, right and up,
+    /// and 0 to 1 for triggers.
     GamepadAxis {
         /// Which gamepad, counted from 0.
         gamepad: u8,

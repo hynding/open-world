@@ -1,0 +1,637 @@
+//! Gamepads and touch screens, turned into the controls a keyboard has.
+//!
+//! Everything a player can do is on a key. [`Devices`] stands between the
+//! platform port and the rest of the client: buttons and on-screen buttons
+//! come out as presses of the keys they stand for, and sticks and drags as
+//! [`Steering`], which is finer than a key. Prompts then name what the
+//! player really has in their hands.
+
+mod pad;
+mod touch;
+mod words;
+
+use ow_port_platform::{InputEvent, Key, Viewport};
+use ow_port_ui::PlacedWidget;
+use ow_session::{PlayerActivity, PlayerStatus};
+use pad::Pad;
+use touch::Touches;
+
+/// What the player last used to play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Device {
+    /// A keyboard, with or without a mouse.
+    #[default]
+    Keyboard,
+    /// A gamepad.
+    Gamepad,
+    /// A touch screen.
+    Touch,
+}
+
+/// What sticks and drags ask for in one frame, beside any keys.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Steering {
+    /// Forwards (positive) or back, -1 to 1.
+    pub forward: f32,
+    /// Right (positive) or left, -1 to 1.
+    pub right: f32,
+    /// Up (positive) or down, -1 to 1. Only a camera of its own uses it.
+    pub rise: f32,
+    /// How far the view turns to the right in this frame, in radians.
+    pub turn_rad: f64,
+    /// How far the view tilts up in this frame, in radians.
+    pub tilt_rad: f64,
+    /// How far a finger pulled the ground, right and down, as shares of the
+    /// screen's height. Only a camera of its own uses it.
+    pub pulled: (f32, f32),
+}
+
+/// What the rest of the client needs to know of play to read a device.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Moment<'a> {
+    /// What the player is doing, or `None` when there is only a camera.
+    pub(crate) activity: Option<PlayerActivity>,
+    /// What the player is offered.
+    pub(crate) prompt: &'a str,
+    /// The open list, empty when none is.
+    pub(crate) panel: &'a [String],
+    /// The size of the drawing area.
+    pub(crate) viewport: Viewport,
+}
+
+impl<'a> Moment<'a> {
+    /// The moment a status and a drawing area describe.
+    pub(crate) fn of(status: Option<&'a PlayerStatus>, viewport: Viewport) -> Self {
+        Self {
+            activity: status.map(|status| status.activity),
+            prompt: status.map_or("", |status| status.prompt.as_str()),
+            panel: status.map_or(&[], |status| status.panel.as_slice()),
+            viewport,
+        }
+    }
+
+    /// The numbers of the open list that can be chosen, with the line each
+    /// is on, counted from 0.
+    fn choices(&self) -> Vec<(usize, Key)> {
+        self.panel
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter_map(|(line, text)| {
+                let (number, _) = text.split_once(' ')?;
+                Some((line, digit_key(number)?))
+            })
+            .collect()
+    }
+
+    /// The number a prompt offers outside a list, as in "Press 3 to".
+    fn offered(&self) -> Option<Key> {
+        let (_, after) = self.prompt.split_once("Press ")?;
+        digit_key(after.split_whitespace().next()?)
+    }
+}
+
+/// The key of a number from 0 to 9.
+fn digit_key(number: &str) -> Option<Key> {
+    const DIGITS: [Key; 10] = [
+        Key::Digit0,
+        Key::Digit1,
+        Key::Digit2,
+        Key::Digit3,
+        Key::Digit4,
+        Key::Digit5,
+        Key::Digit6,
+        Key::Digit7,
+        Key::Digit8,
+        Key::Digit9,
+    ];
+    match number.as_bytes() {
+        [digit @ b'0'..=b'9'] => DIGITS.get(usize::from(digit - b'0')).copied(),
+        _ => None,
+    }
+}
+
+/// How what is being done is steered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// On their own feet, swimming, or in the air without an engine.
+    OnFoot,
+    /// Something with a throttle and a brake.
+    Wheels,
+    /// An aeroplane.
+    Plane,
+    /// A helicopter or a submersible: it goes up and down as well.
+    Hover,
+    /// Carried by something, with nothing to steer.
+    Aboard,
+}
+
+impl Way {
+    fn of(activity: PlayerActivity) -> Self {
+        match activity {
+            PlayerActivity::Driving
+            | PlayerActivity::Riding
+            | PlayerActivity::Boating
+            | PlayerActivity::Sailing
+            | PlayerActivity::JetSkiing => Self::Wheels,
+            PlayerActivity::Flying => Self::Plane,
+            PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
+            PlayerActivity::OnBus
+            | PlayerActivity::OnTrain
+            | PlayerActivity::OnCarousel
+            | PlayerActivity::OnWheel => Self::Aboard,
+            _ => Self::OnFoot,
+        }
+    }
+}
+
+/// Reads gamepads and touch screens as keys and [`Steering`].
+#[derive(Debug, Default)]
+pub struct Devices {
+    using: Device,
+    pad: Pad,
+    touches: Touches,
+    /// The keys that are down on behalf of a gamepad or a touch screen.
+    down: Vec<Key>,
+}
+
+impl Devices {
+    /// Devices for a screen that is touched, or for a keyboard until
+    /// something else is used.
+    pub fn new(touch_first: bool) -> Self {
+        Self {
+            using: if touch_first {
+                Device::Touch
+            } else {
+                Device::Keyboard
+            },
+            ..Self::default()
+        }
+    }
+
+    /// What the player last used.
+    pub fn using(&self) -> Device {
+        self.using
+    }
+
+    /// Takes a frame's input. Returns it with the presses of gamepads and
+    /// touch screens added as keys, and what their sticks ask for.
+    pub(crate) fn read(
+        &mut self,
+        input: &[InputEvent],
+        moment: &Moment<'_>,
+        elapsed_seconds: f64,
+    ) -> (Vec<InputEvent>, Steering) {
+        let mut out = Vec::with_capacity(input.len());
+        for event in input {
+            match *event {
+                InputEvent::GamepadButton {
+                    gamepad,
+                    button,
+                    pressed,
+                } => {
+                    self.pad.button(gamepad, button, pressed);
+                    if pressed {
+                        self.using = Device::Gamepad;
+                    }
+                }
+                InputEvent::GamepadAxis {
+                    gamepad,
+                    axis,
+                    value,
+                } => {
+                    if self.pad.axis(gamepad, axis, value) {
+                        self.using = Device::Gamepad;
+                    }
+                }
+                InputEvent::Touch { id, phase, x, y } => {
+                    self.using = Device::Touch;
+                    self.touches.touch(id, phase, (x, y), moment);
+                }
+                other => {
+                    match other {
+                        InputEvent::Key { pressed: true, .. }
+                        | InputEvent::PointerButton { pressed: true, .. } => {
+                            self.using = Device::Keyboard;
+                        }
+                        InputEvent::Focus { focused: false } => {
+                            self.pad.let_go();
+                            self.touches.let_go();
+                        }
+                        _ => {}
+                    }
+                    out.push(other);
+                }
+            }
+        }
+        let seconds = if elapsed_seconds.is_finite() {
+            elapsed_seconds.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        let (mut wanted, mut steering) = self.pad.read(moment, seconds);
+        let (touched, dragged, pinch) = self.touches.read(moment);
+        wanted.extend(touched);
+        if let Some(scale) = pinch {
+            out.push(InputEvent::Pinch { scale });
+        }
+        steering.forward = (steering.forward + dragged.forward).clamp(-1.0, 1.0);
+        steering.right = (steering.right + dragged.right).clamp(-1.0, 1.0);
+        steering.turn_rad += dragged.turn_rad;
+        steering.tilt_rad += dragged.tilt_rad;
+        steering.pulled = dragged.pulled;
+        self.press(wanted, &mut out);
+        // A tap that began and ended within the frame is still a press.
+        for key in self.touches.take_taps() {
+            for pressed in [true, false] {
+                out.push(InputEvent::Key { key, pressed });
+            }
+        }
+        (out, steering)
+    }
+
+    /// Lets go of the keys no longer wanted and presses the new ones.
+    fn press(&mut self, mut wanted: Vec<Key>, out: &mut Vec<InputEvent>) {
+        let mut had = Vec::with_capacity(wanted.len());
+        wanted.retain(|key| {
+            let first = !had.contains(key);
+            had.push(*key);
+            first
+        });
+        for key in &self.down {
+            if !wanted.contains(key) {
+                out.push(InputEvent::Key {
+                    key: *key,
+                    pressed: false,
+                });
+            }
+        }
+        for key in &wanted {
+            if !self.down.contains(key) {
+                out.push(InputEvent::Key {
+                    key: *key,
+                    pressed: true,
+                });
+            }
+        }
+        self.down = wanted;
+    }
+
+    /// The status as the player should read it: prompts that name the
+    /// buttons in use, and a mark at the line of a list a gamepad is at.
+    /// `None` when it reads well as it is.
+    pub(crate) fn reword(&self, status: &PlayerStatus, viewport: Viewport) -> Option<PlayerStatus> {
+        if self.using == Device::Keyboard {
+            return None;
+        }
+        let moment = Moment::of(Some(status), viewport);
+        let name = |key: Key| match self.using {
+            Device::Keyboard => None,
+            Device::Gamepad => pad::name_of(key, &moment).map(str::to_owned),
+            Device::Touch => touch::name_of(key, &moment),
+        };
+        let verb = (self.using == Device::Touch).then_some("Tap");
+        let mut told = status.clone();
+        told.prompt = words::reword(&status.prompt, verb, &name);
+        told.scenario_text = words::reword(&status.scenario_text, verb, &name);
+        if self.using == Device::Gamepad
+            && let Some(line) = self.pad.at_line(&moment)
+            && let Some(text) = told.panel.get_mut(line)
+        {
+            text.insert_str(0, "> ");
+        }
+        Some(told)
+    }
+
+    /// The buttons to draw over the scene: none unless a touch screen is in
+    /// use.
+    pub(crate) fn widgets(&mut self, moment: &Moment<'_>) -> Vec<PlacedWidget> {
+        if self.using == Device::Touch {
+            self.touches.widgets(moment)
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_port_platform::{GamepadAxis, GamepadButton, TouchPhase};
+
+    fn status(activity: PlayerActivity, prompt: &str, panel: &[&str]) -> PlayerStatus {
+        PlayerStatus {
+            activity,
+            prompt: prompt.to_owned(),
+            panel: panel.iter().map(|line| (*line).to_owned()).collect(),
+            ..PlayerStatus::default()
+        }
+    }
+
+    fn button(button: GamepadButton, pressed: bool) -> InputEvent {
+        InputEvent::GamepadButton {
+            gamepad: 0,
+            button,
+            pressed,
+        }
+    }
+
+    fn axis(axis: GamepadAxis, value: f32) -> InputEvent {
+        InputEvent::GamepadAxis {
+            gamepad: 0,
+            axis,
+            value,
+        }
+    }
+
+    fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> InputEvent {
+        InputEvent::Touch { id, phase, x, y }
+    }
+
+    fn key(key: Key, pressed: bool) -> InputEvent {
+        InputEvent::Key { key, pressed }
+    }
+
+    fn read(
+        devices: &mut Devices,
+        status: &PlayerStatus,
+        input: &[InputEvent],
+    ) -> (Vec<InputEvent>, Steering) {
+        let moment = Moment::of(Some(status), Viewport::default());
+        devices.read(input, &moment, 0.1)
+    }
+
+    #[test]
+    fn a_gamepad_walks_jumps_and_looks_about() {
+        let mut devices = Devices::default();
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let (keys, steering) = read(
+            &mut devices,
+            &walking,
+            &[
+                axis(GamepadAxis::LeftStickY, 0.5),
+                axis(GamepadAxis::RightStickX, 1.0),
+                button(GamepadButton::South, true),
+            ],
+        );
+        assert_eq!(devices.using(), Device::Gamepad);
+        assert_eq!(keys, vec![key(Key::Space, true)]);
+        assert!(steering.forward > 0.2 && steering.forward < 0.6);
+        assert!(steering.turn_rad > 0.0 && steering.right == 0.0);
+        // Held, it is not pressed again, and it comes up when let go.
+        let (keys, _) = read(&mut devices, &walking, &[]);
+        assert_eq!(keys, vec![]);
+        let (keys, _) = read(
+            &mut devices,
+            &walking,
+            &[button(GamepadButton::South, false)],
+        );
+        assert_eq!(keys, vec![key(Key::Space, false)]);
+        // A stick that does not quite come back to its middle is at rest.
+        let (_, rest) = read(
+            &mut devices,
+            &walking,
+            &[
+                axis(GamepadAxis::LeftStickY, 0.06),
+                axis(GamepadAxis::RightStickX, -0.05),
+            ],
+        );
+        assert_eq!(rest, Steering::default());
+    }
+
+    #[test]
+    fn sprinting_lasts_until_the_stick_comes_back() {
+        let mut devices = Devices::default();
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let click = |pressed| button(GamepadButton::LeftStick, pressed);
+        let ahead = axis(GamepadAxis::LeftStickY, 1.0);
+        let (keys, _) = read(&mut devices, &walking, &[ahead, click(true)]);
+        assert_eq!(keys, vec![key(Key::ShiftLeft, true)]);
+        let (keys, _) = read(&mut devices, &walking, &[click(false)]);
+        assert_eq!(keys, vec![]);
+        let (keys, _) = read(
+            &mut devices,
+            &walking,
+            &[axis(GamepadAxis::LeftStickY, 0.0)],
+        );
+        assert_eq!(keys, vec![key(Key::ShiftLeft, false)]);
+    }
+
+    #[test]
+    fn triggers_drive_a_car_and_lift_a_helicopter() {
+        let mut devices = Devices::default();
+        let pulled = [
+            axis(GamepadAxis::RightTrigger, 0.8),
+            axis(GamepadAxis::LeftStickX, -1.0),
+        ];
+        let driving = status(PlayerActivity::Driving, "Press E to get out", &[]);
+        let (keys, steering) = read(&mut devices, &driving, &pulled);
+        assert_eq!(keys, vec![]);
+        assert!(steering.forward > 0.7 && steering.right < -0.9);
+        let flying = status(PlayerActivity::Helicopter, "", &[]);
+        read(
+            &mut devices,
+            &flying,
+            &[axis(GamepadAxis::RightTrigger, 0.0)],
+        );
+        let (keys, steering) = read(&mut devices, &flying, &pulled);
+        assert_eq!(keys, vec![key(Key::Space, true)]);
+        assert_eq!(steering.forward, 0.0);
+        // The stick pulled back brings an aeroplane's nose up.
+        let mut devices = Devices::default();
+        let plane = status(PlayerActivity::Flying, "", &[]);
+        let back = [axis(GamepadAxis::LeftStickY, -0.9)];
+        let (keys, steering) = read(&mut devices, &plane, &back);
+        assert_eq!(keys, vec![key(Key::Space, true)]);
+        assert_eq!(steering.forward, 0.0);
+    }
+
+    #[test]
+    fn a_gamepad_goes_through_a_list() {
+        let mut devices = Devices::default();
+        let shop = status(
+            PlayerActivity::OnFoot,
+            "",
+            &["Cafe", "Welcome", "1 Coffee", "2 Pie", "0 Leave"],
+        );
+        let tap = |which| [button(which, true), button(which, false)];
+        // The mark starts at the first line and is shown there.
+        read(
+            &mut devices,
+            &shop,
+            &[button(GamepadButton::DpadDown, true)],
+        );
+        read(
+            &mut devices,
+            &shop,
+            &[button(GamepadButton::DpadDown, false)],
+        );
+        let shown = devices.reword(&shop, Viewport::default()).unwrap();
+        assert_eq!(shown.panel[3], "> 2 Pie");
+        let (keys, _) = read(&mut devices, &shop, &[button(GamepadButton::South, true)]);
+        assert_eq!(keys, vec![key(Key::Digit2, true)]);
+        read(&mut devices, &shop, &[button(GamepadButton::South, false)]);
+        let (keys, _) = read(&mut devices, &shop, &[button(GamepadButton::East, true)]);
+        assert_eq!(keys, vec![key(Key::Digit0, true)]);
+        // Pressed and let go within a frame, nothing is left down.
+        read(&mut devices, &shop, &tap(GamepadButton::East));
+        let (keys, _) = read(&mut devices, &shop, &[]);
+        assert!(!keys.contains(&key(Key::Digit0, true)));
+    }
+
+    #[test]
+    fn choosing_a_line_does_not_jump_as_the_list_closes() {
+        let mut devices = Devices::default();
+        let shop = status(PlayerActivity::OnFoot, "", &["Cafe", "", "1 Coffee"]);
+        let street = status(PlayerActivity::OnFoot, "", &[]);
+        let (keys, _) = read(&mut devices, &shop, &[button(GamepadButton::South, true)]);
+        assert_eq!(keys, vec![key(Key::Digit1, true)]);
+        let (keys, _) = read(&mut devices, &street, &[]);
+        assert_eq!(keys, vec![], "held since before the list closed");
+        read(
+            &mut devices,
+            &street,
+            &[button(GamepadButton::South, false)],
+        );
+        let (keys, _) = read(&mut devices, &street, &[button(GamepadButton::South, true)]);
+        assert_eq!(keys, vec![key(Key::Space, true)]);
+    }
+
+    #[test]
+    fn prompts_name_what_is_in_hand() {
+        let mut devices = Devices::default();
+        let near = status(
+            PlayerActivity::OnFoot,
+            "Press E to drive, or C with E to untie the rope",
+            &[],
+        );
+        assert_eq!(devices.reword(&near, Viewport::default()), None);
+        read(&mut devices, &near, &[button(GamepadButton::Select, true)]);
+        let told = devices.reword(&near, Viewport::default()).unwrap();
+        assert_eq!(
+            told.prompt,
+            "Press X to drive, or B with X to untie the rope"
+        );
+        read(
+            &mut devices,
+            &near,
+            &[touch(1, TouchPhase::Started, 640.0, 200.0)],
+        );
+        let told = devices.reword(&near, Viewport::default()).unwrap();
+        assert_eq!(
+            told.prompt,
+            "Tap Use to drive, or Duck with Use to untie the rope"
+        );
+        read(&mut devices, &near, &[key(Key::W, true)]);
+        assert_eq!(devices.using(), Device::Keyboard);
+        assert_eq!(
+            devices.widgets(&Moment::of(Some(&near), Viewport::default())),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn one_thumb_walks_while_the_other_looks_and_jumps() {
+        let mut devices = Devices::new(true);
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let (_, still) = read(
+            &mut devices,
+            &walking,
+            &[
+                touch(1, TouchPhase::Started, 150.0, 550.0),
+                touch(2, TouchPhase::Started, 800.0, 200.0),
+            ],
+        );
+        assert_eq!(still, Steering::default());
+        let (keys, moving) = read(
+            &mut devices,
+            &walking,
+            &[
+                touch(1, TouchPhase::Moved, 150.0, 510.0),
+                touch(2, TouchPhase::Moved, 840.0, 200.0),
+            ],
+        );
+        assert_eq!(keys, vec![]);
+        assert!(moving.forward > 0.4 && moving.forward < 0.9);
+        assert!(moving.turn_rad > 0.0 && moving.tilt_rad == 0.0);
+        // Pushed well past the rim it runs.
+        let (keys, _) = read(
+            &mut devices,
+            &walking,
+            &[
+                touch(1, TouchPhase::Moved, 150.0, 430.0),
+                touch(2, TouchPhase::Ended, 840.0, 200.0),
+            ],
+        );
+        assert_eq!(keys, vec![key(Key::ShiftLeft, true)]);
+        // The jump button, down in the right corner, held and let go.
+        let jump = touch(3, TouchPhase::Started, 1_210.0, 650.0);
+        let (keys, _) = read(&mut devices, &walking, &[jump]);
+        assert_eq!(keys, vec![key(Key::Space, true)]);
+        let (keys, _) = read(
+            &mut devices,
+            &walking,
+            &[touch(3, TouchPhase::Ended, 1_210.0, 650.0)],
+        );
+        assert_eq!(keys, vec![key(Key::Space, false)]);
+        // A tap within one frame is not lost.
+        let (keys, _) = read(
+            &mut devices,
+            &walking,
+            &[jump, touch(3, TouchPhase::Ended, 1_210.0, 650.0)],
+        );
+        assert_eq!(keys, vec![key(Key::Space, true), key(Key::Space, false)]);
+        let shown = devices.widgets(&Moment::of(Some(&walking), Viewport::default()));
+        assert!(shown.len() > 10);
+    }
+
+    #[test]
+    fn a_line_of_a_list_is_chosen_by_touching_it() {
+        let mut devices = Devices::new(true);
+        let shop = status(
+            PlayerActivity::OnFoot,
+            "",
+            &["Cafe", "Welcome", "1 Coffee", "2 Pie", "0 Leave"],
+        );
+        let at = crate::play::panel_line_middle_px(3);
+        let (keys, _) = read(
+            &mut devices,
+            &shop,
+            &[
+                touch(4, TouchPhase::Started, 80.0, at),
+                touch(4, TouchPhase::Ended, 80.0, at),
+            ],
+        );
+        assert_eq!(keys, vec![key(Key::Digit2, true), key(Key::Digit2, false)]);
+    }
+
+    #[test]
+    fn a_camera_of_its_own_is_pulled_and_pinched() {
+        let mut devices = Devices::new(true);
+        let moment = Moment::of(None, Viewport::default());
+        let start = |id, x| touch(id, TouchPhase::Started, x, 360.0);
+        let to = |id, x| touch(id, TouchPhase::Moved, x, 360.0);
+        devices.read(&[start(1, 600.0)], &moment, 0.1);
+        let (_, one) = devices.read(&[to(1, 672.0)], &moment, 0.1);
+        assert!((one.pulled.0 - 0.1).abs() < 1e-5 && one.turn_rad == 0.0);
+        devices.read(&[start(2, 772.0)], &moment, 0.1);
+        let (events, two) = devices.read(&[to(1, 622.0), to(2, 822.0)], &moment, 0.1);
+        assert_eq!(events, vec![InputEvent::Pinch { scale: 2.0 }]);
+        assert_eq!(two.pulled, (0.0, 0.0));
+    }
+
+    #[test]
+    fn losing_the_window_lets_everything_go() {
+        let mut devices = Devices::default();
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let held = [
+            button(GamepadButton::South, true),
+            axis(GamepadAxis::LeftStickY, 1.0),
+        ];
+        read(&mut devices, &walking, &held);
+        let away = InputEvent::Focus { focused: false };
+        let (keys, steering) = read(&mut devices, &walking, &[away]);
+        assert_eq!(keys, vec![away, key(Key::Space, false)]);
+        assert_eq!(steering, Steering::default());
+    }
+}

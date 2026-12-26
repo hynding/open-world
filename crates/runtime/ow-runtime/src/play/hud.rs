@@ -52,6 +52,28 @@ const VOICE_ABOVE_PX: f32 = 38.0;
 const TALK_LINES: usize = 5;
 const SOFT: [f32; 4] = [0.9, 0.9, 0.86, 0.95];
 
+/// How far down the screen the small map is where the bottom right corner is
+/// taken, in logical pixels.
+const HIGH_MAP_TOP_PX: f32 = 96.0;
+
+/// About how wide a line of text is drawn, in logical pixels.
+pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
+    text.chars().count() as f32 * size_px * GLYPH_WIDTH_SHARE
+}
+
+/// Which line of an open list is at a distance from the top of the screen
+/// in logical pixels, counted from 0.
+pub(crate) fn panel_line_at_px(y_px: f32) -> Option<usize> {
+    let line = (y_px - PANEL_TOP_PX) / PANEL_LINE_PX;
+    (line >= 0.0).then_some(line as usize)
+}
+
+/// How far down the middle of a line of an open list is, in logical pixels.
+#[cfg(test)]
+pub(crate) fn panel_line_middle_px(line: usize) -> f32 {
+    PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
+}
+
 /// A small round map, drawn with the player's heading at the top.
 pub struct Minimap {
     side: u32,
@@ -352,6 +374,8 @@ impl Minimap {
 pub struct Hud {
     map: Minimap,
     frames: u32,
+    /// Whether the bottom right corner is taken by a touch screen's buttons.
+    crowded: bool,
 }
 
 impl Hud {
@@ -415,6 +439,12 @@ impl Hud {
         let due = self.frames.is_multiple_of(MAP_REDRAW_FRAMES);
         self.frames = self.frames.wrapping_add(1);
         due
+    }
+
+    /// Says whether the bottom right corner is taken, so that the small map
+    /// and the speed go to the left side.
+    pub fn set_crowded(&mut self, crowded: bool) {
+        self.crowded = crowded;
     }
 
     /// The map, to redraw when [`Hud::map_is_due`] says so.
@@ -739,16 +769,27 @@ impl Hud {
             }
             _ => format!("{:.1} m/s", status.speed_m_s),
         };
-        widgets.push(text(
-            Anchor::BottomRight,
-            [-MARGIN_PX, -(MARGIN_PX + side + 30.0)],
-            speed,
-            TEXT_PX,
-            WHITE,
-        ));
+        if self.crowded && !status.panel.is_empty() {
+            // The open list is where they would be.
+            return widgets;
+        }
+        let (anchor, speed_px, map_px) = if self.crowded {
+            (
+                Anchor::TopLeft,
+                [MARGIN_PX, HIGH_MAP_TOP_PX + side + 6.0],
+                [MARGIN_PX, HIGH_MAP_TOP_PX],
+            )
+        } else {
+            (
+                Anchor::BottomRight,
+                [-MARGIN_PX, -(MARGIN_PX + side + 30.0)],
+                [-MARGIN_PX, -(MARGIN_PX + 24.0)],
+            )
+        };
+        widgets.push(text(anchor, speed_px, speed, TEXT_PX, WHITE));
         widgets.push(PlacedWidget {
-            anchor: Anchor::BottomRight,
-            offset_px: [-MARGIN_PX, -(MARGIN_PX + 24.0)],
+            anchor,
+            offset_px: map_px,
             widget: self.map.widget(),
         });
         widgets

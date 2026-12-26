@@ -24,7 +24,10 @@ pub use client::PlayControls;
 pub(crate) use client::digit;
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
+#[cfg(test)]
+pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, Minimap};
+pub(crate) use hud::{panel_line_at_px, text_width_px};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;

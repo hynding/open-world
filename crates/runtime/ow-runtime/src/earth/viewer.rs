@@ -571,6 +571,7 @@ impl EarthViewer {
         pose.pitch_rad = 0.0;
         self.camera.set_pose(pose);
         self.camera.apply_input(context.input);
+        self.camera.steer(context.steering);
         self.camera.advance(context.elapsed_seconds, ground);
         let mut pose = self.camera.pose();
         pose.heading_rad = 0.0;
@@ -736,6 +737,7 @@ impl EarthViewer {
             play.sound
                 .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
         }
+        play.controls.steer(context.steering);
         let input = play.controls.handle(context.input, context.elapsed_seconds);
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
@@ -1381,8 +1383,9 @@ impl ClientModule for EarthViewer {
                     InputEvent::Key { pressed: true, .. }
                         | InputEvent::PointerButton { pressed: true, .. }
                         | InputEvent::Scroll { .. }
+                        | InputEvent::Pinch { .. }
                 )
-            });
+            }) || context.steering != crate::Steering::default();
             // The ground height read this frame comes from the tiles of the
             // frame before, so hold on for a few frames after the view has
             // loaded to pick up the finest ground.
@@ -1398,6 +1401,7 @@ impl ClientModule for EarthViewer {
                 self.camera.set_pose(pose);
             }
             self.camera.apply_input(context.input);
+            self.camera.steer(context.steering);
             self.camera.advance(context.elapsed_seconds, ground);
         }
         let looking = match &self.play {
@@ -1505,14 +1509,19 @@ impl ClientModule for EarthViewer {
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
-        let _ = context.ports.ui.submit(self.interface(
+        if let Some(play) = &mut self.play {
+            play.hud.set_crowded(!context.on_screen.is_empty());
+        }
+        let mut interface = self.interface(
             &view,
             context.viewport,
             place.height_m - ground.unwrap_or(0.0),
             context.status,
             context.session,
             context.snapshot,
-        ));
+        );
+        interface.widgets.extend_from_slice(context.on_screen);
+        let _ = context.ports.ui.submit(interface);
         context.ports.telemetry.end_span(span);
         let light = self
             .sky

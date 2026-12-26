@@ -1,5 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
+use crate::devices::{Devices, Moment, Steering};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::seats::{aboard, sits_on};
 use crate::{ClientPorts, OriginTracker, Presenter};
@@ -10,6 +11,7 @@ use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
+use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, Chat, ClientView, Hello, MessageKind, MoveTo, NetId, PLAY_FORMAT_VERSION,
@@ -69,7 +71,13 @@ pub struct ClientContext<'a> {
     /// What the server said was heard since the previous frame.
     pub noises: &'a [Noise],
     /// Input since the previous frame, in the order it happened.
+    /// What gamepads and touch screens do is among it as the keys it
+    /// stands for.
     pub input: &'a [InputEvent],
+    /// What sticks and drags ask for, beside the keys.
+    pub steering: Steering,
+    /// What to draw over the scene for a touch screen.
+    pub on_screen: &'a [PlacedWidget],
     /// The size of the drawing area.
     pub viewport: Viewport,
     /// Real seconds since the previous frame.
@@ -219,6 +227,8 @@ pub struct Client {
     /// The server's rules of breaking, for how a damaged car goes.
     breaking: DestructionRules,
     session: SessionNews,
+    /// What turns gamepads and touch screens into keys.
+    devices: Devices,
     /// What was heard said since the last frame.
     speech: Vec<Speech>,
     noises: Vec<Noise>,
@@ -239,8 +249,10 @@ pub struct Client {
 impl Client {
     /// A client that has received nothing yet.
     pub fn new(ports: ClientPorts) -> Self {
+        let devices = Devices::new(ports.platform.capabilities().touch);
         Self {
             ports,
+            devices,
             modules: Vec::new(),
             presenter: Presenter::new(),
             origin: OriginTracker::default(),
@@ -706,6 +718,13 @@ impl Client {
         self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
+        let moment = Moment::of(self.status.as_ref(), viewport);
+        let (input, steering) = self.devices.read(&input, &moment, elapsed_seconds);
+        let on_screen = self.devices.widgets(&moment);
+        let reworded = self
+            .status
+            .as_ref()
+            .and_then(|status| self.devices.reword(status, viewport));
         let Self {
             ports,
             modules,
@@ -732,12 +751,14 @@ impl Client {
         let mut context = ClientContext {
             ports,
             snapshot,
-            status: status.as_ref(),
+            status: reworded.as_ref().or(status.as_ref()),
             damage: (damage, *damage_news),
             session,
             speech,
             noises,
             input: &input,
+            steering,
+            on_screen: &on_screen,
             viewport,
             elapsed_seconds,
             origin,

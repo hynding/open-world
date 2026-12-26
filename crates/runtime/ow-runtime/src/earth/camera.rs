@@ -1,5 +1,6 @@
 //! A free camera that flies anywhere from orbit down to street level.
 
+use crate::Steering;
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, horizon_distance_m};
 use ow_math::{DVec3, Transform, wrap_angle};
 use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
@@ -84,6 +85,10 @@ pub struct FlyCamera {
     held: HashSet<Key>,
     looking: bool,
     scroll_lines: f64,
+    /// How many times higher over the ground a pinch asks to be.
+    pinched: f64,
+    /// What sticks and drags ask for in the step to come.
+    steering: Steering,
     near_cap_m: Option<f64>,
 }
 
@@ -95,6 +100,8 @@ impl FlyCamera {
             held: HashSet::new(),
             looking: false,
             scroll_lines: 0.0,
+            pinched: 1.0,
+            steering: Steering::default(),
             near_cap_m: None,
         };
         camera.set_pose(pose);
@@ -174,6 +181,9 @@ impl FlyCamera {
                     self.pose.pitch_rad -= f64::from(dy) * LOOK_RAD_PER_PIXEL;
                 }
                 InputEvent::Scroll { dy, .. } => self.scroll_lines += f64::from(dy),
+                InputEvent::Pinch { scale } if scale.is_finite() && scale > 0.0 => {
+                    self.pinched /= f64::from(scale);
+                }
                 InputEvent::Focus { focused: false } => {
                     self.held.clear();
                     self.looking = false;
@@ -181,6 +191,12 @@ impl FlyCamera {
                 _ => {}
             }
         }
+    }
+
+    /// Tells the camera what sticks and drags ask for in the step that comes
+    /// next.
+    pub fn steer(&mut self, steering: Steering) {
+        self.steering = steering;
     }
 
     fn axis(&self, positive: &[Key], negative: &[Key]) -> f64 {
@@ -198,6 +214,9 @@ impl FlyCamera {
         } else {
             0.0
         };
+        let steering = std::mem::take(&mut self.steering);
+        self.pose.heading_rad += steering.turn_rad;
+        self.pose.pitch_rad += steering.tilt_rad;
         let turn = self.axis(&[Key::ArrowRight], &[Key::ArrowLeft]);
         let tilt = self.axis(&[Key::ArrowUp], &[Key::ArrowDown]);
         self.pose.heading_rad += turn * KEY_TURN_RAD_PER_S * seconds;
@@ -212,16 +231,32 @@ impl FlyCamera {
         let speed = (above * SPEED_PER_HEIGHT_PER_SECOND)
             .clamp(MIN_SPEED_M_PER_S, MAX_SPEED_M_PER_S)
             * boost;
-        let along = self.axis(&[Key::W], &[Key::S]);
-        let across = self.axis(&[Key::D], &[Key::A]);
-        let rise = self.axis(&[Key::E, Key::Space], &[Key::Q, Key::ControlLeft]);
+        let along = self.axis(&[Key::W], &[Key::S]) + f64::from(steering.forward);
+        let across = self.axis(&[Key::D], &[Key::A]) + f64::from(steering.right);
+        let rise = self.axis(&[Key::E, Key::Space], &[Key::Q, Key::ControlLeft])
+            + f64::from(steering.rise);
         let (frame, forward) = self.frame_and_forward();
         let right = forward
             .cross(frame.up)
             .try_normalize()
             .unwrap_or(frame.east);
         let step = (forward * along + right * across + frame.up * rise) * (speed * seconds);
-        let mut position = Geodetic::from_ecef(self.eye() + step);
+        // The ground is pulled along under a finger, as far as it would go
+        // looking straight down.
+        let (pulled_x, pulled_y) = steering.pulled;
+        let seen_m = 2.0 * above * (FOV_Y_RAD * 0.5).tan();
+        let ahead = right.cross(frame.up) * -1.0;
+        let pull = (ahead * f64::from(pulled_y) - right * f64::from(pulled_x)) * seen_m;
+        let mut position = Geodetic::from_ecef(self.eye() + step + pull);
+        if steering.pulled != (0.0, 0.0) {
+            // Along the ground, not off it where the globe curves away.
+            position.height_m = Geodetic::from_ecef(self.eye() + step).height_m;
+        }
+        if self.pinched != 1.0 {
+            let above = (position.height_m - ground).max(MIN_CLEARANCE_M);
+            position.height_m = ground + above * self.pinched;
+            self.pinched = 1.0;
+        }
         if self.scroll_lines != 0.0 {
             let above = (position.height_m - ground).max(MIN_CLEARANCE_M);
             position.height_m = ground + above * SCROLL_HEIGHT_FACTOR.powf(self.scroll_lines);
@@ -299,6 +334,37 @@ mod tests {
 
     fn pier(height_m: f64) -> CameraPose {
         CameraPose::from_degrees(34.0086, -118.4986, height_m, 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_finger_pulls_the_ground_and_a_pinch_comes_down() {
+        let mut camera =
+            FlyCamera::new(CameraPose::from_degrees(34.0, -118.5, 1_000.0, 0.0, -80.0));
+        // Pulled down the screen, what is farther north comes into view;
+        // pulled to the right, what is farther west.
+        camera.steer(Steering {
+            pulled: (0.1, 0.1),
+            ..Steering::default()
+        });
+        camera.advance(0.016, None);
+        let at = camera.pose().position;
+        assert!(at.latitude_rad > 34.0_f64.to_radians());
+        assert!(at.longitude_rad < -118.5_f64.to_radians());
+        assert!((at.height_m - 1_000.0).abs() < 1.0);
+        camera.apply_input(&[InputEvent::Pinch { scale: 2.0 }]);
+        camera.advance(0.016, None);
+        assert!((camera.pose().position.height_m - 500.0).abs() < 1.0);
+        // A stick flies it, and what it asked for is used once.
+        camera.steer(Steering {
+            forward: 1.0,
+            turn_rad: 0.2,
+            ..Steering::default()
+        });
+        camera.advance(0.1, None);
+        assert!((camera.pose().heading_rad - 0.2).abs() < 1e-9);
+        let still = camera.pose();
+        camera.advance(0.1, None);
+        assert!(camera.eye().distance(still.position.to_ecef()) < 1e-6);
     }
 
     #[test]

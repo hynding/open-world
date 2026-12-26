@@ -7,7 +7,7 @@
 
 mod input;
 
-pub use input::{GamepadAxis, GamepadButton, InputEvent, Key, PointerButton};
+pub use input::{GamepadAxis, GamepadButton, InputEvent, Key, PointerButton, TouchPhase};
 
 use std::fmt;
 
