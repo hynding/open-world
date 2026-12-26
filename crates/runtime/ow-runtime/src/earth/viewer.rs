@@ -1860,8 +1860,13 @@ impl ClientModule for EarthViewer {
             weather,
             light.sun_elevation_rad,
         );
-        self.hoses
-            .update(context.ports, context.snapshot, eye, self.viewed_seconds);
+        self.hoses.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            self.viewed_seconds,
+            light.sun_elevation_rad,
+        );
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

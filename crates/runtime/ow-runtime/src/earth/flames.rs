@@ -88,7 +88,7 @@ fn rng_of(fire: &Fire) -> SeededRng {
 type Piece = (f32, MeshData);
 
 /// The two ways across a piece at `at` that faces an eye at `eye`: to its right and up.
-fn across(at: Vec3, eye: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn across(at: Vec3, eye: Vec3) -> (Vec3, Vec3) {
     let towards = (eye - at).normalize_or(Vec3::Z);
     let right = Vec3::Y.cross(towards).normalize_or(Vec3::X);
     (right, towards.cross(right))
@@ -142,7 +142,7 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
 }
 
 /// How light smoke is with the sun so high, in radians, as a share of by day.
-fn lit(sun_rad: f64) -> f32 {
+pub(crate) fn lit(sun_rad: f64) -> f32 {
     let (night, day) = NIGHT_TO_DAY_RAD;
     let share = ((sun_rad - night) / (day - night)).clamp(0.0, 1.0) as f32;
     NIGHT_SHARE + (1.0 - NIGHT_SHARE) * share
