@@ -1,6 +1,7 @@
 //! A flock or a pod moving together.
 
 use crate::Species;
+use crate::species::Leaps;
 use ow_math::{DVec3, SeededRng};
 
 /// How near another animal must be to be kept away from, as a multiple
@@ -40,6 +41,19 @@ const CLIMBS_SHARE: f64 = 0.6;
 /// Where in its rhythm a dolphin is held while it flees: down.
 const DIVED_PHASE: f64 = 0.6;
 
+/// How fast things fall, in metres per second squared.
+const GRAVITY_M_S2: f64 = 9.81;
+
+/// A leap out of the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Leap {
+    /// How long it has gone on, and how long it takes, in seconds.
+    been_s: f64,
+    takes_s: f64,
+    /// How deep it began, in metres above the water: less than nothing.
+    from_m: f64,
+}
+
 /// One animal of a group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Animal {
@@ -53,6 +67,10 @@ pub struct Animal {
     phase: f64,
     /// How steeply one that swims comes up, in radians.
     tilt_rad: f64,
+    /// The leap it is in, if it is.
+    leap: Option<Leap>,
+    /// Whether it leapt when it last came up.
+    leapt: bool,
     /// The compass direction it faces while it stands, in radians.
     pub(crate) facing_rad: f64,
     /// How much longer it flees, in seconds, and which way.
@@ -82,6 +100,23 @@ impl Animal {
         self.velocity
             .y
             .atan2(self.velocity.x.hypot(self.velocity.z).max(1e-6))
+    }
+
+    /// True while it is on its way out of the water and back in one leap.
+    pub fn is_leaping(&self) -> bool {
+        self.leap.is_some()
+    }
+
+    /// Goes on with a leap for `dt` seconds.
+    fn leaps_on(&mut self, dt: f64, mut leap: Leap, how: &Leaps) {
+        leap.been_s += dt;
+        let share = (leap.been_s / leap.takes_s).min(1.0);
+        // Thrown up, and falling back as anything does.
+        let up = 1.0 - (2.0 * share - 1.0).powi(2);
+        self.position.y = leap.from_m + (how.peak_m - leap.from_m) * up;
+        let turned = share * share * (3.0 - 2.0 * share);
+        self.tilt_rad = how.up_rad - (how.up_rad + how.down_rad) * turned;
+        self.leap = (share < 1.0).then_some(leap);
     }
 
     /// Sets it fleeing `away` over the ground, for as long as a fright lasts.
@@ -165,6 +200,8 @@ impl Group {
                     velocity: DVec3::new(wobble.sin(), 0.0, -wobble.cos()) * cruise,
                     phase: rng.next_f64(),
                     tilt_rad: 0.0,
+                    leap: None,
+                    leapt: false,
                     facing_rad: wobble,
                     fright_s: 0.0,
                     away: DVec3::ZERO,
@@ -303,9 +340,37 @@ impl Group {
             if species.swims() {
                 // They roll up to breathe and back down.
                 let (every_s, surfacing_m) = species.surfacing();
+                let how = species.leaps();
+                if let (Some(leap), Some(how)) = (animal.leap, how) {
+                    let level = flat(animal.velocity).normalize_or(DVec3::X);
+                    animal.position += level * ((how.along_m_s - cruise) * dt);
+                    animal.velocity.y = 0.0;
+                    animal.leaps_on(dt, leap, &how);
+                    continue;
+                }
                 let depth = animal.position.y.clamp(low, high);
                 let was_m = before.get(index).map_or(depth, |was| was.position.y);
-                animal.phase = (animal.phase + dt / every_s).fract();
+                animal.phase += dt / every_s;
+                if animal.phase >= 1.0 {
+                    animal.phase = animal.phase.fract();
+                    // It comes up again, and may do so in a leap.
+                    animal.leapt = how.filter(|_| animal.fright_s <= 0.0).is_some_and(|how| {
+                        let from_m = was_m.min(high);
+                        let rises_m = how.peak_m - from_m;
+                        let is_leap =
+                            self.rng
+                                .chance(if animal.leapt { how.again } else { how.chance });
+                        animal.leap = is_leap.then_some(Leap {
+                            been_s: 0.0,
+                            takes_s: 2.0 * (2.0 * rises_m / GRAVITY_M_S2).sqrt(),
+                            from_m,
+                        });
+                        is_leap
+                    });
+                    if animal.leapt {
+                        continue;
+                    }
+                }
                 let up = (animal.phase * std::f64::consts::TAU)
                     .sin()
                     .max(0.0)
@@ -340,6 +405,39 @@ mod tests {
         let c = fly(Species::Gull, 6, 30.0, DVec3::ZERO);
         assert_eq!(a, b);
         assert_ne!(a.animals, c.animals);
+    }
+
+    #[test]
+    fn whales_and_dolphins_leap_now_and_then_and_sharks_never_do() {
+        for (species, over_m) in [
+            (Species::GrayWhale, Some(2.0)),
+            (Species::Dolphin, Some(1.5)),
+            (Species::WhiteShark, None),
+        ] {
+            // Under way: at first each is put somewhere in its rhythm.
+            let mut group = fly(species, 3, 1.0, DVec3::ZERO);
+            let (mut leaps, mut highest, mut quickest) = (0, f64::MIN, 0.0_f64);
+            let mut before = group.animals.clone();
+            for _ in 0..(1_800 * 30) {
+                group.step(1.0 / 30.0, DVec3::ZERO);
+                for (now, was) in group.animals.iter().zip(&before) {
+                    leaps += u32::from(now.is_leaping() && !was.is_leaping());
+                    highest = highest.max(now.position.y);
+                    quickest = quickest.max((now.position.y - was.position.y).abs() * 30.0);
+                }
+                before.clone_from(&group.animals);
+            }
+            assert_eq!(
+                leaps > 0,
+                over_m.is_some(),
+                "{species:?} leapt {leaps} times"
+            );
+            assert!(leaps < 200, "{species:?} leapt {leaps} times");
+            if let Some(over_m) = over_m {
+                assert!(highest > over_m, "{species:?} came {highest} m up");
+            }
+            assert!(quickest < 14.0, "{species:?} went up at {quickest} m/s");
+        }
     }
 
     #[test]
@@ -403,7 +501,11 @@ mod tests {
         for _ in 0..(60 * 60) {
             pod.step(1.0 / 60.0, DVec3::new(15.0, 0.0, 0.0));
             for animal in &pod.animals {
-                highest = highest.max(animal.position.y);
+                if animal.is_leaping() {
+                    assert!(animal.position.y < 2.0, "{animal:?}");
+                } else {
+                    highest = highest.max(animal.position.y);
+                }
                 lowest = lowest.min(animal.position.y);
             }
         }

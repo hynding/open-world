@@ -5,6 +5,8 @@
 //! runs outward as it is left behind. A fleck lies on the swell, grows as it
 //! spreads and shrinks to nothing. They are drawn whole, not see-through, so
 //! that they need no place in the order see-through water is drawn in.
+//! An animal that leaps out of the water throws up a splash where it leaves it and
+//! a larger one where it falls back, whose drops fly up and come down.
 //! Nothing of this is sent: it follows from where the boats are.
 
 use crate::ClientPorts;
@@ -40,6 +42,19 @@ const BEHIND: usize = 28;
 /// The most flecks one boat has, and the most sets it leaves in one frame.
 const FLECKS: usize = 1_600;
 const SETS_IN_FRAME: usize = 40;
+/// The slowest an animal goes up or down through the surface that throws up a
+/// splash, in metres per second.
+const SPLASH_FROM_M_S: f64 = 2.5;
+/// How many drops a splash has, and how many more for each metre of the animal.
+const SPLASH_DROPS: (f32, f32) = (40.0, 45.0);
+/// How high the highest of them fly, as a share of the animal's length, and how
+/// much larger they are for each metre of it.
+const SPLASH_HIGH: f32 = 0.24;
+const SPLASH_LARGER_PER_M: f32 = 0.13;
+/// How much of a splash there is where it comes out, against where it falls in.
+const COMING_OUT: f32 = 0.35;
+/// How fast things fall, in metres per second squared.
+const GRAVITY_M_S2: f32 = 9.81;
 /// How large the foam of an animal is, against its body.
 const SWIMMER_FOAM: f32 = 0.35;
 /// How long a fleck of the trail and one of the lines from the bow last, in
@@ -74,6 +89,9 @@ struct Fleck {
     on_map: (f64, f64),
     /// How it is thrown outward, in metres per second.
     drift: Vec3,
+    /// How fast it is thrown up, in metres per second; 0 for one that lies on the
+    /// water.
+    up_m_s: f32,
     /// Its age, how long it lasts and how large it gets.
     age_s: f32,
     lasts_s: f32,
@@ -87,6 +105,21 @@ impl Fleck {
     fn radius_m(&self) -> f32 {
         let share = (self.age_s / self.lasts_s).clamp(0.0, 1.0);
         self.size_m * (0.7 + self.age_s).min(1.0) * (1.0 - share * share)
+    }
+
+    /// How high it flies over the water by now, in metres.
+    fn flies_m(&self) -> f32 {
+        (self.up_m_s * self.age_s - 0.5 * GRAVITY_M_S2 * self.age_s * self.age_s).max(0.0)
+    }
+
+    /// How far it has been thrown outward by now, for each metre per second it was
+    /// thrown with, in seconds.
+    fn gone_s(&self) -> f32 {
+        if self.up_m_s > 0.0 {
+            self.age_s
+        } else {
+            OUTWARD_S * (1.0 - (-self.age_s / OUTWARD_S).exp())
+        }
     }
 }
 
@@ -116,6 +149,8 @@ struct Hull {
     id: NetId,
     at: Transform,
     size: Vec3,
+    /// How long one that leaps is, in metres; 0 for all else.
+    leaper_m: f32,
 }
 
 /// The step a glow from 0 to 1 is drawn at.
@@ -141,6 +176,7 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
                     id: entity.id,
                     at: entity.transform,
                     size,
+                    leaper_m: 0.0,
                 },
             )),
             _ => None,
@@ -167,6 +203,11 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
                     id: entity.id,
                     at: entity.transform,
                     size: size * SWIMMER_FOAM,
+                    leaper_m: if matches!(kind, StandIn::Dolphin | StandIn::Whale) {
+                        size.z
+                    } else {
+                        0.0
+                    },
                 },
             ))
         }))
@@ -253,6 +294,49 @@ impl Wake {
         self.came_m = left_m.min(apart_m);
     }
 
+    /// Throws up a splash if an animal goes through the surface of a sea that stands
+    /// at `level_m`. Call before [`Wake::follows`].
+    fn splashes(&mut self, hull: &Hull, level_m: f64, dt: f32) {
+        let height_m = |at: DVec3| Geodetic::from_ecef(at).height_m - level_m;
+        let (was_m, is_m) = (height_m(self.was), height_m(hull.at.translation));
+        let falls_m_s = (was_m - is_m) / f64::from(dt.max(1e-3));
+        let goes_through = (was_m > 0.0) != (is_m > 0.0) && falls_m_s.abs() > SPLASH_FROM_M_S;
+        let was_put_there = self.was.distance(hull.at.translation) > PUT_THERE_M;
+        if hull.leaper_m <= 0.0 || !goes_through || was_put_there {
+            return;
+        }
+        let much = if falls_m_s > 0.0 { 1.0 } else { COMING_OUT };
+        let frame = LocalFrame::at(Geodetic::from_ecef(hull.at.translation));
+        let ahead = hull.at.rotation.rotate(-Vec3::Z).as_dvec3();
+        let ahead = ahead - frame.up * ahead.dot(frame.up);
+        let fastest = (2.0 * GRAVITY_M_S2 * SPLASH_HIGH * hull.leaper_m * much).sqrt();
+        let larger = 1.0 + SPLASH_LARGER_PER_M * hull.leaper_m;
+        let drops = (SPLASH_DROPS.0 + SPLASH_DROPS.1 * hull.leaper_m) * much;
+        for _ in 0..drops as u32 {
+            let turn = f64::from(self.share()) * std::f64::consts::TAU;
+            let out = frame.east * turn.cos() + frame.north * turn.sin();
+            // From along its body, outward and up.
+            let along_m = f64::from((self.share() - 0.5) * hull.leaper_m * 0.6);
+            let from = hull.at.translation
+                + ahead * along_m
+                + out * f64::from(hull.leaper_m * 0.12 * self.share());
+            let up_m_s = fastest * (0.25 + 0.75 * self.share());
+            let drift = out.as_vec3() * (up_m_s * (0.15 + 0.4 * self.share()));
+            self.throw(from, drift, 1.0, 1.0, 0.0);
+            if let Some(drop) = self.flecks.back_mut() {
+                drop.up_m_s = up_m_s;
+                drop.lasts_s = 2.0 * up_m_s / GRAVITY_M_S2;
+                drop.size_m *= larger * 0.6;
+            }
+            // And foam that stays on the water.
+            let lasts = self.share();
+            self.throw(from, drift * 0.3, TRAIL_S * lasts, 1.0, 0.0);
+            if let Some(fleck) = self.flecks.back_mut() {
+                fleck.size_m *= larger;
+            }
+        }
+    }
+
     /// A random share, 0 to 1.
     fn share(&mut self) -> f32 {
         self.rng.next_f64() as f32
@@ -273,6 +357,7 @@ impl Wake {
             at: level.to_ecef(),
             on_map: sea_map(level),
             drift: drift * (0.8 + 0.4 * self.share()),
+            up_m_s: 0.0,
             age_s,
             lasts_s: lasts_s * (0.4 + 0.6 * white) * (0.7 + 0.3 * self.share()),
             size_m,
@@ -282,8 +367,8 @@ impl Wake {
     }
 
     /// The foam as one mesh round `middle`, lying on `sea` as it is at
-    /// `seconds`.
-    fn mesh(&self, middle: &LocalFrame, sea: &Ocean, seconds: f64) -> MeshData {
+    /// `seconds`. What flies is drawn as `eye` sees it.
+    fn mesh(&self, middle: &LocalFrame, sea: &Ocean, seconds: f64, eye: DVec3) -> MeshData {
         let mut mesh = MeshData::default();
         let (east, up, north) = (
             middle.east.as_vec3(),
@@ -292,9 +377,18 @@ impl Wake {
         );
         for fleck in &self.flecks {
             let height_m = sea.height_m(fleck.on_map.0, fleck.on_map.1, seconds) + OVER_M;
-            let gone_s = OUTWARD_S * (1.0 - (-fleck.age_s / OUTWARD_S).exp());
-            let at =
-                (fleck.at - middle.origin).as_vec3() + up * height_m as f32 + fleck.drift * gone_s;
+            let at = (fleck.at - middle.origin).as_vec3()
+                + up * (height_m as f32 + fleck.flies_m())
+                + fleck.drift * fleck.gone_s();
+            // One on the water lies flat, and one that flies stands to the eye.
+            let (east, north, up) = if fleck.up_m_s > 0.0 {
+                let to_eye = (eye - middle.origin).as_vec3() - at;
+                let aside = up.cross(to_eye).normalize_or(east);
+                let toward = aside.cross(up);
+                (aside, up, toward)
+            } else {
+                (east, north, up)
+            };
             let radius_m = fleck.radius_m();
             let first = mesh.positions.len() as u32;
             for corner in 0..CORNERS {
@@ -341,10 +435,9 @@ impl WakeLayer {
         }
         let hulls = hulls(snapshot, eye, level_m, glow_step(glow) > 0);
         for hull in &hulls {
-            self.wakes
-                .entry(hull.id)
-                .or_insert_with(|| Wake::new(hull))
-                .follows(hull, dt);
+            let wake = self.wakes.entry(hull.id).or_insert_with(|| Wake::new(hull));
+            wake.splashes(hull, level_m, dt);
+            wake.follows(hull, dt);
         }
         // A boat that has gone out of sight leaves its foam to fade.
         self.wakes.retain(|id, wake| {
@@ -368,7 +461,7 @@ impl WakeLayer {
                 continue;
             };
             let middle = LocalFrame::at(Geodetic::from_ecef(newest.at));
-            let mesh = wake.mesh(&middle, &ocean, sea.seconds);
+            let mesh = wake.mesh(&middle, &ocean, sea.seconds, eye);
             let step = glow_step(glow);
             let material = match self.materials.get(&step) {
                 Some(material) => *material,
@@ -467,7 +560,7 @@ mod tests {
         let middle = LocalFrame::at(Geodetic::from_ecef(start.origin));
         let mut ocean = Ocean::calm(0.0);
         ocean.waves = waves(&swell_trains(), 0.6);
-        let mesh = wake.mesh(&middle, &ocean, 0.0);
+        let mesh = wake.mesh(&middle, &ocean, 0.0, DVec3::ZERO);
         let places: Vec<DVec3> = mesh
             .positions
             .iter()
@@ -482,5 +575,31 @@ mod tests {
         }
         assert!(layer.wakes[&NetId(7)].flecks.is_empty());
         assert!(layer.wakes[&NetId(7)].drawn.is_none());
+    }
+
+    #[test]
+    fn a_whale_that_falls_back_throws_up_a_splash() {
+        let hull = |height_m: f64| Hull {
+            id: NetId(3),
+            at: upright(Geodetic::from_degrees(34.0, -118.52, height_m)),
+            size: Vec3::new(5.0, 2.6, 12.5) * SWIMMER_FOAM,
+            leaper_m: 12.5,
+        };
+        let mut wake = Wake::new(&hull(2.0));
+        wake.splashes(&hull(0.4), 0.0, 0.2);
+        assert!(wake.flecks.is_empty(), "it is still over the water");
+        wake.follows(&hull(0.4), 0.2);
+        wake.splashes(&hull(-0.9), 0.0, 0.2);
+        let drops = wake
+            .flecks
+            .iter()
+            .filter(|fleck| fleck.up_m_s > 0.0)
+            .count();
+        assert!(drops > 400, "{drops}");
+        wake.ages(0.4);
+        let highest = wake.flecks.iter().map(Fleck::flies_m).fold(0.0, f32::max);
+        assert!((1.5..3.2).contains(&highest), "{highest} m high");
+        wake.ages(1.8);
+        assert!(wake.flecks.iter().all(|fleck| fleck.up_m_s <= 0.0));
     }
 }

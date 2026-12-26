@@ -22,6 +22,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 use ow_wildlife::{Group, Habitat, Species, WildlifeRules};
 use std::collections::BTreeMap;
 
@@ -118,6 +119,8 @@ pub(super) struct Wildlife {
     told: String,
     /// How many animals vehicles have hit in this session.
     struck: u32,
+    /// How many leaps out of the water there were.
+    leaps: u32,
 }
 
 /// How the animals of a session are, kept as a resource of the server's
@@ -131,6 +134,8 @@ pub struct WildlifeWatch {
     pub solid: usize,
     /// How many times a vehicle has hit one in this session.
     pub struck: u32,
+    /// How many times one has leapt out of the water and fallen back.
+    pub leaps: u32,
 }
 
 /// The parts of an animal of a species.
@@ -191,6 +196,7 @@ impl Wildlife {
             since_looked: LOOK_EVERY_TICKS,
             told: String::new(),
             struck: 0,
+            leaps: 0,
         }
     }
 
@@ -212,6 +218,7 @@ impl Wildlife {
                 .collect(),
             solid: beasts().filter(|beast| beast.body.is_some()).count(),
             struck: self.struck,
+            leaps: self.leaps,
         }
     }
 
@@ -608,6 +615,23 @@ impl PlayServer {
 
             let before = unit.group.animals.clone();
             unit.group.step(dt, wind);
+            for ((animal, was), beast) in unit.group.animals.iter().zip(&before).zip(&unit.beasts) {
+                let at = beast.place.to_ecef();
+                if animal.is_leaping() && !was.is_leaping() && species == Species::GrayWhale {
+                    let away_m = players
+                        .iter()
+                        .map(|(player, _)| player.distance(at))
+                        .fold(f64::MAX, f64::min);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        &format!("a gray whale leaps out of the water {away_m:.0} m from a player"),
+                    );
+                } else if was.is_leaping() && !animal.is_leaping() {
+                    self.wildlife.leaps += 1;
+                    self.noise.make(NoiseKind::Splash, at, 0.0);
+                }
+            }
             for ((animal, was), beast) in unit
                 .group
                 .animals

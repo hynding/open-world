@@ -61,6 +61,23 @@ pub enum Species {
     WhiteShark,
 }
 
+/// How a species leaps out of the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Leaps {
+    /// The share of the times it comes up that it leaps, and the share of its
+    /// leaps after which it leaps again.
+    pub(crate) chance: f64,
+    pub(crate) again: f64,
+    /// How far above the water its underside is at the top, in metres.
+    pub(crate) peak_m: f64,
+    /// How fast it goes along meanwhile, in metres per second.
+    pub(crate) along_m_s: f64,
+    /// How steeply it comes out, nose up, and falls back, nose down, in radians. A
+    /// whale falls on its side.
+    pub(crate) up_rad: f64,
+    pub(crate) down_rad: f64,
+}
+
 /// How many days a year has.
 const YEAR_DAYS: f64 = 365.2425;
 /// How long a species takes to arrive or to leave, in days.
@@ -353,6 +370,30 @@ impl Species {
             Species::SeaLion => (16.0, -0.35),
             Species::WhiteShark => (30.0, -0.66),
             _ => (9.0, 0.35),
+        }
+    }
+
+    /// How it leaps out of the water now and then instead of only coming up to
+    /// breathe; nothing for one that does not.
+    pub(crate) fn leaps(self) -> Option<Leaps> {
+        match self {
+            Species::GrayWhale => Some(Leaps {
+                chance: 0.1,
+                again: 0.55,
+                peak_m: 2.6,
+                along_m_s: 3.0,
+                up_rad: 1.05,
+                down_rad: 0.1,
+            }),
+            Species::Dolphin => Some(Leaps {
+                chance: 0.06,
+                again: 0.35,
+                peak_m: 1.9,
+                along_m_s: 5.5,
+                up_rad: 0.95,
+                down_rad: 0.95,
+            }),
+            _ => None,
         }
     }
 
