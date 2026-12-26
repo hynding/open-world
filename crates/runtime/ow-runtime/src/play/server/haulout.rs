@@ -238,7 +238,7 @@ impl PlayServer {
                 Severity::Info,
                 "play",
                 &format!(
-                    "{} sea lions lie on the sand {away_m:.0} m from a player, at {:.6}, {:.6}",
+                    "sea lions on the sand {away_m:.0} m from a player: {}, at {:.6}, {:.6}",
                     baskers.len(),
                     bed.latitude_rad.to_degrees(),
                     bed.longitude_rad.to_degrees()

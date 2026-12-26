@@ -626,7 +626,12 @@ impl PlayServer {
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
-                        &format!("a gray whale leaps out of the water {away_m:.0} m from a player"),
+                        &format!(
+                            "a gray whale leaps out of the water {away_m:.0} m from a player, \
+                             at {:.6}, {:.6}",
+                            beast.place.latitude_rad.to_degrees(),
+                            beast.place.longitude_rad.to_degrees()
+                        ),
                     );
                 } else if was.is_leaping() && !animal.is_leaping() {
                     self.wildlife.leaps += 1;
