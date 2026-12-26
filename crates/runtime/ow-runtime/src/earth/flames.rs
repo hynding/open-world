@@ -50,6 +50,10 @@ const PUFF_SHARE: (f32, f32) = (0.6, 1.9);
 /// hides.
 const SMOKE: f32 = 0.1;
 const SMOKE_HIDES: f32 = 0.7;
+/// How light smoke is at night, as a share of by day, and how high the sun is when
+/// it is night and when it is day, in radians.
+const NIGHT_SHARE: f32 = 0.12;
+const NIGHT_TO_DAY_RAD: (f64, f64) = (-0.12, 0.12);
 
 /// A tree on fire, as it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,8 +141,15 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
     (0..TONGUES).map(one).collect()
 }
 
-/// The smoke over a crown, in the same axes.
-fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
+/// How light smoke is with the sun so high, in radians, as a share of by day.
+fn lit(sun_rad: f64) -> f32 {
+    let (night, day) = NIGHT_TO_DAY_RAD;
+    let share = ((sun_rad - night) / (day - night)).clamp(0.0, 1.0) as f32;
+    NIGHT_SHARE + (1.0 - NIGHT_SHARE) * share
+}
+
+/// The smoke over a crown, in the same axes, `lit` as a share of by day.
+fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piece> {
     let mut rng = rng_of(fire).fork(1);
     let radius = fire.radius_m;
     let one = |number| {
@@ -151,7 +162,7 @@ fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
             + wind * (DRIFTS_SHARE * gone_s);
         let size = radius * (PUFF_SHARE.0 + (PUFF_SHARE.1 - PUFF_SHARE.0) * age.sqrt());
         let hides = SMOKE_HIDES * (1.0 - age).powf(1.5) * (age * 12.0).min(1.0);
-        let grey = SMOKE * (0.7 + 0.6 * share()) * (1.0 + age);
+        let grey = lit * SMOKE * (0.7 + 0.6 * share()) * (1.0 + age);
         let (right, up) = across(at, eye);
         let mut mesh = MeshData::default();
         mesh.positions.push(at.to_array());
@@ -205,7 +216,8 @@ impl FlameLayer {
         self.material
     }
 
-    /// Shows `fires` near `eye` as they are `seconds` after the start in a weather.
+    /// Shows `fires` near `eye` as they are `seconds` after the start in a weather,
+    /// with the sun `sun_rad` up, in radians.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
@@ -213,6 +225,7 @@ impl FlameLayer {
         eye: DVec3,
         seconds: f64,
         weather: Option<&Weather>,
+        sun_rad: f64,
     ) {
         let render = ports.render.as_mut();
         for (mesh, instance) in self.drawn.drain(..) {
@@ -244,7 +257,7 @@ impl FlameLayer {
             let at = Transform::from_translation(frame.origin)
                 .with_rotation(frame.orientation().as_quat());
             let from = frame.to_local(eye).as_vec3();
-            let mut pieces = smoke(&fire, from, wind, seconds);
+            let mut pieces = smoke(&fire, from, wind, seconds, lit(sun_rad));
             pieces.extend(flames(&fire, from, wind, seconds));
             let Ok(mesh) = render.create_mesh(as_one(pieces)) else {
                 continue;
@@ -282,7 +295,7 @@ mod tests {
                 let away = Vec3::from_array(*at).length();
                 assert!(away < 8.0, "a flame {away} m from the crown");
             }
-            let smoke = as_one(smoke(&fire(0.0), eye, wind, seconds));
+            let smoke = as_one(smoke(&fire(0.0), eye, wind, seconds, 1.0));
             let most = |axis: usize| {
                 smoke
                     .positions
@@ -301,9 +314,9 @@ mod tests {
         let mut layer = FlameLayer::default();
         let fires: Vec<Fire> = (0..20).map(|number| fire(f64::from(number))).collect();
         let eye = fires[0].crown;
-        layer.update(&mut ports, &fires, eye, 1.0, None);
+        layer.update(&mut ports, &fires, eye, 1.0, None, 0.5);
         assert_eq!(layer.drawn.len(), MOST_FIRES);
-        layer.update(&mut ports, &[], eye, 1.1, None);
+        layer.update(&mut ports, &[], eye, 1.1, None, 0.5);
         assert!(layer.drawn.is_empty());
     }
 }

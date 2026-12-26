@@ -1858,6 +1858,7 @@ impl ClientModule for EarthViewer {
             eye,
             self.viewed_seconds,
             weather,
+            light.sun_elevation_rad,
         );
         self.hoses
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
