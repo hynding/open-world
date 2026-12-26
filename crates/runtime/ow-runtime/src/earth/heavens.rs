@@ -392,8 +392,11 @@ fn sun_mesh(light: &SkyLight, air: f64, cloud: f64) -> MeshData {
 }
 
 /// The moon where it stands before the sun, as dark as the sky round them, and the
-/// sun's own glow when it covers all of it. `radius` is that of the moon, in radians.
-fn push_before_sun(mesh: &mut MeshData, light: &SkyLight, radius: f32, up: DVec3, cloud: f64) {
+/// sun's own glow when it covers all of it, from an eye in Earth-centred metres.
+fn push_before_sun(mesh: &mut MeshData, time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) {
+    let away_m = moon(time).position.distance(eye).max(1.0);
+    let radius = (MOON_RADIUS_M / away_m) as f32;
+    let up = Geodetic::from_ecef(eye).up();
     let sun = light.sun_direction.as_vec3();
     let toward = light.moon_direction.as_vec3();
     let (right, above) = across(light.moon_direction);
@@ -411,7 +414,7 @@ fn push_before_sun(mesh: &mut MeshData, light: &SkyLight, radius: f32, up: DVec3
         );
     }
     let [red, green, blue] = light.sky_toward(light.moon_direction, up, 1.0 - cloud);
-    let color = [red, green, blue, clear];
+    let color = [red, green, blue, 1.0];
     // Only what is before the sun is drawn: beside it the moon is as the sky.
     let edge = (SUN_RADIUS_RAD * 1.02) as f32;
     let corners: Vec<Vec3> = (0..BEFORE_SUN_ROUND)
@@ -449,6 +452,10 @@ fn moon_ground(x: f32, y: f32) -> f32 {
 fn moon_mesh(time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) -> MeshData {
     const RINGS: usize = 14;
     let mut mesh = MeshData::default();
+    if light.sun_covered > 0.0 {
+        // It is drawn with the sun, so that it is always in front of it.
+        return mesh;
+    }
     let now = moon(time);
     let away = now.position - eye;
     let toward = light.moon_direction;
@@ -478,11 +485,6 @@ fn moon_mesh(time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) -> MeshD
         ROUND,
         ([0.8, 0.86, 1.0], false),
     );
-    if light.sun_covered > 0.0 {
-        let up = Geodetic::from_ecef(eye).up();
-        push_before_sun(&mut mesh, light, radius, up, cloud);
-        return mesh;
-    }
     let far = toward;
     let toward = toward.as_vec3();
     // Its face, seen from the front, with the sun on it.
@@ -626,7 +628,10 @@ impl HeavensLayer {
         self.lights_for = Some((light.sun_direction, light.moon_direction, cloud, air));
         take_down(render, &mut self.sun);
         if is_up(light.sun_direction) {
-            let mesh = sun_mesh(light, air, cloud);
+            let mut mesh = sun_mesh(light, air, cloud);
+            if light.sun_covered > 0.0 {
+                push_before_sun(&mut mesh, time, looks.eye, light, cloud);
+            }
             self.sun = self
                 .put_up(render, mesh, round_eye, Layer::InTheSky)
                 .unwrap_or_default();
@@ -785,7 +790,9 @@ mod tests {
         let time = WorldTime::from_utc(2024, 4, 8, 18, 42, 30.0);
         let eye = Geodetic::from_degrees(32.78, -96.80, 150.0).to_ecef();
         let light = sky_light(time, eye);
-        let mesh = moon_mesh(time, eye, &light, 0.0);
+        assert!(moon_mesh(time, eye, &light, 0.0).indices.is_empty());
+        let mut mesh = MeshData::default();
+        push_before_sun(&mut mesh, time, eye, &light, 0.0);
         // The glow round it, and the moon itself, as dark as the sky.
         let glows = mesh.colors.iter().filter(|c| c[0] > 0.9).count();
         assert_eq!(glows, CORONA.len() * BEFORE_SUN_ROUND);
