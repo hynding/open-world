@@ -25,6 +25,9 @@ const RUNS_FROM_M_S: (f32, f32) = (1.9, 3.2);
 /// metres, and how far their feet step meanwhile, in radians for each metre.
 const PULLED_UP_M: f32 = 1.7;
 const CLIMBS_RAD_PER_M: f32 = 5.5;
+/// How fast the hands and feet go up a ladder: a turn is four rungs, in radians
+/// per metre.
+const RUNGS_RAD_PER_M: f32 = 5.2;
 
 /// How long a stride of two steps is at a standstill, how much longer it gets
 /// with speed, in metres per metre per second, and the longest there is.
@@ -364,6 +367,7 @@ impl Pose {
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
             StandIn::Climbing => Self::climbing(0.0),
+            StandIn::OnLadder => Self::on_ladder(0.0),
             StandIn::Vaulting => Self::vaulting(),
             StandIn::Kneeling => Self::kneeling(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
@@ -469,6 +473,28 @@ impl Pose {
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
         treads.toward(&crawls, lies)
+    }
+
+    /// On a ladder, `up_m` metres up from where they took it: a hand and the
+    /// other foot move at a time, two rungs each.
+    pub(crate) fn on_ladder(up_m: f32) -> Self {
+        let step = (up_m * RUNGS_RAD_PER_M).sin();
+        let side = |step: f32| Side {
+            hip_rad: 0.75 + 0.45 * step,
+            knee_rad: 1.15 + 0.6 * step,
+            spread_rad: 0.08,
+            foot_rad: 0.25,
+            shoulder_rad: 2.0 - 0.45 * step,
+            out_rad: 0.1,
+            elbow_rad: 0.9 + 0.35 * step,
+            in_rad: 0.1,
+        };
+        Self {
+            sides: [side(step), side(-step)],
+            leans_rad: 0.08,
+            hips_up_m: Some(HIPS_UP_M),
+            ..Self::default()
+        }
     }
 
     /// Someone who has come `up_m` metres up to an edge: the hands on it, first

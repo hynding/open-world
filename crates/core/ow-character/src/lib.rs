@@ -13,6 +13,7 @@
 mod camera;
 mod climb;
 mod handling;
+mod ladder;
 mod motor;
 mod rest;
 mod rope;
@@ -20,6 +21,7 @@ mod tuning;
 
 pub use camera::{CameraKind, CameraRig, RigView};
 pub use handling::HandlingRules;
+pub use ladder::Ladder;
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
 };

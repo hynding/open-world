@@ -39,6 +39,7 @@ mod handover;
 mod haul;
 mod kept;
 mod kerb;
+mod ladders;
 mod landmarks;
 mod medics;
 mod noise;
@@ -530,6 +531,8 @@ struct Around<'a> {
     /// Where the people who stand in a walker's way are, in
     /// Earth-centred metres.
     people: &'a [DVec3],
+    /// The ladders that are about.
+    ladders: &'a [ow_built::Ladder],
 }
 
 impl Around<'_> {
@@ -684,6 +687,10 @@ impl Surroundings for Around<'_> {
         Some(self.ocean.height_over_m(east, north, self.seconds, depth_m))
     }
 
+    fn ladder(&self, at: DVec3) -> Option<ow_character::Ladder> {
+        ladders::nearest(self.ladders, &self.frame, at)
+    }
+
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked> {
         let solid = self.sweep_solid(feet, motion);
         // Someone standing in the way: both are as wide as the rules say.
@@ -732,6 +739,7 @@ pub struct PlayServer {
     traffic: traffic::Traffic,
     trams: trams::Trams,
     pads: pads::Pads,
+    ladders: ladders::Ladders,
     scooters: scooters::Scooters,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
@@ -1013,6 +1021,7 @@ impl PlayServer {
             medics: medics::Medics::new(emergency_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
+            ladders: ladders::Ladders::default(),
             scooters: scooters::Scooters::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
@@ -2338,6 +2347,7 @@ impl PlayServer {
                     ignore: player.body,
                     rules: &rules,
                     people: &people_in_the_way,
+                    ladders: self.ladders.all(),
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -2542,7 +2552,9 @@ impl PlayServer {
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming
                     } else if player.character.mode == Mode::Climbing {
-                        if player.character.is_vaulting() {
+                        if player.character.is_on_ladder() {
+                            StandIn::OnLadder
+                        } else if player.character.is_vaulting() {
                             StandIn::Vaulting
                         } else {
                             StandIn::Climbing
@@ -2963,6 +2975,7 @@ impl ServerModule for PlayServer {
             self.step_bus_riders(&inputs, context);
         });
         context.timed("play.walk", |context| {
+            self.settle_ladders();
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
         });

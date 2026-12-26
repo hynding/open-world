@@ -108,6 +108,19 @@ impl Climb {
         })
     }
 
+    /// The step between a ladder and what it leads up to, either way: `go` metres
+    /// in `lasts_s` seconds, facing `way`.
+    pub(crate) fn at_the_top(go: DVec3, way: DVec3, lasts_s: f64) -> Self {
+        Self {
+            go,
+            way,
+            lasts_s,
+            for_s: 0.0,
+            is_vault: false,
+            is_over: false,
+        }
+    }
+
     /// How much higher its end is than its beginning, in metres.
     pub(crate) fn rise_m(&self) -> f64 {
         self.go.y
@@ -128,8 +141,14 @@ impl Climb {
             let share = share.clamp(0.0, 1.0);
             share * share * (3.0 - 2.0 * share)
         };
-        let up = eased(share / IS_UP_AT);
-        let over = eased((share - GOES_OVER_AT) / (1.0 - GOES_OVER_AT));
+        let first = eased(share / IS_UP_AT);
+        let then = eased((share - GOES_OVER_AT) / (1.0 - GOES_OVER_AT));
+        // Up and then over the edge, or over it and then down.
+        let (up, over) = if self.go.y >= 0.0 {
+            (first, then)
+        } else {
+            (then, first)
+        };
         flat(self.go) * over + DVec3::new(0.0, self.go.y * up, 0.0)
     }
 

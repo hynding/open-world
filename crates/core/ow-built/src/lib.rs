@@ -16,6 +16,7 @@ mod entrance;
 mod facade;
 mod fittings;
 mod interior;
+mod ladder;
 mod lights;
 mod mesh;
 mod pads;
@@ -36,6 +37,7 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use entrance::{HouseDoor, add_entrances, door_steps, house_doors};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
+pub use ladder::{Ladder, ladders};
 pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_meshes,

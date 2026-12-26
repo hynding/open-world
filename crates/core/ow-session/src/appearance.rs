@@ -184,11 +184,13 @@ pub enum StandIn {
     PoliceCarThere,
     /// A person on one knee, bent over something on the ground.
     Kneeling,
+    /// A person on a ladder, facing it, measured as they are standing.
+    OnLadder,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -246,6 +248,7 @@ impl StandIn {
         Self::PoliceCarHurrying,
         Self::PoliceCarThere,
         Self::Kneeling,
+        Self::OnLadder,
     ];
 }
 

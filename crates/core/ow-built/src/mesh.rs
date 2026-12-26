@@ -4,6 +4,7 @@ use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
 use crate::fittings::FittingKind;
 use crate::interior::furnish;
+use crate::ladder::add_ladders;
 use crate::pads::add_pads;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -1134,7 +1135,7 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
 /// The mesh of the buildings in a tile, each with the wall sections
 /// knocked out that `lost_walls` names, one bit a section, when asked
 /// with the building's place in the tile's list. The landing places on them
-/// and on the ground are drawn too.
+/// and on the ground are drawn too, and the ladders of piers.
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for part in 0..BUILDING_PARTS {
@@ -1159,6 +1160,7 @@ pub fn add_buildings_part(
     add_buildings(mesh, tile, until(part)..until(part + 1), lost_walls);
     if part + 1 == BUILDING_PARTS {
         add_pads(mesh, tile);
+        add_ladders(mesh, tile);
         mesh.bare_from_here();
     }
 }

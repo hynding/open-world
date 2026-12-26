@@ -35,6 +35,8 @@ rule_struct! {
         vault_height_m: 1.15,
         /// How fast someone climbs up to an edge, in metres per second.
         climb_speed_m_s: 1.7,
+        /// How fast someone goes up and down a ladder, in metres per second.
+        ladder_speed_m_s: 1.1,
         /// How far away something is that can be climbed, in metres.
         climb_reach_m: 0.6,
         /// The seconds of sprinting that a metre of climbing takes out of

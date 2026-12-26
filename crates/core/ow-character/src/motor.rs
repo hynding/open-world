@@ -2,6 +2,7 @@
 
 use crate::CharacterRules;
 use crate::climb::Climb;
+use crate::ladder::Ladder;
 use ow_math::{DVec3, Vec3};
 use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 
@@ -124,6 +125,11 @@ pub trait Surroundings {
     /// Sweeps the character's body from where its feet are along a sideways
     /// move and reports the first thing in the way.
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked>;
+
+    /// The nearest ladder within a few metres of a place, if there is one.
+    fn ladder(&self, _at: DVec3) -> Option<Ladder> {
+        None
+    }
 }
 
 /// The broad way a character is moving.
@@ -162,6 +168,8 @@ pub enum Gait {
     Dive,
     /// Climbing up an edge.
     Climb,
+    /// Going up or down a ladder, or holding on to it.
+    Ladder,
     /// Vaulting over something low.
     Vault,
 }
@@ -207,11 +215,13 @@ pub struct Character {
     /// Distance covered since the last footstep, in metres.
     stride_m: f64,
     /// True while the jump control has been held since the last jump.
-    jump_held: bool,
+    pub(crate) jump_held: bool,
     /// True from the moment stamina runs out until enough is won back.
     winded: bool,
     /// What is being climbed.
     pub(crate) climb: Option<Climb>,
+    /// Whether they are on a ladder, or will be once that is done.
+    pub(crate) on_ladder: bool,
 }
 
 /// The unit vector for a compass heading: north is -Z, east is +X.
@@ -275,7 +285,13 @@ impl Character {
             jump_held: false,
             winded: false,
             climb: None,
+            on_ladder: false,
         }
+    }
+
+    /// Whether they hang on a ladder, going up or down it or holding on.
+    pub fn is_on_ladder(&self) -> bool {
+        self.on_ladder && self.climb.is_none()
     }
 
     /// Whether something low is being gone over in one move.
@@ -317,6 +333,7 @@ impl Character {
         };
         if !self.is_alive() {
             self.mode = Mode::Falling;
+            self.on_ladder = false;
             return;
         }
         let went = climb.step(dt);
@@ -325,6 +342,10 @@ impl Character {
         self.turn_toward(climb.way, dt);
         if !climb.is_done() {
             self.climb = Some(climb);
+            return;
+        }
+        if self.on_ladder {
+            self.velocity = DVec3::ZERO;
             return;
         }
         // On over it at a run after a vault, or just onto it.
@@ -372,7 +393,7 @@ impl Character {
         }
     }
 
-    fn turn_toward(&mut self, direction: DVec3, dt: f64) {
+    pub(crate) fn turn_toward(&mut self, direction: DVec3, dt: f64) {
         if flat(direction).length() < MOVING_M_S {
             return;
         }
@@ -423,11 +444,14 @@ impl Character {
         }
         let sprinting = intent.sprint && !self.winded && wish.length() > WALK_STICK;
         let was = self.mode;
+        // Whoever was knocked off or taken away holds no ladder any more.
+        self.on_ladder &= self.mode == Mode::Climbing;
 
         // Deep enough in the water, the character floats whatever it was doing.
         if let Some(surface) = water {
             let float_depth = self.float_depth(rules);
             if self.mode != Mode::Swimming
+                && !self.on_ladder
                 && surface - ground.height_m > rules.swim_depth_m
                 && surface - self.position.y >= float_depth * 0.8
             {
@@ -439,6 +463,10 @@ impl Character {
             }
         }
 
+        let was_held = self.jump_held;
+        if self.is_alive() && !intent.jump {
+            self.takes_ladder(wish, world);
+        }
         if intent.jump && self.is_alive() {
             let presses = !self.jump_held;
             let may = match self.mode {
@@ -460,6 +488,9 @@ impl Character {
         }
 
         match self.mode {
+            Mode::Climbing if self.is_on_ladder() => {
+                self.go_on_ladder(dt_seconds, (intent, wish), rules, world, was_held);
+            }
             Mode::Climbing => self.climb_on(dt_seconds, wish, rules),
             Mode::OnFoot => self.walk(
                 dt_seconds, intent, wish, sprinting, rules, world, ground, water,
@@ -722,6 +753,7 @@ impl Character {
     fn gait(&self, rules: &CharacterRules, sprinting: bool) -> Gait {
         let speed = flat(self.velocity).length();
         match self.mode {
+            Mode::Climbing if self.is_on_ladder() => Gait::Ladder,
             Mode::Climbing if self.is_vaulting() => Gait::Vault,
             Mode::Climbing => Gait::Climb,
             Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,

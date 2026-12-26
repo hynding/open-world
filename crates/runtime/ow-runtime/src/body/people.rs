@@ -225,6 +225,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Dancing => Pose::dancing(turns_rad),
         StandIn::Climbing => Pose::climbing(turns_rad),
+        StandIn::OnLadder => Pose::on_ladder(turns_rad),
         StandIn::Vaulting => Pose::vaulting(),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
@@ -257,7 +258,10 @@ impl Drawn {
                 stride_m(self.speed_m_s)
             };
             let turns = along_m / stride * TAU;
-            self.turns_rad = if body.kind != StandIn::Climbing {
+            self.turns_rad = if body.kind == StandIn::OnLadder {
+                // How far up or down they have come, in metres.
+                self.turns_rad + went.dot(up) as f32
+            } else if body.kind != StandIn::Climbing {
                 (self.turns_rad + turns).rem_euclid(TAU)
             } else if self.body.kind == StandIn::Climbing {
                 // How far up they have come, in metres.
