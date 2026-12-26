@@ -19,6 +19,7 @@ mod surface;
 mod surge;
 mod swell;
 mod tide;
+mod tsunami;
 
 pub use buoyancy::{SEA_WATER_DENSITY_KG_M3, float_acceleration_m_s2, submerged_fraction};
 pub use chop::{Ripple, mean_square_slope, ripples};
@@ -29,3 +30,4 @@ pub use surface::{GRAVITY_M_S2, Ocean, Wave};
 pub use surge::{Surge, SurgeRules};
 pub use swell::{SeaRules, SwellTrain, room_for_waves_m, swell};
 pub use tide::{TideRules, tide_m};
+pub use tsunami::{Tsunami, TsunamiRules};

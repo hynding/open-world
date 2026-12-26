@@ -7,13 +7,16 @@
 //! runs further up the beach. The townspeople run when it begins. The players are told, and are shown the
 //! risen water as a sheet lying over the low ground around the first
 //! of them.
+//!
+//! A tsunami (`ow_ocean::Tsunami`) changes the sea's level in the same way, but
+//! everyone is warned a while before, and the sea draws back before each wave.
 
 use super::PlayServer;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{Transform, Vec3};
-use ow_ocean::{Surge, SurgeRules};
+use ow_ocean::{Surge, SurgeRules, Tsunami, TsunamiRules};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape};
 
@@ -39,6 +42,14 @@ pub struct Flood {
     pub metres: f64,
 }
 
+/// A request for a tsunami, put in the server's world as a resource by a tool or a
+/// check. It is taken on the next tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TsunamiWave {
+    /// How high the first wave is asked to come over the sea's level, in metres.
+    pub metres: f64,
+}
+
 /// What storm surges have done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -47,6 +58,8 @@ pub struct SurgeWatch {
     pub surges: u32,
     /// How far the sea stands over its level now, in metres.
     pub rise_m: f64,
+    /// How many tsunamis people have been warned of.
+    pub tsunamis: u32,
     /// How high the surge under way, or the last one, rises, in metres.
     pub peak_m: f64,
     /// Whether the risen water is shown to the players now.
@@ -55,10 +68,23 @@ pub struct SurgeWatch {
     pub people_ran: u32,
 }
 
-/// The storm surges of a session.
+/// Why the sea leaves its level.
+#[derive(Clone, Copy)]
+enum Moved {
+    Surge(Surge),
+    Tsunami(Tsunami),
+}
+
+/// The storm surges and tsunamis of a session.
 pub(super) struct Surges {
     pub(super) rules: SurgeRules,
-    now: Option<Surge>,
+    pub(super) tsunami_rules: TsunamiRules,
+    now: Option<Moved>,
+    /// The tsunami asked for: when people are warned, in seconds of play, and how high
+    /// it comes, in metres.
+    tsunami_due: Option<(f64, f64)>,
+    /// Whether people have run from the first wave.
+    has_begun: bool,
     /// The height a script has asked for, taken on the next tick.
     asked: Option<f64>,
     /// The sea's own level, to which it goes back, in metres.
@@ -68,10 +94,13 @@ pub(super) struct Surges {
 }
 
 impl Surges {
-    pub(super) fn new(rules: SurgeRules) -> Self {
+    pub(super) fn new(rules: SurgeRules, tsunami_rules: TsunamiRules) -> Self {
         Self {
             rules,
+            tsunami_rules,
             now: None,
+            tsunami_due: None,
+            has_begun: false,
             asked: None,
             level_m: 0.0,
             sheet: None,
@@ -89,6 +118,21 @@ impl Surges {
             return false;
         }
         self.asked = Some(metres);
+        true
+    }
+
+    /// Asks for people to be warned of a tsunami at a moment, in seconds of play.
+    /// Returns false when the sea is off its level or about to be, or the rules allow
+    /// none.
+    pub(super) fn ask_tsunami(&mut self, metres: f64, at_s: f64) -> bool {
+        if self.now.is_some()
+            || self.asked.is_some()
+            || self.tsunami_due.is_some()
+            || Tsunami::new(metres, at_s, &self.tsunami_rules).is_none()
+        {
+            return false;
+        }
+        self.tsunami_due = Some((at_s, metres));
         true
     }
 
@@ -121,7 +165,7 @@ impl PlayServer {
             && let Some(surge) = Surge::new(metres, seconds, &rules)
         {
             self.surges.level_m = self.config.ocean.mean_level_m;
-            self.surges.now = Some(surge);
+            self.surges.now = Some(Moved::Surge(surge));
             self.surges.watch.surges += 1;
             self.surges.watch.peak_m = surge.peak_m;
             let (_, ran) = self.town.shaken(false, true, RUN_SECONDS, context.world);
@@ -140,25 +184,47 @@ impl PlayServer {
                 seconds + TOLD_FOR_S,
             );
         }
-        let Some(surge) = self.surges.now else {
+        self.warn_of_tsunami(seconds, context);
+        let Some(moved) = self.surges.now else {
             return;
         };
-        let over = surge.is_over(seconds, &rules);
-        let rise = if over {
-            0.0
-        } else {
-            surge.rise_m(seconds, &rules)
+        let tsunami_rules = self.surges.tsunami_rules;
+        let (over, rise, peak_m) = match moved {
+            Moved::Surge(surge) => (
+                surge.is_over(seconds, &rules),
+                surge.rise_m(seconds, &rules),
+                surge.peak_m,
+            ),
+            Moved::Tsunami(tsunami) => (
+                tsunami.is_over(seconds, &tsunami_rules),
+                tsunami.rise_m(seconds, &tsunami_rules),
+                tsunami.peak_m,
+            ),
         };
+        let rise = if over { 0.0 } else { rise };
+        if let Moved::Tsunami(tsunami) = moved
+            && seconds >= tsunami.begins_s
+            && !self.surges.has_begun
+        {
+            self.surges.has_begun = true;
+            let (_, ran) = self.town.shaken(false, true, RUN_SECONDS, context.world);
+            self.surges.watch.people_ran = ran as u32;
+            self.tell_everyone(
+                "The sea is drawing back. Waves are coming.",
+                seconds + TOLD_FOR_S,
+            );
+        }
         self.config.ocean.mean_level_m = self.surges.level_m + rise;
         if over {
             self.surges.now = None;
+            let what = match moved {
+                Moved::Surge(_) => "storm surge",
+                Moved::Tsunami(_) => "tsunami",
+            };
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
-                &format!(
-                    "the storm surge is over: the sea stood {:.1} m over its level",
-                    surge.peak_m
-                ),
+                &format!("the {what} is over: the sea stood {peak_m:.1} m over its level"),
             );
             self.tell_everyone("The sea has gone back.", seconds + TOLD_FOR_S);
         }
@@ -210,5 +276,41 @@ impl PlayServer {
         self.surges.watch.rise_m = rise;
         self.surges.watch.shown = shown && self.surges.sheet.is_some();
         context.world.insert_resource(self.surges.watch);
+    }
+
+    /// Warns everyone of a tsunami that is asked for, once it is time.
+    fn warn_of_tsunami(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
+        if let Some(TsunamiWave { metres }) = context.world.remove_resource::<TsunamiWave>() {
+            self.surges.ask_tsunami(metres, seconds);
+        }
+        let rules = self.surges.tsunami_rules;
+        let is_time = |(at_s, _): &(f64, f64)| *at_s <= seconds;
+        if self.surges.now.is_some() || self.players.is_empty() {
+            return;
+        }
+        let due = self.surges.tsunami_due.take_if(|due| is_time(due));
+        let Some(tsunami) = due.and_then(|(_, metres)| Tsunami::new(metres, seconds, &rules))
+        else {
+            return;
+        };
+        self.surges.level_m = self.config.ocean.mean_level_m;
+        self.surges.now = Some(Moved::Tsunami(tsunami));
+        self.surges.has_begun = false;
+        self.surges.watch.tsunamis += 1;
+        self.surges.watch.peak_m = tsunami.peak_m;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a tsunami advisory: in {:.0} s the sea begins to rise, up to {:.1} m over \
+                 its level",
+                tsunami.begins_s - seconds,
+                tsunami.peak_m
+            ),
+        );
+        self.tell_everyone(
+            "Tsunami advisory: leave the beach and the water, and get to higher ground.",
+            seconds + TOLD_FOR_S * 2.0,
+        );
     }
 }

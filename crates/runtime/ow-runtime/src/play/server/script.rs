@@ -33,7 +33,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 39] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 40] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -109,6 +109,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 39] = [
     (
         "flood()",
         "how far the sea stands over its level, in metres",
+    ),
+    (
+        "tsunami(metres)",
+        "warns of a tsunami that comes up that far; false if the sea is off its level already or the rules have none",
     ),
     (
         "cut_power(seconds)",
@@ -259,6 +263,10 @@ impl ScriptHost for Host<'_> {
             "surge" => {
                 let metres = number(arguments, 0)?;
                 Bool(self.server.surges.ask(metres))
+            }
+            "tsunami" => {
+                let metres = number(arguments, 0)?;
+                Bool(self.server.surges.ask_tsunami(metres, 0.0))
             }
             "flood" => Float(self.server.surges.rise_m()),
             "cut_power" => {

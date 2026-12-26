@@ -2,12 +2,12 @@
 //!
 //! A player takes it out, reads the weather to come and the tides, and calls a cab.
 //! The cab takes them to the other end of the made-up coast for its fare. Someone
-//! short of money is not taken.
+//! short of money is not taken. After an earthquake there is no signal for a while.
 
 use super::town::choice_for;
 use super::town::choose;
 use super::{Coast, Session, expect};
-use crate::play::CabStop;
+use crate::play::{CabStop, Shake};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, PlayerStatus};
 
@@ -17,6 +17,9 @@ const STOP_M: (f64, f64) = (-250.0, 300.0);
 /// cents.
 const HAS_DOLLARS: f64 = 20.0;
 const LEAST_CENTS: i64 = 310;
+
+/// How long phones have no signal after the earthquake in the check, in seconds.
+const JAMMED_S: f64 = 3.0;
 
 /// What the check of the phone measured.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +43,7 @@ pub(super) fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Sessi
         config.cab_stops = vec![stop];
         let _ = config.rules.set("economy.starting_money", dollars);
         let _ = config.rules.set("ecology.plants", 0.0);
+        let _ = config.rules.set("signal.jammed_s", JAMMED_S);
     })?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
@@ -100,6 +104,16 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
     let offers = choose(&mut session, line)?;
     let line = choice_for(&offers, "The far end")?;
     has(&choose(&mut session, line)?, "You are short")?;
+    choose(&mut session, 9)?;
+
+    // After a strong earthquake nobody gets through for a while.
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server.world_mut().insert_resource(Shake { magnitude: 7.0 });
+    session.run("the ground shaking", 0.5)?;
+    has(&page(&mut session, "Weather")?, "no signal")?;
+    has(&page(&mut session, "cab")?, "no signal")?;
+    session.run("getting through again", JAMMED_S)?;
+    has(&page(&mut session, "Weather")?, "Now: ")?;
     frames += session.frames;
     Ok(PhoneReport {
         fare_cents,

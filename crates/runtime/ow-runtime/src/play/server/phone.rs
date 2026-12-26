@@ -40,6 +40,8 @@ const WALKED_M: f64 = 250.0;
 /// asked for they are set down at most.
 const ROOM_M: f64 = 1.0;
 const SET_DOWN_WITHIN_M: f64 = 60.0;
+/// What a phone says that cannot reach a mast.
+const NO_SIGNAL: &str = "There is no signal.";
 /// How long what the phone says is shown, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 
@@ -164,7 +166,12 @@ impl PlayServer {
     ) -> Vec<String> {
         let now = self.world_time(seconds);
         let clock = |at: WorldTime| clock_text(self.weather_model.local_hour(at));
-        let mut lines = vec![format!("Phone, {}", clock(now)), said.to_owned()];
+        let has_signal = self.masts.has_signal(&self.signal_rules);
+        let mut heading = format!("Phone, {}", clock(now));
+        if !has_signal {
+            heading.push_str(", no signal");
+        }
+        let mut lines = vec![heading, said.to_owned()];
         match page {
             Page::Home => {
                 lines.extend(
@@ -178,6 +185,7 @@ impl PlayServer {
                     .map(str::to_owned),
                 );
             }
+            Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
                 lines.push(format!("Now: {}", self.weather.kind.words()));
                 for hours in HOURS_AHEAD {
@@ -266,6 +274,7 @@ impl PlayServer {
             .cab_offers(place)
             .get(line)
             .map(|(name, to, cents)| ((*name).to_owned(), *to, *cents));
+        let has_signal = self.masts.has_signal(&self.signal_rules);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -274,6 +283,8 @@ impl PlayServer {
             (Page::Home, 1) => (Page::Sky, String::new()),
             (Page::Home, 2) => (Page::Cab, String::new()),
             (Page::Home, 3) => (Page::Messages, String::new()),
+            (Page::Home, 4) if !has_signal => (page, NO_SIGNAL.to_owned()),
+            (Page::Cab, _) if !has_signal && line != 8 => (page, String::new()),
             (Page::Home, 4) => {
                 let seconds = context.clock.simulated_seconds();
                 let Err(why) = self.send_for_car(peer, seconds) else {
@@ -312,6 +323,7 @@ impl PlayServer {
 
     /// One tick of the phones: messages are kept, and cabs come and go.
     pub(super) fn step_phones(&mut self, dt: f64, context: &mut ServerContext<'_>) {
+        self.masts.step(dt, self.power.is_on());
         let seconds = context.clock.simulated_seconds();
         let clock = clock_text(self.hour(seconds));
         let peers: Vec<PeerId> = self.players.keys().copied().collect();

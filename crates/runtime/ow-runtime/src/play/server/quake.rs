@@ -283,6 +283,12 @@ impl PlayServer {
         if peak_m_s >= self.water_mains.rules.quake_m_s {
             self.water_mains.ask(now + quake.seconds * MAINS_GO_AT);
         }
+        self.masts.shaken(peak_m_s, &self.signal_rules);
+        let tsunami = self.surges.tsunami_rules;
+        if !is_after && quake.magnitude >= tsunami.after_magnitude {
+            self.surges
+                .ask_tsunami(tsunami.after_quake_m, now + quake.seconds);
+        }
         let watch = &mut self.quakes.watch;
         if is_after {
             watch.aftershocks += 1;

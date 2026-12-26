@@ -23,6 +23,7 @@ mod lettering;
 mod lift;
 mod power;
 mod ride;
+mod signal;
 mod track;
 mod wheel;
 
@@ -32,5 +33,6 @@ pub use lettering::{lettering, lettering_width_m};
 pub use lift::{LiftRules, lift_share};
 pub use power::{Mains, PowerRules};
 pub use ride::{Ride, RideRun, TrainRules};
+pub use signal::{Masts, SignalRules};
 pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};

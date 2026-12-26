@@ -10,7 +10,7 @@
 
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::{Flood, PlayConfig, SurgeWatch};
+use crate::play::{Flood, PlayConfig, SurgeWatch, TsunamiWave};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
 
@@ -43,6 +43,8 @@ pub struct SurgeReport {
     pub moved_m: f64,
     /// How many townspeople ran when a surge began in a town.
     pub people_ran: u32,
+    /// How far a tsunami drew the sea back under its level, in metres.
+    pub drew_back_m: f64,
     /// How many frames the session took.
     pub frames: u32,
 }
@@ -70,6 +72,53 @@ fn rules_for(config: &mut PlayConfig) {
     let _ = config.rules.set("surge.rise_seconds", RISE_S);
     let _ = config.rules.set("surge.hold_seconds", HOLD_S);
     let _ = config.rules.set("surge.fall_seconds", FALL_S);
+}
+
+/// How long before a tsunami's first wave people are warned in this check, and how long
+/// a wave takes, in seconds.
+const WARNS_S: f64 = 3.0;
+const WAVE_S: f64 = 12.0;
+
+/// Has a tsunami come in and returns how far it drew the sea back, in metres.
+fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
+    let mut session = Session::start(physics, Coast::new()?, |config| {
+        let _ = config.rules.set("tsunami.warns_s", WARNS_S);
+        let _ = config.rules.set("tsunami.wave_s", WAVE_S);
+        let _ = config.rules.set("tsunami.waves", 2.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    let server = session.simulation.server_mut().ok_or("no server half")?;
+    server
+        .world_mut()
+        .insert_resource(TsunamiWave { metres: 2.0 });
+    session.run("the warning", 0.5)?;
+    let (told, warned) = (session.status().prompt, watch(&session));
+    expect(told.contains("Tsunami advisory"), || {
+        format!("the player was not warned: {told:?}")
+    })?;
+    expect(warned.tsunamis == 1 && warned.rise_m == 0.0, || {
+        format!("the sea should be at its level yet: {warned:?}")
+    })?;
+    let (mut least_m, mut most_m) = (0.0_f64, 0.0_f64);
+    let parts = 60;
+    for _ in 0..parts {
+        session.run(
+            "the waves coming",
+            (WARNS_S + 2.0 * WAVE_S) / f64::from(parts),
+        )?;
+        let rise_m = watch(&session).rise_m;
+        (least_m, most_m) = (least_m.min(rise_m), most_m.max(rise_m));
+    }
+    expect(least_m < -0.8 && (1.8..2.01).contains(&most_m), || {
+        format!("the sea went from {least_m:.2} m to {most_m:.2} m")
+    })?;
+    let after = watch(&session);
+    expect(after.rise_m == 0.0 && !after.shown, || {
+        format!("the sea did not go back to its level: {after:?}")
+    })?;
+    Ok(-least_m)
 }
 
 /// Floods the beach on the adapters `physics` makes and reports how it
@@ -163,6 +212,8 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         format!("a surge began with surges switched off: {:?}", watch(&dry))
     })?;
 
+    let drew_back_m = check_tsunami(physics())?;
+
     // In a town the people run.
     let mut town = Session::start(physics(), Coast::with_town()?, rules_for)?;
     town.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
@@ -180,6 +231,7 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         afloat_for_s: f64::from(down_at - afloat_at) / super::RATE_HZ,
         moved_m: down.distance_m(&waiting),
         people_ran,
+        drew_back_m,
         frames,
     })
 }

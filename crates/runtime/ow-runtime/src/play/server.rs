@@ -112,7 +112,7 @@ pub use script::HOST_FUNCTIONS;
 pub use slide::{SlideWatch, Slip};
 pub use snakes::SnakeWatch;
 pub use surf::SurfWatch;
-pub use surge::{Flood, SurgeWatch};
+pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use thicket::ThicketWatch;
 pub use town::{
     CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, Seek,
@@ -790,6 +790,9 @@ pub struct PlayServer {
     equipment: equipment::Equipment,
     garage: garage::Garage,
     cab_rules: ow_economy::CabRules,
+    signal_rules: ow_assembly::SignalRules,
+    /// The masts the phones talk to.
+    masts: ow_assembly::Masts,
     houses: town::Houses,
     haul: haul::Haul,
     surf: surf::Surfing,
@@ -973,6 +976,8 @@ impl PlayServer {
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
+        let mut tsunami_rules = ow_ocean::TsunamiRules::default();
+        let mut signal_rules = ow_assembly::SignalRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
         let mut tide_rules = ow_ocean::TideRules::default();
@@ -1029,6 +1034,8 @@ impl PlayServer {
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
+            .and_then(|()| tsunami_rules.apply(&rules))
+            .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
             .and_then(|()| grunion_rules.apply(&rules))
@@ -1098,6 +1105,8 @@ impl PlayServer {
             equipment: equipment::Equipment::new(shot_rules),
             garage,
             cab_rules,
+            signal_rules,
+            masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
@@ -1106,7 +1115,7 @@ impl PlayServer {
             trains,
             courts,
             power: power::Power::new(power_rules),
-            surges: surge::Surges::new(surge_rules),
+            surges: surge::Surges::new(surge_rules, tsunami_rules),
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
@@ -1193,6 +1202,8 @@ impl PlayServer {
             self.courts.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
+            self.surges.tsunami_rules.rule_set(),
+            self.signal_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
             self.runs.rules.rule_set(),
