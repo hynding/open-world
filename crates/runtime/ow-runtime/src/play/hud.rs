@@ -58,6 +58,8 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
 const TALK_ABOVE_PX: f32 = 60.0;
+/// How many characters of what is being typed to say are shown.
+const SAY_SHOWN: usize = 48;
 /// How far above the bottom edge the line about voices is, in pixels:
 /// under the talk and over the data credit.
 const VOICE_ABOVE_PX: f32 = 38.0;
@@ -483,13 +485,10 @@ impl Hud {
         let mut widgets = Vec::new();
         let mut y = -TALK_ABOVE_PX;
         if let Some(saying) = saying {
-            widgets.push(text(
-                Anchor::BottomLeft,
-                [MARGIN_PX, y],
-                format!("Say: {saying}_"),
-                TEXT_PX,
-            ));
-            y -= TEXT_PX + 4.0;
+            // The end of it, which is where the player is.
+            let from = saying.chars().count().saturating_sub(SAY_SHOWN);
+            let end: String = saying.chars().skip(from).collect();
+            widgets.push(Self::told(format!("Say: {end}_")));
         }
         for line in lines.iter().rev().take(TALK_LINES) {
             widgets.push(text(

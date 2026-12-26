@@ -26,7 +26,9 @@ use crate::earth::{
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
-use crate::{ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings};
+use crate::{
+    ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
+};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
@@ -284,6 +286,8 @@ pub struct EarthViewer {
     frames: u64,
     /// The settings, while they are open.
     menu: Option<Menu>,
+    /// What the player chose to spell out, from the next frame on.
+    spells: Option<Spelling>,
 }
 
 /// How far a car has to have moved since it was first seen to be marked on
@@ -505,6 +509,7 @@ impl EarthViewer {
                 money_cents: None,
             }),
             menu: None,
+            spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
             terrain: None,
@@ -804,7 +809,12 @@ impl EarthViewer {
                 Some(guide) if play.notice.0.is_empty() => guide.words(),
                 _ => play.notice.0.clone(),
             };
-            widgets.extend(play.hud.widgets(status, play.controls.typing(), &guidance));
+            // What is being typed to say stands where the way does.
+            let guidance = match play.controls.saying() {
+                Some(_) => "",
+                None => &guidance,
+            };
+            widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
             if status.world_seconds > 0.0 && status.activity != PlayerActivity::Waiting {
                 let longitude_deg = play.followed.map_or_else(
                     || {
@@ -1554,6 +1564,9 @@ impl EarthViewer {
     /// were open.
     fn step_menu(&mut self, context: &mut ClientContext<'_>, busy: bool) -> bool {
         let was_open = self.menu.is_some();
+        if let (Some(spelling), Some(play)) = (self.spells.take(), &mut self.play) {
+            play.controls.spell(spelling);
+        }
         if let Some(menu) = &mut self.menu {
             for event in context.input {
                 let InputEvent::Key { key, pressed: true } = event else {
@@ -1567,9 +1580,8 @@ impl EarthViewer {
                     }
                     Pressed::Spell(spelling) => {
                         self.menu = None;
-                        if let Some(play) = &mut self.play {
-                            play.controls.spell(spelling);
-                        }
+                        // The key that chose it is not its first letter.
+                        self.spells = Some(spelling);
                         break;
                     }
                 }

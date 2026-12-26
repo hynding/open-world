@@ -21,4 +21,4 @@ engines. Input came in through the platform port, and nothing went back out.
 
 - An adapter for a new device has one more call to fill in, which may do nothing.
 - The kind of ground under a wheel is not in the status and is not felt yet.
-- Browsers have their own call for this, which the browser build does not use yet.
+- Browsers have their own call for this, which the platform adapter for browsers makes. It does one thing at a time, so the adapter adds up the rumbles that overlap.

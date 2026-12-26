@@ -25,7 +25,7 @@ const TALL: (f32, f32) = (0.11, 48.0);
 /// The gap between two keys, in logical pixels.
 const GAP_PX: f32 = 4.0;
 /// How far above the bottom of the screen the board is, in logical pixels.
-const UP_PX: f32 = 16.0;
+const UP_PX: f32 = 40.0;
 /// The size of what is on the keys, in logical pixels.
 const LABEL_PX: f32 = 18.0;
 /// The row and column the mark begins at.
@@ -224,11 +224,12 @@ impl Board {
             .find(|(w, h, was, _)| (*w, *h, *was) == (width_px, height_px, marked))
             .map(|(.., rgba)| Arc::clone(rgba));
         let rgba = known.unwrap_or_else(|| {
-            // Dark, or pale under the mark, and seen through.
+            // Dark, or pale under the mark, so that nothing behind is read
+            // through it.
             let pixel: [u8; 4] = if marked {
-                [225, 225, 225, 170]
+                [225, 225, 225, 235]
             } else {
-                [16, 18, 22, 170]
+                [16, 18, 22, 225]
             };
             let rgba: Arc<[u8]> = pixel.repeat(width_px as usize * height_px as usize).into();
             self.drawn
