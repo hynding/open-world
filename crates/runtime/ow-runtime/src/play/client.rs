@@ -1,7 +1,7 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
-use crate::Steering;
+use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
@@ -49,55 +49,65 @@ const BACK_OUT_PER_S: f64 = 1.5;
 /// The longest name that can be typed into the search, in characters.
 const MAX_SEARCH_CHARS: usize = 40;
 
+/// What each key that types something types.
+const LETTERS: [(Key, char); 41] = [
+    (Key::A, 'a'),
+    (Key::B, 'b'),
+    (Key::C, 'c'),
+    (Key::D, 'd'),
+    (Key::E, 'e'),
+    (Key::F, 'f'),
+    (Key::G, 'g'),
+    (Key::H, 'h'),
+    (Key::I, 'i'),
+    (Key::J, 'j'),
+    (Key::K, 'k'),
+    (Key::L, 'l'),
+    (Key::M, 'm'),
+    (Key::N, 'n'),
+    (Key::O, 'o'),
+    (Key::P, 'p'),
+    (Key::Q, 'q'),
+    (Key::R, 'r'),
+    (Key::S, 's'),
+    (Key::T, 't'),
+    (Key::U, 'u'),
+    (Key::V, 'v'),
+    (Key::W, 'w'),
+    (Key::X, 'x'),
+    (Key::Y, 'y'),
+    (Key::Z, 'z'),
+    (Key::Digit0, '0'),
+    (Key::Digit1, '1'),
+    (Key::Digit2, '2'),
+    (Key::Digit3, '3'),
+    (Key::Digit4, '4'),
+    (Key::Digit5, '5'),
+    (Key::Digit6, '6'),
+    (Key::Digit7, '7'),
+    (Key::Digit8, '8'),
+    (Key::Digit9, '9'),
+    (Key::Space, ' '),
+    (Key::Minus, '-'),
+    (Key::Comma, ','),
+    (Key::Period, '.'),
+    (Key::Slash, '/'),
+];
+
 /// The character a key types into the search, if it types one.
 fn typed(key: Key) -> Option<char> {
-    const LETTERS: [(Key, char); 41] = [
-        (Key::A, 'a'),
-        (Key::B, 'b'),
-        (Key::C, 'c'),
-        (Key::D, 'd'),
-        (Key::E, 'e'),
-        (Key::F, 'f'),
-        (Key::G, 'g'),
-        (Key::H, 'h'),
-        (Key::I, 'i'),
-        (Key::J, 'j'),
-        (Key::K, 'k'),
-        (Key::L, 'l'),
-        (Key::M, 'm'),
-        (Key::N, 'n'),
-        (Key::O, 'o'),
-        (Key::P, 'p'),
-        (Key::Q, 'q'),
-        (Key::R, 'r'),
-        (Key::S, 's'),
-        (Key::T, 't'),
-        (Key::U, 'u'),
-        (Key::V, 'v'),
-        (Key::W, 'w'),
-        (Key::X, 'x'),
-        (Key::Y, 'y'),
-        (Key::Z, 'z'),
-        (Key::Digit0, '0'),
-        (Key::Digit1, '1'),
-        (Key::Digit2, '2'),
-        (Key::Digit3, '3'),
-        (Key::Digit4, '4'),
-        (Key::Digit5, '5'),
-        (Key::Digit6, '6'),
-        (Key::Digit7, '7'),
-        (Key::Digit8, '8'),
-        (Key::Digit9, '9'),
-        (Key::Space, ' '),
-        (Key::Minus, '-'),
-        (Key::Comma, ','),
-        (Key::Period, '.'),
-        (Key::Slash, '/'),
-    ];
     LETTERS
         .iter()
         .find(|(candidate, _)| *candidate == key)
         .map(|(_, letter)| *letter)
+}
+
+/// The key that types a character, if one does.
+pub(crate) fn key_of(letter: char) -> Option<Key> {
+    LETTERS
+        .iter()
+        .find(|(_, candidate)| *candidate == letter)
+        .map(|(key, _)| *key)
 }
 
 /// The number a digit key stands for.
@@ -236,6 +246,28 @@ impl PlayControls {
         self.typing.as_deref().filter(|_| self.saying)
     }
 
+    /// What the keys are spelling out, while they are.
+    pub fn spelling(&self) -> Option<Spelling> {
+        self.typing.as_ref().map(|_| {
+            if self.saying {
+                Spelling::Saying
+            } else {
+                Spelling::Finding
+            }
+        })
+    }
+
+    /// Has the keys spell something out from now on.
+    pub fn spell(&mut self, spelling: Spelling) {
+        // Nothing stays held while a name is typed.
+        self.held = Held {
+            pointer: self.held.pointer,
+            ..Held::default()
+        };
+        self.typing = Some(String::new());
+        self.saying = spelling == Spelling::Saying;
+    }
+
     /// Whether the keys are spelling something out.
     pub fn is_typing(&self) -> bool {
         self.typing.is_some()
@@ -288,6 +320,13 @@ impl PlayControls {
             Key::Escape => {
                 self.typing = None;
                 self.saying = false;
+            }
+            // The same words, for the other thing words are for.
+            Key::Tab => {
+                self.saying = !self.saying;
+                if !self.saying {
+                    *text = text.chars().take(MAX_SEARCH_CHARS).collect();
+                }
             }
             Key::Backspace => {
                 text.pop();
@@ -390,15 +429,8 @@ impl PlayControls {
                         Key::Period if pressed => self.dial += 1,
                         Key::Comma if pressed => self.dial -= 1,
                         Key::Escape if pressed => self.choose(0),
-                        Key::T | Key::Enter if pressed => {
-                            // Nothing stays held while a name is typed.
-                            self.held = Held {
-                                pointer: self.held.pointer,
-                                ..Held::default()
-                            };
-                            self.typing = Some(String::new());
-                            self.saying = key == Key::Enter;
-                        }
+                        Key::T if pressed => self.spell(Spelling::Finding),
+                        Key::Enter if pressed => self.spell(Spelling::Saying),
                         other if pressed => {
                             if let Some(number) = digit(other) {
                                 self.choose(number);
@@ -651,6 +683,13 @@ mod tests {
         controls.handle(&[key(Key::Backspace, true), key(Key::Enter, true)], 0.016);
         assert_eq!(controls.take_said().as_deref(), Some("hi"));
         assert!(controls.take_said().is_none() && !controls.is_typing());
+        // The same words can be looked for instead, and only as many as fit.
+        controls.spell(Spelling::Saying);
+        controls.handle(&vec![key(Key::A, true); 60], 0.016);
+        assert_eq!(controls.spelling(), Some(Spelling::Saying));
+        controls.handle(&[key(Key::Tab, true)], 0.016);
+        assert_eq!(controls.typing().map(str::len), Some(MAX_SEARCH_CHARS));
+        controls.handle(&[key(Key::Escape, true)], 0.016);
         // Escape gives up a line, and an empty line says nothing.
         controls.handle(&[key(Key::Enter, true), key(Key::A, true)], 0.016);
         controls.handle(&[key(Key::Escape, true)], 0.016);

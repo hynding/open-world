@@ -1559,9 +1559,19 @@ impl EarthViewer {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;
                 };
-                if menu.press(*key, context.settings) == Pressed::Closed {
-                    self.menu = None;
-                    break;
+                match menu.press(*key, context.settings) {
+                    Pressed::Open => {}
+                    Pressed::Closed => {
+                        self.menu = None;
+                        break;
+                    }
+                    Pressed::Spell(spelling) => {
+                        self.menu = None;
+                        if let Some(play) = &mut self.play {
+                            play.controls.spell(spelling);
+                        }
+                        break;
+                    }
                 }
             }
         } else {
@@ -1579,12 +1589,8 @@ impl EarthViewer {
                 context.take_keys_as_they_are();
             }
         }
-        let typing = self
-            .play
-            .as_ref()
-            .is_some_and(|play| play.controls.is_typing());
-        if typing {
-            context.take_keys_as_they_are();
+        if let Some(spelling) = self.play.as_ref().and_then(|play| play.controls.spelling()) {
+            context.spell(spelling);
         }
         was_open
     }

@@ -6,13 +6,15 @@
 //! [`Steering`], which is finer than a key. Prompts then name what the
 //! player really has in their hands.
 
+mod board;
 mod pad;
 mod rumble;
 mod touch;
 mod words;
 
 use crate::Settings;
-use ow_port_platform::{InputEvent, Key, PointerButton, Viewport};
+use board::Board;
+use ow_port_platform::{InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{PlayerActivity, PlayerStatus};
 use pad::Pad;
@@ -29,6 +31,15 @@ pub enum Device {
     Gamepad,
     /// A touch screen.
     Touch,
+}
+
+/// What the player is spelling out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spelling {
+    /// The name of somewhere to be shown the way to.
+    Finding,
+    /// Something to say to the others in the session.
+    Saying,
 }
 
 /// What sticks and drags ask for in one frame, beside any keys.
@@ -62,6 +73,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) viewport: Viewport,
     /// Whether the player is taking pictures.
     pub(crate) picturing: bool,
+    /// What the player is spelling out, if they are.
+    pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
     pub(crate) text_scale: f32,
 }
@@ -76,6 +89,8 @@ pub(crate) struct Aside {
     /// Keys are to come as they are, whatever they mean to the player: they
     /// spell something, or one is being chosen.
     pub(crate) raw_keys: bool,
+    /// What the player is spelling out, if they are.
+    pub(crate) spelling: Option<Spelling>,
 }
 
 impl Aside {
@@ -102,6 +117,7 @@ impl<'a> Moment<'a> {
                 panel: &aside.list,
                 viewport,
                 picturing: aside.picturing,
+                spelling: aside.spelling,
                 text_scale: 1.0,
             };
         }
@@ -111,6 +127,7 @@ impl<'a> Moment<'a> {
             panel: status.map_or(&[], |status| status.panel.as_slice()),
             viewport,
             picturing: false,
+            spelling: aside.spelling,
             text_scale: 1.0,
         }
     }
@@ -202,6 +219,7 @@ pub struct Devices {
     using: Device,
     pad: Pad,
     touches: Touches,
+    board: Board,
     /// The keys that are down on behalf of a gamepad or a touch screen.
     down: Vec<Key>,
     /// The keys that are down on the keyboard, with what each was pressed as:
@@ -243,6 +261,13 @@ impl Devices {
         let turn = f64::from(settings.look_percent) / 100.0;
         let tilt = if settings.inverted { -turn } else { turn };
         let mut out = Vec::with_capacity(input.len());
+        let mut spelt = Vec::new();
+        // The letters are not on the screen yet for someone at a keyboard.
+        let using = self.using;
+        let screen = touch::size(moment.viewport);
+        if moment.spelling.is_none() {
+            self.board.rest();
+        }
         let on_foot = !moment.picturing
             && moment
                 .activity
@@ -255,6 +280,11 @@ impl Devices {
                     pressed,
                 } => {
                     self.pad.button(gamepad, button, pressed);
+                    if let (Some(spelling), Device::Gamepad, true) =
+                        (moment.spelling, using, pressed)
+                    {
+                        spelt.extend(self.board.press(button, spelling));
+                    }
                     if pressed {
                         self.using = Device::Gamepad;
                     }
@@ -270,6 +300,11 @@ impl Devices {
                 }
                 InputEvent::Touch { id, phase, x, y } => {
                     self.using = Device::Touch;
+                    if let (Some(spelling), Device::Touch, TouchPhase::Started) =
+                        (moment.spelling, using, phase)
+                    {
+                        spelt.extend(self.board.touch((x, y), screen, spelling));
+                    }
                     self.touches.touch(id, phase, (x, y), moment);
                 }
                 other => {
@@ -304,7 +339,18 @@ impl Devices {
         } else {
             0.0
         };
-        let (mut wanted, mut steering) = self.pad.read(moment, seconds);
+        if let Some(spelling) = moment.spelling {
+            self.pad.rest();
+            self.touches.rest();
+            if self.using == Device::Gamepad {
+                self.board.lean(self.pad.left(), seconds, spelling);
+            }
+        }
+        let (mut wanted, mut steering) = if moment.spelling.is_some() {
+            Default::default()
+        } else {
+            self.pad.read(moment, seconds)
+        };
         let (touched, dragged, pinch) = self.touches.read(moment);
         wanted.extend(touched);
         if let Some(scale) = pinch {
@@ -319,7 +365,7 @@ impl Devices {
         steering.tilt_rad *= tilt;
         self.press(wanted, &mut out);
         // A tap that began and ended within the frame is still a press.
-        for key in self.touches.take_taps() {
+        for key in self.touches.take_taps().into_iter().chain(spelt) {
             for pressed in [true, false] {
                 out.push(InputEvent::Key { key, pressed });
             }
@@ -464,10 +510,14 @@ impl Devices {
             .flatten()
     }
 
-    /// The buttons to draw over the scene: none unless a touch screen is in
-    /// use.
+    /// What to draw over the scene for the device in use: the buttons of a touch
+    /// screen, or letters for whoever spells something out without a keyboard.
     pub(crate) fn widgets(&mut self, moment: &Moment<'_>) -> Vec<PlacedWidget> {
-        if self.using == Device::Touch {
+        if self.using == Device::Keyboard {
+            Vec::new()
+        } else if let Some(spelling) = moment.spelling {
+            self.board.widgets(touch::size(moment.viewport), spelling)
+        } else if self.using == Device::Touch {
             self.touches.widgets(moment)
         } else {
             Vec::new()
@@ -478,7 +528,7 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_port_platform::{GamepadAxis, GamepadButton, TouchPhase};
+    use ow_port_platform::{GamepadAxis, GamepadButton};
 
     fn status(activity: PlayerActivity, prompt: &str, panel: &[&str]) -> PlayerStatus {
         PlayerStatus {
@@ -545,6 +595,46 @@ mod tests {
             ],
         );
         assert!(dragged.is_empty(), "{dragged:?}");
+    }
+
+    #[test]
+    fn a_word_is_spelt_without_a_keyboard_and_nobody_walks_meanwhile() {
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let spelling = Aside {
+            raw_keys: true,
+            spelling: Some(Spelling::Finding),
+            ..Aside::default()
+        };
+        let frame = |devices: &mut Devices, input: &[InputEvent]| {
+            let moment = Moment::of(Some(&walking), Viewport::default(), &spelling);
+            devices.read(input, &moment, 0.02, &Settings::default(), true)
+        };
+        let mut devices = Devices::default();
+        let _ = read(&mut devices, &walking, &[]);
+        // The first press only shows the letters: they were not there to be seen.
+        let south = button(GamepadButton::South, true);
+        let (keys, _) = frame(&mut devices, &[south]);
+        assert!(keys.is_empty(), "{keys:?}");
+        let up = button(GamepadButton::South, false);
+        let (keys, steering) = frame(
+            &mut devices,
+            &[up, south, axis(GamepadAxis::RightStickX, 1.0)],
+        );
+        assert_eq!(keys, [key(Key::G, true), key(Key::G, false)]);
+        assert_eq!(steering, Steering::default());
+        // What is still held when the word is done is not a jump.
+        let (keys, _) = read(&mut devices, &walking, &[]);
+        assert!(keys.is_empty(), "{keys:?}");
+
+        let mut devices = Devices::new(true);
+        let (keys, steering) = frame(&mut devices, &[touch(1, TouchPhase::Started, 640.0, 690.0)]);
+        assert_eq!(
+            keys,
+            [key(Key::Backspace, true), key(Key::Backspace, false)]
+        );
+        assert_eq!(steering, Steering::default());
+        let moment = Moment::of(Some(&walking), Viewport::default(), &spelling);
+        assert!(devices.widgets(&moment).len() > 80);
     }
 
     #[test]

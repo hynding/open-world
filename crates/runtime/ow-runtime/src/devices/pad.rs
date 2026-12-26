@@ -202,6 +202,19 @@ impl Pad {
         moved
     }
 
+    /// What is held down does nothing until it is pressed again.
+    pub(super) fn rest(&mut self) {
+        for (_, key) in &mut self.down {
+            *key = Some(None);
+        }
+        self.sprinting = false;
+    }
+
+    /// Where the left stick is, right and up, -1 to 1.
+    pub(super) fn left(&self) -> (f32, f32) {
+        from_rest(self.left)
+    }
+
     fn is_down(&self, button: GamepadButton) -> bool {
         self.down.iter().any(|(held, _)| *held == button)
     }

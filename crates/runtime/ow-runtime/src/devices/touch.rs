@@ -78,7 +78,7 @@ struct Button {
 }
 
 /// The size of the screen in logical pixels.
-fn size(viewport: Viewport) -> (f32, f32) {
+pub(super) fn size(viewport: Viewport) -> (f32, f32) {
     let scale = if viewport.scale_factor > 0.0 {
         viewport.scale_factor
     } else {
@@ -148,13 +148,18 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     let (width, height) = size(moment.viewport);
     let top = |labels: &[(&str, Key)]| -> Vec<Button> {
         let (down, apart, radius_px) = TOP;
+        // A narrow screen has them in more than one row.
+        let in_row = ((width - 40.0 - radius_px) / apart).max(0.0) as usize + 1;
         labels
             .iter()
             .enumerate()
             .map(|(place, (label, key))| Button {
                 label: (*label).to_owned(),
                 key: *key,
-                at: (width - 40.0 - apart * place as f32, down),
+                at: (
+                    width - 40.0 - apart * (place % in_row) as f32,
+                    down + apart * (place / in_row) as f32,
+                ),
                 radius_px,
             })
             .collect()
@@ -180,6 +185,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Radio", Key::Period),
             ("Photo", Key::P),
             ("Set", Key::O),
+            ("Find", Key::T),
         ])
     } else {
         top(&[
@@ -190,6 +196,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Talk", Key::B),
             ("Photo", Key::P),
             ("Set", Key::O),
+            ("Find", Key::T),
         ])
     };
     let mut place = |slot: usize, label: &str, key: Key| {
@@ -271,6 +278,13 @@ pub(super) struct Touches {
 impl Touches {
     pub(super) fn let_go(&mut self) {
         self.fingers.clear();
+    }
+
+    /// Every finger on the screen has done what it came for.
+    pub(super) fn rest(&mut self) {
+        for finger in &mut self.fingers {
+            finger.role = Role::Done;
+        }
     }
 
     /// Takes in what a finger did, at a place in logical pixels from the

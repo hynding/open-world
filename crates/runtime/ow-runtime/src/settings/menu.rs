@@ -4,6 +4,7 @@ use super::{
     ACTIONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG,
     VOLUME_PERCENT, after, percent,
 };
+use crate::Spelling;
 use ow_port_platform::Key;
 
 /// How many keys are on a page of them.
@@ -33,6 +34,8 @@ pub enum Pressed {
     Open,
     /// They were closed.
     Closed,
+    /// They were closed to spell something out.
+    Spell(Spelling),
 }
 
 /// The settings, open.
@@ -104,6 +107,8 @@ impl Menu {
                         percent => format!("Read aloud: at {percent}% speed"),
                     },
                     "What you were told".to_owned(),
+                    "Find a place by its name".to_owned(),
+                    "Say something to those nearby".to_owned(),
                 ],
             ),
             Page::Screen => (
@@ -242,7 +247,11 @@ impl Menu {
             self.page = Page::Main;
             return Pressed::Open;
         }
-        self.choose(number, settings);
+        match (self.page, number) {
+            (Page::Main, 8) => return Pressed::Spell(Spelling::Finding),
+            (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
+            _ => self.choose(number, settings),
+        }
         Pressed::Open
     }
 
@@ -339,6 +348,15 @@ mod tests {
             pressed = menu.press(*key, settings);
         }
         pressed
+    }
+
+    #[test]
+    fn a_place_can_be_looked_for_without_a_keyboard() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit8]);
+        assert_eq!(pressed, Pressed::Spell(Spelling::Finding));
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit9]);
+        assert_eq!(pressed, Pressed::Spell(Spelling::Saying));
     }
 
     #[test]

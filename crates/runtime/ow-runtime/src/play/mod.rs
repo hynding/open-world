@@ -20,8 +20,8 @@ pub(crate) use server::road_marks;
 pub mod sound;
 mod voice;
 
-pub(crate) use client::digit;
 pub use client::{CameraRoom, PlayControls};
+pub(crate) use client::{digit, key_of};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]

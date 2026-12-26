@@ -52,7 +52,7 @@ mod wild;
 mod works_mesh;
 
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
-pub use devices::{Device, Devices, Steering};
+pub use devices::{Device, Devices, Spelling, Steering};
 pub use fairground::PlacedWheel;
 pub use landmarks::{Cleared, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use lobby::{

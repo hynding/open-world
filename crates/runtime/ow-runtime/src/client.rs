@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Steering};
+use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::seats::{aboard, sits_on};
@@ -129,6 +129,14 @@ impl ClientContext<'_> {
     /// mean to this player.
     pub fn take_keys_as_they_are(&mut self) {
         self.aside.raw_keys = true;
+    }
+
+    /// Says for this frame that the player is spelling something out, which asks
+    /// for the keys as they are too. Whoever has no keyboard gets letters to choose
+    /// from on the screen.
+    pub fn spell(&mut self, spelling: Spelling) {
+        self.aside.raw_keys = true;
+        self.aside.spelling = Some(spelling);
     }
 
     /// Whether the world would wait for someone taking pictures.
