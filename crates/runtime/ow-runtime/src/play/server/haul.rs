@@ -300,7 +300,7 @@ impl PlayServer {
     }
 
     /// Which rope is tied to a body, if one is.
-    fn tow_of(&self, body: BodyId) -> Option<usize> {
+    pub(super) fn tow_of(&self, body: BodyId) -> Option<usize> {
         self.haul
             .tows
             .iter()

@@ -33,6 +33,7 @@ pub(crate) mod craft;
 mod damage;
 mod eclipses;
 mod equipment;
+mod fetch;
 mod fire;
 mod fishing;
 mod garage;
@@ -2232,6 +2233,7 @@ impl PlayServer {
             return;
         }
         player.driving = Some(index);
+        player.phone.drove = Some(unit.net_id);
         player.panel = Panel::Closed;
         unit.driver = Some(peer);
         // Work on a car stops when it is driven off.
@@ -3076,6 +3078,7 @@ impl ServerModule for PlayServer {
             self.step_snakes(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
+            self.step_fetches(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);

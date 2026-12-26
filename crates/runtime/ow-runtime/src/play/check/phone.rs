@@ -29,7 +29,7 @@ pub struct PhoneReport {
     pub frames: u32,
 }
 
-fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Session, String> {
+pub(super) fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Session, String> {
     let coast = Coast::new()?;
     let stop = CabStop {
         name: "The far end".to_owned(),

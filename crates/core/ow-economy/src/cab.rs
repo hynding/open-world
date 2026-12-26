@@ -1,9 +1,9 @@
-//! What a ride in a cab costs.
+//! What a ride in a cab costs, and having a car brought.
 
 use ow_rules::rule_struct;
 
 rule_struct! {
-    /// Cabs that are called by phone.
+    /// Cabs and drivers that are called by phone.
     pub struct CabRules under "cab" {
         /// 1 has cabs come when they are called; 0 has none.
         enabled: 1.0,
@@ -13,6 +13,13 @@ rule_struct! {
         dollars_per_km: 1.85,
         /// How long one takes to come, in seconds.
         comes_after_s: 6.0,
+        /// 1 has somebody bring the car a player drove last when they phone for it; 0
+        /// has nobody.
+        brings_cars: 1.0,
+        /// What that costs, in dollars.
+        brings_dollars: 12.0,
+        /// How long it takes, in seconds.
+        brings_after_s: 8.0,
     }
 }
 

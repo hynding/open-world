@@ -1,11 +1,12 @@
 //! The phone in a player's pocket: the weather to come, the tide and the sky, the
-//! last messages, and a cab to somewhere else.
+//! last messages, a cab to somewhere else, and the car you left.
 //!
 //! A ride in a cab is not driven: the player waits for it, pays, and gets out where
 //! they wanted to go.
 
 use super::PlayServer;
 use super::eclipses::{eclipse_ahead, eclipse_words};
+use super::fetch::Fetch;
 use super::open_ground::Room;
 use super::town::{Panel, apart};
 use super::weather::clock_text;
@@ -16,6 +17,7 @@ use ow_inventory::money_text;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::NetId;
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
 use std::collections::VecDeque;
 
@@ -77,6 +79,10 @@ pub(super) struct Phone {
     /// The last messages, newest last, with the time of day each came.
     messages: VecDeque<(String, String)>,
     cab: Option<Cab>,
+    /// The car its owner drove last.
+    pub(super) drove: Option<NetId>,
+    /// That car on its way to them, if they sent for it.
+    pub(super) fetch: Option<Fetch>,
 }
 
 /// The first moment within reach that something `goes` on after `now`: when a value
@@ -167,6 +173,7 @@ impl PlayServer {
                         "2 Sun, moon and tides",
                         "3 Call a cab",
                         "4 Messages",
+                        "5 Have my car brought",
                     ]
                     .map(str::to_owned),
                 );
@@ -267,6 +274,16 @@ impl PlayServer {
             (Page::Home, 1) => (Page::Sky, String::new()),
             (Page::Home, 2) => (Page::Cab, String::new()),
             (Page::Home, 3) => (Page::Messages, String::new()),
+            (Page::Home, 4) => {
+                let seconds = context.clock.simulated_seconds();
+                let Err(why) = self.send_for_car(peer, seconds) else {
+                    return;
+                };
+                if let Some(player) = self.players.get_mut(&peer) {
+                    player.panel = Panel::Phone { page, said: why };
+                }
+                return;
+            }
             (_, 8) => (Page::Home, String::new()),
             (Page::Cab, _) => match offer {
                 None => (page, String::new()),
