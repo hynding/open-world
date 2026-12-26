@@ -887,7 +887,7 @@ fn sore_words(injuries: &[u8; 4]) -> String {
 
 /// A prompt as the lines it is shown in: whole when it is short, and a
 /// sentence to a line when it is long.
-fn prompt_lines(prompt: &str) -> Vec<String> {
+pub(crate) fn prompt_lines(prompt: &str) -> Vec<String> {
     if prompt.is_empty() {
         return Vec::new();
     }

@@ -27,7 +27,7 @@ pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, Minimap};
-pub(crate) use hud::{panel_line_at_px, text_width_px};
+pub(crate) use hud::{panel_line_at_px, prompt_lines, text_width_px};
 pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;

@@ -8,6 +8,8 @@ use ow_port_platform::Key;
 
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
+/// How many lines of what was said are on a page.
+const SAID_A_PAGE: usize = 6;
 
 /// A list of settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,8 @@ enum Page {
     Controls,
     /// The keys, from a number on.
     Keys(usize),
+    /// What the player was told, from a line on, the last first.
+    Told(usize),
     /// Waiting for the key for an action, by its place in [`ACTIONS`].
     Key(usize),
 }
@@ -35,6 +39,8 @@ pub enum Pressed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menu {
     page: Page,
+    /// What the player was told, a line to a sentence, the last first.
+    told: Vec<String>,
     /// What there is to say about the last choice.
     said: String,
 }
@@ -55,7 +61,20 @@ impl Menu {
     pub fn new() -> Self {
         Self {
             page: Page::Main,
+            told: Vec::new(),
             said: String::new(),
+        }
+    }
+
+    /// The settings at their first page, with what the player was told lately to read
+    /// again, the oldest first.
+    pub fn with_told<'a>(told: impl DoubleEndedIterator<Item = &'a String>) -> Self {
+        Self {
+            told: told
+                .rev()
+                .flat_map(|text| crate::play::prompt_lines(text))
+                .collect(),
+            ..Self::new()
         }
     }
 
@@ -84,6 +103,7 @@ impl Menu {
                         100 => "Read aloud: on".to_owned(),
                         percent => format!("Read aloud: at {percent}% speed"),
                     },
+                    "What you were told".to_owned(),
                 ],
             ),
             Page::Screen => (
@@ -139,6 +159,22 @@ impl Menu {
                     .chain(["More keys".to_owned(), "Put every key back".to_owned()])
                     .collect(),
             ),
+            Page::Told(from) => {
+                let mut lines = vec![
+                    "What you were told".to_owned(),
+                    if self.told.is_empty() {
+                        "Nothing yet".to_owned()
+                    } else {
+                        "The last first".to_owned()
+                    },
+                ];
+                lines.extend(self.told.iter().skip(from).take(SAID_A_PAGE).cloned());
+                if self.told.len() > from + SAID_A_PAGE {
+                    lines.push("1 Before that".to_owned());
+                }
+                lines.push("0 Back".to_owned());
+                return lines;
+            }
             Page::Key(action) => {
                 let words = ACTIONS.get(action).map_or("", |(words, _, _)| *words);
                 return vec![
@@ -225,6 +261,10 @@ impl Menu {
             }
             (Page::Main, 6) => {
                 settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
+            }
+            (Page::Main, 7) => self.page = Page::Told(0),
+            (Page::Told(from), 1) if self.told.len() > from + SAID_A_PAGE => {
+                self.page = Page::Told(from + SAID_A_PAGE);
             }
             (Page::Screen, 1) => {
                 settings.text_percent = after(&TEXT_PERCENT, settings.text_percent);
@@ -320,6 +360,22 @@ mod tests {
         assert_eq!(settings.keys.key_for(Key::E), Key::J);
         press(&mut menu, &mut settings, &[Key::Digit7]);
         assert!(settings.keys.is_usual());
+    }
+
+    #[test]
+    fn what_was_told_is_read_again_the_last_first() {
+        let told: Vec<String> = (1..=8).map(|n| format!("News {n}")).collect();
+        let (mut menu, mut settings) = (Menu::with_told(told.iter()), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[2].as_str(), lines.len()), ("News 8", 10));
+        press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(
+            menu.lines(&settings)[2..],
+            ["News 2", "News 1", "0 Back"].map(str::to_owned)
+        );
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Settings");
     }
 
     #[test]

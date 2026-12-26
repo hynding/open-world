@@ -1555,7 +1555,7 @@ impl EarthViewer {
                     .status
                     .is_some_and(|status| !status.panel.is_empty());
             if !busy && !list_open && Self::pressed(context.input, Key::O) {
-                self.menu = Some(Menu::new());
+                self.menu = Some(Menu::with_told(context.told.iter()));
             }
         }
         if let Some(menu) = &self.menu {

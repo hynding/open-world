@@ -85,6 +85,9 @@ pub struct ClientContext<'a> {
     /// What the player has chosen for themselves. What a module changes is
     /// kept.
     pub settings: &'a mut Settings,
+    /// What the player was told lately, the oldest first: offers, news and what others
+    /// wrote.
+    pub told: std::sync::Arc<std::collections::VecDeque<String>>,
     /// The line a gamepad is at in the list last given to
     /// [`ClientContext::show_list`], counted from 0.
     pub at_line: Option<usize>,
@@ -891,6 +894,7 @@ impl Client {
             can_wait: *can_wait,
             device: devices.using(),
             settings,
+            told: narrator.told(),
             at_line,
         };
         if !*started {

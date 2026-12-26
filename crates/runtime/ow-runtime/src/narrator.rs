@@ -10,6 +10,7 @@ use crate::settings::Settings;
 use ow_port_voice::{NarratorPort, NarratorState};
 use ow_session::PlayerStatus;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 /// How long what the player is offered must stay the same before it is
 /// read, in seconds, so that walking past things is not a jumble of words.
@@ -26,6 +27,8 @@ const KEY_ANSWERED_S: f64 = 1.5;
 const LINES_CHANGED_MOST: usize = 2;
 /// The most things waiting to be read. Older ones are let go.
 const WAITING_MOST: usize = 6;
+/// How much of what the player was told is kept for them to read again.
+const KEPT_MOST: usize = 40;
 
 /// The words in front of a player this frame.
 pub(crate) struct Told<'a> {
@@ -47,6 +50,8 @@ pub(crate) struct Narrator {
     /// Whether it was reading at the last frame.
     on: bool,
     waiting: VecDeque<String>,
+    /// What the player was told, the oldest first, read aloud or not.
+    told: Arc<VecDeque<String>>,
     list: Vec<String>,
     at_line: Option<usize>,
     /// What the player was last offered, and for how long, in seconds.
@@ -98,6 +103,11 @@ fn sentences<'a>(lines: impl Iterator<Item = &'a String>) -> String {
 }
 
 impl Narrator {
+    /// What the player was told lately, the oldest first.
+    pub(crate) fn told(&self) -> Arc<VecDeque<String>> {
+        Arc::clone(&self.told)
+    }
+
     /// Takes what is shown this frame, and has read of it what should be.
     /// Returns why nothing can be read, once, when it was just asked for.
     pub(crate) fn frame(
@@ -107,19 +117,22 @@ impl Narrator {
         elapsed_seconds: f64,
         port: &mut dyn NarratorPort,
     ) -> Option<String> {
+        let waited = self.waiting.len();
+        self.read_news(told);
+        self.read_status(told, elapsed_seconds);
+        let mut new = self.waiting.split_off(waited);
         if settings.narration_percent == 0 {
+            self.waiting.clear();
             if self.on {
                 port.hush();
-                *self = Self::default();
+                self.on = false;
+                self.list.clear();
             }
             return None;
         }
         let mut problem = None;
         if !self.on {
-            // News from before it was turned on is old.
             self.on = true;
-            self.notices = told.session.notice_count;
-            self.chats = told.session.chat_count;
             self.since_key_s = KEY_ANSWERED_S;
             if let NarratorState::Failed(why) = port.state() {
                 problem = Some(why);
@@ -130,9 +143,9 @@ impl Narrator {
         } else {
             self.since_key_s + elapsed_seconds
         };
+        // A list goes before what is new, and does away with what waited.
         let cut_short = self.read_list(told);
-        self.read_news(told);
-        self.read_status(told, elapsed_seconds);
+        self.waiting.append(&mut new);
         while self.waiting.len() > WAITING_MOST {
             self.waiting.pop_front();
         }
@@ -250,6 +263,11 @@ impl Narrator {
 
     fn wait_for(&mut self, text: String) {
         if !text.is_empty() {
+            let told = Arc::make_mut(&mut self.told);
+            while told.len() >= KEPT_MOST {
+                told.pop_front();
+            }
+            told.push_back(text.clone());
             self.waiting.push_back(text);
         }
     }
