@@ -1,4 +1,5 @@
-//! The headlights and tail lights of what drives, after dark and in the rain.
+//! The headlights and tail lights of what drives, after dark and in the rain, and its
+//! brake lights at any hour.
 //!
 //! Nothing of them is sent: whatever has moved of late has its engine running and its
 //! lights on. Every vehicle near enough shows its lamps with a glow round them, all in
@@ -26,6 +27,14 @@ const SEEN_WITHIN_M: f64 = 1_000.0;
 /// it has to go to count as moving, in metres: a parked one that is bumped does not.
 const ON_FOR_S: f64 = 60.0;
 const MOVES_M: f64 = 3.0;
+/// Brake lights are on while a vehicle slows down by more than this, in metres per
+/// second squared, and while it waits slower than this, in metres per second.
+const BRAKES_M_S2: f64 = 1.0;
+const WAITS_M_S: f64 = 0.3;
+/// Over how long a time its speed and that are taken, in seconds.
+const STEADIES_S: f64 = 0.25;
+/// How many times as wide a brake light and its glow are as a tail light.
+const BRAKE_TIMES: f32 = 1.7;
 /// How many vehicles throw real light on the road, and how near they have to be, in
 /// metres.
 const BEAMS: usize = 5;
@@ -83,16 +92,61 @@ fn lamps_of(kind: StandIn, size: Vec3) -> Option<Lamps> {
     Some(Lamps { head, tail })
 }
 
-/// When something was last seen to have gone some way, and where it was then.
+/// How something was last seen to move.
 #[derive(Debug, Clone, Copy)]
 struct Mover {
+    /// Where it was when it had last gone some way, and when that was.
     at: DVec3,
     moved_s: Option<f64>,
+    /// Where it was last seen, and when.
+    seen: (DVec3, f64),
+    /// How fast it goes, in metres per second, and how much faster it gets, in metres
+    /// per second squared.
+    speed_m_s: f64,
+    gains_m_s2: f64,
 }
 
-/// A vehicle whose lights are on.
+impl Mover {
+    fn new(at: DVec3, seconds: f64) -> Self {
+        Self {
+            at,
+            moved_s: None,
+            seen: (at, seconds),
+            speed_m_s: 0.0,
+            gains_m_s2: 0.0,
+        }
+    }
+
+    fn sees(&mut self, at: DVec3, seconds: f64, is_driven: bool) {
+        if self.at.distance(at) > MOVES_M || is_driven {
+            (self.at, self.moved_s) = (at, Some(seconds));
+        }
+        let (was_at, was_s) = self.seen;
+        let dt = seconds - was_s;
+        if dt <= 0.0 {
+            return;
+        }
+        let share = 1.0 - (-dt / STEADIES_S).exp();
+        let speed = self.speed_m_s + (at.distance(was_at) / dt - self.speed_m_s) * share;
+        let gains = (speed - self.speed_m_s) / dt;
+        self.gains_m_s2 += (gains - self.gains_m_s2) * share;
+        self.speed_m_s = speed;
+        self.seen = (at, seconds);
+    }
+
+    fn runs(&self, seconds: f64) -> bool {
+        self.moved_s.is_some_and(|at_s| seconds - at_s < ON_FOR_S)
+    }
+
+    fn brakes(&self) -> bool {
+        self.gains_m_s2 < -BRAKES_M_S2 || self.speed_m_s < WAITS_M_S
+    }
+}
+
+/// A vehicle whose engine runs.
 struct Shining {
     away_m: f64,
+    brakes: bool,
     at: Transform,
     size: Vec3,
     ground_drop: f32,
@@ -170,11 +224,23 @@ impl Shining {
         )
     }
 
-    fn push(&self, mesh: &mut MeshData, eye: DVec3) {
-        for (place, end, color, lamp_m, glow_m) in [
-            (self.lamps.head, -1.0, HEAD, LAMP_M.0, GLOW_M.0),
-            (self.lamps.tail, 1.0, TAIL, LAMP_M.1, GLOW_M.1),
+    /// Adds its lamps as they look from an eye, with its lights on or not.
+    fn push(&self, mesh: &mut MeshData, eye: DVec3, is_on: bool) {
+        let tail = if self.brakes { BRAKE_TIMES } else { 1.0 };
+        for (place, end, color, lamp_m, glow_m, shines) in [
+            (self.lamps.head, -1.0, HEAD, LAMP_M.0, GLOW_M.0, is_on),
+            (
+                self.lamps.tail,
+                1.0,
+                TAIL,
+                LAMP_M.1 * tail,
+                GLOW_M.1 * tail,
+                is_on || self.brakes,
+            ),
         ] {
+            if !shines {
+                continue;
+            }
             let ahead = self.at.rotation.rotate(Vec3::Z * end);
             let sides: &[f32] = if place.0 > 0.0 { &[-1.0, 1.0] } else { &[0.0] };
             for side in sides {
@@ -234,20 +300,17 @@ impl HeadlightLayer {
         }
         let is_on = outside.sun_rad < ON_BELOW_RAD || outside.rain_mm_h > ON_IN_RAIN_MM_H;
         let mut shining = self.running(snapshot, eye, seconds, driven);
-        if !is_on {
-            shining.clear();
-        }
         shining.sort_by(|a, b| a.away_m.total_cmp(&b.away_m));
         let beams: Vec<LightDesc> = shining
             .iter()
             .take_while(|vehicle| vehicle.away_m < BEAMS_WITHIN_M)
-            .take(BEAMS)
+            .take(if is_on { BEAMS } else { 0 })
             .map(Shining::beam)
             .collect();
         self.throw(render, &beams);
         let mut mesh = MeshData::default();
         for vehicle in &shining {
-            vehicle.push(&mut mesh, eye);
+            vehicle.push(&mut mesh, eye, is_on);
         }
         if !mesh.indices.is_empty() {
             mesh.normals = vec![[0.0, 1.0, 0.0]; mesh.positions.len()];
@@ -284,17 +347,13 @@ impl HeadlightLayer {
                 .movers
                 .get(&entity.id)
                 .copied()
-                .unwrap_or(Mover { at, moved_s: None });
-            if mover.at.distance(at) > MOVES_M || driven == Some(entity.id) {
-                mover = Mover {
-                    at,
-                    moved_s: Some(seconds),
-                };
-            }
+                .unwrap_or(Mover::new(at, seconds));
+            mover.sees(at, seconds, driven == Some(entity.id));
             movers.insert(entity.id, mover);
-            if mover.moved_s.is_some_and(|at_s| seconds - at_s < ON_FOR_S) {
+            if mover.runs(seconds) {
                 running.push(Shining {
                     away_m,
+                    brakes: mover.brakes(),
                     at: entity.transform,
                     size,
                     ground_drop,
@@ -409,14 +468,35 @@ mod tests {
         assert_eq!(look(21.5, 30.0, None, NIGHT), (true, 1));
         assert_eq!(look(21.5, 90.0, None, NIGHT), (false, 0));
         assert_eq!(look(21.5, 91.0, Some(NetId(4)), NIGHT), (true, 1));
-        assert_eq!(look(26.0, 92.0, None, DAY), (false, 0));
+        // By day only the brake lights of one that has stopped.
+        assert_eq!(look(40.0, 92.0, None, DAY), (false, 0));
+        assert_eq!(look(40.0, 96.0, None, DAY), (true, 0));
         let rain = Outside {
             rain_mm_h: 3.0,
             ..DAY
         };
-        assert_eq!(look(30.0, 93.0, None, rain), (true, 1));
+        assert_eq!(look(30.0, 97.0, None, rain), (true, 1));
         // Far away there are lamps and no beam.
-        assert_eq!(look(400.0, 94.0, None, NIGHT), (true, 0));
+        assert_eq!(look(400.0, 98.0, None, NIGHT), (true, 0));
+    }
+
+    #[test]
+    fn a_car_shows_its_brake_lights_while_it_slows_down_or_waits() {
+        let mut car = Mover::new(DVec3::ZERO, 0.0);
+        let mut at_m = 0.0;
+        let mut goes = |from_m_s: f64, to_m_s: f64, from_s: f64| {
+            for step in 1..=60 {
+                let share = f64::from(step) / 60.0;
+                at_m += (from_m_s + (to_m_s - from_m_s) * share) / 30.0;
+                car.sees(DVec3::new(at_m, 0.0, 0.0), from_s + share * 2.0, false);
+            }
+            car.brakes()
+        };
+        assert!(!goes(0.0, 10.0, 0.0), "setting off");
+        assert!(!goes(10.0, 10.0, 2.0), "going along");
+        assert!(goes(10.0, 4.0, 4.0), "slowing down");
+        assert!(goes(0.0, 0.0, 6.0), "waiting");
+        assert!(!goes(0.0, 8.0, 8.0), "setting off again");
     }
 
     #[test]
@@ -424,6 +504,7 @@ mod tests {
         let colors_from = |eye_z: f64| {
             let car = Shining {
                 away_m: 30.0,
+                brakes: false,
                 at: Transform::IDENTITY,
                 size: Vec3::new(1.8, 1.45, 4.4),
                 ground_drop: 0.5,
@@ -433,7 +514,7 @@ mod tests {
                 },
             };
             let mut mesh = MeshData::default();
-            car.push(&mut mesh, DVec3::new(0.0, 1.0, eye_z));
+            car.push(&mut mesh, DVec3::new(0.0, 1.0, eye_z), true);
             mesh.normals = vec![[0.0, 1.0, 0.0]; mesh.positions.len()];
             assert_eq!(mesh.validate(), Ok(()));
             mesh.colors
