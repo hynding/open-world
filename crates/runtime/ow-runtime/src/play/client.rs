@@ -153,6 +153,7 @@ pub struct PlayControls {
     choice_presses: u32,
     bag_presses: u32,
     push_presses: u32,
+    phone_presses: u32,
     strike_presses: u32,
     /// How far the dial of a radio has been turned and not yet taken.
     dial: i32,
@@ -186,6 +187,7 @@ impl PlayControls {
             choice_presses: 0,
             bag_presses: 0,
             push_presses: 0,
+            phone_presses: 0,
             strike_presses: 0,
             dial: 0,
             typing: None,
@@ -349,6 +351,9 @@ impl PlayControls {
                         Key::F9 if pressed => self.save_asked = true,
                         Key::V if pressed => self.rig.toggle(),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::N if pressed => {
+                            self.phone_presses = self.phone_presses.wrapping_add(1);
+                        }
                         Key::Q if pressed => {
                             self.push_presses = self.push_presses.wrapping_add(1);
                         }
@@ -422,6 +427,7 @@ impl PlayControls {
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
             push_presses: self.push_presses,
+            phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
             guard: self.held.guard,
             // Filled in as it is sent, by what knows it.

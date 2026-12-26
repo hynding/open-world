@@ -44,6 +44,7 @@ mod landmarks;
 mod medics;
 mod noise;
 mod pet;
+mod phone;
 mod power;
 mod quake;
 mod ragdoll;
@@ -89,6 +90,7 @@ use ow_inventory::Inventory;
 use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use pet::PetWatch;
+pub use phone::CabStop;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
 pub use rescue::{GetIntoTrouble, RescueWatch};
@@ -284,6 +286,8 @@ pub struct PlayConfig {
     pub landmarks: Vec<crate::PlacedLandmark>,
     /// The volleyball courts of the world, for people to play on.
     pub courts: Vec<PlacedCourt>,
+    /// Where cabs that are called go.
+    pub cab_stops: Vec<CabStop>,
 }
 
 impl PlayConfig {
@@ -322,6 +326,7 @@ impl PlayConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             courts: Vec::new(),
+            cab_stops: Vec::new(),
         }
     }
 
@@ -355,6 +360,8 @@ struct Player {
     choice_presses: u32,
     bag_presses: u32,
     push_presses: u32,
+    phone_presses: u32,
+    phone: phone::Phone,
     strike_presses: u32,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
@@ -756,6 +763,7 @@ pub struct PlayServer {
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
     garage: garage::Garage,
+    cab_rules: ow_economy::CabRules,
     houses: town::Houses,
     haul: haul::Haul,
     surf: surf::Surfing,
@@ -921,6 +929,7 @@ impl PlayServer {
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
+        let mut cab_rules = ow_economy::CabRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
@@ -970,6 +979,7 @@ impl PlayServer {
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
@@ -1040,6 +1050,7 @@ impl PlayServer {
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
             garage,
+            cab_rules,
             houses: town::Houses::new(property_rules),
             haul: haul::Haul::new(handling_rules),
             surf: surf::Surfing::new(surf_rules),
@@ -1119,6 +1130,7 @@ impl PlayServer {
             self.equipment.rules.rule_set(),
             self.garage.fuel.rule_set(),
             self.garage.tune.rule_set(),
+            self.cab_rules.rule_set(),
             self.houses.rules.rule_set(),
             self.haul.rules.rule_set(),
             self.surf.rules.rule_set(),
@@ -1409,6 +1421,8 @@ impl PlayServer {
                 choice_presses: 0,
                 bag_presses: 0,
                 push_presses: 0,
+                phone_presses: 0,
+                phone: phone::Phone::default(),
                 strike_presses: 0,
                 fighter,
                 holds: None,
@@ -2732,7 +2746,7 @@ impl PlayServer {
                     steps,
                 ),
                 money_cents: player.inventory.money_cents,
-                panel: self.panel_lines(player),
+                panel: self.panel_lines(player, context.clock.simulated_seconds()),
                 world_seconds: self
                     .world_time(context.clock.simulated_seconds())
                     .unix_seconds,
@@ -2943,6 +2957,13 @@ impl ServerModule for PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if input.phone_presses != player.phone_presses {
+                player.phone_presses = input.phone_presses;
+                self.phone_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
             if input.push_presses != player.push_presses {
                 player.push_presses = input.push_presses;
                 let guards = player.fighter.bout.is_guarding();
@@ -3009,6 +3030,7 @@ impl ServerModule for PlayServer {
             self.step_works(context);
             self.step_medics(dt, context);
             self.step_rescues(dt, context);
+            self.step_phones(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);

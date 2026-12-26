@@ -133,6 +133,9 @@ pub struct PlayerInput {
     /// How many times the push control has been pressed: on foot, it
     /// pushes whoever stands just in front.
     pub push_presses: u32,
+    /// How many times the phone has been taken out or put away since the session
+    /// began.
+    pub phone_presses: u32,
     /// How many times the strike control has been pressed: on foot, each
     /// strikes whoever stands just in front; at the legs when crouching.
     pub strike_presses: u32,
@@ -169,6 +172,7 @@ impl PlayerInput {
         w.varint(u64::from(self.choice_presses));
         w.varint(u64::from(self.bag_presses));
         w.varint(u64::from(self.push_presses));
+        w.varint(u64::from(self.phone_presses));
         w.varint(u64::from(self.strike_presses));
         w.varint(self.seen_tick);
         w.into_bytes()
@@ -206,6 +210,7 @@ impl PlayerInput {
         let choice_presses = presses()?;
         let bag_presses = presses()?;
         let push_presses = presses()?;
+        let phone_presses = presses()?;
         let strike_presses = presses()?;
         Ok(Self {
             sequence,
@@ -224,6 +229,7 @@ impl PlayerInput {
             choice_presses,
             bag_presses,
             push_presses,
+            phone_presses,
             strike_presses,
             guard: flags & 8 != 0,
             seen_tick: r.varint()?,
@@ -793,6 +799,7 @@ mod tests {
             choice_presses: 6,
             bag_presses: 1,
             push_presses: 5,
+            phone_presses: 3,
             strike_presses: 7,
             guard: true,
             seen_tick: 7_200_123,

@@ -170,6 +170,11 @@ pub(super) enum Panel {
         doing: AtHome,
         said: String,
     },
+    /// The player's phone, and what it last said.
+    Phone {
+        page: super::phone::Page,
+        said: String,
+    },
 }
 
 struct ShopUnit {
@@ -1460,7 +1465,7 @@ impl PlayServer {
 
         for player in self.players.values_mut() {
             let near = match &player.panel {
-                Panel::Closed | Panel::Bag { .. } => true,
+                Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Car { car } => self.cars.get(*car).is_some_and(|unit| {
                     player.driving.is_none()
@@ -1630,6 +1635,7 @@ impl PlayServer {
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
+            Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::House { house, doing, .. } => {
@@ -1876,10 +1882,11 @@ impl PlayServer {
 
     /// The lines of the panel a player has open: a heading, what was last
     /// said, then the choices.
-    pub(super) fn panel_lines(&self, player: &Player) -> Vec<String> {
+    pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
         match &player.panel {
             Panel::Closed => Vec::new(),
             Panel::Car { car } => self.car_panel_lines(player, *car),
+            Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Shop {
                 shop,

@@ -183,6 +183,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Bag", Key::I),
             ("Map", Key::M),
             ("View", Key::V),
+            ("Phone", Key::N),
             ("Talk", Key::B),
             ("Photo", Key::P),
             ("Set", Key::O),

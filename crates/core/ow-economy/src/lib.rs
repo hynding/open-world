@@ -4,11 +4,13 @@
 //! Shop names are invented from the kind and a seed. No real business is
 //! named.
 
+mod cab;
 mod hire;
 mod property;
 mod shop;
 mod work;
 
+pub use cab::CabRules;
 pub use hire::HireRules;
 pub use property::PropertyRules;
 pub use shop::{EconomyRules, Receipt, Shop, ShopKind, Stock, TradeError, shop_name};
