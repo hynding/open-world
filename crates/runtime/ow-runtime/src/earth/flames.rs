@@ -114,7 +114,7 @@ fn rng_of(fire: &Fire) -> SeededRng {
 }
 
 /// One flat piece that faces the eye, with how far from the eye it is, in metres.
-type Piece = (f32, MeshData);
+pub(crate) type Piece = (f32, MeshData);
 
 /// The two ways across a piece at `at` that faces an eye at `eye`: to its right and up.
 pub(crate) fn across(at: Vec3, eye: Vec3) -> (Vec3, Vec3) {
@@ -234,7 +234,7 @@ fn wisps(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
 }
 
 /// A round piece at `at` that faces the eye, thinning out to its ragged edge.
-fn puff(
+pub(crate) fn puff(
     at: Vec3,
     eye: Vec3,
     size_m: f32,
@@ -261,7 +261,7 @@ fn puff(
 
 /// The pieces as one mesh, the furthest from the eye first, as what is seen through
 /// has to be drawn.
-fn as_one(mut pieces: Vec<Piece>) -> MeshData {
+pub(crate) fn as_one(mut pieces: Vec<Piece>) -> MeshData {
     pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut whole = MeshData::default();
     for (_, piece) in pieces {

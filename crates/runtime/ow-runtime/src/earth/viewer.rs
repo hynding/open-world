@@ -2,7 +2,8 @@
 
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
-use crate::earth::flames::{Burns, Fire, FlameLayer};
+use crate::earth::dust::DustLayer;
+use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
@@ -245,6 +246,7 @@ pub struct EarthViewer {
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
+    dust: DustLayer,
     hoses: HoseLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
@@ -532,6 +534,7 @@ impl EarthViewer {
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
+            dust: DustLayer::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
@@ -2103,6 +2106,13 @@ impl ClientModule for EarthViewer {
                 )
             })
             .and_then(|status| status.follow);
+        self.dust.update(
+            context.ports,
+            (context.status, context.snapshot),
+            eye,
+            elapsed,
+            lit(by_light_rad),
+        );
         self.headlights.update(
             context.ports,
             context.snapshot,

@@ -17,6 +17,7 @@ its tyres held. The catalogue gives each kind of ground physical properties (TER
 - The server looks what is under the cars that players drive ten times a second and says
   it in their status, so that the client's own shadow of the car goes by the same.
 - Off the road, tyres are heard on loose ground, do not howl, and shake a gamepad.
+- Behind the car a player drives, dry earth and sand rise as dust that goes with the wind.
 
 ## Consequences
 
