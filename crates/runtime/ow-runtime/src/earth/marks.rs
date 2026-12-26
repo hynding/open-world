@@ -39,8 +39,10 @@ const SLIDES_FROM_M_S2: f64 = 6.5;
 const SLIPS_FROM_M_S: f64 = 2.5;
 const SLIDES_ON_S: f64 = 0.15;
 const SLIDES_ABOVE_M_S: f64 = 3.0;
-/// How long and how wide a footprint is, and how far beside the middle, in metres.
-const FOOT_M: (f64, f64) = (0.28, 0.11);
+/// The sole and the heel of a footprint: where each begins and ends along the foot, from
+/// the middle toward the heel, and how wide it is, and how far beside the middle of the
+/// body a foot is put, all in metres.
+const FOOT_M: [(f64, f64, f64); 2] = [(-0.14, 0.03, 0.11), (0.055, 0.14, 0.075)];
 const FOOT_ASIDE_M: f64 = 0.11;
 /// The colour of each mark, as linear red, green and blue, and how much of what is
 /// under it it hides.
@@ -254,17 +256,19 @@ impl MarkLayer {
         } else {
             1.0
         };
-        let (long, wide) = (FOOT_M.0 * 0.5, FOOT_M.1 * 0.5);
         let middle = FOOT_ASIDE_M * side;
-        let corners = [
-            (middle - wide, long),
-            (middle + wide, long),
-            (middle + wide, -long),
-            (middle - wide, -long),
-        ]
-        .map(|(x, z)| on_ground(turned(x, z), TOUCHES_WITHIN_M + 1.0, ground_m));
-        if let [Some(a), Some(b), Some(c), Some(d)] = corners {
-            self.lay(([a, b, c, d], ON_SAND));
+        for (front, back, wide) in FOOT_M {
+            let half = wide * 0.5;
+            let corners = [
+                (middle - half, back),
+                (middle + half, back),
+                (middle + half, front),
+                (middle - half, front),
+            ]
+            .map(|(x, z)| on_ground(turned(x, z), TOUCHES_WITHIN_M + 1.0, ground_m));
+            if let [Some(a), Some(b), Some(c), Some(d)] = corners {
+                self.lay(([a, b, c, d], ON_SAND));
+            }
         }
     }
 
@@ -471,7 +475,8 @@ mod tests {
             scene.status.footsteps = step / 20;
             scene.at(f64::from(step) * 0.05, 3.0, StandIn::Person);
         }
-        assert_eq!(scene.marks(), 4);
+        // Four steps, each a sole and a heel.
+        assert_eq!(scene.marks(), 8);
         for _ in 0..(LASTS_S + 1.0) as u32 {
             scene.layer.seconds += 1.0;
             scene.at(5.0, 0.0, StandIn::Person);

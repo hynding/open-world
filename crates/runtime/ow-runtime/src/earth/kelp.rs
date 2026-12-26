@@ -18,7 +18,7 @@ const DEPTH_M: (f64, f64) = (6.0, 19.0);
 /// There is at most one plant in a square with sides of so many metres, in this share of
 /// the squares of a patch.
 const SQUARE_M: f64 = 6.0;
-const PLANTED: f64 = 0.6;
+const PLANTED: f64 = 0.35;
 /// How wide a patch is, in metres, and the share of the sea floor at the right depth
 /// that patches cover.
 const PATCH_M: f64 = 170.0;
@@ -44,7 +44,7 @@ const SWAYS_M: f32 = 0.7;
 /// pieces each is made of, and how high it lies on the water, in metres.
 const STRAND_M: (f64, f64) = (4.5, 0.55);
 const STRANDS: usize = 4;
-const PIECES: usize = 4;
+const PIECES: usize = 3;
 const LIES_M: f64 = 0.04;
 /// How much nearer the eye than it is a mat is taken to be, as a share.
 const DEPTH_BIAS_FRACTION: f32 = 0.003;
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(growing_at(30.0), 0);
         let squares = ((MATS_WITHIN_M / SQUARE_M).ceil() * 2.0 + 1.0).powi(2) * 40.0;
         let share = growing_at(12.0) as f64 / squares;
-        assert!((0.08..0.3).contains(&share), "{share}");
+        assert!((0.05..0.18).contains(&share), "{share}");
     }
 
     #[test]
@@ -423,7 +423,7 @@ mod tests {
         };
         let known = (0..60)
             .map(|step| -118.6 - f64::from(step) * 0.003)
-            .find(|longitude| from(*longitude).len() > 200)
+            .find(|longitude| from(*longitude).len() > 120)
             .unwrap();
         let (here, beside) = (from(known), from(known + 0.0003));
         let shared = here.iter().filter(|seed| beside.contains(seed)).count();
@@ -438,7 +438,7 @@ mod tests {
         let floor = |_: f64, _: f64| Some(-10.0);
         let at = (0..60)
             .map(|step| eye(-118.6 - f64::from(step) * 0.003, 0.0))
-            .find(|at| growing(*at, 0.0, &floor).len() > 400)
+            .find(|at| growing(*at, 0.0, &floor).len() > 240)
             .unwrap();
         let mut look = |height_m: f64, under: bool| {
             let at = Geodetic { height_m, ..at };
