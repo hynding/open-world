@@ -5,6 +5,7 @@
 //! they wanted to go.
 
 use super::PlayServer;
+use super::eclipses::{eclipse_ahead, eclipse_words};
 use super::open_ground::Room;
 use super::town::{Panel, apart};
 use super::weather::clock_text;
@@ -199,6 +200,10 @@ impl PlayServer {
                     "Tonight {}",
                     moon_words(moon.lit_share, moon.is_waxing)
                 ));
+                lines.extend(
+                    eclipse_ahead(now, player.place)
+                        .map(|(kind, at, share)| eclipse_words(kind, &clock(at), share)),
+                );
                 for (what, at) in [
                     ("High", turns(now, |at| !rises(at))),
                     ("Low", turns(now, rises)),

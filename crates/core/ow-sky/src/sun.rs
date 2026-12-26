@@ -24,6 +24,17 @@ pub fn sun_direction(time: WorldTime) -> DVec3 {
     turned(toward_star(right_ascension, declination), time)
 }
 
+/// The radius of the sun, in metres.
+pub const SUN_RADIUS_M: f64 = 695_700_000.0;
+/// How far off the sun is on average, in metres.
+const SUN_AWAY_M: f64 = 149_597_870_700.0;
+
+/// How far the sun is from the middle of the Earth at a moment, in metres.
+pub fn sun_distance_m(time: WorldTime) -> f64 {
+    let mean_anomaly = (357.528 + 0.985_600_3 * days_since_epoch(time)).to_radians();
+    SUN_AWAY_M * (1.000_14 - 0.016_71 * mean_anomaly.cos() - 0.000_14 * (2.0 * mean_anomaly).cos())
+}
+
 /// How high the sun is above the horizon at a place and moment, in radians.
 /// Negative when the sun is down. Refraction is not included.
 pub fn sun_elevation_rad(time: WorldTime, place: Geodetic) -> f64 {

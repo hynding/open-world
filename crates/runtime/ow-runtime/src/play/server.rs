@@ -31,6 +31,7 @@ mod brigade;
 mod course;
 pub(crate) mod craft;
 mod damage;
+mod eclipses;
 mod equipment;
 mod fire;
 mod fishing;
@@ -787,6 +788,8 @@ pub struct PlayServer {
     /// The sea's waves and what raises them.
     swell: swell::Swell,
     /// When the grunion come ashore.
+    /// The eclipse there is over the start now, if any.
+    eclipse: Option<eclipses::Eclipse>,
     runs: grunion::Runs,
     /// How bodies fall limp.
     /// How sitting down does someone good.
@@ -1080,6 +1083,7 @@ impl PlayServer {
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
+            eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
@@ -2873,6 +2877,7 @@ impl ServerModule for PlayServer {
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
         self.step_grunion(context);
+        self.step_eclipses(context);
         self.step_swell(dt);
         self.step_script(context);
         self.step_power(context);

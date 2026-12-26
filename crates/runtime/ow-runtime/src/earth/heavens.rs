@@ -14,7 +14,8 @@ use ow_port_render::{
     RenderPort,
 };
 use ow_sky::{
-    MOON_RADIUS_M, Planet, SkyLight, Star, WorldTime, earth_fixed, greenwich_rad, moon, stars,
+    MOON_RADIUS_M, Planet, SkyLight, Star, WorldTime, earth_fixed, earth_shade, greenwich_rad,
+    moon, stars,
 };
 
 /// How far off they are drawn, as a share of how far anything is.
@@ -45,6 +46,23 @@ const SUN_HALO: [(f32, f32); 6] = [
 ];
 /// The same round a full moon.
 const MOON_HALO: [(f32, f32); 4] = [(1.02, 0.16), (2.0, 0.07), (4.0, 0.025), (8.0, 0.0)];
+/// The glow of the sun's own air, that is seen while the moon covers all of it: the
+/// radius of each ring as a multiple of the moon's, and how much of it covers the
+/// sky. It comes out over the last of the sun that is covered.
+const CORONA: [(f32, f32); 5] = [
+    (1.0, 0.85),
+    (1.12, 0.5),
+    (1.6, 0.2),
+    (2.6, 0.06),
+    (4.5, 0.0),
+];
+const CORONA_FROM: f64 = 0.985;
+/// The colour of the moon in the shadow of the Earth, which is lit by all the
+/// sunsets round it, and how much of it covers the sky.
+const SHADED_MOON: [f32; 3] = [0.62, 0.20, 0.09];
+const SHADED_SHOWS: f32 = 0.55;
+/// How many corners the moon has where it stands before the sun.
+const BEFORE_SUN_ROUND: usize = 64;
 /// How many corners each ring has.
 const ROUND: usize = 32;
 /// The faintest stars that are seen on a clear night over the lights of a city,
@@ -202,7 +220,7 @@ fn faintest(light: &SkyLight, lit_moon: f64, height_m: f64, cloud: f64) -> f64 {
         STARS_BETWEEN_RAD.0,
         STARS_BETWEEN_RAD.1,
         light.sun_elevation_rad,
-    );
+    ) * light.day_kept();
     let below = CITY_LIMIT + (DAY_LIMIT - CITY_LIMIT) * day
         - MOON_TAKES * lit_moon.powi(2)
         - CLOUD_TAKES * cloud;
@@ -358,11 +376,63 @@ fn sun_mesh(light: &SkyLight, air: f64, cloud: f64) -> MeshData {
         SUN_HALO
             .into_iter()
             .filter(|(radius, _)| air > 0.02 || *radius < 2.0)
-            .map(|(radius, share)| (radius * SUN_RADIUS_RAD as f32, share * clear)),
+            .map(|(radius, share)| {
+                // The light round it goes with the light of it.
+                let left = if radius > 1.0 {
+                    1.0 - light.sun_covered
+                } else {
+                    1.0
+                };
+                (radius * SUN_RADIUS_RAD as f32, share * clear * left)
+            }),
         ROUND,
         (color, true),
     );
     mesh
+}
+
+/// The moon where it stands before the sun, as dark as the sky round them, and the
+/// sun's own glow when it covers all of it. `radius` is that of the moon, in radians.
+fn push_before_sun(mesh: &mut MeshData, light: &SkyLight, radius: f32, up: DVec3, cloud: f64) {
+    let sun = light.sun_direction.as_vec3();
+    let toward = light.moon_direction.as_vec3();
+    let (right, above) = across(light.moon_direction);
+    let clear = (1.0 - cloud).max(0.0) as f32;
+    let shows = smoothstep(CORONA_FROM, 1.0, f64::from(light.sun_covered)) as f32;
+    if shows > 0.0 {
+        push_rings(
+            mesh,
+            light.moon_direction,
+            CORONA
+                .into_iter()
+                .map(|(wide, share)| (wide * radius, share * shows * clear)),
+            BEFORE_SUN_ROUND,
+            ([0.92, 0.95, 1.0], false),
+        );
+    }
+    let [red, green, blue] = light.sky_toward(light.moon_direction, up, 1.0 - cloud);
+    let color = [red, green, blue, clear];
+    // Only what is before the sun is drawn: beside it the moon is as the sky.
+    let edge = (SUN_RADIUS_RAD * 1.02) as f32;
+    let corners: Vec<Vec3> = (0..BEFORE_SUN_ROUND)
+        .map(|corner| {
+            let turn = corner as f32 / BEFORE_SUN_ROUND as f32 * std::f32::consts::TAU;
+            let at = toward + (right * turn.cos() + above * turn.sin()) * radius;
+            let off = at - sun;
+            sun + off * (edge / off.length().max(edge))
+        })
+        .collect();
+    let middle = corners.iter().fold(Vec3::ZERO, |sum, at| sum + *at) / corners.len() as f32;
+    let middle = push_vertex(mesh, middle, toward, color);
+    let first = middle + 1;
+    for at in &corners {
+        push_vertex(mesh, *at, toward, color);
+    }
+    let round = corners.len() as u32;
+    for corner in 0..round {
+        mesh.indices
+            .extend([middle, first + corner, first + (corner + 1) % round]);
+    }
 }
 
 /// How bright the ground of the moon is at a place on its face.
@@ -394,7 +464,11 @@ fn moon_mesh(time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) -> MeshD
     // By day it is a pale mark on the blue.
     let day = smoothstep(-0.2, 0.05, light.sun_elevation_rad) * air;
     let clear = ((1.0 - 0.55 * day) * (1.0 - cloud).max(0.0)) as f32;
-    let halo = (now.lit_share.powi(3) * (1.0 - day) * air * (1.0 - cloud)) as f32;
+    let halo = (now.lit_share.powi(3)
+        * (1.0 - earth_shade(now.position, time))
+        * (1.0 - day)
+        * air
+        * (1.0 - cloud)) as f32;
     push_rings(
         &mut mesh,
         toward,
@@ -404,6 +478,12 @@ fn moon_mesh(time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) -> MeshD
         ROUND,
         ([0.8, 0.86, 1.0], false),
     );
+    if light.sun_covered > 0.0 {
+        let up = Geodetic::from_ecef(eye).up();
+        push_before_sun(&mut mesh, light, radius, up, cloud);
+        return mesh;
+    }
+    let far = toward;
     let toward = toward.as_vec3();
     // Its face, seen from the front, with the sun on it.
     let mut face = |x: f32, y: f32| {
@@ -411,9 +491,16 @@ fn moon_mesh(time: WorldTime, eye: DVec3, light: &SkyLight, cloud: f64) -> MeshD
         let lit = Vec3::new(x, y, out).dot(sun);
         let lit = smoothstep(-0.03, 0.22, f64::from(lit)) as f32;
         let ground = moon_ground(x, y);
-        let share = (lit + 0.03).min(1.0) * clear;
         let at = toward + (right * x + up * y) * radius;
-        let color = [0.97 * ground, 0.95 * ground, 0.88 * ground, share];
+        let there =
+            eye + (far + (right * x + up * y).as_dvec3() * f64::from(radius)) * away.length();
+        let shade = earth_shade(there, time) as f32;
+        let share = (lit + 0.03).min(1.0) * clear * (1.0 - (1.0 - SHADED_SHOWS) * shade);
+        let [red, green, blue] = [0, 1, 2].map(|channel| {
+            let sunlit = [0.97, 0.95, 0.88][channel];
+            (sunlit + (SHADED_MOON[channel] - sunlit) * shade) * ground
+        });
+        let color = [red, green, blue, share];
         push_vertex(&mut mesh, at, toward, color)
     };
     let middle = face(0.0, 0.0);
@@ -574,9 +661,11 @@ impl HeavensLayer {
         looks: &Looks,
         round_eye: Transform,
     ) -> Result<(), RenderError> {
+        let moon = moon(time);
+        let lit_moon = moon.lit_share * (1.0 - earth_shade(moon.position, time));
         let now = For {
             turned_rad: greenwich_rad(time),
-            limit: faintest(light, moon(time).lit_share, place.height_m, cloud),
+            limit: faintest(light, lit_moon, place.height_m, cloud),
             pixel_rad: looks.pixel_rad,
             eye: looks.eye,
         };
@@ -689,6 +778,30 @@ mod tests {
             ..looks(30.0)
         };
         assert!(!drawn(night, dull).1);
+    }
+
+    #[test]
+    fn the_moon_goes_before_the_sun_and_into_the_shadow_of_the_earth() {
+        let time = WorldTime::from_utc(2024, 4, 8, 18, 42, 30.0);
+        let eye = Geodetic::from_degrees(32.78, -96.80, 150.0).to_ecef();
+        let light = sky_light(time, eye);
+        let mesh = moon_mesh(time, eye, &light, 0.0);
+        // The glow round it, and the moon itself, as dark as the sky.
+        let glows = mesh.colors.iter().filter(|c| c[0] > 0.9).count();
+        assert_eq!(glows, CORONA.len() * BEFORE_SUN_ROUND);
+        assert!(mesh.colors.last().is_some_and(|c| c[2] < 0.3 && c[3] > 0.9));
+        // The stars come out.
+        assert!(faintest(&light, 0.0, 150.0, 0.0) > 0.0);
+
+        let time = WorldTime::from_utc(2025, 3, 14, 6, 59, 0.0);
+        let eye = looks(30.0).eye;
+        let red = |time: WorldTime| {
+            let mesh = moon_mesh(time, eye, &sky_light(time, eye), 0.0);
+            let last = mesh.colors[mesh.colors.len() - 1];
+            last[0] / last[2]
+        };
+        assert!(red(time) > 4.0);
+        assert!(red(time.plus_seconds(4.0 * 3_600.0)) < 1.3);
     }
 
     #[test]

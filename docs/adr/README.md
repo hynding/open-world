@@ -152,3 +152,4 @@ core crate, and any exception to the engineering standards.
 | [0195](0195-whales-leap-and-sea-lions-haul-out.md) | Whales leap and sea lions haul out |
 | [0196](0196-fire-engines-come-to-burning-trees.md) | Fire engines come to burning trees |
 | [0197](0197-small-animals-are-drawn-and-snakes-are-played.md) | Small animals are drawn by each client, and rattlesnakes are played |
+| [0198](0198-eclipses-happen-when-they-do.md) | Eclipses happen when they do |

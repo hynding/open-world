@@ -1,6 +1,6 @@
 //! The colour and brightness of the sun and sky.
 
-use crate::{WorldTime, moon, sun_direction};
+use crate::{WorldTime, earth_shade, moon, sun_covered, sun_direction};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, smoothstep};
 
@@ -44,6 +44,14 @@ const NIGHT_EXPOSURE_EV100: f64 = 3.5;
 /// The light on level ground that full daylight's exposure is for, in lux.
 const DAY_GROUND_LUX: f64 = 90_000.0;
 
+/// The share of its light the sky keeps while the moon covers the whole sun, from
+/// the air beyond the shadow. Real totality is ten times darker.
+const SKY_IN_TOTALITY: f64 = 1.0e-3;
+/// How much of the colour of day is gone from the sky by then, and how late that
+/// comes: an eye takes no note until most of the sun is covered.
+const DAY_LOST: f64 = 0.9;
+const LOST_LATE: f64 = 1.6;
+
 /// The light at one place and moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyLight {
@@ -55,6 +63,8 @@ pub struct SkyLight {
     pub sun_color: [f32; 3],
     /// The brightness of direct sunlight on a surface facing the sun, in lux.
     pub sun_lux: f32,
+    /// The share of the sun's disc that is behind the moon, from 0 to 1.
+    pub sun_covered: f32,
     /// The unit vector towards the moon, in the Earth-centred frame.
     pub moon_direction: DVec3,
     /// The brightness of moonlight on a surface facing the moon, in lux; none
@@ -141,12 +151,23 @@ impl SkyLight {
             1.0 - smoothstep(0.0, high, sun)
         };
         let glow = glows * clear * (-GLOW_FADES.0 * from_sun - GLOW_FADES.1 * height).exp();
-        let round = AUREOLE.0 * smoothstep(0.0, high, sun) * clear * (-AUREOLE.1 * from_sun).exp();
+        let round = AUREOLE.0
+            * f64::from(1.0 - self.sun_covered)
+            * smoothstep(0.0, high, sun)
+            * clear
+            * (-AUREOLE.1 * from_sun).exp();
         [0, 1, 2].map(|at| {
             let sky = f64::from(self.sky_color[at]) * deep;
             let haze = f64::from(self.haze_color[at]);
             (sky + (haze - sky) * pale + AFTERGLOW[at] * glow + round) as f32
         })
+    }
+
+    /// How much of a clear day's look the sky has kept while the moon stands before
+    /// the sun: 1 but in an eclipse, and little when all of it is covered.
+    pub fn day_kept(&self) -> f64 {
+        let left = (1.0 - f64::from(self.sun_covered)).max(SKY_IN_TOTALITY);
+        1.0 - DAY_LOST * (left.log10() / SKY_IN_TOTALITY.log10()).powf(LOST_LATE)
     }
 
     /// The brighter of the sun and the moon: the unit vector towards it, its
@@ -175,15 +196,23 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
     let sun_up = smoothstep(-0.01, 0.03, elevation);
     // The sun's light passes through more air when it is low.
     let through_air = (AIR_DIMS * (1.0 - air_mass(elevation))).exp().min(1.0);
-    let sun_lux = NOON_SUN_LUX * sun_up * through_air;
+    let covered = if elevation > NIGHT_ELEVATION_RAD {
+        sun_covered(time, eye)
+    } else {
+        0.0
+    };
+    let left = 1.0 - covered;
+    let sun_lux = NOON_SUN_LUX * sun_up * through_air * left;
     let moon_height = moon_direction.dot(place.up());
     let moon_lux = FULL_MOON_LUX
         * moon.lit_share.powf(MOON_FADES)
+        * (1.0 - earth_shade(moon.position, time))
         * smoothstep(-0.01, 0.12, moon_height)
         * (1.0 - smoothstep(NIGHT_ELEVATION_RAD, 0.0, elevation));
     // Twilight fades by factors, over four powers of ten, and an eye opens as
     // the light on the ground falls, by factors too.
-    let sky_lux = by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day);
+    let sky_lux = (by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day) * left.max(SKY_IN_TOTALITY))
+        .max(NIGHT_SKY_LUX);
     let ground_lux = sky_lux + sun_lux * elevation.max(0.0).sin();
     let eye = (ground_lux / NIGHT_SKY_LUX).ln() / (DAY_GROUND_LUX / NIGHT_SKY_LUX).ln();
     let exposure =
@@ -212,11 +241,12 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         (SEA_LEVEL_HAZE_HALF_DISTANCE_M * (height / HAZE_SCALE_HEIGHT_M).min(8.0).exp()) as f32
     });
 
-    SkyLight {
+    let light = SkyLight {
         sun_direction: sun,
         sun_elevation_rad: elevation,
         sun_color: scaled(sun_color, 1.0),
         sun_lux: sun_lux as f32,
+        sun_covered: covered as f32,
         moon_direction,
         moon_lux: moon_lux as f32,
         ambient_color: scaled(mix([0.55, 0.62, 0.85], [0.75, 0.82, 1.0], day), 1.0),
@@ -225,6 +255,14 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         haze_color: scaled(haze, 1.0),
         haze_half_distance_m,
         exposure_ev100: exposure as f32,
+    };
+    // An eclipse takes the colour of day from the sky, too.
+    let kept = light.day_kept() as f32;
+    let dimmed = |color: [f32; 3]| color.map(|channel| channel * kept);
+    SkyLight {
+        sky_color: dimmed(light.sky_color),
+        haze_color: dimmed(light.haze_color),
+        ..light
     }
 }
 
@@ -319,6 +357,30 @@ mod tests {
         assert_eq!(light.sky_color, [0.0, 0.0, 0.0]);
         assert_eq!(light.haze_half_distance_m, None);
         assert!(light.sun_lux > 90_000.0);
+    }
+
+    #[test]
+    fn a_total_eclipse_turns_day_to_dusk_and_a_partial_one_hardly_shows() {
+        let time = WorldTime::from_utc(2024, 4, 8, 18, 42, 30.0);
+        let dallas = Geodetic::from_degrees(32.78, -96.80, 150.0).to_ecef();
+        let dark = sky_light(time, dallas);
+        assert_eq!((dark.sun_covered, dark.sun_lux), (1.0, 0.0));
+        let before = sky_light(time.plus_seconds(-7_200.0), dallas);
+        assert_eq!(before.sun_covered, 0.0);
+        assert!(dark.sky_color[2] < 0.2 * before.sky_color[2]);
+        assert!(dark.exposure_ev100 < before.exposure_ev100 - 5.0);
+        // Half of the sun is covered in Santa Monica, and few would know.
+        let half = sky_light(WorldTime::from_utc(2024, 4, 8, 18, 12, 0.0), at_pier(2.0));
+        assert!((half.sun_covered - 0.49).abs() < 0.03, "{half:?}");
+        assert!(half.day_kept() > 0.95, "{}", half.day_kept());
+    }
+
+    #[test]
+    fn the_moon_gives_no_light_in_the_shadow_of_the_earth() {
+        let middle = WorldTime::from_utc(2025, 3, 14, 6, 59, 0.0);
+        assert!(sky_light(middle, at_pier(2.0)).moon_lux < 0.01);
+        let after = sky_light(middle.plus_seconds(10_000.0), at_pier(2.0));
+        assert!(after.moon_lux > 0.8, "{}", after.moon_lux);
     }
 
     #[test]
