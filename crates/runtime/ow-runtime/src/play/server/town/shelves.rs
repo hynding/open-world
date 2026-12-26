@@ -348,6 +348,8 @@ impl PlayServer {
                 )
             } else if item.flight.is_some() {
                 format!("{name}: in your hand. Press R to throw it where you look.")
+            } else if item.effect == Effect::Dig {
+                format!("{name}: in your hand. On sand or earth, R digs with it.")
             } else if matches!(item.effect, Effect::Light { .. }) {
                 format!("{name}: in your hand and lit.")
             } else {

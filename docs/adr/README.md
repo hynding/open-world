@@ -171,3 +171,4 @@ core crate, and any exception to the engineering standards.
 | [0214](0214-cars-look-as-hard-as-they-were-hit.md) | Cars look as hard as they were hit |
 | [0215](0215-keys-for-one-hand.md) | Keys for one hand |
 | [0216](0216-an-aeroplane-on-floats.md) | An aeroplane on floats |
+| [0217](0217-digging-leaves-the-ground-whole.md) | Digging leaves the ground whole |

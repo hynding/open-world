@@ -97,6 +97,53 @@ fn heap_height(across: f32, back: f32) -> f32 {
     side.powf(0.8) * along
 }
 
+/// The rings of a hole from its outer edge to its middle: how far out each is and how high,
+/// as shares of its radius and of its rim, and how much light reaches it.
+const BOWL: [(f32, f32, f32); 5] = [
+    (1.0, 0.0, 1.0),
+    (0.86, 1.0, 1.0),
+    (0.72, 0.55, 0.42),
+    (0.42, 0.4, 0.2),
+    (0.0, 0.4, 0.14),
+];
+/// How many sides a hole has, and how uneven its edge is, as a share of its radius.
+const HOLE_SIDES: u32 = 18;
+const HOLE_UNEVEN: f64 = 0.09;
+
+/// Adds a hole in the ground with a rim round it, `size` metres large. It lies on the
+/// ground: what looks deep about it is how little light there is at its bottom.
+pub(crate) fn push_hole(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let mut rng = SeededRng::new(0x68_6f6c65);
+    let uneven: Vec<f32> = (0..HOLE_SIDES)
+        .map(|_| 1.0 - (rng.next_f64() * HOLE_UNEVEN) as f32)
+        .collect();
+    let at = |(out, up, _): (f32, f32, f32), side: u32| {
+        let turn = side as f32 / HOLE_SIDES as f32 * std::f32::consts::TAU;
+        let reach = out
+            * uneven
+                .get((side % HOLE_SIDES) as usize)
+                .copied()
+                .unwrap_or(1.0);
+        Vec3::new(
+            turn.sin() * reach * size.x * 0.5,
+            floor + up * size.y,
+            turn.cos() * reach * size.z * 0.5,
+        )
+    };
+    for pair in BOWL.windows(2) {
+        let [outer, inner] = pair else { continue };
+        let (lit, dark) = (shade(color, outer.2), shade(color, inner.2));
+        for side in 0..HOLE_SIDES {
+            let (a, b) = (at(*outer, side), at(*outer, side + 1));
+            let (c, d) = (at(*inner, side), at(*inner, side + 1));
+            facet(mesh, [a, b, d], [lit, lit, dark]);
+            if inner.0 > 0.0 {
+                facet(mesh, [a, d, c], [lit, dark, dark]);
+            }
+        }
+    }
+}
+
 /// Adds a heap of earth `size` metres large, highest towards +Z.
 pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     let quads = |long_m: f32, (least, most): (u32, u32)| {

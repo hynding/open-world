@@ -50,6 +50,7 @@ mod cycle;
 mod damage;
 mod day;
 mod deck;
+mod dig;
 mod drive_lead;
 mod equipment;
 mod fence;
@@ -144,6 +145,7 @@ pub use cycle::{CycleReport, check_cycle};
 pub use damage::{CrashReport, DamageReport, check_crash, check_damage};
 pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
+pub use dig::{DigReport, check_dig};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use fence::{

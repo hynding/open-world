@@ -16,6 +16,7 @@
 //! A [`Quake`] is an earthquake: how fast the ground moves, for how
 //! long, and what share of walls give way.
 //!
+//! [`DigRules`] say how much a spade takes out of sand and earth.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
 //! All of it is plain maths with no clock and no random source of its
@@ -24,6 +25,7 @@
 mod brigade;
 mod condition;
 mod debris;
+mod dig;
 mod fire;
 mod fracture;
 mod gas;
@@ -39,6 +41,7 @@ pub use condition::{
     LAMP_GLASS, MOST_DOOR_STEPS, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
+pub use dig::{DigRules, heap_size_m, hole_across_m};
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
 pub use gas::GasRules;

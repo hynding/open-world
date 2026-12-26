@@ -12,7 +12,7 @@ use crate::jet_ski_mesh::push_jet_ski;
 use crate::plane_mesh::push_plane;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
-use crate::slide_mesh::{push_heap, push_stone};
+use crate::slide_mesh::{push_heap, push_hole, push_stone};
 use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
@@ -844,6 +844,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
+        StandIn::Hole => push_hole(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1278,6 +1279,7 @@ mod figure_tests {
             (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),
             (StandIn::WorksSign, Vec3::new(1.1, 1.75, 0.7), 0.875, 1.0),
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
+            (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Kneeling, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.805),

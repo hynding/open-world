@@ -77,6 +77,7 @@ mod snakes;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
+mod dig;
 mod gas;
 mod trail;
 mod volley;
@@ -89,6 +90,7 @@ pub use brigade::BrigadeWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
+pub use dig::DigWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
@@ -382,6 +384,8 @@ struct Player {
     phone_presses: u32,
     phone: phone::Phone,
     strike_presses: u32,
+    /// The second of play from which their spade is out of the ground again.
+    digs_from_s: f64,
     /// What hurts, and the player's blows and guard.
     fighter: town::Fighter,
     /// Whom they have hold of, by the number the town knows them by.
@@ -790,6 +794,7 @@ pub struct PlayServer {
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
+    holes: dig::Holes,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
     snakes: snakes::Snakes,
@@ -960,6 +965,7 @@ impl PlayServer {
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut dig_rules = ow_destruction::DigRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
         let mut conflict_rules = ow_agents::ConflictRules::default();
@@ -1027,6 +1033,7 @@ impl PlayServer {
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
+            .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
             .and_then(|()| rescue_rules.apply(&rules))
@@ -1095,6 +1102,7 @@ impl PlayServer {
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
+            holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
             snakes: snakes::Snakes::new(snake_rules),
@@ -1197,6 +1205,7 @@ impl PlayServer {
             self.hydrants.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
+            self.holes.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
             self.snakes.rules.rule_set(),
@@ -1505,6 +1514,7 @@ impl PlayServer {
                 phone_presses: 0,
                 phone: phone::Phone::default(),
                 strike_presses: 0,
+                digs_from_s: 0.0,
                 fighter,
                 holds: None,
                 keeps_hold: false,
@@ -3088,9 +3098,12 @@ impl ServerModule for PlayServer {
             };
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
-                if !self.throw_load(peer, &input, context) && !self.send_off(peer, &input, context)
+                let heading_rad = f64::from(input.heading_rad);
+                if !self.throw_load(peer, &input, context)
+                    && !self.send_off(peer, &input, context)
+                    && !self.dig(peer, heading_rad, context)
                 {
-                    self.strike_pressed(peer, f64::from(input.heading_rad));
+                    self.strike_pressed(peer, heading_rad);
                 }
             }
             let Some(player) = self.players.get_mut(&peer) else {
@@ -3128,6 +3141,7 @@ impl ServerModule for PlayServer {
             self.step_courts(&inputs, dt, context);
             self.step_quake(context);
             self.step_slides(dt, context);
+            self.step_holes(context);
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });

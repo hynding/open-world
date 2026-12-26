@@ -32,6 +32,10 @@ pub enum StandIn {
     /// The same aeroplane on floats, whose keels are `ground_drop` below the balance
     /// point.
     Seaplane,
+    /// A hole somebody has dug, with a rim round it: drawn on the ground, not cut
+    /// into it. The size is how far across it is, how high its rim stands, and how far
+    /// across it is again; the origin is on the ground in its middle.
+    Hole,
     /// An open boat. The size is width, height and length; the origin is
     /// at the waterline amidships, with the keel `ground_drop` below it.
     Boat,
@@ -224,7 +228,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 72] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -296,6 +300,7 @@ impl StandIn {
         Self::GasLeak,
         Self::GasFlame,
         Self::Seaplane,
+        Self::Hole,
     ];
 }
 

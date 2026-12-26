@@ -82,6 +82,8 @@ pub enum Effect {
     /// Lets down the tyres of whatever car drives over it, once it is laid
     /// across the road.
     Spikes,
+    /// Digs in sand and earth while it is in the hand.
+    Dig,
     /// Is stood on and ridden, and is kept.
     Skateboard,
     /// Mends a vehicle by hand, and is used up.
@@ -464,6 +466,16 @@ held
 swing 0.8 0.9 1.5
 sold-by hardware grocery general
 
+item spade
+name Spade
+mass 1.9
+price 28.00
+effect dig
+look box 0.17 0.05 1 0.5 0.36 0.2
+held
+swing 1.7 0.7 2.2
+sold-by hardware general
+
 item cycle-helmet
 name Cycle helmet
 mass 0.35
@@ -832,6 +844,7 @@ fn effect(words: &str) -> Result<Effect, String> {
         },
         "cut" => Effect::Cut,
         "spikes" => Effect::Spikes,
+        "dig" => Effect::Dig,
         "skateboard" => Effect::Skateboard,
         "mend" => Effect::Mend {
             share: share(words.next(), "the share of its strength")?,
@@ -877,7 +890,7 @@ impl Catalogue {
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
-    /// `light METRES`, `cut`, `spikes`, `skateboard`, `mend SHARE`, `paint RED GREEN
+    /// `light METRES`, `cut`, `spikes`, `dig`, `skateboard`, `mend SHARE`, `paint RED GREEN
     /// BLUE`, `petrol LITRES` and `tune engine|brakes|tyres`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
@@ -1054,7 +1067,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 48);
+        assert_eq!(catalogue.len(), 49);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1153,7 +1166,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 49);
+        assert_eq!(catalogue.len(), 50);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }
