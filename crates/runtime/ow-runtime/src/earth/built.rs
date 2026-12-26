@@ -14,11 +14,11 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Fitting, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight, Tree,
-    TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
-    buildings_look_as, buildings_mesh_as, door_of, door_steps, facade_pictures, fittings,
-    house_doors, is_of_a_line, shop_awnings, street_lights, street_lights_meshes, streets_mesh,
-    trees_look_as, trees_mesh_as,
+    Escalator, Fitting, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight,
+    Tree, TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
+    buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators, facade_pictures,
+    fittings, house_doors, is_of_a_line, shop_awnings, street_lights, street_lights_meshes,
+    streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -202,6 +202,8 @@ pub(crate) struct DrawnBuilt {
     home_rooms: Vec<Room>,
     /// The fronts of its houses.
     fronts: Vec<HouseFront>,
+    /// Its escalators.
+    escalators: Vec<Escalator>,
 }
 
 /// How built tiles are built. The materials are shared by every tile
@@ -1136,6 +1138,7 @@ fn made_of(making: Making) -> MadeBuilt {
         })
         .filter(|front| has_a_yard(front, &tile.buildings))
         .collect();
+    let escalators = escalators(&tile);
     MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
@@ -1163,6 +1166,7 @@ fn made_of(making: Making) -> MadeBuilt {
             rooms,
             home_rooms,
             fronts,
+            escalators,
             near: false,
         },
         meshes,
@@ -1471,6 +1475,14 @@ impl BuiltLayer {
             .held()
             .filter(|(_, _, shown)| *shown)
             .flat_map(|(_, drawn, _)| drawn.fronts.iter().copied())
+    }
+
+    /// The escalators of the tiles that are drawn.
+    pub(crate) fn escalators(&self) -> impl Iterator<Item = Escalator> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.escalators.iter().copied())
     }
 
     /// The street lamps nearest `eye` that are on, at most `most` of them

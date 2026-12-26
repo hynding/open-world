@@ -13,6 +13,7 @@ mod camera;
 mod clouds;
 mod deep;
 mod dust;
+mod escalators;
 mod flames;
 mod flora;
 mod glow;

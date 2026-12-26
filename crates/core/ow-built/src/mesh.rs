@@ -1,6 +1,7 @@
 //! Turning a built tile into triangles.
 
 use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
+use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
 use crate::interior::furnish;
 use crate::ladder::add_ladders;
@@ -14,6 +15,7 @@ use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, length_2d};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// How far a road surface is drawn above the baked ground height, in
@@ -1120,7 +1122,9 @@ pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// and with what `lost_walls` names as in [`buildings_mesh_as`].
 pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    add_buildings(&mut mesh, tile, 0..tile.buildings.len(), lost_walls);
+    let all = 0..tile.buildings.len();
+    add_buildings(&mut mesh, tile, all, lost_walls, &BTreeSet::new());
+    add_escalators(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
 }
@@ -1150,10 +1154,12 @@ pub fn add_buildings_part(
     lost_walls: &dyn Fn(u32) -> u64,
 ) {
     let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
-    add_buildings(mesh, tile, until(part)..until(part + 1), lost_walls);
+    let part_of = until(part)..until(part + 1);
+    add_buildings(mesh, tile, part_of, lost_walls, &moving_steps(tile));
     if part + 1 == BUILDING_PARTS {
         add_pads(mesh, tile);
         add_ladders(mesh, tile);
+        add_escalators(mesh, tile);
         mesh.bare_from_here();
     }
 }
@@ -1201,10 +1207,14 @@ fn add_buildings(
     tile: &BuiltTile,
     which: Range<usize>,
     lost_walls: &dyn Fn(u32) -> u64,
+    left_out: &BTreeSet<usize>,
 ) {
     let mut open = open_doorways(mesh, tile, which.clone(), lost_walls);
     let buildings = tile.buildings.iter().enumerate();
     for (index, building) in buildings.skip(which.start).take(which.len()) {
+        if left_out.contains(&index) {
+            continue;
+        }
         let places: Vec<&Place> = tile
             .places
             .iter()

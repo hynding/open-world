@@ -33,6 +33,7 @@ pub(crate) mod craft;
 mod damage;
 mod eclipses;
 mod equipment;
+mod escalators;
 mod fetch;
 mod fire;
 mod fishing;
@@ -583,6 +584,9 @@ struct Around<'a> {
     people: &'a [DVec3],
     /// The ladders that are about.
     ladders: &'a [ow_built::Ladder],
+    /// The escalators that are about, and how fast they go along the slope, in metres
+    /// per second.
+    escalators: (&'a [ow_built::Escalator], f64),
 }
 
 impl Around<'_> {
@@ -722,7 +726,23 @@ impl Surroundings for Around<'_> {
                 }
             }
         }
+        // The steps of an escalator are as good as a slope.
+        if let Some((_, over_m)) = escalators::under(self, DVec3::new(east_m, below_m, south_m))
+            && over_m <= 0.0
+            && (below_m + over_m - best.height_m).abs() < escalators::STEP_M
+        {
+            best.height_m = below_m + over_m;
+        }
         Some(best)
+    }
+
+    fn floor_m_s(&self, feet: DVec3) -> DVec3 {
+        escalators::under(self, feet)
+            .filter(|(_, over_m)| over_m.abs() < escalators::STEP_M)
+            .map_or(DVec3::ZERO, |(escalator, _)| {
+                self.frame
+                    .direction_to_local(escalator.moves_m_s(self.escalators.1))
+            })
     }
 
     fn water_m(&self, east_m: f64, south_m: f64) -> Option<f64> {
@@ -796,6 +816,7 @@ pub struct PlayServer {
     pads: pads::Pads,
     ladders: ladders::Ladders,
     lift_rules: ow_assembly::LiftRules,
+    escalator_rules: ow_assembly::EscalatorRules,
     lift_watch: LiftWatch,
     scooters: scooters::Scooters,
     kerb: kerb::Kerb,
@@ -999,6 +1020,7 @@ impl PlayServer {
         let mut garage = garage::Garage::default();
         let mut cab_rules = ow_economy::CabRules::default();
         let mut lift_rules = ow_assembly::LiftRules::default();
+        let mut escalator_rules = ow_assembly::EscalatorRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
@@ -1047,6 +1069,7 @@ impl PlayServer {
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| lift_rules.apply(&rules))
+            .and_then(|()| escalator_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
@@ -1131,6 +1154,7 @@ impl PlayServer {
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
             lift_rules,
+            escalator_rules,
             lift_watch: LiftWatch::default(),
             scooters: scooters::Scooters::default(),
             kerb: kerb::Kerb::default(),
@@ -1222,6 +1246,7 @@ impl PlayServer {
             self.works.rules.rule_set(),
             self.brigade.rules.rule_set(),
             self.lift_rules.rule_set(),
+            self.escalator_rules.rule_set(),
             self.hydrants.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
@@ -2509,6 +2534,7 @@ impl PlayServer {
                 if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
                     rules.climb_reach_m = 0.0;
                 }
+                let escalators_m_s = self.escalator_rules.goes_m_s(self.power.is_on());
                 let around = Around {
                     frame,
                     ground: &self.ground,
@@ -2520,6 +2546,7 @@ impl PlayServer {
                     rules: &rules,
                     people: &people_in_the_way,
                     ladders: self.ladders.all(),
+                    escalators: (self.ladders.escalators(), escalators_m_s),
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self

@@ -53,6 +53,8 @@ pub struct SessionNews {
     /// 1, while the player is in none. Empty when there is nothing to
     /// choose.
     pub board: Vec<String>,
+    /// How the escalators there go, by the server's rules.
+    pub escalators: ow_assembly::EscalatorRules,
 }
 
 /// What a client module can reach during a frame.
@@ -515,6 +517,8 @@ impl Client {
                         let told = RuleSet::parse(&welcome.rules).and_then(|rules| {
                             self.breaking = DestructionRules::default();
                             self.breaking.apply(&rules)?;
+                            self.session.escalators = ow_assembly::EscalatorRules::default();
+                            self.session.escalators.apply(&rules)?;
                             self.car_lead.play_by(&rules)?;
                             self.craft_lead.play_by(&rules)?;
                             self.lead.play_by(&rules)

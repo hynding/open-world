@@ -127,6 +127,12 @@ pub trait Surroundings {
         DVec3::ZERO
     }
 
+    /// How the floor at a place carries whoever stands on it, in metres per second:
+    /// an escalator does.
+    fn floor_m_s(&self, _feet: DVec3) -> DVec3 {
+        DVec3::ZERO
+    }
+
     /// Sweeps the character's body from where its feet are along a sideways
     /// move and reports the first thing in the way.
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked>;
@@ -600,6 +606,14 @@ impl Character {
         let before = self.position;
         self.slide(dt, world);
         self.turn_toward(self.velocity, dt);
+        // What carries them is no speed of their own.
+        let floor = flat(world.floor_m_s(before));
+        if floor != DVec3::ZERO {
+            let own = self.velocity;
+            self.velocity = floor;
+            self.slide(dt, world);
+            self.velocity = own;
+        }
 
         // Follow the ground at the new place, unless it is too steep.
         let reach = before.y + rules.step_height_m;

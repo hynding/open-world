@@ -1,7 +1,8 @@
-//! The ladders players can climb: those down the sides of the map's piers.
+//! The ladders players can climb, those down the sides of the map's piers, and the
+//! escalators that carry them.
 
 use super::PlayServer;
-use ow_built::Ladder;
+use ow_built::{Escalator, Ladder};
 use ow_geo::{LocalFrame, TileId};
 use ow_math::DVec3;
 use std::collections::BTreeSet;
@@ -10,16 +11,21 @@ use std::collections::BTreeSet;
 /// ground.
 const NEAR_M: f64 = 3.0;
 
-/// The ladders of the tiles that are here.
+/// The ladders and escalators of the tiles that are here.
 #[derive(Default)]
 pub(super) struct Ladders {
     settled: BTreeSet<TileId>,
     all: Vec<Ladder>,
+    escalators: Vec<Escalator>,
 }
 
 impl Ladders {
     pub(super) fn all(&self) -> &[Ladder] {
         &self.all
+    }
+
+    pub(super) fn escalators(&self) -> &[Escalator] {
+        &self.escalators
     }
 }
 
@@ -49,7 +55,7 @@ pub(super) fn nearest(
 }
 
 impl PlayServer {
-    /// Learns of the ladders in the tiles that are here.
+    /// Learns of the ladders and escalators in the tiles that are here.
     pub(super) fn settle_ladders(&mut self) {
         let count = self.ground.built_tiles().count();
         let is_same = count == self.ladders.settled.len()
@@ -65,6 +71,11 @@ impl PlayServer {
             .ground
             .built_tiles()
             .flat_map(ow_built::ladders)
+            .collect();
+        self.ladders.escalators = self
+            .ground
+            .built_tiles()
+            .flat_map(ow_built::escalators)
             .collect();
     }
 }

@@ -19,6 +19,7 @@
 
 mod assembly;
 mod carousel;
+mod escalator;
 mod lettering;
 mod lift;
 mod power;
@@ -29,6 +30,7 @@ mod wheel;
 
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
 pub use carousel::{Carousel, CarouselError, CarouselShape, Mount};
+pub use escalator::EscalatorRules;
 pub use lettering::{lettering, lettering_width_m};
 pub use lift::{LiftRules, lift_share};
 pub use power::{Mains, PowerRules};

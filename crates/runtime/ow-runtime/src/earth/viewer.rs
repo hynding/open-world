@@ -3,6 +3,7 @@
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
 use crate::earth::dust::DustLayer;
+use crate::earth::escalators::EscalatorLayer;
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
@@ -253,6 +254,8 @@ pub struct EarthViewer {
     dust: DustLayer,
     marks: MarkLayer,
     kelp: KelpLayer,
+    /// The steps of escalators.
+    escalators: EscalatorLayer,
     hoses: HoseLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
@@ -544,6 +547,7 @@ impl EarthViewer {
             dust: DustLayer::default(),
             marks: MarkLayer::default(),
             kelp: KelpLayer::default(),
+            escalators: EscalatorLayer::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
@@ -2180,6 +2184,13 @@ impl ClientModule for EarthViewer {
         );
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
+            let speed_m_s = context.session.escalators.goes_m_s(power);
+            self.escalators
+                .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
+            context
+                .ports
+                .telemetry
+                .gauge("built.escalators", self.escalators.count() as f64);
         }
         let stages: Vec<Transform> = context
             .snapshot

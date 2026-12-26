@@ -54,6 +54,7 @@ mod deck;
 mod dig;
 mod drive_lead;
 mod equipment;
+mod escalator;
 mod fence;
 mod fetch;
 mod film;
@@ -151,6 +152,7 @@ pub use deck::{DeckReport, check_deck};
 pub use dig::{DigReport, check_dig};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use equipment::{EquipmentReport, check_equipment};
+pub use escalator::{EscalatorReport, check_escalator};
 pub use fence::{
     FenceReport, GardenWallReport, check_fence, check_fence_by_hand, check_garden_wall,
     check_power_pole,
@@ -230,6 +232,11 @@ const LEVEL: u8 = 16;
 const SAMPLES: u16 = 65;
 /// How many tiles the coast reaches from the start in each direction.
 const RINGS: u32 = 3;
+/// How many steps the stair of the made-up station has, half its width, and how long its
+/// platform is, in metres.
+const STAIR_STEPS: u32 = 20;
+const STAIR_HALF_M: f64 = 1.1;
+const PLATFORM_LONG_M: f64 = 12.0;
 /// The height of the flat ground the session starts on, in metres.
 const LAND_M: f64 = 10.0;
 /// How much the land rises for each metre north of the start.
@@ -474,6 +481,9 @@ pub(super) struct Coast {
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// A stair of a raised station, tall enough to move, that begins this many metres
+    /// north of the start and climbs north to its platform.
+    stair_north_m: Option<f64>,
 }
 
 impl Coast {
@@ -558,6 +568,7 @@ impl Coast {
             tower_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
         })
     }
@@ -906,6 +917,40 @@ impl Coast {
         }
     }
 
+    /// The made-up stair to a platform, one step to a piece, and the platform.
+    fn station_stair(&self, foot_north_m: f64) -> Vec<Building> {
+        let (deep_m, rise_m) = ow_built::ESCALATOR_STEP_M;
+        let foot_m = coast_height_m(foot_north_m);
+        let slab = |(from_m, to_m): (f64, f64), top_m: f64| {
+            let corner = |east_m: f64, north_m: f64| {
+                let at = self.place(east_m, foot_north_m + north_m);
+                GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+            };
+            Building {
+                footprint: vec![
+                    corner(-STAIR_HALF_M, from_m),
+                    corner(STAIR_HALF_M, from_m),
+                    corner(STAIR_HALF_M, to_m),
+                    corner(-STAIR_HALF_M, to_m),
+                ],
+                base_m: (foot_m - rise_m) as f32,
+                height_m: (top_m + rise_m) as f32,
+                roof: Roof::Deck,
+                ..self.block(0.0, 0.0)
+            }
+        };
+        let end = |step: u32| f64::from(step) * deep_m;
+        let mut made: Vec<Building> = (0..STAIR_STEPS)
+            .map(|step| slab((end(step), end(step + 1)), f64::from(step + 1) * rise_m))
+            .collect();
+        let top_m = end(STAIR_STEPS);
+        made.push(slab(
+            (top_m, top_m + PLATFORM_LONG_M),
+            f64::from(STAIR_STEPS + 1) * rise_m,
+        ));
+        made
+    }
+
     /// The made-up tower: square, with a flat roof high up.
     fn tower(&self, north_m: f64) -> Building {
         let corner = |east_m: f64, north_side_m: f64| {
@@ -1004,6 +1049,12 @@ impl Coast {
                 let at = self.place(0.0, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.buildings.push(self.wide_deck(north_m));
+                }
+            }
+            if let Some(north_m) = self.stair_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.extend(self.station_stair(north_m));
                 }
             }
             if let Some(north_m) = self.hangar_north_m {
