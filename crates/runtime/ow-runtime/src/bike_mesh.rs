@@ -1,7 +1,7 @@
-//! Motorcycles and bicycles, drawn from tubes, wheels and boxes.
+//! Motorcycles, bicycles and electric scooters, drawn from tubes, wheels and boxes.
 //!
-//! Both are the same figure and differ in size: what is narrower than a
-//! motorcycle's bars is a bicycle.
+//! All are the same figure and differ in size: what is narrower than a
+//! motorcycle's bars is a bicycle, and what is narrower still a scooter.
 
 use crate::primitives::{push_box, shade};
 use crate::seats::SADDLE_UP_SHARE;
@@ -11,6 +11,8 @@ use std::f32::consts::TAU;
 
 /// Two wheels at least this wide, in metres, are a motorcycle.
 pub(crate) const MOTORCYCLE_FROM_M: f32 = 0.7;
+/// Two wheels narrower than this, in metres, are a scooter to stand on.
+pub(crate) const SCOOTER_BELOW_M: f32 = 0.55;
 
 const TYRE: [f32; 4] = [0.025, 0.025, 0.028, 1.0];
 const METAL: [f32; 4] = [0.45, 0.46, 0.48, 1.0];
@@ -25,6 +27,11 @@ const ROUND: u32 = 20;
 const TUBE_SIDES: u32 = 6;
 /// How many spokes a bicycle's wheel shows.
 const SPOKES: u32 = 8;
+
+/// How high the deck of a scooter is, and how far its bars are behind the
+/// middle of its front wheel, in metres.
+pub(crate) const SCOOTER_DECK_UP_M: f32 = 0.15;
+const SCOOTER_BARS_BACK_M: f32 = 0.13;
 
 /// Where the pedals of a bicycle turn, from the ground under its middle, in
 /// metres. The cranks are left out: the feet go round, and the mesh does not.
@@ -107,11 +114,13 @@ fn tyre(mesh: &mut MeshData, middle: Vec3, radius: f32, thick: (f32, f32), color
     }
 }
 
-/// Adds a motorcycle or a bicycle of a size to a mesh, its wheels on `floor`
+/// Adds a motorcycle, a bicycle or a scooter of a size to a mesh, its wheels on `floor`
 /// and facing -Z.
 pub(crate) fn push_bike(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     if size.x >= MOTORCYCLE_FROM_M {
         push_motorcycle(mesh, size, floor, color);
+    } else if size.x < SCOOTER_BELOW_M {
+        push_scooter(mesh, size, floor, color);
     } else {
         push_bicycle(mesh, size, floor, color);
     }
@@ -174,6 +183,60 @@ fn push_bicycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     }
     let gear = crank + Vec3::X * 0.055;
     tube(mesh, gear, gear + Vec3::X * 0.008, 0.09, METAL);
+}
+
+fn push_scooter(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let (w, h, l) = (size.x, size.y, size.z);
+    let radius = 0.115;
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, floor + y, z);
+    let (front, back) = (-l * 0.5 + radius, l * 0.5 - radius);
+    for z in [front, back] {
+        let hub = at(0.0, radius, z);
+        tyre(mesh, hub, radius, (0.05, 0.045), TYRE);
+        tube(
+            mesh,
+            hub - Vec3::X * 0.03,
+            hub + Vec3::X * 0.03,
+            0.065,
+            METAL,
+        );
+    }
+    // The deck, the battery under it, and the neck up to the stem.
+    let deck_l = back - front - radius * 2.0 - 0.06;
+    let deck = at(0.0, SCOOTER_DECK_UP_M - 0.015, 0.02);
+    push_box(mesh, deck, Vec3::new(0.17, 0.03, deck_l), DARK);
+    push_box(
+        mesh,
+        deck - Vec3::Y * 0.035,
+        Vec3::new(0.14, 0.04, deck_l - 0.04),
+        color,
+    );
+    let head = at(0.0, radius * 2.0 + 0.09, front + 0.05);
+    tube(mesh, deck - Vec3::Z * (deck_l * 0.5), head, 0.026, color);
+    for x in [-0.05, 0.05] {
+        let hub = at(x, radius, front);
+        tube(mesh, hub, head + Vec3::X * (x * 0.5), 0.014, METAL);
+        let tail = deck + Vec3::new(x, 0.0, deck_l * 0.5);
+        tube(mesh, tail, at(x, radius, back), 0.014, METAL);
+    }
+    push_box(
+        mesh,
+        at(0.0, radius * 2.0 + 0.015, back),
+        Vec3::new(0.07, 0.012, 0.16),
+        DARK,
+    );
+    let light = at(0.0, radius * 2.0 - 0.02, back + 0.075);
+    push_box(mesh, light, Vec3::new(0.05, 0.03, 0.015), TAIL);
+    let bars = at(0.0, h - 0.02, front + SCOOTER_BARS_BACK_M);
+    tube(mesh, head, bars, 0.021, color);
+    let lamp = bars - Vec3::new(0.0, 0.07, 0.03);
+    push_box(mesh, lamp, Vec3::new(0.05, 0.05, 0.03), LAMP);
+    for side in [-1.0, 1.0] {
+        let end = bars + Vec3::X * (side * w * 0.5);
+        let from = end - Vec3::X * (side * 0.11);
+        tube(mesh, bars, from, 0.012, METAL);
+        tube(mesh, from, end, 0.016, DARK);
+    }
 }
 
 fn push_motorcycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {

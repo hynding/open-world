@@ -1133,6 +1133,7 @@ mod figure_tests {
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
+            (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),

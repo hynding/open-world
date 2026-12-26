@@ -25,6 +25,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::JetSki(_) => RideKind::JetSki,
         Craft::Bike(_) => RideKind::Motorcycle,
         Craft::Cycle(_) => RideKind::Bicycle,
+        Craft::Scooter(_) => RideKind::Scooter,
         Craft::Sub(_) => RideKind::Submersible,
     })
 }
@@ -39,7 +40,7 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         RideKind::Submersible => Some(3),
         RideKind::Bicycle => Some(4),
         RideKind::Helicopter => Some(5),
-        RideKind::Dinghy | RideKind::JetSki => None,
+        RideKind::Dinghy | RideKind::JetSki | RideKind::Scooter => None,
     }
 }
 
@@ -71,7 +72,7 @@ impl PlayServer {
     /// The motorcycles, boats and aircraft a player would miss: those by
     /// houses that are owned, those near the player, and those of the save
     /// they carried on from that nobody has come near yet. A helicopter that
-    /// waits on a helipad is the pad's.
+    /// waits on a helipad is the pad's, and a scooter is only on hire.
     pub(super) fn kept_crafts(&self, player: &Player) -> Vec<KeptCraft> {
         let here = player.place.to_ecef();
         self.crafts
@@ -80,6 +81,7 @@ impl PlayServer {
                 let at = unit.place.to_ecef();
                 (at.distance(here) <= THEIRS_WITHIN_M || self.is_by_a_home(at))
                     && !self.pads.put_out_at(at)
+                    && !matches!(unit.craft, Craft::Scooter(_))
             })
             .filter_map(|unit| self.kept_craft(unit))
             .chain(self.crafts_due.iter().copied())

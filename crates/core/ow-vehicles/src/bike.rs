@@ -135,6 +135,74 @@ impl BicycleRules {
     }
 }
 
+rule_struct! {
+    /// Electric scooters that wait by bicycle stands and are hired by the
+    /// minute, one with its rider. The defaults are a common hire scooter.
+    pub struct ScooterRules under "scooter" {
+        /// 1 puts scooters out; 0 leaves them out.
+        present: 1.0,
+        /// The share of the bicycle stands that have scooters, from 0 to 1.
+        stands_share: 0.5,
+        /// The most that wait at one stand.
+        at_a_stand: 3.0,
+        /// What it costs to unlock one, in dollars.
+        unlock_price: 1.0,
+        /// What each minute that is begun costs, in dollars.
+        minute_price: 0.4,
+        /// Mass with a rider, in kilograms.
+        mass_kg: 95.0,
+        /// Overall length in metres.
+        length_m: 1.15,
+        /// Width at the handlebars in metres.
+        width_m: 0.46,
+        /// Height of the handlebars in metres.
+        height_m: 1.15,
+        /// Distance between the wheel centres, in metres.
+        wheelbase_m: 0.88,
+        /// Motor power at the wheel, in watts.
+        power_w: 420.0,
+        /// The hardest the wheel pushes, in newtons.
+        drive_n: 150.0,
+        /// The speed at which the motor stops pushing, in metres per second.
+        motor_until_m_s: 6.7,
+        /// The hardest braking, in metres per second squared.
+        braking_m_s2: 4.5,
+        /// Drag area of scooter and rider, in square metres.
+        drag_area_m2: 0.6,
+        /// Rolling resistance as a share of the weight.
+        rolling_drag: 0.012,
+        /// The furthest the bars turn, in radians.
+        max_steer_rad: 0.6,
+        /// The furthest the scooter leans, in radians.
+        max_lean_rad: 0.45,
+    }
+}
+
+impl ScooterRules {
+    /// The scooter as something `Bike` can move, at a speed in metres per
+    /// second.
+    pub fn moving(&self, speed_m_s: f64) -> BikeRules {
+        BikeRules {
+            mass_kg: self.mass_kg,
+            length_m: self.length_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            wheelbase_m: self.wheelbase_m,
+            power_w: if speed_m_s < self.motor_until_m_s {
+                self.power_w
+            } else {
+                0.0
+            },
+            drive_n: self.drive_n,
+            braking_m_s2: self.braking_m_s2,
+            drag_area_m2: self.drag_area_m2,
+            rolling_drag: self.rolling_drag,
+            max_steer_rad: self.max_steer_rad,
+            max_lean_rad: self.max_lean_rad,
+        }
+    }
+}
+
 /// What the rider asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BikeControls {
@@ -316,6 +384,28 @@ mod tests {
         assert!((10.5..13.0).contains(&sprint), "sprint {sprint}");
         assert!((2.0..4.5).contains(&climb), "climb {climb}");
         assert!(coast > cruise, "coasting down at {coast}");
+    }
+
+    #[test]
+    fn a_scooter_keeps_to_the_speed_its_motor_stops_at() {
+        let rules = ScooterRules::default();
+        let after = |seconds: f64, slope: f64| {
+            let mut scooter = Bike::new(0.0);
+            for _ in 0..(seconds / DT) as u32 {
+                let moving = rules.moving(scooter.speed_m_s);
+                scooter.step(DT, &moving, &GO, slope);
+            }
+            scooter.speed_m_s
+        };
+        assert!((2.0..5.0).contains(&after(3.0, 0.0)), "{}", after(3.0, 0.0));
+        assert!(
+            (6.5..6.8).contains(&after(30.0, 0.0)),
+            "{}",
+            after(30.0, 0.0)
+        );
+        let climbs = after(30.0, 0.05);
+        assert!((3.0..6.7).contains(&climbs), "{climbs}");
+        assert!(after(60.0, -0.08) > 7.5);
     }
 
     #[test]

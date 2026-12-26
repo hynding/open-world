@@ -111,25 +111,29 @@ fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
-/// What someone sits on that they steer by its bars.
+/// What someone sits or stands on that they steer by its bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mount {
     Motorcycle,
     Bicycle,
+    Scooter,
 }
 
 /// How far a bicycle goes for each turn of its pedals, in metres.
 pub(crate) const PEDALS_TURN_M: f32 = 4.6;
 
-/// Where the bars and the rests for the feet are from the hips of whoever sits
+/// Where the bars and the rests for the feet are from the hips of whoever is
 /// there: how far ahead, how far down and how far aside, in metres.
 struct Reach {
     leans_rad: f32,
     hands_m: (f32, f32, f32),
     ankles_m: (f32, f32),
-    /// How long the cranks are.
+    /// How long the cranks are, or how far one foot is before the middle and
+    /// the other behind it.
     cranks_m: f32,
     spread_rad: f32,
+    /// How high the hips are over what the figure stands on.
+    hips_up_m: f32,
 }
 
 const ON_MOTORCYCLE: Reach = Reach {
@@ -138,6 +142,7 @@ const ON_MOTORCYCLE: Reach = Reach {
     ankles_m: (0.05, 0.37),
     cranks_m: 0.0,
     spread_rad: 0.42,
+    hips_up_m: SITS_UP_M,
 };
 const ON_BICYCLE: Reach = Reach {
     leans_rad: 0.27,
@@ -145,6 +150,17 @@ const ON_BICYCLE: Reach = Reach {
     ankles_m: (0.2, 0.51),
     cranks_m: 0.17,
     spread_rad: 0.05,
+    hips_up_m: SITS_UP_M,
+};
+/// Someone stands on it with one foot before the other and the knees a little
+/// bent.
+const ON_SCOOTER: Reach = Reach {
+    leans_rad: 0.04,
+    hands_m: (0.36, -0.08, 0.19),
+    ankles_m: (0.0, 0.82),
+    cranks_m: 0.14,
+    spread_rad: 0.02,
+    hips_up_m: 0.82 + ANKLE_M,
 };
 
 /// How far the first of two lengths is swung forward from hanging down, and
@@ -165,12 +181,19 @@ fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f
 }
 
 impl Pose {
-    /// Someone on a motorcycle or a bicycle whose pedals have turned
-    /// `turns_rad`.
+    /// Someone on a motorcycle, on a scooter, or on a bicycle whose pedals have
+    /// turned `turns_rad`.
     pub(crate) fn on(mount: Mount, turns_rad: f32) -> Self {
         let reach = match mount {
             Mount::Motorcycle => ON_MOTORCYCLE,
             Mount::Bicycle => ON_BICYCLE,
+            Mount::Scooter => ON_SCOOTER,
+        };
+        // Only pedals go round.
+        let turns_rad = if mount == Mount::Bicycle {
+            turns_rad
+        } else {
+            0.0
         };
         let (sin, cos) = reach.leans_rad.sin_cos();
         // From the shoulders to the bars.
@@ -208,7 +231,7 @@ impl Pose {
             sides: [side(turns_rad), side(turns_rad + PI)],
             leans_rad: reach.leans_rad,
             twists_rad: 0.0,
-            hips_up_m: Some(SITS_UP_M),
+            hips_up_m: Some(reach.hips_up_m),
         }
     }
 
@@ -767,12 +790,13 @@ mod tests {
         for (mount, reach) in [
             (Mount::Motorcycle, ON_MOTORCYCLE),
             (Mount::Bicycle, ON_BICYCLE),
+            (Mount::Scooter, ON_SCOOTER),
         ] {
             for step in 0..12 {
                 let turned = step as f32 / 12.0 * TAU;
                 let pose = Pose::on(mount, turned);
                 let frames = Frames::of(&pose);
-                let hips = Vec3::new(0.0, SITS_UP_M, 0.0);
+                let hips = Vec3::new(0.0, reach.hips_up_m, 0.0);
                 let hand = frames.hand() - hips;
                 let (ahead, down, out) = reach.hands_m;
                 assert!((hand.z + ahead).abs() < 0.03, "{mount:?} {hand:?}");

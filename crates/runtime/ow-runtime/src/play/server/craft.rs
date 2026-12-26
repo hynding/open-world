@@ -10,7 +10,7 @@ use super::open_ground::Room;
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
-    bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
+    Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
     freefall_pitch_rad, helicopter_controls, jetpack_controls, plane_controls, run_dry,
     stand_on_jets, sub_controls, wingsuit_controls,
 };
@@ -33,7 +33,8 @@ use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, Sub, SubControls, SubRules,
+    DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, ScooterRules, Sub, SubControls,
+    SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -123,6 +124,7 @@ const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
 pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+const SCOOTER_COLOR: [f32; 4] = [0.12, 0.62, 0.28, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
 const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
 /// The least depth of water the submersible is moored in, in metres:
@@ -319,6 +321,7 @@ pub(crate) struct GearRules {
     pub(crate) jet_ski: JetSkiRules,
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
+    pub(crate) scooter: ScooterRules,
     pub(crate) sub: SubRules,
 }
 
@@ -339,6 +342,7 @@ impl GearRules {
                 jet_ski: JetSkiRules::arcade(),
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
+                scooter: ScooterRules::default(),
                 sub: SubRules::arcade(),
             }
         } else {
@@ -355,6 +359,7 @@ impl GearRules {
                 jet_ski: JetSkiRules::realistic(),
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
+                scooter: ScooterRules::default(),
                 sub: SubRules::realistic(),
             }
         }
@@ -374,6 +379,7 @@ impl GearRules {
         self.jet_ski.apply(rules)?;
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
+        self.scooter.apply(rules)?;
         self.bike.apply(rules)
     }
 
@@ -392,6 +398,7 @@ impl GearRules {
             self.jet_ski.rule_set(),
             self.bike.rule_set(),
             self.bicycle.rule_set(),
+            self.scooter.rule_set(),
             self.sub.rule_set(),
         ] {
             rules.overlay(&part);
@@ -473,6 +480,8 @@ pub(super) enum Craft {
     Bike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
+    /// An electric scooter on hire.
+    Scooter(Bike),
     Sub(Sub),
 }
 
@@ -484,7 +493,7 @@ impl Craft {
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Dinghy(_) => PlayerActivity::Sailing,
             Self::JetSki(_) => PlayerActivity::JetSkiing,
-            Self::Bike(_) | Self::Cycle(_) => PlayerActivity::Riding,
+            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
         }
     }
@@ -496,7 +505,7 @@ impl Craft {
             Self::Boat(boat) => boat.velocity(),
             Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::JetSki(ski) => ski.hull.velocity(),
-            Self::Bike(bike) | Self::Cycle(bike) => bike.velocity(),
+            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
         }
     }
@@ -510,6 +519,7 @@ impl Craft {
             Self::JetSki(_) => "ride the jet ski",
             Self::Bike(_) => "ride",
             Self::Cycle(_) => "ride the bicycle",
+            Self::Scooter(_) => "ride the scooter",
             Self::Sub(_) => "take the submersible",
         }
     }
@@ -534,7 +544,7 @@ impl Craft {
             Self::Boat(boat)
             | Self::Dinghy(Dinghy { hull: boat, .. })
             | Self::JetSki(JetSki { hull: boat, .. }) => boat.heading_rad,
-            Self::Bike(bike) | Self::Cycle(bike) => bike.heading_rad,
+            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) => bike.heading_rad,
             Self::Sub(sub) => sub.heading_rad,
         }
     }
@@ -606,14 +616,16 @@ impl CraftUnit {
             Craft::JetSki(_) => rules.jet_ski_tank_l,
             Craft::Plane { .. } => rules.plane_tank_l,
             Craft::Helicopter { .. } => rules.helicopter_tank_l,
-            Craft::Dinghy(_) | Craft::Cycle(_) | Craft::Sub(_) => return None,
+            Craft::Dinghy(_) | Craft::Cycle(_) | Craft::Scooter(_) | Craft::Sub(_) => return None,
         };
         rules.is_burnt().then_some(holds_l.max(1.0))
     }
 
-    /// Whether it has a tank with nothing in it.
+    /// Whether it has a tank with nothing in it, or is a scooter that nobody
+    /// pays for any more.
     pub(super) fn is_dry(&self, rules: &FuelRules) -> bool {
-        self.fuel <= 0.0 && self.tank_l(rules).is_some()
+        let is_hired = matches!(self.craft, Craft::Scooter(_));
+        self.fuel <= 0.0 && (is_hired || self.tank_l(rules).is_some())
     }
 
     /// Takes what an engine that gives `power_w` watts burnt in `dt` seconds
@@ -747,7 +759,8 @@ impl PlayServer {
             };
         }
         if let Some(unit) = self.ridden(player) {
-            return unit.tank_l(rules).map_or(-1.0, |_| unit.fuel as f32);
+            let shows = unit.tank_l(rules).is_some() || unit.is_dry(rules);
+            return if shows { unit.fuel as f32 } else { -1.0 };
         }
         match &player.air {
             Some(Air::Jetpack(pack)) => {
@@ -789,6 +802,9 @@ impl PlayServer {
                 Craft::Boat(_) | Craft::JetSki(_) if unit.is_dry(&self.garage.fuel) => {
                     "The tank is empty, so you paddle".to_owned()
                 }
+                Craft::Scooter(_) if unit.is_dry(&self.garage.fuel) => {
+                    "You cannot pay for more, and it has stopped. Press E to get off".to_owned()
+                }
                 _ if slow && self.can_fill_craft_up(unit) => {
                     let price = self.craft_filling_cents(unit);
                     let cannot = if player.inventory.money_cents < price {
@@ -823,6 +839,9 @@ impl PlayServer {
             None => {}
         }
         let (index, _) = self.craft_in_reach(player)?;
+        if matches!(self.crafts[index].craft, Craft::Scooter(_)) {
+            return Some(self.scooter_prompt(player));
+        }
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
 
@@ -1148,6 +1167,16 @@ impl PlayServer {
                 color: BIKE_COLOR,
                 ground_drop: 0.0,
             },
+            Craft::Scooter(_) => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.scooter.width_m as f32,
+                    self.gear.scooter.height_m as f32,
+                    self.gear.scooter.length_m as f32,
+                ),
+                color: SCOOTER_COLOR,
+                ground_drop: 0.0,
+            },
             Craft::Cycle(_) => Appearance::Figure {
                 kind: StandIn::Bike,
                 size: Vec3::new(
@@ -1271,6 +1300,11 @@ impl PlayServer {
         let Some((index, _)) = self.craft_in_reach(player) else {
             return false;
         };
+        if matches!(self.crafts[index].craft, Craft::Scooter(_))
+            && !self.hires_scooter(peer, index, context)
+        {
+            return true;
+        }
         if matches!(self.crafts[index].craft, Craft::Cycle(_)) {
             context
                 .ports
@@ -1354,7 +1388,8 @@ impl PlayServer {
             | Craft::Dinghy(_)
             | Craft::JetSki(_)
             | Craft::Bike(_)
-            | Craft::Cycle(_) => {
+            | Craft::Cycle(_)
+            | Craft::Scooter(_) => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
@@ -1567,7 +1602,11 @@ impl PlayServer {
             }
             let mut power_w = 0.0;
             let height = unit.place.height_m;
-            let pedalled = matches!(unit.craft, Craft::Cycle(_));
+            let wheels = match unit.craft {
+                Craft::Cycle(_) => Wheels::Bicycle,
+                Craft::Scooter(_) => Wheels::Scooter,
+                _ => Wheels::Motorcycle,
+            };
             let (position, rotation) = match &mut unit.craft {
                 Craft::Plane {
                     flyer,
@@ -1924,19 +1963,23 @@ impl PlayServer {
                     }
                     (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
                 }
-                Craft::Bike(bike) | Craft::Cycle(bike) => {
-                    let moving = if pedalled {
-                        // Sprinting on the pedals costs what it costs on foot.
-                        let hard = input.is_some_and(|input| input.sprint && input.forward > 0.0);
-                        let made = unit
-                            .rider
-                            .and_then(|peer| self.players.get_mut(&peer))
-                            .is_some_and(|player| {
-                                player.character.exert(dt, hard, &self.character_rules)
-                            });
-                        gear.bicycle.moving(made)
-                    } else {
-                        gear.bike
+                Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) => {
+                    let moving = match wheels {
+                        Wheels::Motorcycle => gear.bike,
+                        Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
+                        Wheels::Bicycle => {
+                            // Sprinting on the pedals costs what it costs on
+                            // foot.
+                            let hard =
+                                input.is_some_and(|input| input.sprint && input.forward > 0.0);
+                            let made = unit
+                                .rider
+                                .and_then(|peer| self.players.get_mut(&peer))
+                                .is_some_and(|player| {
+                                    player.character.exert(dt, hard, &self.character_rules)
+                                });
+                            gear.bicycle.moving(made)
+                        }
                     };
                     let Some((here, _)) = surface(&around, 0.0, 0.0, height + 1.0) else {
                         continue;
@@ -1951,7 +1994,7 @@ impl PlayServer {
                         },
                         bike_controls,
                     );
-                    if !pedalled {
+                    if wheels == Wheels::Motorcycle {
                         power_w = bike.power_w(&controls, &moving);
                     }
                     let (east, south) = bike.step(dt, &moving, &controls, slope);

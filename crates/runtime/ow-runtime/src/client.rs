@@ -577,13 +577,13 @@ impl Client {
                 Appearance::Figure { size, .. } => f64::from(size.z),
                 _ => 0.0,
             };
-            let pedalled = self.craft_lead.is_bicycle(length_m);
+            let wheels = self.craft_lead.wheels_of(length_m);
             self.craft_lead.heard(&CraftNews {
                 status,
                 at_s: status.tick as f64 / self.view.tick_hz().max(1.0),
                 place_m,
                 rotation,
-                pedalled,
+                wheels,
                 drawn_m: entity.transform.translation,
             });
         }

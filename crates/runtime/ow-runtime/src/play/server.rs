@@ -59,6 +59,7 @@ mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
 mod open_ground;
 mod pads;
+mod scooters;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
@@ -85,6 +86,7 @@ pub use pet::PetWatch;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
 pub use rides::WheelWatch;
+pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
@@ -720,6 +722,7 @@ pub struct PlayServer {
     traffic: traffic::Traffic,
     trams: trams::Trams,
     pads: pads::Pads,
+    scooters: scooters::Scooters,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
     damage: damage::Damage,
@@ -982,6 +985,7 @@ impl PlayServer {
             traffic: traffic::Traffic::new(traffic_rules),
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
+            scooters: scooters::Scooters::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
@@ -2841,6 +2845,7 @@ impl ServerModule for PlayServer {
         context.timed("play.vehicles", |context| {
             self.drive(&inputs, dt as f32, context);
             self.step_pads(context);
+            self.step_scooters(dt, context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.show_aboard(context.clock.simulated_seconds(), context);

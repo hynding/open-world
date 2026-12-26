@@ -860,9 +860,12 @@ impl PlayServer {
                         " at the wheel"
                     } else {
                         match handover.ride.map(|ride| ride.kind) {
-                            Some(RideKind::Motorcycle | RideKind::Bicycle | RideKind::JetSki) => {
-                                " riding"
-                            }
+                            Some(
+                                RideKind::Motorcycle
+                                | RideKind::Bicycle
+                                | RideKind::Scooter
+                                | RideKind::JetSki,
+                            ) => " riding",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
                             Some(RideKind::Aeroplane) => " flying",
@@ -947,11 +950,11 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         fuel: fuel as f32,
     };
     Some(match craft {
-        Craft::Bike(bike) | Craft::Cycle(bike) => HandedRide {
-            kind: if matches!(craft, Craft::Cycle(_)) {
-                RideKind::Bicycle
-            } else {
-                RideKind::Motorcycle
+        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) => HandedRide {
+            kind: match craft {
+                Craft::Cycle(_) => RideKind::Bicycle,
+                Craft::Scooter(_) => RideKind::Scooter,
+                _ => RideKind::Motorcycle,
             },
             heading_rad: bike.heading_rad,
             speed_m_s: bike.speed_m_s.max(0.0) as f32,
@@ -1035,6 +1038,7 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     match ride.kind {
         RideKind::Motorcycle => Craft::Bike(bike),
         RideKind::Bicycle => Craft::Cycle(bike),
+        RideKind::Scooter => Craft::Scooter(bike),
         RideKind::Boat => {
             let mut boat = Boat::new(at, ride.heading_rad);
             boat.speed_m_s = speed_m_s;
@@ -1111,6 +1115,7 @@ mod tests {
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),
+            Craft::Scooter(bike),
             Craft::Plane {
                 flyer,
                 throttle: 0.5,

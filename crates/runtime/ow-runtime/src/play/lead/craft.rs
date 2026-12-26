@@ -173,6 +173,14 @@ pub(crate) fn run_dry(input: &PlayerInput, activity: PlayerActivity) -> PlayerIn
     left
 }
 
+/// What goes on two wheels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wheels {
+    Motorcycle,
+    Bicycle,
+    Scooter,
+}
+
 /// What a pilot's keys ask of a submersible.
 pub(crate) fn sub_controls(input: &PlayerInput) -> SubControls {
     SubControls {
@@ -216,11 +224,11 @@ enum Shadow {
     /// A jet ski, and how the waves and its rider hold it, as for a boat.
     JetSki(JetSki, f64, f64),
     Sub(Sub),
-    /// A motorcycle or a bicycle, which has no place of its own.
+    /// Something on two wheels, which has no place of its own.
     Bike {
         bike: Bike,
         position: DVec3,
-        pedalled: bool,
+        wheels: Wheels,
     },
     /// Someone hanging on a line, by their feet.
     Swinging {
@@ -279,7 +287,7 @@ impl Shadow {
     /// the server has it. `None` for what is not led.
     fn new(
         status: &PlayerStatus,
-        pedalled: bool,
+        wheels: Wheels,
         position: DVec3,
         turned: Turned,
         frame: &LocalFrame,
@@ -347,7 +355,7 @@ impl Shadow {
                 Self::Bike {
                     bike,
                     position,
-                    pedalled,
+                    wheels,
                 }
             }
             PlayerActivity::Swinging => Self::Swinging {
@@ -361,7 +369,7 @@ impl Shadow {
     }
 
     /// Whether the player still moves in the same sort of thing.
-    fn is_for(&self, activity: PlayerActivity, now_pedalled: bool) -> bool {
+    fn is_for(&self, activity: PlayerActivity, now: Wheels) -> bool {
         match (self, activity) {
             (Self::Plane { .. }, PlayerActivity::Flying)
             | (Self::Helicopter(_), PlayerActivity::Helicopter)
@@ -374,7 +382,7 @@ impl Shadow {
             | (Self::JetSki(..), PlayerActivity::JetSkiing)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
-            (Self::Bike { pedalled, .. }, PlayerActivity::Riding) => *pedalled == now_pedalled,
+            (Self::Bike { wheels, .. }, PlayerActivity::Riding) => *wheels == now,
             _ => false,
         }
     }
@@ -542,12 +550,12 @@ impl Shadow {
             Self::Bike {
                 bike,
                 position,
-                pedalled,
+                wheels,
             } => {
-                let moving = if *pedalled {
-                    rules.bicycle.moving(input.sprint && input.forward > 0.0)
-                } else {
-                    rules.bike
+                let moving = match wheels {
+                    Wheels::Motorcycle => rules.bike,
+                    Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
+                    Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                 };
                 let (east, south) = bike.step(dt, &moving, &bike_controls(input), around.slope);
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
@@ -603,8 +611,8 @@ pub(crate) struct CraftNews<'a> {
     pub(crate) place_m: DVec3,
     /// How it was turned.
     pub(crate) rotation: Quat,
-    /// Whether it is a bicycle.
-    pub(crate) pedalled: bool,
+    /// Which two wheels they are, if it has two.
+    pub(crate) wheels: Wheels,
     /// Where it was drawn until now, in Earth-centred metres.
     pub(crate) drawn_m: DVec3,
 }
@@ -664,11 +672,19 @@ impl CraftLead {
         )
     }
 
-    /// Whether two wheels `length_m` metres long are a bicycle's and not a
-    /// motorcycle's: both look alike from here but for their size.
-    pub(crate) fn is_bicycle(&self, length_m: f64) -> bool {
+    /// Which two wheels `length_m` metres long are: all look alike from here
+    /// but for their size.
+    pub(crate) fn wheels_of(&self, length_m: f64) -> Wheels {
         let far = |own_m: f64| (length_m - own_m).abs();
-        far(self.rules.bicycle.length_m) < far(self.rules.bike.length_m)
+        let rules = &self.rules;
+        let (motorcycle, bicycle) = (far(rules.bike.length_m), far(rules.bicycle.length_m));
+        if far(rules.scooter.length_m) < motorcycle.min(bicycle) {
+            Wheels::Scooter
+        } else if bicycle < motorcycle {
+            Wheels::Bicycle
+        } else {
+            Wheels::Motorcycle
+        }
     }
 
     /// Forgets everything: the player is in nothing that is led.
@@ -740,7 +756,7 @@ impl CraftLead {
         let turned = turned_in(&frame, news.rotation);
         if self
             .now
-            .is_some_and(|shadow| !shadow.is_for(status.activity, news.pedalled))
+            .is_some_and(|shadow| !shadow.is_for(status.activity, news.wheels))
         {
             self.rest();
         }
@@ -757,7 +773,7 @@ impl CraftLead {
             self.unanswered.pop_front();
         }
         let shadow = match before {
-            None => Shadow::new(status, news.pedalled, position, turned, &frame, &self.rules),
+            None => Shadow::new(status, news.wheels, position, turned, &frame, &self.rules),
             Some(before) => {
                 let mut shadow = answered.unwrap_or(before.shadow);
                 let took_s = news.at_s - before.at_s;
@@ -929,7 +945,7 @@ mod tests {
             at_s: 1.0,
             place_m,
             rotation: attitude(&frame, 1.0, 0.0, 0.0),
-            pedalled: false,
+            wheels: Wheels::Motorcycle,
             drawn_m: place_m,
         });
         for sequence in 1..=18 {
@@ -960,7 +976,7 @@ mod tests {
             at_s: 1.0,
             place_m,
             rotation: attitude(&frame, 0.0, 0.0, 0.0),
-            pedalled: false,
+            wheels: Wheels::Motorcycle,
             drawn_m: place_m,
         });
         for sequence in 1..=1_200 {

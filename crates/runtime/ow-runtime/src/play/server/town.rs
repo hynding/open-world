@@ -433,6 +433,11 @@ impl Stretch {
     }
 }
 
+/// Whether a place is neither on a road for cars nor in a building.
+pub(super) fn is_clear_footway(town: &Town, ground: &GroundTiles, at: Geodetic) -> bool {
+    !buskers::is_on_road(&town.stretches, at) && !buskers::is_in_building(ground, at)
+}
+
 impl Town {
     /// Who is on the ground or getting up from it, and where.
     pub(super) fn fallen(&self) -> impl Iterator<Item = (u64, Geodetic)> {

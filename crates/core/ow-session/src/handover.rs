@@ -145,11 +145,13 @@ pub enum RideKind {
     Dinghy,
     /// A jet ski.
     JetSki,
+    /// An electric scooter on hire.
+    Scooter,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -158,6 +160,7 @@ impl RideKind {
         Self::Helicopter,
         Self::Dinghy,
         Self::JetSki,
+        Self::Scooter,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -171,6 +174,7 @@ impl RideKind {
             Self::Helicopter => 6,
             Self::Dinghy => 7,
             Self::JetSki => 8,
+            Self::Scooter => 9,
         }
     }
 
@@ -182,7 +186,7 @@ impl RideKind {
     /// True for what keeps to the ground, and so arrives at the height
     /// of the ground whatever height it left at.
     pub fn keeps_to_the_ground(self) -> bool {
-        matches!(self, Self::Motorcycle | Self::Bicycle)
+        matches!(self, Self::Motorcycle | Self::Bicycle | Self::Scooter)
     }
 
     /// True for what lies on or in the water and can go astern there.

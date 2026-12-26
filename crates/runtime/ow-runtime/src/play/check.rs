@@ -75,6 +75,7 @@ mod rewind;
 mod riders;
 mod round;
 mod sail;
+mod scooter;
 mod session;
 mod shared;
 mod shove;
@@ -151,6 +152,7 @@ pub use rewind::{RewindReport, check_rewind};
 pub use riders::{RidersReport, check_riders};
 pub use round::{RoundReport, check_round};
 pub use sail::{SailReport, check_sail};
+pub use scooter::{ScooterReport, check_scooter};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
@@ -382,6 +384,8 @@ pub(super) struct Coast {
     furnished_road: bool,
     /// Whether trams run past the start, across the road with bus stops.
     tram_tracks: bool,
+    /// Where a bicycle stand is, in metres east and north of the start.
+    bicycle_stand_at_m: Option<(f64, f64)>,
     /// How many helipads lie in a row east of the start.
     helipads: u32,
     /// Whether a main road with two bus stops on it runs north, west of the
@@ -458,6 +462,7 @@ impl Coast {
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
             tram_tracks: false,
+            bicycle_stand_at_m: None,
             helipads: 0,
             bus_road: false,
             bench_at_m: None,
@@ -957,11 +962,17 @@ impl Coast {
             {
                 things.roads.extend(self.crossing_roads());
             }
-            if let Some((east_m, north_m)) = self.bench_at_m {
+            for (kind, at_m) in [
+                (FittingKind::Bench, self.bench_at_m),
+                (FittingKind::BicycleStand, self.bicycle_stand_at_m),
+            ] {
+                let Some((east_m, north_m)) = at_m else {
+                    continue;
+                };
                 let at = self.place(east_m, north_m);
                 if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
                     things.standing.push(Standing {
-                        kind: FittingKind::Bench,
+                        kind,
                         point: GeoPoint::new(
                             at.longitude_rad.to_degrees(),
                             at.latitude_rad.to_degrees(),

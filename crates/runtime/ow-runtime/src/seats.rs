@@ -1,6 +1,7 @@
 //! Where people sit on what is open to view: a boat, a dinghy, a motorcycle
-//! or a bicycle.
+//! or a bicycle, and where they stand on a scooter.
 
+use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M};
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
 use std::f32::consts::FRAC_PI_2;
@@ -27,6 +28,8 @@ pub(crate) const BOAT_SEATS: [(f32, f32); 4] =
 const SADDLE_BACK_SHARES: [f32; 2] = [0.1, 0.27];
 /// The same for a jet ski.
 const SKI_BACK_SHARES: [f32; 2] = [0.06, 0.24];
+/// How far behind the middle of a scooter whoever rides it stands, in metres.
+const SCOOTER_BACK_M: f32 = 0.05;
 /// How far behind its middle the helm of a dinghy sits, as a share of its
 /// length.
 const HELM_BACK_SHARE: f32 = 0.24;
@@ -51,6 +54,12 @@ pub(crate) fn seat(
         StandIn::JetSki => {
             let back = *SKI_BACK_SHARES.get(number)?;
             (Vec3::new(0.0, size.y, back * size.z), 0.0)
+        }
+        // On a scooter the feet are on the deck, and nobody else has room.
+        StandIn::Bike if size.x < SCOOTER_BELOW_M && number > 0 => return None,
+        StandIn::Bike if size.x < SCOOTER_BELOW_M => {
+            let hips = SCOOTER_DECK_UP_M + HIPS_UP_M;
+            (Vec3::new(0.0, hips, SCOOTER_BACK_M), 0.0)
         }
         StandIn::Bike => {
             let back = *SADDLE_BACK_SHARES.get(number)?;
