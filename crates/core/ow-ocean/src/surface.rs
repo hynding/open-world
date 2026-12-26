@@ -6,8 +6,6 @@ use std::f64::consts::TAU;
 /// The acceleration of gravity at the surface, in metres per second squared.
 pub const GRAVITY_M_S2: f64 = 9.806_65;
 
-/// The time between two high tides, in seconds (12 hours 25 minutes).
-const TIDE_PERIOD_SECONDS: f64 = 44_700.0;
 /// How many wave trains a swell is made of.
 const SWELL_TRAINS: usize = 5;
 /// The longest wave of a swell, as a multiple of its height. Ocean swell is
@@ -59,8 +57,9 @@ impl Wave {
 pub struct Ocean {
     /// The mean height of the surface, in metres.
     pub mean_level_m: f64,
-    /// How far the tide rises above and falls below the mean, in metres.
-    pub tide_amplitude_m: f64,
+    /// How far the tide has the surface over the mean now, in metres: less
+    /// than 0 when it is out.
+    pub tide_m: f64,
     /// The wave trains.
     pub waves: Vec<Wave>,
 }
@@ -70,7 +69,7 @@ impl Ocean {
     pub fn calm(mean_level_m: f64) -> Self {
         Self {
             mean_level_m,
-            tide_amplitude_m: 0.0,
+            tide_m: 0.0,
             waves: Vec::new(),
         }
     }
@@ -99,21 +98,14 @@ impl Ocean {
         }
         Self {
             mean_level_m,
-            tide_amplitude_m: 0.0,
+            tide_m: 0.0,
             waves,
         }
     }
 
-    /// The same sea with a tide of the given size, in metres either side of
-    /// the mean.
-    pub fn with_tide(mut self, amplitude_m: f64) -> Self {
-        self.tide_amplitude_m = amplitude_m.max(0.0);
-        self
-    }
-
-    /// The height of the surface without waves at a time, in metres.
-    pub fn level_m(&self, seconds: f64) -> f64 {
-        self.mean_level_m + self.tide_amplitude_m * (TAU * seconds / TIDE_PERIOD_SECONDS).sin()
+    /// The height of the surface without waves, in metres.
+    pub fn level_m(&self) -> f64 {
+        self.mean_level_m + self.tide_m
     }
 
     /// The height of the surface at a place and time, in metres.
@@ -123,7 +115,7 @@ impl Ocean {
             .iter()
             .map(|wave| wave.amplitude_m * wave.angle(east_m, north_m, seconds).sin())
             .sum();
-        self.level_m(seconds) + waves
+        self.level_m() + waves
     }
 
     /// The share of their height the waves keep where the water is
@@ -139,7 +131,7 @@ impl Ocean {
     /// The height of the surface at a place and time where the water is
     /// `depth_m` metres deep, in metres. Shallow water holds waves down.
     pub fn height_over_m(&self, east_m: f64, north_m: f64, seconds: f64, depth_m: f64) -> f64 {
-        let level_m = self.level_m(seconds);
+        let level_m = self.level_m();
         let waves = self.height_m(east_m, north_m, seconds) - level_m;
         level_m + waves * self.kept(depth_m)
     }
@@ -204,7 +196,7 @@ mod tests {
         // One wave heading east: a crest seen at x now is seen further east later.
         let sea = Ocean {
             mean_level_m: 0.0,
-            tide_amplitude_m: 0.0,
+            tide_m: 0.0,
             waves: vec![Wave {
                 toward_rad: std::f64::consts::FRAC_PI_2,
                 length_m: 50.0,
@@ -234,9 +226,10 @@ mod tests {
 
     #[test]
     fn the_tide_rises_and_falls_about_the_mean() {
-        let sea = Ocean::calm(0.0).with_tide(0.8);
-        assert!((sea.level_m(TIDE_PERIOD_SECONDS / 4.0) - 0.8).abs() < 1e-9);
-        assert!((sea.level_m(TIDE_PERIOD_SECONDS * 0.75) + 0.8).abs() < 1e-9);
-        assert!(sea.level_m(TIDE_PERIOD_SECONDS).abs() < 1e-9);
+        let mut sea = Ocean::calm(0.5);
+        assert_eq!(sea.level_m(), 0.5);
+        sea.tide_m = -0.8;
+        assert!((sea.level_m() + 0.3).abs() < 1e-9);
+        assert!((sea.height_m(3.0, 4.0, 5.0) + 0.3).abs() < 1e-9);
     }
 }

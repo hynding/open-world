@@ -112,7 +112,7 @@ impl PlayServer {
                     .is_ready_at(kept.latitude_rad, kept.longitude_rad)
             });
         self.crafts_due = due;
-        let sea_m = self.config.ocean.level_m(context.clock.simulated_seconds());
+        let sea_m = self.config.ocean.level_m();
         for kept in ready {
             let ground = self.ground.height_m(kept.latitude_rad, kept.longitude_rad);
             let Some(ground_m) = ground else {

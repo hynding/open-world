@@ -524,7 +524,7 @@ impl PlayServer {
         else {
             return false;
         };
-        let depth_m = self.config.ocean.level_m(seconds) - floor_m;
+        let depth_m = self.config.ocean.level_m() - floor_m;
         if depth_m <= 0.02 {
             return false;
         }

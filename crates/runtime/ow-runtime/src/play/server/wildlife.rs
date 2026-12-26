@@ -396,7 +396,7 @@ impl PlayServer {
     fn look_for_wildlife(&mut self, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let sea_m = self.config.ocean.level_m(seconds);
+        let sea_m = self.config.ocean.level_m();
         let weather = self.weather;
         let density = self.wildlife.rules.density.max(0.0);
         let most = self.wildlife.rules.most_animals.max(0.0) as usize;
@@ -564,7 +564,7 @@ impl PlayServer {
             self.look_for_wildlife(context);
         }
         let now = context.clock.simulated_seconds();
-        let sea_m = self.config.ocean.level_m(now);
+        let sea_m = self.config.ocean.level_m();
         let weather = self.weather;
         let rules = self.wildlife.rules;
         let conflict = self.town.conflict;

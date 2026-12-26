@@ -346,7 +346,7 @@ impl PlayServer {
 
     /// One tick of the scenario's own things.
     pub(super) fn step_stage(&mut self, context: &mut ServerContext<'_>) {
-        let sea_m = self.config.ocean.level_m(context.clock.simulated_seconds());
+        let sea_m = self.config.ocean.level_m();
         self.put_out_props(sea_m, context);
 
         let mut news: Vec<(PeerId, ScenarioEvent)> = Vec::new();

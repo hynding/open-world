@@ -230,7 +230,7 @@ impl PlayServer {
         let conflict = self.town.conflict;
         let rules = self.ragdoll_rules;
         let seconds = context.clock.simulated_seconds();
-        let sea_m = self.config.ocean.level_m(seconds);
+        let sea_m = self.config.ocean.level_m();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
             let color = self

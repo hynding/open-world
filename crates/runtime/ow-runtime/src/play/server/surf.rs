@@ -145,14 +145,14 @@ impl PlayServer {
 
     /// How deep the sea is at a place, in metres, if the ground there
     /// is known and under water.
-    pub(super) fn sea_depth_m(&self, at: Geodetic, seconds: f64) -> Option<f64> {
+    pub(super) fn sea_depth_m(&self, at: Geodetic) -> Option<f64> {
         let floor = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
-        let depth = self.config.ocean.level_m(seconds) - floor;
+        let depth = self.config.ocean.level_m() - floor;
         (depth > 0.0).then_some(depth)
     }
 
     /// What a player with a board in the surf is told.
-    pub(super) fn surf_prompt(&self, peer: PeerId, seconds: f64) -> Option<String> {
+    pub(super) fn surf_prompt(&self, peer: PeerId) -> Option<String> {
         let player = self.players.get(&peer)?;
         if player.surf.is_some() {
             return Some("A and D trim along the wave, C comes off".to_owned());
@@ -164,7 +164,7 @@ impl PlayServer {
         {
             return None;
         }
-        let depth = self.sea_depth_m(player.place, seconds)?;
+        let depth = self.sea_depth_m(player.place)?;
         (depth <= rules.catch_depth_m && depth > rules.end_depth_m)
             .then(|| "Paddle for the beach as a wave reaches you".to_owned())
     }
@@ -174,7 +174,7 @@ impl PlayServer {
     pub(super) fn step_surf(&mut self, inputs: &PlayerInputs, context: &mut ServerContext<'_>) {
         let rules = self.surf.rules;
         let seconds = context.clock.simulated_seconds();
-        let sea = self.config.ocean.level_m(seconds);
+        let sea = self.config.ocean.level_m();
         let toward_rad = rules.toward_deg.to_radians();
         let map = self.surf_map();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
@@ -196,7 +196,7 @@ impl PlayServer {
             for number in nearest - CRESTS_EACH_WAY..=nearest + CRESTS_EACH_WAY {
                 let (e, n) = rules.place_m(rules.crest_along_m(number, seconds), across);
                 let mut at = map.place(e, n);
-                let Some(depth) = self.sea_depth_m(at, seconds) else {
+                let Some(depth) = self.sea_depth_m(at) else {
                     continue;
                 };
                 let face = rules.face_m(depth);
@@ -254,7 +254,7 @@ impl PlayServer {
             if !paddling {
                 continue;
             }
-            let Some(depth) = self.sea_depth_m(player.place, seconds) else {
+            let Some(depth) = self.sea_depth_m(player.place) else {
                 continue;
             };
             let heading = player.character.facing_rad;

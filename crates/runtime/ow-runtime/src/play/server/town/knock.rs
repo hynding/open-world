@@ -526,7 +526,7 @@ impl PlayServer {
             plan: self.person_plan(),
             rules: self.ragdoll_rules,
             room,
-            sea_m: self.config.ocean.level_m(now),
+            sea_m: self.config.ocean.level_m(),
             physics: context.ports.physics.as_mut(),
         };
         let landed = self

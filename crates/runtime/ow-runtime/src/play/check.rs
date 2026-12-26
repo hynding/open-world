@@ -91,6 +91,7 @@ mod surf;
 mod surge;
 mod swim_lead;
 mod thicket;
+mod tide;
 mod together;
 mod tow;
 mod town;
@@ -173,6 +174,7 @@ pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
 pub use swim_lead::{SwimLeadReport, check_swim_lead};
 pub use thicket::{ThicketReport, check_thicket};
+pub use tide::{TideReport, check_tide};
 pub use together::{TogetherReport, check_together};
 pub use tow::{TowReport, check_tow};
 pub use town::{TownReport, check_town};
@@ -1408,6 +1410,8 @@ impl Session {
         let mut config = PlayConfig::free_play(coast.start, 0.0);
         // A flat sea, so heights in the water can be checked to the centimetre.
         let _ = config.rules.set("sea.waves", 0.0);
+        // The made-up coast is laid out from a sea that stays at 0.
+        let _ = config.rules.set("tide.enabled", 0.0);
         adjust(&mut config);
         let shared = Arc::new(Mutex::new(Shared::default()));
         simulation

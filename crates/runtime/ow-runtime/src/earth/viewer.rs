@@ -24,7 +24,7 @@ use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
-use ow_ocean::{SeaRules, SwellTrain, mean_square_slope};
+use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
@@ -219,6 +219,8 @@ pub struct EarthViewer {
     /// The time the waves are drawn at when there is no server's to go
     /// by, in seconds.
     sea_seconds: f64,
+    /// Where the tide has the sea, in metres above the ellipsoid.
+    sea_level_m: f64,
     flora: FloraLayer,
     clouds: CloudLayer,
     rain: RainLayer,
@@ -489,6 +491,7 @@ impl EarthViewer {
             before_map: None,
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
+            sea_level_m: 0.0,
             flora: FloraLayer::new(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
@@ -1360,6 +1363,18 @@ impl EarthViewer {
         }
     }
 
+    /// Where the tide has the sea, in metres above the ellipsoid: as the server
+    /// says when playing, and otherwise as it is on this coast at the time shown.
+    fn tide_level_m(&self, context: &ClientContext<'_>) -> f64 {
+        let told = context
+            .status
+            .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting);
+        match told {
+            Some(status) => f64::from(status.sea_level_m),
+            None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
+        }
+    }
+
     /// How far under `sea` the eye is, in metres, when it is.
     fn depth_of_eye_m(&self, sea: &SeaDesc) -> Option<f64> {
         let eye = Geodetic::from_ecef(self.camera.eye());
@@ -1368,7 +1383,7 @@ impl EarthViewer {
             .as_ref()
             .and_then(|terrain| terrain.ground_height_m(eye.latitude_rad, eye.longitude_rad));
         let swell = (f64::from(sea.swell_m), sea.seconds);
-        deep::depth_m(eye, ground, &self.trains, swell)
+        deep::depth_m(eye, ground, &self.trains, self.sea_level_m, swell)
     }
 
     /// How each big wheel stands at the moment being drawn: as the server
@@ -1641,8 +1656,11 @@ impl ClientModule for EarthViewer {
         let view = self.camera.view(context.viewport);
         self.step_season(context);
         self.inbox.collect(context.ports);
+        self.sea_level_m = self.tide_level_m(context);
+        let sea_level_m = self.sea_level_m;
         if let Some(terrain) = &mut self.terrain {
             context.ports.timed("client.terrain", |ports| {
+                terrain.set_tide(ports.render.as_mut(), sea_level_m);
                 terrain.update(ports, &mut self.inbox, &view, error_scale);
             });
             let stats = terrain.stats();
@@ -1796,8 +1814,13 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, elapsed, weather, &light);
         self.rain.update(context.ports, eye, elapsed, weather);
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
-        self.wakes
-            .update(context.ports, context.snapshot, eye, (&sea, glow), elapsed);
+        self.wakes.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            (&sea, self.sea_level_m, glow),
+            elapsed,
+        );
         self.glow.update(context.ports, context.snapshot, eye, glow);
         self.beacons
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);

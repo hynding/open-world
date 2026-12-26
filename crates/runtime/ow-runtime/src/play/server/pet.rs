@@ -285,7 +285,7 @@ impl PlayServer {
     pub(super) fn step_pets(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.pets.rules;
         let seconds = context.clock.simulated_seconds();
-        let sea = self.config.ocean.level_m(seconds);
+        let sea = self.config.ocean.level_m();
         if !self.pets.placed && self.world_spawned {
             if rules.present < 0.5 {
                 self.pets.placed = true;

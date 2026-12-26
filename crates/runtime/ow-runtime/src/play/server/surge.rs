@@ -175,7 +175,7 @@ impl PlayServer {
             let surface = Geodetic::new(
                 place.latitude_rad,
                 place.longitude_rad,
-                self.config.ocean.level_m(seconds) - f64::from(SHEET_THICK_M) * 0.5,
+                self.config.ocean.level_m() - f64::from(SHEET_THICK_M) * 0.5,
             );
             let frame = LocalFrame::at(surface);
             let transform = Transform::from_translation(frame.origin)

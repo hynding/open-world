@@ -880,7 +880,7 @@ impl PlayServer {
             at.height_m = 0.0;
             at
         };
-        let sea = self.config.ocean.level_m(context.clock.simulated_seconds());
+        let sea = self.config.ocean.level_m();
 
         if self.starts_at_home() {
             // Nothing but what they left there stands in their doorway.
@@ -1423,7 +1423,7 @@ impl PlayServer {
         let weather = self.weather;
         let gear = self.gear;
         let ground = &self.ground;
-        let sea = self.config.ocean.level_m(0.0);
+        let sea = self.config.ocean.level_m();
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -1820,7 +1820,7 @@ impl PlayServer {
                     };
                     let level = around
                         .water_m(0.0, 0.0)
-                        .unwrap_or_else(|| self.config.ocean.level_m(seconds));
+                        .unwrap_or_else(|| self.config.ocean.level_m());
                     let from = DVec3::new(0.0, height, 0.0);
                     let faced_rad = craft.heading_rad();
                     let (boat, heel_rad, hull, draught_m) = match craft {
@@ -1908,7 +1908,7 @@ impl PlayServer {
                         east,
                         north,
                         seconds,
-                        self.config.ocean.level_m(seconds) - bottom,
+                        self.config.ocean.level_m() - bottom,
                     );
                     let (sin, cos) = boat.heading_rad.sin_cos();
                     let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan();
@@ -1925,7 +1925,7 @@ impl PlayServer {
                     else {
                         continue;
                     };
-                    let level = self.config.ocean.level_m(seconds);
+                    let level = self.config.ocean.level_m();
                     let controls = input.as_ref().map_or(SubControls::default(), sub_controls);
                     // The floor ahead, so it does not nose into a slope.
                     let ahead = heading_vector(sub.heading_rad) * (gear.sub.length_m * 0.5);
@@ -2122,13 +2122,13 @@ impl PlayServer {
                     .ground
                     .height_m(player.place.latitude_rad, player.place.longitude_rad)
                     .unwrap_or(player.place.height_m)
-                    .max(self.config.ocean.level_m(seconds));
+                    .max(self.config.ocean.level_m());
                 let drop = unit.craft.stands_m(&gear);
                 player.above_m = (player.place.height_m - drop - floor).max(0.0) as f32;
                 if matches!(unit.craft, Craft::Sub(_)) {
                     // Under the surface it is a depth: below nothing.
-                    player.above_m = (player.place.height_m - self.config.ocean.level_m(seconds))
-                        .min(0.0) as f32;
+                    player.above_m =
+                        (player.place.height_m - self.config.ocean.level_m()).min(0.0) as f32;
                 }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
                 let news = player.runner.observe(&Observation {

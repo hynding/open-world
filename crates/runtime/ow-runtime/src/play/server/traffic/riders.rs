@@ -513,7 +513,7 @@ impl PlayServer {
             plan: self.person_plan(),
             rules: self.ragdoll_rules,
             room: most.saturating_sub(self.limp_count()),
-            sea_m: self.config.ocean.level_m(context.clock.simulated_seconds()),
+            sea_m: self.config.ocean.level_m(),
             physics: context.ports.physics.as_mut(),
         };
         for car in &mut self.traffic.cars {

@@ -14,7 +14,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 38;
+pub const PLAY_FORMAT_VERSION: u32 = 39;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -447,6 +447,10 @@ pub struct PlayerStatus {
     pub wheels: Vec<WheelState>,
     /// The height of the sea's waves at `tick`, trough to crest, in metres.
     pub wave_height_m: f32,
+    /// How high the sea stands without its waves, in metres over the zero of
+    /// the ground's heights: where the tide has it. The rise of a storm surge
+    /// is not in it, which is shown as water of its own.
+    pub sea_level_m: f32,
     /// How brightly the sea glows where it is stirred, 0 for not at all to 1.
     pub sea_glow: f32,
     /// Whether the power is on where the player is.
@@ -576,6 +580,7 @@ impl PlayerStatus {
             w.u8(u8::from(wheel.powered));
         }
         w.short_f32(self.wave_height_m);
+        w.f32(self.sea_level_m);
         w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8(u8::from(self.power_on));
         w.u8(u8::from(self.line.is_some()));
@@ -646,6 +651,7 @@ impl PlayerStatus {
             input_sequence: 0,
             wheels: Vec::new(),
             wave_height_m: 0.0,
+            sea_level_m: 0.0,
             sea_glow: 0.0,
             power_on: true,
             line: None,
@@ -723,6 +729,10 @@ impl PlayerStatus {
         let height_m = r.short_f32()?;
         if height_m.is_finite() {
             status.wave_height_m = height_m.max(0.0);
+        }
+        let level_m = r.f32()?;
+        if level_m.is_finite() {
+            status.sea_level_m = level_m;
         }
         status.sea_glow = f32::from(r.u8()?) / 255.0;
         status.power_on = r.u8()? != 0;
@@ -848,6 +858,7 @@ mod tests {
             world_seconds: 1_734_552_000.25,
             input_sequence: 4_000_000_000,
             wave_height_m: 1.5,
+            sea_level_m: -0.625,
             sea_glow: 0.6,
             power_on: false,
             line: Some(HeldLine {

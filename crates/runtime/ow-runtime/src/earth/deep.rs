@@ -24,18 +24,19 @@ const EYE_ADAPTS: f64 = 0.6;
 /// How far under the surface of the sea an eye at `eye` is, in metres, or
 /// `None` when it is above it or over land. `ground_m` is how high the ground
 /// below stands, and the swell is `swell_m` high from trough to crest at
-/// `seconds` of the world's clock.
+/// `seconds` of the world's clock, over a sea that stands at `level_m`.
 pub(super) fn depth_m(
     eye: Geodetic,
     ground_m: Option<f64>,
     trains: &[SwellTrain],
+    level_m: f64,
     (swell_m, seconds): (f64, f64),
 ) -> Option<f64> {
     // Ground at the level of the sea or above it has no sea over it.
-    if ground_m? >= 0.0 {
+    if ground_m? >= level_m {
         return None;
     }
-    let mut sea = Ocean::calm(0.0);
+    let mut sea = Ocean::calm(level_m);
     sea.waves = waves(trains, swell_m);
     let (east_m, north_m) = sea_map(eye);
     let depth_m = sea.height_m(east_m, north_m, seconds) - eye.height_m;
@@ -72,16 +73,22 @@ mod tests {
         let trains = swell_trains();
         let at = |height_m| Geodetic::from_degrees(33.99, -118.53, height_m);
         let calm = (0.0, 0.0);
-        assert_eq!(depth_m(at(1.0), Some(-20.0), &trains, calm), None);
-        assert_eq!(depth_m(at(-3.0), Some(-20.0), &trains, calm), Some(3.0));
+        assert_eq!(depth_m(at(1.0), Some(-20.0), &trains, 0.0, calm), None);
+        assert_eq!(
+            depth_m(at(-3.0), Some(-20.0), &trains, 0.0, calm),
+            Some(3.0)
+        );
         // A cellar is not the sea, nor is a place nothing is known of.
-        assert_eq!(depth_m(at(-3.0), Some(4.0), &trains, calm), None);
-        assert_eq!(depth_m(at(-3.0), None, &trains, calm), None);
+        assert_eq!(depth_m(at(-3.0), Some(4.0), &trains, 0.0, calm), None);
+        assert_eq!(depth_m(at(-3.0), None, &trains, 0.0, calm), None);
+        // At high water the eye is deeper, and at low water out of it.
+        assert_eq!(depth_m(at(1.0), Some(-20.0), &trains, 1.5, calm), Some(0.5));
+        assert_eq!(depth_m(at(-0.2), Some(-20.0), &trains, -0.5, calm), None);
         // The same place just under the level of the sea is now in a crest and
         // now in the air over a trough.
         let states: Vec<bool> = (0..60)
             .map(|second| (2.0, f64::from(second)))
-            .map(|swell| depth_m(at(-0.1), Some(-20.0), &trains, swell).is_some())
+            .map(|swell| depth_m(at(-0.1), Some(-20.0), &trains, 0.0, swell).is_some())
             .collect();
         assert!(states.contains(&true) && states.contains(&false));
     }

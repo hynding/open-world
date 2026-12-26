@@ -7,7 +7,7 @@ use crate::earth::tiles::{
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
 use ow_ecology::{Growth, color_ground};
-use ow_geo::{MEAN_RADIUS_M, TileId};
+use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
@@ -49,6 +49,17 @@ const SEA_LEVEL_M: f64 = 0.0;
 /// Water is drawn over ground lower than this far above the sea's level,
 /// in metres, so it reaches a little way under the shore.
 const WATER_REACH_M: f64 = 0.3;
+/// The coarsest level whose sea goes up and down with the tide. A tile of it is
+/// some 5 km across; in coarser ones the tide would not be seen.
+const TIDE_FROM_LEVEL: u8 = 12;
+/// The level of the sea between the tides, in metres above the ellipsoid, which
+/// the depths under such a tile's water are for.
+const MEAN_TIDE_M: f64 = 0.79;
+/// Water that goes with the tide is drawn over ground lower than this far above
+/// that level, in metres: the highest tides reach 1.4 m over it.
+const TIDE_REACH_M: f64 = 1.7;
+/// A change of the tide smaller than this is not worth drawing, in metres.
+const TIDE_SEEN_M: f64 = 0.005;
 /// Ground this near the sea's level, in metres, with only such ground around
 /// it, is open sea in heights that give the sea no floor.
 const FLAT_SEA_WITHIN_M: f32 = 0.1;
@@ -88,6 +99,31 @@ const BYTES_PER_VERTEX: u64 = 24;
 /// Bytes per vertex colour.
 const BYTES_PER_COLOR: u64 = 8;
 
+/// The water surface over a tile's sea.
+#[derive(Clone, Copy)]
+struct Water {
+    mesh: MeshHandle,
+    instance: InstanceHandle,
+    place: WaterPlace,
+}
+
+/// Where a water surface lies.
+#[derive(Clone, Copy)]
+struct WaterPlace {
+    /// Its middle between the tides, in Earth-centred metres.
+    center: DVec3,
+    /// Which way is up there, when it goes with the tide.
+    up: Option<DVec3>,
+}
+
+impl WaterPlace {
+    /// Where the surface is drawn when the tide has the sea at `level_m`.
+    fn transform(&self, level_m: f64) -> Transform {
+        let up = self.up.unwrap_or(DVec3::ZERO);
+        Transform::from_translation(self.center + up * (level_m - MEAN_TIDE_M))
+    }
+}
+
 /// One tile held by the renderer.
 pub(crate) struct DrawnTile {
     mesh: MeshHandle,
@@ -97,7 +133,7 @@ pub(crate) struct DrawnTile {
     /// The place the mesh is measured from, in Earth-centred metres.
     center: DVec3,
     /// The water surface over the tile's sea, when it has any.
-    water: Option<(MeshHandle, InstanceHandle)>,
+    water: Option<Water>,
     /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
     /// The grass its picture was coloured for.
@@ -268,6 +304,11 @@ fn flat_sea_depth_m(tile: &TerrainTile) -> f64 {
 fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     // Only ground truly under the sea counts; a shore at the sea's own
     // level is not water.
+    let (level_m, reach_m) = if tile.id().level >= TIDE_FROM_LEVEL {
+        (MEAN_TIDE_M, TIDE_REACH_M)
+    } else {
+        (SEA_LEVEL_M, WATER_REACH_M)
+    };
     if f64::from(tile.height_range_m().0) >= SEA_LEVEL_M - WATER_REACH_M {
         return None;
     }
@@ -280,7 +321,7 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
     let WaterMesh {
         surface: water,
         depths_m,
-    } = build_water_mesh(tile, SEA_LEVEL_M, WATER_REACH_M, cells)?;
+    } = build_water_mesh(tile, level_m, reach_m, cells)?;
     // How much room for waves there is at each vertex, for a surface
     // that has them.
     let colors: Vec<[f32; 4]> = if moves {
@@ -307,13 +348,24 @@ fn water_of(tile: &TerrainTile) -> Option<Placeable> {
 }
 
 /// How terrain tiles are built.
-#[derive(Default)]
 pub(crate) struct TerrainContent {
     /// The material the water of every tile of a level shares, by level,
     /// made when first needed.
     water_materials: BTreeMap<u8, MaterialHandle>,
     /// How the land stands, for the colour of the ground.
     growth: Growth,
+    /// Where the tide has the sea, in metres above the ellipsoid.
+    tide_level_m: f64,
+}
+
+impl Default for TerrainContent {
+    fn default() -> Self {
+        Self {
+            water_materials: BTreeMap::new(),
+            growth: Growth::default(),
+            tide_level_m: MEAN_TIDE_M,
+        }
+    }
 }
 
 impl TerrainContent {
@@ -324,7 +376,7 @@ impl TerrainContent {
         render: &mut dyn RenderPort,
         level: u8,
         water: Placeable,
-    ) -> Option<(MeshHandle, InstanceHandle, u64)> {
+    ) -> Option<(Water, u64)> {
         let material = match self.water_materials.get(&level) {
             Some(material) => *material,
             None => {
@@ -346,15 +398,25 @@ impl TerrainContent {
             }
         };
         let bytes = water.bytes();
+        let center = water.center;
+        let up = (level >= TIDE_FROM_LEVEL).then(|| LocalFrame::at(Geodetic::from_ecef(center)).up);
         let mesh = render.create_mesh(water.mesh).ok()?;
+        let place = WaterPlace { center, up };
         match render.spawn_instance(InstanceDesc {
             mesh,
             material,
-            transform: Transform::from_translation(water.center),
+            transform: place.transform(self.tide_level_m),
             casts_shadows: false,
             visible: false,
         }) {
-            Ok(instance) => Some((mesh, instance, bytes)),
+            Ok(instance) => Some((
+                Water {
+                    mesh,
+                    instance,
+                    place,
+                },
+                bytes,
+            )),
             Err(_) => {
                 let _ = render.destroy_mesh(mesh);
                 None
@@ -510,9 +572,9 @@ impl TileContent for TerrainContent {
         };
         let water = water
             .and_then(|water| self.water(render, id.level, water))
-            .map(|(mesh, instance, bytes)| {
+            .map(|(water, bytes)| {
                 size += bytes;
-                (mesh, instance)
+                water
             });
         Ok(Built {
             drawn: DrawnTile {
@@ -533,8 +595,8 @@ impl TileContent for TerrainContent {
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile, visible: bool) {
         let _ = render.set_instance_visible(drawn.instance, visible);
-        if let Some((_, water)) = drawn.water {
-            let _ = render.set_instance_visible(water, visible);
+        if let Some(water) = drawn.water {
+            let _ = render.set_instance_visible(water.instance, visible);
         }
     }
 
@@ -542,9 +604,9 @@ impl TileContent for TerrainContent {
         // Each handle was created by this layer and is released once, so a
         // failure here could only mean the renderer already dropped it.
         let _ = render.despawn_instance(drawn.instance);
-        if let Some((mesh, instance)) = drawn.water {
-            let _ = render.despawn_instance(instance);
-            let _ = render.destroy_mesh(mesh);
+        if let Some(water) = drawn.water {
+            let _ = render.despawn_instance(water.instance);
+            let _ = render.destroy_mesh(water.mesh);
         }
         let _ = render.destroy_material(drawn.material);
         if let Some(texture) = drawn.texture {
@@ -591,6 +653,24 @@ impl TerrainLayer {
             self.growth = growth;
             self.tiles.rework_content(|content| content.growth = growth);
         }
+    }
+
+    /// Has the sea near the coast drawn where the tide has it, `level_m` metres
+    /// above the ellipsoid.
+    pub(crate) fn set_tide(&mut self, render: &mut dyn RenderPort, level_m: f64) {
+        self.tiles.rework(|content, _, drawn, _| {
+            if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M
+                && let Some(water) = drawn.water.filter(|water| water.place.up.is_some())
+            {
+                let _ =
+                    render.set_instance_transform(water.instance, water.place.transform(level_m));
+            }
+        });
+        self.tiles.rework_content(|content| {
+            if (content.tide_level_m - level_m).abs() >= TIDE_SEEN_M {
+                content.tide_level_m = level_m;
+            }
+        });
     }
 
     /// Takes the picture that was being made and starts on the next: of the

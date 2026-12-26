@@ -1,18 +1,20 @@
-//! The waves of the sea on the server: as high as the wind makes them.
+//! The sea on the server: its waves are as high as the wind makes them, and it
+//! stands where the tide has it.
 
 use super::PlayServer;
 use ow_geo::Geodetic;
-use ow_ocean::{GlowRules, SeaRules, SwellTrain, sea_glow};
+use ow_ocean::{GlowRules, SeaRules, SwellTrain, TideRules, sea_glow};
 use ow_sky::sun_elevation_rad;
 
 /// The height above the sea the wind that raises waves is measured at, in
 /// metres.
 const WIND_AT_M: f64 = 10.0;
 
-/// The sea's waves.
+/// The sea's waves and its tide.
 pub(super) struct Swell {
     pub(super) rules: SeaRules,
     glow: GlowRules,
+    pub(super) tide: TideRules,
     trains: Vec<SwellTrain>,
     /// Their height now, trough to crest, in metres. `None` before the
     /// first tick: the sea has been answering the wind for hours by then.
@@ -20,10 +22,11 @@ pub(super) struct Swell {
 }
 
 impl Swell {
-    pub(super) fn new(rules: SeaRules, glow: GlowRules) -> Self {
+    pub(super) fn new(rules: SeaRules, glow: GlowRules, tide: TideRules) -> Self {
         Self {
             rules,
             glow,
+            tide,
             trains: crate::sea::swell_trains(),
             height_m: None,
         }
@@ -47,6 +50,18 @@ impl PlayServer {
         let time = self.world_time(simulated_seconds);
         let sun_rad = sun_elevation_rad(time, place);
         sea_glow(time.unix_seconds, sun_rad, &self.swell.glow)
+    }
+
+    /// How high the sea stands without waves or a storm surge, in metres over
+    /// the zero of the ground's heights.
+    pub fn tide_level_m(&self) -> f64 {
+        self.config.ocean.level_m() - self.surges.rise_m()
+    }
+
+    /// Has the sea where the tide has it after `simulated_seconds` of play.
+    pub(super) fn step_tide(&mut self, simulated_seconds: f64) {
+        let day = self.world_time(simulated_seconds).julian_day();
+        self.config.ocean.tide_m = self.swell.tide.level_at_julian_day_m(day);
     }
 
     /// One tick of the waves: they follow the wind.

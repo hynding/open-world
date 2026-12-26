@@ -125,8 +125,8 @@ pub(super) fn glow_step(glow: f32) -> u8 {
 
 /// The boats of `snapshot` that are in the water near `eye`, and the animals
 /// that break its surface, nearest first. Where the sea `glows` people who swim
-/// are among them.
-fn hulls(snapshot: &Snapshot, eye: DVec3, glows: bool) -> Vec<Hull> {
+/// are among them. The sea stands at `level_m`.
+fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull> {
     let mut near: Vec<(f64, Hull)> = snapshot
         .entities
         .iter()
@@ -160,7 +160,7 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, glows: bool) -> Vec<Hull> {
             }
             // Only while some of it is out of the water.
             let at = entity.transform.translation;
-            let under_m = -Geodetic::from_ecef(at).height_m;
+            let under_m = level_m - Geodetic::from_ecef(at).height_m;
             (under_m < f64::from(size.y)).then_some((
                 at.distance(eye),
                 Hull {
@@ -172,7 +172,7 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, glows: bool) -> Vec<Hull> {
         }))
         .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
         .filter(|(_, hull)| {
-            Geodetic::from_ecef(hull.at.translation).height_m.abs() < AFLOAT_WITHIN_M
+            (Geodetic::from_ecef(hull.at.translation).height_m - level_m).abs() < AFLOAT_WITHIN_M
         })
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -324,14 +324,14 @@ impl Wake {
 
 impl WakeLayer {
     /// Moves the wakes of the boats in `snapshot` near `eye` on by `dt`
-    /// seconds and draws them on the sea `sea` says there is, which glows where
-    /// it is stirred by `glow`, from 0 to 1.
+    /// seconds and draws them on the sea `sea` says there is, which stands at
+    /// `level_m` and glows where it is stirred by `glow`, from 0 to 1.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         snapshot: &Snapshot,
         eye: DVec3,
-        (sea, glow): (&SeaDesc, f32),
+        (sea, level_m, glow): (&SeaDesc, f64, f32),
         dt: f64,
     ) {
         let render = ports.render.as_mut();
@@ -339,7 +339,7 @@ impl WakeLayer {
         for wake in self.wakes.values_mut() {
             wake.ages(dt);
         }
-        let hulls = hulls(snapshot, eye, glow_step(glow) > 0);
+        let hulls = hulls(snapshot, eye, level_m, glow_step(glow) > 0);
         for hull in &hulls {
             self.wakes
                 .entry(hull.id)
@@ -360,7 +360,7 @@ impl WakeLayer {
         if self.trains.is_empty() {
             self.trains = swell_trains();
         }
-        let mut ocean = Ocean::calm(0.0);
+        let mut ocean = Ocean::calm(level_m);
         ocean.waves = waves(&self.trains, f64::from(sea.swell_m));
         for wake in self.wakes.values_mut() {
             wake.erase(render);
@@ -449,7 +449,7 @@ mod tests {
         let mut goes = |layer: &mut WakeLayer, along_m: f64| {
             let snapshot = at_sea(along_m);
             let eye = snapshot.entities[0].transform.translation;
-            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0), 0.1);
+            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0, 0.0), 0.1);
         };
         // Lying still, it leaves none.
         for _ in 0..10 {

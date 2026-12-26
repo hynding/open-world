@@ -83,10 +83,9 @@ impl PlayServer {
         physics: &dyn PhysicsPort,
         place: Geodetic,
         facing_rad: f64,
-        seconds: f64,
     ) -> Option<f64> {
         let rules = &self.fishing.rules;
-        let sea = self.config.ocean.level_m(seconds);
+        let sea = self.config.ocean.level_m();
         let frame = LocalFrame::at(place);
         let ahead = ow_character::heading_vector(facing_rad);
         CAST_SHARES.iter().find_map(|share| {
@@ -126,12 +125,7 @@ impl PlayServer {
     }
 
     /// What the use control would do with the rod.
-    pub(super) fn fishing_prompt(
-        &self,
-        physics: &dyn PhysicsPort,
-        peer: PeerId,
-        seconds: f64,
-    ) -> Option<String> {
+    pub(super) fn fishing_prompt(&self, physics: &dyn PhysicsPort, peer: PeerId) -> Option<String> {
         if let Some(cast) = self.fishing.lines.get(&peer) {
             return Some(if cast.line.is_biting() {
                 "A bite! Press E to strike".to_owned()
@@ -143,7 +137,7 @@ impl PlayServer {
             return None;
         }
         let player = self.players.get(&peer)?;
-        self.cast_depth_m(physics, player.place, player.character.facing_rad, seconds)
+        self.cast_depth_m(physics, player.place, player.character.facing_rad)
             .map(|_| "Press E to cast".to_owned())
     }
 
@@ -189,7 +183,6 @@ impl PlayServer {
                 context.ports.physics.as_ref(),
                 player.place,
                 player.character.facing_rad,
-                seconds,
             ) else {
                 return false;
             };

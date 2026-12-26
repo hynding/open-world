@@ -675,7 +675,7 @@ impl Surroundings for Around<'_> {
         let at = self.geodetic(east_m, south_m);
         let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
         // Water stands wherever the ground is below the sea's own level.
-        let depth_m = self.ocean.level_m(self.seconds) - terrain;
+        let depth_m = self.ocean.level_m() - terrain;
         if depth_m <= 0.02 {
             return None;
         }
@@ -916,6 +916,7 @@ impl PlayServer {
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
+        let mut tide_rules = ow_ocean::TideRules::default();
         let mut glow_rules = ow_ocean::GlowRules::default();
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
@@ -962,6 +963,7 @@ impl PlayServer {
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
+            .and_then(|()| tide_rules.apply(&rules))
             .and_then(|()| glow_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
@@ -1027,7 +1029,7 @@ impl PlayServer {
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
-            swell: swell::Swell::new(sea_rules, glow_rules),
+            swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
             ragdoll_rules,
             view_rules,
@@ -1104,6 +1106,7 @@ impl PlayServer {
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.swell.rules.rule_set(),
+            self.swell.tide.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
             self.voice_rules.rule_set(),
@@ -2190,10 +2193,7 @@ impl PlayServer {
             return prompt;
         }
         // Nobody on a wave gets into the boat it carries them past.
-        if let Some(prompt) = self
-            .surf_prompt(peer, seconds)
-            .filter(|_| player.surf.is_some())
-        {
+        if let Some(prompt) = self.surf_prompt(peer).filter(|_| player.surf.is_some()) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player) {
@@ -2202,7 +2202,7 @@ impl PlayServer {
         if let Some(prompt) = self.craft_prompt(player) {
             return prompt;
         }
-        if let Some(prompt) = self.surf_prompt(peer, seconds) {
+        if let Some(prompt) = self.surf_prompt(peer) {
             return prompt;
         }
         if player.seat.is_some() {
@@ -2233,7 +2233,7 @@ impl PlayServer {
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
-                .or_else(|| self.fishing_prompt(physics, peer, seconds))
+                .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
@@ -2253,7 +2253,7 @@ impl PlayServer {
         let people_in_the_way = self.town.people_standing();
         let surf_rules = self.surf.rules;
         let surf_map = self.surf_map();
-        let sea_level = self.config.ocean.level_m(seconds);
+        let sea_level = self.config.ocean.level_m();
         let mut rides_ended: Vec<(PeerId, f64, bool)> = Vec::new();
         let players_at: Vec<(PeerId, DVec3)> = self
             .players
@@ -2708,6 +2708,7 @@ impl PlayServer {
                 weather: self.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
+                sea_level_m: self.tide_level_m() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
                 line: Self::line(player),
@@ -2794,6 +2795,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_weather(context);
+        self.step_tide(context.clock.simulated_seconds());
         self.step_swell(dt);
         self.step_script(context);
         self.step_power(context);
