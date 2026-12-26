@@ -120,7 +120,7 @@ impl Haul {
 }
 
 /// How a rope between two places is drawn: a thin bar as long as the way.
-fn stretched(from: DVec3, to: DVec3) -> Transform {
+pub(super) fn stretched(from: DVec3, to: DVec3) -> Transform {
     let way = to - from;
     let long_m = way.length().max(0.01);
     let along = (way / long_m).as_vec3();

@@ -18,7 +18,9 @@ use ow_built::{BuiltTile, street_lights};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
-use ow_session::{CarFit, CarLook, PlayerActivity, SaveGame, SavedCar};
+use ow_session::{
+    Appearance, CarFit, CarLook, PlayerActivity, ReplicatedEntity, SaveGame, SavedCar,
+};
 
 /// The paint an electric car was made in, as linear red, green and blue.
 const PAINT: [f32; 3] = [0.837, 0.9, 0.954];
@@ -130,6 +132,15 @@ pub fn check_charging(
     session.run("charging", 20.0)?;
     let watch: ChargingWatch = resource(&session);
     let paid = before.money_cents - session.status().money_cents;
+    let cables = |session: &Session| {
+        let is_cable = |entity: &&ReplicatedEntity| matches!(entity.appearance, Appearance::Primitive { size, .. } if size.x < 0.05);
+        session.simulation.client().map_or(0, |client| {
+            client.snapshot().entities.iter().filter(is_cable).count()
+        })
+    };
+    expect(cables(&session) > 0, || {
+        "no cable is drawn to the car".to_owned()
+    })?;
     expect(
         watch.plugged_in == 1 && paid > 0 && watch.paid_cents == paid,
         || format!("charging is not paid for: {watch:?}, {paid} cents"),
@@ -155,6 +166,9 @@ pub fn check_charging(
     let watch: ChargingWatch = resource(&session);
     expect(watch.plugged_in == 0 && watch.begun == 2, || {
         format!("the car was not unplugged: {watch:?}")
+    })?;
+    expect(cables(&session) == 0, || {
+        "the cable still hangs there".to_owned()
     })?;
     let paid_cents = HAS_CENTS - session.status().money_cents;
 

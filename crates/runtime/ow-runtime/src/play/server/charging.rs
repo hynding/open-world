@@ -5,15 +5,19 @@
 //! battery is full, someone drives off, their money or the mains run out, or
 //! the light is knocked down.
 
+use super::haul::stretched;
 use super::{CarUnit, PlayServer};
-use crate::ServerContext;
+use crate::{ServerContext, spawn_replicated};
 use ow_agents::compass_words;
 use ow_built::StreetLight;
 use ow_destruction::{ObjectKey, ObjectKind};
+use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::{Appearance, PrimitiveShape};
 
 /// How much is paid at a time, in cents.
 const PAID_AT_A_TIME_CENTS: f64 = 25.0;
@@ -23,14 +27,28 @@ const STANDS_BELOW_M_S: f32 = 0.5;
 /// needs the way to one they stand beside.
 const TOLD_IN_STEPS_OF_M: f64 = 10.0;
 
+/// How high on its post the box is that the cable comes out of, and where on a car it goes
+/// in: how far aside, up and behind from its middle, all in metres.
+const BOX_UP_M: f64 = 1.1;
+const SOCKET_M: Vec3 = Vec3::new(0.93, 0.1, 1.45);
+/// How far the cable hangs down in the middle, in metres and as a share of its length at
+/// most, how thick it is, in metres, and in how many pieces it is drawn.
+const SAGS_M: f64 = 0.65;
+const SAGS_SHARE: f64 = 0.3;
+const CABLE_THICK_M: f32 = 0.03;
+const CABLE_COLOR: [f32; 4] = [0.02, 0.02, 0.022, 1.0];
+const CABLE_PIECES: u32 = 6;
+
 /// A car that is being charged.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Charging {
     /// Who pays.
     payer: PeerId,
     /// What has flowed and is not paid for yet, in cents.
     owed_cents: f64,
     paid_cents: i64,
+    /// The pieces the cable between the post and the car is drawn in.
+    cable: Vec<Entity>,
 }
 
 /// How the charging of cars goes, kept as a resource of the server's world
@@ -43,6 +61,13 @@ pub struct ChargingWatch {
     pub begun: u32,
     /// What has been paid, in cents.
     pub paid_cents: i64,
+}
+
+/// Takes the pieces of a cable away.
+fn take_up(cable: &[Entity], context: &mut ServerContext<'_>) {
+    for piece in cable {
+        context.world.despawn(*piece);
+    }
 }
 
 impl PlayServer {
@@ -120,6 +145,41 @@ impl PlayServer {
         }
     }
 
+    /// Hangs a cable from the nearest charging post to the near side of a car, and
+    /// returns the pieces it is drawn in.
+    fn lay_cable(&self, unit: &CarUnit, context: &mut ServerContext<'_>) -> Vec<Entity> {
+        let Some((foot, _)) = self.nearest_charger(unit.place) else {
+            return Vec::new();
+        };
+        let Some(car) = context.world.get::<Transform>(unit.entity).copied() else {
+            return Vec::new();
+        };
+        let from = LocalFrame::at(foot).to_world(DVec3::new(0.0, BOX_UP_M, 0.0));
+        let [near, far] = [-1.0, 1.0]
+            .map(|side| car.transform_point(Vec3::new(SOCKET_M.x * side, SOCKET_M.y, SOCKET_M.z)));
+        let to = if near.distance(from) < far.distance(from) {
+            near
+        } else {
+            far
+        };
+        let up = LocalFrame::at(foot).up;
+        let sags_m = SAGS_M.min(from.distance(to) * SAGS_SHARE);
+        let at = |piece: u32| {
+            let share = f64::from(piece) / f64::from(CABLE_PIECES);
+            from.lerp(to, share) - up * (sags_m * 4.0 * share * (1.0 - share))
+        };
+        (0..CABLE_PIECES)
+            .map(|piece| {
+                let look = Appearance::Primitive {
+                    shape: PrimitiveShape::Cuboid,
+                    size: Vec3::new(CABLE_THICK_M, CABLE_THICK_M, 1.0),
+                    color: CABLE_COLOR,
+                };
+                spawn_replicated(context.world, stretched(at(piece), at(piece + 1)), look).0
+            })
+            .collect()
+    }
+
     /// Plugs a car in for a player who pays, or unplugs it.
     pub(super) fn plug_in_or_out(
         &mut self,
@@ -127,16 +187,22 @@ impl PlayServer {
         index: usize,
         context: &mut ServerContext<'_>,
     ) {
+        let cable = match self.cars.get(index) {
+            Some(unit) if unit.charging.is_none() => self.lay_cable(unit, context),
+            _ => Vec::new(),
+        };
         let Some(unit) = self.cars.get_mut(index) else {
             return;
         };
-        let line = if unit.charging.take().is_some() {
+        let line = if let Some(charging) = unit.charging.take() {
+            take_up(&charging.cable, context);
             "a player unplugged an electric car"
         } else {
             unit.charging = Some(Charging {
                 payer: peer,
                 owed_cents: 0.0,
                 paid_cents: 0,
+                cable,
             });
             self.garage.charging.begun += 1;
             "a player plugged an electric car in"
@@ -151,7 +217,7 @@ impl PlayServer {
             let Some(unit) = self.cars.get(index) else {
                 continue;
             };
-            let Some(mut charging) = unit.charging else {
+            let Some(mut charging) = unit.charging.clone() else {
                 continue;
             };
             let may_go_on = !unit.gone && unit.driver.is_none() && self.can_charge(unit);
@@ -184,6 +250,7 @@ impl PlayServer {
                     money_text(charging.paid_cents)
                 );
                 context.ports.telemetry.log(Severity::Info, "play", &line);
+                take_up(&charging.cable, context);
             }
             unit.charging = goes_on.then_some(charging);
         }
