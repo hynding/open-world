@@ -193,6 +193,31 @@ impl TerrainTile {
         range
     }
 
+    /// The tile with its open sea `by_m` metres deep, for sources that give
+    /// the sea no floor: they are flat at its surface, `level_m`. A sample is
+    /// open sea when it is within `within_m` of that and none of the eight
+    /// around it is higher than that. `None` when the tile has no such sample. All in metres.
+    pub fn with_open_sea_sunk(&self, level_m: f32, within_m: f32, by_m: f32) -> Option<Self> {
+        let last = i32::from(self.samples);
+        let is_low = |column: i32, row: i32| self.height_m(column, row) <= level_m + within_m;
+        let mut any = false;
+        let heights_m = (-1..=last)
+            .flat_map(|row| (-1..=last).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let height_m = self.height_m(column, row);
+                let is_sea = height_m >= level_m - within_m
+                    && (row - 1..=row + 1)
+                        .all(|row| (column - 1..=column + 1).all(|column| is_low(column, row)));
+                any |= is_sea;
+                if is_sea { height_m - by_m } else { height_m }
+            })
+            .collect();
+        any.then(|| Self {
+            heights_m,
+            ..self.clone()
+        })
+    }
+
     /// Writes the tile in the terrain tile file format. Heights are rounded
     /// to the centimetre.
     pub fn encode(&self) -> Vec<u8> {
@@ -272,6 +297,34 @@ mod tests {
             })
             .collect();
         TerrainTile::new(id, samples, heights, vec![1, 2, 3, 4]).unwrap()
+    }
+
+    #[test]
+    fn only_open_sea_is_sunk() {
+        let id = TileId::new(12, 1, 2).unwrap();
+        // The three westernmost columns are flat sea, the rest a slope.
+        let heights = (0..49)
+            .map(|index| {
+                if index % 7 < 3 {
+                    0.05
+                } else {
+                    (index % 7) as f32
+                }
+            })
+            .collect();
+        let tile = TerrainTile::new(id, 5, heights, vec![7]).unwrap();
+        let sunk = tile.with_open_sea_sunk(0.0, 0.1, 3.0).unwrap();
+        for row in -1..=5 {
+            assert!((sunk.height_m(-1, row) + 2.95).abs() < 1e-6);
+            assert!((sunk.height_m(0, row) + 2.95).abs() < 1e-6);
+            // The shore is as it was.
+            for column in 1..=5 {
+                assert_eq!(sunk.height_m(column, row), tile.height_m(column, row));
+            }
+        }
+        assert_eq!(sunk.imagery(), tile.imagery());
+        let land = TerrainTile::flat(id, 5, 0.2).unwrap();
+        assert_eq!(land.with_open_sea_sunk(0.0, 0.1, 3.0), None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::earth::tiles::{
 };
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use ow_ecology::{Growth, color_ground};
-use ow_geo::TileId;
+use ow_geo::{MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
@@ -48,6 +48,13 @@ const SEA_LEVEL_M: f64 = 0.0;
 /// Water is drawn over ground lower than this far above the sea's level,
 /// in metres, so it reaches a little way under the shore.
 const WATER_REACH_M: f64 = 0.3;
+/// Ground this near the sea's level, in metres, with only such ground around
+/// it, is open sea in heights that give the sea no floor.
+const FLAT_SEA_WITHIN_M: f32 = 0.1;
+/// How far under the sea's surface such ground is drawn, beside what keeps it
+/// under the water of coarse tiles, and the most it is altogether, in metres.
+const FLAT_SEA_DEPTH_M: f64 = 3.0;
+const FLAT_SEA_DEPTH_MOST_M: f64 = 100.0;
 /// The colour of the water's surface: a deep blue-green that lets the
 /// ground beneath show through near the shore.
 const WATER_COLOR: [f32; 4] = [0.03, 0.17, 0.24, 0.78];
@@ -210,7 +217,13 @@ fn make(
     if tile.id() != id {
         return Err("the tile's own address does not match its file".to_owned());
     }
-    let mesh = build_mesh(&tile, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
+    let sunk = tile.with_open_sea_sunk(
+        SEA_LEVEL_M as f32,
+        FLAT_SEA_WITHIN_M,
+        flat_sea_depth_m(&tile) as f32,
+    );
+    let drawn = sunk.as_ref().unwrap_or(&tile);
+    let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
     let picture = (!tile.imagery().is_empty()).then(|| picture_of(codec, tile.imagery(), growth));
     Ok(MadeTile {
         ground: Placeable {
@@ -223,12 +236,24 @@ fn make(
                 indices: mesh.indices,
             },
         },
-        water: water_of(&tile),
+        water: water_of(drawn),
         picture,
         grass: growth.grass,
         tile,
         file_bytes: bytes.len() as u64,
     })
+}
+
+/// How far under the sea's surface the ground of a tile is drawn where its
+/// heights are flat at it, in metres. The water's vertices are far apart in a
+/// coarse tile, and halfway between two it is this much under the Earth's
+/// curve.
+fn flat_sea_depth_m(tile: &TerrainTile) -> f64 {
+    let across_m = tile.id().bounds().height_rad() * MEAN_RADIUS_M;
+    let cell_m = across_m * f64::from(FLAT_CELL_SAMPLES) / f64::from(tile.samples().max(2) - 1);
+    // Across the diagonal of a cell.
+    let sag_m = 2.0 * cell_m * cell_m / (8.0 * MEAN_RADIUS_M);
+    (FLAT_SEA_DEPTH_M + sag_m).min(FLAT_SEA_DEPTH_MOST_M)
 }
 
 /// The water surface over a tile's sea. A tile with no ground below the
@@ -333,7 +358,7 @@ impl TerrainContent {
 
 /// The fine pattern of the ground of a tile, if it is seen from near.
 fn grain_of(id: TileId) -> Option<Grain> {
-    let north_m = TileId::size_rad(id.level) * ow_geo::MEAN_RADIUS_M;
+    let north_m = TileId::size_rad(id.level) * MEAN_RADIUS_M;
     let east_m = north_m * id.bounds().center().latitude_rad.cos();
     (id.level >= GRAIN_FROM_LEVEL && east_m > 0.0).then_some(Grain {
         metres_per_uv: [east_m as f32, north_m as f32],
