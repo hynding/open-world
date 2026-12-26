@@ -1,11 +1,14 @@
-//! People who take the bus.
+//! People who take the bus and the tram.
 //!
-//! Some of the people who walk past a bus stop wait there. When a bus stands
-//! with its door near them they walk to it and get on, and are out of the
+//! Some of the people who walk past a bus stop wait there. Others who come
+//! near a tram stop walk over to where it is waited for, if no road, track or
+//! house is between. When a bus or a tram stands
+//! with a door near them they walk to it and get on, and are out of the
 //! world until the bus has stood at a few more stops. Then they step off and
 //! walk on along the nearest road.
 
 use super::super::traffic::OpenBus;
+use super::buskers::{is_in_building, is_on_road};
 use super::{Person, Stretch, Town, apart, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -38,15 +41,17 @@ const THERE_M: f64 = 0.25;
 /// they are spread over.
 const OFF_EVERY_S: f64 = 1.2;
 const OFF_MOMENTS: u64 = 5;
-/// The most stops someone rides.
-const RIDES_MOST: u64 = 3;
-/// How far from the path beside a road someone getting off may be to walk on
-/// along it, in metres.
-const PATH_WITHIN_M: f64 = 9.0;
+/// How near a tram stop someone comes before they walk over to it, in metres.
+const SEES_TRAMS_WITHIN_M: f64 = 22.0;
+/// How far apart the places are at which the way there is looked at, in
+/// metres.
+const LOOK_STEP_M: f64 = 1.5;
 
 /// What someone is doing about a bus.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum AtStop {
+    /// Walking over to where trams are waited for.
+    Coming(Geodetic),
     /// Waiting at a stop for so many seconds.
     Waiting(f64),
     /// Going back to the path they walk along.
@@ -115,6 +120,17 @@ impl Person {
         left_m <= THERE_M
     }
 
+    /// Turns toward a place.
+    fn look_toward(&mut self, to: Geodetic, world: &mut World) {
+        let goal = self.frame.to_local(to.to_ecef());
+        let at = self.frame.to_local(self.place.to_ecef());
+        let (east, north) = (goal.x - at.x, at.z - goal.z);
+        if east.hypot(north) > THERE_M {
+            self.heading_rad = east.atan2(north);
+        }
+        self.show(world);
+    }
+
     /// Puts their feet on the ground where they are.
     pub(super) fn stand_on(&mut self, ground: &GroundTiles) {
         let at = self.place;
@@ -137,11 +153,12 @@ impl Person {
     }
 }
 
-/// The path beside a road nearest a place: which it is, and how far along it
-/// and which way to walk.
+/// The path beside a road nearest a place and no farther from it than
+/// `within_m` metres: which it is, and how far along it and which way to walk.
 pub(super) fn nearest_path(
     stretches: &BTreeMap<TileId, Vec<Stretch>>,
     at: DVec3,
+    within_m: f64,
 ) -> Option<(TileId, usize, f64, bool)> {
     let mut best: Option<(f64, (TileId, usize, f64, bool))> = None;
     for (tile, list) in stretches {
@@ -161,7 +178,7 @@ pub(super) fn nearest_path(
                 let right_m = (from.0 * way.1 - from.1 * way.0) / length_m;
                 let off_m = (right_m.abs() - stretch.side_m).abs();
                 if (0.0..=length_m).contains(&along_m)
-                    && off_m < PATH_WITHIN_M
+                    && off_m < within_m
                     && best.as_ref().is_none_or(|(known_m, _)| off_m < *known_m)
                 {
                     let place = (*tile, number, gone_m + along_m, right_m > 0.0);
@@ -174,22 +191,48 @@ pub(super) fn nearest_path(
     best.map(|(_, place)| place)
 }
 
+/// The place a share of the way from one to another.
+fn between(from: Geodetic, to: Geodetic, share: f64) -> Geodetic {
+    let at = from.to_ecef().lerp(to.to_ecef(), share);
+    Geodetic::from_ecef(at)
+}
+
+/// Where someone with a number who comes to a tram stop from a place waits:
+/// each a little shorter of it than the last, so that they do not stand in
+/// one spot.
+fn beside_others(from: Geodetic, stop: Geodetic, number: u64) -> Geodetic {
+    let away_m = apart(from, stop).0;
+    let short_m = WAIT_APART_M * (number % WAIT_PLACES) as f64;
+    between(stop, from, (short_m / away_m.max(1.0)).min(1.0))
+}
+
 impl Town {
     /// Has people wait at `stops`, get on the buses that stand open and get
-    /// off again, for `dt` seconds. `is_running` says whether a bus is still
-    /// on the roads.
+    /// off again, for `dt` seconds, and likewise with `tram_stops` and trams.
+    /// `is_running` says whether a bus or a tram is still out, and
+    /// `is_on_track` whether a place is in the way of trams.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn step_riders(
         &mut self,
         dt: f64,
         stops: &[Geodetic],
+        tram_stops: &[Geodetic],
         open: &[OpenBus],
         is_running: impl Fn(u64) -> bool,
+        is_on_track: impl Fn(Geodetic) -> bool,
         ground: &GroundTiles,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) {
-        let mut boards: Vec<(usize, u64)> = Vec::new();
+        let stretches = &self.stretches;
+        let is_clear = |from: Geodetic, to: Geodetic| {
+            let steps = (apart(from, to).0 / LOOK_STEP_M).ceil().max(1.0);
+            (0..=steps as usize).all(|step| {
+                let at = between(from, to, step as f64 / steps);
+                !is_on_road(stretches, at) && !is_on_track(at) && !is_in_building(ground, at)
+            })
+        };
+        let mut boards: Vec<(usize, OpenBus)> = Vec::new();
         for (index, person) in self.people.iter_mut().enumerate() {
             let calm = person.composure == Composure::Calm
                 && person.hired.is_none()
@@ -201,18 +244,29 @@ impl Town {
             }
             match person.at_stop {
                 Some(AtStop::Waiting(waited_s)) => {
-                    let door = open.iter().find(|bus| {
-                        let (away_m, up_m) = apart(person.place, bus.door);
-                        away_m < DOOR_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
-                    });
-                    if let Some(bus) = door {
+                    let door = open
+                        .iter()
+                        .map(|bus| (apart(person.place, bus.door), bus))
+                        .filter(|((away_m, up_m), _)| {
+                            *away_m < DOOR_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
+                        })
+                        .min_by(|((one, _), _), ((other, _), _)| one.total_cmp(other));
+                    if let Some((_, bus)) = door {
                         if person.go_toward(bus.door, dt, ground, world) {
-                            boards.push((index, bus.id));
+                            boards.push((index, *bus));
                         }
                     } else if waited_s > PATIENCE_S {
                         person.at_stop = Some(AtStop::Leaving);
                     } else {
                         person.at_stop = Some(AtStop::Waiting(waited_s + dt));
+                    }
+                }
+                Some(AtStop::Coming(to)) => {
+                    if person.go_toward(to, dt, ground, world) {
+                        person.at_stop = Some(AtStop::Waiting(0.0));
+                        if let Some(stop) = person.done_with {
+                            person.look_toward(stop, world);
+                        }
                     }
                 }
                 Some(AtStop::Leaving) => {
@@ -238,13 +292,24 @@ impl Town {
                         person.at_stop = Some(AtStop::Waiting(0.0));
                         person.done_with = Some(*stop);
                         // Facing the road, to see what comes.
-                        let road = person.frame.to_local(stop.to_ecef());
-                        let at = person.frame.to_local(here.to_ecef());
-                        let (east, north) = (road.x - at.x, at.z - road.z);
-                        if east.hypot(north) > THERE_M {
-                            person.heading_rad = east.atan2(north);
+                        person.look_toward(*stop, world);
+                    } else if person.done_with.is_none() {
+                        let near = tram_stops
+                            .iter()
+                            .map(|stop| (apart(here, *stop), stop))
+                            .filter(|((away_m, up_m), _)| {
+                                *away_m < SEES_TRAMS_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
+                            })
+                            .min_by(|((one, _), _), ((other, _), _)| one.total_cmp(other));
+                        if let Some((_, stop)) = near {
+                            // Whether they go there or not, they do not ask
+                            // again until they are well past it.
+                            person.done_with = Some(*stop);
+                            let to = beside_others(here, *stop, person.id);
+                            if is_clear(here, to) {
+                                person.at_stop = Some(AtStop::Coming(to));
+                            }
                         }
-                        person.show(world);
                     }
                 }
                 None => {}
@@ -257,8 +322,8 @@ impl Town {
             }
             self.rider_watch.got_on += 1;
             self.riders.push(Rider {
-                bus,
-                stops_left: 1 + (person.id >> 16) % RIDES_MOST,
+                bus: bus.id,
+                stops_left: 1 + (person.id >> 16) % bus.rides_most.max(1),
                 stood: true,
                 off_in_s: OFF_EVERY_S * (1 + (person.id >> 24) % OFF_MOMENTS) as f64,
                 person,
@@ -266,31 +331,47 @@ impl Town {
         }
 
         // Off, for those whose stop it is.
+        let mut gone = Vec::new();
         for mut rider in std::mem::take(&mut self.riders) {
             if !is_running(rider.bus) {
-                self.goes_home(&mut rider.person, world, physics);
+                gone.push(rider.person);
                 continue;
             }
-            let door = open.iter().find(|bus| bus.id == rider.bus);
-            if door.is_some() && !rider.stood {
+            let doors: Vec<&OpenBus> = open.iter().filter(|bus| bus.id == rider.bus).collect();
+            if !doors.is_empty() && !rider.stood {
                 rider.stops_left = rider.stops_left.saturating_sub(1);
             }
-            rider.stood = door.is_some();
-            let Some(door) = door.filter(|_| rider.stops_left == 0) else {
+            rider.stood = !doors.is_empty();
+            if doors.is_empty() || rider.stops_left > 0 {
                 self.riders.push(rider);
                 continue;
-            };
+            }
             rider.off_in_s -= dt;
             if rider.off_in_s > 0.0 {
                 self.riders.push(rider);
                 continue;
             }
-            let path = nearest_path(&self.stretches, door.door.to_ecef());
-            let stretch = path.and_then(|(tile, number, along_m, forward)| {
-                let stretch = self.stretches.get(&tile)?.get(number)?;
-                Some((tile, stretch, along_m, forward))
+            // By a door from which they can walk on, not always the first.
+            let first = (rider.person.id >> 32) as usize % doors.len();
+            let way = (0..doors.len()).find_map(|number| {
+                let door = doors.get((first + number) % doors.len())?;
+                let within_m = door.path_within_m;
+                let (tile, number, along_m, forward) =
+                    nearest_path(stretches, door.door.to_ecef(), within_m)?;
+                let stretch = stretches.get(&tile)?.get(number)?;
+                let walker = Walker {
+                    along_m,
+                    forward,
+                    side_m: stretch.side_m,
+                    short_m: stretch.short_m(),
+                    speed_m_s: rider.person.walker.speed_m_s,
+                };
+                let ((east, north), _) = walker.place(&stretch.line)?;
+                let path = offset(&stretch.frame, east, north, door.door.height_m);
+                let is_open = apart(door.door, path).0 < DOOR_WITHIN_M || is_clear(door.door, path);
+                is_open.then_some((door.door, tile, stretch, walker))
             });
-            let Some((tile, stretch, along_m, forward)) = stretch else {
+            let Some((door, tile, stretch, walker)) = way else {
                 // Nowhere to walk: they stay on for another stop.
                 rider.stops_left = 1;
                 self.riders.push(rider);
@@ -305,17 +386,11 @@ impl Town {
             person.frame = stretch.frame;
             person.line.clone_from(&stretch.line);
             person.stops = stretch.stops;
-            person.walker = Walker {
-                along_m,
-                forward,
-                side_m: stretch.side_m,
-                short_m: stretch.short_m(),
-                speed_m_s: person.walker.speed_m_s,
-            };
-            person.place = door.door;
+            person.walker = walker;
+            person.place = door;
             person.stand_on(ground);
             person.at_stop = Some(AtStop::Leaving);
-            person.done_with = Some(door.door);
+            person.done_with = Some(door);
             person.trail = super::Trail::default();
             person.show(world);
             if let Some(appearance) = world.get_mut::<Appearance>(person.entity) {
@@ -323,6 +398,9 @@ impl Town {
             }
             self.rider_watch.got_off += 1;
             self.people.push(rider.person);
+        }
+        for mut person in gone {
+            self.goes_home(&mut person, world, physics);
         }
         self.rider_watch.aboard = self.riders.len();
         self.rider_watch.waiting = self

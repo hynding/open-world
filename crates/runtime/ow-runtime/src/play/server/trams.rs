@@ -77,6 +77,19 @@ const FLOOR_M: f64 = 1.0;
 /// How far from the side of a tram someone getting off is put, in metres.
 const OFF_ASIDE_M: f64 = 0.9;
 
+/// How far from the side of a tram people wait for it, in metres.
+const WAITS_ASIDE_M: f64 = 1.5;
+/// How near the middle of a track something is on it, and how far from it
+/// someone is clear of the trams on it, in metres. Both are measured in
+/// space, from someone on a platform too.
+const ON_TRACK_M: f64 = 3.0;
+const CLEAR_OF_TRACK_M: f64 = 2.2;
+/// How far from the door of a tram the path someone walks on along may be,
+/// in metres: platforms are away from the pavement.
+const PATH_WITHIN_M: f64 = 22.0;
+/// The most stops someone rides: they are farther apart than those of buses.
+const RIDES_MOST: u64 = 2;
+
 /// What the trams have done in a session, kept as a resource of the server's
 /// world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -138,6 +151,10 @@ pub(super) struct Trams {
     made: u64,
     /// The cars that trams are in now.
     met: BTreeSet<u64>,
+    /// The lines of the tracks of each tile, and where trams stop on them.
+    laid: BTreeMap<TileId, (Vec<TrackLine>, Vec<DVec3>)>,
+    /// Where people may wait for trams, on each side of the track.
+    waits: Vec<Geodetic>,
     pub(super) watch: TramWatch,
 }
 
@@ -154,6 +171,13 @@ fn middles_m() -> impl Iterator<Item = f64> {
     (0..CARS).flat_map(move |car| {
         [half_m * 0.5, half_m * 1.5 + BETWEEN_M.0].map(|at_m| car as f64 * car_m + at_m)
     })
+}
+
+/// How far a place is from the straight line between two others, in metres.
+fn off_line(at: DVec3, a: DVec3, b: DVec3) -> f64 {
+    let way = b - a;
+    let share = (at - a).dot(way) / way.dot(way).max(1e-9);
+    at.distance(a + way * share.clamp(0.0, 1.0))
 }
 
 fn geodetic(at: DVec3) -> Geodetic {
@@ -297,6 +321,8 @@ impl Trams {
             ticks: 0,
             made: 0,
             met: BTreeSet::new(),
+            laid: BTreeMap::new(),
+            waits: Vec::new(),
             watch: TramWatch::default(),
         }
     }
@@ -318,16 +344,19 @@ impl Trams {
         let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
         for tile in gone {
             self.rails.lift(tile);
+            self.laid.remove(&tile);
         }
         for tile in ground.built_tiles() {
             if !self.settled.contains(&tile.id) {
                 let (lines, stops) = tracks_of(tile);
                 if !lines.is_empty() {
                     self.rails.lay(tile.id, &lines, &stops);
+                    self.laid.insert(tile.id, (lines, stops));
                 }
             }
         }
         self.settled = here;
+        self.waits = self.beside_the_stops();
         let entries: BTreeSet<Leg<TileId>> = self.rails.entries().into_iter().collect();
         self.due.retain(|leg, _| entries.contains(leg));
         for leg in entries {
@@ -338,6 +367,76 @@ impl Trams {
                 .entry(leg)
                 .or_insert(share * self.rules.every_s.max(1.0));
         }
+    }
+
+    /// The places on both sides of the track at each stop where someone can
+    /// stand: not those between two tracks that are close.
+    fn beside_the_stops(&self) -> Vec<Geodetic> {
+        let mut places = Vec::new();
+        for stop in self.laid.values().flat_map(|(_, stops)| stops) {
+            let nearest = self
+                .pieces()
+                .map(|(a, b)| (off_line(*stop, a, b), b - a))
+                .min_by(|(one, _), (other, _)| one.total_cmp(other));
+            let Some((_, way)) = nearest.filter(|(off_m, _)| *off_m < ON_TRACK_M) else {
+                continue;
+            };
+            let place = geodetic(*stop);
+            let way = LocalFrame::at(place).direction_to_local(way);
+            let heading_rad = way.x.atan2(-way.z);
+            let aside_m = f64::from(HALF_CAR_M.x) * 0.5 + WAITS_ASIDE_M;
+            for side in [-1.0, 1.0] {
+                let at = moved(on_the_floor(place), heading_rad, 0.0, side * aside_m);
+                if !self.is_on_track(at) {
+                    places.push(at);
+                }
+            }
+        }
+        places
+    }
+
+    /// The straight parts of the tracks.
+    fn pieces(&self) -> impl Iterator<Item = (DVec3, DVec3)> + '_ {
+        self.laid
+            .values()
+            .flat_map(|(lines, _)| lines)
+            .flat_map(|line| line.points.windows(2))
+            .filter_map(|pair| match pair {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            })
+    }
+
+    /// Whether a tram that goes by would touch someone at a place.
+    pub(super) fn is_on_track(&self, at: Geodetic) -> bool {
+        let at = at.to_ecef();
+        self.pieces()
+            .any(|(a, b)| off_line(at, a, b) < CLEAR_OF_TRACK_M)
+    }
+
+    /// Where people may wait for trams.
+    pub(super) fn waiting_places(&self) -> &[Geodetic] {
+        &self.waits
+    }
+
+    /// The doors of the trams that stand at a stop now.
+    pub(super) fn open_doors(&self) -> impl Iterator<Item = super::traffic::OpenBus> + '_ {
+        self.trams
+            .iter()
+            .filter(|tram| tram.is_at_stop())
+            .flat_map(|tram| {
+                tram.doors().map(|door| super::traffic::OpenBus {
+                    id: tram.id,
+                    door,
+                    path_within_m: PATH_WITHIN_M,
+                    rides_most: RIDES_MOST,
+                })
+            })
+    }
+
+    /// Whether a tram is still out.
+    pub(super) fn is_running(&self, id: u64) -> bool {
+        self.trams.iter().any(|tram| tram.id == id)
     }
 
     /// Brings in the trams that are due.

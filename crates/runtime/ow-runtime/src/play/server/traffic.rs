@@ -21,7 +21,7 @@ use crate::car_mesh::drawn_size;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
-pub(super) use buses::{BusSeat, Carrier, OpenBus};
+pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use junctions::road_marks;
 use junctions::{
     Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,

@@ -8,6 +8,7 @@
 //! the time paid for is over, when they are told to, or when they have been
 //! left too far behind.
 
+use super::super::traffic::PATH_WITHIN_M;
 use super::riders::nearest_path;
 use super::{Fighter, Panel, Person, Topic, Town, apart, given, offset, on_the_street, say};
 use crate::ServerContext;
@@ -243,7 +244,7 @@ impl Town {
         facing_rad: f64,
         world: &mut World,
     ) -> Person {
-        let near = nearest_path(&self.stretches, at.to_ecef());
+        let near = nearest_path(&self.stretches, at.to_ecef(), PATH_WITHIN_M);
         let path = near.and_then(|(tile, number, along_m, forward)| {
             let stretch = self.stretches.get(&tile)?.get(number)?;
             Some((tile, number, along_m, forward, stretch))

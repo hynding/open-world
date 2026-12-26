@@ -164,7 +164,7 @@ pub use together::{TogetherReport, check_together};
 pub use tow::{TowReport, check_tow};
 pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
-pub use tram::{TramReport, check_tram};
+pub use tram::{TramReport, check_tram, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
@@ -224,6 +224,8 @@ const STREET_NORTH_M: f64 = 14.0;
 const FOOTPATH_NORTH_M: f64 = 21.0;
 const BACK_PATH_NORTH_M: f64 = 48.0;
 const FOOTPATH_WIDTH_M: f32 = 3.0;
+/// How far north of the far tram track a path runs by its stop, in metres.
+const FAR_PATH_M: f64 = 13.0;
 /// How far the made-up street reaches east and west of the start, in metres.
 const STREET_REACH_M: f64 = 120.0;
 /// The width of the made-up street, in metres.
@@ -715,15 +717,16 @@ impl Coast {
 
     /// The made-up street: straight, east to west, north of the start.
     fn street(&self) -> Road {
-        self.street_like(STREET_NORTH_M, STREET_WIDTH_M, RoadKind::Residential)
+        self.street_like((0.0, STREET_NORTH_M), STREET_WIDTH_M, RoadKind::Residential)
     }
 
-    /// A road from east to west past the start, so far north of it.
-    fn street_like(&self, north_m: f64, width_m: f32, kind: RoadKind) -> Road {
+    /// A road from east to west whose middle is so far east and north of the
+    /// start.
+    fn street_like(&self, (middle_m, north_m): (f64, f64), width_m: f32, kind: RoadKind) -> Road {
         let points = [-STREET_REACH_M, 0.0, STREET_REACH_M]
             .into_iter()
             .map(|east_m| {
-                let at = self.place(east_m, north_m);
+                let at = self.place(middle_m + east_m, north_m);
                 RoadPoint {
                     point: GeoPoint::new(
                         at.longitude_rad.to_degrees(),
@@ -1003,14 +1006,22 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
                 {
                     things.roads.push(self.street());
-                    if let Some(north_m) = self.footpath_north_m {
-                        things.roads.push(self.street_like(
-                            north_m,
-                            FOOTPATH_WIDTH_M,
-                            RoadKind::Path,
-                        ));
-                    }
                 }
+            }
+            if let Some(north_m) = self.footpath_north_m
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                let mut middles = vec![(0.0, north_m)];
+                if self.tram_tracks {
+                    // And one by the stop on the other track.
+                    middles.push((TRAM_STOPS_EAST_M[1], TRACKS_NORTH_M.1 + FAR_PATH_M));
+                }
+                things.roads.extend(
+                    middles
+                        .into_iter()
+                        .map(|at| self.street_like(at, FOOTPATH_WIDTH_M, RoadKind::Path)),
+                );
             }
             geodata.insert_tile(
                 TileAddress {

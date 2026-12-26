@@ -5,6 +5,7 @@
 //! and when their turn is over they walk on. Some of those who walk by come
 //! and stand before them for a while, and some of these leave a coin.
 
+use super::super::traffic::PATH_WITHIN_M;
 use super::riders::nearest_path;
 use super::{
     APPEAR_WITHIN_M, BESIDE_PARKED_M, BESIDE_ROAD_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M,
@@ -301,7 +302,7 @@ impl Town {
                 && is_clear
                 && !is_on_road(&self.stretches, at)
                 && !is_in_building(ground, at)
-                && nearest_path(&self.stretches, at.to_ecef()).is_some())
+                && nearest_path(&self.stretches, at.to_ecef(), PATH_WITHIN_M).is_some())
             .then(|| (at, out.0.atan2(out.1)))
         })
     }

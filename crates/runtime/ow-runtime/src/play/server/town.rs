@@ -1335,11 +1335,15 @@ impl PlayServer {
             .step_music(dt, &turn, &talking, &self.ground, context.world);
         self.note_music(context);
         let stops = std::mem::take(&mut self.town.bus_stops);
+        let mut open = self.traffic.open_buses();
+        open.extend(self.trams.open_doors());
         self.town.step_riders(
             dt,
             &stops,
-            &self.traffic.open_buses(),
-            |bus| self.traffic.is_running(bus),
+            self.trams.waiting_places(),
+            &open,
+            |bus| self.traffic.is_running(bus) || self.trams.is_running(bus),
+            |at| self.trams.is_on_track(at),
             &self.ground,
             context.world,
             context.ports.physics.as_mut(),

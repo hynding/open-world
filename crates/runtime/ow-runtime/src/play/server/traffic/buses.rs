@@ -492,13 +492,24 @@ impl PlayServer {
     }
 }
 
-/// A bus that stands at a stop with its doors open.
+/// How far from the path beside a road someone getting off a bus may be to
+/// walk on along it, in metres.
+pub(in crate::play::server) const PATH_WITHIN_M: f64 = 9.0;
+
+/// The most stops someone rides on a bus.
+const RIDES_MOST: u64 = 3;
+
+/// A door of a bus or a tram that stands at a stop with its doors open.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::play::server) struct OpenBus {
-    /// Which bus.
+    /// Which bus or tram.
     pub(in crate::play::server) id: u64,
-    /// Where someone stands who has just got off by its front door.
+    /// Where someone stands who has just got off by it.
     pub(in crate::play::server) door: Geodetic,
+    /// How far from there the path they walk on along may be, in metres.
+    pub(in crate::play::server) path_within_m: f64,
+    /// The most stops someone rides on it.
+    pub(in crate::play::server) rides_most: u64,
 }
 
 impl Traffic {
@@ -510,6 +521,8 @@ impl Traffic {
             .map(|car| OpenBus {
                 id: car.id,
                 door: car.door(),
+                path_within_m: PATH_WITHIN_M,
+                rides_most: RIDES_MOST,
             })
             .collect()
     }
