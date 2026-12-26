@@ -1,7 +1,9 @@
-//! The flashing lights of ambulances on their way and beside the ill: red and blue in turn, on
+//! The flashing lights of ambulances and police cars, on their way and where
+//! they are wanted: red and blue in turn, on
 //! the bar over the cab and on the street round it.
 
 use crate::ClientPorts;
+use crate::car_mesh::police_lights;
 use crate::primitives::{ambulance_lights, push_box};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
@@ -77,7 +79,11 @@ impl BeaconLayer {
         let mut seen = BTreeSet::new();
         for entity in &snapshot.entities {
             let Appearance::Figure {
-                kind: StandIn::AmbulanceHurrying | StandIn::AmbulanceThere,
+                kind:
+                    kind @ (StandIn::AmbulanceHurrying
+                    | StandIn::AmbulanceThere
+                    | StandIn::PoliceCarHurrying
+                    | StandIn::PoliceCarThere),
                 size,
                 ground_drop,
                 ..
@@ -92,7 +98,13 @@ impl BeaconLayer {
             // No two of them flash together.
             let now = lit_at(seconds + entity.id.0 as f64 * 0.37);
             // A light that cannot be drawn is left out: the ambulance is there.
-            let _ = self.flash(render, entity, ambulance_lights(size, ground_drop), now);
+            let bar = match kind {
+                StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
+                    police_lights(size, ground_drop)
+                }
+                _ => ambulance_lights(size, ground_drop),
+            };
+            let _ = self.flash(render, entity, bar, now);
         }
         self.beacons.retain(|id, beacon| {
             let stays = seen.contains(id);
@@ -208,6 +220,7 @@ mod tests {
         assert_eq!(drawn(StandIn::AmbulanceHurrying, 0.01), (1, 1));
         assert_eq!(drawn(StandIn::AmbulanceHurrying, 0.33), (1, 1));
         assert_eq!(drawn(StandIn::AmbulanceThere, 0.33), (1, 1));
+        assert_eq!(drawn(StandIn::PoliceCarHurrying, 0.33), (1, 1));
         assert_eq!(drawn(StandIn::Ambulance, 0.34), (0, 0));
     }
 }

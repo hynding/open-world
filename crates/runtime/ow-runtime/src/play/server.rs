@@ -96,8 +96,8 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StreetWatch,
-    StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, Seek,
+    StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::{TrafficWatch, WorksWatch};

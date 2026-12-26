@@ -4,7 +4,9 @@
 //! person sits down a step back and is up again in a moment. Pushes and
 //! knock-downs draw the law's attention. A little earns a warning; more
 //! sends an officer, who sets out on foot from a road some way off,
-//! runs to the player and hands out a penalty. A player who stays far
+//! runs to the player and hands out a penalty. A player who drives is
+//! followed by a police car with its siren on: whoever stops for it is
+//! stopped, and after whoever gets out the officer gets out as well. A player who stays far
 //! enough away for long enough is lost. Nobody is arrested or hurt.
 //! All of it is in the `conflict` and `law` rules.
 
@@ -13,6 +15,7 @@ use super::{Town, apart, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::ragdoll::Fall;
+use crate::play::server::traffic::{Responder, Service};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Deed, SearchEnd, Standing, Thrown};
 use ow_entity::{Entity, World};
@@ -29,8 +32,30 @@ const OFFICER_COLOR: [f32; 4] = [0.08, 0.10, 0.28, 1.0];
 const OFFICER_STAYS_S: f64 = 6.0;
 /// How long a player is told what the law has done, in seconds.
 const TOLD_FOR_S: f64 = 8.0;
+/// How far from someone on foot an officer gets out of their car, in metres.
+const GETS_OUT_WITHIN_M: f64 = 45.0;
+/// A police car slower than this has stopped, for an officer to get out, in
+/// seconds of standing still.
+const STOOD_S: f64 = 0.4;
+/// How often a police car is told where the player is, in ticks.
+const TOLD_EVERY_TICKS: u64 = 60;
+/// A player who drives slower than this has pulled over, in metres per second.
+const PULLED_OVER_M_S: f64 = 1.5;
+/// How far a player who drives off gets from an officer on foot before a car
+/// takes over, in metres.
+const CAR_TAKES_OVER_M: f64 = 80.0;
+/// How near a police car tells a player who drives on to stop, in metres.
+const TOLD_WITHIN_M: f64 = 60.0;
+/// The numbers police cars have, which no place on a lane is likely to have.
+const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
 /// How far above and below them a player can push someone, in metres.
 const PUSH_HEIGHT_M: f64 = 1.5;
+
+/// A request for the law to look for the first player, as if they had done
+/// harm, put in the server's world as a resource by a tool or a check. It is
+/// taken on the next tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seek;
 
 /// What the law has done in a session, kept as a resource of the
 /// server's world for checks and tools to read.
@@ -48,7 +73,13 @@ pub struct LawWatch {
     pub lost: u32,
     /// What players have been made to pay on being stopped, in cents.
     pub penalties_cents: i64,
-    /// Where the officers are.
+    /// How many times a police car has set out.
+    pub cars_sent: u32,
+    /// How many times a player has pulled over for one.
+    pub pulled_over: u32,
+    /// Where the police cars after players are.
+    pub cars: Vec<Geodetic>,
+    /// Where the officers are, in their cars or out of them.
     pub officers: Vec<Geodetic>,
     /// How far the last officer to stop a player set out from them, in metres.
     pub last_set_out_m: f64,
@@ -63,7 +94,12 @@ pub(in crate::play::server) struct Officer {
     place: Geodetic,
     /// The compass direction they face, in radians.
     heading_rad: f64,
-    entity: Entity,
+    /// Their figure, while they are on foot.
+    entity: Option<Entity>,
+    /// The number of the police car they came in.
+    car: Option<u64>,
+    /// How long the player has stood near that car, in seconds.
+    beside_s: f64,
     /// How far from the player they set out, in metres.
     set_out_m: f64,
     /// How long they have been coming, in seconds.
@@ -185,7 +221,10 @@ impl Town {
             officer.place = place;
             officer.heading_rad = east.atan2(north);
         }
-        if let Some(transform) = world.get_mut::<Transform>(officer.entity) {
+        if let Some(transform) = officer
+            .entity
+            .and_then(|entity| world.get_mut::<Transform>(entity))
+        {
             *transform = PlayServer::person_transform(officer.place, officer.heading_rad);
         }
     }
@@ -265,31 +304,39 @@ impl PlayServer {
             }
             Some(Standing::Sought) => {
                 let (place, facing_rad) = (player.place, player.character.facing_rad);
+                self.town.law_watch.searches += 1;
+                if player.driving.is_some()
+                    && let Some((car, from)) = self.send_police_car(place, context)
+                {
+                    self.town.officers.push(Officer {
+                        peer,
+                        place: from,
+                        heading_rad: 0.0,
+                        entity: None,
+                        car: Some(car),
+                        beside_s: 0.0,
+                        set_out_m: apart(place, from).0,
+                        coming_s: 0.0,
+                        stays_s: None,
+                    });
+                    return " A police car is on its way.";
+                }
                 let start =
                     self.town
                         .officer_start(place, facing_rad, rules.officer_from_m.max(0.0));
                 let set_out_m = apart(place, start).0;
-                let size = self.person_size();
-                let (entity, _) = spawn_replicated(
-                    context.world,
-                    Self::person_transform(start, 0.0),
-                    Appearance::Figure {
-                        kind: StandIn::Person,
-                        size: Vec3::new(size.x, size.y, size.z),
-                        color: OFFICER_COLOR,
-                        ground_drop: 0.0,
-                    },
-                );
+                let entity = self.officer_figure(start, context);
                 self.town.officers.push(Officer {
                     peer,
                     place: start,
                     heading_rad: 0.0,
-                    entity,
+                    entity: Some(entity),
+                    car: None,
+                    beside_s: 0.0,
                     set_out_m,
                     coming_s: 0.0,
                     stays_s: None,
                 });
-                self.town.law_watch.searches += 1;
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
@@ -300,35 +347,238 @@ impl PlayServer {
         }
     }
 
+    /// Puts an officer on foot at a place.
+    fn officer_figure(&self, at: Geodetic, context: &mut ServerContext<'_>) -> Entity {
+        let size = self.person_size();
+        let (entity, _) = spawn_replicated(
+            context.world,
+            Self::person_transform(at, 0.0),
+            Appearance::Figure {
+                kind: StandIn::Person,
+                size: Vec3::new(size.x, size.y, size.z),
+                color: OFFICER_COLOR,
+                ground_drop: 0.0,
+            },
+        );
+        entity
+    }
+
+    /// Sends a police car to a place, if the rules have them and a road leads
+    /// there. Returns its number and where it sets out.
+    fn send_police_car(
+        &mut self,
+        to: Geodetic,
+        context: &mut ServerContext<'_>,
+    ) -> Option<(u64, Geodetic)> {
+        if self.town.law.cars < 0.5 {
+            return None;
+        }
+        let number = POLICE_CAR_IDS + u64::from(self.town.law_watch.cars_sent);
+        let players = self.watchers();
+        let shapes = self.traffic_shapes();
+        let car = self.traffic.send_responder(
+            Service::Police,
+            (number, to.to_ecef()),
+            &players,
+            &shapes,
+            context.world,
+            &mut *context.ports.physics,
+        )?;
+        let from = self.traffic.responder(car)?.place;
+        self.town.law_watch.cars_sent += 1;
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "a police car set out {:.0} m from a player",
+                apart(from, to).0
+            ),
+        );
+        Some((car, from))
+    }
+
+    /// One tick of an officer in a police car on the way to a player at
+    /// `player`, who drives at `driving_m_s` or is on foot. Returns whether the
+    /// player has pulled over for it.
+    fn officer_drives(
+        &mut self,
+        officer: &mut Officer,
+        (player, driving_m_s): (Geodetic, Option<f64>),
+        dt: f64,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let car: Option<Responder> = officer.car.and_then(|car| self.traffic.responder(car));
+        let Some(car) = car else {
+            // It is a wreck, or gone: on by foot from there.
+            officer.car = None;
+            officer.entity = Some(self.officer_figure(officer.place, context));
+            return false;
+        };
+        officer.place = car.place;
+        officer.heading_rad = car.heading_rad;
+        let away_m = apart(car.place, player).0;
+        let stands = car.is_there || car.stood_s > STOOD_S;
+        let gets_out = match driving_m_s {
+            None => stands && (away_m < GETS_OUT_WITHIN_M || car.is_there),
+            Some(_) => false,
+        };
+        if gets_out {
+            if let Some(number) = officer.car {
+                self.traffic.halt_responder(number);
+            }
+            // By the driver's door, on the left.
+            let (sin, cos) = car.heading_rad.sin_cos();
+            let out_m = car.half_m.0 + 0.6;
+            officer.place = offset(
+                &LocalFrame::at(car.place),
+                -cos * out_m,
+                sin * out_m,
+                car.place.height_m,
+            );
+            officer.entity = Some(self.officer_figure(officer.place, context));
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!("an officer got out of a police car {away_m:.0} m from a player"),
+            );
+            return false;
+        }
+        if context.clock.tick().0.is_multiple_of(TOLD_EVERY_TICKS)
+            && let Some(number) = officer.car
+            && !(car.is_there && away_m < GETS_OUT_WITHIN_M * 0.5)
+        {
+            self.traffic.redirect(number, player);
+        }
+        let rules = self.town.law;
+        let slow = driving_m_s.is_some_and(|speed| speed < PULLED_OVER_M_S);
+        officer.beside_s = if slow && away_m < rules.pulls_over_within_m {
+            officer.beside_s + dt
+        } else {
+            0.0
+        };
+        officer.beside_s >= rules.pulls_over_s
+    }
+
+    /// Tells a player who drives on in front of a police car to pull over.
+    fn tell_to_stop(
+        &mut self,
+        officer: &Officer,
+        (place, driving_m_s): (Geodetic, Option<f64>),
+        now: f64,
+    ) {
+        let drives_on = driving_m_s.is_some_and(|speed| speed >= PULLED_OVER_M_S);
+        if drives_on
+            && apart(officer.place, place).0 < TOLD_WITHIN_M
+            && let Some(player) = self.players.get_mut(&officer.peer)
+            && player
+                .said
+                .as_ref()
+                .is_none_or(|(_, until_s)| *until_s < now)
+        {
+            player.said = Some((
+                "Police! Pull over and stop.".to_owned(),
+                now + TOLD_FOR_S * 0.5,
+            ));
+        }
+    }
+
+    /// Has a car take over from an officer on foot when the player drives
+    /// away from them.
+    fn car_takes_over(
+        &mut self,
+        officer: &mut Officer,
+        player: Geodetic,
+        context: &mut ServerContext<'_>,
+    ) {
+        if !context.clock.tick().0.is_multiple_of(TOLD_EVERY_TICKS)
+            || apart(officer.place, player).0 < CAR_TAKES_OVER_M
+        {
+            return;
+        }
+        // Their own, if they came in one, or another.
+        let own = officer
+            .car
+            .filter(|car| self.traffic.redirect(*car, player));
+        let car = own.or_else(|| self.send_police_car(player, context).map(|(car, _)| car));
+        if let Some(car) = car {
+            if let Some(left) = officer.car.filter(|left| *left != car) {
+                self.traffic.dismiss_responder(left);
+            }
+            officer.car = Some(car);
+            officer.beside_s = 0.0;
+            if let Some(entity) = officer.entity.take() {
+                context.world.despawn(entity);
+            }
+        }
+    }
+
+    /// Has an officer go, and their car drive off.
+    fn officer_goes(&mut self, officer: &Officer, world: &mut World) {
+        if let Some(entity) = officer.entity {
+            world.despawn(entity);
+        }
+        if let Some(car) = officer.car {
+            self.traffic.dismiss_responder(car);
+        }
+    }
+
     /// One tick of the law: attention fades, officers run to their
     /// players, stop them or lose them, and go.
     pub(in crate::play::server) fn step_law(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.town.law;
         let now = context.clock.simulated_seconds();
+        if context.world.remove_resource::<Seek>().is_some()
+            && let Some(peer) = self.players.keys().next().copied()
+        {
+            self.offend(peer, rules.sought_at, context);
+        }
         let mut officers = std::mem::take(&mut self.town.officers);
         officers.retain_mut(|officer| {
-            let Some(player) = self.players.get_mut(&officer.peer) else {
-                context.world.despawn(officer.entity);
+            let Some((place, driving_m_s)) = self.players.get(&officer.peer).map(|player| {
+                let speed = f64::from(player.speed_m_s.abs());
+                (player.place, player.driving.map(|_| speed))
+            }) else {
+                self.officer_goes(officer, context.world);
                 return false;
             };
             if let Some(stays_s) = &mut officer.stays_s {
                 *stays_s -= dt;
                 if *stays_s <= 0.0 {
-                    context.world.despawn(officer.entity);
+                    self.officer_goes(officer, context.world);
                     return false;
                 }
                 return true;
             }
             officer.coming_s += dt;
-            Town::officer_runs(
-                officer,
-                player.place,
-                rules.officer_m_s,
-                dt,
-                &self.ground,
-                context.world,
-            );
-            let apart_m = apart(officer.place, player.place).0;
+            let apart_m = if officer.entity.is_none() {
+                let pulled_over = self.officer_drives(officer, (place, driving_m_s), dt, context);
+                if pulled_over {
+                    self.town.law_watch.pulled_over += 1;
+                    0.0
+                } else {
+                    self.tell_to_stop(officer, (place, driving_m_s), now);
+                    // Driving past somebody is not stopping them.
+                    apart(officer.place, place).0.max(rules.reach_m + 1.0)
+                }
+            } else {
+                if driving_m_s.is_some() {
+                    self.car_takes_over(officer, place, context);
+                }
+                if officer.entity.is_some() {
+                    Town::officer_runs(
+                        officer,
+                        place,
+                        rules.officer_m_s,
+                        dt,
+                        &self.ground,
+                        context.world,
+                    );
+                }
+                apart(officer.place, place).0
+            };
+            let Some(player) = self.players.get_mut(&officer.peer) else {
+                return true;
+            };
             match player.attention.pass(dt, Some(apart_m), &rules) {
                 None => true,
                 Some(SearchEnd::Stopped { penalty_cents }) => {
@@ -371,7 +621,7 @@ impl PlayServer {
                             officer.coming_s
                         ),
                     );
-                    context.world.despawn(officer.entity);
+                    self.officer_goes(officer, context.world);
                     false
                 }
             }
@@ -384,6 +634,10 @@ impl PlayServer {
                 player.attention.pass(dt, None, &rules);
             }
         }
+        self.town.law_watch.cars = officers
+            .iter()
+            .filter_map(|officer| Some(self.traffic.responder(officer.car?)?.place))
+            .collect();
         self.town.law_watch.officers = officers.iter().map(|officer| officer.place).collect();
         self.town.officers = officers;
         if self

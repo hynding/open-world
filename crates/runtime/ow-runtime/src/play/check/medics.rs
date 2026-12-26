@@ -30,7 +30,7 @@ pub struct MedicsReport {
 }
 
 /// How many figures of a kind there are.
-fn count(session: &Session, of: StandIn) -> usize {
+pub(super) fn count(session: &Session, of: StandIn) -> usize {
     session.simulation.server().map_or(0, |server| {
         server
             .world()

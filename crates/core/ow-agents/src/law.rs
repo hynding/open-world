@@ -3,8 +3,8 @@
 //! Every push and every knock-down adds to the attention a player has
 //! drawn. A little earns a warning and fades with time. More sends an
 //! officer, who comes on foot from a real distance and so takes real
-//! time to arrive; reaching the player, they hand out a penalty and it
-//! is over. A player who stays far away for long enough is lost.
+//! time to arrive, or by car when the player drives. Reaching the player,
+//! they hand out a penalty and it is over. A player who stays far away for long enough is lost.
 //! Nobody is arrested, held or hurt. All of it is in the `law` rules.
 
 use ow_rules::rule_struct;
@@ -37,6 +37,15 @@ rule_struct! {
         officer_from_m: 120.0,
         /// How fast the officer comes, in metres per second: a run.
         officer_m_s: 5.0,
+        /// 1 has police cars come after players who drive; 0 has every
+        /// officer come on foot.
+        cars: 1.0,
+        /// How near a police car must be to have a player who drives stop, in
+        /// metres.
+        pulls_over_within_m: 14.0,
+        /// How long a player must stand near it to have been stopped, in
+        /// seconds.
+        pulls_over_s: 1.5,
         /// How near the officer must come to stop the player, in metres.
         reach_m: 2.5,
         /// What being stopped costs, in dollars.

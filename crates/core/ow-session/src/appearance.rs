@@ -176,13 +176,19 @@ pub enum StandIn {
     AmbulanceHurrying,
     /// An ambulance that stands with its lights going and its siren off.
     AmbulanceThere,
+    /// A police car, driving as others do. It faces -Z.
+    PoliceCar,
+    /// A police car with its siren and its lights going.
+    PoliceCarHurrying,
+    /// A police car that stands with its lights going and its siren off.
+    PoliceCarThere,
     /// A person on one knee, bent over something on the ground.
     Kneeling,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 57] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -236,6 +242,9 @@ impl StandIn {
         Self::Ambulance,
         Self::AmbulanceHurrying,
         Self::AmbulanceThere,
+        Self::PoliceCar,
+        Self::PoliceCarHurrying,
+        Self::PoliceCarThere,
         Self::Kneeling,
     ];
 }

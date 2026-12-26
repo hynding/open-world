@@ -425,6 +425,9 @@ impl PlayServer {
                             | StandIn::Ambulance
                             | StandIn::AmbulanceHurrying
                             | StandIn::AmbulanceThere
+                            | StandIn::PoliceCar
+                            | StandIn::PoliceCarHurrying
+                            | StandIn::PoliceCarThere
                             | StandIn::Tram
                             | StandIn::Bike,
                         size,

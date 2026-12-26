@@ -142,3 +142,4 @@ core crate, and any exception to the engineering standards.
 | [0185](0185-settings-belong-to-the-player-and-are-lists.md) | Settings belong to the player and are lists |
 | [0186](0186-the-bay-has-seasons.md) | The bay has seasons |
 | [0187](0187-ambulances-come-for-the-ill.md) | Ambulances come for the ill |
+| [0188](0188-police-cars-come-after-those-who-drive.md) | Police cars come after those who drive |

@@ -36,6 +36,9 @@ const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
 const TURNS: (f32, f32, f32) = (800.0, 1_500.0, 2_900.0);
 /// A bus's diesel turns this much slower.
 const DIESEL_SHARE: f32 = 0.55;
+/// How much faster the siren of a police car goes up and down than that of an
+/// ambulance.
+const YELP: f32 = 1.35;
 /// The speeds, in turns a minute, between which a car's low sound gives way
 /// to its high one.
 const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
@@ -371,6 +374,19 @@ fn vehicle(
             );
             if let Some(tyres) = tyres(speed, wetness) {
                 hold("tyres", tyres.louder(3.0));
+            }
+        }
+        StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere
+            if runs || kind != StandIn::PoliceCar =>
+        {
+            for (sounding, _) in engine(turns_at(speed), from) {
+                hold("engine", sounding);
+            }
+            if let Some(tyres) = tyres(speed, wetness) {
+                hold("tyres", tyres);
+            }
+            if kind == StandIn::PoliceCarHurrying {
+                hold("siren", Sounding::here(Recipe::Siren).pitched(YELP));
             }
         }
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere

@@ -416,6 +416,52 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
     }
 }
 
+/// Where the light bar of a police car of a size is, from its origin
+/// `ground_drop` above the road: the middle of its left and its right half, and
+/// how large each half is, in metres.
+pub(crate) fn police_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3) {
+    let y = size.y + 0.05 - ground_drop;
+    let half = Vec3::new(size.x * 0.28, 0.1, 0.26);
+    (
+        [-1.0, 1.0].map(|side| Vec3::new(side * size.x * 0.16, y, size.z * 0.02)),
+        half,
+    )
+}
+
+/// Adds a police car: a saloon painted `color` with pale doors, a guard on its
+/// nose and a bar of lights on its roof.
+pub(crate) fn push_police_car(
+    mesh: &mut MeshData,
+    size: Vec3,
+    floor: f32,
+    color: [f32; 4],
+    drop: f32,
+) {
+    const DOORS: [f32; 4] = [0.86, 0.87, 0.88, 1.0];
+    const LIGHTS: [[f32; 4]; 2] = [[0.45, 0.02, 0.02, 1.0], [0.02, 0.06, 0.45, 1.0]];
+    push_car(mesh, size, floor, color, drop);
+    let (w, h, l) = (size.x, size.y, size.z);
+    for side in [-1.0, 1.0] {
+        // The doors, a little outside the paint.
+        push_box(
+            mesh,
+            Vec3::new(side * (w * 0.5 + 0.004), floor + h * 0.4, l * 0.02),
+            Vec3::new(0.014, h * 0.3, l * 0.36),
+            DOORS,
+        );
+        push_box(
+            mesh,
+            Vec3::new(side * w * 0.2, floor + h * 0.36, -l * 0.5 - 0.06),
+            Vec3::new(0.05, h * 0.26, 0.06),
+            DARK,
+        );
+    }
+    let (halves, half) = police_lights(size, -floor);
+    for (at, light) in halves.into_iter().zip(LIGHTS) {
+        push_box(mesh, at, half, light);
+    }
+}
+
 /// The glass, the posts and the roof over the body of a car.
 fn add_cabin(
     mesh: &mut MeshData,

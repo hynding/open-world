@@ -1,4 +1,4 @@
-//! An ambulance in traffic: a car that has a place to get to, takes the
+//! Ambulances and police cars in traffic: a car that has a place to get to, takes the
 //! shortest way there along the lanes, and hurries with its siren on; and the
 //! drivers who pull over for it.
 
@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BinaryHeap};
 const AMBULANCE_SIZE_M: Vec3 = Vec3::new(2.3, 2.75, 6.2);
 /// What it is painted.
 pub(super) const AMBULANCE_PAINT: [f32; 4] = [0.9, 0.9, 0.91, 1.0];
-/// How many times as heavy as a car it is.
+/// What a police car is painted under its pale doors.
+pub(super) const POLICE_PAINT: [f32; 4] = [0.02, 0.022, 0.028, 1.0];
+/// How many times as heavy as a car an ambulance is.
 pub(super) const AMBULANCE_WEIGHS: f64 = 3.0;
 /// How far short of where someone lies it stops, in metres.
 const STOPS_SHORT_M: f64 = 7.0;
@@ -50,7 +52,31 @@ const PAST_BY_M: f64 = 6.0;
 /// A lane: its tile and its number there.
 type LaneKey = (TileId, usize);
 
-/// Where an ambulance is to go and what it does there.
+/// Who is sent out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::play::server) enum Service {
+    Ambulance,
+    Police,
+}
+
+impl Service {
+    fn ride(self) -> Ride {
+        match self {
+            Self::Ambulance => Ride::Ambulance,
+            Self::Police => Ride::PoliceCar,
+        }
+    }
+
+    /// How large its cars are: width, height and length, in metres.
+    fn size_m(self, car: Vec3) -> Vec3 {
+        match self {
+            Self::Ambulance => AMBULANCE_SIZE_M,
+            Self::Police => car,
+        }
+    }
+}
+
+/// Where an ambulance or a police car is to go and what it does there.
 pub(super) struct Errand {
     /// How far it is from the start of each lane to where it is wanted, in
     /// metres, for those that lead there.
@@ -72,9 +98,9 @@ enum Stage {
     Leaving,
 }
 
-/// Where an ambulance is, for those who sent for it.
+/// Where an ambulance or a police car is, for those who sent for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::play::server) struct Ambulance {
+pub(in crate::play::server) struct Responder {
     pub(in crate::play::server) place: Geodetic,
     pub(in crate::play::server) heading_rad: f64,
     /// Whether it stands where it was wanted.
@@ -256,9 +282,13 @@ impl Traffic {
     }
 
     /// The lane an ambulance would come to `to` along, how far along it that is,
-    /// in metres, and the ways to there. It is the nearest lane that can be
-    /// reached from far enough away.
-    fn lane_beside(&self, to: DVec3) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+    /// in metres, and the ways to there. It is the nearest lane whose ways
+    /// `will_do`.
+    fn lane_beside(
+        &self,
+        to: DVec3,
+        will_do: impl Fn(LaneKey, &BTreeMap<LaneKey, f64>) -> bool,
+    ) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
         let mut beside: Vec<(f64, LaneKey, f64)> = self
             .lanes
             .iter()
@@ -280,30 +310,67 @@ impl Traffic {
             .find_map(|(_, key, gone_m)| {
                 let gone_m = (gone_m - STOPS_SHORT_M).max(AMBULANCE_SIZE_M.z.into());
                 let ways = self.ways_to(key, gone_m);
-                let from_afar = ways
-                    .iter()
-                    .any(|(from, from_m)| *from != key && *from_m >= self.emergency.comes_from_m);
-                from_afar.then_some((key, gone_m, ways))
+                will_do(key, &ways).then_some((key, gone_m, ways))
             })
+    }
+
+    /// The same for one who sets out: it can be reached from far enough away.
+    fn lane_from_afar(&self, to: DVec3) -> Option<(LaneKey, f64, BTreeMap<LaneKey, f64>)> {
+        let least_m = self.emergency.comes_from_m;
+        self.lane_beside(to, |goal, ways| {
+            ways.iter()
+                .any(|(from, from_m)| *from != goal && *from_m >= least_m)
+        })
+    }
+
+    /// Sends the responder of a number on to somewhere else, if a road leads
+    /// there from where it is. Returns whether it does.
+    pub(in crate::play::server) fn redirect(&mut self, id: u64, to: Geodetic) -> bool {
+        let Some(from) = self.cars.iter().find(|car| car.id == id).map(|car| {
+            let here = (car.tile, car.lane);
+            car.turn.as_ref().and(car.next).unwrap_or(here)
+        }) else {
+            return false;
+        };
+        let Some((goal, gone_m, ways)) =
+            self.lane_beside(to.to_ecef(), |_, ways| ways.contains_key(&from))
+        else {
+            return false;
+        };
+        for car in self.cars.iter_mut().filter(|car| car.id == id) {
+            let stood_s = car.errand.as_ref().map_or(0.0, |errand| errand.stood_s);
+            // What it chose at the next junction may not be the way any more.
+            if car.turn.is_none() {
+                car.next = None;
+            }
+            car.errand = Some(Errand {
+                ways: ways.clone(),
+                goal: (goal, gone_m),
+                stage: Stage::Coming,
+                stood_s,
+            });
+        }
+        true
     }
 
     /// Whether an ambulance can come to somebody at a place.
     pub(in crate::play::server) fn can_reach(&self, to: Geodetic) -> bool {
-        self.lane_beside(to.to_ecef()).is_some()
+        self.lane_from_afar(to.to_ecef()).is_some()
     }
 
-    /// Sends an ambulance to someone at `to`, from out of sight of `players`.
+    /// Sends an ambulance or a police car to someone at `to`, from out of sight of `players`.
     /// Returns its number, or nothing when no road leads there from far enough
     /// away.
-    pub(in crate::play::server) fn send_ambulance(
+    pub(in crate::play::server) fn send_responder(
         &mut self,
+        service: Service,
         (id, to): (u64, DVec3),
         players: &[DVec3],
         shapes: &Shapes,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) -> Option<u64> {
-        let (goal, gone_m, ways) = self.lane_beside(to)?;
+        let (goal, gone_m, ways) = self.lane_from_afar(to)?;
         let rules = self.emergency;
         let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
         // The nearest lane that is far enough, and where on it.
@@ -334,7 +401,7 @@ impl Traffic {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, key, along_m, place, heading)| (key, along_m, place, heading))?;
         let shape = super::CarShape {
-            size: AMBULANCE_SIZE_M,
+            size: service.size_m(shapes.car.size),
             ground_drop: shapes.car.ground_drop,
         };
         let lane = self.lanes.get(&key.0)?.get(key.1)?;
@@ -342,7 +409,7 @@ impl Traffic {
             super::PutOut {
                 id,
                 home: (key.0, key.1, usize::MAX),
-                ride: Ride::Ambulance,
+                ride: service.ride(),
                 shape,
                 person_m: shapes.person,
             },
@@ -362,13 +429,13 @@ impl Traffic {
         Some(id)
     }
 
-    /// Where the ambulance of a number is, unless it is gone or a wreck.
-    pub(in crate::play::server) fn ambulance(&self, id: u64) -> Option<Ambulance> {
+    /// Where the responder of a number is, unless it is gone or a wreck.
+    pub(in crate::play::server) fn responder(&self, id: u64) -> Option<Responder> {
         let car = self
             .cars
             .iter()
             .find(|car| car.id == id && car.errand.is_some() && car.wreck_s.is_none())?;
-        Some(Ambulance {
+        Some(Responder {
             place: car.place,
             heading_rad: car.heading_rad,
             is_there: car.is_at_errand(),
@@ -377,16 +444,16 @@ impl Traffic {
         })
     }
 
-    /// Has the ambulance of a number stay where it is, as near as it can get.
-    pub(in crate::play::server) fn halt_ambulance(&mut self, id: u64) {
+    /// Has the responder of a number stay where it is, as near as it can get.
+    pub(in crate::play::server) fn halt_responder(&mut self, id: u64) {
         let of_id = self.cars.iter_mut().find(|car| car.id == id);
         if let Some(errand) = of_id.and_then(|car| car.errand.as_mut()) {
             errand.stage = Stage::There;
         }
     }
 
-    /// Lets the ambulance of a number go.
-    pub(in crate::play::server) fn dismiss_ambulance(&mut self, id: u64) {
+    /// Lets the responder of a number go.
+    pub(in crate::play::server) fn dismiss_responder(&mut self, id: u64) {
         let of_id = self.cars.iter_mut().find(|car| car.id == id);
         if let Some(errand) = of_id.and_then(|car| car.errand.as_mut()) {
             errand.stage = Stage::Leaving;
@@ -405,15 +472,29 @@ impl Traffic {
             .collect()
     }
 
-    /// Has the ambulances look as they are: with lights and a siren or without.
+    /// Has ambulances and police cars look as they are: with lights and a siren
+    /// or without.
     pub(super) fn show_sirens(&self, world: &mut World) {
-        for car in self.cars.iter().filter(|car| car.ride == Ride::Ambulance) {
+        for car in &self.cars {
+            let [plain, there, hurrying] = match car.ride {
+                Ride::Ambulance => [
+                    StandIn::Ambulance,
+                    StandIn::AmbulanceThere,
+                    StandIn::AmbulanceHurrying,
+                ],
+                Ride::PoliceCar => [
+                    StandIn::PoliceCar,
+                    StandIn::PoliceCarThere,
+                    StandIn::PoliceCarHurrying,
+                ],
+                _ => continue,
+            };
             let looks = if car.hurries() {
-                StandIn::AmbulanceHurrying
+                hurrying
             } else if car.is_at_errand() {
-                StandIn::AmbulanceThere
+                there
             } else {
-                StandIn::Ambulance
+                plain
             };
             if let Some(Appearance::Figure { kind, .. }) = world.get_mut::<Appearance>(car.entity)
                 && *kind != looks

@@ -70,6 +70,7 @@ pub(super) enum Ride {
     Motorcycle,
     Bicycle,
     Ambulance,
+    PoliceCar,
 }
 
 /// How big each of them is, and whoever rides one.
@@ -108,7 +109,7 @@ impl Ride {
     /// How many times as heavy as a car it is.
     pub(super) fn weighs(self) -> f64 {
         match self {
-            Self::Car => 1.0,
+            Self::Car | Self::PoliceCar => 1.0,
             Self::Bus => super::BUS_WEIGHS,
             Self::Motorcycle => MOTORCYCLE_WEIGHS,
             Self::Bicycle => BICYCLE_WEIGHS,
@@ -124,6 +125,7 @@ impl Ride {
             Self::Motorcycle => "a motorcycle",
             Self::Bicycle => "a bicycle",
             Self::Ambulance => "an ambulance",
+            Self::PoliceCar => "a police car",
         }
     }
 
@@ -132,6 +134,7 @@ impl Ride {
         match self {
             Self::Bus => super::BUS_PAINT,
             Self::Ambulance => super::emergency::AMBULANCE_PAINT,
+            Self::PoliceCar => super::emergency::POLICE_PAINT,
             Self::Car | Self::Motorcycle | Self::Bicycle => car_paint(id),
         }
     }

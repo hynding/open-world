@@ -35,7 +35,7 @@ pub use server::{
     BenchWatch, Blackout, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
     EquipmentWatch, FishingWatch, Flood, HOST_FUNCTIONS, HaulWatch, HouseWatch, Ignite, KerbWatch,
     LawWatch, MedicsWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch,
-    QuakeWatch, RiderWatch, ScooterWatch, Shake, SlideWatch, Slip, StreetWatch, StrikeWatch,
+    QuakeWatch, RiderWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, StreetWatch, StrikeWatch,
     SurfWatch, SurgeWatch, TakeIll, ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch,
     VolleyWatch, WheelWatch, WildlifeWatch, WorksWatch,
 };

@@ -8,6 +8,7 @@
 
 use super::PlayServer;
 use super::town::apart;
+use super::traffic::Service;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
@@ -171,7 +172,7 @@ fn from_here(place: Geodetic, east_m: f64, north_m: f64) -> Geodetic {
 
 /// Where one of a crew gets out of an ambulance: behind it, on the side `side`
 /// of its middle, 1 for the right.
-fn gets_out_at(ambulance: &super::traffic::Ambulance, side: f64) -> Geodetic {
+fn gets_out_at(ambulance: &super::traffic::Responder, side: f64) -> Geodetic {
     let (sin, cos) = ambulance.heading_rad.sin_cos();
     let back_m = ambulance.half_m.1 + GETS_OUT_BEHIND_M;
     let right_m = side * GETS_OUT_APART_M;
@@ -288,11 +289,11 @@ impl PlayServer {
                 }
             }
             Stage::Coming(number) => {
-                let ambulance = self.traffic.ambulance(number);
+                let ambulance = self.traffic.responder(number);
                 self.medics.watch.ambulance = ambulance.map(|car| car.place);
                 match ambulance {
                     Some(car) if car.is_there || is_near_enough(&car, call.place) => {
-                        self.traffic.halt_ambulance(number);
+                        self.traffic.halt_responder(number);
                         let took_s = call.since_s;
                         self.medics.watch.arrived += 1;
                         self.medics.watch.last_took_s = took_s;
@@ -323,7 +324,7 @@ impl PlayServer {
                             "play",
                             "an ambulance did not get through, and whoever was ill got up",
                         );
-                        self.traffic.dismiss_ambulance(number);
+                        self.traffic.dismiss_responder(number);
                         better(self, context);
                         self.medics.watch.ambulance = None;
                         return None;
@@ -336,7 +337,7 @@ impl PlayServer {
                 ref mut treated_s,
                 ref mut done,
             } => {
-                let car = self.traffic.ambulance(number);
+                let car = self.traffic.responder(number);
                 let mut are_there = 0;
                 for (medic, side) in crew.iter_mut().zip([1.0, -1.0]) {
                     // Beside them, or back where they got out.
@@ -393,7 +394,8 @@ impl PlayServer {
         let players = self.watchers();
         let shapes = self.traffic_shapes();
         let number = AMBULANCE_IDS + u64::from(self.medics.watch.taken_ill);
-        let sent = self.traffic.send_ambulance(
+        let sent = self.traffic.send_responder(
+            Service::Ambulance,
             (number, call.place.to_ecef()),
             &players,
             &shapes,
@@ -403,7 +405,7 @@ impl PlayServer {
         self.medics.watch.sent += 1;
         let from_m = self
             .traffic
-            .ambulance(sent)
+            .responder(sent)
             .map_or(0.0, |car| apart(car.place, call.place).0);
         context.ports.telemetry.log(
             Severity::Info,
@@ -416,7 +418,7 @@ impl PlayServer {
     /// Has one of a crew get out.
     fn gets_out(
         &self,
-        car: &super::traffic::Ambulance,
+        car: &super::traffic::Responder,
         side: f64,
         context: &mut ServerContext<'_>,
     ) -> Medic {
@@ -451,7 +453,7 @@ impl PlayServer {
             }
         };
         if let Some(number) = number {
-            self.traffic.dismiss_ambulance(number);
+            self.traffic.dismiss_responder(number);
         }
         self.medics.watch.ambulance = None;
         self.medics.watch.kneeling = 0;
@@ -510,7 +512,7 @@ impl PlayServer {
 }
 
 /// Whether the crew of an ambulance that is held up goes on by foot.
-fn is_near_enough(car: &super::traffic::Ambulance, to: Geodetic) -> bool {
+fn is_near_enough(car: &super::traffic::Responder, to: Geodetic) -> bool {
     car.stood_s > HELD_UP_S && apart(car.place, to).0 < ON_FOOT_WITHIN_M
 }
 
