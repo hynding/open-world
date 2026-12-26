@@ -25,6 +25,8 @@ const PLANE_DISTANCE: f64 = 4.0;
 /// How much further back the camera is behind a bus than behind a person,
 /// which has to clear all twelve metres of it.
 const BUS_DISTANCE: f64 = 3.6;
+/// How far back it is of someone in a lift, as a share of that behind a person.
+const LIFT_DISTANCE: f64 = 0.05;
 /// Where the eyes of someone who rides a bus are, from its balance point: to
 /// the right, up and back, in metres. It is the front seat by the window
 /// behind the door.
@@ -473,6 +475,8 @@ impl PlayControls {
             PlayerActivity::Flying | PlayerActivity::Helicopter => PLANE_DISTANCE,
             PlayerActivity::Parachute => PARACHUTE_DISTANCE,
             PlayerActivity::OnBus => BUS_DISTANCE,
+            // The view is that from the cabin.
+            PlayerActivity::OnLift => LIFT_DISTANCE,
             // Indoors, with other horses close behind.
             PlayerActivity::OnCarousel => 1.0,
             _ if driving => VEHICLE_DISTANCE,

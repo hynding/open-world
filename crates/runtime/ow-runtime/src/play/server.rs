@@ -46,6 +46,7 @@ mod kept;
 mod kerb;
 mod ladders;
 mod landmarks;
+mod lifts;
 mod medics;
 mod noise;
 mod pet;
@@ -92,6 +93,7 @@ pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
+pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use noise::NoiseWatch;
 use ow_economy::EconomyRules;
@@ -444,6 +446,8 @@ struct Player {
     sits: Option<bench::Sits>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
+    /// The lift they ride, if they ride one.
+    hoist: Option<lifts::LiftRide>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -761,6 +765,8 @@ pub struct PlayServer {
     trams: trams::Trams,
     pads: pads::Pads,
     ladders: ladders::Ladders,
+    lift_rules: ow_assembly::LiftRules,
+    lift_watch: LiftWatch,
     scooters: scooters::Scooters,
     kerb: kerb::Kerb,
     wildlife: wildlife::Wildlife,
@@ -952,6 +958,7 @@ impl PlayServer {
         let mut shot_rules = ow_flight::ShotRules::default();
         let mut garage = garage::Garage::default();
         let mut cab_rules = ow_economy::CabRules::default();
+        let mut lift_rules = ow_assembly::LiftRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
@@ -996,6 +1003,7 @@ impl PlayServer {
             .and_then(|()| works_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
+            .and_then(|()| lift_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
@@ -1068,6 +1076,8 @@ impl PlayServer {
             trams: trams::Trams::new(tram_rules),
             pads: pads::Pads::default(),
             ladders: ladders::Ladders::default(),
+            lift_rules,
+            lift_watch: LiftWatch::default(),
             scooters: scooters::Scooters::default(),
             kerb: kerb::Kerb::default(),
             wildlife: wildlife::Wildlife::new(wildlife_rules),
@@ -1155,6 +1165,7 @@ impl PlayServer {
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
             self.brigade.rules.rule_set(),
+            self.lift_rules.rule_set(),
             self.hydrants.rules.rule_set(),
             self.medics.rules.rule_set(),
             self.haulouts.rules.rule_set(),
@@ -1267,6 +1278,8 @@ impl PlayServer {
             } else {
                 PlayerActivity::OnTrain
             }
+        } else if player.hoist.is_some() {
+            PlayerActivity::OnLift
         } else if player.bus.is_some() {
             PlayerActivity::OnBus
         } else if player.surf.is_some() {
@@ -1495,6 +1508,7 @@ impl PlayServer {
                 bag_pace: 1.0,
                 sits: None,
                 bus: None,
+                hoist: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 fall: None,
@@ -2065,6 +2079,9 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.panel != Panel::Closed);
+        if !in_a_car && !panel_open && self.use_lift(peer) {
+            return;
+        }
         if self.use_bus(peer, context) {
             return;
         }
@@ -2279,6 +2296,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.rescue_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.lift_prompt(player) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player) {
@@ -2591,6 +2611,7 @@ impl PlayServer {
             // The body others collide with, and the figure clients see.
             let standing = player.driving.is_none()
                 && player.bus.is_none()
+                && player.hoist.is_none()
                 && player.world_known
                 && player.air.is_none();
             if standing && player.body.is_none() {
@@ -3050,6 +3071,7 @@ impl ServerModule for PlayServer {
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);
+            self.step_lifts(dt, &inputs, context);
         });
         context.timed("play.walk", |context| {
             self.settle_ladders();

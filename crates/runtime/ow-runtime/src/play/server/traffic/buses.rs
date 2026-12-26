@@ -323,7 +323,11 @@ impl Player {
     /// Whether something else says where they are: a big wheel, a train, a
     /// bus or a bench.
     pub(in crate::play::server) fn is_carried(&self) -> bool {
-        self.seat.is_some() || self.berth.is_some() || self.bus.is_some() || self.sits.is_some()
+        self.seat.is_some()
+            || self.berth.is_some()
+            || self.bus.is_some()
+            || self.sits.is_some()
+            || self.hoist.is_some()
     }
 }
 

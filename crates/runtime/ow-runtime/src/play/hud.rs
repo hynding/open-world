@@ -765,6 +765,7 @@ impl Hud {
                 status.climb_m_s
             ),
             PlayerActivity::Sailing => sailing(status),
+            PlayerActivity::OnLift => format!("{:+.1} m/s", status.speed_m_s),
             PlayerActivity::Boating
             | PlayerActivity::JetSkiing
             | PlayerActivity::Riding

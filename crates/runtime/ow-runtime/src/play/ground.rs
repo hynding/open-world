@@ -10,8 +10,8 @@
 use super::server::{Post, posts_of};
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, ParkingRoom, ShopWindow, barriers_mesh, begin_sites,
-    bridges_mesh, buildings_solid, deck_height_m, house_doors, shop_windows,
+    BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, barriers_mesh, begin_sites,
+    bridges_mesh, buildings_solid, deck_height_m, house_doors, lifts, shop_windows,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -89,6 +89,8 @@ pub(super) struct BuiltWork {
     pub(super) doors: Vec<HouseDoor>,
     /// The windows of its shops.
     pub(super) windows: Vec<ShopWindow>,
+    /// The lifts of its tall buildings.
+    pub(super) lifts: Vec<Lift>,
 }
 
 impl Collidable for BuiltTile {
@@ -110,6 +112,7 @@ impl Collidable for BuiltTile {
             parking: Arc::new(ParkingRoom::new(self)),
             doors: house_doors(self),
             windows: shop_windows(self),
+            lifts: lifts(self),
         }
     }
 }

@@ -280,6 +280,7 @@ impl Surroundings {
             PlayerActivity::Diving | PlayerActivity::Submerged => Shut::Water,
             PlayerActivity::Driving
             | PlayerActivity::OnBus
+            | PlayerActivity::OnLift
             | PlayerActivity::Flying
             | PlayerActivity::Helicopter => Shut::Vehicle,
             _ if self.is_indoors() => Shut::House,

@@ -187,6 +187,7 @@ impl Way {
             PlayerActivity::Flying => Self::Plane,
             PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
             PlayerActivity::OnBus
+            | PlayerActivity::OnLift
             | PlayerActivity::OnTrain
             | PlayerActivity::OnCarousel
             | PlayerActivity::OnWheel => Self::Aboard,

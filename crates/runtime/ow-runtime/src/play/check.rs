@@ -71,6 +71,7 @@ mod ladder;
 mod lamp;
 mod landmark;
 mod law;
+mod lift;
 mod market;
 mod medics;
 mod pass;
@@ -162,6 +163,7 @@ pub use ladder::{LadderReport, check_ladder};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
+pub use lift::{LiftReport, check_lift};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use pass::{PassReport, check_pass};
@@ -251,6 +253,11 @@ const SHOP_EAST_M: f64 = 40.0;
 const SHOP_NORTH_M: f64 = 30.0;
 /// The made-up street runs east and west this many metres north of the start.
 const STREET_NORTH_M: f64 = 14.0;
+/// Half the width of the made-up tower, how high it is, and how far before its wall
+/// the middle of its street is, in metres.
+const TOWER_HALF_M: f64 = 12.0;
+const TOWER_HIGH_M: f32 = 40.0;
+const STREET_BEFORE_TOWER_M: f64 = 8.0;
 /// How far north of the start a footpath before the made-up shop runs, and
 /// one behind it, far from the street, and their width, in metres.
 const FOOTPATH_NORTH_M: f64 = 21.0;
@@ -429,6 +436,9 @@ pub(super) struct Coast {
     bench_at_m: Option<(f64, f64)>,
     /// Where a fire hydrant stands, in metres east and north of the start.
     hydrant_at_m: Option<(f64, f64)>,
+    /// How far north of the start the middle of a tower stands, in metres, with a
+    /// street before it.
+    tower_north_m: Option<f64>,
     /// What the shop deals in.
     shop_kind: ShopKind,
     /// Whether a street goes over a motorway on a bridge, across the way
@@ -521,6 +531,7 @@ impl Coast {
             bus_road: false,
             bench_at_m: None,
             hydrant_at_m: None,
+            tower_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
@@ -854,6 +865,25 @@ impl Coast {
         }
     }
 
+    /// The made-up tower: square, with a flat roof high up.
+    fn tower(&self, north_m: f64) -> Building {
+        let corner = |east_m: f64, north_side_m: f64| {
+            let at = self.place(east_m, north_m + north_side_m);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Building {
+            footprint: vec![
+                corner(-TOWER_HALF_M, -TOWER_HALF_M),
+                corner(TOWER_HALF_M, -TOWER_HALF_M),
+                corner(TOWER_HALF_M, TOWER_HALF_M),
+                corner(-TOWER_HALF_M, TOWER_HALF_M),
+            ],
+            base_m: coast_height_m(north_m - TOWER_HALF_M) as f32,
+            height_m: TOWER_HIGH_M,
+            ..self.block(0.0, 0.0)
+        }
+    }
+
     /// The made-up cabin: low, with a pitched roof, across the way north.
     fn cabin(&self, north_m: f64) -> Building {
         let mut cabin = self.block(SAPLINGS_EAST_M, north_m);
@@ -948,6 +978,16 @@ impl Coast {
                         height_m: MOLE_HEIGHT_M,
                         ..self.block(0.0, north_m)
                     });
+                }
+            }
+            if let Some(north_m) = self.tower_north_m {
+                let at = self.place(0.0, north_m);
+                if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                    things.buildings.push(self.tower(north_m));
+                    let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
+                    things
+                        .roads
+                        .push(self.street_like(street, 6.0, RoadKind::Residential));
                 }
             }
             if let Some(north_m) = self.cabin_north_m {

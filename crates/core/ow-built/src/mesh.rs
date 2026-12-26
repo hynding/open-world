@@ -1,12 +1,11 @@
 //! Turning a built tile into triangles.
 
-use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways};
+use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
-use crate::fittings::FittingKind;
 use crate::interior::furnish;
 use crate::ladder::add_ladders;
 use crate::pads::add_pads;
-use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::paint::PAINT_FROM_LEVEL;
 use crate::polygon::{holds_origin, signed_area_m2, triangulate};
 use crate::roof::Wings;
 use crate::room::Behind;
@@ -312,7 +311,7 @@ impl Site {
     }
 
     /// Metres east and north of the site, and metres above it.
-    fn local(&self, point: GeoPoint, height_m: f64) -> (f64, f64, f64) {
+    pub(crate) fn local(&self, point: GeoPoint, height_m: f64) -> (f64, f64, f64) {
         let local = self.frame.to_local(
             Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, height_m).to_ecef(),
         );
@@ -1105,13 +1104,7 @@ fn add_building(
             }
             // Nothing stands on a deck but what people put there.
             if let Some(tile) = near.filter(|_| building.roof != Roof::Deck) {
-                let pads: Vec<Plan> = tile
-                    .standing
-                    .iter()
-                    .filter(|thing| thing.kind == FittingKind::Helipad)
-                    .map(|pad| site.local(pad.point, base))
-                    .map(|(east, north, _)| (east, north))
-                    .collect();
+                let pads = pads_on(tile, &site, base);
                 add_roof_machines(mesh, &site, &corners, &pads, (wall_height, draw));
             }
         }

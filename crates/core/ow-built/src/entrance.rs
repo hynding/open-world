@@ -7,6 +7,7 @@
 //! on it, the same for everybody who holds the same tile.
 
 use crate::facade::is_house;
+use crate::fittings::FittingKind;
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, Hole, OPEN_DOOR, Site, WALL_THICKNESS_M, linear, local_corners,
     variation,
@@ -95,6 +96,12 @@ const MACHINE_M: [(f64, f64); 3] = [(1.6, 3.2), (1.3, 2.2), (0.9, 1.7)];
 /// length, width and height of the house over it.
 const STAIR_FROM_M: f64 = 9.0;
 const STAIR_HOUSE_M: [f64; 3] = [4.2, 2.8, 2.6];
+/// The width and height of the door of a lift on a roof, the gap between its leaves on
+/// either side, and how far before a door someone stands who has come out, in metres.
+const LIFT_DOOR_M: Plan = (1.6, 2.15);
+const LEAF_GAP_M: f64 = 0.01;
+const COMES_OUT_M: f64 = 1.0;
+const LIFT_DOOR_COLOR: [u8; 3] = [206, 158, 44];
 /// How far from the edge of the roof all of it stays, in metres.
 const FROM_EDGE_M: f64 = 1.5;
 /// How often a place is looked for before a machine is left out.
@@ -797,25 +804,48 @@ impl Hung<'_> {
     }
 }
 
-/// Adds what stands on a wide flat roof: machines, and on a high building the
-/// house over its stair. `corners` are the building's, counter-clockwise, and
-/// `roof_m` is how high the roof is above its base. They keep clear of `pads`,
-/// where helicopters land.
-pub(crate) fn add_roof_machines(
-    mesh: &mut BuiltMesh,
-    site: &Site,
-    corners: &[Plan],
-    pads: &[Plan],
-    (roof_m, draw): (f64, f64),
-) {
+/// Something that stands on a flat roof: a machine, or the house over the stair and
+/// the lift.
+struct OnRoof {
+    middle: Plan,
+    /// One metre along its longer side.
+    along: Plan,
+    /// Its length, width and height, in metres.
+    size_m: [f64; 3],
+    is_stair: bool,
+}
+
+impl OnRoof {
+    /// Its corners, or those of a place so much wider to each side, counter-clockwise.
+    fn ring(&self, more_m: f64) -> [Plan; 4] {
+        let half = (self.size_m[0] / 2.0 + more_m, self.size_m[1] / 2.0 + more_m);
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y): Plan| self.at(x * half.0, y * half.1))
+    }
+
+    /// The place so far along it and across from its middle.
+    fn at(&self, along_m: f64, across_m: f64) -> Plan {
+        let (x, y) = self.along;
+        (
+            self.middle.0 + x * along_m - y * across_m,
+            self.middle.1 + y * along_m + x * across_m,
+        )
+    }
+}
+
+/// What stands on a wide flat roof: machines, and on a high building the house over
+/// its stair, which comes first. `corners` are the building's, counter-clockwise, and
+/// `roof_m` is how high the roof is above its base. They keep clear of `pads`, where
+/// helicopters land.
+fn on_roof(corners: &[Plan], pads: &[Plan], (roof_m, draw): (f64, f64)) -> Vec<OnRoof> {
     let area_m2 = signed_area_m2(corners);
     let (Some(first), Some(second)) = (corners.first(), corners.get(1)) else {
-        return;
+        return Vec::new();
     };
     let way = (second.0 - first.0, second.1 - first.1);
     let length_m = way.0.hypot(way.1);
     if area_m2.is_nan() || area_m2 < MACHINES_FROM_M2 || length_m < 1e-6 {
-        return;
+        return Vec::new();
     }
     let along = (way.0 / length_m, way.1 / length_m);
     let (mut least, mut most) = (*first, *first);
@@ -824,53 +854,161 @@ pub(crate) fn add_roof_machines(
         most = (most.0.max(corner.0), most.1.max(corner.1));
     }
     let mut rng = SeededRng::new((draw * 1e9) as u64);
-    let color = linear(MACHINE_COLOR, 0.9 + 0.2 * draw as f32);
+    let is_on_roof = |place: Plan| {
+        let seen: Vec<Plan> = corners
+            .iter()
+            .map(|corner| (corner.0 - place.0, corner.1 - place.1))
+            .collect();
+        holds_origin(&seen)
+    };
     let count = ((area_m2 / MACHINE_EVERY_M2).ceil() as usize).min(MOST_MACHINES);
+    let mut found = Vec::new();
     for number in 0..count {
-        let size = if number == 0 && roof_m >= STAIR_FROM_M {
+        let is_stair = number == 0 && roof_m >= STAIR_FROM_M;
+        let size_m = if is_stair {
             STAIR_HOUSE_M
         } else {
             MACHINE_M.map(|(least, most)| rng.range(least, most))
         };
-        let half = (size[0] / 2.0, size[1] / 2.0);
-        // The corners of a box about a place, so much wider to each side.
-        let around = |middle: Plan, more: f64| {
-            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y): Plan| {
-                let (x, y) = (x * (half.0 + more), y * (half.1 + more));
-                (
-                    middle.0 + along.0 * x - along.1 * y,
-                    middle.1 + along.1 * x + along.0 * y,
-                )
+        let clear_m = PAD_RADIUS_M + (size_m[0] / 2.0).hypot(size_m[1] / 2.0);
+        let spot = (0..TRIES)
+            .map(|_| OnRoof {
+                middle: (rng.range(least.0, most.0), rng.range(least.1, most.1)),
+                along,
+                size_m,
+                is_stair,
             })
-        };
-        let is_on_roof = |place: Plan| {
-            let seen: Vec<Plan> = corners
-                .iter()
-                .map(|corner| (corner.0 - place.0, corner.1 - place.1))
-                .collect();
-            holds_origin(&seen)
-        };
-        let middle = (0..TRIES)
-            .map(|_| (rng.range(least.0, most.0), rng.range(least.1, most.1)))
-            .find(|middle| {
-                let is_clear = pads.iter().all(|pad| {
-                    let away_m = (pad.0 - middle.0).hypot(pad.1 - middle.1);
-                    away_m > PAD_RADIUS_M + half.0.hypot(half.1)
-                });
-                is_clear && around(*middle, FROM_EDGE_M).into_iter().all(is_on_roof)
+            .find(|spot| {
+                let is_clear = pads
+                    .iter()
+                    .all(|pad| (pad.0 - spot.middle.0).hypot(pad.1 - spot.middle.1) > clear_m);
+                is_clear && spot.ring(FROM_EDGE_M).into_iter().all(is_on_roof)
             });
-        let Some(middle) = middle else {
-            continue;
-        };
-        let ring = around(middle, 0.0);
+        found.extend(spot);
+    }
+    found
+}
+
+/// The places on a building where helicopters land, in metres east and north of its
+/// site, whose height is `base_m`.
+pub(crate) fn pads_on(tile: &BuiltTile, site: &Site, base_m: f64) -> Vec<Plan> {
+    tile.standing
+        .iter()
+        .filter(|thing| thing.kind == FittingKind::Helipad)
+        .map(|pad| site.local(pad.point, base_m))
+        .map(|(east, north, _)| (east, north))
+        .collect()
+}
+
+/// Adds what stands on a wide flat roof, as [`on_roof`] has it. The house over a stair
+/// has the door of the lift.
+pub(crate) fn add_roof_machines(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[Plan],
+    pads: &[Plan],
+    (roof_m, draw): (f64, f64),
+) {
+    let color = linear(MACHINE_COLOR, 0.9 + 0.2 * draw as f32);
+    for thing in on_roof(corners, pads, (roof_m, draw)) {
+        let ring = thing.ring(0.0);
         let low = ring.map(|corner| site.world(corner.0, corner.1, roof_m));
-        let high = ring.map(|corner| site.world(corner.0, corner.1, roof_m + size[2]));
+        let high = ring.map(|corner| site.world(corner.0, corner.1, roof_m + thing.size_m[2]));
         for side in 0..4 {
             let next = (side + 1) % 4;
             mesh.quad([low[side], low[next], high[next], high[side]], color);
         }
         mesh.quad(high, color);
+        if !thing.is_stair {
+            continue;
+        }
+        let wall = -thing.size_m[1] / 2.0;
+        let mut panel = |(start, end): Plan, (low, high): Plan, out_m: f64, color: [u8; 3]| {
+            let at = |along: f64, up: f64| {
+                let (x, y) = thing.at(along, wall - out_m);
+                site.world(x, y, roof_m + up)
+            };
+            mesh.quad(
+                [at(start, low), at(end, low), at(end, high), at(start, high)],
+                linear(color, 1.0),
+            );
+        };
+        let half = LIFT_DOOR_M.0 / 2.0;
+        let frame = (-half - FRAME_M, half + FRAME_M);
+        panel(
+            frame,
+            (0.0, LIFT_DOOR_M.1 + FRAME_M),
+            FRAME_OUT_M,
+            DARK_FRAME_COLOR,
+        );
+        for leaf in [(-half, -LEAF_GAP_M), (LEAF_GAP_M, half)] {
+            panel(leaf, (0.02, LIFT_DOOR_M.1), DOOR_OUT_M, LIFT_DOOR_COLOR);
+        }
     }
+}
+
+/// A lift from the street door of a building to its roof.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lift {
+    /// Where someone stands who comes out of the street door, on the step before it,
+    /// and the compass direction they look then, in radians.
+    pub street: (Geodetic, f64),
+    /// The same for the door on the roof.
+    pub roof: (Geodetic, f64),
+}
+
+/// The lifts of a tile: one in every building with glass doors on the street, in
+/// which nobody trades, and a house on its flat roof. A tile too coarse to have its
+/// doors drawn has none.
+pub fn lifts(tile: &BuiltTile) -> Vec<Lift> {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return Vec::new();
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return Vec::new();
+    };
+    let lift_in = |building: &Building| {
+        let first = building.footprint.first().copied()?;
+        let base_m = f64::from(building.base_m);
+        let roof_m = f64::from(building.height_m);
+        let site = Site::at(first, base_m);
+        let corners = corners_of(building, &site);
+        let doors = doors_of(&streets, building, &corners).filter(|doors| !doors.house)?;
+        let (wall, middle_m, size_m) = &doors.front?;
+        let hung = Hung {
+            site: &site,
+            building,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        let foot_m = hung.foot_m(Kind::Double)?;
+        let pads = pads_on(tile, &site, base_m);
+        let house = on_roof(&corners, &pads, (roof_m, f64::from(variation(first))))
+            .into_iter()
+            .find(|thing| thing.is_stair)?;
+        let (x, y) = house.at(0.0, -house.size_m[1] / 2.0 - COMES_OUT_M);
+        let (along_x, along_y) = house.along;
+        Some(Lift {
+            street: (
+                Geodetic::from_ecef(hung.at(*middle_m, foot_m, COMES_OUT_M)),
+                wall.out.0.atan2(wall.out.1),
+            ),
+            roof: (
+                Geodetic::from_ecef(site.world(x, y, roof_m)),
+                along_y.atan2(-along_x),
+            ),
+        })
+    };
+    (0_u32..)
+        .zip(&tile.buildings)
+        .filter(|(index, building)| {
+            building.roof == Roof::Flat
+                && f64::from(building.height_m) >= STAIR_FROM_M
+                && !tile.places.iter().any(|place| place.building == *index)
+        })
+        .filter_map(|(_, building)| lift_in(building))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1055,6 +1193,50 @@ mod tests {
             .filter(|normal| Vec3::from_array(**normal).dot(north.as_vec3()) > 0.9)
             .count();
         assert_eq!(behind, 5 * 4);
+    }
+
+    #[test]
+    fn a_lift_goes_from_the_street_door_to_the_house_on_the_roof() {
+        let mut tile = street();
+        let building = &mut tile.buildings[0];
+        let (from, to) = (building.footprint[0], building.footprint[2]);
+        let wide = GeoPoint::new(
+            to.longitude_deg * 2.0 - from.longitude_deg,
+            to.latitude_deg * 2.0 - from.latitude_deg,
+        );
+        building.footprint = vec![
+            from,
+            GeoPoint::new(wide.longitude_deg, from.latitude_deg),
+            wide,
+            GeoPoint::new(from.longitude_deg, wide.latitude_deg),
+        ];
+        assert_eq!(lifts(&tile), [], "a house has none");
+        tile.buildings[0].roof = Roof::Flat;
+        tile.buildings[0].height_m = 30.0;
+        let [lift] = lifts(&tile)[..] else {
+            panic!("one lift");
+        };
+        let roof_m = f64::from(tile.buildings[0].base_m) + 30.0;
+        assert!((lift.roof.0.height_m - roof_m).abs() < 0.01, "{lift:?}");
+        assert!(lift.street.0.height_m < roof_m - 25.0, "{lift:?}");
+        // Whoever comes out on the roof stands before the painted door of its house.
+        let mesh = buildings_mesh(&tile);
+        let painted = linear(LIFT_DOOR_COLOR, 1.0);
+        let door: Vec<DVec3> = mesh
+            .positions
+            .iter()
+            .zip(&mesh.colors)
+            .filter(|(_, color)| color[0] == painted[0] && color[2] == painted[2])
+            .map(|(at, _)| mesh.center + Vec3::from_array(*at).as_dvec3())
+            .collect();
+        assert_eq!(door.len(), 8);
+        let stands = lift.roof.0.to_ecef();
+        for corner in door {
+            assert!((0.8..2.6).contains(&corner.distance(stands)), "{corner:?}");
+        }
+        // In a shop's building the door is the shop's.
+        tile.places = sample().places;
+        assert_eq!(lifts(&tile), []);
     }
 
     #[test]

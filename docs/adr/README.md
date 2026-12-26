@@ -157,3 +157,4 @@ core crate, and any exception to the engineering standards.
 | [0200](0200-broken-hydrants-send-water-up.md) | Broken hydrants send water up |
 | [0201](0201-a-car-left-behind-is-brought-by-phone.md) | A car left behind is brought by phone |
 | [0202](0202-headlights-follow-from-what-has-moved.md) | Headlights follow from what has moved |
+| [0203](0203-lifts-ride-outside-the-wall.md) | Lifts ride outside the wall |
