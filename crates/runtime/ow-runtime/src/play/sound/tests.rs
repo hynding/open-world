@@ -166,6 +166,17 @@ fn a_creek_is_heard_near_by_and_splashes_underfoot() {
 }
 
 #[test]
+fn a_fountain_is_heard_while_it_runs() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.fountains = vec![aside(8.0)];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Brook));
+    listener.around.fountains.clear();
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Brook));
+}
+
+#[test]
 fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     // A parked one drops onto its wheels when it is put there.

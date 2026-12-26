@@ -53,6 +53,8 @@ const QUAKE_M_S: f32 = 0.3;
 const MOST_FIRES: usize = 4;
 /// How much louder a creek is with each stage its water rises by, in decibels.
 const CREEK_STAGE_DB: f32 = 5.0;
+/// How much louder a fountain is than a creek at its lowest, in decibels.
+const FOUNTAIN_DB: f32 = 9.0;
 /// How far off fires and rides are listened for, in metres.
 const NEAR_M: f64 = 500.0;
 
@@ -222,6 +224,15 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             Sounding {
                 bus: AudioBus::Ambience,
                 ..Sounding::at(Recipe::Brook, creek.place).louder(fuller_db)
+            },
+        );
+    }
+    for (index, fountain) in scene.around.fountains.iter().enumerate() {
+        mixer.hold(
+            ("fountain", index as u64),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(Recipe::Brook, *fountain).louder(FOUNTAIN_DB)
             },
         );
     }

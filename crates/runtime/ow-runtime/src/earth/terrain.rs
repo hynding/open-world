@@ -18,8 +18,9 @@ use ow_port_render::{
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
 use ow_terrain::{
-    BasinMesh, BasinPart, StreamMesh, StreamRuns, TerrainTile, WaterMesh, build_basin_mesh,
-    build_mesh, build_stream_mesh, build_water_mesh, skirt_height_m,
+    BasinMesh, BasinPart, Fountain, StreamMesh, StreamRuns, TerrainTile, WaterMesh,
+    build_basin_mesh, build_mesh, build_stream_mesh, build_water_mesh, fountains_of,
+    skirt_height_m,
 };
 use ow_world::{QualitySettings, View};
 use std::collections::BTreeMap;
@@ -190,6 +191,8 @@ pub(crate) struct DrawnTile {
     basins: Vec<(MeshHandle, InstanceHandle)>,
     /// Its creeks: the beds, and the water of each stage.
     streams: Vec<StreamPart>,
+    /// Where its fountains come up.
+    fountains: Vec<Fountain>,
     /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
     /// The grass its picture was coloured for.
@@ -365,6 +368,7 @@ pub(crate) struct MadeTile {
     water: Option<Placeable>,
     basins: Option<Basins>,
     streams: Vec<(Option<(StreamRuns, usize)>, Placeable)>,
+    fountains: Vec<Fountain>,
     /// The tile's picture, or why it could not be read. `None` when it has
     /// none.
     picture: Option<Result<TextureData, String>>,
@@ -498,6 +502,7 @@ fn make(
     let water = water_of(drawn);
     let basins = basins_of(&tile);
     let streams = streams_of(&tile);
+    let fountains = fountains_of(&tile);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
         let picture =
@@ -516,6 +521,7 @@ fn make(
             water,
             basins,
             streams,
+            fountains,
             picture,
             grass: growth.grass,
             tile,
@@ -873,6 +879,7 @@ impl TileContent for TerrainContent {
             water,
             basins,
             streams,
+            fountains,
             picture,
             grass,
             file_bytes,
@@ -956,6 +963,7 @@ impl TileContent for TerrainContent {
                 water,
                 basins,
                 streams,
+                fountains,
                 tile,
                 grass,
             },
@@ -1199,6 +1207,24 @@ impl TerrainLayer {
                 take(&drawn.tile);
             }
         }
+    }
+
+    /// The fountains nearer to a place in Earth-centred metres than `within_m`: where
+    /// each comes up, in Earth-centred metres, and how much room it has, in metres.
+    pub(crate) fn fountains_near(&self, at: DVec3, within_m: f64) -> Vec<(DVec3, f64)> {
+        let mut near: Vec<(DVec3, f64)> = Vec::new();
+        for (_, drawn, _) in self.tiles.held() {
+            for fountain in &drawn.fountains {
+                let place = fountain.place.to_ecef();
+                // A coarser tile that is held as well has the same ones.
+                if place.distance(at) < within_m
+                    && !near.iter().any(|(other, _)| other.distance(place) < 1.0)
+                {
+                    near.push((place, fountain.room_m));
+                }
+            }
+        }
+        near
     }
 
     /// The level of the finest tile loaded at a place.

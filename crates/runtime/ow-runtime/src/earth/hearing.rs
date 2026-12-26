@@ -309,6 +309,7 @@ impl Surroundings {
             space: Space::default(),
             shut: Shut::Out,
             creek: None,
+            fountains: Vec::new(),
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
             shore,
             sea_m,

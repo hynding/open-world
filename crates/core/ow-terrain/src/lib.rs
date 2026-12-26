@@ -15,7 +15,10 @@ mod mesh;
 mod stream;
 mod tile;
 
-pub use basin::{Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, Footing, build_basin_mesh};
+pub use basin::{
+    Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, Footing, Fountain, build_basin_mesh,
+    fountains_of,
+};
 pub use error::{geometric_error_m, skirt_height_m};
 pub use ground::Ground;
 pub use mesh::{TerrainMesh, WaterMesh, build_mesh, build_water_mesh};

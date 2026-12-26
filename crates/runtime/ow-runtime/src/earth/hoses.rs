@@ -1,6 +1,6 @@
-//! The water out of fire hoses, broken hydrants and lawn sprinklers. Nothing of it is sent: it follows
+//! The water out of fire hoses, broken hydrants, lawn sprinklers and fountains. Nothing of it is sent: it follows
 //! from who holds a hose and where they stand, from where a hydrant is broken, and from
-//! which sprinklers run.
+//! which sprinklers run and where the map has fountains.
 
 use super::flames::{across, lit};
 use crate::ClientPorts;
@@ -41,6 +41,13 @@ const ARMS: usize = 3;
 const TURNS_RAD_S: f64 = 2.4;
 /// How high over the ground its head is, in metres.
 const HEAD_UP_M: f32 = 0.12;
+/// How high a fountain goes against the room it has in its basin, and at least and at
+/// most, in metres, how much of its speed goes astray, and how large its drops are at
+/// first and, for each metre it goes up, at the end, in metres.
+const FOUNTAIN_SHARE: f32 = 1.1;
+const FOUNTAIN_M: (f32, f32) = (0.5, 5.0);
+const FOUNTAIN_STRAYS: f32 = 0.12;
+const FOUNTAIN_DROP_M: (f32, f32) = (0.05, 0.07);
 /// How many sides the spray of a drop has.
 const SIDES: usize = 6;
 /// How much of what is behind it the water hides, as it leaves and at the end.
@@ -55,6 +62,15 @@ const WATER: [f32; 3] = [0.72, 0.79, 0.84];
 pub(crate) struct HoseLayer {
     drawn: Vec<(MeshHandle, InstanceHandle)>,
     material: Option<MaterialHandle>,
+}
+
+/// Water at a fixed place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Spray {
+    /// A lawn sprinkler.
+    Sprinkler,
+    /// A fountain with so many metres to the nearest edge of its basin.
+    Fountain(f64),
 }
 
 /// Water that comes out of something: from where, how fast forward and up in metres per
@@ -98,6 +114,17 @@ impl Jet {
             drops: HYDRANT_DROPS,
             drop_m: HYDRANT_DROP_M,
             is_turning: false,
+        }
+    }
+
+    /// Up out of the basin of a fountain, so high that it falls back into it.
+    fn of_fountain(room_m: f32) -> Self {
+        let high_m = (room_m * FOUNTAIN_SHARE).clamp(FOUNTAIN_M.0, FOUNTAIN_M.1);
+        Self {
+            from: Vec3::ZERO,
+            strays: FOUNTAIN_STRAYS,
+            drop_m: (FOUNTAIN_DROP_M.0, FOUNTAIN_DROP_M.1 * high_m),
+            ..Self::of_hydrant(high_m)
         }
     }
 
@@ -180,12 +207,12 @@ impl HoseLayer {
     }
 
     /// Shows the water of everyone in `snapshot` near `eye` who holds a hose, and of
-    /// broken hydrants and the sprinklers at some places in Earth-centred metres, as it is
+    /// broken hydrants and what comes up at some places in Earth-centred metres, as it is
     /// `seconds` after the start, with the sun `sun_rad` up, in radians.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
-        (snapshot, sprinklers): (&Snapshot, &[DVec3]),
+        (snapshot, sprays): (&Snapshot, &[(DVec3, Spray)]),
         eye: DVec3,
         seconds: f64,
         sun_rad: f64,
@@ -211,13 +238,17 @@ impl HoseLayer {
             };
             Some((jet, entity.transform))
         });
-        let sprinklers = sprinklers.iter().map(|at| {
+        let sprays = sprays.iter().map(|(at, spray)| {
             let up = LocalFrame::at(Geodetic::from_ecef(*at)).orientation();
             let place = Transform::from_translation(*at).with_rotation(up.as_quat());
-            (Jet::of_sprinkler(), place)
+            let jet = match spray {
+                Spray::Sprinkler => Jet::of_sprinkler(),
+                Spray::Fountain(room_m) => Jet::of_fountain(*room_m as f32),
+            };
+            (jet, place)
         });
         let jets: Vec<(Jet, Transform)> = jets
-            .chain(sprinklers)
+            .chain(sprays)
             .filter(|(_, place)| place.translation.distance(eye) < SEEN_WITHIN_M)
             .collect();
         for (jet, place) in jets {
@@ -267,6 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn a_fountain_falls_back_into_its_basin() {
+        for room_m in [0.8, 2.5, 9.0] {
+            let mesh = Jet::of_fountain(room_m).mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
+            let high = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
+            let wide = mesh.positions.iter().map(|at| at[0].hypot(at[2]));
+            let wide = wide.fold(0.0, f32::max);
+            assert!((0.7..6.5).contains(&high), "{high} m high");
+            assert!(wide < room_m, "{wide} m from the middle of {room_m} m");
+        }
+    }
+
+    #[test]
     fn a_sprinkler_wets_the_grass_all_round_it() {
         let mesh = Jet::of_sprinkler().mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
         let far = |from: usize, sign: f32| {
@@ -304,7 +347,13 @@ mod tests {
             };
             layer.update(&mut ports, (&snapshot, &[]), DVec3::ZERO, 1.0, 0.5);
             assert_eq!(layer.drawn.len(), jets);
-            layer.update(&mut ports, (&snapshot, &[DVec3::X]), DVec3::ZERO, 1.0, 0.5);
+            layer.update(
+                &mut ports,
+                (&snapshot, &[(DVec3::X, Spray::Sprinkler)]),
+                DVec3::ZERO,
+                1.0,
+                0.5,
+            );
             assert_eq!(layer.drawn.len(), jets + 1);
         }
     }

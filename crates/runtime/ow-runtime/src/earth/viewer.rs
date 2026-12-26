@@ -11,7 +11,7 @@ use crate::earth::grunion::GrunionLayer;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
-use crate::earth::hoses::HoseLayer;
+use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::marks::MarkLayer;
@@ -55,6 +55,9 @@ use std::collections::BTreeMap;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How far off fountains are seen and heard, in metres.
+const FOUNTAIN_SEEN_M: f64 = 400.0;
+const FOUNTAIN_HEARD_M: f64 = 60.0;
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
@@ -1377,6 +1380,14 @@ impl EarthViewer {
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
+        around.fountains = match &self.terrain {
+            Some(terrain) if status.power_on => terrain
+                .fountains_near(place.to_ecef(), FOUNTAIN_HEARD_M)
+                .into_iter()
+                .map(|(at, _)| at)
+                .collect(),
+            _ => Vec::new(),
+        };
         let around = &*around;
         let turning = self.config.wheels.iter().zip(&status.wheels);
         let rides: Vec<Ride> = turning
@@ -2146,10 +2157,21 @@ impl ClientModule for EarthViewer {
             .ports
             .telemetry
             .gauge("fire.blasts", self.flames.fireballs() as f64);
-        let sprinklers = self.sprinklers_near(context.status, eye);
+        let mut sprays: Vec<(DVec3, Spray)> = self
+            .sprinklers_near(context.status, eye)
+            .into_iter()
+            .map(|at| (at, Spray::Sprinkler))
+            .collect();
+        if let Some(status) = context.status
+            && let Some(terrain) = &self.terrain
+            && status.power_on
+        {
+            let near = terrain.fountains_near(eye, FOUNTAIN_SEEN_M).into_iter();
+            sprays.extend(near.map(|(at, room_m)| (at, Spray::Fountain(room_m))));
+        }
         self.hoses.update(
             context.ports,
-            (context.snapshot, &sprinklers),
+            (context.snapshot, &sprays),
             eye,
             self.viewed_seconds,
             by_light_rad,

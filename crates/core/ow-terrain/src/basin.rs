@@ -12,6 +12,8 @@ const STEPS: f64 = 65_536.0;
 const CENTIMETRES_PER_METRE: f64 = 100.0;
 /// The most corners an outline may have.
 const MAX_CORNERS: u64 = 4096;
+/// On how many steps of a grid each way the middle of a fountain is looked for.
+const MIDDLE_STEPS: u32 = 12;
 /// How wide the rim of a pool is, and how far the bank of a pond reaches, in metres.
 const RIM_WIDE_M: f64 = 0.4;
 const BANK_WIDE_M: f64 = 0.9;
@@ -86,6 +88,15 @@ pub struct Footing {
     pub water_m: Option<f64>,
 }
 
+/// Where the water of a fountain comes up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fountain {
+    /// The place, at the surface of the water in its basin.
+    pub place: Geodetic,
+    /// How far it is from there to the nearest edge of the water, in metres.
+    pub room_m: f64,
+}
+
 /// The size of a tile, for measuring in it in metres from its south-west corner.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Site {
@@ -124,6 +135,67 @@ impl Site {
     }
 }
 
+/// The place within an outline that is farthest from its edge, and how far that is, in
+/// metres.
+fn middle_of(outline: &[At]) -> Option<(At, f64)> {
+    let first = *outline.first()?;
+    let (mut low, mut high) = (first, first);
+    for at in outline {
+        low = (low.0.min(at.0), low.1.min(at.1));
+        high = (high.0.max(at.0), high.1.max(at.1));
+    }
+    let edges = || {
+        outline.iter().zip(
+            outline
+                .iter()
+                .skip(1)
+                .chain([outline.first().unwrap_or(&first)]),
+        )
+    };
+    let mut best: Option<(At, f64)> = None;
+    // Looked for on a grid, and once more on a finer one about the best of it.
+    for _ in 0..2 {
+        let step = (
+            (high.0 - low.0) / f64::from(MIDDLE_STEPS),
+            (high.1 - low.1) / f64::from(MIDDLE_STEPS),
+        );
+        for number in 0..(MIDDLE_STEPS + 1) * (MIDDLE_STEPS + 1) {
+            let (east, north) = (number % (MIDDLE_STEPS + 1), number / (MIDDLE_STEPS + 1));
+            let at = (
+                low.0 + step.0 * f64::from(east),
+                low.1 + step.1 * f64::from(north),
+            );
+            if !holds_point(outline, at) {
+                continue;
+            }
+            let room_m = edges()
+                .map(|(a, b)| from_line_m(at, *a, *b))
+                .fold(f64::INFINITY, f64::min);
+            if best.is_none_or(|(_, most_m)| room_m > most_m) {
+                best = Some((at, room_m));
+            }
+        }
+        let (at, _) = best?;
+        low = (at.0 - step.0, at.1 - step.1);
+        high = (at.0 + step.0, at.1 + step.1);
+    }
+    best
+}
+
+/// Where the water comes up in the fountains whose first corner lies in a tile.
+pub fn fountains_of(tile: &TerrainTile) -> Vec<Fountain> {
+    let site = Site::of(tile.id());
+    tile.basins()
+        .iter()
+        .filter(|basin| basin.kind == BasinKind::Fountain && basin.begins_here())
+        .filter_map(|basin| {
+            let (middle, room_m) = middle_of(&basin.outline(&site))?;
+            let place = site.place(middle, basin.level_m);
+            Some(Fountain { place, room_m })
+        })
+        .collect()
+}
+
 /// How far a place is from the line between two others, in metres.
 fn from_line_m(at: At, a: At, b: At) -> f64 {
     let (along, from) = ((b.0 - a.0, b.1 - a.1), (at.0 - a.0, at.1 - a.1));
@@ -137,6 +209,14 @@ fn from_line_m(at: At, a: At, b: At) -> f64 {
 }
 
 impl Basin {
+    /// Whether its first corner lies in the tile that holds it, which then draws it.
+    fn begins_here(&self) -> bool {
+        let within = |share: f64| (0.0..1.0).contains(&share);
+        self.corners
+            .first()
+            .is_some_and(|corner| within(corner.u) && within(corner.v))
+    }
+
     fn outline(&self, site: &Site) -> Vec<At> {
         let corner = |corner: &BasinCorner| site.at(corner.u, corner.v);
         self.corners.iter().map(corner).collect()
@@ -418,12 +498,7 @@ fn add_solid(maker: &mut Maker<'_>, basin: &Basin, inner: &[At], outer: &[At]) {
 /// none.
 pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
     let site = Site::of(tile.id());
-    let is_here = |basin: &&Basin| {
-        basin
-            .corners
-            .first()
-            .is_some_and(|corner| (0.0..1.0).contains(&corner.u) && (0.0..1.0).contains(&corner.v))
-    };
+    let is_here = |basin: &&Basin| basin.begins_here();
     let mut basins = tile.basins().iter().filter(is_here).peekable();
     let first = basins.peek()?;
     let corner = first.corners.first()?;
@@ -570,6 +645,25 @@ mod tests {
             let normals = mesh.solid.normals.iter();
             assert!(normals.flatten().all(|part| part.is_finite()));
         }
+    }
+
+    #[test]
+    fn a_fountain_comes_up_where_there_is_most_room() {
+        assert!(fountains_of(&with_pool(100.0, BasinKind::Pool)).is_empty());
+        let tile = with_pool(100.0, BasinKind::Fountain);
+        let [fountain] = fountains_of(&tile)[..] else {
+            panic!("not one fountain");
+        };
+        assert!((fountain.room_m - 2.5).abs() < 0.05, "{fountain:?}");
+        let bounds = tile.id().bounds();
+        let at = [
+            (fountain.place.longitude_rad - bounds.west_rad) / bounds.width_rad(),
+            (fountain.place.latitude_rad - bounds.south_rad) / bounds.height_rad(),
+        ];
+        let footing = tile.basins()[0].footing_at(&Site::of(tile.id()), at[0], at[1]);
+        assert_eq!(footing.unwrap().water_m, Some(fountain.place.height_m));
+        // The neighbour it reaches into leaves it to the tile it begins in.
+        assert!(fountains_of(&with_pool(-4.0, BasinKind::Fountain)).is_empty());
     }
 
     #[test]
