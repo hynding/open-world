@@ -294,6 +294,11 @@ impl PlayControls {
         self.carried_rad = heading_rad;
     }
 
+    /// Lets go of every key and button that is held.
+    pub fn let_go(&mut self) {
+        self.held = Held::default();
+    }
+
     /// The camera the controls turn.
     pub fn rig(&self) -> &CameraRig {
         &self.rig

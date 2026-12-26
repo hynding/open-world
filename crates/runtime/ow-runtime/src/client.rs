@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Devices, Moment, Steering};
+use crate::devices::{Device, Devices, Moment, Steering};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::seats::{aboard, sits_on};
 use crate::{ClientPorts, OriginTracker, Presenter};
@@ -78,6 +78,8 @@ pub struct ClientContext<'a> {
     pub steering: Steering,
     /// What to draw over the scene for a touch screen.
     pub on_screen: &'a [PlacedWidget],
+    /// What the player last used to play.
+    pub device: Device,
     /// The size of the drawing area.
     pub viewport: Viewport,
     /// Real seconds since the previous frame.
@@ -92,9 +94,24 @@ pub struct ClientContext<'a> {
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
+    picturing: &'a mut bool,
+    /// Whether the server is in this process, and waits when asked to.
+    can_wait: bool,
 }
 
 impl ClientContext<'_> {
+    /// Says for this frame that the player is taking pictures. A world this
+    /// process keeps by itself waits meanwhile; returns whether it does.
+    pub fn take_pictures(&mut self) -> bool {
+        *self.picturing = true;
+        self.can_wait
+    }
+
+    /// Whether the world would wait for someone taking pictures.
+    pub fn world_can_wait(&self) -> bool {
+        self.can_wait
+    }
+
     /// How many seconds after what the server last said of this player
     /// the moment being drawn is, negative if it is before it: the moment
     /// this player is drawn at with `own`, and everyone else's without.
@@ -244,6 +261,8 @@ pub struct Client {
     exit_requested: bool,
     save_requested: bool,
     server_chosen: Option<usize>,
+    picturing: bool,
+    can_wait: bool,
 }
 
 impl Client {
@@ -275,6 +294,8 @@ impl Client {
             exit_requested: false,
             save_requested: false,
             server_chosen: None,
+            picturing: false,
+            can_wait: false,
         }
     }
 
@@ -675,11 +696,28 @@ impl Client {
         }
     }
 
+    /// Says whether the world is kept by this process alone, so that it can
+    /// wait while the player takes pictures.
+    pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
+        self.can_wait = can_wait;
+    }
+
+    /// Whether the world waits, because the player is taking pictures of it.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.picturing && self.can_wait
+    }
+
     /// Runs one frame: receive, present, then every module in order.
     pub fn frame(&mut self, elapsed_seconds: f64) {
         let span = self.ports.telemetry.begin_span("client.receive");
         self.receive();
-        if self.view.updates() > 0 {
+        // A world that waits is drawn as it was, with nothing on its way.
+        let world_seconds = if self.is_waiting() {
+            0.0
+        } else {
+            elapsed_seconds
+        };
+        if self.view.updates() > 0 && !self.is_waiting() {
             self.view.advance(elapsed_seconds);
             let own = self.status.as_ref().and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
@@ -704,7 +742,7 @@ impl Client {
                     .find(|entity| entity.id == own)
             })
             .map(|entity| entity.transform.translation);
-        self.presenter.look_from(eye, elapsed_seconds);
+        self.presenter.look_from(eye, world_seconds);
         if let Err(error) = self
             .presenter
             .sync(&self.snapshot, self.ports.render.as_mut())
@@ -718,7 +756,7 @@ impl Client {
         self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
-        let moment = Moment::of(self.status.as_ref(), viewport);
+        let moment = Moment::of(self.status.as_ref(), viewport, self.picturing);
         let (input, steering) = self.devices.read(&input, &moment, elapsed_seconds);
         let on_screen = self.devices.widgets(&moment);
         let reworded = self
@@ -745,8 +783,12 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            picturing,
+            can_wait,
+            devices,
             ..
         } = self;
+        *picturing = false;
         let seen_tick = view.drawn_tick();
         let mut context = ClientContext {
             ports,
@@ -771,6 +813,9 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
+            picturing,
+            can_wait: *can_wait,
+            device: devices.using(),
         };
         if !*started {
             *started = true;

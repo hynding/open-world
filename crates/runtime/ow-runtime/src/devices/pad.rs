@@ -61,7 +61,7 @@ fn key_for(button: GamepadButton, way: Way) -> Option<Key> {
         (GamepadButton::DpadLeft, _) => Key::Comma,
         (GamepadButton::DpadRight, _) => Key::Period,
         (GamepadButton::Start, _) => Key::M,
-        (GamepadButton::Select, _) => Key::L,
+        (GamepadButton::Select, _) => Key::P,
         (GamepadButton::LeftStick, _) => return None,
     })
 }
@@ -266,7 +266,7 @@ impl Pad {
                 }
                 Some(way) => key_for(button, way),
                 // Only a camera: the buttons that show things still do.
-                None => key_for(button, Way::Plane).filter(|key| matches!(key, Key::M | Key::L)),
+                None => key_for(button, Way::Plane).filter(|key| matches!(key, Key::M)),
             };
             if button == GamepadButton::LeftStick {
                 self.sprinting = true;

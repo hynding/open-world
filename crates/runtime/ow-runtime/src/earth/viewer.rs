@@ -3,6 +3,7 @@
 use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::{Lit, StreetLamps};
+use crate::earth::photo::{Asked, Photo};
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
@@ -329,6 +330,8 @@ struct Play {
     /// Who the log was last told can be seen on neighbouring servers:
     /// each name with its server.
     across_told: Vec<(String, String)>,
+    /// The camera the player takes pictures with, while they do.
+    photo: Option<Photo>,
 }
 
 impl Play {
@@ -440,6 +443,7 @@ impl EarthViewer {
                 talk: (0, 0.0),
                 session_told: (false, 0, false),
                 across_told: Vec::new(),
+                photo: None,
                 money_cents: None,
             }),
             camera: FlyCamera::new(config.start),
@@ -679,25 +683,7 @@ impl EarthViewer {
                 });
             widgets.extend(place_names(others.chain(across), view, viewport));
         }
-        let credits: Vec<&str> = [
-            self.terrain.as_ref().and_then(TerrainLayer::attribution),
-            self.built.as_ref().and_then(BuiltLayer::attribution),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|credit| !credit.is_empty())
-        .collect();
-        if !credits.is_empty() {
-            widgets.push(PlacedWidget {
-                anchor: Anchor::BottomLeft,
-                offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
-                widget: Widget::Text {
-                    text: credits.join(" | "),
-                    size_px: CREDIT_TEXT_PX,
-                    color: [1.0, 1.0, 1.0, 0.85],
-                },
-            });
-        }
+        widgets.extend(self.credits());
         if let (Some(play), Some(status)) = (&self.play, status) {
             // News shows for a moment even with a way being followed.
             let guidance = match &play.guide {
@@ -721,6 +707,27 @@ impl EarthViewer {
         UiFrame { widgets }
     }
 
+    /// Whom the map is owed to, which every picture of it shows.
+    fn credits(&self) -> Option<PlacedWidget> {
+        let credits: Vec<&str> = [
+            self.terrain.as_ref().and_then(TerrainLayer::attribution),
+            self.built.as_ref().and_then(BuiltLayer::attribution),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|credit| !credit.is_empty())
+        .collect();
+        (!credits.is_empty()).then(|| PlacedWidget {
+            anchor: Anchor::BottomLeft,
+            offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
+            widget: Widget::Text {
+                text: credits.join(" | "),
+                size_px: CREDIT_TEXT_PX,
+                color: [1.0, 1.0, 1.0, 0.85],
+            },
+        })
+    }
+
     /// True while the keys steer a character rather than the camera.
     pub fn is_playing(&self) -> bool {
         self.play.is_some()
@@ -737,8 +744,15 @@ impl EarthViewer {
             play.sound
                 .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
         }
-        play.controls.steer(context.steering);
-        let input = play.controls.handle(context.input, context.elapsed_seconds);
+        // While pictures are taken the camera has the controls, and the
+        // player stands as they were.
+        let input = if play.photo.is_some() {
+            play.controls.let_go();
+            play.controls.handle(&[], 0.0)
+        } else {
+            play.controls.steer(context.steering);
+            play.controls.handle(context.input, context.elapsed_seconds)
+        };
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
             context.say(&text);
@@ -864,8 +878,13 @@ impl EarthViewer {
         };
         if status.world_seconds > 0.0 {
             // The server keeps the clock and the weather; the sky shows them.
-            self.sky
-                .set_time(WorldTime::from_unix_seconds(status.world_seconds));
+            self.sky.set_time(WorldTime::from_unix_seconds(
+                status.world_seconds
+                    + play
+                        .photo
+                        .as_ref()
+                        .map_or(0.0, |photo| photo.hours * 3600.0),
+            ));
             self.sky.set_weather(Some(status.weather));
         }
         let followed = status.follow.and_then(|id| {
@@ -1068,6 +1087,47 @@ impl EarthViewer {
                 heading_rad,
                 pitch_rad,
             });
+        }
+        let taking = Self::pressed(context.input, Key::P)
+            && play.photo.is_none()
+            && !play.controls.is_typing()
+            && status.panel.is_empty()
+            && !self.map_on;
+        if taking {
+            play.photo = Some(Photo::from_view(self.camera.pose()));
+        } else if let Some(photo) = &mut play.photo {
+            let asked = photo.frame(
+                context.input,
+                context.steering,
+                context.elapsed_seconds,
+                followed.transform.translation,
+                &ground_m,
+            );
+            self.camera.set_pose(photo.pose);
+            self.camera.set_lens(Some((photo.lens_rad, photo.lean_rad)));
+            match asked {
+                Asked::Nothing => {}
+                Asked::Picture => {
+                    let hour = Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours;
+                    let words = match context.ports.render.take_picture(&photo.name(hour)) {
+                        Ok(place) => format!("The picture goes to {place}"),
+                        Err(error) => format!("No picture was taken: {error}"),
+                    };
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!("play: {words}"),
+                    );
+                    photo.say(words);
+                }
+                Asked::Leave => {
+                    play.photo = None;
+                    self.camera.set_lens(None);
+                }
+            }
+        }
+        if play.photo.is_some() {
+            context.take_pictures();
         }
         if play.hud.map_is_due() {
             let cars = play.cars_on_map(context.snapshot, followed.id);
@@ -1322,7 +1382,7 @@ impl ClientModule for EarthViewer {
         let typing = self
             .play
             .as_ref()
-            .is_some_and(|play| play.controls.is_typing());
+            .is_some_and(|play| play.controls.is_typing() || play.photo.is_some());
         let list_open = self.play.is_some()
             && context
                 .status
@@ -1405,7 +1465,10 @@ impl ClientModule for EarthViewer {
             self.camera.advance(context.elapsed_seconds, ground);
         }
         let looking = match &self.play {
-            Some(play) => play.controls.is_looking(),
+            Some(play) => play
+                .photo
+                .as_ref()
+                .map_or(play.controls.is_looking(), Photo::is_looking),
             None => self.camera.is_looking(),
         };
         if looking != self.pointer_captured {
@@ -1512,15 +1575,30 @@ impl ClientModule for EarthViewer {
         if let Some(play) = &mut self.play {
             play.hud.set_crowded(!context.on_screen.is_empty());
         }
-        let mut interface = self.interface(
-            &view,
-            context.viewport,
-            place.height_m - ground.unwrap_or(0.0),
-            context.status,
-            context.session,
-            context.snapshot,
-        );
-        interface.widgets.extend_from_slice(context.on_screen);
+        let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
+        let interface = if let Some(photo) = picturing {
+            let place = self.camera.pose().position;
+            let hour = context.status.map_or(0.0, |status| {
+                Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours
+            });
+            let mut widgets: Vec<PlacedWidget> = self.credits().into_iter().collect();
+            widgets.extend(photo.widgets(hour, context.world_can_wait(), context.device));
+            if !photo.is_taking() {
+                widgets.extend_from_slice(context.on_screen);
+            }
+            UiFrame { widgets }
+        } else {
+            let mut interface = self.interface(
+                &view,
+                context.viewport,
+                place.height_m - ground.unwrap_or(0.0),
+                context.status,
+                context.session,
+                context.snapshot,
+            );
+            interface.widgets.extend_from_slice(context.on_screen);
+            interface
+        };
         let _ = context.ports.ui.submit(interface);
         context.ports.telemetry.end_span(span);
         let light = self
@@ -1590,7 +1668,12 @@ impl ClientModule for EarthViewer {
         );
         let indoors = self.indoors(eye);
         let opened = self.lamps.eye_opens(indoors, &light, elapsed);
-        let exposure_ev100 = light.exposure_ev100 - opened;
+        let stops = self
+            .play
+            .as_ref()
+            .and_then(|play| play.photo.as_ref())
+            .map_or(0.0, |photo| photo.stops);
+        let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
         context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
     }
 }

@@ -90,6 +90,9 @@ pub struct FlyCamera {
     /// What sticks and drags ask for in the step to come.
     steering: Steering,
     near_cap_m: Option<f64>,
+    /// How much it sees from top to bottom and how far it leans to the
+    /// right, in radians.
+    lens: (f64, f64),
 }
 
 impl FlyCamera {
@@ -103,6 +106,7 @@ impl FlyCamera {
             pinched: 1.0,
             steering: Steering::default(),
             near_cap_m: None,
+            lens: (FOV_Y_RAD, 0.0),
         };
         camera.set_pose(pose);
         camera
@@ -125,6 +129,15 @@ impl FlyCamera {
             heading_rad: wrap_angle(finite(pose.heading_rad, 0.0)),
             pitch_rad: finite(pose.pitch_rad, 0.0).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD),
         };
+    }
+
+    /// Sets another lens than the usual one, as how much is seen from top to
+    /// bottom and how far the camera leans to the right, both in radians, or
+    /// the usual one again.
+    pub fn set_lens(&mut self, lens: Option<(f64, f64)>) {
+        self.lens = lens
+            .filter(|(seen, lean)| *seen > 0.0 && *seen < 3.0 && lean.is_finite())
+            .unwrap_or((FOV_Y_RAD, 0.0));
     }
 
     /// Keeps the near plane no farther than `cap_m` metres, however high
@@ -288,7 +301,7 @@ impl FlyCamera {
             position: self.eye(),
             forward,
             up: frame.up,
-            fov_y_rad: FOV_Y_RAD,
+            fov_y_rad: self.lens.0,
             aspect_ratio: f64::from(viewport.aspect_ratio()),
             viewport_height_px: f64::from(viewport.height_px.max(1)),
         }
@@ -310,11 +323,17 @@ impl FlyCamera {
         let far = ((horizon_distance_m(height.max(0.0)) + horizon_distance_m(TALLEST_GROUND_M))
             * FAR_MARGIN)
             .min((height + 2.0 * MEAN_RADIUS_M) * FAR_MARGIN);
+        let right = forward
+            .cross(frame.up)
+            .try_normalize()
+            .unwrap_or(frame.east);
+        let (sin, cos) = self.lens.1.sin_cos();
+        let up = right.cross(forward) * cos + right * sin;
         CameraDesc {
             transform: Transform::from_translation(eye)
-                .looking_at(eye + forward * near.max(1.0) * 1_000.0, frame.up.as_vec3()),
+                .looking_at(eye + forward * near.max(1.0) * 1_000.0, up.as_vec3()),
             projection: Projection::Perspective {
-                fov_y_rad: FOV_Y_RAD as f32,
+                fov_y_rad: self.lens.0 as f32,
                 near_m: near as f32,
                 far_m: far as f32,
             },

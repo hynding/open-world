@@ -57,16 +57,34 @@ pub(crate) struct Moment<'a> {
     pub(crate) panel: &'a [String],
     /// The size of the drawing area.
     pub(crate) viewport: Viewport,
+    /// Whether the player is taking pictures.
+    pub(crate) picturing: bool,
 }
 
 impl<'a> Moment<'a> {
     /// The moment a status and a drawing area describe.
-    pub(crate) fn of(status: Option<&'a PlayerStatus>, viewport: Viewport) -> Self {
+    pub(crate) fn of(
+        status: Option<&'a PlayerStatus>,
+        viewport: Viewport,
+        picturing: bool,
+    ) -> Self {
+        if picturing {
+            // The camera goes about like someone on foot, whatever the
+            // player is in, and nothing is offered.
+            return Self {
+                activity: Some(PlayerActivity::OnFoot),
+                prompt: "",
+                panel: &[],
+                viewport,
+                picturing,
+            };
+        }
         Self {
             activity: status.map(|status| status.activity),
             prompt: status.map_or("", |status| status.prompt.as_str()),
             panel: status.map_or(&[], |status| status.panel.as_slice()),
             viewport,
+            picturing,
         }
     }
 
@@ -284,7 +302,7 @@ impl Devices {
         if self.using == Device::Keyboard {
             return None;
         }
-        let moment = Moment::of(Some(status), viewport);
+        let moment = Moment::of(Some(status), viewport, false);
         let name = |key: Key| match self.using {
             Device::Keyboard => None,
             Device::Gamepad => pad::name_of(key, &moment).map(str::to_owned),
@@ -357,7 +375,7 @@ mod tests {
         status: &PlayerStatus,
         input: &[InputEvent],
     ) -> (Vec<InputEvent>, Steering) {
-        let moment = Moment::of(Some(status), Viewport::default());
+        let moment = Moment::of(Some(status), Viewport::default(), false);
         devices.read(input, &moment, 0.1)
     }
 
@@ -525,7 +543,7 @@ mod tests {
         read(&mut devices, &near, &[key(Key::W, true)]);
         assert_eq!(devices.using(), Device::Keyboard);
         assert_eq!(
-            devices.widgets(&Moment::of(Some(&near), Viewport::default())),
+            devices.widgets(&Moment::of(Some(&near), Viewport::default(), false)),
             vec![]
         );
     }
@@ -581,7 +599,7 @@ mod tests {
             &[jump, touch(3, TouchPhase::Ended, 1_210.0, 650.0)],
         );
         assert_eq!(keys, vec![key(Key::Space, true), key(Key::Space, false)]);
-        let shown = devices.widgets(&Moment::of(Some(&walking), Viewport::default()));
+        let shown = devices.widgets(&Moment::of(Some(&walking), Viewport::default(), false));
         assert!(shown.len() > 10);
     }
 
@@ -608,7 +626,7 @@ mod tests {
     #[test]
     fn a_camera_of_its_own_is_pulled_and_pinched() {
         let mut devices = Devices::new(true);
-        let moment = Moment::of(None, Viewport::default());
+        let moment = Moment::of(None, Viewport::default(), false);
         let start = |id, x| touch(id, TouchPhase::Started, x, 360.0);
         let to = |id, x| touch(id, TouchPhase::Moved, x, 360.0);
         devices.read(&[start(1, 600.0)], &moment, 0.1);
@@ -633,5 +651,36 @@ mod tests {
         let (keys, steering) = read(&mut devices, &walking, &[away]);
         assert_eq!(keys, vec![away, key(Key::Space, false)]);
         assert_eq!(steering, Steering::default());
+    }
+
+    #[test]
+    fn a_player_taking_pictures_has_the_controls_of_a_camera() {
+        let driving = status(PlayerActivity::Driving, "Press 3 to fill it up", &[]);
+        let moment = Moment::of(Some(&driving), Viewport::default(), true);
+        let mut devices = Devices::new(true);
+        let labels: Vec<String> = devices
+            .widgets(&moment)
+            .into_iter()
+            .filter_map(|placed| match placed.widget {
+                ow_port_ui::Widget::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        for wanted in ["Take", "Closer", "Leave"] {
+            assert!(labels.iter().any(|label| label == wanted), "{labels:?}");
+        }
+        assert!(!labels.iter().any(|label| label == "Brake"), "{labels:?}");
+        // The triggers of a gamepad change the lens, not the car's speed.
+        let pulled = InputEvent::GamepadAxis {
+            gamepad: 0,
+            axis: GamepadAxis::RightTrigger,
+            value: 1.0,
+        };
+        let (keys, steering) = devices.read(&[pulled], &moment, 0.02);
+        assert!(keys.contains(&InputEvent::Key {
+            key: Key::R,
+            pressed: true
+        }));
+        assert_eq!(steering.forward, 0.0);
     }
 }

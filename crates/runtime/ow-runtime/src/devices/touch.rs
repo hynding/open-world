@@ -53,6 +53,17 @@ const OFFERED: usize = 7;
 /// radius, in logical pixels.
 const TOP: (f32, f32, f32) = (104.0, 60.0, 25.0);
 
+/// What the right thumb has to press while taking pictures.
+const PICTURING: &[(&str, Key)] = &[
+    ("Take", Key::Space),
+    ("Closer", Key::R),
+    ("Wider", Key::X),
+    ("Up", Key::E),
+    ("Down", Key::Q),
+    ("Lighter", Key::I),
+    ("Darker", Key::B),
+];
+
 /// One button on the screen.
 #[derive(Debug, Clone, PartialEq)]
 struct Button {
@@ -151,12 +162,20 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
-    let mut buttons = if activity == PlayerActivity::Driving {
+    let mut buttons = if moment.picturing {
+        top(&[
+            ("Leave", Key::P),
+            ("Reset", Key::Digit0),
+            ("Earlier", Key::Comma),
+            ("Later", Key::Period),
+        ])
+    } else if activity == PlayerActivity::Driving {
         top(&[
             ("Bag", Key::I),
             ("Map", Key::M),
             ("View", Key::V),
             ("Radio", Key::Period),
+            ("Photo", Key::P),
         ])
     } else {
         top(&[
@@ -164,6 +183,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Map", Key::M),
             ("View", Key::V),
             ("Talk", Key::B),
+            ("Photo", Key::P),
         ])
     };
     let mut place = |slot: usize, label: &str, key: Key| {
@@ -178,7 +198,12 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             });
         }
     };
-    for (slot, (label, key)) in thumb(activity).iter().enumerate() {
+    let thumb = if moment.picturing {
+        PICTURING
+    } else {
+        thumb(activity)
+    };
+    for (slot, (label, key)) in thumb.iter().enumerate() {
         place(slot, label, *key);
     }
     if let Some(key) = moment.offered()

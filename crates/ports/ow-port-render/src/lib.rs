@@ -119,6 +119,13 @@ pub trait RenderPort: Send {
     /// local zero. The core moves it to stay near the camera.
     fn set_origin(&mut self, origin: DVec3);
 
+    /// Keeps the next frame drawn, with whatever interface is over it, as a
+    /// picture for the player. `name` has no folder and no ending, and holds
+    /// letters, digits, `.`, `-` and `_`; the adapter adds what it needs to
+    /// and never writes over another picture. Returns words for where the
+    /// picture goes, which it reaches a few frames later.
+    fn take_picture(&mut self, name: &str) -> Result<String, RenderError>;
+
     /// Counts of live resources, for budgets and tests.
     fn stats(&self) -> RenderStats;
 }

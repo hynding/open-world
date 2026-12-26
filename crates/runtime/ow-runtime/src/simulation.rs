@@ -29,9 +29,11 @@ impl Simulation {
         client_ports.net = Box::new(client_net);
         let server = Server::new(server_ports, tick_rate_hz);
         let fixed_step = FixedStep::new(server.clock().step_seconds());
+        let mut client = Client::new(client_ports);
+        client.set_can_wait(true);
         Self {
             server: Some(server),
-            client: Some(Client::new(client_ports)),
+            client: Some(client),
             fixed_step,
             saves: None,
         }
@@ -134,10 +136,12 @@ impl Simulation {
     }
 
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
-    /// as are due, then one client frame.
+    /// as are due, then one client frame. While the player of a world of
+    /// their own takes pictures, no ticks are.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
         let ticks = self.fixed_step.update(elapsed_seconds);
-        if let Some(server) = &mut self.server {
+        let waits = self.client.as_ref().is_some_and(Client::is_waiting);
+        if let Some(server) = self.server.as_mut().filter(|_| !waits) {
             for _ in 0..ticks {
                 server.tick();
             }
@@ -265,5 +269,49 @@ mod tests {
         assert!(nowhere[0].contains("nowhere"), "{nowhere:?}");
         let guest = played(Simulation::remote_client(ClientPorts::null()), None);
         assert!(guest[0].contains("server keeps"), "{guest:?}");
+    }
+
+    /// A client that takes pictures for some of its frames.
+    struct Pictures {
+        frames: std::ops::Range<u32>,
+        at: u32,
+    }
+
+    impl ClientModule for Pictures {
+        fn name(&self) -> &str {
+            "pictures"
+        }
+        fn frame(&mut self, context: &mut ClientContext<'_>) {
+            self.at += 1;
+            if self.frames.contains(&self.at) {
+                assert!(context.take_pictures());
+            }
+        }
+    }
+
+    #[test]
+    fn a_world_of_ones_own_waits_while_pictures_are_taken() {
+        let mut simulation =
+            Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+        if let Some(client) = simulation.client_mut() {
+            client.add_module(Box::new(Pictures {
+                frames: 10..20,
+                at: 0,
+            }));
+        }
+        let mut ticks = Vec::new();
+        for _ in 0..30 {
+            simulation.advance(1.0 / 60.0);
+            ticks.push(
+                simulation
+                    .server()
+                    .map_or(0, |server| server.clock().tick().0),
+            );
+        }
+        // It stops the frame after it is asked to, and goes on where it was
+        // without making up for the time.
+        assert_eq!(ticks[9], ticks[18]);
+        assert!(ticks[8] < ticks[9] && ticks[18] < ticks[20]);
+        assert!(ticks[29] <= ticks[18] + 12, "{ticks:?}");
     }
 }

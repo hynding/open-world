@@ -4,8 +4,8 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, Grain, InstanceDesc, InstanceHandle, LightDesc, LightKind,
-    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort, Ripple,
-    SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
+    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
+    RenderPort, Ripple, SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -340,6 +340,18 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
         Ok(())
+    });
+
+    report.check("a picture is taken, or the adapter says it cannot", || {
+        let before = port.stats();
+        match port.take_picture("conformance_34.0_-118.5_1200") {
+            Ok(place) if place.trim().is_empty() => {
+                return Err("take_picture did not say where the picture goes".to_owned());
+            }
+            Ok(_) | Err(RenderError::Unsupported(_)) => {}
+            Err(other) => return Err(format!("take_picture failed: {other}")),
+        }
+        ensure_eq(port.stats(), before, "what is live after a picture")
     });
 
     report.check("many handles stay distinct", || {

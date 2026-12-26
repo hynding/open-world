@@ -16,6 +16,7 @@ mod hearing;
 mod labels;
 mod lamps;
 mod landmarks;
+mod photo;
 mod rain;
 mod sky;
 mod terrain;

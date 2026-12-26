@@ -20,6 +20,7 @@ pub struct NullRender {
     lights: BTreeMap<LightHandle, LightDesc>,
     camera: CameraDesc,
     environment: EnvironmentDesc,
+    pictures: Vec<String>,
     sea: SeaDesc,
     origin: DVec3,
 }
@@ -205,6 +206,11 @@ impl RenderPort for NullRender {
 
     fn set_origin(&mut self, origin: DVec3) {
         self.origin = origin;
+    }
+
+    fn take_picture(&mut self, name: &str) -> Result<String, RenderError> {
+        self.pictures.push(name.to_owned());
+        Ok("nowhere".to_owned())
     }
 
     fn stats(&self) -> RenderStats {
