@@ -19,7 +19,7 @@ use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
-    LayerStats, Moment, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
+    LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
@@ -195,7 +195,8 @@ impl EarthViewerConfig {
 ///
 /// Controls: W, A, S and D fly, E and Q rise and sink, a held pointer
 /// button or the arrow keys look around, the wheel changes height, Shift
-/// flies faster, M opens and closes the map view, L shows and hides place
+/// flies faster, M opens and closes the map view, a click in it puts a pin in or takes
+/// one out, K puts one in under the camera or the player, L shows and hides place
 /// names, Tab starts or stops the tour and Escape closes the application.
 ///
 /// When playing, the movement keys belong to the character instead; see
@@ -214,6 +215,9 @@ pub struct EarthViewer {
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
+    pins: Pins,
+    /// What to say about the pins when nobody plays, and for how many frames.
+    pins_said: (String, u32),
     /// True until the first view has loaded or the player moves: the
     /// camera keeps returning to its starting height, so that a start at
     /// street level is not left hanging where coarse early terrain pushed it.
@@ -505,6 +509,8 @@ impl EarthViewer {
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
+            pins: Pins::default(),
+            pins_said: (String::new(), 0),
             holding_start_height: true,
             settled_at: None,
             tile_memory_bytes: 0,
@@ -767,6 +773,20 @@ impl EarthViewer {
                     Some((name.as_str(), drawn.transform.translation))
                 });
             placed.extend(place_names(others.chain(across), view, viewport));
+        }
+        if (self.map_on || self.labels_on) && !list_open && !in_room {
+            placed.extend(self.pins.widgets(view, viewport));
+        }
+        if self.play.is_none() {
+            // While someone plays it is among what they are told.
+            let words = if self.pins_said.1 > 0 {
+                self.pins_said.0.clone()
+            } else if self.map_on {
+                self.pins.measure()
+            } else {
+                String::new()
+            };
+            widgets.extend((!words.is_empty()).then(|| Hud::told(words)));
         }
         placed.extend(self.credits());
         if let (Some(play), Some(status)) = (&self.play, status) {
@@ -1111,10 +1131,10 @@ impl EarthViewer {
         let driving = status.activity.in_vehicle();
         let mut replan = false;
         if let Some(query) = play.controls.take_search() {
-            let found = self
-                .built
-                .as_ref()
-                .and_then(|built| find(&query, built.labels(), built.signs(), place));
+            let pins = self.pins.signs();
+            let labels = self.built.iter().flat_map(BuiltLayer::labels);
+            let signs = self.built.iter().flat_map(BuiltLayer::signs);
+            let found = find(&query, labels, signs.chain(&pins), place);
             play.notice = (String::new(), 0);
             match found {
                 Some((name, target)) => {
@@ -1184,6 +1204,19 @@ impl EarthViewer {
         self.camera
             .set_near_cap((!self.map_on).then_some(FOLLOW_NEAR_M));
         if self.map_on {
+            // It stays over the player, from as high as the wheel or two
+            // fingers ask for.
+            let nearer: Vec<InputEvent> = context
+                .input
+                .iter()
+                .filter(|event| {
+                    matches!(event, InputEvent::Scroll { .. } | InputEvent::Pinch { .. })
+                })
+                .copied()
+                .collect();
+            self.camera.apply_input(&nearer);
+            self.camera
+                .advance(0.0, ground_m(place.latitude_rad, place.longitude_rad));
             let mut pose = self.camera.pose();
             pose.position.latitude_rad = place.latitude_rad;
             pose.position.longitude_rad = place.longitude_rad;
@@ -1541,6 +1574,53 @@ impl EarthViewer {
         was_open
     }
 
+    /// Puts pins in the map and takes them out.
+    fn step_pins(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        self.pins_said.1 = self.pins_said.1.saturating_sub(1);
+        let ground_m = |latitude_rad: f64, longitude_rad: f64| {
+            self.terrain
+                .as_ref()?
+                .ground_height_m(latitude_rad, longitude_rad)
+        };
+        let open = self.map_on && !busy && context.session.board.is_empty();
+        let clicked = self.pins.follow(
+            context.input,
+            open,
+            &self.camera.view(context.viewport),
+            context.viewport,
+            &ground_m,
+        );
+        let here = (Self::pressed(context.input, Key::K) && !busy).then(|| {
+            let under = self
+                .play
+                .as_ref()
+                .and_then(|play| play.followed)
+                .unwrap_or(self.camera.pose().position);
+            let (latitude, longitude) = (under.latitude_rad, under.longitude_rad);
+            self.pins.add(Geodetic::new(
+                latitude,
+                longitude,
+                ground_m(latitude, longitude).unwrap_or(0.0),
+            ))
+        });
+        let Some(came) = clicked.or(here) else {
+            return;
+        };
+        let mut words = came.words();
+        let measure = self.pins.measure();
+        if !measure.is_empty() {
+            words = format!("{words}. {measure}");
+        }
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "earth_viewer", &format!("map: {words}"));
+        match &mut self.play {
+            Some(play) => play.notice = (words, NOTICE_FRAMES),
+            None => self.pins_said = (words, NOTICE_FRAMES),
+        }
+    }
+
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
         input
             .iter()
@@ -1630,6 +1710,7 @@ impl ClientModule for EarthViewer {
         if Self::pressed(context.input, Key::L) && !typing {
             self.labels_on = !self.labels_on;
         }
+        self.step_pins(context, typing);
         if !context.session.board.is_empty()
             && self.menu.is_none()
             && let Some(number) = context.input.iter().find_map(|event| match event {

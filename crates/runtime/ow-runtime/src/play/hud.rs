@@ -36,6 +36,9 @@ const PLAYER: [u8; 4] = [255, 255, 255, 255];
 const WAY: [u8; 4] = [40, 210, 255, 255];
 /// How wide a character of the HUD's text is, as a share of its size.
 const GLYPH_WIDTH_SHARE: f32 = 0.58;
+/// How much room there is right of the middle for what the player is told, in
+/// logical pixels.
+const TOLD_ROOM_PX: f32 = 420.0;
 /// A prompt longer than this is split at its sentences, in characters.
 const PROMPT_LINE_CHARS: usize = 44;
 /// The height of a line of an open list, in logical pixels.
@@ -528,6 +531,21 @@ impl Hud {
         })
     }
 
+    /// Something the player is told, at the top from the middle on, a line down so that
+    /// it clears the money. What is too long for that starts further left.
+    pub fn told(words: String) -> PlacedWidget {
+        let width = words.chars().count() as f32 * TEXT_PX * GLYPH_WIDTH_SHARE;
+        PlacedWidget {
+            anchor: Anchor::TopCenter,
+            offset_px: [(TOLD_ROOM_PX - width).min(0.0), MARGIN_PX + TEXT_PX + 12.0],
+            widget: Widget::Text {
+                text: words,
+                size_px: TEXT_PX,
+                color: WHITE,
+            },
+        }
+    }
+
     /// The widgets of an open list: a heading, what was said, and the choices.
     pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
         let top_px = if self.crowded {
@@ -640,13 +658,7 @@ impl Hud {
             None => guidance.to_owned(),
         };
         if !finding.is_empty() {
-            widgets.push(text(
-                Anchor::TopCenter,
-                [0.0, MARGIN_PX + TEXT_PX + 12.0],
-                finding,
-                TEXT_PX,
-                WHITE,
-            ));
+            widgets.push(Self::told(finding));
         }
 
         // Money, top right.
