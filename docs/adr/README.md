@@ -166,3 +166,4 @@ core crate, and any exception to the engineering standards.
 | [0209](0209-who-turns-is-told-apart-from-how-cars-look.md) | Who signals a turn is told in the player's status |
 | [0210](0210-umbrellas-are-the-clients-own.md) | Umbrellas are put up by the client |
 | [0211](0211-a-ridden-skateboard-stays-in-the-bag.md) | A skateboard that is ridden stays in the bag |
+| [0212](0212-the-client-decides-what-is-read-aloud.md) | The client decides what is read aloud |

@@ -26,4 +26,4 @@ pub use system::{
     ScriptSamples, check_dialogue, check_nav, check_platform, check_script, check_script_runs,
     check_task, check_telemetry,
 };
-pub use voice::{check_echo, check_microphone, check_voice_codec};
+pub use voice::{check_echo, check_microphone, check_narrator, check_voice_codec};

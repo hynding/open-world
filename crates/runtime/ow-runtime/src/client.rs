@@ -1,6 +1,7 @@
 //! The client half: it receives snapshots and presents them.
 
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Steering};
+use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::seats::{aboard, sits_on};
 use crate::settings::SettingsKeeper;
@@ -286,6 +287,7 @@ pub struct Client {
     can_wait: bool,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
+    narrator: Narrator,
 }
 
 impl Client {
@@ -322,6 +324,7 @@ impl Client {
             can_wait: false,
             settings: Settings::default(),
             settings_keeper: None,
+            narrator: Narrator::default(),
         }
     }
 
@@ -857,6 +860,7 @@ impl Client {
             devices,
             settings,
             settings_keeper,
+            narrator,
             ..
         } = self;
         let seen_tick = view.drawn_tick();
@@ -908,6 +912,34 @@ impl Client {
                 .ports
                 .telemetry
                 .log(Severity::Warning, "settings", &problem);
+        }
+        let told = Told {
+            list: if !context.aside.list.is_empty() {
+                &context.aside.list
+            } else if let Some(status) = context.status.filter(|status| !status.panel.is_empty()) {
+                &status.panel
+            } else {
+                &context.session.board
+            },
+            at_line,
+            session: context.session,
+            status: context.status,
+            pressed: input
+                .iter()
+                .any(|event| matches!(event, InputEvent::Key { pressed: true, .. })),
+        };
+        let mute = narrator.frame(
+            &told,
+            context.settings,
+            elapsed_seconds,
+            context.ports.narrator.as_mut(),
+        );
+        if let Some(why) = mute {
+            context.ports.telemetry.log(
+                Severity::Warning,
+                "narrator",
+                &format!("nothing can be read aloud: {why}"),
+            );
         }
         context
             .ports

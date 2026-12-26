@@ -22,6 +22,7 @@ mod helicopter_mesh;
 mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
+mod narrator;
 mod origin;
 mod pieces;
 pub mod play;

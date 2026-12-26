@@ -1,7 +1,8 @@
 //! The settings as lists to choose from, like every other list in the game.
 
 use super::{
-    ACTIONS, LOOK_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG, VOLUME_PERCENT, after, percent,
+    ACTIONS, LOOK_PERCENT, NARRATOR_PERCENT, Settings, TEXT_PERCENT, Units, VIEW_DEG,
+    VOLUME_PERCENT, after, percent,
 };
 use ow_port_platform::Key;
 
@@ -78,6 +79,11 @@ impl Menu {
                     "Controls".to_owned(),
                     "Keys".to_owned(),
                     "Set everything back".to_owned(),
+                    match settings.narration_percent {
+                        0 => "Read aloud: off".to_owned(),
+                        100 => "Read aloud: on".to_owned(),
+                        percent => format!("Read aloud: at {percent}% speed"),
+                    },
                 ],
             ),
             Page::Screen => (
@@ -216,6 +222,9 @@ impl Menu {
             (Page::Main, 5) => {
                 *settings = Settings::default();
                 "Everything is as it was at first".clone_into(&mut self.said);
+            }
+            (Page::Main, 6) => {
+                settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
             }
             (Page::Screen, 1) => {
                 settings.text_percent = after(&TEXT_PERCENT, settings.text_percent);

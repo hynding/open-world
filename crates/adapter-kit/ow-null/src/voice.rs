@@ -1,8 +1,8 @@
 //! Voice adapters with no device and no library.
 
 use ow_port_voice::{
-    EchoPort, MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES, VoiceCodecPort, VoiceDecoder,
-    VoiceEncoder, VoiceError, VoiceFormat,
+    EchoPort, MicrophonePort, MicrophoneState, NarratorPort, NarratorState, VOICE_FRAME_SAMPLES,
+    VoiceCodecPort, VoiceDecoder, VoiceEncoder, VoiceError, VoiceFormat,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -41,6 +41,71 @@ impl MicrophonePort for NullMicrophone {
     }
     fn hears_loudspeakers(&self) -> bool {
         false
+    }
+}
+
+/// A narrator for a machine that has none.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullNarrator;
+
+impl NarratorPort for NullNarrator {
+    fn adapter_name(&self) -> String {
+        "null".to_owned()
+    }
+    fn state(&mut self) -> NarratorState {
+        NarratorState::Failed("there is nothing to read aloud with".to_owned())
+    }
+    fn say(&mut self, _text: &str, _percent: u32) {}
+    fn is_speaking(&mut self) -> bool {
+        false
+    }
+    fn hush(&mut self) {}
+}
+
+/// A narrator that writes down what it is given, for checks. Clones are the
+/// same narrator. It goes on reading until it is told that it is done.
+#[derive(Debug, Clone, Default)]
+pub struct WritingNarrator {
+    /// What was read, and whether the last of it still is.
+    read: Arc<Mutex<(Vec<String>, bool)>>,
+}
+
+impl WritingNarrator {
+    /// A narrator that has read nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn read(&self) -> std::sync::MutexGuard<'_, (Vec<String>, bool)> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Comes to the end of what it is reading, and gives everything read
+    /// since the last time this was called.
+    pub fn finish(&self) -> Vec<String> {
+        let mut read = self.read();
+        read.1 = false;
+        std::mem::take(&mut read.0)
+    }
+}
+
+impl NarratorPort for WritingNarrator {
+    fn adapter_name(&self) -> String {
+        "writing".to_owned()
+    }
+    fn state(&mut self) -> NarratorState {
+        NarratorState::Ready
+    }
+    fn say(&mut self, text: &str, _percent: u32) {
+        let mut read = self.read();
+        read.0.push(text.to_owned());
+        read.1 = true;
+    }
+    fn is_speaking(&mut self) -> bool {
+        self.read().1
+    }
+    fn hush(&mut self) {
+        self.read().1 = false;
     }
 }
 

@@ -2,8 +2,8 @@
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_port_voice::{
-    EchoPort, MAX_PACKED_BYTES, MicrophonePort, MicrophoneState, VOICE_FRAME_SAMPLES,
-    VOICE_RATE_HZ, VoiceCodecPort,
+    EchoPort, MAX_PACKED_BYTES, MicrophonePort, MicrophoneState, NARRATION_PERCENT, NarratorPort,
+    NarratorState, VOICE_FRAME_SAMPLES, VOICE_RATE_HZ, VoiceCodecPort,
 };
 
 /// How many frames of a tone go through a codec: a second.
@@ -65,6 +65,45 @@ pub fn check_microphone(port: &mut dyn MicrophonePort) -> Report {
         ensure_eq(port.state(), MicrophoneState::Closed, "state once closed")?;
         ensure(port.read().is_empty(), || {
             "something was heard after closing".to_owned()
+        })
+    });
+    report
+}
+
+/// Runs the narrator checks. They ask it to read a few words aloud, so they are
+/// heard on a machine that has loudspeakers. One that has nothing to read with
+/// must say so and take what it is given all the same.
+pub fn check_narrator(port: &mut dyn NarratorPort) -> Report {
+    let mut report = Report::new("narrator");
+    report.check("it names itself and says whether it can read", || {
+        ensure(!port.adapter_name().is_empty(), || {
+            "adapter_name is empty".to_owned()
+        })?;
+        ensure(port.state() != NarratorState::Failed(String::new()), || {
+            "it cannot read and gives no reason".to_owned()
+        })
+    });
+    report.check("it is quiet at first", || {
+        ensure(!port.is_speaking(), || "it speaks unasked".to_owned())
+    });
+    report.check("it takes any text at any speed", || {
+        let (slowest, fastest) = NARRATION_PERCENT;
+        for (text, percent) in [
+            ("One.", slowest),
+            ("--help", fastest),
+            ("$(exit) `exit` \"; exit; ' & <b>", 100),
+            ("1\n2\u{0}3", 0),
+            ("", u32::MAX),
+        ] {
+            port.say(text, percent);
+        }
+        Ok(())
+    });
+    report.check("told to stop, it is quiet", || {
+        port.say("This is stopped before it has been read to its end.", 100);
+        port.hush();
+        ensure(!port.is_speaking(), || {
+            "it still speaks after being told to stop".to_owned()
         })
     });
     report

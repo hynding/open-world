@@ -46,4 +46,6 @@ pub use storage::MemoryStorage;
 pub use task::InlineTasks;
 pub use telemetry::NullTelemetry;
 pub use ui::NullUi;
-pub use voice::{FedMicrophone, NullEcho, NullMicrophone, PlainVoiceCodec};
+pub use voice::{
+    FedMicrophone, NullEcho, NullMicrophone, NullNarrator, PlainVoiceCodec, WritingNarrator,
+};

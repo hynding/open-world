@@ -2,8 +2,8 @@
 
 use ow_null::{
     InlineTasks, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue, NullEcho,
-    NullGeodata, NullMicrophone, NullModels, NullNav, NullNet, NullPhysics, NullPlatform,
-    NullRender, NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
+    NullGeodata, NullMicrophone, NullModels, NullNarrator, NullNav, NullNet, NullPhysics,
+    NullPlatform, NullRender, NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
 };
 use ow_port_animation::AnimationPort;
 use ow_port_audio::AudioPort;
@@ -21,7 +21,7 @@ use ow_port_storage::StoragePort;
 use ow_port_task::TaskPort;
 use ow_port_telemetry::TelemetryPort;
 use ow_port_ui::UiPort;
-use ow_port_voice::{EchoPort, MicrophonePort, VoiceCodecPort};
+use ow_port_voice::{EchoPort, MicrophonePort, NarratorPort, VoiceCodecPort};
 use std::sync::Arc;
 
 /// The adapters the server half uses. Each field is public so an app can
@@ -98,6 +98,8 @@ pub struct ClientPorts {
     pub microphone: Box<dyn MicrophonePort>,
     /// What takes the echo of the loudspeakers out of it.
     pub echo: Box<dyn EchoPort>,
+    /// What reads aloud to a player who asks for it.
+    pub narrator: Box<dyn NarratorPort>,
     /// Packing of speech.
     pub voice_codec: Box<dyn VoiceCodecPort>,
 }
@@ -129,6 +131,7 @@ impl ClientPorts {
             geodata: Box::new(NullGeodata::new()),
             microphone: Box::new(NullMicrophone::new()),
             echo: Box::new(NullEcho),
+            narrator: Box::new(NullNarrator),
             voice_codec: Box::new(PlainVoiceCodec),
         }
     }

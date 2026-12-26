@@ -1,4 +1,4 @@
-//! The voice ports: a microphone, what takes the echo of the loudspeakers
+//! The voice ports: a microphone, a narrator that reads text aloud, what takes the echo of the loudspeakers
 //! out of what it hears, and a codec that packs speech small.
 //!
 //! The core decides when the player is heard, by whom and from where; a
@@ -56,6 +56,40 @@ pub trait MicrophonePort: Send {
     /// hear themselves back. False where the system or the browser takes
     /// that out already.
     fn hears_loudspeakers(&self) -> bool;
+}
+
+/// The slowest and the fastest a narrator is asked to read, in percent of
+/// the usual speed.
+pub const NARRATION_PERCENT: (u32, u32) = (50, 300);
+
+/// Whether there is something that can read aloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NarratorState {
+    /// It reads what it is given.
+    Ready,
+    /// It cannot read; the text says why.
+    Failed(String),
+}
+
+/// What the core needs to have text read aloud, for a player who cannot
+/// read it off the screen.
+///
+/// It reads one thing at a time. What comes after what, and what is worth
+/// saying, is the core's to decide.
+pub trait NarratorPort: Send {
+    /// A name for logs.
+    fn adapter_name(&self) -> String;
+    /// Whether it can read. Nothing has to have been read for it to know.
+    fn state(&mut self) -> NarratorState;
+    /// Reads `text` aloud in place of anything it is still reading, at
+    /// `percent` of the usual speed, kept within [`NARRATION_PERCENT`].
+    /// Returns at once. The text is words to say and nothing else, whatever is in
+    /// it: it may hold what another player wrote.
+    fn say(&mut self, text: &str, percent: u32);
+    /// Whether it is still reading.
+    fn is_speaking(&mut self) -> bool;
+    /// Stops reading.
+    fn hush(&mut self);
 }
 
 /// What the core needs to take the echo of a player's loudspeakers out of

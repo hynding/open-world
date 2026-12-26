@@ -15,6 +15,7 @@ pub use units::Units;
 use crate::play::sound::Hearing;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
+use ow_port_voice::NARRATION_PERCENT;
 use ow_sound::EarRules;
 use std::fmt::Write as _;
 
@@ -26,6 +27,8 @@ const TEXT_PERCENT: [u32; 6] = [100, 120, 140, 160, 180, 200];
 const VIEW_DEG: [u32; 7] = [45, 50, 55, 60, 70, 80, 90];
 /// How fast the view turns, as percent of the usual.
 const LOOK_PERCENT: [u32; 8] = [25, 50, 75, 100, 125, 150, 200, 300];
+/// How fast text can be read aloud, as percent of the usual; 0 for not at all.
+const NARRATOR_PERCENT: [u32; 5] = [0, 100, 150, 200, 300];
 /// How loud a group of sounds can be, as percent.
 const VOLUME_PERCENT: [u32; 6] = [0, 20, 40, 60, 80, 100];
 /// The height and width of the screen that text of the usual size needs, in
@@ -57,6 +60,9 @@ pub struct Settings {
     pub run_toggles: bool,
     /// A gamepad shakes with what happens to the player.
     pub rumble: bool,
+    /// How fast lists and what the player is told are read aloud, in percent of the
+    /// usual speed; 0 for not at all.
+    pub narration_percent: u32,
     /// The player's own keys.
     pub keys: KeyMap,
 }
@@ -74,6 +80,7 @@ impl Default for Settings {
             inverted: false,
             run_toggles: false,
             rumble: true,
+            narration_percent: 0,
             keys: KeyMap::default(),
         }
     }
@@ -120,6 +127,7 @@ impl Settings {
             ("look_inverted", bit(self.inverted)),
             ("run_toggles", bit(self.run_toggles)),
             ("rumble", bit(self.rumble)),
+            ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
             ("night_sound", bit(self.is_night())),
@@ -164,6 +172,10 @@ impl Settings {
                 "look_inverted" => self.inverted = on,
                 "run_toggles" => self.run_toggles = on,
                 "rumble" => self.rumble = on,
+                "narration_percent" => {
+                    let (_, fastest) = NARRATION_PERCENT;
+                    self.narration_percent = number.min(fastest);
+                }
                 "captions" => self.hearing.captions = on,
                 "mono" => self.hearing.mono = on,
                 "night_sound" => self.set_night(on),
@@ -260,6 +272,7 @@ mod tests {
             look_percent: 50,
             inverted: true,
             rumble: false,
+            narration_percent: 150,
             ..Settings::default()
         };
         settings.set_night(true);

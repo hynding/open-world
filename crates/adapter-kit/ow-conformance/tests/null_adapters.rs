@@ -108,6 +108,12 @@ fn every_report_runs_at_least_one_check() {
 
 #[test]
 fn null_voice() {
+    conformance::check_narrator(&mut ow_null::NullNarrator)
+        .into_result()
+        .unwrap();
+    conformance::check_narrator(&mut ow_null::WritingNarrator::new())
+        .into_result()
+        .unwrap();
     conformance::check_microphone(&mut ow_null::NullMicrophone::new())
         .into_result()
         .unwrap();
