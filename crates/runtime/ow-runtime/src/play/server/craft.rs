@@ -545,6 +545,7 @@ impl Craft {
 
     fn name(&self) -> &'static str {
         match self {
+            Self::Plane { floats: true, .. } => "fly the seaplane",
             Self::Plane { .. } => "fly",
             Self::Helicopter { .. } => "fly the helicopter",
             Self::Boat(_) => "take the boat",
