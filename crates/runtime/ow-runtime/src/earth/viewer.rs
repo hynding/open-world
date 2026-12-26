@@ -2,7 +2,7 @@
 
 use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
-use crate::earth::lamps::StreetLamps;
+use crate::earth::lamps::{Lit, StreetLamps};
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
@@ -1553,10 +1553,28 @@ impl ClientModule for EarthViewer {
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
         }
+        let stages: Vec<Transform> = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Stage,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| entity.transform)
+            .collect();
         self.lamps.update(
             context.ports,
-            self.built.as_mut(),
-            &self.landmarks,
+            Lit {
+                built: self.built.as_mut(),
+                landmarks: &self.landmarks,
+                stages: &stages,
+            },
             eye,
             &light,
             power,

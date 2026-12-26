@@ -4,12 +4,12 @@
 //! under it, as part of its tile. The few nearest the eye are given real
 //! lights as well, so that people, cars and walls that pass under them are
 //! lit. So are the rooms of the nearest shops,
-//! houses with open doors and landmarks.
+//! houses with open doors and landmarks, and the stages of bands.
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
 use crate::earth::landmarks::LandmarkLayer;
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{LightDesc, LightHandle, LightKind, RenderPort};
 use ow_sky::SkyLight;
 
@@ -44,6 +44,16 @@ const EYE_OPENS_S: f32 = 0.6;
 const ROOM_LUMENS: f32 = 2_500.0;
 const ROOM_REACH_M: f32 = 11.0;
 const ROOM_COLOR: [f32; 3] = [1.0, 0.86, 0.66];
+/// The lights of a stage: where each is from the ground under its middle, in
+/// metres with the open side towards -Z, and its colour. They hang from the
+/// front of the roof and light the band and the crowd.
+const STAGE_LIGHTS: [(Vec3, [f32; 3]); 2] = [
+    (Vec3::new(-2.0, 4.3, -2.6), [1.0, 0.42, 0.2]),
+    (Vec3::new(2.0, 4.3, -2.6), [0.5, 0.42, 1.0]),
+];
+/// How strong each is, in lumens, and how far it reaches, in metres.
+const STAGE_LUMENS: f32 = 9_000.0;
+const STAGE_REACH_M: f32 = 18.0;
 /// How far the eye moves before the nearest lamps are looked for again,
 /// in metres.
 const LOOK_AGAIN_M: f64 = 2.0;
@@ -69,6 +79,34 @@ pub(crate) struct StreetLamps {
     power: bool,
     /// How far the eye has opened indoors, in stops, once it has looked.
     opened: Option<f32>,
+}
+
+/// What has lamps.
+pub(crate) struct Lit<'a> {
+    /// The streets, shops and houses, if there are any.
+    pub(crate) built: Option<&'a mut BuiltLayer>,
+    /// The landmarks.
+    pub(crate) landmarks: &'a LandmarkLayer,
+    /// The stages of bands, wherever they are.
+    pub(crate) stages: &'a [Transform],
+}
+
+/// The lights of the stages near an eye.
+fn stage_lights(stages: &[Transform], eye: DVec3) -> impl Iterator<Item = LightDesc> {
+    let near = stages
+        .iter()
+        .filter(move |stage| stage.translation.distance(eye) < WITHIN_M);
+    near.flat_map(|stage| {
+        STAGE_LIGHTS.map(|(from, color)| LightDesc {
+            kind: LightKind::Point {
+                power_lumens: STAGE_LUMENS,
+                range_m: STAGE_REACH_M,
+            },
+            color,
+            transform: Transform::from_translation(stage.transform_point(from)),
+            shadows_to_m: 0.0,
+        })
+    })
 }
 
 /// How bright the sky is, from 0 to 1.
@@ -102,19 +140,23 @@ fn light_at(lamp: DVec3) -> LightDesc {
 }
 
 impl StreetLamps {
-    /// Lights the streets of `built` for an eye at `eye`, in Earth-centred
+    /// Lights what is `lit` for an eye at `eye`, in Earth-centred
     /// metres, in the light of `sky` there and with the power on or not.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
-        built: Option<&mut BuiltLayer>,
-        landmarks: &LandmarkLayer,
+        lit: Lit<'_>,
         eye: DVec3,
         sky: &SkyLight,
         power: bool,
     ) {
         let render = ports.render.as_mut();
         let on = power && sky.sun_elevation_rad < LIT_BELOW_RAD;
+        let Lit {
+            built,
+            landmarks,
+            stages,
+        } = lit;
         let Some(built) = built else {
             return self.place(render, &[]);
         };
@@ -164,6 +206,7 @@ impl StreetLamps {
                 ..room_light_at(lamp)
             })
             .chain(halls)
+            .chain(stage_lights(if on { stages } else { &[] }, eye))
             .chain(lamps.into_iter().map(light_at))
             .collect();
         self.place(render, &lights);

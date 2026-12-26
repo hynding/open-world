@@ -25,10 +25,15 @@ const SKY_FADE_END_M: f64 = 90_000.0;
 const SEA_LEVEL_HAZE_HALF_DISTANCE_M: f64 = 45_000.0;
 /// The height in metres over which haze thins by a factor of e.
 const HAZE_SCALE_HEIGHT_M: f64 = 4_000.0;
+/// How fast the air dims direct sunlight: the share of it that is lost is
+/// 1 - exp(-this) for each depth of air equal to the one straight overhead.
+const AIR_DIMS: f64 = 0.21;
 /// Camera exposure for full daylight, as an EV100 value.
 const DAY_EXPOSURE_EV100: f64 = 15.0;
 /// Camera exposure for night, as an EV100 value.
 const NIGHT_EXPOSURE_EV100: f64 = 3.5;
+/// The light on level ground that full daylight's exposure is for, in lux.
+const DAY_GROUND_LUX: f64 = 90_000.0;
 
 /// The light at one place and moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +60,20 @@ pub struct SkyLight {
     pub haze_half_distance_m: Option<f32>,
     /// The camera exposure that suits this light, as an EV100 value.
     pub exposure_ev100: f32,
+}
+
+/// How much air the sun's light passes through at an elevation in radians, as a
+/// multiple of what is straight overhead (Kasten and Young, 1989).
+fn air_mass(elevation_rad: f64) -> f64 {
+    let elevation_rad = elevation_rad.max(0.0);
+    let bent = (elevation_rad.to_degrees() + 6.079_95).powf(-1.636_4);
+    1.0 / (elevation_rad.sin() + 0.505_72 * bent)
+}
+
+/// The value a share of the way from `from` to `to`, both above 0, where equal
+/// steps of the share multiply it by equal factors.
+fn by_factors(from: f64, to: f64, share: f64) -> f64 {
+    from * (to / from).powf(share)
 }
 
 /// Blends two colours.
@@ -86,7 +105,15 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
     // How much of the sun's disc is above the horizon.
     let sun_up = smoothstep(-0.01, 0.03, elevation);
     // The sun's light passes through more air when it is low.
-    let through_air = elevation.max(0.0).sin().powf(0.4);
+    let through_air = (AIR_DIMS * (1.0 - air_mass(elevation))).exp().min(1.0);
+    let sun_lux = NOON_SUN_LUX * sun_up * through_air;
+    // Twilight fades by factors, over four powers of ten, and an eye opens as
+    // the light on the ground falls, by factors too.
+    let sky_lux = by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day);
+    let ground_lux = sky_lux + sun_lux * elevation.max(0.0).sin();
+    let eye = (ground_lux / NIGHT_SKY_LUX).ln() / (DAY_GROUND_LUX / NIGHT_SKY_LUX).ln();
+    let exposure =
+        NIGHT_EXPOSURE_EV100 + (DAY_EXPOSURE_EV100 - NIGHT_EXPOSURE_EV100) * eye.clamp(0.0, 1.0);
 
     let white = [1.0, 0.98, 0.95];
     let sunset = [1.0, 0.55, 0.25];
@@ -115,14 +142,13 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         sun_direction: sun,
         sun_elevation_rad: elevation,
         sun_color: scaled(sun_color, 1.0),
-        sun_lux: (NOON_SUN_LUX * sun_up * through_air) as f32,
+        sun_lux: sun_lux as f32,
         ambient_color: scaled(mix([0.55, 0.62, 0.85], [0.75, 0.82, 1.0], day), 1.0),
-        ambient_lux: (NIGHT_SKY_LUX + (DAY_SKY_LUX - NIGHT_SKY_LUX) * day) as f32,
+        ambient_lux: sky_lux as f32,
         sky_color,
         haze_color: scaled(haze, 1.0),
         haze_half_distance_m,
-        exposure_ev100: (NIGHT_EXPOSURE_EV100 + (DAY_EXPOSURE_EV100 - NIGHT_EXPOSURE_EV100) * day)
-            as f32,
+        exposure_ev100: exposure as f32,
     }
 }
 
@@ -194,6 +220,19 @@ mod tests {
             .unwrap();
         assert!((low - 45_000.0).abs() < 100.0);
         assert!(high > low * 5.0);
+    }
+
+    #[test]
+    fn the_picture_is_never_washed_out() {
+        for minute in (0..1440).step_by(5) {
+            let light = sky_light(noon().plus_seconds(f64::from(minute) * 60.0), at_pier(2.0));
+            // What a white wall in the open sends to the picture: 1 is the
+            // most that it shows.
+            let drawn =
+                |lux: f32| lux / std::f32::consts::PI / (1.2 * 2.0_f32.powf(light.exposure_ev100));
+            let (shade, sunlit) = (drawn(light.ambient_lux), drawn(light.sun_lux));
+            assert!(shade < 0.35 && sunlit < 2.0, "{minute}: {shade} {sunlit}");
+        }
     }
 
     #[test]
