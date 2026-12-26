@@ -173,6 +173,29 @@ pub(super) fn underwater() -> Tape {
     out
 }
 
+pub(super) fn brook() -> Tape {
+    // Water that falls from stone to stone, and the air it takes under with it: each
+    // bubble rings, and higher as it comes up.
+    let seconds = 8.0;
+    let mut out = Tape::noise(seconds + 0.8, 461)
+        .band(900.0, 0.45)
+        .with(&Tape::noise(seconds + 0.8, 462).band(2_600.0, 0.6), 0.3)
+        .seamless(0.8)
+        .shaped(|t| 0.3 + 0.12 * wander(t, seconds, 5.0, 461));
+    let bubbles: Vec<Tape> = (0..9)
+        .map(|at| {
+            let hz = 420.0 + 170.0 * at as f32;
+            let dies_s = 0.028 - 0.002 * at as f32;
+            Tape::tone(0.12, move |t| hz * (1.0 + 2.5 * t), &[1.0]).struck(0.002, dies_s)
+        })
+        .collect();
+    for (at, size) in scattered(seconds, 38.0, 463) {
+        let bubble = &bubbles[(size * 8.99) as usize];
+        out = out.round(bubble, at, 0.5 - 0.35 * size);
+    }
+    out
+}
+
 pub(super) fn city() -> Tape {
     // Tyres and engines by the thousand, dulled by a mile of air.
     let seconds = 16.0;

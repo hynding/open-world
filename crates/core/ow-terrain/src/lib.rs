@@ -4,17 +4,20 @@
 //! tile, with an optional picture of the ground to drape over it. This crate
 //! defines the tile, its file format, and how a tile becomes a mesh that
 //! follows the curve of the Earth and meets its neighbours without gaps. Pools and
-//! ponds are openings in it, with a floor, sides and water of their own.
+//! ponds are openings in it, with a floor, sides and water of their own, and
+//! creeks lie along it.
 
 mod basin;
 mod cut;
 mod error;
 mod ground;
 mod mesh;
+mod stream;
 mod tile;
 
 pub use basin::{Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, Footing, build_basin_mesh};
 pub use error::{geometric_error_m, skirt_height_m};
 pub use ground::Ground;
 pub use mesh::{TerrainMesh, WaterMesh, build_mesh, build_water_mesh};
+pub use stream::{STREAM_STAGES, Stream, StreamAt, StreamMesh, StreamRuns, build_stream_mesh};
 pub use tile::{TERRAIN_TILE_FORMAT_VERSION, TerrainTile, TerrainTileError};

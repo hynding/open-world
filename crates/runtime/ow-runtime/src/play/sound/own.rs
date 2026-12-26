@@ -80,8 +80,9 @@ pub(super) fn tyres(speed_m_s: f32, wetness: f64, ground: Ground) -> Option<Soun
     Some(Sounding::here(recipe).louder(louder_db).pitched(pitch))
 }
 
-fn step_on(underfoot: Underfoot, wetness: f64) -> Recipe {
+fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
     match underfoot {
+        Underfoot::Sand | Underfoot::Grass if is_in_creek => Recipe::StepWet,
         Underfoot::Boards => Recipe::StepBoards,
         Underfoot::Sand => Recipe::StepSand,
         Underfoot::Paving | Underfoot::Grass if wetness > SPLASHES_FROM => Recipe::StepWet,
@@ -113,7 +114,11 @@ impl Own {
     fn what_changed(&self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let status = scene.status;
         if status.footsteps != before.footsteps {
-            let recipe = step_on(scene.around.underfoot, status.weather.wetness);
+            let recipe = step_on(
+                scene.around.underfoot,
+                status.weather.wetness,
+                scene.around.creek.is_some_and(|creek| creek.is_in),
+            );
             let run_db = if status.speed_m_s > RUNS_FROM_M_S {
                 RUNNING_DB
             } else {

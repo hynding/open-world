@@ -7,7 +7,9 @@
 use ow_built::{Building, GeoPoint, Road};
 use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
+use ow_math::polygon::holds_point;
 use ow_math::{DVec3, lerp, shorter_2d};
+use ow_terrain::TerrainTile;
 
 /// The level of the sea's surface, in metres above the ellipsoid.
 const SEA_LEVEL_M: f64 = 0.0;
@@ -33,6 +35,9 @@ const SEA_BELOW_M: f64 = 0.3;
 const CLEARED_M: f64 = 30.0;
 /// How far from the edge of a road plants keep, in metres.
 const VERGE_M: f64 = 1.5;
+/// How far from the bed of a creek and from the edge of a pool or a pond, in metres.
+const BANK_M: f64 = 0.5;
+const RIM_M: f64 = 1.5;
 /// With this many buildings in or beside a cell its gentle ground is lawns,
 /// yards and parks, on which nothing wild is left to grow.
 const TOWN_BUILDINGS: usize = 3;
@@ -55,6 +60,8 @@ type Bar = (GeoPoint, GeoPoint, f64);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Bars {
     kept_clear: Vec<Bar>,
+    /// The outlines of pools and ponds.
+    under_water: Vec<Vec<GeoPoint>>,
     buildings: usize,
 }
 
@@ -104,6 +111,42 @@ impl Bars {
                     self.kept_clear.push((a, b, half_m + VERGE_M));
                 }
             }
+        }
+    }
+
+    /// Takes in the creeks, pools and ponds of a tile of ground that reach near `cell`.
+    pub(crate) fn add_waters(&mut self, cell: TileId, tile: &TerrainTile) {
+        let area = around(cell);
+        let bounds = tile.id().bounds();
+        let place = |u: f64, v: f64| {
+            GeoPoint::new(
+                (bounds.west_rad + bounds.width_rad() * u).to_degrees(),
+                (bounds.south_rad + bounds.height_rad() * v).to_degrees(),
+            )
+        };
+        for stream in tile.streams() {
+            let line: Vec<GeoPoint> = stream.points.iter().map(|[u, v]| place(*u, *v)).collect();
+            for pair in line.windows(2) {
+                if let [a, b] = pair
+                    && touches(&area, *a, *b)
+                {
+                    let half_m = stream.wide_m / 2.0;
+                    self.kept_clear.push((*a, *b, half_m + BANK_M));
+                }
+            }
+        }
+        for basin in tile.basins() {
+            let outline: Vec<GeoPoint> = basin
+                .corners
+                .iter()
+                .map(|corner| place(corner.u, corner.v))
+                .collect();
+            for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+                if touches(&area, *a, *b) {
+                    self.kept_clear.push((*a, *b, RIM_M));
+                }
+            }
+            self.under_water.push(outline);
         }
     }
 }
@@ -238,6 +281,27 @@ impl LandSurvey {
                     let from = (middle.0 - a.0, middle.1 - a.1);
                     let t = ((from.0 * way.0 + from.1 * way.1) / length2).clamp(0.0, 1.0);
                     if shorter_2d(from.0 - way.0 * t, from.1 - way.1 * t, *reach_m)
+                        && let Some(square) = self.barred.get_mut(y * self.barred_columns + x)
+                    {
+                        *square = true;
+                    }
+                }
+            }
+        }
+        for outline in &bars.under_water {
+            let corners: Vec<(f64, f64)> = outline.iter().map(|corner| local(*corner)).collect();
+            let reach = |of: &dyn Fn(&(f64, f64)) -> f64, count: usize| {
+                let (least, most) = corners.iter().map(of).fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(least, most), value| (least.min(value), most.max(value)),
+                );
+                let square = |value: f64| ((value / BAR_M).max(0.0) as usize).min(count);
+                square(least)..square(most + BAR_M)
+            };
+            for y in reach(&|at| at.1, rows) {
+                for x in reach(&|at| at.0, self.barred_columns) {
+                    let middle = ((x as f64 + 0.5) * BAR_M, (y as f64 + 0.5) * BAR_M);
+                    if holds_point(&corners, middle)
                         && let Some(square) = self.barred.get_mut(y * self.barred_columns + x)
                     {
                         *square = true;
@@ -424,6 +488,62 @@ mod tests {
             &[],
         );
         assert_eq!(far, Bars::default());
+    }
+
+    #[test]
+    fn nothing_wild_grows_in_a_creek_or_a_pond() {
+        use ow_terrain::{Basin, BasinCorner, BasinKind, Stream, StreamRuns};
+        let corner = |u: f64, v: f64| BasinCorner {
+            u,
+            v,
+            ground_m: 200.0,
+        };
+        let tile = TerrainTile::flat(cell(), 5, 200.0)
+            .unwrap()
+            .with_streams(vec![Stream {
+                runs: StreamRuns::AllYear,
+                wide_m: 6.0,
+                from_m: 0.0,
+                points: vec![[0.5, -0.1], [0.5, 1.1]],
+            }])
+            .with_basins(vec![Basin {
+                kind: BasinKind::Pond,
+                corners: vec![
+                    corner(0.1, 0.1),
+                    corner(0.4, 0.1),
+                    corner(0.4, 0.4),
+                    corner(0.1, 0.4),
+                ],
+                level_m: 199.0,
+                depth_m: 1.0,
+            }]);
+        let mut bars = Bars::default();
+        bars.add_waters(cell(), &tile);
+        let bounds = cell().bounds();
+        let count = |bars: &Bars| {
+            let survey = LandSurvey::of(cell(), bars, &canyon).unwrap();
+            let plants = survey.plants(cell(), Detail::Near, 1.0);
+            let at = |plant: &Plant| {
+                (
+                    (plant.longitude_rad - bounds.west_rad) / bounds.width_rad(),
+                    (plant.latitude_rad - bounds.south_rad) / bounds.height_rad(),
+                )
+            };
+            let across_m = bounds.width_rad() * METRES_PER_RAD * 0.83;
+            let of = |is_there: &dyn Fn((f64, f64)) -> bool| {
+                plants.iter().filter(|plant| is_there(at(plant))).count()
+            };
+            let pond = 0.1..0.4;
+            [
+                of(&|(u, _)| (u - 0.5).abs() * across_m < 2.5),
+                of(&|(u, v)| pond.contains(&u) && pond.contains(&v)),
+                plants.len(),
+            ]
+        };
+        let (open, kept) = (count(&Bars::default()), count(&bars));
+        assert!(open[0] > 5 && open[1] > 20, "{open:?}");
+        assert_eq!(kept[..2], [0, 0]);
+        assert!(kept[2] * 2 > open[2]);
     }
 
     #[test]

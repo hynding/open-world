@@ -190,7 +190,7 @@ impl Surroundings {
         built: Option<&BuiltLayer>,
         landmarks: &[PlacedLandmark],
         ground_m: GroundM<'_>,
-    ) -> &Around {
+    ) -> &mut Around {
         let world = place.to_ecef();
         let is_stale = self.last.is_none_or(|(before, frames)| {
             frames >= EVERY_FRAMES || before.distance(world) > SOONER_M
@@ -213,7 +213,7 @@ impl Surroundings {
             _ if self.is_indoors() => Shut::House,
             _ => Shut::Out,
         };
-        &self.around
+        &mut self.around
     }
 
     /// Whether a building near by stands between the player and the sun, which
@@ -308,6 +308,7 @@ impl Surroundings {
             echo: 0.0,
             space: Space::default(),
             shut: Shut::Out,
+            creek: None,
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
             shore,
             sea_m,

@@ -90,6 +90,8 @@ pub enum Recipe {
     Breaker,
     /// The sea from some way off: many waves at once.
     Surf,
+    /// The water of a small creek running over stones.
+    Brook,
     /// Being under water.
     Underwater,
 
@@ -200,7 +202,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 77] = [
+        const PLAIN: [Recipe; 78] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -241,6 +243,7 @@ impl Recipe {
             ThunderFar,
             Breaker,
             Surf,
+            Brook,
             Underwater,
             City,
             Crickets,
@@ -314,6 +317,7 @@ impl Recipe {
                 | Wind
                 | Leaves
                 | Surf
+                | Brook
                 | Underwater
                 | City
                 | Crickets
@@ -373,6 +377,7 @@ impl Recipe {
 
             Breaker => 96.0,
             Surf => 58.0,
+            Brook => 52.0,
             Underwater => 56.0,
 
             City => 50.0,
@@ -531,6 +536,7 @@ impl Recipe {
 
             Breaker => like((4.0, 9.0), (250.0, 2_500.0), (0.02, 1.0)),
             Surf => like((8.0, 30.0), (250.0, 1_500.0), (0.02, 1.0)),
+            Brook => like((4.0, 12.0), (500.0, 2_500.0), (0.02, 0.9)),
             Underwater => like((4.0, 20.0), (60.0, 500.0), (0.0, 0.2)),
 
             City => like((8.0, 30.0), (90.0, 700.0), (0.0, 0.3)),
@@ -780,6 +786,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 74 + 25);
+        assert_eq!(Recipe::all().count(), 75 + 25);
     }
 }

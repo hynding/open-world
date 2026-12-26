@@ -18,7 +18,7 @@ fn left_of(p: At, a: At, b: At) -> f64 {
 
 /// The part of a convex polygon to the left of the way from `a` to `b`, or to the right
 /// of it if `sign` is -1.
-fn half(polygon: &[At], a: At, b: At, sign: f64) -> Vec<At> {
+pub(crate) fn half(polygon: &[At], a: At, b: At, sign: f64) -> Vec<At> {
     let mut kept = Vec::with_capacity(polygon.len() + 1);
     let Some(mut from) = polygon.last().copied() else {
         return kept;
@@ -61,7 +61,7 @@ fn outside(polygon: Vec<At>, triangle: &[At; 3], left: &mut Vec<Vec<At>>) {
 }
 
 /// The least and the most of some places, east and north.
-fn reach(places: &[At]) -> [f64; 4] {
+pub(crate) fn reach(places: &[At]) -> [f64; 4] {
     places.iter().fold(
         [
             f64::INFINITY,

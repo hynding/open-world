@@ -14,7 +14,7 @@ mod own;
 mod radio;
 mod scene;
 
-pub use scene::{Around, Block, FixedSound, Ride, Shut, SoundScene, Underfoot};
+pub use scene::{Around, Block, Creek, FixedSound, Ride, Shut, SoundScene, Underfoot};
 
 use mixer::{Mixer, Sounding};
 use ow_port_audio::{AudioBus, AudioPort, Space};

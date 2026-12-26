@@ -20,6 +20,18 @@ pub enum Underfoot {
     Grass,
 }
 
+/// A creek near by with water in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Creek {
+    /// The nearest place of it, in Earth-centred metres.
+    pub place: DVec3,
+    /// How much of its bed the water fills: a stage as in
+    /// [`ow_terrain::StreamRuns::stage`].
+    pub stage: usize,
+    /// Whether the player is in its water.
+    pub is_in: bool,
+}
+
 /// What shuts the player off from the sounds of the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shut {
@@ -70,6 +82,8 @@ pub struct Around {
     /// How far the nearest shore of the sea is, in metres; infinite when
     /// there is none about.
     pub sea_m: f64,
+    /// The nearest creek with water in it, if one is near enough to hear.
+    pub creek: Option<Creek>,
     /// Trees near by, in Earth-centred metres.
     pub trees: Vec<DVec3>,
     /// How much of a town this is, from 0 for none to 1 for its middle.
@@ -90,6 +104,7 @@ impl Default for Around {
             underfoot: Underfoot::Paving,
             shore: Vec::new(),
             sea_m: f64::INFINITY,
+            creek: None,
             trees: Vec::new(),
             town: 0.0,
             fires: Vec::new(),

@@ -143,6 +143,29 @@ fn a_step_sounds_like_what_it_falls_on_and_none_is_made_up() {
 }
 
 #[test]
+fn a_creek_is_heard_near_by_and_splashes_underfoot() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.status.footsteps = 90;
+    listener.around.underfoot = Underfoot::Grass;
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Brook));
+    let creek = |is_in: bool| {
+        Some(Creek {
+            place: aside(6.0),
+            stage: 1,
+            is_in,
+        })
+    };
+    for (is_in, splashes) in [(false, 0), (true, 1)] {
+        listener.around.creek = creek(is_in);
+        listener.status.footsteps += 1;
+        listener.run(0.5);
+        assert!(listener.goes_on(Recipe::Brook));
+        assert_eq!(listener.times(Recipe::StepWet), splashes);
+    }
+}
+
+#[test]
 fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     // A parked one drops onto its wheels when it is put there.

@@ -55,6 +55,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         ThunderFar => weather::thunder(false),
         Breaker => weather::breaker(),
         Surf => weather::surf(),
+        Brook => weather::brook(),
         Underwater => weather::underwater(),
         City => weather::city(),
         Fire => weather::fire(),

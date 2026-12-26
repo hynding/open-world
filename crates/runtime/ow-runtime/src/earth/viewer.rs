@@ -46,6 +46,7 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
+use ow_terrain::TerrainTile;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
 use std::collections::BTreeMap;
@@ -99,6 +100,9 @@ const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
 const GROUND_LABEL_REACH: f64 = 0.12;
 /// The height the wind over the sea is measured at, in metres.
 const WIND_AT_M: f64 = 10.0;
+/// How full creeks are while the ground is wet from rain, against when all the soil is,
+/// as a share.
+const RAIN_IN_CREEKS: f64 = 0.85;
 /// Ground lower than this, in metres above the ellipsoid's sea level, is
 /// drawn as water on the small map.
 const MAP_WATER_BELOW_M: f64 = -0.02;
@@ -246,6 +250,8 @@ pub struct EarthViewer {
     sea_seconds: f64,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_level_m: f64,
+    /// How wet the land is, 0 to 1, for the water in the creeks.
+    wet: f64,
     flora: FloraLayer,
     clouds: CloudLayer,
     rain: RainLayer,
@@ -337,6 +343,10 @@ impl Land for DrawnLand<'_> {
         if let Some(built) = self.built {
             built.built_in(area, take);
         }
+    }
+
+    fn ground_in(&self, area: &GeoRect, take: &mut dyn FnMut(&TerrainTile)) {
+        self.terrain.ground_in(area, take);
     }
 }
 
@@ -539,6 +549,7 @@ impl EarthViewer {
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
             sea_level_m: 0.0,
+            wet: 0.0,
             flora: FloraLayer::new(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
@@ -1362,6 +1373,10 @@ impl EarthViewer {
             &self.config.landmarks,
             &ground_m,
         );
+        around.creek = self.terrain.as_ref().and_then(|terrain| {
+            terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
+        });
+        let around = &*around;
         let turning = self.config.wheels.iter().zip(&status.wheels);
         let rides: Vec<Ride> = turning
             .map(|(wheel, state)| {
@@ -1406,6 +1421,10 @@ impl EarthViewer {
             .set_density(context.ports.render.as_mut(), density);
         if let (Some(terrain), Some(growth)) = (&mut self.terrain, self.flora.growth()) {
             terrain.set_growth(growth);
+            // Creeks run on what the soil gives back, and rise while it rains.
+            let rain = told.map_or(0.0, |status| status.weather.wetness);
+            self.wet = growth.topsoil.max(rain * RAIN_IN_CREEKS);
+            terrain.set_wet(context.ports.render.as_mut(), self.wet);
         }
     }
 

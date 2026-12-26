@@ -51,6 +51,8 @@ const FROGS_UP_TO_MM_H: f64 = 4.0;
 const QUAKE_M_S: f32 = 0.3;
 /// The most fires that are heard one by one.
 const MOST_FIRES: usize = 4;
+/// How much louder a creek is with each stage its water rises by, in decibels.
+const CREEK_STAGE_DB: f32 = 5.0;
 /// How far off fires and rides are listened for, in metres.
 const NEAR_M: f64 = 500.0;
 
@@ -211,6 +213,16 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         mixer.hold(
             ("fire", index as u64),
             Sounding::at(Recipe::Fire, fire).louder(10.0),
+        );
+    }
+    if let Some(creek) = scene.around.creek {
+        let fuller_db = creek.stage as f32 * CREEK_STAGE_DB;
+        mixer.hold(
+            ("creek", 0),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(Recipe::Brook, creek.place).louder(fuller_db)
+            },
         );
     }
     for (index, fixed) in scene.fixed.iter().enumerate() {

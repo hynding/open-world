@@ -1,17 +1,23 @@
 //! The terrain tile and its file format.
 
 use crate::basin::{Basin, Footing, Site};
+use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
-/// The version of the terrain tile file format this crate writes. A tile without pools
-/// or ponds is written as version 1, which is the same but for them.
-pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 2;
-/// The version without pools and ponds, which is read too.
+/// The version of the terrain tile file format this crate writes. A tile without
+/// creeks is written as version 2, and one without pools and ponds too as version 1.
+/// They are the same but for what they leave out, and are read as well.
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 3;
+/// The version without creeks.
+const WITHOUT_STREAMS: u32 = 2;
+/// The version without pools and ponds.
 const WITHOUT_BASINS: u32 = 1;
 /// The most pools and ponds a tile may have.
 const MAX_BASINS: u64 = 4096;
+/// The most creeks a tile may have.
+const MAX_STREAMS: u64 = 4096;
 
 /// The four bytes every terrain tile file starts with.
 const MAGIC: [u8; 4] = *b"OWTT";
@@ -45,6 +51,8 @@ pub enum TerrainTileError {
     ImageryTooLarge(usize),
     /// A pool or a pond makes no sense.
     BadBasin,
+    /// A creek makes no sense.
+    BadStream,
     /// The bytes are not a terrain tile file.
     Wire(WireError),
 }
@@ -68,6 +76,7 @@ impl fmt::Display for TerrainTileError {
                 "the picture is {bytes} bytes, more than a tile may carry"
             ),
             Self::BadBasin => write!(f, "a pool or a pond has too few or too many corners"),
+            Self::BadStream => write!(f, "a creek has too few or too many points"),
             Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
         }
     }
@@ -94,6 +103,7 @@ pub struct TerrainTile {
     heights_m: Vec<f32>,
     imagery: Vec<u8>,
     basins: Vec<Basin>,
+    streams: Vec<Stream>,
 }
 
 impl TerrainTile {
@@ -132,6 +142,7 @@ impl TerrainTile {
             heights_m,
             imagery,
             basins: Vec::new(),
+            streams: Vec::new(),
         })
     }
 
@@ -149,6 +160,48 @@ impl TerrainTile {
     /// The pools and ponds that are in the tile or reach into it.
     pub fn basins(&self) -> &[Basin] {
         &self.basins
+    }
+
+    /// The same tile with creeks in it.
+    pub fn with_streams(self, streams: Vec<Stream>) -> Self {
+        Self { streams, ..self }
+    }
+
+    /// The creeks that run through the tile or near it.
+    pub fn streams(&self) -> &[Stream] {
+        &self.streams
+    }
+
+    /// Which creek's bed a point inside the tile is in, given as for
+    /// [`TerrainTile::sample_height_m`], if it is in one.
+    pub fn stream_at(&self, u: f64, v: f64) -> Option<StreamAt> {
+        if self.streams.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        self.streams
+            .iter()
+            .find_map(|stream| stream.at(&site, u, v))
+    }
+
+    /// The nearest place in the middle of a creek that runs as `is_wanted` says, within
+    /// so many metres of a point inside the tile, as shares of its side as in
+    /// [`Stream::points`], and how that creek runs.
+    pub fn stream_near(
+        &self,
+        at: [f64; 2],
+        within_m: f64,
+        is_wanted: &dyn Fn(StreamRuns) -> bool,
+    ) -> Option<([f64; 2], StreamRuns)> {
+        let site = Site::of(self.id);
+        let near = self
+            .streams
+            .iter()
+            .filter(|stream| is_wanted(stream.runs))
+            .filter_map(|stream| Some((stream.nearest(&site, at)?, stream.runs)))
+            .min_by(|(a, _), (b, _)| a.1.total_cmp(&b.1));
+        near.filter(|((_, away_m), _)| *away_m < within_m)
+            .map(|((place, _), runs)| (place, runs))
     }
 
     /// What there is to stand on at a point inside the tile, given as for
@@ -258,10 +311,10 @@ impl TerrainTile {
         for byte in MAGIC {
             w.u8(byte);
         }
-        let version = if self.basins.is_empty() {
-            WITHOUT_BASINS
-        } else {
-            TERRAIN_TILE_FORMAT_VERSION
+        let version = match (self.basins.is_empty(), self.streams.is_empty()) {
+            (_, false) => TERRAIN_TILE_FORMAT_VERSION,
+            (false, true) => WITHOUT_STREAMS,
+            (true, true) => WITHOUT_BASINS,
         };
         w.varint(u64::from(version));
         w.u8(self.id.level);
@@ -277,10 +330,16 @@ impl TerrainTile {
             previous = centimetres;
         }
         w.bytes(&self.imagery);
-        if !self.basins.is_empty() {
+        if version >= WITHOUT_STREAMS {
             w.varint(self.basins.len() as u64);
             for basin in &self.basins {
                 basin.write(&mut w);
+            }
+        }
+        if version >= TERRAIN_TILE_FORMAT_VERSION {
+            w.varint(self.streams.len() as u64);
+            for stream in &self.streams {
+                stream.write(&mut w);
             }
         }
         w.into_bytes()
@@ -295,9 +354,7 @@ impl TerrainTile {
             }
         }
         let version = r.varint()?;
-        if ![WITHOUT_BASINS, TERRAIN_TILE_FORMAT_VERSION]
-            .map(u64::from)
-            .contains(&version)
+        if !(u64::from(WITHOUT_BASINS)..=u64::from(TERRAIN_TILE_FORMAT_VERSION)).contains(&version)
         {
             return Err(
                 WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
@@ -327,7 +384,7 @@ impl TerrainTile {
         }
         let imagery = r.bytes()?.to_vec();
         let mut basins = Vec::new();
-        if version != u64::from(WITHOUT_BASINS) {
+        if version >= u64::from(WITHOUT_STREAMS) {
             let count = r.varint()?;
             if count > MAX_BASINS {
                 return Err(TerrainTileError::BadBasin);
@@ -336,7 +393,19 @@ impl TerrainTile {
                 basins.push(Basin::read(&mut r)?);
             }
         }
-        Ok(Self::new(id, samples, heights_m, imagery)?.with_basins(basins))
+        let mut streams = Vec::new();
+        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+            let count = r.varint()?;
+            if count > MAX_STREAMS {
+                return Err(TerrainTileError::BadStream);
+            }
+            for _ in 0..count {
+                streams.push(Stream::read(&mut r)?);
+            }
+        }
+        Ok(Self::new(id, samples, heights_m, imagery)?
+            .with_basins(basins)
+            .with_streams(streams))
     }
 }
 

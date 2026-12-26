@@ -764,6 +764,23 @@ impl GroundTiles {
         Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
     }
 
+    /// The same height, but over a pool or a pond that of the ground it was dug in.
+    pub(crate) fn undug_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        Some(tile.sample_height_m(u, v))
+    }
+
+    /// The tiles of terrain that have arrived, in the order of their addresses.
+    pub(crate) fn terrain_tiles(&self) -> impl Iterator<Item = &TerrainTile> {
+        self.terrain
+            .tiles
+            .values()
+            .filter_map(|held| match &held.0 {
+                Slot::Ready { tile, .. } => Some(tile),
+                _ => None,
+            })
+    }
+
     /// What there is to stand on at a place that is in a pool or a pond or on its rim.
     pub fn basin_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Footing> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;

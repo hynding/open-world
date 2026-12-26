@@ -12,6 +12,7 @@ use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{BuiltTile, GeoPoint, TreeKind};
 use ow_ecology::{CELL_LEVEL, Creature, Detail, Plant, PlantForm};
 use ow_geo::{Geodetic, TileId};
+use ow_terrain::TerrainTile;
 use ow_wildlife::Species;
 use std::collections::BTreeMap;
 
@@ -226,7 +227,11 @@ impl PlayServer {
             for tile in ground.built_tiles().filter(touching) {
                 bars.add(id, &tile.buildings, &tile.roads);
             }
-            let height = |latitude: f64, longitude: f64| ground.height_m(latitude, longitude);
+            let under = |tile: &&TerrainTile| tile.id().bounds().intersects(&area);
+            for tile in ground.terrain_tiles().filter(under) {
+                bars.add_waters(id, tile);
+            }
+            let height = |latitude: f64, longitude: f64| ground.undug_m(latitude, longitude);
             let Some(survey) = LandSurvey::of(id, &bars, &height) else {
                 continue;
             };

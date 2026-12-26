@@ -4,10 +4,11 @@ use crate::ClientPorts;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
+use crate::play::sound::Creek;
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
 use crate::steps::Step;
 use ow_ecology::{Growth, color_ground};
-use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
@@ -17,8 +18,8 @@ use ow_port_render::{
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
 use ow_terrain::{
-    BasinMesh, BasinPart, TerrainTile, WaterMesh, build_basin_mesh, build_mesh, build_water_mesh,
-    skirt_height_m,
+    BasinMesh, BasinPart, StreamMesh, StreamRuns, TerrainTile, WaterMesh, build_basin_mesh,
+    build_mesh, build_stream_mesh, build_water_mesh, skirt_height_m,
 };
 use ow_world::{QualitySettings, View};
 use std::collections::BTreeMap;
@@ -122,6 +123,28 @@ const POND_WATER: [f32; 4] = [0.02, 0.045, 0.035, 0.88];
 /// they are against those.
 const STILL_FINER: f64 = 9.0;
 const STILL_STEEPNESS: f32 = 0.45;
+/// The colour of the water of creeks, as linear red, green and blue, and how much of the
+/// bed under it it hides.
+const STREAM_WATER: [f32; 4] = [0.045, 0.075, 0.07, 0.62];
+/// How rough the bed of a creek is, 0 to 1, and its water.
+const STREAM_BED_ROUGHNESS: f32 = 0.95;
+const STREAM_ROUGHNESS: f32 = 0.1;
+/// How many metres of a creek one unit of its water's picture coordinates is.
+const STREAM_UNIT_M: f32 = 4.0;
+/// The ripples that run down a creek: how many waves of each there are in one such unit
+/// along it and across it, how steep they are, and the seconds from crest to crest.
+const STREAM_RIPPLES: [([f32; 2], f32, f32); 6] = [
+    ([3.0, 0.0], 0.1, 1.5),
+    ([5.0, 3.0], 0.13, 0.8),
+    ([5.0, -4.0], 0.12, 0.85),
+    ([9.0, 5.0], 0.12, 0.47),
+    ([8.0, -9.0], 0.11, 0.5),
+    ([14.0, 2.0], 0.1, 0.31),
+];
+/// How many radians one of these is behind the one before.
+const STREAM_PHASE_RAD: f32 = 1.9;
+/// How far off a creek is heard, in metres.
+const CREEK_HEARD_M: f64 = 45.0;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
 /// in 4 and a picture coordinate in 8.
 const BYTES_PER_VERTEX: u64 = 24;
@@ -165,6 +188,8 @@ pub(crate) struct DrawnTile {
     water: Option<Water>,
     /// Its pools and ponds: what is solid of them, and their water.
     basins: Vec<(MeshHandle, InstanceHandle)>,
+    /// Its creeks: the beds, and the water of each stage.
+    streams: Vec<StreamPart>,
     /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
     /// The grass its picture was coloured for.
@@ -175,6 +200,22 @@ impl DrawnTile {
     /// Whether the ground now looks otherwise than it is drawn.
     fn is_faded(&self, growth: Growth) -> bool {
         self.texture.is_some() && (self.grass - growth.grass).abs() > f64::EPSILON
+    }
+}
+
+/// A bed of the creeks of a tile, or their water at one stage.
+struct StreamPart {
+    mesh: MeshHandle,
+    instance: InstanceHandle,
+    /// The creeks and the stage it is the water of; none for the beds.
+    water: Option<(StreamRuns, usize)>,
+}
+
+impl StreamPart {
+    /// Whether it is there to be seen when the land is so wet, 0 to 1.
+    fn is_there(&self, wet: f64) -> bool {
+        self.water
+            .is_none_or(|(runs, stage)| runs.stage(wet) == Some(stage))
     }
 }
 
@@ -276,12 +317,54 @@ fn basins_of(tile: &TerrainTile) -> Option<Basins> {
     Some([solid, clear, murky].map(placeable))
 }
 
+/// The parts of the creeks of a tile that there are, ready for the renderer.
+fn streams_of(tile: &TerrainTile) -> Vec<(Option<(StreamRuns, usize)>, Placeable)> {
+    let Some(StreamMesh {
+        center,
+        bed,
+        all_year,
+        after_rain,
+    }) = build_stream_mesh(tile)
+    else {
+        return Vec::new();
+    };
+    let placeable = |part: BasinPart| Placeable {
+        center,
+        mesh: MeshData {
+            positions: part.positions,
+            normals: part.normals,
+            uvs: part
+                .flat_m
+                .into_iter()
+                .map(|at| at.map(|metres| metres / STREAM_UNIT_M))
+                .collect(),
+            colors: part.colors,
+            indices: part.indices,
+        },
+    };
+    let water = [
+        (StreamRuns::AllYear, all_year),
+        (StreamRuns::AfterRain, after_rain),
+    ]
+    .into_iter()
+    .flat_map(|(runs, stages)| {
+        let numbered = stages.into_iter().enumerate();
+        numbered.map(move |(stage, part)| (Some((runs, stage)), part))
+    });
+    std::iter::once((None, bed))
+        .chain(water)
+        .filter(|(_, part)| !part.indices.is_empty())
+        .map(|(water, part)| (water, placeable(part)))
+        .collect()
+}
+
 /// Everything there is to a terrain tile before the renderer has it.
 pub(crate) struct MadeTile {
     tile: TerrainTile,
     ground: Placeable,
     water: Option<Placeable>,
     basins: Option<Basins>,
+    streams: Vec<(Option<(StreamRuns, usize)>, Placeable)>,
     /// The tile's picture, or why it could not be read. `None` when it has
     /// none.
     picture: Option<Result<TextureData, String>>,
@@ -414,6 +497,7 @@ fn make(
     let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
     let water = water_of(drawn);
     let basins = basins_of(&tile);
+    let streams = streams_of(&tile);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
         let picture =
@@ -431,6 +515,7 @@ fn make(
             },
             water,
             basins,
+            streams,
             picture,
             grass: growth.grass,
             tile,
@@ -506,6 +591,10 @@ pub(crate) struct TerrainContent {
     water_materials: BTreeMap<u8, MaterialHandle>,
     /// What every pool and pond is made of, and their water, made when first needed.
     basin_materials: Option<[MaterialHandle; 3]>,
+    /// What the beds of creeks are made of, and their water, made when first needed.
+    stream_materials: Option<[MaterialHandle; 2]>,
+    /// How wet the land is, 0 to 1, for the water in the creeks.
+    wet: f64,
     /// How the land stands, for the colour of the ground.
     growth: Growth,
     /// Where the tide has the sea, in metres above the ellipsoid.
@@ -517,6 +606,8 @@ impl Default for TerrainContent {
         Self {
             water_materials: BTreeMap::new(),
             basin_materials: None,
+            stream_materials: None,
+            wet: 0.0,
             growth: Growth::default(),
             tide_level_m: MEAN_TIDE_M,
         }
@@ -571,6 +662,66 @@ impl TerrainContent {
                 instance.visible = false;
                 match render.spawn_instance(instance) {
                     Ok(instance) => Some((mesh, instance)),
+                    Err(_) => {
+                        let _ = render.destroy_mesh(mesh);
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Adds the creeks of a tile. A renderer that refuses them leaves the tile without.
+    fn streams(
+        &mut self,
+        render: &mut dyn RenderPort,
+        parts: Vec<(Option<(StreamRuns, usize)>, Placeable)>,
+    ) -> Vec<StreamPart> {
+        if parts.is_empty() {
+            return Vec::new();
+        }
+        if self.stream_materials.is_none() {
+            let trains = STREAM_RIPPLES.iter().zip(0_u8..);
+            let bed = render.create_material(MaterialDesc {
+                roughness: STREAM_BED_ROUGHNESS,
+                double_sided: true,
+                ..MaterialDesc::default()
+            });
+            let water = render.create_material(MaterialDesc {
+                base_color: STREAM_WATER,
+                roughness: STREAM_ROUGHNESS,
+                alpha_blend: true,
+                double_sided: true,
+                ripples: trains
+                    .map(|((turns, steepness, period_s), index)| Ripple {
+                        turns: *turns,
+                        steepness: *steepness,
+                        period_s: *period_s,
+                        phase_rad: f32::from(index) * STREAM_PHASE_RAD,
+                    })
+                    .collect(),
+                ..MaterialDesc::default()
+            });
+            self.stream_materials = bed.ok().zip(water.ok()).map(|(bed, water)| [bed, water]);
+        }
+        let Some([bed, wet]) = self.stream_materials else {
+            return Vec::new();
+        };
+        parts
+            .into_iter()
+            .filter_map(|(water, part)| {
+                let mesh = render.create_mesh(part.mesh).ok()?;
+                let material = if water.is_some() { wet } else { bed };
+                let mut instance =
+                    InstanceDesc::new(mesh, material, Transform::from_translation(part.center));
+                instance.casts_shadows = false;
+                instance.visible = false;
+                match render.spawn_instance(instance) {
+                    Ok(instance) => Some(StreamPart {
+                        mesh,
+                        instance,
+                        water,
+                    }),
                     Err(_) => {
                         let _ = render.destroy_mesh(mesh);
                         None
@@ -721,6 +872,7 @@ impl TileContent for TerrainContent {
             ground,
             water,
             basins,
+            streams,
             picture,
             grass,
             file_bytes,
@@ -792,6 +944,8 @@ impl TileContent for TerrainContent {
             size += basins.iter().map(Placeable::bytes).sum::<u64>();
             self.basins(render, basins)
         });
+        size += streams.iter().map(|(_, part)| part.bytes()).sum::<u64>();
+        let streams = self.streams(render, streams);
         Ok(Built {
             drawn: DrawnTile {
                 mesh: mesh_handle,
@@ -801,6 +955,7 @@ impl TileContent for TerrainContent {
                 center: ground.center,
                 water,
                 basins,
+                streams,
                 tile,
                 grass,
             },
@@ -818,6 +973,10 @@ impl TileContent for TerrainContent {
         for (_, instance) in &drawn.basins {
             let _ = render.set_instance_visible(*instance, visible);
         }
+        for part in &drawn.streams {
+            let is_seen = visible && part.is_there(self.wet);
+            let _ = render.set_instance_visible(part.instance, is_seen);
+        }
     }
 
     fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile) {
@@ -831,6 +990,10 @@ impl TileContent for TerrainContent {
         for (mesh, instance) in &drawn.basins {
             let _ = render.despawn_instance(*instance);
             let _ = render.destroy_mesh(*mesh);
+        }
+        for part in &drawn.streams {
+            let _ = render.despawn_instance(part.instance);
+            let _ = render.destroy_mesh(part.mesh);
         }
         let _ = render.destroy_material(drawn.material);
         if let Some(texture) = drawn.texture {
@@ -877,6 +1040,58 @@ impl TerrainLayer {
             self.growth = growth;
             self.tiles.rework_content(|content| content.growth = growth);
         }
+    }
+
+    /// Says how wet the land is, 0 to 1, for the water in the creeks.
+    pub(crate) fn set_wet(&mut self, render: &mut dyn RenderPort, wet: f64) {
+        let has_changed = |from: f64| {
+            [StreamRuns::AllYear, StreamRuns::AfterRain]
+                .iter()
+                .any(|runs| runs.stage(from) != runs.stage(wet))
+        };
+        self.tiles.rework(|content, _, drawn, is_shown| {
+            if !has_changed(content.wet) {
+                return;
+            }
+            for part in &drawn.streams {
+                let is_seen = is_shown && part.is_there(wet);
+                let _ = render.set_instance_visible(part.instance, is_seen);
+            }
+        });
+        self.tiles.rework_content(|content| content.wet = wet);
+    }
+
+    /// The nearest creek with water in it that is heard at a place, when the land is so
+    /// wet, 0 to 1.
+    pub(crate) fn creek_near(
+        &self,
+        latitude_rad: f64,
+        longitude_rad: f64,
+        wet: f64,
+    ) -> Option<Creek> {
+        let level = self.level_at(latitude_rad, longitude_rad)?;
+        let id = TileId::containing(level, latitude_rad, longitude_rad);
+        let tile = &self.tiles.get(id)?.tile;
+        let bounds = id.bounds();
+        let at = [
+            (longitude_rad - bounds.west_rad) / bounds.width_rad(),
+            (latitude_rad - bounds.south_rad) / bounds.height_rad(),
+        ];
+        let runs_now = |runs: StreamRuns| runs.stage(wet).is_some();
+        let ([u, v], runs) = tile.stream_near(at, CREEK_HEARD_M, &runs_now)?;
+        let height_m = tile.sample_height_m(u, v);
+        Some(Creek {
+            place: Geodetic::new(
+                bounds.south_rad + bounds.height_rad() * v,
+                bounds.west_rad + bounds.width_rad() * u,
+                height_m,
+            )
+            .to_ecef(),
+            stage: runs.stage(wet)?,
+            is_in: tile
+                .stream_at(at[0], at[1])
+                .is_some_and(|stream| stream.is_wet(wet)),
+        })
     }
 
     /// Has the sea near the coast drawn where the tide has it, `level_m` metres
@@ -975,6 +1190,15 @@ impl TerrainLayer {
             let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
             Some(drawn.tile.sample_height_m(u, v))
         })
+    }
+
+    /// Gives `take` every tile held that touches an area.
+    pub(crate) fn ground_in(&self, area: &GeoRect, take: &mut dyn FnMut(&TerrainTile)) {
+        for (id, drawn, _) in self.tiles.held() {
+            if id.bounds().intersects(area) {
+                take(&drawn.tile);
+            }
+        }
     }
 
     /// The level of the finest tile loaded at a place.

@@ -20,6 +20,7 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use ow_sky::WorldTime;
+use ow_terrain::TerrainTile;
 use ow_weather::{Climate, WeatherModel, WeatherRules};
 use ow_world::QualityTier;
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +65,8 @@ pub(crate) trait Land {
     /// Gives `take` the buildings and roads of every tile that touches an
     /// area.
     fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road]));
+    /// Gives `take` every tile of ground that touches an area.
+    fn ground_in(&self, area: &GeoRect, take: &mut dyn FnMut(&TerrainTile));
 }
 
 /// The counts of what is drawn.
@@ -399,6 +402,7 @@ impl FloraLayer {
                 land.built_in(&around(cell), &mut |buildings, roads| {
                     bars.add(cell, buildings, roads);
                 });
+                land.ground_in(&around(cell), &mut |tile| bars.add_waters(cell, tile));
                 let height = |latitude: f64, longitude: f64| land.height_m(latitude, longitude);
                 survey = Some((cell, LandSurvey::of(cell, &bars, &height)));
             }
@@ -591,6 +595,8 @@ mod tests {
         }
 
         fn built_in(&self, _: &GeoRect, _: &mut dyn FnMut(&[Building], &[Road])) {}
+
+        fn ground_in(&self, _: &GeoRect, _: &mut dyn FnMut(&TerrainTile)) {}
     }
 
     #[test]

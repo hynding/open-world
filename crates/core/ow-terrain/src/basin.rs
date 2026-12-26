@@ -114,7 +114,7 @@ impl Site {
         [0.0, 0.0, self.east_m, self.north_m]
     }
 
-    fn place(&self, at: At, height_m: f64) -> Geodetic {
+    pub(crate) fn place(&self, at: At, height_m: f64) -> Geodetic {
         let bounds = self.id.bounds();
         Geodetic::new(
             bounds.south_rad + bounds.height_rad() * at.1 / self.north_m,
