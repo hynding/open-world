@@ -2193,6 +2193,18 @@ impl ClientModule for EarthViewer {
                 .play
                 .as_ref()
                 .map_or(Underfoot::Paving, |play| play.surroundings.underfoot());
+            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            for noise in context.noises {
+                if noise.kind == NoiseKind::Blast {
+                    self.marks
+                        .goes_off(noise.at, f64::from(noise.energy_j), &ground_m);
+                }
+            }
+            let burning = fires.iter().filter_map(|fire| {
+                let reach_m = f64::from(fire.radius_m);
+                matches!(fire.burns, Burns::Tree | Burns::Gas).then_some((fire.crown, reach_m))
+            });
+            self.marks.burn(burning, eye, &ground_m);
             self.marks.update(
                 context.ports,
                 (context.status, context.snapshot),

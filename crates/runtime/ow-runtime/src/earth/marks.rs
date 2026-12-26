@@ -1,16 +1,17 @@
 //! The marks the player leaves on the ground: the tracks of tyres on earth and sand,
 //! black lines where they slid on a road, and footprints on the beach. They wear away
-//! after a few minutes.
+//! after a few minutes. Fires and blasts scorch the ground under them for longer.
 
 use crate::ClientPorts;
 use crate::play::sound::Underfoot;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use ow_session::{Appearance, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_terrain::Ground;
+use std::f64::consts::TAU;
 
 /// How far a track goes on before the next piece of it is laid, in metres.
 const PIECE_M: f64 = 0.5;
@@ -49,6 +50,26 @@ const FOOT_ASIDE_M: f64 = 0.11;
 const ON_EARTH: [f32; 4] = [0.17, 0.12, 0.07, 0.6];
 const ON_SAND: [f32; 4] = [0.2, 0.155, 0.1, 0.5];
 const ON_ROAD: [f32; 4] = [0.008, 0.008, 0.009, 0.6];
+/// The colour of scorched ground, and how much of what is under it that hides where it is
+/// blackest.
+const SCORCHED: [f32; 4] = [0.006, 0.005, 0.0045, 0.82];
+/// How many ways soot goes out from where something burnt, how far it is as black as it
+/// gets, as a share of the way, and how far the ways reach, as shares of the middling one.
+const SOOT_WAYS: usize = 26;
+const BLACK_WITHIN: f64 = 0.4;
+const SOOT_REACHES: (f64, f64) = (0.6, 1.25);
+/// How far from it a blast scorches the ground, in metres for a joule to the third part.
+const BLAST_SCORCHES_M: f64 = 0.016;
+/// How long something burns before the ground under it is scorched, in seconds, and how
+/// near to a scorched place another fire adds nothing, in metres.
+const SCORCHES_AFTER_S: f64 = 6.0;
+const SCORCHED_ALREADY_M: f64 = 1.5;
+/// How high over the ground a tree may burn and still scorch it, in metres, and how far
+/// off a fire may be from the eye.
+const SCORCHES_FROM_M: f64 = 40.0;
+const SCORCHES_SEEN_M: f64 = 250.0;
+/// How long the ground stays scorched, in seconds.
+const SCORCHED_S: f64 = 1200.0;
 /// The marks drawn as one thing, and the most such things: the oldest goes first.
 const IN_A_PATCH: usize = 60;
 const MOST_PATCHES: usize = 40;
@@ -57,6 +78,8 @@ const MOST_PATCHES: usize = 40;
 const LASTS_S: f64 = 240.0;
 const FADES_S: f64 = 40.0;
 const FADES_IN: f64 = 20.0;
+/// Stands for the step of marks that are not yet drawn as they are now.
+const TO_DRAW: u32 = u32::MAX;
 
 /// The height of the ground at a latitude and longitude in radians, in metres above
 /// the ellipsoid, where it is known.
@@ -65,8 +88,8 @@ type GroundM<'a> = &'a dyn Fn(f64, f64) -> Option<f64>;
 /// Whether a place, in Earth-centred metres, is on a road, a path or a pavement.
 type IsPaved<'a> = &'a dyn Fn(DVec3) -> bool;
 
-/// A flat four-sided mark: its corners in Earth-centred metres, and its colour.
-type Mark = ([DVec3; 4], [f32; 4]);
+/// A flat four-sided mark: its corners in Earth-centred metres, and the colour of each.
+type Mark = ([DVec3; 4], [[f32; 4]; 4]);
 
 /// Marks drawn as one.
 #[derive(Debug)]
@@ -74,6 +97,8 @@ struct Patch {
     marks: Vec<Mark>,
     /// When the newest was made, by the layer's own clock, in seconds.
     newest_s: f64,
+    /// How long after that they are gone, in seconds.
+    lasts_s: f64,
     /// How far it has faded as it is drawn, in steps.
     faded: u32,
     drawn: Option<(MeshHandle, InstanceHandle)>,
@@ -95,6 +120,9 @@ pub(crate) struct MarkLayer {
     was: Option<DVec3>,
     sliding_s: f64,
     footsteps: Option<u32>,
+    /// Where something burns or burnt, in Earth-centred metres, when that was first seen,
+    /// and whether the ground there is scorched.
+    burnt: Vec<(DVec3, f64, bool)>,
 }
 
 /// What the player goes on, and on how many tracks.
@@ -141,15 +169,17 @@ fn on_ground(at: DVec3, within_m: f64, ground_m: GroundM<'_>) -> Option<DVec3> {
 }
 
 impl MarkLayer {
-    fn lay(&mut self, mark: Mark) {
-        let full = self
-            .patches
-            .last()
-            .is_none_or(|patch| patch.marks.len() >= IN_A_PATCH || patch.faded > 0);
+    /// Lays a mark that is gone after so many seconds.
+    fn lay(&mut self, mark: Mark, lasts_s: f64) {
+        let full = self.patches.last().is_none_or(|patch| {
+            let fades = patch.faded > 0 && patch.faded != TO_DRAW;
+            patch.marks.len() >= IN_A_PATCH || fades || patch.lasts_s != lasts_s
+        });
         if full {
             self.patches.push(Patch {
                 marks: Vec::with_capacity(IN_A_PATCH),
                 newest_s: self.seconds,
+                lasts_s,
                 faded: 0,
                 drawn: None,
             });
@@ -157,8 +187,7 @@ impl MarkLayer {
         if let Some(patch) = self.patches.last_mut() {
             patch.marks.push(mark);
             patch.newest_s = self.seconds;
-            // Drawn again with the new one.
-            patch.faded = u32::MAX;
+            patch.faded = TO_DRAW;
         }
     }
 
@@ -231,7 +260,7 @@ impl MarkLayer {
                         *track = Some(to);
                         let middle = (left + right + to[0] + to[1]) * 0.25;
                         if let Some(color) = color_at(middle) {
-                            self.lay(([left, right, to[1], to[0]], color));
+                            self.lay(([left, right, to[1], to[0]], [color; 4]), LASTS_S);
                         }
                     }
                 }
@@ -282,7 +311,79 @@ impl MarkLayer {
             ]
             .map(|(x, z)| on_ground(turned(x, z), TOUCHES_WITHIN_M + 1.0, ground_m));
             if let [Some(a), Some(b), Some(c), Some(d)] = corners {
-                self.lay(([a, b, c, d], ON_SAND));
+                self.lay(([a, b, c, d], [ON_SAND; 4]), LASTS_S);
+            }
+        }
+    }
+
+    /// Something went off at `at`, in Earth-centred metres, with so many joules.
+    pub(crate) fn goes_off(&mut self, at: DVec3, energy_j: f64, ground_m: GroundM<'_>) {
+        self.scorch(at, energy_j.max(0.0).cbrt() * BLAST_SCORCHES_M, ground_m);
+    }
+
+    /// Scorches the ground under what burns near `eye`: where each is, in Earth-centred
+    /// metres, and how far about it the ground is burnt, in metres.
+    pub(crate) fn burn(
+        &mut self,
+        fires: impl Iterator<Item = (DVec3, f64)>,
+        eye: DVec3,
+        ground_m: GroundM<'_>,
+    ) {
+        let now_s = self.seconds;
+        self.burnt
+            .retain(|(_, seen_s, _)| now_s - seen_s < SCORCHED_S);
+        for (at, reach_m) in fires.filter(|(at, _)| at.distance(eye) < SCORCHES_SEEN_M) {
+            let known = self
+                .burnt
+                .iter_mut()
+                .find(|(place, ..)| place.distance(at) < SCORCHED_ALREADY_M);
+            match known {
+                Some((_, seen_s, scorched)) => {
+                    if *scorched || now_s - *seen_s < SCORCHES_AFTER_S {
+                        continue;
+                    }
+                    *scorched = true;
+                    self.scorch(at, reach_m, ground_m);
+                }
+                None => self.burnt.push((at, now_s, false)),
+            }
+        }
+    }
+
+    /// Blackens the ground about `at`, in Earth-centred metres, as far as `reach_m`
+    /// metres and thinner outward.
+    fn scorch(&mut self, at: DVec3, reach_m: f64, ground_m: GroundM<'_>) {
+        let place = Geodetic::from_ecef(at);
+        let frame = LocalFrame::at(place);
+        let mut rng = SeededRng::new(place.latitude_rad.to_bits() ^ place.longitude_rad.to_bits());
+        let ways: Vec<(DVec3, f64)> = (0..SOOT_WAYS)
+            .map(|way| {
+                let (sin, cos) = (way as f64 / SOOT_WAYS as f64 * TAU).sin_cos();
+                let far_m = reach_m * rng.range(SOOT_REACHES.0, SOOT_REACHES.1);
+                (DVec3::new(cos, 0.0, sin), far_m)
+            })
+            .collect();
+        let laid = |way: usize, share: f64| {
+            let (toward, far_m) = ways.get(way % SOOT_WAYS)?;
+            let at = frame.to_world(*toward * (far_m * share));
+            on_ground(at, SCORCHES_FROM_M, ground_m)
+        };
+        let Some(middle) = on_ground(at, SCORCHES_FROM_M, ground_m) else {
+            return;
+        };
+        let [red, green, blue, _] = SCORCHED;
+        let thin = [red, green, blue, 0.0];
+        for way in 0..SOOT_WAYS {
+            let near = [laid(way, BLACK_WITHIN), laid(way + 1, BLACK_WITHIN)];
+            let far = [laid(way, 1.0), laid(way + 1, 1.0)];
+            if let ([Some(a), Some(b)], [Some(c), Some(d)]) = (near, far) {
+                self.lay(([a, b, d, c], [SCORCHED, SCORCHED, thin, thin]), SCORCHED_S);
+            }
+            // The black middle, two ways at a time.
+            if way.is_multiple_of(2)
+                && let ([Some(a), Some(b)], Some(c)) = (near, laid(way + 2, BLACK_WITHIN))
+            {
+                self.lay(([middle, a, b, c], [SCORCHED; 4]), SCORCHED_S);
             }
         }
     }
@@ -317,14 +418,14 @@ impl MarkLayer {
         let mut index = 0;
         self.patches.retain_mut(|patch| {
             index += 1;
-            let stays = index > over && seconds - patch.newest_s < LASTS_S;
+            let stays = index > over && seconds - patch.newest_s < patch.lasts_s;
             if !stays {
                 patch.erase(render);
             }
             stays
         });
         for patch in &mut self.patches {
-            let left = ((patch.newest_s + LASTS_S - seconds) / FADES_S).clamp(0.0, 1.0);
+            let left = ((patch.newest_s + patch.lasts_s - seconds) / FADES_S).clamp(0.0, 1.0);
             let faded = ((1.0 - left) * FADES_IN) as u32;
             if faded == patch.faded {
                 continue;
@@ -368,9 +469,9 @@ impl Patch {
         };
         let frame = LocalFrame::at(Geodetic::from_ecef(*first));
         let mut mesh = MeshData::default();
-        for (corners, [red, green, blue, hides]) in &self.marks {
+        for (corners, colors) in &self.marks {
             let base = mesh.positions.len() as u32;
-            for corner in corners {
+            for (corner, [red, green, blue, hides]) in corners.iter().zip(colors) {
                 let at = frame.to_local(*corner).as_vec3();
                 mesh.positions.push(at.to_array());
                 mesh.normals.push([0.0, 1.0, 0.0]);
@@ -497,6 +598,38 @@ mod tests {
         }
         // From 1.3 m behind the start to 6 m north of it, on two sides.
         assert!((22..=30).contains(&scene.marks()), "{}", scene.marks());
+    }
+
+    #[test]
+    fn what_burns_and_what_goes_off_scorches_the_ground_once() {
+        let mut scene = Scene::new(Ground::Paved, PlayerActivity::OnFoot);
+        let crown = scene.frame.to_world(DVec3::new(3.0, 6.0, 0.0));
+        let ground = |_, _| Some(5.0);
+        let burn = |scene: &mut Scene, seconds: f64| {
+            scene.layer.seconds += seconds;
+            let fires = [(crown, 2.0)].into_iter();
+            scene.layer.burn(fires, crown, &ground);
+            scene.marks()
+        };
+        assert_eq!(burn(&mut scene, 0.0), 0);
+        let scorched = burn(&mut scene, SCORCHES_AFTER_S);
+        assert!(scorched > SOOT_WAYS, "{scorched}");
+        assert_eq!(burn(&mut scene, 10.0), scorched);
+        scene.layer.goes_off(crown, 1.2e7, &ground);
+        assert_eq!(scene.marks(), scorched * 2);
+        let reaches_m = scene.layer.patches.iter().flat_map(|patch| &patch.marks);
+        let reaches_m = reaches_m
+            .flat_map(|(corners, _)| corners)
+            .map(|at| scene.frame.to_local(*at) - DVec3::new(3.0, 0.0, 0.0))
+            .fold(0.0, |far: f64, at| far.max(at.length()));
+        assert!((3.0..5.0).contains(&reaches_m), "{reaches_m}");
+        // It outlasts tracks, and wears away in the end.
+        scene.layer.seconds += LASTS_S * 2.0;
+        scene.layer.draw(scene.ports.render.as_mut());
+        assert_eq!(scene.marks(), scorched * 2);
+        scene.layer.seconds += SCORCHED_S;
+        scene.layer.draw(scene.ports.render.as_mut());
+        assert_eq!(scene.marks(), 0);
     }
 
     #[test]
