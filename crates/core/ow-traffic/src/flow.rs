@@ -55,6 +55,9 @@ rule_struct! {
         gap_wanted_s: 5.0,
         /// The fastest a car takes a square corner, in metres per second.
         corner_m_s: 5.0,
+        /// How fast its driver goes on with flat tyres at most, in metres per
+        /// second.
+        flat_tyres_m_s: 4.0,
         /// How many bus stops there are to each bus on the roads.
         stops_per_bus: 3.0,
         /// How long a bus stands at a stop, in seconds.

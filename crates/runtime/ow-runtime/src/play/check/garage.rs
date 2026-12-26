@@ -19,7 +19,7 @@ use super::traversal::walk_to;
 use super::{
     Coast, DECK_HALF_M, HELIPADS_NORTH_M, Moment, SHOP_EAST_M, SHOP_NORTH_M, Session, expect,
 };
-use crate::play::EquipmentWatch;
+use crate::play::{EquipmentWatch, TrafficWatch};
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, KeptCraft, PlayerActivity, RideKind, SaveGame, SavedCar};
@@ -223,6 +223,10 @@ const SPIKES_NORTH_M: f64 = 20.0;
 /// How long the car goes on for after the spikes, in seconds: long enough to
 /// go as fast as it can on flat tyres.
 const LIMPS_FOR_S: f64 = 12.0;
+/// How far north of the start the near lane of the made-up street is, in
+/// metres, and how long something may take to come along it, in seconds.
+const LANE_NORTH_M: f64 = 12.2;
+const DRIVEN_OVER_WITHIN_S: u32 = 90;
 
 /// What a check of spikes measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -343,6 +347,55 @@ pub fn check_spikes(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Spikes
         mended_m_s,
         frames: session.frames,
     })
+}
+
+/// Lays spikes across a lane of the made-up street with the adapter
+/// `physics` makes and returns how fast the first car over them then goes at
+/// most, in metres per second, or says what went wrong.
+pub fn check_spikes_in_traffic(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<f64, String> {
+    let mut session = Session::start(physics(), Coast::with_town()?, |config| {
+        config.carries = vec![("spike-strip".to_owned(), 1)];
+        for (rule, value) in [
+            ("economy.starter_gear", 0.0),
+            ("traffic.parked_share", 0.0),
+            ("traffic.density", 4.0),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    session.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    // To the side of the lane this side of the street, and facing along it.
+    walk_to(
+        &mut session,
+        "walking to the road",
+        (4.0, LANE_NORTH_M),
+        0.4,
+        20.0,
+    )?;
+    walk_to(&mut session, "turning", (6.0, LANE_NORTH_M), 0.6, 10.0)?;
+    let laid = from_bag(&mut session, "Spike strip", false)?;
+    expect(
+        laid.panel.iter().any(|line| line.contains("on the ground")),
+        || format!("the strip was not laid: {:?}", laid.panel),
+    )?;
+    walk_to(&mut session, "going off the road", (6.0, 0.0), 1.0, 20.0)?;
+    for _ in 0..DRIVEN_OVER_WITHIN_S {
+        session.run("the traffic going by", 1.0)?;
+        let seen: EquipmentWatch = resource(&session);
+        if seen.traffic_let_down > 0 {
+            // Time enough to brake.
+            session.run("going on flat tyres", 4.0)?;
+            let traffic: TrafficWatch = resource(&session);
+            let flat_m_s = traffic.flat_m_s;
+            expect((1.0..4.5).contains(&flat_m_s), || {
+                format!("it goes {flat_m_s:.1} m/s on flat tyres")
+            })?;
+            return Ok(flat_m_s);
+        }
+    }
+    Err("nothing in the traffic went over the spikes".to_owned())
 }
 
 /// Uses up a tank, a can of petrol and an engine kit on the adapter
@@ -548,6 +601,11 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn traffic_goes_on_slowly_over_spikes() {
+        check_spikes_in_traffic(|| Box::new(NullPhysics::new())).unwrap();
+    }
 
     #[test]
     fn spikes_let_a_cars_tyres_down_and_a_kit_mends_them() {

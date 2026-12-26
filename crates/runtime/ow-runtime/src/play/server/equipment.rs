@@ -51,7 +51,7 @@ const HEARD_ABOVE_M_S: f64 = 3.0;
 const KEPT_OFF_SOMEONE: f64 = 0.15;
 /// How slowly a car goes over spikes without harm, in metres per second, and
 /// how near the height of the spikes a wheel's middle must be, in metres.
-const SPIKES_LEAST_M_S: f32 = 0.5;
+const SPIKES_LEAST_M_S: f64 = 0.5;
 const WHEEL_NEAR_M: f64 = 0.7;
 /// The share of its speed something keeps through a window it breaks, and how
 /// far behind the glass it goes on from, in metres.
@@ -105,6 +105,8 @@ pub struct EquipmentWatch {
     pub cars_painted: u32,
     /// How many cars have driven over spikes and let their tyres down.
     pub tyres_let_down: u32,
+    /// How many of them were in traffic.
+    pub traffic_let_down: u32,
     /// How many things are drawn on players: held or worn.
     pub shown: usize,
 }
@@ -798,10 +800,30 @@ impl PlayServer {
         if spikes.is_empty() {
             return;
         }
+        let is_over = |at: DVec3, goes_m_s: f64| {
+            goes_m_s >= SPIKES_LEAST_M_S
+                && spikes.iter().any(|(strip, half)| {
+                    // As far as the wheel comes in a tick, or it could step over.
+                    let along_m = half[1] + goes_m_s * dt * 0.5;
+                    let off = (at - strip.translation).as_vec3();
+                    let off = strip.rotation.inverse().rotate(off).as_dvec3();
+                    off.x.abs() <= half[0] && off.z.abs() <= along_m && off.y.abs() < WHEEL_NEAR_M
+                })
+        };
+        for at in self.traffic.let_tyres_down(is_over) {
+            self.equipment.watch.tyres_let_down += 1;
+            self.equipment.watch.traffic_let_down += 1;
+            self.noise.make(NoiseKind::AirBrake, at, 0.0);
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                "traffic drove over spikes and goes on with flat tyres",
+            );
+        }
         let mut over = Vec::new();
         for (index, unit) in self.cars.iter().enumerate() {
-            let goes_m_s = unit.car.speed_m_s.abs();
-            if unit.gone || has_flat_tyres(unit.stages) || goes_m_s < SPIKES_LEAST_M_S {
+            let goes_m_s = f64::from(unit.car.speed_m_s.abs());
+            if unit.gone || has_flat_tyres(unit.stages) {
                 continue;
             }
             let Ok(state) = context.ports.physics.body_state(unit.body) else {
@@ -810,13 +832,7 @@ impl PlayServer {
             let car = state.transform;
             let on_spikes = |wheel: Vec3| {
                 let at = car.translation + car.rotation.rotate(wheel).as_dvec3();
-                spikes.iter().any(|(strip, half)| {
-                    // As far as the wheel comes in a tick, or it could step over.
-                    let along_m = half[1] + f64::from(goes_m_s) * dt * 0.5;
-                    let off = (at - strip.translation).as_vec3();
-                    let off = strip.rotation.inverse().rotate(off).as_dvec3();
-                    off.x.abs() <= half[0] && off.z.abs() <= along_m && off.y.abs() < WHEEL_NEAR_M
-                })
+                is_over(at, goes_m_s)
             };
             if unit.car.wheel_centers().into_iter().any(on_spikes) {
                 over.push((index, car.translation));

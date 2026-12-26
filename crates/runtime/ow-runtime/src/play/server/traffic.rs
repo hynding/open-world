@@ -112,6 +112,9 @@ pub struct TrafficWatch {
     pub struck: u32,
     /// How many are stopped after being run into, wrecks not counted.
     pub halted: usize,
+    /// How fast the fastest of those with flat tyres goes, in metres per
+    /// second.
+    pub flat_m_s: f64,
     /// How many are wrecks standing in the road.
     pub wrecks: usize,
     /// How many wrecks have been towed away.
@@ -543,6 +546,8 @@ struct TrafficCar {
     health: f64,
     /// How much longer its driver stays stopped after a crash, in seconds.
     halted_s: f64,
+    /// Whether its tyres are flat.
+    is_flat: bool,
     /// How long it has stood as a wreck, in seconds, if it is one.
     wreck_s: Option<f64>,
     /// How long its driver has waited behind something standing in the
@@ -598,6 +603,10 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
     let [warm, cool] = TINTS[(id / COLORS.len() as u64 % TINTS.len() as u64) as usize];
     [(r * warm).min(1.0), g, (b * cool).min(1.0), a]
 }
+
+/// Where the wheels of what drives are, as shares of half its width to the
+/// right and of half its length ahead.
+const WHEELS_AT: [(f64, f64); 4] = [(0.8, 0.6), (-0.8, 0.6), (0.8, -0.6), (-0.8, -0.6)];
 
 /// The solid body of a car in traffic of the given size in metres: moved
 /// from place to place, and stopped by nothing.
@@ -714,6 +723,30 @@ impl Traffic {
     }
 
     /// How many cars are out.
+    /// Lets down the tyres of everything `is_over` says a wheel of is over
+    /// spikes, given where the wheel touches the road, in Earth-centred
+    /// metres, and how fast it goes. Returns where they were.
+    pub(super) fn let_tyres_down(&mut self, is_over: impl Fn(DVec3, f64) -> bool) -> Vec<DVec3> {
+        let mut over = Vec::new();
+        for car in self.cars.iter_mut().filter(|car| !car.is_flat) {
+            let frame = LocalFrame::at(car.place);
+            let (sin, cos) = car.heading_rad.sin_cos();
+            // Half way out to the sides and to the ends or beyond, where
+            // wheels are.
+            let is_hit = WHEELS_AT.iter().any(|(right, on)| {
+                let (right_m, on_m) = (right * car.half_m.0, on * car.half_m.1);
+                let (east, north) = (cos * right_m + sin * on_m, cos * on_m - sin * right_m);
+                let wheel = frame.to_world(DVec3::new(east, 0.0, -north));
+                is_over(wheel, car.driver.speed_m_s)
+            });
+            if is_hit {
+                car.is_flat = true;
+                over.push(frame.origin);
+            }
+        }
+        over
+    }
+
     pub(super) fn count(&self) -> usize {
         self.cars.len()
     }
@@ -1076,6 +1109,7 @@ impl Traffic {
                         rider,
                         health: 1.0,
                         halted_s: 0.0,
+                        is_flat: false,
                         wreck_s: None,
                         held_s: 0.0,
                         rounding: false,
@@ -1733,6 +1767,11 @@ impl Traffic {
                 usual
             };
             let usual = usual.min(car.ride.fastest_m_s(&self.rules));
+            let usual = if car.is_flat {
+                usual.min(self.rules.flat_tyres_m_s.max(0.0))
+            } else {
+                usual
+            };
             let lane_length = lane.length_m;
             // Whether there is room to pass what is slow, and where: the
             // middle of the way past it.
@@ -2223,6 +2262,12 @@ impl Traffic {
                 .iter()
                 .filter(|car| car.wreck_s.is_none() && (car.halted_s > 0.0 || car.is_riderless()))
                 .count(),
+            flat_m_s: self
+                .cars
+                .iter()
+                .filter(|car| car.is_flat)
+                .map(|car| car.driver.speed_m_s)
+                .fold(0.0, f64::max),
             wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
             rounding: self.cars.iter().filter(|car| car.rounding).count(),
             buses: self.cars.iter().filter(|car| car.bus.is_some()).count(),

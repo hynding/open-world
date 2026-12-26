@@ -18,8 +18,8 @@ Date: 2026-12-25. Status: accepted. Builds on 0130, 0132 and 0151.
 
 ## Consequences
 
-- Only cars that players drive or have driven go flat. Traffic, buses,
-  motorcycles and bicycles pass over spikes unharmed.
+- Everything in traffic goes flat too, and goes on at `traffic.flat_tyres_m_s`
+  for as long as it is out. The motorcycles and boats of players do not.
 - All four tyres go at once. The wheels are drawn as before.
 - An older build reads flat tyres as the best there are.
 - Shots do not let tyres down: nothing a player fires is sharp.
