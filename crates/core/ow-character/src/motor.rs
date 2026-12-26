@@ -1,6 +1,7 @@
 //! Moving a character one step at a time.
 
 use crate::CharacterRules;
+use crate::climb::Climb;
 use ow_math::{DVec3, Vec3};
 use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 
@@ -134,6 +135,8 @@ pub enum Mode {
     Falling,
     /// Afloat.
     Swimming,
+    /// Going up an edge by the hands, or over something low.
+    Climbing,
 }
 
 /// What the body is doing, for animation and sound.
@@ -157,6 +160,10 @@ pub enum Gait {
     Swim,
     /// Swimming with the head under water.
     Dive,
+    /// Climbing up an edge.
+    Climb,
+    /// Vaulting over something low.
+    Vault,
 }
 
 /// What happened during one step.
@@ -203,6 +210,8 @@ pub struct Character {
     jump_held: bool,
     /// True from the moment stamina runs out until enough is won back.
     winded: bool,
+    /// What is being climbed.
+    pub(crate) climb: Option<Climb>,
 }
 
 /// The unit vector for a compass heading: north is -Z, east is +X.
@@ -210,7 +219,7 @@ pub fn heading_vector(heading_rad: f64) -> DVec3 {
     DVec3::new(heading_rad.sin(), 0.0, -heading_rad.cos())
 }
 
-fn flat(v: DVec3) -> DVec3 {
+pub(crate) fn flat(v: DVec3) -> DVec3 {
     DVec3::new(v.x, 0.0, v.z)
 }
 
@@ -265,7 +274,13 @@ impl Character {
             stride_m: 0.0,
             jump_held: false,
             winded: false,
+            climb: None,
         }
+    }
+
+    /// Whether something low is being gone over in one move.
+    pub fn is_vaulting(&self) -> bool {
+        self.climb.is_some_and(|climb| climb.is_vault)
     }
 
     /// True while there is health left.
@@ -292,6 +307,38 @@ impl Character {
             + right * f64::from(intent.right.clamp(-1.0, 1.0));
         let length = wish.length();
         if length > 1.0 { wish / length } else { wish }
+    }
+
+    /// Goes on with what is being climbed for one step.
+    fn climb_on(&mut self, dt: f64, wish: DVec3, rules: &CharacterRules) {
+        let Some(mut climb) = self.climb.take() else {
+            self.mode = Mode::Falling;
+            return;
+        };
+        if !self.is_alive() {
+            self.mode = Mode::Falling;
+            return;
+        }
+        let before = self.position;
+        self.position = climb.after(dt);
+        self.velocity = (self.position - before) / dt;
+        self.turn_toward(climb.way, dt);
+        if !climb.is_done() {
+            self.climb = Some(climb);
+            return;
+        }
+        // On over it at a run after a vault, or just onto it.
+        let on_m_s = if wish.dot(climb.way) > 0.3 && climb.is_vault {
+            rules.run_speed_m_s
+        } else {
+            rules.walk_speed_m_s
+        };
+        self.velocity = climb.way * on_m_s;
+        self.mode = if climb.is_over {
+            Mode::Falling
+        } else {
+            Mode::OnFoot
+        };
     }
 
     /// Moves sideways by the current velocity, stopping at and sliding along
@@ -392,7 +439,28 @@ impl Character {
             }
         }
 
+        if intent.jump && self.is_alive() {
+            let presses = !self.jump_held;
+            let may = match self.mode {
+                Mode::OnFoot => presses,
+                Mode::Falling => true,
+                // Out of the water, over the edge of whatever is there.
+                Mode::Swimming => !self.head_under,
+                Mode::Climbing => false,
+            };
+            if may && let Some(climb) = Climb::begin(self, wish, rules, world, self.winded) {
+                if !climb.is_vault {
+                    let effort_s = climb.rise_m() * rules.climb_stamina_s_per_m;
+                    self.stamina_s = (self.stamina_s - effort_s).max(0.0);
+                }
+                self.climb = Some(climb);
+                self.mode = Mode::Climbing;
+                self.jump_held = true;
+            }
+        }
+
         match self.mode {
+            Mode::Climbing => self.climb_on(dt_seconds, wish, rules),
             Mode::OnFoot => self.walk(
                 dt_seconds, intent, wish, sprinting, rules, world, ground, water,
             ),
@@ -422,12 +490,14 @@ impl Character {
             self.position.z,
             self.position.y + rules.step_height_m,
         ) && self.position.y < under.height_m
-            && self.mode != Mode::Falling
+            && !matches!(self.mode, Mode::Falling | Mode::Climbing)
         {
             self.position.y = under.height_m;
         }
 
-        if sprinting && self.mode != Mode::Falling {
+        if self.mode == Mode::Climbing {
+            // Nobody gets their breath back on the way up.
+        } else if sprinting && self.mode != Mode::Falling {
             self.stamina_s = (self.stamina_s - dt_seconds).max(0.0);
         } else {
             self.stamina_s =
@@ -447,7 +517,7 @@ impl Character {
     }
 
     /// How far below the surface the feet hang when afloat, in metres.
-    fn float_depth(&self, rules: &CharacterRules) -> f64 {
+    pub(crate) fn float_depth(&self, rules: &CharacterRules) -> f64 {
         rules.height_m * (rules.body_density_kg_m3 / ow_ocean::SEA_WATER_DENSITY_KG_M3).min(1.0)
     }
 
@@ -652,6 +722,8 @@ impl Character {
     fn gait(&self, rules: &CharacterRules, sprinting: bool) -> Gait {
         let speed = flat(self.velocity).length();
         match self.mode {
+            Mode::Climbing if self.is_vaulting() => Gait::Vault,
+            Mode::Climbing => Gait::Climb,
             Mode::Falling if self.velocity.y > 0.0 => Gait::Jump,
             Mode::Falling => Gait::Fall,
             Mode::Swimming if self.head_under => Gait::Dive,

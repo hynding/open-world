@@ -37,6 +37,7 @@ mod bus;
 mod buskers;
 mod carousel;
 mod challenge;
+mod climb;
 mod collide;
 mod company;
 mod concert;
@@ -113,6 +114,7 @@ pub use bus::{BusReport, check_bus};
 pub use buskers::{BuskerReport, check_buskers};
 pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
+pub use climb::{ClimbReport, check_climb};
 pub use collide::{CollideReport, check_collide};
 pub use company::{CompanyReport, check_company};
 pub use concert::{ConcertReport, check_concert};
@@ -408,6 +410,8 @@ pub(super) struct Coast {
     /// Whether a street goes over a motorway on a bridge, across the way
     /// north.
     bridge: bool,
+    /// How high the walls of the house are, in metres.
+    house_height_m: f32,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// A wide deck, like a pier's, with room below it and its middle this
@@ -494,6 +498,7 @@ impl Coast {
             bench_at_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            house_height_m: HOUSE_HEIGHT_M,
         })
     }
 
@@ -512,7 +517,10 @@ impl Coast {
 
     /// The made-up house: four walls and a flat roof on the high ground.
     fn house(&self) -> Building {
-        self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
+        Building {
+            height_m: self.house_height_m,
+            ..self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
+        }
     }
 
     /// The made-up shop: a building like the house, with a door in the

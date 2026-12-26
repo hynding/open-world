@@ -578,6 +578,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Riding
         | StandIn::Strumming
         | StandIn::Dancing
+        | StandIn::Climbing
+        | StandIn::Vaulting
         | StandIn::Swimming => {
             let looks = looks.with_guitar(kind == StandIn::Strumming);
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));

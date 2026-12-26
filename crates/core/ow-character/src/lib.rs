@@ -11,6 +11,7 @@
 //! the Earth and keeps it near the character.
 
 mod camera;
+mod climb;
 mod handling;
 mod motor;
 mod rest;

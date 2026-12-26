@@ -288,6 +288,7 @@ impl Own {
                 }
             }
             PlayerActivity::OnFoot
+            | PlayerActivity::Climbing
             | PlayerActivity::Diving
             | PlayerActivity::Waiting
             | PlayerActivity::OnWheel

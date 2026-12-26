@@ -1478,7 +1478,7 @@ impl PlayServer {
                     player.character.velocity,
                     facing,
                 ))),
-                Mode::OnFoot | Mode::Falling | Mode::Swimming => None,
+                Mode::OnFoot | Mode::Falling | Mode::Swimming | Mode::Climbing => None,
             },
         };
     }

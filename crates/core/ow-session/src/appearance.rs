@@ -150,6 +150,10 @@ pub enum StandIn {
     /// A stone broken out of a bank, as large as it is said; the origin is its
     /// middle.
     Stone,
+    /// Someone who climbs up an edge by their hands.
+    Climbing,
+    /// Someone who goes over something low with a hand on it.
+    Vaulting,
     /// A traffic cone; the origin is its middle.
     Cone,
     /// A striped barrier across a closed lane, with lamps on it, that faces
@@ -164,7 +168,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -206,6 +210,8 @@ impl StandIn {
         Self::Stage,
         Self::Dancing,
         Self::Stone,
+        Self::Climbing,
+        Self::Vaulting,
         Self::Cone,
         Self::Barrier,
         Self::WorksSign,

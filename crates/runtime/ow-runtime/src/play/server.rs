@@ -1193,6 +1193,7 @@ impl PlayServer {
             match player.character.mode {
                 Mode::OnFoot => PlayerActivity::OnFoot,
                 Mode::Falling => PlayerActivity::Falling,
+                Mode::Climbing => PlayerActivity::Climbing,
                 Mode::Swimming if player.character.head_under => PlayerActivity::Diving,
                 Mode::Swimming => PlayerActivity::Swimming,
             }
@@ -2234,6 +2235,11 @@ impl PlayServer {
         let surf_map = self.surf_map();
         let sea_level = self.config.ocean.level_m(seconds);
         let mut rides_ended: Vec<(PeerId, f64, bool)> = Vec::new();
+        let players_at: Vec<(PeerId, DVec3)> = self
+            .players
+            .iter()
+            .map(|(peer, player)| (*peer, player.place.to_ecef()))
+            .collect();
         for peer in peers {
             let input = inputs.of(peer).copied().unwrap_or_default();
             let Some(player) = self.players.get_mut(&peer) else {
@@ -2281,6 +2287,20 @@ impl PlayServer {
                     let times = surf_rules.paddle_times.max(1.0);
                     rules.swim_speed_m_s *= times;
                     rules.swim_sprint_speed_m_s *= times;
+                }
+                // Nobody climbs with their hands full, nor up somebody else.
+                let here = player.place.to_ecef();
+                let is_by_someone = people_in_the_way
+                    .iter()
+                    .chain(
+                        players_at
+                            .iter()
+                            .filter(|(who, _)| *who != peer)
+                            .map(|(_, at)| at),
+                    )
+                    .any(|at| at.distance(here) < rules.radius_m * 2.0 + rules.climb_reach_m);
+                if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
+                    rules.climb_reach_m = 0.0;
                 }
                 let around = Around {
                     frame,
@@ -2484,6 +2504,12 @@ impl PlayServer {
                         StandIn::Sitting
                     } else if player.character.mode == Mode::Swimming {
                         StandIn::Swimming
+                    } else if player.character.mode == Mode::Climbing {
+                        if player.character.is_vaulting() {
+                            StandIn::Vaulting
+                        } else {
+                            StandIn::Climbing
+                        }
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {

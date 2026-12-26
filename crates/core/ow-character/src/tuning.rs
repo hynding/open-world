@@ -28,6 +28,18 @@ rule_struct! {
         gravity_m_s2: 9.806_65,
         /// The tallest step climbed without jumping, in metres.
         step_height_m: 0.4,
+        /// The tallest thing climbed by its edge with both hands, in metres
+        /// over the feet.
+        climb_height_m: 2.3,
+        /// The tallest thing vaulted over in one move, in metres.
+        vault_height_m: 1.15,
+        /// How fast someone climbs up to an edge, in metres per second.
+        climb_speed_m_s: 1.7,
+        /// How far away something is that can be climbed, in metres.
+        climb_reach_m: 0.6,
+        /// The seconds of sprinting that a metre of climbing takes out of
+        /// someone. Vaulting takes nothing.
+        climb_stamina_s_per_m: 1.0,
         /// The steepest slope that can be walked up, in radians.
         max_slope_rad: 0.87,
         /// How far the ground may drop under the feet in one step before the

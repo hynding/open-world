@@ -21,6 +21,11 @@ const SITS_UP_M: f32 = 0.52;
 
 /// The speeds between which a walk becomes a run, in metres per second.
 const RUNS_FROM_M_S: (f32, f32) = (1.9, 3.2);
+/// How far someone has come up when their hands are beside their hips, in
+/// metres, and how far their feet step meanwhile, in radians for each metre.
+const PULLED_UP_M: f32 = 1.7;
+const CLIMBS_RAD_PER_M: f32 = 5.5;
+
 /// How long a stride of two steps is at a standstill, how much longer it gets
 /// with speed, in metres per metre per second, and the longest there is.
 const STRIDE_M: (f32, f32, f32) = (0.75, 0.5, 4.2);
@@ -358,6 +363,8 @@ impl Pose {
             StandIn::Guarding => Self::guarding(stands),
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
+            StandIn::Climbing => Self::climbing(0.0),
+            StandIn::Vaulting => Self::vaulting(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
@@ -461,6 +468,59 @@ impl Pose {
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
         treads.toward(&crawls, lies)
+    }
+
+    /// Someone who has come `up_m` metres up to an edge: the hands on it, first
+    /// overhead and at last beside the hips, and the feet against the wall.
+    pub(crate) fn climbing(up_m: f32) -> Self {
+        let share = (up_m / PULLED_UP_M).clamp(0.0, 1.0);
+        let step = (up_m * CLIMBS_RAD_PER_M).sin() * (1.0 - share * 0.6);
+        let side = |step: f32| {
+            let lifted = (0.55 + 0.75 * step).max(0.0);
+            // The elbows bend most half way, as the chest comes to the edge.
+            let bent = (share * PI).sin();
+            Side {
+                hip_rad: lifted,
+                knee_rad: lifted * 1.5,
+                spread_rad: 0.0,
+                foot_rad: 0.2,
+                shoulder_rad: mix(2.85, 0.25, share),
+                out_rad: 0.15 + 0.3 * bent,
+                elbow_rad: 0.25 + 1.7 * bent,
+                in_rad: 0.0,
+            }
+        };
+        Self {
+            sides: [side(step), side(-step)],
+            leans_rad: 0.05 + 0.55 * share,
+            hips_up_m: Some(HIPS_UP_M),
+            ..Self::default()
+        }
+    }
+
+    /// Someone going over something low: the weight on the left hand, and the
+    /// legs drawn up and to the other side.
+    pub(crate) fn vaulting() -> Self {
+        let legs = |hip_rad: f32, spread_rad: f32| Side {
+            hip_rad,
+            knee_rad: hip_rad + 0.35,
+            spread_rad,
+            foot_rad: -0.3,
+            ..Side::default()
+        };
+        let mut sides = [legs(1.35, -0.45), legs(1.0, 0.75)];
+        sides[0].shoulder_rad = 0.45;
+        sides[0].out_rad = 0.25;
+        sides[0].elbow_rad = 0.1;
+        sides[1].shoulder_rad = 0.9;
+        sides[1].out_rad = 0.9;
+        sides[1].elbow_rad = 0.7;
+        Self {
+            sides,
+            leans_rad: 0.45,
+            twists_rad: -0.25,
+            hips_up_m: Some(HIPS_UP_M),
+        }
     }
 
     /// The same legs with both fists up before the face.

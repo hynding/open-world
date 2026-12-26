@@ -283,11 +283,13 @@ pub enum PlayerActivity {
     Sailing,
     /// Riding a jet ski.
     JetSkiing,
+    /// Climbing up an edge, or going over something low.
+    Climbing,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -312,12 +314,14 @@ impl PlayerActivity {
         Self::Helicopter,
         Self::Sailing,
         Self::JetSkiing,
+        Self::Climbing,
     ];
 
     /// A few plain words for the activity, such as "on foot".
     pub fn words(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
+            Self::Climbing => "climbing",
             Self::OnFoot => "on foot",
             Self::Falling => "falling",
             Self::Swimming => "swimming",
