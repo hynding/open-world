@@ -122,6 +122,28 @@ fn an_interpreter_changes_its_language_when_told() {
             label: "Health".to_owned(),
         },
     }];
+    let mut button = [PlacedWidget {
+        anchor: ow_port_ui::Anchor::TopLeft,
+        offset_px: [100.0; 2],
+        widget: Widget::Text {
+            text: "Phone".to_owned(),
+            size_px: 15.0,
+            color: [1.0; 4],
+        },
+    }];
+    let middle = |button: &PlacedWidget| match &button.widget {
+        Widget::Text { text, size_px, .. } => {
+            button.offset_px[0] + text_width_px(text, *size_px) * 0.5
+        }
+        _ => f32::NAN,
+    };
+    let was = middle(&button[0]);
+    interpreter.label(&mut button);
+    assert!((middle(&button[0]) - was).abs() < 0.01);
+    assert!(
+        matches!(&button[0].widget, Widget::Text { text, size_px, .. }
+        if text == "Teléfono" && *size_px < 15.0)
+    );
     interpreter.reword(label.iter_mut());
     assert!(matches!(&label[0].widget, Widget::Progress { label, .. } if label == "Salud"));
 }

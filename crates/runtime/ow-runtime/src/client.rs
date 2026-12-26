@@ -847,14 +847,15 @@ impl Client {
                 self.ports.platform.rumble(rumble);
             }
         }
-        let on_screen = self.devices.widgets(&moment);
+        let mut on_screen = self.devices.widgets(&moment);
+        self.interpreter.speak(self.settings.language);
+        self.interpreter.label(&mut on_screen);
         let at_line = self.devices.at_line(&moment);
         let reworded = self
             .status
             .as_ref()
             .and_then(|status| self.devices.reword(status, viewport, &self.settings));
         // The last thing done to it: all that is done before reads English.
-        self.interpreter.speak(self.settings.language);
         let reworded = reworded
             .as_ref()
             .or(self.status.as_ref())

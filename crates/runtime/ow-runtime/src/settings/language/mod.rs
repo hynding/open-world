@@ -6,6 +6,7 @@
 //! or a part of one at a time. What a book does not have stays in English, so
 //! that a player reads too much rather than too little.
 
+use crate::play::text_width_px;
 use ow_port_ui::{PlacedWidget, Widget};
 use ow_session::PlayerStatus;
 use std::cell::RefCell;
@@ -22,6 +23,8 @@ const DEEPEST: usize = 6;
 const SENTENCES: [&str; 6] = ["\n", "   ", "  ", ". ", "! ", "? "];
 /// Where a sentence may be cut to look its parts up, the widest cut first.
 const CLAUSES: [&str; 4] = ["; ", ": ", ", ", " and "];
+/// How wide the label of a button can be, in logical pixels: they stand 60 apart.
+const LABEL_WIDE_PX: f32 = 54.0;
 /// How many lines already looked up are remembered.
 const REMEMBERED: usize = 512;
 
@@ -137,6 +140,25 @@ impl Interpreter {
             self.turn(line);
         }
         Some(told)
+    }
+
+    /// Puts the labels of buttons on the screen in the language, each about the same
+    /// middle as before and no wider than there is room for.
+    pub(crate) fn label(&self, widgets: &mut [PlacedWidget]) {
+        if self.language == Language::English {
+            return;
+        }
+        for placed in widgets {
+            let Widget::Text { text, size_px, .. } = &mut placed.widget else {
+                continue;
+            };
+            let was_px = text_width_px(text, *size_px);
+            self.turn(text);
+            let is_px = text_width_px(text, *size_px);
+            let share = (was_px.max(LABEL_WIDE_PX) / is_px.max(1.0)).min(1.0);
+            *size_px *= share;
+            placed.offset_px[0] += (was_px - is_px * share) * 0.5;
+        }
     }
 
     /// Puts the words of widgets in the language.

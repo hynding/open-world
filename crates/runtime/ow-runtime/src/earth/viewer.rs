@@ -2019,10 +2019,7 @@ impl ClientModule for EarthViewer {
             if context.settings.contrast {
                 interface.backing = TEXT_BACKING;
             }
-            let buttons = interface.widgets.len();
             interface.widgets.extend_from_slice(context.on_screen);
-            self.interpreter
-                .reword(interface.widgets.iter_mut().skip(buttons));
             interface
         };
         let _ = context.ports.ui.submit(interface);
