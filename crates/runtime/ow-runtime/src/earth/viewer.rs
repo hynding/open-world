@@ -2048,13 +2048,8 @@ impl ClientModule for EarthViewer {
                 sea.seconds,
                 &ground_m,
             );
-            self.kelp.update(
-                context.ports,
-                eye,
-                (&sea, self.sea_level_m),
-                self.under_sea_m.is_some(),
-                &ground_m,
-            );
+            self.kelp
+                .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);

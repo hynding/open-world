@@ -30,6 +30,11 @@ const STEMS_WITHIN_M: f64 = 34.0;
 const SEEN_FROM_M: f64 = 90.0;
 /// It is looked again what grows about once the eye has gone this far, in metres.
 const LOOKED_AFTER_M: f64 = 6.0;
+/// While nothing grows about, it is looked again this often, in seconds: the sea floor
+/// may not have arrived.
+const LOOKED_EVERY_S: f64 = 1.5;
+/// How high above the water an eye may be to see stems through it, in metres.
+const THROUGH_FROM_M: f64 = 25.0;
 /// How many stems a plant has, and how far apart its blades are along each, in metres.
 const STEMS: usize = 5;
 const BLADES_APART_M: f64 = 0.55;
@@ -74,7 +79,8 @@ type Drawn = (MeshHandle, InstanceHandle);
 pub(crate) struct KelpLayer {
     trains: Vec<SwellTrain>,
     plants: Vec<Plant>,
-    looked: Option<DVec3>,
+    /// From where it was last looked what grows about, and when.
+    looked: Option<(DVec3, f64)>,
     stems: Option<Drawn>,
     mats: Option<Drawn>,
     materials: Option<(MaterialHandle, MaterialHandle)>,
@@ -290,22 +296,24 @@ impl KelpLayer {
     }
 
     /// Draws the kelp around `eye` in a sea that stands at `level_m`. Its stems are
-    /// only seen from `under` the water.
+    /// seen from under the water and from close above it.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         eye: DVec3,
         (sea, level_m): (&SeaDesc, f64),
-        under: bool,
         ground_m: GroundM<'_>,
     ) {
         let render = ports.render.as_mut();
         let place = Geodetic::from_ecef(eye);
-        let looks = self
-            .looked
-            .is_none_or(|looked| looked.distance(eye) > LOOKED_AFTER_M);
+        let looks = self.looked.is_none_or(|(from, at_s)| {
+            from.distance(eye) > LOOKED_AFTER_M
+                || (self.plants.is_empty()
+                    && !(0.0..LOOKED_EVERY_S).contains(&(sea.seconds - at_s)))
+        });
+        let through = place.height_m - level_m < THROUGH_FROM_M;
         if looks {
-            self.looked = Some(eye);
+            self.looked = Some((eye, sea.seconds));
             self.plants = if place.height_m - level_m > SEEN_FROM_M {
                 Vec::new()
             } else {
@@ -313,7 +321,7 @@ impl KelpLayer {
             };
         }
         erase(render, &mut self.mats);
-        if looks || !under {
+        if looks || !through {
             erase(render, &mut self.stems);
         }
         if self.plants.is_empty() {
@@ -327,7 +335,7 @@ impl KelpLayer {
             ..place
         };
         let frame = LocalFrame::at(level);
-        if under && self.stems.is_none() {
+        if through && self.stems.is_none() {
             let mut mesh = MeshData::default();
             for plant in &self.plants {
                 let foot = frame.to_local(plant.foot.to_ecef());
@@ -431,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn stems_are_drawn_under_the_water_and_mats_on_it() {
+    fn stems_are_drawn_from_near_and_mats_from_further_up() {
         let mut ports = ClientPorts::null();
         let mut layer = KelpLayer::default();
         let sea = SeaDesc::default();
@@ -440,14 +448,14 @@ mod tests {
             .map(|step| eye(-118.6 - f64::from(step) * 0.003, 0.0))
             .find(|at| growing(*at, 0.0, &floor).len() > 240)
             .unwrap();
-        let mut look = |height_m: f64, under: bool| {
+        let mut look = |height_m: f64| {
             let at = Geodetic { height_m, ..at };
             layer.looked = None;
-            layer.update(&mut ports, at.to_ecef(), (&sea, 0.0), under, &floor);
+            layer.update(&mut ports, at.to_ecef(), (&sea, 0.0), &floor);
             (layer.stems.is_some(), layer.mats.is_some())
         };
-        assert_eq!(look(-3.0, true), (true, true));
-        assert_eq!(look(2.0, false), (false, true));
-        assert_eq!(look(400.0, false), (false, false));
+        assert_eq!(look(-3.0), (true, true));
+        assert_eq!(look(50.0), (false, true));
+        assert_eq!(look(400.0), (false, false));
     }
 }
