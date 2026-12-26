@@ -51,6 +51,7 @@ pub(super) fn under_water(light: SkyLight, depth_m: f64) -> SkyLight {
     let kept = f64::from(left.iter().sum::<f32>() / 3.0);
     SkyLight {
         sun_color: through(light.sun_color),
+        moon_lux: light.moon_lux * kept as f32,
         ambient_color: through(light.ambient_color),
         sky_color: water,
         haze_color: water,

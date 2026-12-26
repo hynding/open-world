@@ -231,6 +231,9 @@ pub struct MaterialDesc {
     /// that cannot do this, or that has a material with waves as well, leaves
     /// the surface where it is made.
     pub sway_m: f32,
+    /// Drawn as if there were no fog, however far off it is: for the sun, the
+    /// moon and the stars.
+    pub beyond_fog: bool,
 }
 
 impl Default for MaterialDesc {
@@ -252,6 +255,7 @@ impl Default for MaterialDesc {
             swell_fades_m: [1_000.0, 2_000.0],
             grain: None,
             sway_m: 0.0,
+            beyond_fog: false,
         }
     }
 }

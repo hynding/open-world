@@ -5,16 +5,14 @@
 //! finer than the eye can tell.
 
 use crate::WorldTime;
+use crate::frame::{days_since_epoch, toward_star, turned};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
-
-/// The Julian day of the epoch the formulas count from: noon on 1 January 2000.
-const J2000_JULIAN_DAY: f64 = 2_451_545.0;
 
 /// The unit vector from the centre of the Earth towards the sun, in the
 /// Earth-centred, Earth-fixed frame, at a moment.
 pub fn sun_direction(time: WorldTime) -> DVec3 {
-    let days = time.julian_day() - J2000_JULIAN_DAY;
+    let days = days_since_epoch(time);
     let mean_longitude = (280.460 + 0.985_647_4 * days).to_radians();
     let mean_anomaly = (357.528 + 0.985_600_3 * days).to_radians();
     let ecliptic_longitude = mean_longitude
@@ -23,14 +21,7 @@ pub fn sun_direction(time: WorldTime) -> DVec3 {
     let right_ascension =
         (obliquity.cos() * ecliptic_longitude.sin()).atan2(ecliptic_longitude.cos());
     let declination = (obliquity.sin() * ecliptic_longitude.sin()).asin();
-    // How far the Earth has turned: the angle from the equinox to Greenwich.
-    let greenwich = (280.460_618_37 + 360.985_647_366_29 * days).to_radians();
-    let longitude = right_ascension - greenwich;
-    DVec3::new(
-        declination.cos() * longitude.cos(),
-        declination.cos() * longitude.sin(),
-        declination.sin(),
-    )
+    turned(toward_star(right_ascension, declination), time)
 }
 
 /// How high the sun is above the horizon at a place and moment, in radians.

@@ -1,4 +1,4 @@
-//! The sun and sky for the camera's place and moment.
+//! The light of the sun, the moon and the sky for the camera's place and moment.
 
 use crate::ClientPorts;
 use crate::earth::deep::under_water;
@@ -31,6 +31,8 @@ const WEATHER_CEILING_M: f64 = 3_000.0;
 const EYE_ADAPTS: f64 = 0.5;
 /// The dimmest sunlight that is drawn casting shadows, in lux.
 const SHADOWS_FROM_LUX: f32 = 400.0;
+/// The dimmest moonlight that is drawn casting shadows, in lux.
+const MOON_SHADOWS_FROM_LUX: f32 = 0.4;
 /// The height of the eye above which no shadows are drawn, in metres above
 /// the ellipsoid. The region's hills reach some 700.
 const SHADOWS_BELOW_M: f64 = 1_500.0;
@@ -53,6 +55,7 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
     SkyLight {
         sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
+        moon_lux: light.moon_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
         ambient_lux: light.ambient_lux * (1.0 - CLOUD_STOPS_SKY * cloud) as f32,
         sky_color: grey(light.sky_color),
         haze_color: grey(light.haze_color),
@@ -117,6 +120,14 @@ impl SkyLayer {
         self.weather.as_ref()
     }
 
+    /// The share of the sky over an eye, in Earth-centred metres, that is under
+    /// cloud: none for one that is above the weather.
+    pub fn cloud_over(&self, eye: DVec3) -> f64 {
+        self.weather
+            .filter(|_| ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M)
+            .map_or(0.0, |weather| weather.cloud_cover)
+    }
+
     /// Sets how far from the eye the sun's shadows are drawn, in metres.
     /// Zero draws none.
     pub fn set_shadows(&mut self, to_m: f64) {
@@ -127,7 +138,8 @@ impl SkyLayer {
     /// none in the dark, and none from so high that they are too small.
     fn shadows_to_m(&self, eye: DVec3, light: &SkyLight) -> f32 {
         let height_m = ow_geo::Geodetic::from_ecef(eye).height_m;
-        if light.sun_lux < SHADOWS_FROM_LUX || height_m > SHADOWS_BELOW_M {
+        let is_dull = light.sun_lux < SHADOWS_FROM_LUX && light.moon_lux < MOON_SHADOWS_FROM_LUX;
+        if is_dull || height_m > SHADOWS_BELOW_M {
             0.0
         } else {
             self.shadows_to_m as f32
@@ -167,14 +179,16 @@ impl SkyLayer {
         if let Some(depth_m) = self.under_sea_m {
             light = under_water(light, depth_m);
         }
-        // A light shines along its local -Z, so it looks away from the sun.
-        let rays = light.sun_direction * -1.0;
+        // One light is the sun by day and the moon by night. It shines along its
+        // local -Z, so it looks away from them.
+        let (toward, lux, color) = light.brightest();
+        let rays = toward * -1.0;
         let up = rays.any_orthonormal().as_vec3();
         let desc = LightDesc {
             kind: LightKind::Directional {
-                illuminance_lux: light.sun_lux,
+                illuminance_lux: lux,
             },
-            color: light.sun_color,
+            color,
             transform: Transform::from_translation(eye).looking_at(
                 eye + rays * AIM_DISTANCE_M,
                 if up.is_finite() { up } else { Vec3::Y },

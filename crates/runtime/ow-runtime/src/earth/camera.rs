@@ -307,6 +307,15 @@ impl FlyCamera {
         }
     }
 
+    /// How far off things are drawn, in metres: far enough to reach ground
+    /// standing just beyond the horizon, or the far side of the globe's edge when
+    /// seen from space.
+    pub fn far_m(&self) -> f64 {
+        let height = self.pose.position.height_m;
+        ((horizon_distance_m(height.max(0.0)) + horizon_distance_m(TALLEST_GROUND_M)) * FAR_MARGIN)
+            .min((height + 2.0 * MEAN_RADIUS_M) * FAR_MARGIN)
+    }
+
     /// The camera for the renderer. `ground_height_m` is the height of the
     /// ground under the camera, when known; it sets how close the near plane
     /// can safely be. `exposure_ev100` is the exposure for the light.
@@ -318,11 +327,7 @@ impl FlyCamera {
         let near = (above * NEAR_PER_HEIGHT)
             .clamp(MIN_NEAR_M, MAX_NEAR_M)
             .min(self.near_cap_m.unwrap_or(MAX_NEAR_M));
-        // Far enough to reach ground standing just beyond the horizon, or
-        // the far side of the globe's edge when seen from space.
-        let far = ((horizon_distance_m(height.max(0.0)) + horizon_distance_m(TALLEST_GROUND_M))
-            * FAR_MARGIN)
-            .min((height + 2.0 * MEAN_RADIUS_M) * FAR_MARGIN);
+        let far = self.far_m();
         let right = forward
             .cross(frame.up)
             .try_normalize()

@@ -123,7 +123,10 @@ fn from_orbit_the_whole_globe_is_drawn_coarsely() {
     assert!(stats.shown >= 2, "{stats:?}");
     assert!(stats.finest_level_shown <= 3, "{stats:?}");
     let render = client(&simulation).ports().render.stats();
-    assert_eq!(render.instances, stats.loaded);
+    // The stars, the sun, the moon and the rim of the air, and no sky.
+    let heavens = viewer.lock().unwrap().heavens_stats();
+    assert_eq!((heavens.meshes, heavens.materials), (4, 1), "{heavens:?}");
+    assert_eq!(render.instances, stats.loaded + heavens.meshes);
     assert_eq!(render.lights, 1, "one sun");
 }
 
@@ -214,8 +217,12 @@ fn each_loaded_tile_holds_one_mesh_one_material_and_one_instance() {
     let wild = viewer.lock().unwrap().flora_stats();
     assert!(wild.cells > 0 && wild.plants > 0, "{wild:?}");
     assert_eq!(near.meshes, near.instances);
+    let heavens = viewer.lock().unwrap().heavens_stats();
     // Every mesh of wild plants shares one material.
-    assert_eq!(near.materials, near.instances - wild.meshes + 1);
+    assert_eq!(
+        near.materials - heavens.materials,
+        near.instances - heavens.meshes - wild.meshes + 1
+    );
 }
 
 #[test]
@@ -249,14 +256,19 @@ fn a_tour_carries_the_camera_from_orbit_to_the_ground_without_losing_the_origin(
 #[test]
 fn a_missing_tileset_draws_nothing_and_does_not_stop_the_client() {
     let mut simulation = Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(config(pier(1_000.0, -45.0)))));
     simulation
         .client_mut()
         .unwrap()
-        .add_module(Box::new(EarthViewer::new(config(pier(1_000.0, -45.0)))));
+        .add_module(Box::new(Shared(viewer.clone())));
     for _ in 0..30 {
         assert_eq!(simulation.advance(FRAME), FrameControl::Continue);
     }
-    assert_eq!(client(&simulation).ports().render.stats().instances, 0);
+    // Nothing but the sky.
+    assert_eq!(
+        client(&simulation).ports().render.stats().instances,
+        viewer.lock().unwrap().heavens_stats().meshes
+    );
 }
 
 /// The coarsest and finest levels of the made-up built layer.
@@ -385,12 +397,16 @@ fn near_the_ground_the_city_is_drawn_on_top_of_the_terrain() {
     assert!(built.shown >= 1, "{built:?}");
     let render = client(&simulation).ports().render.stats();
     let wild = viewer.lock().unwrap().flora_stats().meshes;
+    let heavens = viewer.lock().unwrap().heavens_stats();
     // Each loaded built level holds the block once: an instance each for its
     // roads and trees and two for its buildings, with their windows dark and
     // lit, drawn with four materials shared by every tile.
     let blocks = usize::from(BUILT_LEVELS.1 - BUILT_LEVELS.0) + 1;
-    assert_eq!(render.instances, terrain.loaded + 4 * blocks + wild);
-    assert_eq!(render.materials, terrain.loaded + 4 + 1);
+    assert_eq!(
+        render.instances,
+        terrain.loaded + 4 * blocks + wild + heavens.meshes
+    );
+    assert_eq!(render.materials, terrain.loaded + 4 + 1 + heavens.materials);
 }
 
 #[test]
@@ -587,9 +603,11 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     // Wild plants stand on the dry, coarser land round about and share one
     // material.
     let wild = viewer.lock().unwrap().flora_stats().meshes;
-    assert_eq!(stats.meshes, loaded + 4 + wild, "{stats:?}");
-    assert_eq!(stats.instances, loaded + 4 + wild, "{stats:?}");
-    assert_eq!(stats.materials, loaded + 1 + 1, "{stats:?}");
+    let heavens = viewer.lock().unwrap().heavens_stats();
+    let meshes = loaded + 4 + wild + heavens.meshes;
+    assert_eq!(stats.meshes, meshes, "{stats:?}");
+    assert_eq!(stats.instances, meshes, "{stats:?}");
+    assert_eq!(stats.materials, loaded + 2 + heavens.materials, "{stats:?}");
 }
 
 /// An interface that keeps what it was last given to draw.

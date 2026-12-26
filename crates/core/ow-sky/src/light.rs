@@ -1,6 +1,6 @@
 //! The colour and brightness of the sun and sky.
 
-use crate::{WorldTime, sun_direction};
+use crate::{WorldTime, moon, sun_direction};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, smoothstep};
 
@@ -12,6 +12,15 @@ const DAY_SKY_LUX: f64 = 20_000.0;
 /// The brightness of a clear night with some moon, in lux. Real moonlight is
 /// dimmer; this keeps the ground readable.
 const NIGHT_SKY_LUX: f64 = 2.0;
+/// The brightness of a full moon overhead on a surface facing it, in lux. Real
+/// moonlight is some six times dimmer, as is the rest of the night.
+const FULL_MOON_LUX: f64 = 1.7;
+/// How much faster moonlight fades than the lit share of the moon: half a moon
+/// gives a tenth of the light of a full one.
+const MOON_FADES: f64 = 3.0;
+/// The colour of moonlight, as linear red, green and blue: that of the sun, seen
+/// by an eye that is used to the dark.
+const MOONLIGHT: [f32; 3] = [0.72, 0.82, 1.0];
 /// The sun's elevation, in radians, at which twilight ends and night begins.
 const NIGHT_ELEVATION_RAD: f64 = -0.21;
 /// The sun's elevation, in radians, above which the light is full daylight.
@@ -46,6 +55,11 @@ pub struct SkyLight {
     pub sun_color: [f32; 3],
     /// The brightness of direct sunlight on a surface facing the sun, in lux.
     pub sun_lux: f32,
+    /// The unit vector towards the moon, in the Earth-centred frame.
+    pub moon_direction: DVec3,
+    /// The brightness of moonlight on a surface facing the moon, in lux; none
+    /// while the sun is up.
+    pub moon_lux: f32,
     /// The colour of light from the whole sky, linear from 0 to 1.
     pub ambient_color: [f32; 3],
     /// The brightness of light from the whole sky, in lux.
@@ -93,8 +107,63 @@ fn scaled(color: [f64; 3], factor: f64) -> [f32; 3] {
     ]
 }
 
+/// How quickly the pale air along the horizon gives way to the colour of the sky
+/// overhead: the rate of an exponential over the sine of the height.
+const PALES_WITHIN: f64 = 5.0;
+/// How much darker the sky is straight overhead than between.
+const DEEPENS: f64 = 0.22;
+/// The colour of the sky round a sun that is low, as linear red, green and blue
+/// added to the rest, and how quickly that fades with the angle from it and with
+/// height.
+const AFTERGLOW: [f64; 3] = [0.62, 0.24, 0.04];
+const GLOW_FADES: (f64, f64) = (1.7, 3.6);
+/// How far under the horizon the sun is when its glow has gone, and how far over
+/// it when that begins, in radians.
+const GLOWS_BETWEEN_RAD: (f64, f64) = (-0.24, 0.24);
+/// The same for the light round a sun that stands high: its strength and how
+/// quickly it fades with the angle.
+const AUREOLE: (f64, f64) = (0.10, 4.5);
+
+impl SkyLight {
+    /// The colour of the sky towards a direction, linear as on screen, for
+    /// someone over whom is `up`. Both are unit vectors. `clear` is the share of
+    /// the sky that is free of cloud.
+    pub fn sky_toward(&self, toward: DVec3, up: DVec3, clear: f64) -> [f32; 3] {
+        let height = toward.dot(up).max(0.0);
+        let pale = (-PALES_WITHIN * height).exp();
+        let deep = 1.0 - DEEPENS * height;
+        let from_sun = toward.dot(self.sun_direction).clamp(-1.0, 1.0).acos();
+        let (low, high) = GLOWS_BETWEEN_RAD;
+        let sun = self.sun_elevation_rad;
+        let glows = if sun < 0.0 {
+            smoothstep(low, 0.0, sun)
+        } else {
+            1.0 - smoothstep(0.0, high, sun)
+        };
+        let glow = glows * clear * (-GLOW_FADES.0 * from_sun - GLOW_FADES.1 * height).exp();
+        let round = AUREOLE.0 * smoothstep(0.0, high, sun) * clear * (-AUREOLE.1 * from_sun).exp();
+        [0, 1, 2].map(|at| {
+            let sky = f64::from(self.sky_color[at]) * deep;
+            let haze = f64::from(self.haze_color[at]);
+            (sky + (haze - sky) * pale + AFTERGLOW[at] * glow + round) as f32
+        })
+    }
+
+    /// The brighter of the sun and the moon: the unit vector towards it, its
+    /// brightness on a surface facing it in lux, and its colour.
+    pub fn brightest(&self) -> (DVec3, f32, [f32; 3]) {
+        if self.sun_lux >= self.moon_lux {
+            (self.sun_direction, self.sun_lux, self.sun_color)
+        } else {
+            (self.moon_direction, self.moon_lux, MOONLIGHT)
+        }
+    }
+}
+
 /// The light for an eye at a point in Earth-centred metres at a moment.
 pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
+    let moon = moon(time);
+    let moon_direction = (moon.position - eye).normalize_or(DVec3::Z);
     let place = Geodetic::from_ecef(eye);
     let sun = sun_direction(time);
     let elevation = sun.dot(place.up()).clamp(-1.0, 1.0).asin();
@@ -107,6 +176,11 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
     // The sun's light passes through more air when it is low.
     let through_air = (AIR_DIMS * (1.0 - air_mass(elevation))).exp().min(1.0);
     let sun_lux = NOON_SUN_LUX * sun_up * through_air;
+    let moon_height = moon_direction.dot(place.up());
+    let moon_lux = FULL_MOON_LUX
+        * moon.lit_share.powf(MOON_FADES)
+        * smoothstep(-0.01, 0.12, moon_height)
+        * (1.0 - smoothstep(NIGHT_ELEVATION_RAD, 0.0, elevation));
     // Twilight fades by factors, over four powers of ten, and an eye opens as
     // the light on the ground falls, by factors too.
     let sky_lux = by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day);
@@ -143,6 +217,8 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         sun_elevation_rad: elevation,
         sun_color: scaled(sun_color, 1.0),
         sun_lux: sun_lux as f32,
+        moon_direction,
+        moon_lux: moon_lux as f32,
         ambient_color: scaled(mix([0.55, 0.62, 0.85], [0.75, 0.82, 1.0], day), 1.0),
         ambient_lux: sky_lux as f32,
         sky_color,
@@ -184,6 +260,41 @@ mod tests {
         assert!(light.ambient_lux < 3.0);
         assert!(light.sky_color.iter().all(|channel| *channel < 0.03));
         assert!(light.exposure_ev100 < 4.0);
+    }
+
+    #[test]
+    fn a_full_moon_lights_the_night_and_a_new_one_does_not() {
+        let full = sky_light(WorldTime::from_utc(2024, 9, 18, 7, 30, 0.0), at_pier(2.0));
+        assert!(full.moon_lux > 1.2, "{}", full.moon_lux);
+        assert_eq!(full.brightest().1, full.moon_lux);
+        let new = sky_light(WorldTime::from_utc(2024, 9, 3, 7, 30, 0.0), at_pier(2.0));
+        assert!(new.moon_lux < 0.01, "{}", new.moon_lux);
+        let day = sky_light(noon(), at_pier(2.0));
+        assert_eq!(day.moon_lux, 0.0);
+        assert_eq!(day.brightest().1, day.sun_lux);
+    }
+
+    #[test]
+    fn the_sky_is_pale_along_the_horizon_and_red_round_a_low_sun() {
+        let place = Geodetic::from_degrees(34.0086, -118.4986, 2.0);
+        let up = place.up();
+        let level = up.cross(DVec3::Z).normalize_or(DVec3::X);
+        let day = sky_light(noon(), place.to_ecef());
+        let horizon = day.sky_toward(level, up, 1.0);
+        let overhead = day.sky_toward(up, up, 1.0);
+        assert!(horizon[0] > overhead[0] * 1.8, "{horizon:?} {overhead:?}");
+        // The horizon is what distant things fade into.
+        assert!((horizon[2] - day.haze_color[2]).abs() < 0.08);
+        let dusk = sky_light(WorldTime::from_utc(2024, 7, 2, 3, 10, 0.0), place.to_ecef());
+        let west = dusk.sky_toward(dusk.sun_direction, up, 1.0);
+        let east = dusk.sky_toward(dusk.sun_direction * -1.0, up, 1.0);
+        assert!(
+            west[0] - west[2] > east[0] - east[2] + 0.2,
+            "{west:?} {east:?}"
+        );
+        // Under a full cover of cloud nothing of that is seen.
+        let dull = dusk.sky_toward(dusk.sun_direction, up, 0.0);
+        assert!((dull[0] - east[0]).abs() < 0.05);
     }
 
     #[test]

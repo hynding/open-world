@@ -5,6 +5,7 @@ use crate::earth::deep;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::hearing::Surroundings;
+use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::spouts::SpoutLayer;
@@ -223,6 +224,7 @@ pub struct EarthViewer {
     rain: RainLayer,
     wakes: WakeLayer,
     spouts: SpoutLayer,
+    heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
     wheels: WheelLayer,
@@ -492,6 +494,7 @@ impl EarthViewer {
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
+            heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
@@ -533,6 +536,11 @@ impl EarthViewer {
     /// What the layer of wild plants holds.
     pub fn flora_stats(&self) -> FloraStats {
         self.flora.stats()
+    }
+
+    /// What is drawn of the sky and what stands in it.
+    pub fn heavens_stats(&self) -> HeavensStats {
+        self.heavens.stats()
     }
 
     /// What the terrain layer holds.
@@ -1305,6 +1313,20 @@ impl EarthViewer {
         }
     }
 
+    /// Draws the sun, the moon and the stars as they are now.
+    fn draw_heavens(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
+        let view = self.camera.view(context.viewport);
+        let looks = Looks {
+            eye: view.position,
+            far_m: self.camera.far_m(),
+            pixel_rad: view.fov_y_rad / view.viewport_height_px,
+            cloud: self.sky.cloud_over(view.position),
+            is_under_sea: self.under_sea_m.is_some(),
+        };
+        self.heavens
+            .update(context.ports, self.sky.time(), light, looks);
+    }
+
     /// How the sea is at the moment drawn: the server's when playing, and
     /// that of a light breeze, on the viewer's own clock, when not.
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
@@ -1765,6 +1787,7 @@ impl ClientModule for EarthViewer {
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
         self.sun_rad = light.sun_elevation_rad;
+        self.draw_heavens(context, &light);
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
