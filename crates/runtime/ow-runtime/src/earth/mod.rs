@@ -25,6 +25,7 @@ mod hoses;
 mod labels;
 mod lamps;
 mod landmarks;
+mod marks;
 mod photo;
 mod pins;
 mod rain;

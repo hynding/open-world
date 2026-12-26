@@ -176,6 +176,11 @@ fn underfoot(
 }
 
 impl Surroundings {
+    /// What the player's feet were on when it was last looked.
+    pub(crate) fn underfoot(&self) -> Underfoot {
+        self.around.underfoot
+    }
+
     /// What is around a player at `place`, the middle of their body, who is
     /// doing `activity`.
     pub(crate) fn at(

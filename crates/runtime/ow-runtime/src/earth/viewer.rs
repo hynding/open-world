@@ -12,6 +12,7 @@ use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::HoseLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
+use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pins::covers;
 use crate::earth::small::{self, Haunts, SmallLife};
@@ -24,7 +25,7 @@ use crate::earth::{
     LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
-use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
+use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
 use crate::{
@@ -247,6 +248,7 @@ pub struct EarthViewer {
     wakes: WakeLayer,
     spouts: SpoutLayer,
     dust: DustLayer,
+    marks: MarkLayer,
     hoses: HoseLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
@@ -535,6 +537,7 @@ impl EarthViewer {
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
+            marks: MarkLayer::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
@@ -2106,6 +2109,19 @@ impl ClientModule for EarthViewer {
                 )
             })
             .and_then(|status| status.follow);
+        if let Some(terrain) = &self.terrain {
+            let underfoot = self
+                .play
+                .as_ref()
+                .map_or(Underfoot::Paving, |play| play.surroundings.underfoot());
+            self.marks.update(
+                context.ports,
+                (context.status, context.snapshot),
+                underfoot,
+                elapsed,
+                &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+            );
+        }
         self.dust.update(
             context.ports,
             (context.status, context.snapshot),
