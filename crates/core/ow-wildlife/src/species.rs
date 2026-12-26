@@ -59,6 +59,10 @@ pub enum Species {
     /// A young white shark: on its own in the warm shallows of summer, after
     /// rays and not after people.
     WhiteShark,
+    /// A raccoon: a family of them about the bins and gardens of the town at night.
+    Raccoon,
+    /// A bobcat: on its own on the hills, where a coyote might be instead.
+    Bobcat,
 }
 
 /// How a species leaps out of the water.
@@ -85,7 +89,7 @@ const COMES_DAYS: f64 = 14.0;
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 11] = [
+    pub const ALL: [Species; 13] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -97,6 +101,8 @@ impl Species {
         Species::GrayWhale,
         Species::SeaLion,
         Species::WhiteShark,
+        Species::Raccoon,
+        Species::Bobcat,
     ];
 
     /// The species' name.
@@ -113,6 +119,8 @@ impl Species {
             Species::GrayWhale => "gray whale",
             Species::SeaLion => "sea lion",
             Species::WhiteShark => "young white shark",
+            Species::Raccoon => "raccoon",
+            Species::Bobcat => "bobcat",
         }
     }
 
@@ -125,8 +133,10 @@ impl Species {
             | Species::GrayWhale
             | Species::SeaLion
             | Species::WhiteShark => Habitat::Sea,
-            Species::Crow => Habitat::Town,
-            Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit => Habitat::Hills,
+            Species::Crow | Species::Raccoon => Habitat::Town,
+            Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit | Species::Bobcat => {
+                Habitat::Hills
+            }
         }
     }
 
@@ -141,7 +151,10 @@ impl Species {
     /// True for an animal that goes on its feet. One that neither swims
     /// nor walks flies.
     pub fn walks(self) -> bool {
-        matches!(self, Species::Deer | Species::Coyote | Species::Rabbit)
+        matches!(
+            self,
+            Species::Deer | Species::Coyote | Species::Rabbit | Species::Raccoon | Species::Bobcat
+        )
     }
 
     /// True for a bird.
@@ -155,6 +168,8 @@ impl Species {
             Species::Deer => 13.0,
             Species::Coyote => 11.0,
             Species::Rabbit => 9.0,
+            Species::Raccoon => 5.0,
+            Species::Bobcat => 12.0,
             other => other.cruise_m_s() * 1.3,
         }
     }
@@ -168,6 +183,8 @@ impl Species {
             Species::Rabbit => 9.0,
             Species::SeaLion => 5.0,
             Species::WhiteShark => 7.0,
+            Species::Raccoon => 5.0,
+            Species::Bobcat => 26.0,
             _ => 0.0,
         }
     }
@@ -186,6 +203,8 @@ impl Species {
             Species::GrayWhale => 20_000.0,
             Species::SeaLion => 90.0,
             Species::WhiteShark => 150.0,
+            Species::Raccoon => 7.0,
+            Species::Bobcat => 9.0,
         }
     }
 
@@ -203,6 +222,8 @@ impl Species {
             Species::GrayWhale => (1, 2),
             Species::SeaLion => (2, 5),
             Species::WhiteShark => (1, 1),
+            Species::Raccoon => (1, 4),
+            Species::Bobcat => (1, 1),
         }
     }
 
@@ -220,6 +241,8 @@ impl Species {
             Species::GrayWhale => 2.0,
             Species::SeaLion => 2.2,
             Species::WhiteShark => 1.4,
+            Species::Raccoon => 0.6,
+            Species::Bobcat => 1.3,
         }
     }
 
@@ -235,7 +258,11 @@ impl Species {
             Species::GrayWhale => (-7.0, -4.5),
             Species::SeaLion => (-2.5, -0.9),
             Species::WhiteShark => (-1.8, -1.0),
-            Species::Deer | Species::Coyote | Species::Rabbit => (0.0, 0.1),
+            Species::Deer
+            | Species::Coyote
+            | Species::Rabbit
+            | Species::Raccoon
+            | Species::Bobcat => (0.0, 0.1),
         }
     }
 
@@ -254,6 +281,8 @@ impl Species {
             Species::GrayWhale => (5.0, 2.6, 12.5),
             Species::SeaLion => (1.5, 0.75, 2.1),
             Species::WhiteShark => (1.1, 0.8, 2.4),
+            Species::Raccoon => (0.24, 0.34, 0.85),
+            Species::Bobcat => (0.24, 0.6, 0.85),
         }
     }
 
@@ -271,6 +300,8 @@ impl Species {
             Species::GrayWhale => [0.13, 0.14, 0.15, 1.0],
             Species::SeaLion => [0.1, 0.06, 0.035, 1.0],
             Species::WhiteShark => [0.2, 0.22, 0.24, 1.0],
+            Species::Raccoon => [0.16, 0.15, 0.14, 1.0],
+            Species::Bobcat => [0.4, 0.27, 0.16, 1.0],
         }
     }
 
@@ -289,6 +320,8 @@ impl Species {
             Species::GrayWhale => 320.0,
             Species::SeaLion => 90.0,
             Species::WhiteShark => 110.0,
+            Species::Raccoon => 18.0,
+            Species::Bobcat => 90.0,
         }
     }
 
@@ -322,6 +355,9 @@ impl Species {
             Species::Coyote => (0.2 + 0.6 * (bump(5.5, 2.0) + bump(20.0, 2.5))).min(1.0),
             // Out to feed at both ends of the day, and under a bush at noon.
             Species::Rabbit => (0.3 + 0.7 * (bump(7.0, 2.0) + bump(18.0, 2.2))).min(1.0),
+            // Asleep up a tree or under a house all day.
+            Species::Raccoon => 0.5 * (1.0 - day),
+            Species::Bobcat => (0.15 + 0.6 * (bump(6.0, 2.0) + bump(19.5, 2.5))).min(1.0),
         };
         let by_weather = if self.swims() {
             1.0
@@ -403,14 +439,22 @@ impl Species {
         match self {
             Species::Pelican | Species::Dolphin => 3,
             Species::SeaLion => 2,
+            // Only where a coyote might have been.
+            Species::Bobcat => 0,
             _ => 1,
         }
+    }
+
+    /// The species that is there in a coyote's place in some of the places it could
+    /// live, with the share of them.
+    pub fn gives_way_to(self) -> Option<(Species, f64)> {
+        (self == Species::Coyote).then_some((Species::Bobcat, 0.3))
     }
 
     /// True for a small animal that keeps to a patch of its own, so that
     /// there may be some wherever larger ones live too.
     pub fn is_underfoot(self) -> bool {
-        self == Species::Rabbit
+        matches!(self, Species::Rabbit | Species::Raccoon)
     }
 
     /// The species that live in a habitat.
@@ -441,6 +485,20 @@ mod tests {
             let storm = species.presence(13.0, 14.0, 18.0);
             assert!(fair > 0.5, "{species:?} at midday is {fair}");
             assert!(storm < 0.2 * fair, "{species:?} in a storm is {storm}");
+        }
+    }
+
+    #[test]
+    fn raccoons_are_out_only_at_night() {
+        assert_eq!(Species::Raccoon.presence(13.0, 0.0, 2.0), 0.0);
+        assert!(Species::Raccoon.presence(1.0, 0.0, 2.0) > 0.4);
+        // A bobcat is never picked by itself, only in a coyote's place.
+        assert_eq!(Species::Bobcat.commonness(), 0);
+        for species in Species::ALL {
+            if let Some((other, share)) = species.gives_way_to() {
+                assert_eq!(species.habitat(), other.habitat());
+                assert!((0.0..1.0).contains(&share));
+            }
         }
     }
 

@@ -140,7 +140,8 @@ impl PlayServer {
     pub(super) fn plenty_of(&self, species: Species) -> f64 {
         let creature = match species {
             Species::Deer => Creature::Deer,
-            Species::Coyote => Creature::Coyote,
+            // What hunts rabbits fares as what else does.
+            Species::Coyote | Species::Bobcat => Creature::Coyote,
             Species::Hawk => Creature::Hawk,
             Species::Rabbit => Creature::Rabbit,
             // The sea and the town feed their own.

@@ -285,6 +285,18 @@ fn crickets_sing_at_night_and_birds_by_day() {
 }
 
 #[test]
+fn tree_frogs_call_on_a_wet_night() {
+    for (sun_rad, wetness, frogs) in [(-0.5, 0.8, true), (-0.5, 0.0, false), (0.2, 0.8, false)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.sun_rad = sun_rad;
+        listener.status.weather.wetness = wetness;
+        listener.around.trees = vec![aside(9.0)];
+        listener.run(10.0);
+        assert_eq!(listener.goes_on(Recipe::Frogs), frogs);
+    }
+}
+
+#[test]
 fn a_ride_climbs_with_a_clatter_and_drops_with_screams() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     let up = here().normalize_or(DVec3::Y);

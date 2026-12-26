@@ -40,6 +40,12 @@ const SINGS_EVERY_S: f64 = 17.0;
 /// it is colder than this, in degrees Celsius.
 const CRICKETS_BELOW_RAD: f64 = -0.05;
 const CRICKETS_FROM_C: f64 = 12.0;
+/// Tree frogs call by night where there are trees once the ground is so wet, 0 to 1, and
+/// the air warmer than this, in degrees Celsius, but not in rain heavier than so many
+/// millimetres an hour.
+const FROGS_FROM_WET: f64 = 0.35;
+const FROGS_FROM_C: f64 = 6.0;
+const FROGS_UP_TO_MM_H: f64 = 4.0;
 /// The ground's speed in an earthquake that the rumble was made for, in
 /// metres per second.
 const QUAKE_M_S: f32 = 0.3;
@@ -159,6 +165,15 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
                 times_db(trees / 10.0) + inside_db,
             );
         }
+    }
+    let is_mild = weather.temperature_c > FROGS_FROM_C && weather.rain_mm_h < FROGS_UP_TO_MM_H;
+    if scene.sun_rad < CRICKETS_BELOW_RAD
+        && is_mild
+        && weather.wetness > FROGS_FROM_WET
+        && scene.around.sea_m > 60.0
+        && !scene.around.trees.is_empty()
+    {
+        around("frogs", Recipe::Frogs, inside_db);
     }
 }
 

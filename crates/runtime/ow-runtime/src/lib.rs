@@ -24,6 +24,7 @@ mod jet_ski_mesh;
 mod landmarks;
 mod lobby;
 mod narrator;
+mod night_mesh;
 mod origin;
 mod paving;
 mod pieces;

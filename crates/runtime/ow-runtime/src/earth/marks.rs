@@ -249,7 +249,11 @@ impl MarkLayer {
             let own = DVec3::new(x, 0.0, z).as_vec3();
             entity.transform.translation + entity.transform.rotation.rotate(own).as_dvec3()
         };
-        let side = if status.footsteps.is_multiple_of(2) { -1.0 } else { 1.0 };
+        let side = if status.footsteps.is_multiple_of(2) {
+            -1.0
+        } else {
+            1.0
+        };
         let (long, wide) = (FOOT_M.0 * 0.5, FOOT_M.1 * 0.5);
         let middle = FOOT_ASIDE_M * side;
         let corners = [

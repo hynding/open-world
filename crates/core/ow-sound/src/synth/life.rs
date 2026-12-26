@@ -38,6 +38,38 @@ pub(super) fn crickets() -> Tape {
     )
 }
 
+/// How many times a second the throat of a tree frog beats.
+const FROG_HZ: f32 = 88.0;
+
+pub(super) fn frogs() -> Tape {
+    // Pacific tree frogs: two syllables, the second longer and rising, and each frog in
+    // the gaps of the others.
+    let seconds = 6.0;
+    let mut out = Tape::blank(seconds);
+    for (one, (hz, calls, loud)) in [
+        (2_250.0, 7, 1.0),
+        (2_420.0, 6, 0.75),
+        (2_080.0, 7, 0.5),
+        (2_560.0, 5, 0.35),
+        (2_330.0, 8, 0.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let syllable = |long: f32, rises: f32| {
+            Tape::tone(long, move |t| hz * (1.0 + rises * t / long), &[1.0, 0.1])
+                .shaped(move |t| hump(t, long) * (PI * FROG_HZ * t).sin().powi(2))
+        };
+        let (first, second) = (syllable(0.09, 0.02), syllable(0.17, 0.12));
+        for call in 0..calls {
+            let at = (call as f32 + one as f32 * 0.31) * seconds / calls as f32;
+            out = out.round(&first, at, loud * 0.8);
+            out = out.round(&second, at + 0.13, loud);
+        }
+    }
+    out
+}
+
 /// How many times a second the tail of a rattlesnake goes.
 const RATTLES_HZ: f32 = 56.0;
 

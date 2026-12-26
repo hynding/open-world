@@ -27,3 +27,10 @@ and nothing lived on the ground of the hills.
 - `check_animals` walks up to a coyote, drives into one, and leads the dog
   round a house.
 - The dog goes round simple shapes; it has no way out of a courtyard.
+
+## Since then
+
+- 2026-12-26: raccoons go about the town at night, as small animals that keep to a patch
+  do, and never start under a roof. In three of ten places where coyotes would be there is
+  a bobcat instead, by a draw of its own, so that no other animal moved. Play messages are
+  at version 50.

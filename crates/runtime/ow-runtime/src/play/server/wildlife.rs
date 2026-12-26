@@ -75,6 +75,8 @@ const UNDERFOOT_SALT: u64 = 0x7761_7272_656e;
 /// The most of the animals out that may be small ones, so that they leave
 /// room for the rest.
 const UNDERFOOT_SHARE: f64 = 0.35;
+/// Nothing is put out on foot in town under anything higher than this, in metres.
+const ROOF_FROM_M: f64 = 1.2;
 /// How long a day and a year are, in seconds and in days.
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const YEAR_DAYS: f64 = 365.2425;
@@ -161,6 +163,8 @@ fn figure_of(species: Species) -> StandIn {
         Species::Deer => StandIn::Deer,
         Species::Coyote => StandIn::Coyote,
         Species::Rabbit => StandIn::Rabbit,
+        Species::Raccoon => StandIn::Raccoon,
+        Species::Bobcat => StandIn::Bobcat,
         Species::GrayWhale => StandIn::Whale,
         Species::SeaLion => StandIn::SeaLion,
         Species::WhiteShark => StandIn::Shark,
@@ -379,6 +383,18 @@ fn habitat_at(ground: &GroundTiles, spot: Geodetic, sea_m: f64) -> Option<(Habit
     ))
 }
 
+/// Whether something stands over a spot whose ground is at `ground_m`.
+fn is_roofed(physics: &dyn PhysicsPort, spot: Geodetic, ground_m: f64) -> bool {
+    let over = Geodetic {
+        height_m: ground_m + LOOK_FROM_M,
+        ..spot
+    };
+    let down = (LocalFrame::at(spot).up * -1.0).as_vec3();
+    physics
+        .raycast(over.to_ecef(), down, LOOK_FROM_M - ROOF_FROM_M, None)
+        .is_some()
+}
+
 impl PlayServer {
     /// Where every animal is, with its species' name.
     pub fn wildlife(&self) -> Vec<(&'static str, Geodetic)> {
@@ -488,7 +504,15 @@ impl PlayServer {
             let Some(&species) = living.get(rng.index(living.len().max(1))) else {
                 continue;
             };
+            // A draw of its own, so that all else stays where it was.
+            let species = match species.gives_way_to() {
+                Some((other, chance)) if cell_rng(cell).fork(1).next_f64() < chance => other,
+                _ => species,
+            };
             if !out(species, share) {
+                continue;
+            }
+            if species.walks() && habitat == Habitat::Town && is_roofed(physics, spot, surface_m) {
                 continue;
             }
             let mut group = Group::new(species, rng.next_u64());

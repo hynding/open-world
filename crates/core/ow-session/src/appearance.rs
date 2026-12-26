@@ -228,11 +228,15 @@ pub enum StandIn {
     GasLeak,
     /// The same with the gas burning.
     GasFlame,
+    /// A raccoon, measured as a deer is.
+    Raccoon,
+    /// A bobcat, measured as a deer is.
+    Bobcat,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 72] = [
+    pub const ALL: [Self; 74] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -305,6 +309,8 @@ impl StandIn {
         Self::GasFlame,
         Self::Seaplane,
         Self::Hole,
+        Self::Raccoon,
+        Self::Bobcat,
     ];
 }
 
