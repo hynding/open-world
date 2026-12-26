@@ -22,6 +22,7 @@ mod headlights;
 mod hearing;
 mod heavens;
 mod hoses;
+mod kelp;
 mod labels;
 mod lamps;
 mod landmarks;

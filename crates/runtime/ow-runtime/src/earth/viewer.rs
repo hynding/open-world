@@ -11,6 +11,7 @@ use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::HoseLayer;
+use crate::earth::kelp::KelpLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
@@ -249,6 +250,7 @@ pub struct EarthViewer {
     spouts: SpoutLayer,
     dust: DustLayer,
     marks: MarkLayer,
+    kelp: KelpLayer,
     hoses: HoseLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
@@ -538,6 +540,7 @@ impl EarthViewer {
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
             marks: MarkLayer::default(),
+            kelp: KelpLayer::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
@@ -2045,7 +2048,15 @@ impl ClientModule for EarthViewer {
                 sea.seconds,
                 &ground_m,
             );
+            self.kelp.update(
+                context.ports,
+                eye,
+                (&sea, self.sea_level_m),
+                self.under_sea_m.is_some(),
+                &ground_m,
+            );
             let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
         self.beacons
