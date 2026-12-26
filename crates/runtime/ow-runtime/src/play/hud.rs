@@ -36,9 +36,9 @@ const PLAYER: [u8; 4] = [255, 255, 255, 255];
 const WAY: [u8; 4] = [40, 210, 255, 255];
 /// How wide a character of the HUD's text is, as a share of its size.
 const GLYPH_WIDTH_SHARE: f32 = 0.58;
-/// How much room there is right of the middle for what the player is told, in
-/// logical pixels.
-const TOLD_ROOM_PX: f32 = 420.0;
+/// How much room there is right of the middle for what the player is told, before the
+/// time and the weather, in logical pixels.
+const TOLD_ROOM_PX: f32 = 350.0;
 /// A prompt longer than this is split at its sentences, in characters.
 const PROMPT_LINE_CHARS: usize = 44;
 /// The height of a line of an open list, in logical pixels.

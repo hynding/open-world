@@ -77,6 +77,18 @@ fn far(distance_m: f64) -> String {
     }
 }
 
+/// What a text placed from the top left covers: its left, top, right and bottom, in
+/// logical pixels.
+fn covers(placed: &PlacedWidget) -> Option<[f32; 4]> {
+    let (Anchor::TopLeft, Widget::Text { text, size_px, .. }) = (placed.anchor, &placed.widget)
+    else {
+        return None;
+    };
+    let [left, top] = placed.offset_px;
+    let width = text.chars().count() as f32 * size_px * LETTER_WIDTH;
+    Some([left, top, left + width, top + size_px])
+}
+
 /// The place on the ground seen at a point of the screen, in logical pixels from
 /// the top left. `ground_m` gives the height of the ground at a latitude and
 /// longitude in radians. `None` where only sky is seen.
@@ -240,6 +252,20 @@ impl Pins {
         words
     }
 
+    /// Adds the pins to the names on the screen. A name in the way of one goes.
+    pub fn write_over(&self, names: &mut Vec<PlacedWidget>, view: &View, viewport: Viewport) {
+        let pins = self.widgets(view, viewport);
+        let taken: Vec<[f32; 4]> = pins.iter().filter_map(covers).collect();
+        names.retain(|name| {
+            covers(name).is_none_or(|n| {
+                !taken
+                    .iter()
+                    .any(|t| n[0] < t[2] && t[0] < n[2] && n[1] < t[3] && t[1] < n[3])
+            })
+        });
+        names.extend(pins);
+    }
+
     /// The pins as they are seen: a cross at each, and its number and height
     /// over it.
     pub fn widgets(&self, view: &View, viewport: Viewport) -> Vec<PlacedWidget> {
@@ -289,6 +315,21 @@ mod tests {
             34.01, -118.5, height_m, 0.0, -89.0,
         ))
         .view(SCREEN)
+    }
+
+    #[test]
+    fn a_name_under_a_pin_goes_and_the_others_stay() {
+        let mut pins = Pins::default();
+        pins.add(Geodetic::from_degrees(34.01, -118.5, 0.0));
+        let view = above(2_000.0);
+        let mut names = pins.widgets(&view, SCREEN);
+        names.push(PlacedWidget {
+            offset_px: [5.0, 5.0],
+            ..names[0].clone()
+        });
+        pins.write_over(&mut names, &view, SCREEN);
+        assert_eq!(names.len(), 3);
+        assert_eq!(names[0].offset_px, [5.0, 5.0]);
     }
 
     fn click(x: f32, y: f32) -> Vec<InputEvent> {

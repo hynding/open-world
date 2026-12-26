@@ -778,7 +778,7 @@ impl EarthViewer {
             placed.extend(place_names(others.chain(across), view, viewport));
         }
         if (self.map_on || self.labels_on) && !list_open && !in_room {
-            placed.extend(self.pins.widgets(view, viewport));
+            self.pins.write_over(&mut placed, view, viewport);
         }
         if self.play.is_none() {
             // While someone plays it is among what they are told.
