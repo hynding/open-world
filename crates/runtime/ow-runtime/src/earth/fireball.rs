@@ -14,14 +14,14 @@ const FIRE_S: f32 = 1.1;
 const CLOUD_S: f32 = 11.0;
 /// How large the ball of fire gets, in metres, and how fast it rises, in metres per
 /// second.
-const FIRE_M: f32 = 3.6;
-const FIRE_RISES_M_S: f32 = 4.0;
+const FIRE_M: f32 = 4.2;
+const FIRE_RISES_M_S: f32 = 2.2;
 /// Of how many puffs the fire and the cloud are.
 const FIRE_PUFFS: usize = 26;
 const CLOUD_PUFFS: usize = 34;
 /// The colour of the fire at first and in the end, as linear red, green and blue.
 /// Brighter than 1 glows.
-const FIRE: ([f32; 3], [f32; 3]) = ([3.4, 2.3, 1.0], [0.9, 0.16, 0.02]);
+const FIRE: ([f32; 3], [f32; 3]) = ([3.2, 1.5, 0.28], [0.95, 0.2, 0.02]);
 /// How large the cloud gets, in metres, how fast it rises at first, in metres per
 /// second, how soon that slows, in seconds, and the share of the wind's speed it goes
 /// with.
@@ -31,9 +31,9 @@ const CLOUD_SLOWS_S: f32 = 3.0;
 const DRIFTS_SHARE: f32 = 0.6;
 /// How light smoke and dust are by day, and how much of what is behind it the middle
 /// of a fresh puff hides.
-const SMOKE: f32 = 0.09;
+const SMOKE: f32 = 0.05;
 const DUST: f32 = 0.26;
-const HIDES: f32 = 0.8;
+const HIDES: f32 = 0.92;
 /// How many clods fly, how large they are, in metres, how fast they fly, in metres per
 /// second, and how light they are by day.
 const CLODS: usize = 40;
