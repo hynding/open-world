@@ -21,6 +21,9 @@ rule_struct! {
         most_m_s: 2.5,
         /// Where the sea is deeper than this it runs slower, in metres.
         slower_below_m: 6.0,
+        /// Where the sea is shallower than this the ground holds the water back,
+        /// the more the thinner it is, in metres.
+        slower_above_m: 2.0,
     }
 }
 
@@ -35,7 +38,10 @@ impl CurrentRules {
         }
         let most_m_s = self.most_m_s.max(0.0);
         let climb = climb.max(self.least_climb).max(1e-3);
-        let share = (self.slower_below_m.max(0.1) / depth_m).min(1.0);
+        let deep = (self.slower_below_m.max(0.1) / depth_m).min(1.0);
+        // The drag of the ground is shared by all the water over it.
+        let thin = (depth_m / self.slower_above_m.max(0.1)).min(1.0).powi(2);
+        let share = deep * thin;
         (self.strength.max(0.0) * rises_m_s / climb).clamp(-most_m_s, most_m_s) * share
     }
 }
@@ -47,7 +53,7 @@ mod tests {
     #[test]
     fn water_runs_in_as_the_sea_rises_and_out_as_it_falls() {
         let rules = CurrentRules::default();
-        let near = |rises_m_s: f64| rules.inflow_m_s(rises_m_s, 0.03, 1.0);
+        let near = |rises_m_s: f64| rules.inflow_m_s(rises_m_s, 0.03, 2.0);
         assert!((near(0.03) - rules.strength).abs() < 1e-9);
         assert_eq!(near(-0.03), -near(0.03));
         assert_eq!(near(10.0), rules.most_m_s);
@@ -55,7 +61,9 @@ mod tests {
         // The tide of a day is not felt, a steep shore has less of it, and the
         // sea far out hardly any.
         assert!(near(1.5 / 21_600.0) < 0.01);
-        assert!(rules.inflow_m_s(0.03, 0.3, 1.0) < 0.1);
+        assert!(rules.inflow_m_s(0.03, 0.3, 2.0) < 0.1);
+        // Someone in the shallows can keep their feet.
+        assert!(rules.inflow_m_s(0.03, 0.03, 0.8) < 0.2 * near(0.03));
         assert!(rules.inflow_m_s(0.03, 0.03, 60.0) < 0.1);
     }
 }
