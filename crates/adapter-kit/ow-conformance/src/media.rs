@@ -287,6 +287,7 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         must(
             port.submit(UiFrame {
                 widgets: vec![text("Open World Earth"), button, bar],
+                ..UiFrame::default()
             }),
             "submit",
         )?;
@@ -307,6 +308,7 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         must(
             port.submit(UiFrame {
                 widgets: vec![image(8, 4, 8 * 4 * 4)],
+                ..UiFrame::default()
             }),
             "submit an image",
         )?;
@@ -314,18 +316,21 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         must(
             port.submit(UiFrame {
                 widgets: vec![image(8, 4, 8 * 4 * 4)],
+                ..UiFrame::default()
             }),
             "submit the image again",
         )?;
         ensure_err(
             port.submit(UiFrame {
                 widgets: vec![image(8, 4, 7)],
+                ..UiFrame::default()
             }),
             "an image with too few bytes",
         )?;
         ensure_err(
             port.submit(UiFrame {
                 widgets: vec![image(0, 4, 0)],
+                ..UiFrame::default()
             }),
             "an image with no width",
         )?;
@@ -333,6 +338,7 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         ensure_err(
             port.submit(UiFrame {
                 widgets: vec![image(huge, 1, huge as usize * 4)],
+                ..UiFrame::default()
             }),
             "an image wider than the limit",
         )?;
@@ -343,7 +349,10 @@ pub fn check_ui(port: &mut dyn UiPort) -> Report {
         report.check("a frame with too many widgets is refused", || {
             let widgets = vec![text("x"); capabilities.max_widgets + 1];
             ensure_err(
-                port.submit(UiFrame { widgets }),
+                port.submit(UiFrame {
+                    widgets,
+                    ..UiFrame::default()
+                }),
                 "submitting more than max_widgets",
             )
         });

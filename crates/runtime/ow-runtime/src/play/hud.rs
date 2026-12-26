@@ -3,6 +3,7 @@
 
 use ow_built::{Road, RoadKind};
 use ow_geo::{GeoRect, Geodetic};
+use ow_port_platform::Viewport;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::{PlayerActivity, PlayerStatus};
 use std::sync::Arc;
@@ -44,6 +45,9 @@ const PANEL_TOP_PX: f32 = 150.0;
 /// And where a touch screen's buttons are shown, which may be a phone's: ten
 /// lines have to fit.
 const HIGH_PANEL_TOP_PX: f32 = 92.0;
+/// Below how much height a window is laid out like a phone's screen, in logical
+/// pixels.
+const LOW_SCREEN_PX: f32 = 480.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
@@ -378,7 +382,8 @@ impl Minimap {
 pub struct Hud {
     map: Minimap,
     frames: u32,
-    /// Whether the bottom right corner is taken by a touch screen's buttons.
+    /// Whether there is no room for everything at once, or the bottom right
+    /// corner is taken by a touch screen's buttons.
     crowded: bool,
 }
 
@@ -523,6 +528,48 @@ impl Hud {
         })
     }
 
+    /// The widgets of an open list: a heading, what was said, and the choices.
+    pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
+        let top_px = if self.crowded {
+            HIGH_PANEL_TOP_PX
+        } else {
+            PANEL_TOP_PX
+        };
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.is_empty())
+            .map(|(number, line)| PlacedWidget {
+                anchor: Anchor::TopLeft,
+                offset_px: [MARGIN_PX, top_px + PANEL_LINE_PX * number as f32],
+                widget: Widget::Text {
+                    text: line.clone(),
+                    size_px: if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
+                    color: if number == 1 { SOFT } else { WHITE },
+                },
+            })
+            .collect()
+    }
+
+    /// Whether the interface has to be laid out for a phone: a touch screen's
+    /// buttons are shown, or the window is too low for a list and the map one
+    /// over the other.
+    pub fn is_crowded(buttons: bool, viewport: Viewport) -> bool {
+        buttons || viewport.height_px as f32 / viewport.scale_factor.max(0.1) < LOW_SCREEN_PX
+    }
+
+    /// Draws widgets larger, each as much farther from its anchor. Pictures
+    /// keep their size, and what has none of its own is told by
+    /// [`ow_port_ui::UiFrame::enlarged`].
+    pub fn enlarge(widgets: &mut [PlacedWidget], scale: f32) {
+        for placed in widgets {
+            placed.offset_px = placed.offset_px.map(|offset| offset * scale);
+            if let Widget::Text { size_px, .. } = &mut placed.widget {
+                *size_px *= scale;
+            }
+        }
+    }
+
     /// The widgets for a player's status. `typing` is the name being
     /// typed into the search, while one is, and `guidance` a line about
     /// the way to a place, or empty.
@@ -584,24 +631,7 @@ impl Hud {
             }
         }
 
-        // An open list: a heading, what was said, and the choices.
-        let panel_px = if self.crowded {
-            HIGH_PANEL_TOP_PX
-        } else {
-            PANEL_TOP_PX
-        };
-        for (number, line) in status.panel.iter().enumerate() {
-            if line.is_empty() {
-                continue;
-            }
-            widgets.push(text(
-                Anchor::TopLeft,
-                [MARGIN_PX, panel_px + PANEL_LINE_PX * number as f32],
-                line.clone(),
-                if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
-                if number == 1 { SOFT } else { WHITE },
-            ));
-        }
+        widgets.extend(self.list_widgets(&status.panel));
 
         // The search, or the way to what was found, top middle, a line
         // down so that it clears the money however long it is.
@@ -652,6 +682,11 @@ impl Hud {
                 size,
                 WHITE,
             ));
+        }
+
+        if self.crowded && !status.panel.is_empty() {
+            // The open list needs the room of all the rest.
+            return widgets;
         }
 
         // Health and stamina, bottom middle.
@@ -778,10 +813,6 @@ impl Hud {
             }
             _ => format!("{:.1} m/s", status.speed_m_s),
         };
-        if self.crowded && !status.panel.is_empty() {
-            // The open list is where they would be.
-            return widgets;
-        }
         let (anchor, speed_px, map_px) = if self.crowded {
             (
                 Anchor::TopLeft,

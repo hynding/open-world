@@ -2,7 +2,7 @@
 
 use crate::earth::flora::Land;
 use crate::earth::hearing::Surroundings;
-use crate::earth::lamps::{Lit, StreetLamps};
+use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
@@ -13,7 +13,7 @@ use crate::earth::{
 };
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
 use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
-use crate::{ClientContext, ClientModule, PlacedLandmark, PlacedWheel};
+use crate::{ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
@@ -242,6 +242,8 @@ pub struct EarthViewer {
     /// Whether the log has been told what the wild plants come to.
     flora_told: bool,
     frames: u64,
+    /// The settings, while they are open.
+    menu: Option<Menu>,
 }
 
 /// How far a car has to have moved since it was first seen to be marked on
@@ -282,6 +284,9 @@ impl Land for DrawnLand<'_> {
         }
     }
 }
+
+/// The ground behind text for whoever asked for one: nearly black.
+const TEXT_BACKING: [f32; 4] = [0.005, 0.005, 0.01, 0.82];
 
 /// What the viewer keeps while the player plays.
 struct Play {
@@ -446,6 +451,7 @@ impl EarthViewer {
                 photo: None,
                 money_cents: None,
             }),
+            menu: None,
             camera: FlyCamera::new(config.start),
             terrain: None,
             built: None,
@@ -563,6 +569,15 @@ impl EarthViewer {
 
     /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
     /// of a shop or of a house with an open door.
+    /// Whether buildings keep the sun from the player.
+    fn is_shaded(&self, sun_direction: DVec3) -> bool {
+        self.sun_rad > 0.0
+            && self
+                .play
+                .as_ref()
+                .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
+    }
+
     fn indoors(&self, eye: DVec3) -> bool {
         self.landmarks.indoors(eye) || self.built.as_ref().is_some_and(|built| built.indoors(eye))
     }
@@ -592,7 +607,9 @@ impl EarthViewer {
         status: Option<&PlayerStatus>,
         session: &crate::SessionNews,
         snapshot: &Snapshot,
-    ) -> UiFrame {
+    ) -> (Vec<PlacedWidget>, Vec<PlacedWidget>) {
+        // What belongs to places in the view, and what belongs to the screen.
+        let mut placed = Vec::new();
         let mut widgets = Vec::new();
         if let Some(play) = &self.play {
             let lines: Vec<String> = if play.talk.1 > 0.0 || play.controls.saying().is_some() {
@@ -647,9 +664,9 @@ impl EarthViewer {
             } else {
                 (above_ground_m / FULL_LABEL_REACH_HEIGHT_M).clamp(GROUND_LABEL_REACH, 1.0)
             };
-            widgets.extend(place_labels(built.labels(), view, viewport, reach));
+            placed.extend(place_labels(built.labels(), view, viewport, reach));
             if self.play.is_some() && !self.map_on {
-                widgets.extend(place_signs(built.signs(), view, viewport));
+                placed.extend(place_signs(built.signs(), view, viewport));
             }
         }
         if self.play.is_some() && self.labels_on && !list_open && !self.map_on {
@@ -681,9 +698,9 @@ impl EarthViewer {
                         .find(|entity| entity.id == *figure)?;
                     Some((name.as_str(), drawn.transform.translation))
                 });
-            widgets.extend(place_names(others.chain(across), view, viewport));
+            placed.extend(place_names(others.chain(across), view, viewport));
         }
-        widgets.extend(self.credits());
+        placed.extend(self.credits());
         if let (Some(play), Some(status)) = (&self.play, status) {
             // News shows for a moment even with a way being followed.
             let guidance = match &play.guide {
@@ -704,7 +721,7 @@ impl EarthViewer {
                 widgets.extend(Hud::captions(&play.sound.captions()));
             }
         }
-        UiFrame { widgets }
+        (placed, widgets)
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -740,13 +757,15 @@ impl EarthViewer {
         let Some(play) = &mut self.play else {
             return false;
         };
+        play.sound
+            .hear_as(context.ports.audio.as_mut(), context.settings.hearing);
         if play.followed.is_none() {
             play.sound
                 .get_ready(context.ports.audio.as_mut(), &self.config.fixed_sounds);
         }
         // While pictures are taken the camera has the controls, and the
         // player stands as they were.
-        let input = if play.photo.is_some() {
+        let input = if play.photo.is_some() || self.menu.is_some() {
             play.controls.let_go();
             play.controls.handle(&[], 0.0)
         } else {
@@ -916,7 +935,7 @@ impl EarthViewer {
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &ground_m);
-        if status.shaking_m_s > 0.0 {
+        if status.shaking_m_s > 0.0 && !context.settings.steady {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
             // to side.
@@ -1090,6 +1109,7 @@ impl EarthViewer {
         }
         let taking = Self::pressed(context.input, Key::P)
             && play.photo.is_none()
+            && self.menu.is_none()
             && !play.controls.is_typing()
             && status.panel.is_empty()
             && !self.map_on;
@@ -1315,6 +1335,46 @@ impl EarthViewer {
             .collect()
     }
 
+    /// Opens the settings, takes what is chosen in them, and closes them.
+    /// `busy` is whether the keys are for something else. Returns whether they
+    /// were open.
+    fn step_menu(&mut self, context: &mut ClientContext<'_>, busy: bool) -> bool {
+        let was_open = self.menu.is_some();
+        if let Some(menu) = &mut self.menu {
+            for event in context.input {
+                let InputEvent::Key { key, pressed: true } = event else {
+                    continue;
+                };
+                if menu.press(*key, context.settings) == Pressed::Closed {
+                    self.menu = None;
+                    break;
+                }
+            }
+        } else {
+            let list_open = self.play.is_some()
+                && context
+                    .status
+                    .is_some_and(|status| !status.panel.is_empty());
+            if !busy && !list_open && Self::pressed(context.input, Key::O) {
+                self.menu = Some(Menu::new());
+            }
+        }
+        if let Some(menu) = &self.menu {
+            context.show_list(&menu.lines(context.settings));
+            if menu.takes_any_key() {
+                context.take_keys_as_they_are();
+            }
+        }
+        let typing = self
+            .play
+            .as_ref()
+            .is_some_and(|play| play.controls.is_typing());
+        if typing {
+            context.take_keys_as_they_are();
+        }
+        was_open
+    }
+
     fn pressed(input: &[InputEvent], wanted: Key) -> bool {
         input
             .iter()
@@ -1328,6 +1388,10 @@ impl ClientModule for EarthViewer {
     }
 
     fn start(&mut self, context: &mut ClientContext<'_>) {
+        if self.config.hearing != Hearing::default() {
+            // What a session is started with goes before what was kept.
+            context.settings.hearing = self.config.hearing;
+        }
         let render = context.ports.render.capabilities();
         let platform = context.ports.platform.capabilities();
         let device = DeviceReport {
@@ -1383,6 +1447,7 @@ impl ClientModule for EarthViewer {
             .play
             .as_ref()
             .is_some_and(|play| play.controls.is_typing() || play.photo.is_some());
+        let typing = self.step_menu(context, typing) || typing;
         let list_open = self.play.is_some()
             && context
                 .status
@@ -1400,6 +1465,7 @@ impl ClientModule for EarthViewer {
             self.labels_on = !self.labels_on;
         }
         if !context.session.board.is_empty()
+            && self.menu.is_none()
             && let Some(number) = context.input.iter().find_map(|event| match event {
                 InputEvent::Key { key, pressed: true } => crate::play::digit(*key),
                 _ => None,
@@ -1460,9 +1526,18 @@ impl ClientModule for EarthViewer {
                 pose.position.height_m = self.config.start.position.height_m;
                 self.camera.set_pose(pose);
             }
-            self.camera.apply_input(context.input);
-            self.camera.steer(context.steering);
+            if self.menu.is_none() {
+                self.camera.apply_input(context.input);
+                self.camera.steer(context.steering);
+            }
             self.camera.advance(context.elapsed_seconds, ground);
+        }
+        if self.play.as_ref().is_none_or(|play| play.photo.is_none()) {
+            let chosen = context.settings.view_deg;
+            self.camera.set_lens(
+                (chosen != Settings::default().view_deg)
+                    .then(|| (f64::from(chosen).to_radians(), 0.0)),
+            );
         }
         let looking = match &self.play {
             Some(play) => play
@@ -1573,7 +1648,10 @@ impl ClientModule for EarthViewer {
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
         if let Some(play) = &mut self.play {
-            play.hud.set_crowded(!context.on_screen.is_empty());
+            play.hud.set_crowded(Hud::is_crowded(
+                !context.on_screen.is_empty(),
+                context.viewport,
+            ));
         }
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
         let interface = if let Some(photo) = picturing {
@@ -1582,20 +1660,58 @@ impl ClientModule for EarthViewer {
                 Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours
             });
             let mut widgets: Vec<PlacedWidget> = self.credits().into_iter().collect();
-            widgets.extend(photo.widgets(hour, context.world_can_wait(), context.device));
+            widgets.extend(photo.widgets(
+                hour,
+                context.world_can_wait(),
+                context.device,
+                &context.settings.keys,
+            ));
             if !photo.is_taking() {
                 widgets.extend_from_slice(context.on_screen);
             }
-            UiFrame { widgets }
+            UiFrame {
+                widgets,
+                ..UiFrame::default()
+            }
         } else {
-            let mut interface = self.interface(
+            let text_scale = context.settings.text_scale(context.viewport);
+            // The settings are drawn like any other list, in place of one.
+            let settings = self.menu.as_ref().map(|menu| {
+                let mut lines = menu.lines(context.settings);
+                if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
+                    line.insert_str(0, "> ");
+                }
+                lines
+            });
+            let set_aside = context
+                .status
+                .zip(settings.as_ref())
+                .map(|(status, lines)| PlayerStatus {
+                    panel: lines.clone(),
+                    prompt: String::new(),
+                    ..status.clone()
+                });
+            let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
                 place.height_m - ground.unwrap_or(0.0),
-                context.status,
+                set_aside.as_ref().or(context.status),
                 context.session,
                 context.snapshot,
             );
+            if let (Some(lines), true) = (&settings, self.play.is_none()) {
+                own.extend(Hud::new().list_widgets(lines));
+            }
+            Hud::enlarge(&mut own, text_scale);
+            widgets.append(&mut own);
+            let mut interface = UiFrame {
+                widgets,
+                enlarged: text_scale - 1.0,
+                ..UiFrame::default()
+            };
+            if context.settings.contrast {
+                interface.backing = TEXT_BACKING;
+            }
             interface.widgets.extend_from_slice(context.on_screen);
             interface
         };
@@ -1666,8 +1782,14 @@ impl ClientModule for EarthViewer {
             &light,
             power,
         );
-        let indoors = self.indoors(eye);
-        let opened = self.lamps.eye_opens(indoors, &light, elapsed);
+        let under = if self.indoors(eye) {
+            Overhead::Room
+        } else if self.is_shaded(light.sun_direction) {
+            Overhead::Shade
+        } else {
+            Overhead::Sky
+        };
+        let opened = self.lamps.eye_opens(under, &light, elapsed);
         let stops = self
             .play
             .as_ref()

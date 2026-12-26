@@ -638,3 +638,102 @@ fn a_notice_and_the_names_of_places_are_shown_together() {
     );
     assert!(shown.iter().any(|text| text == "Made-up Pier"), "{shown:?}");
 }
+
+/// A platform whose keys are pressed and let go at given polls.
+struct Types {
+    polls: u32,
+    keys: Vec<(u32, ow_port_platform::Key)>,
+    asked_to_exit: Arc<Mutex<bool>>,
+}
+
+impl ow_port_platform::PlatformPort for Types {
+    fn capabilities(&self) -> ow_port_platform::PlatformCapabilities {
+        ow_null::NullPlatform::new().capabilities()
+    }
+    fn viewport(&self) -> ow_port_platform::Viewport {
+        ow_port_platform::Viewport {
+            width_px: 1920,
+            height_px: 1080,
+            scale_factor: 1.0,
+        }
+    }
+    fn poll_input(&mut self) -> Vec<ow_port_platform::InputEvent> {
+        self.polls += 1;
+        self.keys
+            .iter()
+            .filter_map(|(at, key)| {
+                let pressed = self.polls == *at;
+                (pressed || self.polls == at + 1)
+                    .then_some(ow_port_platform::InputEvent::Key { key: *key, pressed })
+            })
+            .collect()
+    }
+    fn set_pointer_captured(&mut self, _captured: bool) {}
+    fn request_exit(&mut self) {
+        *self.asked_to_exit.lock().unwrap() = true;
+    }
+}
+
+#[test]
+fn settings_stop_the_world_change_and_close_without_closing_the_game() {
+    use ow_port_platform::Key;
+    const OPENED: u32 = 200;
+    let start = pier(GROUND_M as f64 + 2.0, -10.0);
+    let words = Arc::new(Mutex::new(Vec::new()));
+    let asked_to_exit = Arc::new(Mutex::new(false));
+    let mut client_ports = ClientPorts::null();
+    client_ports.geodata = Box::new(geodata());
+    client_ports.ui = Box::new(KeepsWords(words.clone()));
+    client_ports.platform = Box::new(Types {
+        polls: 0,
+        keys: vec![
+            (OPENED, Key::O),
+            // The screen, and then the size of text.
+            (OPENED + 10, Key::Digit1),
+            (OPENED + 20, Key::Digit1),
+            (OPENED + 60, Key::Escape),
+            (OPENED + 70, Key::Escape),
+        ],
+        asked_to_exit: asked_to_exit.clone(),
+    });
+    let mut server_ports = ServerPorts::null();
+    server_ports.geodata = Box::new(geodata());
+    let mut simulation = Simulation::single_player(server_ports, client_ports, 60.0);
+    simulation
+        .server_mut()
+        .unwrap()
+        .add_module(Box::new(ow_runtime::play::PlayServer::new(
+            ow_runtime::play::PlayConfig::free_play(start.position, 0.0),
+        )));
+    let viewer = Arc::new(Mutex::new(EarthViewer::new(EarthViewerConfig {
+        play: true,
+        ..config(start)
+    })));
+    let client = simulation.client_mut().unwrap();
+    client.add_module(Box::new(Shared(viewer)));
+    client.keep_settings(Box::new(ow_null::MemoryStorage::new()));
+    let run = |simulation: &mut Simulation, frames: u32| {
+        for _ in 0..frames {
+            simulation.advance(FRAME);
+        }
+        let ticks = simulation.server_mut().unwrap().clock().tick();
+        (ticks, words.lock().unwrap().clone())
+    };
+    let (open_at, shown) = run(&mut simulation, OPENED + 5);
+    assert!(shown.iter().any(|text| text == "Settings"), "{shown:?}");
+    let (waited, shown) = run(&mut simulation, 45);
+    assert_eq!(waited, open_at, "the world went on");
+    assert!(
+        shown.iter().any(|text| text == "1 Text size: 120%"),
+        "{shown:?}"
+    );
+    let (went_on, shown) = run(&mut simulation, 40);
+    assert!(went_on > waited, "the world still waits");
+    assert!(
+        !shown.iter().any(|text| text.starts_with("Settings")),
+        "{shown:?}"
+    );
+    assert!(!*asked_to_exit.lock().unwrap());
+    let settings = simulation.client_mut().unwrap().settings();
+    assert_eq!(settings.text_percent, 120);
+}

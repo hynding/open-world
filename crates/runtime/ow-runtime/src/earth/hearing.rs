@@ -288,6 +288,15 @@ impl Surroundings {
         &self.around
     }
 
+    /// Whether a building near by stands between the player and the sun, which
+    /// is that way from anywhere on Earth.
+    pub(crate) fn is_shaded(&self, sun_direction: DVec3) -> bool {
+        let (east, north, up) = self.around.ear;
+        let ear = self.around.frame.to_world(DVec3::new(east, up, -north));
+        self.around
+            .is_behind_wall(ear + sun_direction * BLOCKS_WITHIN_M)
+    }
+
     fn is_indoors(&self) -> bool {
         let (east, north, up) = self.around.ear;
         self.around.blocks.iter().any(|block| {
@@ -437,5 +446,28 @@ mod tests {
         assert!(around.shore.is_empty());
         assert_eq!(around.underfoot, Underfoot::Grass);
         assert_eq!(around.shut, Shut::Vehicle);
+    }
+
+    #[test]
+    fn a_wall_before_the_sun_casts_shade() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 101.0);
+        let mut surroundings = Surroundings::default();
+        surroundings.at(place, PlayerActivity::OnFoot, None, &[], &|_, _| {
+            Some(100.0)
+        });
+        let (_, _, up) = surroundings.around.ear;
+        // Twelve metres high and ten metres to the south.
+        surroundings.around.blocks = vec![Block {
+            corners: vec![(-20.0, -10.0), (20.0, -10.0), (20.0, -20.0), (-20.0, -20.0)],
+            height_m: (up - 2.0, up + 10.0),
+        }];
+        let frame = surroundings.around.frame;
+        let sun = |south: f64, high: f64| {
+            let towards = DVec3::new(0.0, high, south).normalize_or(DVec3::Y);
+            frame.to_world(towards) - frame.to_world(DVec3::ZERO)
+        };
+        assert!(surroundings.is_shaded(sun(1.0, 0.5)));
+        assert!(!surroundings.is_shaded(sun(1.0, 1.5)), "over the roof");
+        assert!(!surroundings.is_shaded(sun(-1.0, 0.5)), "from the north");
     }
 }

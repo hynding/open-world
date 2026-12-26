@@ -58,9 +58,9 @@ fn key_for(button: GamepadButton, way: Way) -> Option<Key> {
         (GamepadButton::RightStick, _) => Key::V,
         (GamepadButton::DpadUp, _) => Key::I,
         (GamepadButton::DpadDown, _) => Key::B,
-        (GamepadButton::DpadLeft, _) => Key::Comma,
+        (GamepadButton::DpadLeft, _) => Key::M,
         (GamepadButton::DpadRight, _) => Key::Period,
-        (GamepadButton::Start, _) => Key::M,
+        (GamepadButton::Start, _) => Key::O,
         (GamepadButton::Select, _) => Key::P,
         (GamepadButton::LeftStick, _) => return None,
     })
@@ -263,6 +263,10 @@ impl Pad {
                 Some(_) if listed => self.through_list(button, moment),
                 Some(_) if button == GamepadButton::DpadRight && moment.offered().is_some() => {
                     moment.offered()
+                }
+                // The camera of photo mode goes back an hour.
+                Some(_) if button == GamepadButton::DpadLeft && moment.picturing => {
+                    Some(Key::Comma)
                 }
                 Some(way) => key_for(button, way),
                 // Only a camera: the buttons that show things still do.

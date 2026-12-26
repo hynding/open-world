@@ -107,18 +107,36 @@ impl WorldSound {
             for fixed in fixed {
                 self.mixer.wants(fixed.recipe);
             }
-            let volumes = self.hearing.volumes;
-            for (bus, gain) in [
-                (AudioBus::Effects, volumes.effects),
-                (AudioBus::Ambience, volumes.ambience),
-                (AudioBus::Music, volumes.music),
-                (AudioBus::Voice, volumes.voice),
-                (AudioBus::Interface, volumes.interface),
-            ] {
-                audio.set_bus_gain(bus, gain);
-            }
+            self.set_volumes(audio);
         }
         self.mixer.make_ready(audio);
+    }
+
+    fn set_volumes(&self, audio: &mut dyn AudioPort) {
+        let volumes = self.hearing.volumes;
+        for (bus, gain) in [
+            (AudioBus::Effects, volumes.effects),
+            (AudioBus::Ambience, volumes.ambience),
+            (AudioBus::Music, volumes.music),
+            (AudioBus::Voice, volumes.voice),
+            (AudioBus::Interface, volumes.interface),
+        ] {
+            audio.set_bus_gain(bus, gain);
+        }
+    }
+
+    /// Hears the world as `hearing` says from now on.
+    pub fn hear_as(&mut self, audio: &mut dyn AudioPort, hearing: Hearing) {
+        if self.hearing == hearing {
+            return;
+        }
+        if self.hearing.ear != hearing.ear || self.hearing.mono != hearing.mono {
+            self.mixer.hear_as(hearing.ear, hearing.mono);
+        }
+        self.hearing = hearing;
+        if self.is_set_up {
+            self.set_volumes(audio);
+        }
     }
 
     /// Plays one frame of what there is to hear.

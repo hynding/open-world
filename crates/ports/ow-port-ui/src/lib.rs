@@ -92,6 +92,14 @@ pub struct PlacedWidget {
 pub struct UiFrame {
     /// The widgets, drawn in order so later ones are on top.
     pub widgets: Vec<PlacedWidget>,
+    /// What is behind every text, as linear red, green, blue and alpha, each 0
+    /// to 1: nothing with an alpha of 0, a dark ground for whoever cannot read
+    /// text over the scene.
+    pub backing: [f32; 4],
+    /// How much larger than usual to draw what says no size, such as buttons
+    /// and bars, as a share of the usual: 0 for the usual size and 1 for twice
+    /// that.
+    pub enlarged: f32,
 }
 
 /// Something the player did to the interface.

@@ -1,9 +1,10 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Device, Devices, Moment, Steering};
+use crate::devices::{Aside, Device, Devices, Moment, Steering};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::seats::{aboard, sits_on};
-use crate::{ClientPorts, OriginTracker, Presenter};
+use crate::settings::SettingsKeeper;
+use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{Quat, Transform, Vec3};
@@ -80,6 +81,12 @@ pub struct ClientContext<'a> {
     pub on_screen: &'a [PlacedWidget],
     /// What the player last used to play.
     pub device: Device,
+    /// What the player has chosen for themselves. What a module changes is
+    /// kept.
+    pub settings: &'a mut Settings,
+    /// The line a gamepad is at in the list last given to
+    /// [`ClientContext::show_list`], counted from 0.
+    pub at_line: Option<usize>,
     /// The size of the drawing area.
     pub viewport: Viewport,
     /// Real seconds since the previous frame.
@@ -94,7 +101,7 @@ pub struct ClientContext<'a> {
     exit_requested: &'a mut bool,
     save_requested: &'a mut bool,
     server_chosen: &'a mut Option<usize>,
-    picturing: &'a mut bool,
+    aside: &'a mut Aside,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
 }
@@ -103,8 +110,21 @@ impl ClientContext<'_> {
     /// Says for this frame that the player is taking pictures. A world this
     /// process keeps by itself waits meanwhile; returns whether it does.
     pub fn take_pictures(&mut self) -> bool {
-        *self.picturing = true;
+        self.aside.picturing = true;
         self.can_wait
+    }
+
+    /// Says for this frame that a list of the client's own is open, with its
+    /// lines as in [`PlayerStatus::panel`]. A world this process keeps by itself
+    /// waits meanwhile.
+    pub fn show_list(&mut self, lines: &[String]) {
+        lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Asks for the keys of the next frame as they are, and not as what they
+    /// mean to this player.
+    pub fn take_keys_as_they_are(&mut self) {
+        self.aside.raw_keys = true;
     }
 
     /// Whether the world would wait for someone taking pictures.
@@ -261,8 +281,10 @@ pub struct Client {
     exit_requested: bool,
     save_requested: bool,
     server_chosen: Option<usize>,
-    picturing: bool,
+    aside: Aside,
     can_wait: bool,
+    settings: Settings,
+    settings_keeper: Option<SettingsKeeper>,
 }
 
 impl Client {
@@ -294,8 +316,10 @@ impl Client {
             exit_requested: false,
             save_requested: false,
             server_chosen: None,
-            picturing: false,
+            aside: Aside::default(),
             can_wait: false,
+            settings: Settings::default(),
+            settings_keeper: None,
         }
     }
 
@@ -696,15 +720,35 @@ impl Client {
         }
     }
 
+    /// What the player has chosen for themselves.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Starts from other settings than the usual ones.
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+    }
+
+    /// Takes the settings kept in `store` over those there are, and keeps them
+    /// there from now on. The store must answer at once or be one that can be
+    /// waited for.
+    pub fn keep_settings(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        let (keeper, settings) = SettingsKeeper::open(store, self.settings.clone());
+        self.settings_keeper = Some(keeper);
+        self.settings = settings;
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
         self.can_wait = can_wait;
     }
 
-    /// Whether the world waits, because the player is taking pictures of it.
+    /// Whether the world waits, because the player is taking pictures of it or
+    /// is in their settings.
     pub(crate) fn is_waiting(&self) -> bool {
-        self.picturing && self.can_wait
+        self.can_wait && self.aside.is_away()
     }
 
     /// Runs one frame: receive, present, then every module in order.
@@ -756,13 +800,22 @@ impl Client {
         self.ports.telemetry.end_span(span);
         let input = self.ports.platform.poll_input();
         let viewport = self.ports.platform.viewport();
-        let moment = Moment::of(self.status.as_ref(), viewport, self.picturing);
-        let (input, steering) = self.devices.read(&input, &moment, elapsed_seconds);
+        let aside = std::mem::take(&mut self.aside);
+        let moment = Moment::of(self.status.as_ref(), viewport, &aside)
+            .scaled(self.settings.text_scale(viewport));
+        let (input, steering) = self.devices.read(
+            &input,
+            &moment,
+            elapsed_seconds,
+            &self.settings,
+            aside.raw_keys,
+        );
         let on_screen = self.devices.widgets(&moment);
+        let at_line = self.devices.at_line(&moment);
         let reworded = self
             .status
             .as_ref()
-            .and_then(|status| self.devices.reword(status, viewport));
+            .and_then(|status| self.devices.reword(status, viewport, &self.settings));
         let Self {
             ports,
             modules,
@@ -783,12 +836,13 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
-            picturing,
+            aside,
             can_wait,
             devices,
+            settings,
+            settings_keeper,
             ..
         } = self;
-        *picturing = false;
         let seen_tick = view.drawn_tick();
         let mut context = ClientContext {
             ports,
@@ -813,9 +867,11 @@ impl Client {
             exit_requested,
             save_requested,
             server_chosen,
-            picturing,
+            aside,
             can_wait: *can_wait,
             device: devices.using(),
+            settings,
+            at_line,
         };
         if !*started {
             *started = true;
@@ -827,6 +883,15 @@ impl Client {
             let span = context.ports.telemetry.begin_span(module.name());
             module.frame(&mut context);
             context.ports.telemetry.end_span(span);
+        }
+        let changed = settings_keeper
+            .as_mut()
+            .and_then(|keeper| keeper.keep(context.settings));
+        if let Some(problem) = changed {
+            context
+                .ports
+                .telemetry
+                .log(Severity::Warning, "settings", &problem);
         }
         context
             .ports

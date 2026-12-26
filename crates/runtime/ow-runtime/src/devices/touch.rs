@@ -176,6 +176,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("View", Key::V),
             ("Radio", Key::Period),
             ("Photo", Key::P),
+            ("Set", Key::O),
         ])
     } else {
         top(&[
@@ -184,6 +185,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("View", Key::V),
             ("Talk", Key::B),
             ("Photo", Key::P),
+            ("Set", Key::O),
         ])
     };
     let mut place = |slot: usize, label: &str, key: Key| {
@@ -320,7 +322,7 @@ impl Touches {
             return Role::Press(key, false);
         }
         if !moment.panel.is_empty() && at.0 < width * LIST_WIDTH {
-            let line = panel_line_at_px(at.1);
+            let line = panel_line_at_px(at.1 / moment.text_scale);
             if let Some((_, key)) = moment
                 .choices()
                 .into_iter()

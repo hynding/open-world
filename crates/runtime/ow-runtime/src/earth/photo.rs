@@ -7,7 +7,7 @@
 
 use super::CameraPose;
 use crate::play::text_width_px;
-use crate::{Device, Steering};
+use crate::{Device, KeyMap, Steering};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, wrap_angle};
 use ow_port_platform::{InputEvent, Key};
@@ -270,7 +270,13 @@ impl Photo {
 
     /// The words over the scene, given that hour, whether the world waits and
     /// what the player holds.
-    pub(super) fn widgets(&self, hour: f64, waits: bool, device: Device) -> Vec<PlacedWidget> {
+    pub(super) fn widgets(
+        &self,
+        hour: f64,
+        waits: bool,
+        device: Device,
+        keys: &KeyMap,
+    ) -> Vec<PlacedWidget> {
         if self.is_taking() || (self.quiet && self.said.1 <= 0.0) {
             return Vec::new();
         }
@@ -287,13 +293,29 @@ impl Photo {
                 minutes % 60
             );
             match device {
-                Device::Keyboard => format!(
-                    "Photo mode.{world} Space takes the picture, P goes back.\n\
-                     W, A, S, D, Q and E move; R and X or the wheel change the lens; \
-                     I and B the light;\n\
-                     comma and full stop the hour; F and V lean; 0 sets all back; \
-                     H hides this.\n{now}"
-                ),
+                Device::Keyboard => {
+                    let on = |key: Key| keys.key_for(key).words().to_lowercase();
+                    let all = |list: &[Key]| {
+                        list.iter()
+                            .map(|key| keys.key_for(*key).words())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    format!(
+                        "Photo mode.{world} {} takes the picture, {} goes back.\n\
+                         {} move; {} or the wheel change the lens; {} the light;\n\
+                         {} and {} the hour; {} lean; 0 sets all back; {} hides this.\n{now}",
+                        keys.key_for(Key::Space).words(),
+                        keys.key_for(Key::P).words(),
+                        all(&[Key::W, Key::A, Key::S, Key::D, Key::Q, Key::E]),
+                        all(&[Key::R, Key::X]),
+                        all(&[Key::I, Key::B]),
+                        on(Key::Comma),
+                        on(Key::Period),
+                        all(&[Key::F, Key::V]),
+                        keys.key_for(Key::H).words(),
+                    )
+                }
                 Device::Gamepad => format!(
                     "Photo mode.{world} A takes the picture, B goes back.\n\
                      The left stick, X and LB move; the triggers change the lens;\n\
@@ -371,7 +393,12 @@ mod tests {
     #[test]
     fn a_picture_is_taken_once_with_the_interface_away() {
         let (mut photo, near) = camera();
-        assert_eq!(photo.widgets(12.0, true, Device::Keyboard).len(), 1);
+        assert_eq!(
+            photo
+                .widgets(12.0, true, Device::Keyboard, &KeyMap::default())
+                .len(),
+            1
+        );
         let asked = run(&mut photo, &[key(Key::Space, true)], 1.0, near);
         let pictures = asked.iter().filter(|asked| **asked == Asked::Picture);
         assert_eq!(pictures.count(), 1);
@@ -383,7 +410,11 @@ mod tests {
             near,
             FLAT,
         );
-        assert!(photo.widgets(12.0, true, Device::Keyboard).is_empty());
+        assert!(
+            photo
+                .widgets(12.0, true, Device::Keyboard, &KeyMap::default())
+                .is_empty()
+        );
         assert_eq!(photo.name(13.51), "open-world_34.00000_-118.50000_1330");
     }
 

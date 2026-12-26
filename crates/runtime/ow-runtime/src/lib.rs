@@ -32,6 +32,7 @@ mod sea;
 mod seats;
 mod server;
 mod server_board;
+mod settings;
 mod simulation;
 mod slide_mesh;
 mod stage_mesh;
@@ -59,5 +60,6 @@ pub use saves::{
 };
 pub use server::{Eyes, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated};
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
+pub use settings::{ACTIONS, KeyMap, Menu, Pressed, SETTINGS_NAME, Settings};
 pub use simulation::Simulation;
 pub use voice_relay::VoiceRules;

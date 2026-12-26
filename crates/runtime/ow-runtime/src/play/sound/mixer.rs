@@ -161,6 +161,12 @@ pub(super) struct Mixer {
 }
 
 impl Mixer {
+    /// Hears by other rules. The ear gets used to what is loud anew.
+    pub(super) fn hear_as(&mut self, rules: EarRules, mono: bool) {
+        self.ear = Ear::new(rules);
+        self.mono = mono;
+    }
+
     pub(super) fn new(rules: EarRules, mono: bool) -> Self {
         use Recipe::*;
         Self {

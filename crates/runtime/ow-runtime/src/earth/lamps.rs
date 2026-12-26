@@ -39,6 +39,12 @@ const BRIGHT_SKY_LUX: f32 = 20_000.0;
 /// of the way, in seconds.
 const EYE_OPENS_STOPS: f32 = 2.2;
 const EYE_OPENS_S: f32 = 0.6;
+/// The same in the shadow of a building, where only the sky gives light: less,
+/// and slower, or driving past houses would flicker.
+const EYE_OPENS_IN_SHADE_STOPS: f32 = 1.8;
+const EYE_OPENS_IN_SHADE_S: f32 = 2.0;
+/// The sunlight whose shade is as dark as that, in lux.
+const BRIGHT_SUN_LUX: f32 = 60_000.0;
 /// How strong the light of a room is, in lumens, how far it reaches, in
 /// metres, and its colour, as linear red, green and blue.
 const ROOM_LUMENS: f32 = 2_500.0;
@@ -79,6 +85,19 @@ pub(crate) struct StreetLamps {
     power: bool,
     /// How far the eye has opened indoors, in stops, once it has looked.
     opened: Option<f32>,
+    /// How long it takes most of the way there and back, in seconds.
+    opens_s: f32,
+}
+
+/// What is over an eye.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Overhead {
+    /// The open sky, with whatever sun there is.
+    Sky,
+    /// The sky, with a building before the sun.
+    Shade,
+    /// The ceiling of a room.
+    Room,
 }
 
 /// What has lamps.
@@ -212,16 +231,25 @@ impl StreetLamps {
         self.place(render, &lights);
     }
 
-    /// How far an eye that is `indoors` or not has opened after `seconds`
-    /// more, in stops: some way in a room by day, and not at all out of
-    /// doors.
-    pub(crate) fn eye_opens(&mut self, indoors: bool, sky: &SkyLight, seconds: f64) -> f32 {
-        let wanted = if indoors {
-            EYE_OPENS_STOPS * bright(sky)
-        } else {
-            0.0
-        };
-        let still = (-(seconds.max(0.0) as f32) / EYE_OPENS_S).exp();
+    /// How far an eye with that over it has opened after `seconds` more, in
+    /// stops: some way in a room by day, less in the shade of a building and not
+    /// at all under the sun.
+    pub(crate) fn eye_opens(&mut self, over: Overhead, sky: &SkyLight, seconds: f64) -> f32 {
+        // Under cloud or a low sun the shade is hardly darker than the rest.
+        let sunny = (sky.sun_lux / BRIGHT_SUN_LUX).clamp(0.0, 1.0);
+        let wanted = bright(sky)
+            * match over {
+                Overhead::Sky => 0.0,
+                Overhead::Shade => EYE_OPENS_IN_SHADE_STOPS * sunny,
+                Overhead::Room => EYE_OPENS_STOPS,
+            };
+        if over != Overhead::Sky {
+            self.opens_s = match over {
+                Overhead::Room => EYE_OPENS_S,
+                _ => EYE_OPENS_IN_SHADE_S,
+            };
+        }
+        let still = (-(seconds.max(0.0) as f32) / self.opens_s.max(EYE_OPENS_S)).exp();
         let opened = self
             .opened
             .map_or(wanted, |opened| wanted + (opened - wanted) * still);

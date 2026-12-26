@@ -139,3 +139,4 @@ core crate, and any exception to the engineering standards.
 | [0182](0182-gamepads-and-touch-screens-press-keys.md) | Gamepads and touch screens press keys |
 | [0183](0183-a-few-buildings-are-unfinished.md) | A few buildings are unfinished |
 | [0184](0184-pictures-are-taken-with-a-camera-of-their-own.md) | Pictures are taken with a camera of their own |
+| [0185](0185-settings-belong-to-the-player-and-are-lists.md) | Settings belong to the player and are lists |

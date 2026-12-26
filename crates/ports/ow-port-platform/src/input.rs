@@ -78,6 +78,166 @@ pub enum Key {
     Backquote,
 }
 
+impl Key {
+    /// Every key, in the order they are declared.
+    pub const ALL: [Self; 71] = [
+        Self::A,
+        Self::B,
+        Self::C,
+        Self::D,
+        Self::E,
+        Self::F,
+        Self::G,
+        Self::H,
+        Self::I,
+        Self::J,
+        Self::K,
+        Self::L,
+        Self::M,
+        Self::N,
+        Self::O,
+        Self::P,
+        Self::Q,
+        Self::R,
+        Self::S,
+        Self::T,
+        Self::U,
+        Self::V,
+        Self::W,
+        Self::X,
+        Self::Y,
+        Self::Z,
+        Self::Digit0,
+        Self::Digit1,
+        Self::Digit2,
+        Self::Digit3,
+        Self::Digit4,
+        Self::Digit5,
+        Self::Digit6,
+        Self::Digit7,
+        Self::Digit8,
+        Self::Digit9,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::ArrowUp,
+        Self::ArrowDown,
+        Self::ArrowLeft,
+        Self::ArrowRight,
+        Self::Space,
+        Self::Enter,
+        Self::Escape,
+        Self::Tab,
+        Self::Backspace,
+        Self::ShiftLeft,
+        Self::ShiftRight,
+        Self::ControlLeft,
+        Self::ControlRight,
+        Self::AltLeft,
+        Self::AltRight,
+        Self::Minus,
+        Self::Equal,
+        Self::BracketLeft,
+        Self::BracketRight,
+        Self::Comma,
+        Self::Period,
+        Self::Slash,
+        Self::Backquote,
+    ];
+
+    /// What a person calls the key, on a keyboard laid out as in the United
+    /// States. No two keys share a name.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+            Self::C => "C",
+            Self::D => "D",
+            Self::E => "E",
+            Self::F => "F",
+            Self::G => "G",
+            Self::H => "H",
+            Self::I => "I",
+            Self::J => "J",
+            Self::K => "K",
+            Self::L => "L",
+            Self::M => "M",
+            Self::N => "N",
+            Self::O => "O",
+            Self::P => "P",
+            Self::Q => "Q",
+            Self::R => "R",
+            Self::S => "S",
+            Self::T => "T",
+            Self::U => "U",
+            Self::V => "V",
+            Self::W => "W",
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+            Self::Digit0 => "0",
+            Self::Digit1 => "1",
+            Self::Digit2 => "2",
+            Self::Digit3 => "3",
+            Self::Digit4 => "4",
+            Self::Digit5 => "5",
+            Self::Digit6 => "6",
+            Self::Digit7 => "7",
+            Self::Digit8 => "8",
+            Self::Digit9 => "9",
+            Self::F1 => "F1",
+            Self::F2 => "F2",
+            Self::F3 => "F3",
+            Self::F4 => "F4",
+            Self::F5 => "F5",
+            Self::F6 => "F6",
+            Self::F7 => "F7",
+            Self::F8 => "F8",
+            Self::F9 => "F9",
+            Self::F10 => "F10",
+            Self::F11 => "F11",
+            Self::F12 => "F12",
+            Self::ArrowUp => "Up arrow",
+            Self::ArrowDown => "Down arrow",
+            Self::ArrowLeft => "Left arrow",
+            Self::ArrowRight => "Right arrow",
+            Self::Space => "Space",
+            Self::Enter => "Enter",
+            Self::Escape => "Escape",
+            Self::Tab => "Tab",
+            Self::Backspace => "Backspace",
+            Self::ShiftLeft => "Shift",
+            Self::ShiftRight => "Right Shift",
+            Self::ControlLeft => "Control",
+            Self::ControlRight => "Right Control",
+            Self::AltLeft => "Alt",
+            Self::AltRight => "Right Alt",
+            Self::Minus => "Minus",
+            Self::Equal => "Equals",
+            Self::BracketLeft => "Left bracket",
+            Self::BracketRight => "Right bracket",
+            Self::Comma => "Comma",
+            Self::Period => "Full stop",
+            Self::Slash => "Slash",
+            Self::Backquote => "Backquote",
+        }
+    }
+
+    /// The key that goes by a name, as [`Key::words`] gives it.
+    pub fn from_words(words: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.words() == words)
+    }
+}
+
 /// A button on a mouse or other pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerButton {
@@ -212,4 +372,17 @@ pub enum InputEvent {
         /// True when focus was gained.
         focused: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Key;
+
+    #[test]
+    fn every_key_is_found_again_by_its_name() {
+        for key in Key::ALL {
+            assert_eq!(Key::from_words(key.words()), Some(key));
+        }
+        assert_eq!(Key::from_words("Any"), None);
+    }
 }

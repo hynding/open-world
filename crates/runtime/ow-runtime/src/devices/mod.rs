@@ -10,6 +10,7 @@ mod pad;
 mod touch;
 mod words;
 
+use crate::Settings;
 use ow_port_platform::{InputEvent, Key, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{PlayerActivity, PlayerStatus};
@@ -59,24 +60,47 @@ pub(crate) struct Moment<'a> {
     pub(crate) viewport: Viewport,
     /// Whether the player is taking pictures.
     pub(crate) picturing: bool,
+    /// How much larger than usual lists are drawn.
+    pub(crate) text_scale: f32,
+}
+
+/// What of the client's own is in front of play.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Aside {
+    /// The player is taking pictures.
+    pub(crate) picturing: bool,
+    /// A list of the client's own, empty when none is open.
+    pub(crate) list: Vec<String>,
+    /// Keys are to come as they are, whatever they mean to the player: they
+    /// spell something, or one is being chosen.
+    pub(crate) raw_keys: bool,
+}
+
+impl Aside {
+    /// Whether the player is at something else than playing.
+    pub(crate) fn is_away(&self) -> bool {
+        self.picturing || !self.list.is_empty()
+    }
 }
 
 impl<'a> Moment<'a> {
-    /// The moment a status and a drawing area describe.
+    /// The moment a status and a drawing area describe, with what the client
+    /// has in front of play.
     pub(crate) fn of(
         status: Option<&'a PlayerStatus>,
         viewport: Viewport,
-        picturing: bool,
+        aside: &'a Aside,
     ) -> Self {
-        if picturing {
-            // The camera goes about like someone on foot, whatever the
-            // player is in, and nothing is offered.
+        if aside.is_away() {
+            // A camera goes about like someone on foot, whatever the player is
+            // in, and nothing else is offered.
             return Self {
                 activity: Some(PlayerActivity::OnFoot),
                 prompt: "",
-                panel: &[],
+                panel: &aside.list,
                 viewport,
-                picturing,
+                picturing: aside.picturing,
+                text_scale: 1.0,
             };
         }
         Self {
@@ -84,8 +108,14 @@ impl<'a> Moment<'a> {
             prompt: status.map_or("", |status| status.prompt.as_str()),
             panel: status.map_or(&[], |status| status.panel.as_slice()),
             viewport,
-            picturing,
+            picturing: false,
+            text_scale: 1.0,
         }
+    }
+
+    /// The same moment with lists drawn larger.
+    pub(crate) fn scaled(self, text_scale: f32) -> Self {
+        Self { text_scale, ..self }
     }
 
     /// The numbers of the open list that can be chosen, with the line each
@@ -171,6 +201,11 @@ pub struct Devices {
     touches: Touches,
     /// The keys that are down on behalf of a gamepad or a touch screen.
     down: Vec<Key>,
+    /// The keys that are down on the keyboard, with what each was pressed as:
+    /// it is let go as the same, whatever was changed meanwhile.
+    held: Vec<(Key, Key)>,
+    /// Running, until the key for it is pressed again.
+    running: bool,
 }
 
 impl Devices {
@@ -199,7 +234,11 @@ impl Devices {
         input: &[InputEvent],
         moment: &Moment<'_>,
         elapsed_seconds: f64,
+        settings: &Settings,
+        raw_keys: bool,
     ) -> (Vec<InputEvent>, Steering) {
+        let turn = f64::from(settings.look_percent) / 100.0;
+        let tilt = if settings.inverted { -turn } else { turn };
         let mut out = Vec::with_capacity(input.len());
         for event in input {
             match *event {
@@ -235,10 +274,21 @@ impl Devices {
                         InputEvent::Focus { focused: false } => {
                             self.pad.let_go();
                             self.touches.let_go();
+                            self.held.clear();
+                            self.running = false;
                         }
                         _ => {}
                     }
-                    out.push(other);
+                    match other {
+                        InputEvent::Key { key, pressed } => {
+                            out.extend(self.key(key, pressed, settings, raw_keys));
+                        }
+                        InputEvent::PointerMoved { dx, dy } => out.push(InputEvent::PointerMoved {
+                            dx: dx * turn as f32,
+                            dy: dy * tilt as f32,
+                        }),
+                        other => out.push(other),
+                    }
                 }
             }
         }
@@ -258,6 +308,8 @@ impl Devices {
         steering.turn_rad += dragged.turn_rad;
         steering.tilt_rad += dragged.tilt_rad;
         steering.pulled = dragged.pulled;
+        steering.turn_rad *= turn;
+        steering.tilt_rad *= tilt;
         self.press(wanted, &mut out);
         // A tap that began and ended within the frame is still a press.
         for key in self.touches.take_taps() {
@@ -266,6 +318,42 @@ impl Devices {
             }
         }
         (out, steering)
+    }
+
+    /// What a key of the keyboard is to the player who pressed it or let it go.
+    fn key(
+        &mut self,
+        key: Key,
+        pressed: bool,
+        settings: &Settings,
+        raw: bool,
+    ) -> Option<InputEvent> {
+        let was = self.held.iter().position(|(held, _)| *held == key);
+        let meant = match (was, pressed) {
+            (Some(at), false) => self.held.swap_remove(at).1,
+            (Some(at), true) => self.held.get(at).map_or(key, |(_, meant)| *meant),
+            (None, _) if raw => key,
+            (None, _) => settings.keys.meant(key),
+        };
+        if pressed && was.is_none() {
+            self.held.push((key, meant));
+        }
+        let runs = matches!(meant, Key::ShiftLeft | Key::ShiftRight);
+        if runs && settings.run_toggles && !raw {
+            // Pressed to begin and pressed again to stop.
+            if !pressed || was.is_some() {
+                return None;
+            }
+            self.running = !self.running;
+            return Some(InputEvent::Key {
+                key: Key::ShiftLeft,
+                pressed: self.running,
+            });
+        }
+        Some(InputEvent::Key {
+            key: meant,
+            pressed,
+        })
     }
 
     /// Lets go of the keys no longer wanted and presses the new ones.
@@ -298,13 +386,22 @@ impl Devices {
     /// The status as the player should read it: prompts that name the
     /// buttons in use, and a mark at the line of a list a gamepad is at.
     /// `None` when it reads well as it is.
-    pub(crate) fn reword(&self, status: &PlayerStatus, viewport: Viewport) -> Option<PlayerStatus> {
-        if self.using == Device::Keyboard {
+    pub(crate) fn reword(
+        &self,
+        status: &PlayerStatus,
+        viewport: Viewport,
+        settings: &Settings,
+    ) -> Option<PlayerStatus> {
+        if self.using == Device::Keyboard && settings.keys.is_usual() {
             return None;
         }
-        let moment = Moment::of(Some(status), viewport, false);
+        let aside = Aside::default();
+        let moment = Moment::of(Some(status), viewport, &aside);
         let name = |key: Key| match self.using {
-            Device::Keyboard => None,
+            Device::Keyboard => {
+                let on = settings.keys.key_for(key);
+                (on != key).then(|| on.words().to_owned())
+            }
             Device::Gamepad => pad::name_of(key, &moment).map(str::to_owned),
             Device::Touch => touch::name_of(key, &moment),
         };
@@ -319,6 +416,13 @@ impl Devices {
             text.insert_str(0, "> ");
         }
         Some(told)
+    }
+
+    /// The line of an open list of the client's own that a gamepad is at.
+    pub(crate) fn at_line(&self, moment: &Moment<'_>) -> Option<usize> {
+        (self.using == Device::Gamepad)
+            .then(|| self.pad.at_line(moment))
+            .flatten()
     }
 
     /// The buttons to draw over the scene: none unless a touch screen is in
@@ -375,8 +479,9 @@ mod tests {
         status: &PlayerStatus,
         input: &[InputEvent],
     ) -> (Vec<InputEvent>, Steering) {
-        let moment = Moment::of(Some(status), Viewport::default(), false);
-        devices.read(input, &moment, 0.1)
+        let aside = Aside::default();
+        let moment = Moment::of(Some(status), Viewport::default(), &aside);
+        devices.read(input, &moment, 0.1, &Settings::default(), false)
     }
 
     #[test]
@@ -484,7 +589,9 @@ mod tests {
             &shop,
             &[button(GamepadButton::DpadDown, false)],
         );
-        let shown = devices.reword(&shop, Viewport::default()).unwrap();
+        let shown = devices
+            .reword(&shop, Viewport::default(), &Settings::default())
+            .unwrap();
         assert_eq!(shown.panel[3], "> 2 Pie");
         let (keys, _) = read(&mut devices, &shop, &[button(GamepadButton::South, true)]);
         assert_eq!(keys, vec![key(Key::Digit2, true)]);
@@ -523,9 +630,14 @@ mod tests {
             "Press E to drive, or C with E to untie the rope",
             &[],
         );
-        assert_eq!(devices.reword(&near, Viewport::default()), None);
+        assert_eq!(
+            devices.reword(&near, Viewport::default(), &Settings::default()),
+            None
+        );
         read(&mut devices, &near, &[button(GamepadButton::Select, true)]);
-        let told = devices.reword(&near, Viewport::default()).unwrap();
+        let told = devices
+            .reword(&near, Viewport::default(), &Settings::default())
+            .unwrap();
         assert_eq!(
             told.prompt,
             "Press X to drive, or B with X to untie the rope"
@@ -535,7 +647,9 @@ mod tests {
             &near,
             &[touch(1, TouchPhase::Started, 640.0, 200.0)],
         );
-        let told = devices.reword(&near, Viewport::default()).unwrap();
+        let told = devices
+            .reword(&near, Viewport::default(), &Settings::default())
+            .unwrap();
         assert_eq!(
             told.prompt,
             "Tap Use to drive, or Duck with Use to untie the rope"
@@ -543,7 +657,11 @@ mod tests {
         read(&mut devices, &near, &[key(Key::W, true)]);
         assert_eq!(devices.using(), Device::Keyboard);
         assert_eq!(
-            devices.widgets(&Moment::of(Some(&near), Viewport::default(), false)),
+            devices.widgets(&Moment::of(
+                Some(&near),
+                Viewport::default(),
+                &Aside::default()
+            )),
             vec![]
         );
     }
@@ -599,7 +717,11 @@ mod tests {
             &[jump, touch(3, TouchPhase::Ended, 1_210.0, 650.0)],
         );
         assert_eq!(keys, vec![key(Key::Space, true), key(Key::Space, false)]);
-        let shown = devices.widgets(&Moment::of(Some(&walking), Viewport::default(), false));
+        let shown = devices.widgets(&Moment::of(
+            Some(&walking),
+            Viewport::default(),
+            &Aside::default(),
+        ));
         assert!(shown.len() > 10);
     }
 
@@ -626,14 +748,33 @@ mod tests {
     #[test]
     fn a_camera_of_its_own_is_pulled_and_pinched() {
         let mut devices = Devices::new(true);
-        let moment = Moment::of(None, Viewport::default(), false);
+        let aside = Aside::default();
+        let moment = Moment::of(None, Viewport::default(), &aside);
         let start = |id, x| touch(id, TouchPhase::Started, x, 360.0);
         let to = |id, x| touch(id, TouchPhase::Moved, x, 360.0);
-        devices.read(&[start(1, 600.0)], &moment, 0.1);
-        let (_, one) = devices.read(&[to(1, 672.0)], &moment, 0.1);
+        devices.read(
+            &[start(1, 600.0)],
+            &moment,
+            0.1,
+            &Settings::default(),
+            false,
+        );
+        let (_, one) = devices.read(&[to(1, 672.0)], &moment, 0.1, &Settings::default(), false);
         assert!((one.pulled.0 - 0.1).abs() < 1e-5 && one.turn_rad == 0.0);
-        devices.read(&[start(2, 772.0)], &moment, 0.1);
-        let (events, two) = devices.read(&[to(1, 622.0), to(2, 822.0)], &moment, 0.1);
+        devices.read(
+            &[start(2, 772.0)],
+            &moment,
+            0.1,
+            &Settings::default(),
+            false,
+        );
+        let (events, two) = devices.read(
+            &[to(1, 622.0), to(2, 822.0)],
+            &moment,
+            0.1,
+            &Settings::default(),
+            false,
+        );
         assert_eq!(events, vec![InputEvent::Pinch { scale: 2.0 }]);
         assert_eq!(two.pulled, (0.0, 0.0));
     }
@@ -656,7 +797,11 @@ mod tests {
     #[test]
     fn a_player_taking_pictures_has_the_controls_of_a_camera() {
         let driving = status(PlayerActivity::Driving, "Press 3 to fill it up", &[]);
-        let moment = Moment::of(Some(&driving), Viewport::default(), true);
+        let pictures = Aside {
+            picturing: true,
+            ..Aside::default()
+        };
+        let moment = Moment::of(Some(&driving), Viewport::default(), &pictures);
         let mut devices = Devices::new(true);
         let labels: Vec<String> = devices
             .widgets(&moment)
@@ -676,11 +821,88 @@ mod tests {
             axis: GamepadAxis::RightTrigger,
             value: 1.0,
         };
-        let (keys, steering) = devices.read(&[pulled], &moment, 0.02);
+        let (keys, steering) = devices.read(&[pulled], &moment, 0.02, &Settings::default(), false);
         assert!(keys.contains(&InputEvent::Key {
             key: Key::R,
             pressed: true
         }));
         assert_eq!(steering.forward, 0.0);
+    }
+
+    fn typed(
+        devices: &mut Devices,
+        settings: &Settings,
+        raw: bool,
+        keys: &[(Key, bool)],
+    ) -> Vec<(Key, bool)> {
+        let input: Vec<InputEvent> = keys
+            .iter()
+            .map(|(key, pressed)| InputEvent::Key {
+                key: *key,
+                pressed: *pressed,
+            })
+            .collect();
+        let aside = Aside::default();
+        let moment = Moment::of(None, Viewport::default(), &aside);
+        let (out, _) = devices.read(&input, &moment, 0.02, settings, raw);
+        out.into_iter()
+            .filter_map(|event| match event {
+                InputEvent::Key { key, pressed } => Some((key, pressed)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_players_own_keys_do_what_they_chose_and_are_let_go_as_pressed() {
+        let mut settings = Settings::default();
+        settings.keys.bind(Key::E, Key::J);
+        let mut devices = Devices::default();
+        let pressed = typed(&mut devices, &settings, false, &[(Key::J, true)]);
+        assert_eq!(pressed, [(Key::E, true)]);
+        // Typing begins while it is held: it is still let go as it was.
+        let let_go = typed(
+            &mut devices,
+            &settings,
+            true,
+            &[(Key::J, false), (Key::J, true)],
+        );
+        assert_eq!(let_go, [(Key::E, false), (Key::J, true)]);
+        let told = devices
+            .reword(
+                &status(PlayerActivity::OnFoot, "Press E to open the door", &[]),
+                Viewport::default(),
+                &settings,
+            )
+            .unwrap();
+        assert_eq!(told.prompt, "Press J to open the door");
+    }
+
+    #[test]
+    fn running_can_be_begun_and_stopped_with_a_press() {
+        let settings = Settings {
+            run_toggles: true,
+            ..Settings::default()
+        };
+        let mut devices = Devices::default();
+        let tap = [(Key::ShiftLeft, true), (Key::ShiftLeft, false)];
+        for running in [true, false, true] {
+            let out = typed(&mut devices, &settings, false, &tap);
+            assert_eq!(out, [(Key::ShiftLeft, running)]);
+        }
+    }
+
+    #[test]
+    fn looking_is_as_fast_as_the_player_likes_and_the_other_way_up() {
+        let settings = Settings {
+            look_percent: 50,
+            inverted: true,
+            ..Settings::default()
+        };
+        let aside = Aside::default();
+        let moment = Moment::of(None, Viewport::default(), &aside);
+        let moved = InputEvent::PointerMoved { dx: 10.0, dy: 4.0 };
+        let (out, _) = Devices::default().read(&[moved], &moment, 0.02, &settings, false);
+        assert_eq!(out, [InputEvent::PointerMoved { dx: 5.0, dy: -2.0 }]);
     }
 }
