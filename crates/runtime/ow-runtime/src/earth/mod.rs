@@ -17,6 +17,7 @@ mod flora;
 mod glow;
 mod grunion;
 mod guide;
+mod headlights;
 mod hearing;
 mod heavens;
 mod hoses;

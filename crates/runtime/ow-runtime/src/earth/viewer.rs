@@ -6,6 +6,7 @@ use crate::earth::flames::FlameLayer;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
+use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::HoseLayer;
@@ -232,6 +233,7 @@ pub struct EarthViewer {
     wakes: WakeLayer,
     spouts: SpoutLayer,
     hoses: HoseLayer,
+    headlights: HeadlightLayer,
     flames: FlameLayer,
     small: SmallLife,
     heavens: HeavensLayer,
@@ -512,6 +514,7 @@ impl EarthViewer {
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             hoses: HoseLayer::default(),
+            headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             heavens: HeavensLayer::default(),
@@ -1917,6 +1920,26 @@ impl ClientModule for EarthViewer {
             eye,
             self.viewed_seconds,
             by_light_rad,
+        );
+        let driven = context
+            .status
+            .filter(|status| {
+                matches!(
+                    status.activity,
+                    PlayerActivity::Driving | PlayerActivity::Riding
+                )
+            })
+            .and_then(|status| status.follow);
+        self.headlights.update(
+            context.ports,
+            context.snapshot,
+            eye,
+            self.viewed_seconds,
+            driven,
+            Outside {
+                sun_rad: by_light_rad,
+                rain_mm_h: weather.map_or(0.0, |weather| weather.rain_mm_h),
+            },
         );
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
