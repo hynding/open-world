@@ -170,7 +170,7 @@ impl StreetLamps {
         power: bool,
     ) {
         let render = ports.render.as_mut();
-        let on = power && sky.sun_elevation_rad < LIT_BELOW_RAD;
+        let on = power && sky.sun_by_light_rad() < LIT_BELOW_RAD;
         let Lit {
             built,
             landmarks,

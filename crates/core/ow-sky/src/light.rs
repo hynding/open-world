@@ -51,6 +51,10 @@ const SKY_IN_TOTALITY: f64 = 1.0e-3;
 /// comes: an eye takes no note until most of the sun is covered.
 const DAY_LOST: f64 = 0.9;
 const LOST_LATE: f64 = 1.6;
+/// From what share of the sun on street lamps and animals take an eclipse for dusk, and
+/// how far below the horizon the sun would be, in radians, once all of it is covered.
+const DUSK_FROM: f64 = 0.97;
+const DUSK_IN_TOTALITY_RAD: f64 = -0.11;
 
 /// The light at one place and moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -168,6 +172,14 @@ impl SkyLight {
     pub fn day_kept(&self) -> f64 {
         let left = (1.0 - f64::from(self.sun_covered)).max(SKY_IN_TOTALITY);
         1.0 - DAY_LOST * (left.log10() / SKY_IN_TOTALITY.log10()).powf(LOST_LATE)
+    }
+
+    /// How high the sun would stand on a day without an eclipse, in radians, for it to
+    /// be about as dark: what street lamps, birds and crickets go by.
+    pub fn sun_by_light_rad(&self) -> f64 {
+        let sun = self.sun_elevation_rad;
+        let dusk = smoothstep(DUSK_FROM, 1.0, f64::from(self.sun_covered));
+        sun + (DUSK_IN_TOTALITY_RAD - sun).min(0.0) * dusk
     }
 
     /// The brighter of the sun and the moon: the unit vector towards it, its
@@ -373,6 +385,9 @@ mod tests {
         let half = sky_light(WorldTime::from_utc(2024, 4, 8, 18, 12, 0.0), at_pier(2.0));
         assert!((half.sun_covered - 0.49).abs() < 0.03, "{half:?}");
         assert!(half.day_kept() > 0.95, "{}", half.day_kept());
+        // Lamps and birds take the one for dusk and do not mind the other.
+        assert!(dark.sun_by_light_rad() < -0.1);
+        assert_eq!(half.sun_by_light_rad(), half.sun_elevation_rad);
     }
 
     #[test]

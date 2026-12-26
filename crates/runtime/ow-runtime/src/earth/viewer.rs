@@ -246,6 +246,8 @@ pub struct EarthViewer {
     lamps: StreetLamps,
     /// How high the sun was last drawn, in radians.
     sun_rad: f64,
+    /// How high it would be for the light there is, in radians: lower in an eclipse.
+    by_light_rad: f64,
     /// How far under the sea the eye is, in metres, when it is.
     under_sea_m: Option<f64>,
     /// The trains of the swell.
@@ -521,6 +523,7 @@ impl EarthViewer {
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
+            by_light_rad: 0.0,
             under_sea_m: None,
             trains: swell_trains(),
             turning: config
@@ -1273,7 +1276,7 @@ impl EarthViewer {
                 around,
                 rides: &rides,
                 fixed: &self.config.fixed_sounds,
-                sun_rad: self.sun_rad,
+                sun_rad: self.by_light_rad,
                 hour: Hud::hour(status, place.longitude_rad.to_degrees()),
             },
         );
@@ -1862,10 +1865,12 @@ impl ClientModule for EarthViewer {
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
         self.sun_rad = light.sun_elevation_rad;
+        let by_light_rad = light.sun_by_light_rad();
+        self.by_light_rad = by_light_rad;
         self.draw_heavens(context, &light);
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
-        self.show_small_life(context, self.camera.eye(), light.sun_elevation_rad);
+        self.show_small_life(context, self.camera.eye(), by_light_rad);
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         self.clouds
@@ -1904,19 +1909,19 @@ impl ClientModule for EarthViewer {
             eye,
             self.viewed_seconds,
             weather,
-            light.sun_elevation_rad,
+            by_light_rad,
         );
         self.hoses.update(
             context.ports,
             context.snapshot,
             eye,
             self.viewed_seconds,
-            light.sun_elevation_rad,
+            by_light_rad,
         );
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels
-            .update(context.ports, eye, &wheels, light.sun_elevation_rad);
+            .update(context.ports, eye, &wheels, by_light_rad);
         let power = context.status.is_none_or(|status| status.power_on);
         self.viewed_seconds += elapsed;
         self.landmarks.update(
@@ -1924,7 +1929,7 @@ impl ClientModule for EarthViewer {
             &Moment {
                 eye,
                 seconds: seconds.unwrap_or(self.viewed_seconds),
-                sun_rad: light.sun_elevation_rad,
+                sun_rad: by_light_rad,
                 powered: power,
             },
         );
