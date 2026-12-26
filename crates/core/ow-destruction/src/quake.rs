@@ -27,6 +27,9 @@ rule_struct! {
         /// wall give way, in metres per second. A light timber frame
         /// rides an earthquake out better than brick.
         timber_half_m_s: 4.0,
+        /// The ground speed at which half the windows of shops break, in
+        /// metres per second. Wide panes go long before the walls do.
+        glass_half_m_s: 0.7,
         /// How widely walls of one kind differ: the spread of the
         /// logarithm of the ground speed at which a section gives way.
         spread: 0.6,

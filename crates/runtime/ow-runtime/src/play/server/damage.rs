@@ -142,7 +142,7 @@ pub struct DamageWatch {
     /// How many street lamps have been broken by something thrown or fired in
     /// this session.
     pub lamps_broken: u32,
-    /// How many shop windows shots have broken.
+    /// How many shop windows shots and earthquakes have broken.
     pub windows_broken: u32,
     /// How many shops have walls that let things through where their windows
     /// are broken.

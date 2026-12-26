@@ -62,3 +62,11 @@ saved game. Nothing moved the ground.
   help comes.
 - No sound.
 - No aftershocks unless a script asks for them.
+
+## Addition, 2026-12-26
+
+At magnitude 6.7 few walls fall, and a player could walk a whole street after it
+and see nothing broken. The large windows of shops go long before the walls:
+half of them at 0.7 m/s (`quake.glass_half_m_s`), which is some three in ten at
+that magnitude. They break as they do under a thrown ball, stay broken in the
+save, and nobody is blamed.

@@ -41,9 +41,9 @@ const WINDOW_WITHIN_M: f64 = 4.0;
 /// A shop window as whoever records damage knows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::play::server) struct PaneKey {
-    tile: TileId,
-    building: u32,
-    section: u32,
+    pub(in crate::play::server) tile: TileId,
+    pub(in crate::play::server) building: u32,
+    pub(in crate::play::server) section: u32,
 }
 
 /// How far along a way, as a share of it, something goes in through the glass
@@ -183,22 +183,50 @@ impl PlayServer {
             .filter(|(_, window)| window.middle.distance(from) < near_m)
             .filter_map(|(tile, window)| {
                 let share = goes_through((from, to), window)?;
-                let key = ObjectKey::new(ObjectKind::Building, window.building);
-                let whole = !self
-                    .damage
-                    .book
-                    .condition(tile, key)
-                    .wall_is_lost(window.section);
-                whole.then_some((
-                    share,
-                    PaneKey {
-                        tile,
-                        building: window.building,
-                        section: window.section,
-                    },
-                ))
+                let pane = PaneKey {
+                    tile,
+                    building: window.building,
+                    section: window.section,
+                };
+                self.is_whole(pane).then_some((share, pane))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Whether a shop window has its glass.
+    fn is_whole(&self, pane: PaneKey) -> bool {
+        let key = ObjectKey::new(ObjectKind::Building, pane.building);
+        let condition = self.damage.book.condition(pane.tile, key);
+        !condition.wall_is_lost(pane.section)
+    }
+
+    /// Breaks a shop window at `at`, in Earth-centred metres, heard as an
+    /// impact of `energy_j` joules, with glass coming down when `shards` are to
+    /// be seen. Returns whether it was whole. Whoever calls this then has the
+    /// walls let things through.
+    pub(in crate::play::server) fn break_window(
+        &mut self,
+        pane: PaneKey,
+        at: DVec3,
+        energy_j: f64,
+        shards: bool,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        if !self.is_whole(pane) {
+            return false;
+        }
+        let key = ObjectKey::new(ObjectKind::Building, pane.building);
+        let mut condition = self.damage.book.condition(pane.tile, key);
+        condition.lose_wall(pane.section);
+        self.damage.book.set(pane.tile, key, condition);
+        self.damage.windows_broken += 1;
+        if shards {
+            self.noise
+                .make(NoiseKind::Broke(Material::Glass), at, energy_j);
+            let seed = u64::from(pane.building) ^ u64::from(pane.section) << 32;
+            self.shatter(at, (PANE_SHARDS, 0.7), seed, context);
+        }
+        true
     }
 
     /// A shop window is hit at `at`, in Earth-centred metres, by something so
@@ -218,16 +246,8 @@ impl PlayServer {
             self.noise.make(NoiseKind::Ball, at, 0.0);
             return false;
         }
-        let key = ObjectKey::new(ObjectKind::Building, pane.building);
-        let mut condition = self.damage.book.condition(pane.tile, key);
-        condition.lose_wall(pane.section);
-        self.damage.book.set(pane.tile, key, condition);
-        self.damage.windows_broken += 1;
+        self.break_window(pane, at, energy_j, true, context);
         self.let_through_broken_windows();
-        self.noise
-            .make(NoiseKind::Broke(Material::Glass), at, energy_j);
-        let seed = u64::from(pane.building) ^ u64::from(pane.section) << 32;
-        self.shatter(at, (PANE_SHARDS, 0.7), seed, context);
         let _ = self.offend(by, self.town.law.push_heat, context);
         context.ports.telemetry.log(
             Severity::Info,

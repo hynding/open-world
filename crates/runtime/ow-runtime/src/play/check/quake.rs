@@ -9,7 +9,7 @@
 
 use super::{Coast, Session, expect};
 use crate::play::{ConflictWatch, DamageWatch, QuakeWatch, Shake};
-use ow_destruction::{ObjectKind, shaking_seconds};
+use ow_destruction::{ObjectKind, SHOP_GLASS, shaking_seconds};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
 
@@ -143,7 +143,7 @@ pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeRe
     expect(breached == over.sections_lost, || {
         format!("the damage watch counts {breached} sections down; {over:?}")
     })?;
-    let sections_saved = server
+    let (sections_saved, windows_saved) = server
         .world()
         .resource::<SaveGame>()
         .map(|save| {
@@ -151,10 +151,18 @@ pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeRe
                 .tiles()
                 .flat_map(|(_, damage)| damage.iter())
                 .filter(|(key, _)| key.kind == ObjectKind::Building)
-                .map(|(_, condition)| condition.lost_walls.count_ones() as usize)
-                .sum::<usize>()
+                .fold((0, 0), |(walls, windows), (_, condition)| {
+                    let all = condition.lost_walls.count_ones() as usize;
+                    let glass = usize::from(condition.wall_is_lost(SHOP_GLASS))
+                        + usize::from(condition.wall_is_lost(SHOP_GLASS + 1));
+                    (walls + all - glass, windows + glass)
+                })
         })
         .ok_or("the session keeps no save")?;
+    expect(
+        windows_saved == over.windows_broken as usize && windows_saved > 0,
+        || format!("{windows_saved} broken shop windows are in the save; {over:?}"),
+    )?;
     expect(sections_saved == over.sections_lost as usize, || {
         format!("{sections_saved} sections are in the save; {over:?}")
     })?;

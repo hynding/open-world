@@ -4,7 +4,8 @@
 //! time that grows with the magnitude; the players are told and their
 //! view shakes. As it swells, people lose their footing or run, and
 //! over its strongest seconds a share of the walls around give way,
-//! masonry before timber. Which walls is drawn from the session's
+//! masonry before timber. More of the windows of shops break, a little sooner.
+//! Which walls is drawn from the session's
 //! number, the buildings and the count of earthquakes so far, so the
 //! same earthquake in the same world does the same damage. What comes
 //! down is written in the damage book like any other damage, and so
@@ -12,10 +13,11 @@
 
 use super::PlayServer;
 use super::breach::{BuildingKey, wall_of};
+use super::damage::PaneKey;
 use crate::ServerContext;
 use ow_built::WALL_SECTIONS;
 use ow_destruction::{Material, Quake, share_failing};
-use ow_math::SeededRng;
+use ow_math::{DVec3, SeededRng};
 use ow_port_telemetry::Severity;
 use std::collections::BTreeSet;
 
@@ -27,6 +29,13 @@ const MOST_RUBBLE_SECTIONS: u32 = 10;
 /// The share of the shaking's time, from its start, in which walls
 /// begin to give way, and the share by which they have all gone.
 const WALLS_GO_BETWEEN: (f64, f64) = (0.15, 0.7);
+/// The same for the windows of shops.
+const WINDOWS_GO_BETWEEN: (f64, f64) = (0.08, 0.5);
+/// The most windows one earthquake is seen and heard to break.
+const MOST_SEEN_WINDOWS: u32 = 12;
+/// How loud a window is that breaks by itself, as the energy of an impact
+/// in joules.
+const WINDOW_J: f64 = 60.0;
 /// The share of the shaking's time at which people lose their footing.
 const PEOPLE_FALL_AT: f64 = 0.2;
 /// How long people run for after an earthquake, in seconds.
@@ -37,6 +46,8 @@ const TOLD_FOR_S: f64 = 6.0;
 const SECOND_SECTION_CHANCE: f64 = 0.3;
 /// Mixed into the seed of which walls give way.
 const QUAKE_SALT: u64 = 0x0071_7561_6b65;
+/// Mixed into the seed of which windows break.
+const GLASS_SALT: u64 = 0x676c_6173;
 
 /// A request for an earthquake, put in the server's world as a
 /// resource by a tool or a check. It is taken on the next tick.
@@ -61,6 +72,8 @@ pub struct QuakeWatch {
     pub seconds: f64,
     /// How many wall sections earthquakes have brought down.
     pub sections_lost: u32,
+    /// How many shop windows earthquakes have broken.
+    pub windows_broken: u32,
     /// How many buildings lost a section to the last earthquake.
     pub buildings_damaged: u32,
     /// How many buildings stood in reach of the last earthquake.
@@ -84,6 +97,11 @@ struct Shaking {
     /// The wall sections that will give way, each with the seconds
     /// after the start at which it does, soonest last.
     due: Vec<(f64, BuildingKey, u32)>,
+    /// The shop windows that will break and where they are, in Earth-centred
+    /// metres, in the same way.
+    glass_due: Vec<(f64, PaneKey, DVec3)>,
+    /// How many windows were seen to break.
+    windows_seen: u32,
     /// Whether people have been thrown off their feet yet.
     people_done: bool,
     /// How many sections have come down as rubble.
@@ -179,6 +197,7 @@ impl PlayServer {
             }
         }
         due.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let glass_due = self.windows_to_break(&quake, peak_m_s, &rng);
         let now = context.clock.simulated_seconds();
         for player in self.players.values_mut() {
             player.said = Some(("An earthquake!".to_owned(), now + TOLD_FOR_S));
@@ -189,11 +208,12 @@ impl PlayServer {
             &format!(
                 "an earthquake of magnitude {:.1} began {:.0} km below the players: the \
                  ground moves at up to {peak_m_s:.2} m/s for {:.0} s; {shaken} buildings \
-                 are in reach and {} will lose part of a wall",
+                 are in reach, {} will lose part of a wall and {} shop windows will break",
                 quake.magnitude,
                 quake.depth_km,
                 quake.seconds,
-                damaged.len()
+                damaged.len(),
+                glass_due.len()
             ),
         );
         let watch = &mut self.quakes.watch;
@@ -210,11 +230,80 @@ impl PlayServer {
             began_s: now,
             peak_m_s,
             due,
+            glass_due,
+            windows_seen: 0,
             people_done: false,
             rubble: 0,
             damaged: BTreeSet::new(),
         });
         true
+    }
+
+    /// Which shop windows break when the ground moves at up to `peak_m_s` in
+    /// `quake`, each with the seconds after the start, soonest last.
+    fn windows_to_break(
+        &self,
+        quake: &Quake,
+        peak_m_s: f64,
+        rng: &SeededRng,
+    ) -> Vec<(f64, PaneKey, DVec3)> {
+        let rules = &self.quakes.rules;
+        let share = share_failing(peak_m_s, rules.glass_half_m_s, rules.spread);
+        let mut due = Vec::new();
+        for (tile, worked) in self.ground.built_worked() {
+            let rng = rng
+                .fork(GLASS_SALT)
+                .fork(u64::from(tile.id.x) << 32 | u64::from(tile.id.y));
+            for window in &worked.windows {
+                let mut rng =
+                    rng.fork(u64::from(window.building) << 32 | u64::from(window.section));
+                if !rng.chance(share) {
+                    continue;
+                }
+                let after_s = quake.seconds * rng.range(WINDOWS_GO_BETWEEN.0, WINDOWS_GO_BETWEEN.1);
+                let pane = PaneKey {
+                    tile: tile.id,
+                    building: window.building,
+                    section: window.section,
+                };
+                due.push((after_s, pane, window.middle));
+            }
+        }
+        due.sort_by(|a, b| b.0.total_cmp(&a.0));
+        due
+    }
+
+    /// Breaks the windows whose time has come `after_s` seconds after the
+    /// start, near `players` with glass coming down.
+    fn windows_go(
+        &mut self,
+        shaking: &mut Shaking,
+        after_s: f64,
+        players: &[DVec3],
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut broke = false;
+        while shaking
+            .glass_due
+            .last()
+            .is_some_and(|(at, _, _)| *at <= after_s)
+        {
+            let Some((_, pane, at)) = shaking.glass_due.pop() else {
+                break;
+            };
+            let near = players
+                .iter()
+                .any(|player| player.distance(at) <= RUBBLE_WITHIN_M);
+            let seen = near && shaking.windows_seen < MOST_SEEN_WINDOWS;
+            if self.break_window(pane, at, WINDOW_J, seen, context) {
+                broke = true;
+                shaking.windows_seen += u32::from(seen);
+                self.quakes.watch.windows_broken += 1;
+            }
+        }
+        if broke {
+            self.let_through_broken_windows();
+        }
     }
 
     /// One tick of the earthquake, if there is one.
@@ -265,6 +354,7 @@ impl PlayServer {
 
         // Walls whose time has come.
         let players: Vec<_> = self.players.values().map(|p| p.place.to_ecef()).collect();
+        self.windows_go(&mut shaking, after_s, &players, context);
         while shaking.due.last().is_some_and(|(at, _, _)| *at <= after_s) {
             let Some((_, key, section)) = shaking.due.pop() else {
                 break;
@@ -312,8 +402,9 @@ impl PlayServer {
                 "play",
                 &format!(
                     "the earthquake is over: {} wall sections have come down in this \
-                     session, {} people lost their footing and {} ran",
-                    watch.sections_lost, watch.people_fell, watch.people_ran
+                     session, {} people lost their footing and {} ran; {} shop windows \
+                     are broken",
+                    watch.sections_lost, watch.people_fell, watch.people_ran, watch.windows_broken
                 ),
             );
         }
