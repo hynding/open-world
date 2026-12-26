@@ -25,6 +25,10 @@ nights when the surf glows.
   time in the warm half of the year; `glow.share` 1 has it glow every night. The
   server tells players how bright it is, and the client draws the foam of
   breakers, of wakes and round people who swim as light.
+- An eye under the sea sees by the light the water leaves: red goes first, all of
+  it dims with depth, and half of a thing is hidden at 8 m. The client works this
+  out from where the camera is, not from what the player does, so a camera that
+  goes below by itself sees the same.
 
 ## Consequences
 

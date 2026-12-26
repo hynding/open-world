@@ -1,0 +1,103 @@
+//! What the eye sees under the sea: the water takes the red out of the light
+//! first, dims it with depth, and hides what is more than a few strokes away.
+
+use crate::sea::{sea_map, waves};
+use ow_geo::Geodetic;
+use ow_ocean::{Ocean, SwellTrain};
+use ow_sky::SkyLight;
+
+/// The share of its red, green and blue light that a metre of the bay's water
+/// takes, as the rate of an exponential, per metre. Coastal water is green
+/// because it takes the least of that.
+const TAKEN_PER_M: [f64; 3] = [0.30, 0.055, 0.075];
+/// The share of the light on the sea that goes into it and not back up.
+const LET_IN: f64 = 0.94;
+/// The distance at which the water hides half of a thing, in metres. On a good
+/// day a diver in the bay sees some 20 m.
+const HALF_SEEN_M: f32 = 8.0;
+/// The colour of open water just under the surface, linear, next to the
+/// brightest colour of the sky above.
+const WATER_COLOR: [f32; 3] = [0.06, 0.34, 0.40];
+/// How much of the light lost to depth the eye makes up for, 0 to 1.
+const EYE_ADAPTS: f64 = 0.6;
+
+/// How far under the surface of the sea an eye at `eye` is, in metres, or
+/// `None` when it is above it or over land. `ground_m` is how high the ground
+/// below stands, and the swell is `swell_m` high from trough to crest at
+/// `seconds` of the world's clock.
+pub(super) fn depth_m(
+    eye: Geodetic,
+    ground_m: Option<f64>,
+    trains: &[SwellTrain],
+    (swell_m, seconds): (f64, f64),
+) -> Option<f64> {
+    // Ground at the level of the sea or above it has no sea over it.
+    if ground_m? >= 0.0 {
+        return None;
+    }
+    let mut sea = Ocean::calm(0.0);
+    sea.waves = waves(trains, swell_m);
+    let (east_m, north_m) = sea_map(eye);
+    let depth_m = sea.height_m(east_m, north_m, seconds) - eye.height_m;
+    (depth_m > 0.0).then_some(depth_m)
+}
+
+/// The light `depth_m` metres under the sea, when `light` is what falls on it.
+pub(super) fn under_water(light: SkyLight, depth_m: f64) -> SkyLight {
+    let left = TAKEN_PER_M.map(|taken| (LET_IN * (-taken * depth_m.max(0.0)).exp()) as f32);
+    let through = |color: [f32; 3]| [0, 1, 2].map(|at| color[at] * left[at]);
+    let sky = light.sky_color.into_iter().fold(0.0, f32::max);
+    let water = through(WATER_COLOR.map(|share| share * sky));
+    let kept = f64::from(left.iter().sum::<f32>() / 3.0);
+    SkyLight {
+        sun_color: through(light.sun_color),
+        ambient_color: through(light.ambient_color),
+        sky_color: water,
+        haze_color: water,
+        haze_half_distance_m: Some(HALF_SEEN_M),
+        exposure_ev100: light.exposure_ev100 + (EYE_ADAPTS * kept.max(1e-3).log2()) as f32,
+        ..light
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sea::swell_trains;
+    use ow_sky::{WorldTime, sky_light};
+
+    #[test]
+    fn an_eye_is_under_the_sea_only_below_the_waves() {
+        let trains = swell_trains();
+        let at = |height_m| Geodetic::from_degrees(33.99, -118.53, height_m);
+        let calm = (0.0, 0.0);
+        assert_eq!(depth_m(at(1.0), Some(-20.0), &trains, calm), None);
+        assert_eq!(depth_m(at(-3.0), Some(-20.0), &trains, calm), Some(3.0));
+        // A cellar is not the sea, nor is a place nothing is known of.
+        assert_eq!(depth_m(at(-3.0), Some(4.0), &trains, calm), None);
+        assert_eq!(depth_m(at(-3.0), None, &trains, calm), None);
+        // The same place just under the level of the sea is now in a crest and
+        // now in the air over a trough.
+        let states: Vec<bool> = (0..60)
+            .map(|second| (2.0, f64::from(second)))
+            .map(|swell| depth_m(at(-0.1), Some(-20.0), &trains, swell).is_some())
+            .collect();
+        assert!(states.contains(&true) && states.contains(&false));
+    }
+
+    #[test]
+    fn water_takes_the_red_first_and_hides_the_shore() {
+        let eye = Geodetic::from_degrees(33.99, -118.53, 0.0).to_ecef();
+        let noon = sky_light(WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0), eye);
+        let shallow = under_water(noon, 2.0);
+        let deep = under_water(noon, 15.0);
+        assert!(shallow.sun_color[0] < shallow.sun_color[1]);
+        for at in 0..3 {
+            assert!(deep.sun_color[at] < shallow.sun_color[at]);
+            assert!(deep.haze_color[at] < shallow.haze_color[at]);
+        }
+        assert!(deep.haze_color[0] < 0.1 * deep.haze_color[1]);
+        assert!(shallow.haze_half_distance_m.is_some_and(|half| half < 20.0));
+        assert!(deep.exposure_ev100 < shallow.exposure_ev100);
+    }
+}

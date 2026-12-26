@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::deep;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::hearing::Surroundings;
@@ -15,12 +16,13 @@ use crate::earth::{
 };
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
 use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
+use crate::sea::swell_trains;
 use crate::{ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
-use ow_ocean::{SeaRules, mean_square_slope};
+use ow_ocean::{SeaRules, SwellTrain, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort, SeaDesc,
@@ -229,6 +231,10 @@ pub struct EarthViewer {
     lamps: StreetLamps,
     /// How high the sun was last drawn, in radians.
     sun_rad: f64,
+    /// How far under the sea the eye is, in metres, when it is.
+    under_sea_m: Option<f64>,
+    /// The trains of the swell.
+    trains: Vec<SwellTrain>,
     /// The wheels turning by themselves, while no server says how they
     /// stand.
     turning: Vec<BigWheel>,
@@ -480,6 +486,8 @@ impl EarthViewer {
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
+            under_sea_m: None,
+            trains: swell_trains(),
             turning: config
                 .wheels
                 .iter()
@@ -573,8 +581,6 @@ impl EarthViewer {
         self.camera.set_pose(pose);
     }
 
-    /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
-    /// of a shop or of a house with an open door.
     /// Whether buildings keep the sun from the player.
     fn is_shaded(&self, sun_direction: DVec3) -> bool {
         self.sun_rad > 0.0
@@ -584,6 +590,8 @@ impl EarthViewer {
                 .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
     }
 
+    /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
+    /// of a shop or of a house with an open door.
     fn indoors(&self, eye: DVec3) -> bool {
         self.landmarks.indoors(eye) || self.built.as_ref().is_some_and(|built| built.indoors(eye))
     }
@@ -656,7 +664,9 @@ impl EarthViewer {
         let list_open =
             self.play.is_some() && status.is_some_and(|status| !status.panel.is_empty());
         // Nor are the names of the town seen through the walls of a room.
-        let in_room = !self.map_on && self.indoors(self.camera.eye());
+        // Nor through the sea.
+        let in_room =
+            !self.map_on && (self.under_sea_m.is_some() || self.indoors(self.camera.eye()));
         if self.labels_on
             && !list_open
             && !in_room
@@ -1315,6 +1325,17 @@ impl EarthViewer {
         }
     }
 
+    /// How far under `sea` the eye is, in metres, when it is.
+    fn depth_of_eye_m(&self, sea: &SeaDesc) -> Option<f64> {
+        let eye = Geodetic::from_ecef(self.camera.eye());
+        let ground = self
+            .terrain
+            .as_ref()
+            .and_then(|terrain| terrain.ground_height_m(eye.latitude_rad, eye.longitude_rad));
+        let swell = (f64::from(sea.swell_m), sea.seconds);
+        deep::depth_m(eye, ground, &self.trains, swell)
+    }
+
     /// How each big wheel stands at the moment being drawn: as the server
     /// says when playing, and turning by itself otherwise.
     fn wheel_states(&mut self, context: &ClientContext<'_>) -> Vec<WheelState> {
@@ -1723,25 +1744,21 @@ impl ClientModule for EarthViewer {
         };
         let _ = context.ports.ui.submit(interface);
         context.ports.telemetry.end_span(span);
+        let sea = self.sea(context);
+        context.ports.render.set_sea(sea);
+        self.under_sea_m = self.depth_of_eye_m(&sea);
+        self.sky.set_under_sea(self.under_sea_m);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);
         self.sun_rad = light.sun_elevation_rad;
         // Nothing of the sky is seen from under the water.
-        let under = context.status.is_some_and(|status| {
-            matches!(
-                status.activity,
-                PlayerActivity::Diving | PlayerActivity::Submerged
-            )
-        });
         self.grow_plants(context);
-        let weather = self.sky.weather().filter(|_| !under);
+        let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         self.clouds
             .update(context.ports, eye, elapsed, weather, &light);
         self.rain.update(context.ports, eye, elapsed, weather);
-        let sea = self.sea(context);
-        context.ports.render.set_sea(sea);
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.wakes
             .update(context.ports, context.snapshot, eye, (&sea, glow), elapsed);

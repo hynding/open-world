@@ -1,6 +1,7 @@
 //! The sun and sky for the camera's place and moment.
 
 use crate::ClientPorts;
+use crate::earth::deep::under_water;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
 use ow_port_telemetry::Severity;
@@ -73,6 +74,7 @@ pub struct SkyLayer {
     time: WorldTime,
     seconds_per_second: f64,
     weather: Option<Weather>,
+    under_sea_m: Option<f64>,
     sun: Option<LightHandle>,
     shadows_to_m: f64,
     reported_failure: bool,
@@ -91,6 +93,7 @@ impl SkyLayer {
                 0.0
             },
             weather: None,
+            under_sea_m: None,
             sun: None,
             shadows_to_m: 0.0,
             reported_failure: false,
@@ -101,6 +104,12 @@ impl SkyLayer {
     /// for a clear sky.
     pub fn set_weather(&mut self, weather: Option<Weather>) {
         self.weather = weather;
+    }
+
+    /// Sets how far under the surface of the sea the eye is, in metres, or
+    /// none when it is in the air.
+    pub fn set_under_sea(&mut self, depth_m: Option<f64>) {
+        self.under_sea_m = depth_m;
     }
 
     /// The weather the sky is seen through, if any.
@@ -154,6 +163,9 @@ impl SkyLayer {
             && ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M
         {
             light = under_weather(light, weather);
+        }
+        if let Some(depth_m) = self.under_sea_m {
+            light = under_water(light, depth_m);
         }
         // A light shines along its local -Z, so it looks away from the sun.
         let rays = light.sun_direction * -1.0;
