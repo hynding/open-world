@@ -186,6 +186,12 @@ impl Pets {
         }
     }
 
+    /// Where the dog is, unless it rides in a car.
+    pub(super) fn at_large(&self) -> Option<Geodetic> {
+        let unit = self.dog.as_ref()?;
+        (unit.dog.mood != DogMood::Riding).then_some(unit.place)
+    }
+
     fn watch(&self, owner: Option<Geodetic>) -> PetWatch {
         let Some(unit) = &self.dog else {
             return PetWatch::default();

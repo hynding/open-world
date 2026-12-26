@@ -2397,6 +2397,16 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             heading_rad: None,
         }));
+        // Drivers stop for the dog and go round it, as for anyone.
+        in_the_way.extend(self.pets.at_large().into_iter().map(|place| InTheWay {
+            place,
+            track: Track::None,
+            parked: false,
+            driven: false,
+            moving: false,
+            speed_m_s: 0.0,
+            heading_rad: None,
+        }));
         in_the_way.extend(self.traffic.riders_in_the_way());
         in_the_way.extend(self.works.in_the_way());
         // Earth and stones that have come down in the road.
