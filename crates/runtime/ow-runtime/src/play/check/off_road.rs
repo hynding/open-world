@@ -6,6 +6,7 @@
 //! told what the ground is.
 
 use super::town::choose;
+use super::traversal::walk_to;
 use super::{Coast, Session, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::{CarFit, CarLook, PlayerActivity, SaveGame, SavedCar};
@@ -23,6 +24,8 @@ const PLACES: [(Ground, (f64, f64), f64); 3] = [
 ];
 /// How far beside the car the player stands, in metres.
 const BESIDE_M: f64 = 2.2;
+/// Where the motorcycle is parked, in metres east and north of the start.
+const MOTORCYCLE_AT_M: (f64, f64) = (-5.5, 2.0);
 /// How long the car pulls, in seconds, and the speed it is stopped from, in metres
 /// per second.
 const PULLS_S: f64 = 4.0;
@@ -48,6 +51,9 @@ pub struct OffRoadReport {
     pub mud: Drive,
     /// On sand.
     pub sand: Drive,
+    /// How fast a motorcycle went after a few seconds where all is paved and on dry
+    /// earth, in metres per second.
+    pub motorcycle_m_s: (f64, f64),
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -126,7 +132,46 @@ fn drive(
     ))
 }
 
-/// Drives a car over each kind of ground on the adapters `physics` makes, and
+/// Rides the motorcycle beside the start away, on the ground `expected` there, and
+/// says how fast it went and how many frames that took.
+fn ride(physics: Box<dyn PhysicsPort>, expected: Ground) -> Result<(f64, u32), String> {
+    use PlayerActivity::{OnFoot, Riding};
+    let mut coast = Coast::new()?;
+    // On a map without a road everything counts as paved.
+    coast.bus_road = expected != Ground::Paved;
+    let mut session = Session::start(physics, coast, |config| {
+        for rule in ["traffic.density", "traffic.parked_share"] {
+            let _ = config.rules.set(rule, 0.0);
+        }
+        let _ = config
+            .rules
+            .set("weather.fixed", f64::from(WeatherKind::Clear.number()));
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    walk_to(
+        &mut session,
+        "walking to the motorcycle",
+        MOTORCYCLE_AT_M,
+        3.0,
+        60.0,
+    )?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting on the motorcycle", 3.0, |m| m.activity == Riding)?;
+    session.set(|input| input.forward = 1.0);
+    let fast = session.run("riding away", PULLS_S)?;
+    let on = session.status().ground;
+    expect(on == expected, || {
+        format!(
+            "the motorcycle is on {} and not on {}",
+            on.word(),
+            expected.word()
+        )
+    })?;
+    Ok((fast.speed_m_s, session.frames))
+}
+
+/// Drives a car over each kind of ground on the adapters `physics` makes, and rides a
+/// motorcycle over two, and
 /// reports how that went, or says what went wrong.
 pub fn check_off_road(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<OffRoadReport, String> {
     let [on_road, on_earth, on_sand] = PLACES;
@@ -134,12 +179,15 @@ pub fn check_off_road(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<OffR
     let (earth, b) = drive(physics(), on_earth, WeatherKind::Clear)?;
     let (mud, c) = drive(physics(), on_earth, WeatherKind::Rain)?;
     let (sand, d) = drive(physics(), on_sand, WeatherKind::Clear)?;
+    let (paved_m_s, e) = ride(physics(), Ground::Paved)?;
+    let (earth_m_s, f) = ride(physics(), Ground::Earth)?;
     let report = OffRoadReport {
         road,
         earth,
         mud,
         sand,
-        frames: a + b + c + d,
+        motorcycle_m_s: (paved_m_s, earth_m_s),
+        frames: a + b + c + d + e + f,
     };
     expect(
         earth.speed_m_s < road.speed_m_s
@@ -151,6 +199,9 @@ pub fn check_off_road(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<OffR
     let far = earth.stopped_in_m.max(road.stopped_in_m) * 1.2;
     expect(mud.stopped_in_m > far && sand.stopped_in_m > far, || {
         format!("a car stops as well on soft ground as on a road: {report:?}")
+    })?;
+    expect(earth_m_s < paved_m_s * 0.95 && earth_m_s > 8.0, || {
+        format!("earth does not slow a motorcycle as it should: {report:?}")
     })?;
     Ok(report)
 }

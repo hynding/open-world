@@ -43,6 +43,8 @@ const AIR_FROM_M_S: f32 = 5.0;
 /// be without taking any, in metres per second.
 const STROKE_EVERY_S: f64 = 1.3;
 const STROKES_FROM_M_S: f32 = 0.4;
+/// Two tyres on loose ground, against four, in decibels.
+const TWO_WHEELS_DB: f32 = -5.0;
 
 /// What of the player is remembered from frame to frame.
 #[derive(Default)]
@@ -215,6 +217,11 @@ impl Own {
                             .louder(with_speed(recipe, speed, 20.0))
                             .pitched((speed / recipe.made_at()).clamp(0.3, 2.0)),
                     );
+                }
+                if status.ground != Ground::Paved
+                    && let Some(tyres) = tyres(speed, status.weather.wetness, status.ground)
+                {
+                    hold("own tyres", tyres.louder(TWO_WHEELS_DB));
                 }
                 air_db = Some(-4.0);
             }

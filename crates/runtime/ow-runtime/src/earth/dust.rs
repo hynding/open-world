@@ -1,5 +1,5 @@
-//! The dust a car throws up where the ground is dry and not paved. Only the
-//! player's own car does: the server says what is under that one.
+//! The dust wheels throw up where the ground is dry and not paved. Only what the
+//! player drives or rides does it: the server says what is under that.
 
 use super::flames::{as_one, puff};
 use crate::ClientPorts;
@@ -34,6 +34,10 @@ const MOST: usize = 130;
 /// its width and its length.
 const WHEEL_ASIDE: f32 = 0.42;
 const WHEEL_BEHIND: f32 = 0.34;
+/// Which sides dust rises on: behind both rear wheels of a car, and the one of a
+/// motorcycle or a bicycle.
+const TWO_TRAILS: [f32; 2] = [-1.0, 1.0];
+const ONE_TRAIL: [f32; 1] = [0.0];
 /// A car that went further than this since the last frame was put somewhere else, in
 /// metres.
 const PUT_ELSEWHERE_M: f64 = 8.0;
@@ -91,11 +95,16 @@ impl DustLayer {
                     kind: StandIn::Car,
                     size,
                     ..
-                } => Some((status, entity.transform, size)),
+                } => Some((status, entity.transform, size, &TWO_TRAILS[..])),
+                Appearance::Figure {
+                    kind: StandIn::Bike,
+                    size,
+                    ..
+                } => Some((status, entity.transform, size, &ONE_TRAIL[..])),
                 _ => None,
             }
         });
-        let Some((status, transform, size)) = car else {
+        let Some((status, transform, size, sides)) = car else {
             self.was = None;
             return;
         };
@@ -113,7 +122,7 @@ impl DustLayer {
             self.gone_m -= EVERY_M;
             // Along the way the car came since the last frame, not all in one place.
             let back = (was - now) * (self.gone_m / went_m.max(f64::MIN_POSITIVE)).min(1.0);
-            for side in [-1.0, 1.0] {
+            for side in sides {
                 self.thrown += 1;
                 let wheel = Vec3::new(
                     size.x * WHEEL_ASIDE * side,

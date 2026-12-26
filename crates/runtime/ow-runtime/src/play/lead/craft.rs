@@ -22,7 +22,8 @@ use ow_math::{DQuat, DVec3, Quat};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
-    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, JetSki, Sub, SubControls,
+    Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Footing, GroundRules, JetSki,
+    Sub, SubControls,
 };
 use std::collections::VecDeque;
 
@@ -272,6 +273,8 @@ struct Surroundings {
     /// The height of the ground or water under someone in the air, in
     /// metres.
     floor_m: f64,
+    /// What the ground does for tyres.
+    footing: Footing,
 }
 
 /// The unit vector along a heading, in a local frame.
@@ -575,7 +578,12 @@ impl Shadow {
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
                 };
-                let (east, south) = bike.step(dt, &moving, &bike_controls(input), around.slope);
+                let (east, south) = bike.step(
+                    dt,
+                    &moving.over(around.footing),
+                    &bike_controls(input),
+                    around.slope,
+                );
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
             }
             Self::Swinging {
@@ -638,6 +646,7 @@ pub(crate) struct CraftNews<'a> {
 /// The lead of whatever a client's own player moves in, other than a car.
 pub(crate) struct CraftLead {
     rules: GearRules,
+    ground: GroundRules,
     now: Option<Shadow>,
     unanswered: VecDeque<Sent>,
     heard: Option<Heard>,
@@ -649,12 +658,13 @@ pub(crate) struct CraftLead {
 impl CraftLead {
     /// A lead with nothing sent yet.
     pub(crate) fn new() -> Self {
-        Self::by(GearRules::preset(false))
+        Self::by(GearRules::preset(false), GroundRules::default())
     }
 
-    fn by(rules: GearRules) -> Self {
+    fn by(rules: GearRules, ground: GroundRules) -> Self {
         Self {
             rules,
+            ground,
             now: None,
             unanswered: VecDeque::new(),
             heard: None,
@@ -667,7 +677,9 @@ impl CraftLead {
     pub(crate) fn play_by(&mut self, rules: &RuleSet) -> Result<(), RuleError> {
         let mut in_force = GearRules::preset(false);
         in_force.apply(rules)?;
-        *self = Self::by(in_force);
+        let mut ground = GroundRules::default();
+        ground.apply(rules)?;
+        *self = Self::by(in_force, ground);
         Ok(())
     }
 
@@ -711,7 +723,7 @@ impl CraftLead {
     /// Forgets everything: the player is in nothing that is led.
     pub(crate) fn rest(&mut self) {
         if self.now.is_some() {
-            *self = Self::by(self.rules);
+            *self = Self::by(self.rules, self.ground);
         }
     }
 
@@ -830,7 +842,7 @@ impl CraftLead {
             *rope = told;
             *velocity = moving(status, turned.0);
         }
-        let around = Self::around(status, position, before.as_ref(), news.place_m);
+        let around = self.around(status, position, before.as_ref(), news.place_m);
         self.heard = Some(Heard {
             sequence,
             at_s: news.at_s,
@@ -857,6 +869,7 @@ impl CraftLead {
 
     /// What is around the craft now, from what the server said.
     fn around(
+        &self,
         status: &PlayerStatus,
         position: DVec3,
         before: Option<&Heard>,
@@ -880,6 +893,11 @@ impl CraftLead {
             },
             slope: slope.clamp(-SLOPE_MOST, SLOPE_MOST),
             floor_m: position.y - above_m.max(0.0),
+            footing: self.ground.footing(
+                status.ground,
+                status.weather.wetness,
+                status.weather.grip(),
+            ),
         }
     }
 

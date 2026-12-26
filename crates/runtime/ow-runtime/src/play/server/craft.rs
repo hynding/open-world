@@ -31,6 +31,7 @@ use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideKind, StandIn};
+use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
     DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, ScooterRules, SkateboardRules,
@@ -659,6 +660,8 @@ pub(super) struct CraftUnit {
     pub(super) place: Geodetic,
     /// How full its tank is, 0 to 1, if it has one.
     pub(super) fuel: f64,
+    /// What is under its wheels, if it has two and somebody rides it.
+    pub(super) ground: Ground,
 }
 
 impl CraftUnit {
@@ -1295,6 +1298,7 @@ impl PlayServer {
             rider: None,
             place,
             fuel: 1.0,
+            ground: Ground::default(),
         });
         self.crafts.len() - 1
     }
@@ -1721,6 +1725,10 @@ impl PlayServer {
                 unit.craft.close_throttle();
             }
             let mut power_w = 0.0;
+            let footing =
+                self.garage
+                    .ground
+                    .footing(unit.ground, self.weather.wetness, self.weather.grip());
             let height = unit.place.height_m;
             let wheels = match unit.craft {
                 Craft::Cycle(_) => Wheels::Bicycle,
@@ -2131,6 +2139,7 @@ impl PlayServer {
                         },
                         bike_controls,
                     );
+                    let moving = moving.over(footing);
                     if wheels == Wheels::Motorcycle {
                         power_w = bike.power_w(&controls, &moving);
                     }

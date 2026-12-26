@@ -23,7 +23,10 @@ its tyres held. The catalogue gives each kind of ground physical properties (TER
 
 - Play messages are at version 49.
 - `check_off_road` drives the same car over each on every physics adapter.
-- The traffic keeps to the roads and is not slowed. Motorcycles and bicycles, which are
-  moved by their own arithmetic, do not feel the ground yet.
+- The traffic keeps to the roads and is not slowed.
+- Motorcycles, bicycles, scooters and skateboards go by the same rules, and so does a
+  client's shadow of them. `sinks` in the rules of each says how much soft ground holds it
+  back: a bicycle half as much as a car, a skateboard twice, which stops it on sand. A wet
+  road now makes them brake later and lean less.
 - The map says nothing about squares and car parks without aisles, which count as earth
   away from walls.

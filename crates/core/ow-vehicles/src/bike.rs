@@ -1,5 +1,6 @@
 //! A motorcycle.
 
+use crate::Footing;
 use ow_math::DVec3;
 use ow_rules::rule_struct;
 
@@ -40,6 +41,8 @@ rule_struct! {
         max_steer_rad: 0.55,
         /// The furthest the bike leans, in radians.
         max_lean_rad: 0.8,
+        /// How much soft ground holds it back, against what it does to a car.
+        sinks: 1.0,
     }
 }
 
@@ -62,6 +65,20 @@ impl BikeRules {
             braking_m_s2: 14.0,
             max_lean_rad: 1.0,
             ..Self::default()
+        }
+    }
+
+    /// The same bike where the ground does this for its tyres: they push, brake and hold
+    /// it in a turn as far as they grip, and soft ground holds them back.
+    #[must_use]
+    pub fn over(&self, footing: Footing) -> Self {
+        let grip = f64::from(footing.grip).clamp(0.0, 1.0);
+        Self {
+            drive_n: self.drive_n * grip,
+            braking_m_s2: self.braking_m_s2 * grip,
+            max_lean_rad: (self.max_lean_rad.clamp(0.0, 1.4).tan() * grip).atan(),
+            rolling_drag: self.rolling_drag + f64::from(footing.drags) * self.sinks.max(0.0),
+            ..*self
         }
     }
 
@@ -107,6 +124,8 @@ rule_struct! {
         max_steer_rad: 0.6,
         /// The furthest the bicycle leans, in radians.
         max_lean_rad: 0.6,
+        /// How much soft ground holds it back, against what it does to a car: it is light.
+        sinks: 0.5,
     }
 }
 
@@ -131,6 +150,7 @@ impl BicycleRules {
             rolling_drag: self.rolling_drag,
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
         }
     }
 }
@@ -175,6 +195,8 @@ rule_struct! {
         max_steer_rad: 0.6,
         /// The furthest the scooter leans, in radians.
         max_lean_rad: 0.45,
+        /// How much soft ground holds it back, against what it does to a car.
+        sinks: 1.0,
     }
 }
 
@@ -199,6 +221,7 @@ impl ScooterRules {
             rolling_drag: self.rolling_drag,
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
         }
     }
 }
@@ -234,6 +257,9 @@ rule_struct! {
         max_steer_rad: 0.4,
         /// The furthest its rider leans, in radians.
         max_lean_rad: 0.4,
+        /// How much soft ground holds it back, against what it does to a car: its wheels are
+        /// small and hard.
+        sinks: 2.0,
     }
 }
 
@@ -257,6 +283,7 @@ impl SkateboardRules {
             rolling_drag: self.rolling_drag,
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
+            sinks: self.sinks,
         }
     }
 }
@@ -380,6 +407,7 @@ impl Bike {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_terrain::Ground;
 
     const DT: f64 = 1.0 / 60.0;
 
@@ -482,6 +510,34 @@ mod tests {
         let climbs = after(30.0, 0.05);
         assert!((3.0..6.7).contains(&climbs), "{climbs}");
         assert!(after(60.0, -0.08) > 7.5);
+    }
+
+    #[test]
+    fn soft_ground_holds_a_bicycle_back_and_stops_a_skateboard() {
+        let ground = crate::GroundRules::default();
+        let after = |rules: BikeRules, on| {
+            let mut bike = Bike::new(0.0);
+            let rules = rules.over(ground.footing(on, 0.0, 1.0));
+            for _ in 0..(15.0 / DT) as u32 {
+                bike.step(DT, &rules, &GO, 0.0);
+            }
+            bike.speed_m_s
+        };
+        for (rules, on_sand) in [
+            (BikeRules::default(), 20.0..45.0),
+            (BicycleRules::default().moving(false), 1.5..4.0),
+            (SkateboardRules::default().moving(0.0), 0.0..0.1),
+        ] {
+            let [road, earth, sand] =
+                [Ground::Paved, Ground::Earth, Ground::Sand].map(|on| after(rules, on));
+            assert!(earth < road && sand < earth, "{road} {earth} {sand}");
+            assert!(earth > road * 0.4, "{road} {earth}");
+            assert!(on_sand.contains(&sand), "{sand}");
+        }
+        let mud = BikeRules::default().over(ground.footing(Ground::Earth, 1.0, 0.7));
+        let road = BikeRules::default();
+        assert!(mud.tightest_turn_per_m(15.0) < road.tightest_turn_per_m(15.0) * 0.5);
+        assert_eq!(road.over(Footing::default()).drive_n, road.drive_n);
     }
 
     #[test]

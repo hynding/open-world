@@ -1,5 +1,6 @@
-//! What the cars that players drive stand on.
+//! What the cars that players drive stand on, and what they ride on two wheels.
 
+use super::craft::{Craft, CraftUnit};
 use super::{CarUnit, PlayServer};
 use crate::ServerContext;
 use crate::paving::{Flat, is_by_a_wall, is_road_at};
@@ -10,6 +11,16 @@ use ow_terrain::Ground;
 const LOOK_EVERY_TICKS: u64 = 6;
 /// What stands this far above the ground is a deck or a roof, in metres.
 const DECK_FROM_M: f64 = 0.5;
+
+impl Craft {
+    /// Whether it goes over the ground on tyres or small wheels of its own.
+    fn is_on_tyres(&self) -> bool {
+        matches!(
+            self,
+            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) | Self::Skateboard(_)
+        )
+    }
+}
 
 impl PlayServer {
     /// Looks what is under the wheels of the cars that players drive, and has it
@@ -23,6 +34,17 @@ impl PlayServer {
                 };
                 let ground = self.ground_under(place);
                 if let Some(unit) = self.cars.get_mut(index) {
+                    unit.ground = ground;
+                }
+            }
+            for index in 0..self.crafts.len() {
+                let ridden = |unit: &&CraftUnit| unit.rider.is_some() && unit.craft.is_on_tyres();
+                let Some(place) = self.crafts.get(index).filter(ridden).map(|unit| unit.place)
+                else {
+                    continue;
+                };
+                let ground = self.ground_under(place);
+                if let Some(unit) = self.crafts.get_mut(index) {
                     unit.ground = ground;
                 }
             }

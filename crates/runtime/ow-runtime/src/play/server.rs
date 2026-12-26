@@ -2862,7 +2862,10 @@ impl PlayServer {
                 climb_m_s: player.climb_m_s,
                 fuel: self.fuel(player),
                 vehicle_damage: unit.map_or(0.0, |unit| (1.0 - unit.health) as f32),
-                ground: unit.map_or_else(Default::default, |unit| unit.ground),
+                ground: craft
+                    .map(|craft| craft.ground)
+                    .or(unit.map(|unit| unit.ground))
+                    .unwrap_or_default(),
                 air: (player.character.air_s / breath_s.max(1.0)) as f32,
                 footsteps: player.footsteps,
                 landings: player.landings,
