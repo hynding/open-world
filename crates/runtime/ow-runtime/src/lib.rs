@@ -34,6 +34,7 @@ mod server_board;
 mod simulation;
 mod stage_mesh;
 mod stall_mesh;
+mod steps;
 pub mod test_scene;
 mod voice_relay;
 mod wild;

@@ -41,6 +41,9 @@ const GAP_LEAST_S: f64 = 2.5;
 const LOOK_EVERY_M: f64 = 1.5;
 /// How far past a corner a driver taking it looks, in metres.
 const LOOK_PAST_M: f64 = 12.0;
+/// More than straight up is ever out by when it is taken to be straight away
+/// from the Earth's middle, in radians.
+const UP_IS_OUT_BY: f64 = 0.004;
 /// How far a car turning right round swings out, in metres.
 const SWING_M: f64 = 7.0;
 /// A change of direction greater than this is a corner, in radians.
@@ -416,6 +419,14 @@ impl Turn {
     /// in the way or close beyond its end.
     pub(super) fn ahead_m(&self, at: DVec3) -> Option<f64> {
         let near = |place: DVec3| {
+            // Straight up is nearly straight away from the Earth's middle.
+            // What is too far off however that errs needs no frame.
+            let way = at - place;
+            let up_m = way.dot(place.normalize_or(DVec3::Y));
+            let flat_m = (way.length_squared() - up_m * up_m).max(0.0).sqrt();
+            if flat_m - way.length() * UP_IS_OUT_BY > IN_THE_WAY_M {
+                return false;
+            }
             // Heights differ on a slope, and the way is drawn flat.
             let away = LocalFrame::at_ecef(place).to_local(at);
             away.x.hypot(away.z) < IN_THE_WAY_M

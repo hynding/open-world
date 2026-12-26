@@ -18,6 +18,7 @@ use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Ro
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// The farthest a street is from a wall that has its door on it, and an alley
 /// from one that has its garage on it, in metres.
@@ -240,12 +241,10 @@ fn wall_on(
 
 /// Adds the doors and garages of all buildings of a tile that have no place
 /// of business in them and all their walls. `lost_walls` names the wall
-/// sections knocked out of a building, one bit each.
-pub(crate) fn add_entrances(
-    mesh: &mut BuiltMesh,
-    tile: &BuiltTile,
-    lost_walls: &dyn Fn(u32) -> u64,
-) {
+/// sections knocked out of a building, one bit each. With the buildings
+/// themselves already in `mesh` it gives what
+/// [`buildings_look_as`](crate::buildings_look_as) does.
+pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
@@ -266,6 +265,7 @@ pub(crate) fn add_entrances(
             add_entrance(mesh, &streets, building, open);
         }
     }
+    mesh.bare_from_here();
 }
 
 /// Where the doors of a building are.
@@ -404,13 +404,14 @@ pub fn door_steps(lost: u64) -> Option<u32> {
     (lost & (1 << OPEN_DOOR) != 0).then_some((lost >> (OPEN_DOOR + 1)) as u32 & 7)
 }
 
-/// The doorways of the houses of a tile whose front doors stand open, by the
-/// number of the house, each with the number of its wall once the corners run
+/// The doorways of the houses of a tile whose front doors stand open, of those
+/// at the places `which` in its list, by the number of the house, each with the number of its wall once the corners run
 /// counter-clockwise. Adds the steps up to them to the tile's mesh, for they
 /// are walked on.
 pub(crate) fn open_doorways(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
+    which: Range<usize>,
     lost_walls: &dyn Fn(u32) -> u64,
 ) -> BTreeMap<u32, (usize, Hole)> {
     let mut open = BTreeMap::new();
@@ -419,6 +420,8 @@ pub(crate) fn open_doorways(
     }
     let asked = (0_u32..)
         .zip(&tile.buildings)
+        .skip(which.start)
+        .take(which.len())
         .filter_map(|(index, house)| Some((index, house, door_steps(lost_walls(index))?)));
     let mut streets = None;
     for (index, house, steps) in asked {

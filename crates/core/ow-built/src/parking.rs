@@ -5,10 +5,11 @@
 //! street, clear of its corners, side roads, shop doors, trees and lights. Everybody who
 //! holds the same tile works out the same places, each with the same number.
 
-use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, from_stretch_m, street_lights};
+use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights, within_of_stretch};
 use crate::mesh::door_of;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
+use ow_math::shorter_2d;
 
 /// The length and width of the car a place has room for, in metres.
 pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
@@ -122,11 +123,11 @@ impl ParkingRoom {
                 && self
                     .ways_out
                     .iter()
-                    .all(|(door, out)| from_stretch_m(spot, *door, *out) >= CLEAR_OF_WAY_M)
+                    .all(|(door, out)| !within_of_stretch(spot, *door, *out, CLEAR_OF_WAY_M))
                 && self
                     .lights
                     .iter()
-                    .all(|light| (light.0 - spot.0).hypot(light.1 - spot.1) >= CLEAR_OF_LIGHTS_M)
+                    .all(|light| !shorter_2d(light.0 - spot.0, light.1 - spot.1, CLEAR_OF_LIGHTS_M))
         })
     }
 }

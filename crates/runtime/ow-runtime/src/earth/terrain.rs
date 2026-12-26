@@ -5,6 +5,7 @@ use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
+use crate::steps::Step;
 use ow_ecology::{Growth, color_ground};
 use ow_geo::{MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
@@ -206,13 +207,14 @@ fn picture_of(
     Ok(picture)
 }
 
-/// Makes everything of a terrain tile that takes any time.
+/// Reads a terrain tile and says how to make everything of it that takes any
+/// time: the ground first, and then the picture on it.
 fn make(
-    codec: &dyn CodecPort,
+    codec: Arc<dyn CodecPort>,
     id: TileId,
     bytes: &[u8],
     growth: Growth,
-) -> Result<MadeTile, String> {
+) -> Result<Step<Result<MadeTile, String>>, String> {
     let tile = TerrainTile::decode(bytes).map_err(|error| error.to_string())?;
     if tile.id() != id {
         return Err("the tile's own address does not match its file".to_owned());
@@ -224,24 +226,29 @@ fn make(
     );
     let drawn = sunk.as_ref().unwrap_or(&tile);
     let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
-    let picture = (!tile.imagery().is_empty()).then(|| picture_of(codec, tile.imagery(), growth));
-    Ok(MadeTile {
-        ground: Placeable {
-            center: mesh.center,
-            mesh: MeshData {
-                positions: mesh.positions,
-                normals: mesh.normals,
-                uvs: mesh.uvs,
-                colors: Vec::new(),
-                indices: mesh.indices,
+    let water = water_of(drawn);
+    let file_bytes = bytes.len() as u64;
+    Ok(Step::more(move || {
+        let picture = (!tile.imagery().is_empty())
+            .then(|| picture_of(codec.as_ref(), tile.imagery(), growth));
+        Step::Done(Ok(MadeTile {
+            ground: Placeable {
+                center: mesh.center,
+                mesh: MeshData {
+                    positions: mesh.positions,
+                    normals: mesh.normals,
+                    uvs: mesh.uvs,
+                    colors: Vec::new(),
+                    indices: mesh.indices,
+                },
             },
-        },
-        water: water_of(drawn),
-        picture,
-        grass: growth.grass,
-        tile,
-        file_bytes: bytes.len() as u64,
-    })
+            water,
+            picture,
+            grass: growth.grass,
+            tile,
+            file_bytes,
+        }))
+    }))
 }
 
 /// How far under the sea's surface the ground of a tile is drawn where its
@@ -424,7 +431,9 @@ impl TileContent for TerrainContent {
 
     fn maker(&self, ports: &ClientPorts, id: TileId) -> Maker<MadeTile> {
         let (codec, growth) = (Arc::clone(&ports.codec), self.growth);
-        Box::new(move |bytes| make(codec.as_ref(), id, bytes, growth))
+        Box::new(move |bytes| {
+            make(codec, id, bytes, growth).unwrap_or_else(|why| Step::Done(Err(why)))
+        })
     }
 
     fn place(

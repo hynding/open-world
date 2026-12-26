@@ -113,7 +113,7 @@ impl Station {
 /// A receiver tuned to a station.
 pub struct Radio {
     station: Station,
-    waves: Waves,
+    waves: &'static Waves,
     /// Which song it is, and how far into it and what is said before, in
     /// samples.
     slot: u64,
@@ -133,7 +133,7 @@ impl Radio {
         let sample = (own_s * f64::from(RADIO_HZ)) as u64;
         let mut radio = Self {
             station,
-            waves: Waves::new(),
+            waves: Waves::shared(),
             slot: 0,
             at: 0,
             song: Song::new(station, 0),
@@ -222,7 +222,7 @@ impl Radio {
             self.notes.retain(|note| note.until() > from);
             if let Some(out) = out.get_mut(skip..) {
                 for note in &self.notes {
-                    note.play(&self.waves, from, out);
+                    note.play(self.waves, from, out);
                 }
                 let gain = self.station.gain();
                 for sample in out {

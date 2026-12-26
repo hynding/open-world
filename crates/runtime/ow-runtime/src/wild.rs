@@ -7,7 +7,7 @@
 use ow_built::{Building, GeoPoint, Road};
 use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, lerp};
+use ow_math::{DVec3, lerp, shorter_2d};
 
 /// The level of the sea's surface, in metres above the ellipsoid.
 const SEA_LEVEL_M: f64 = 0.0;
@@ -237,8 +237,7 @@ impl LandSurvey {
                     let middle = ((x as f64 + 0.5) * BAR_M, (y as f64 + 0.5) * BAR_M);
                     let from = (middle.0 - a.0, middle.1 - a.1);
                     let t = ((from.0 * way.0 + from.1 * way.1) / length2).clamp(0.0, 1.0);
-                    let away = (from.0 - way.0 * t).hypot(from.1 - way.1 * t);
-                    if away <= *reach_m
+                    if shorter_2d(from.0 - way.0 * t, from.1 - way.1 * t, *reach_m)
                         && let Some(square) = self.barred.get_mut(y * self.barred_columns + x)
                     {
                         *square = true;

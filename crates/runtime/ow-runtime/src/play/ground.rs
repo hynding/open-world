@@ -8,6 +8,7 @@
 //! the ground is known even on an adapter with no collisions.
 
 use super::server::{Post, posts_of};
+use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, GeoPoint, HouseDoor, ParkingRoom, ShopWindow, barriers_mesh, bridges_mesh,
     buildings_solid, deck_height_m, house_doors, shop_windows,
@@ -156,27 +157,34 @@ struct Made<T: Collidable> {
     solid: Option<(ow_math::DVec3, Shape)>,
 }
 
-/// Does all that takes time about a tile. It touches nothing of the world,
-/// so it can be done beside the tick.
+/// Reads a tile and says how to do all that takes time about it. It touches
+/// nothing of the world, so it can be done beside the tick.
 fn make<T: Collidable>(
     bytes: &[u8],
     prepare: &dyn Fn(&mut T),
-    shape_maker: Option<&ShapeMaker>,
-) -> Result<Made<T>, String> {
-    let mut tile = T::decode(bytes)?;
+    shape_maker: Option<ShapeMaker>,
+) -> Step<Result<Made<T>, String>> {
+    let mut tile = match T::decode(bytes) {
+        Ok(tile) => tile,
+        Err(why) => return Step::Done(Err(why)),
+    };
     prepare(&mut tile);
-    let solid = shape_maker.and_then(|make_ready| {
-        let (center, vertices, indices) = tile.solid()?;
-        Some((
-            center,
-            make_ready(Shape::TriangleMesh { vertices, indices }),
-        ))
-    });
-    let worked = tile.work_out();
-    Ok(Made {
-        tile,
-        worked,
-        solid,
+    Step::more(move || {
+        let solid = shape_maker.and_then(|make_ready| Some((make_ready, tile.solid()?)));
+        Step::more(move || {
+            let solid = solid.map(|(make_ready, (center, vertices, indices))| {
+                let shape = make_ready(Shape::TriangleMesh { vertices, indices });
+                (center, shape)
+            });
+            Step::more(move || {
+                let worked = tile.work_out();
+                Step::Done(Ok(Made {
+                    tile,
+                    worked,
+                    solid,
+                }))
+            })
+        })
     })
 }
 
@@ -379,9 +387,14 @@ impl<T: Collidable> Layer<T> {
                 finished.push((job, output));
                 continue;
             };
-            let made = match output.downcast::<Result<Made<T>, String>>() {
-                Ok(made) => *made,
-                Err(_) => Err("the job that was making it failed".to_owned()),
+            let made = match steps::outcome(output) {
+                Some(Step::More(rest)) => {
+                    let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
+                    self.making.insert(job, id);
+                    continue;
+                }
+                Some(Step::Done(made)) => made,
+                None => Err("the job that was making it failed".to_owned()),
             };
             self.made.push_back((id, made));
         }
@@ -399,15 +412,11 @@ impl<T: Collidable> Layer<T> {
             };
             if beside {
                 let (prepare, shape_maker) = (Arc::clone(&prepare), shape_maker.clone());
-                let job = ports.task.spawn(
-                    MAKING_PRIORITY,
-                    Box::new(move || {
-                        Box::new(make::<T>(&bytes, prepare.as_ref(), shape_maker.as_ref()))
-                    }),
-                );
+                let rest = Box::new(move || make::<T>(&bytes, prepare.as_ref(), shape_maker));
+                let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
                 self.making.insert(job, id);
             } else {
-                let made = make(&bytes, prepare.as_ref(), shape_maker.as_ref());
+                let made = make(&bytes, prepare.as_ref(), shape_maker.clone()).finish();
                 self.made.push_back((id, made));
             }
         }
@@ -805,6 +814,7 @@ mod tests {
     /// Jobs that are done only when they are next asked for, last first.
     #[derive(Default)]
     struct LaterTasks {
+        parallelism: u32,
         next: u64,
         waiting: Vec<(TaskId, Job)>,
     }
@@ -813,7 +823,7 @@ mod tests {
         fn capabilities(&self) -> TaskCapabilities {
             TaskCapabilities {
                 adapter_name: "later".to_owned(),
-                parallelism: 2,
+                parallelism: self.parallelism,
                 runs_inline: false,
             }
         }
@@ -864,9 +874,14 @@ mod tests {
         assert!(all > 1);
         assert!(held.windows(2).any(|pair| pair[1] == pair[0] + all));
         let place = Coast::with_town().unwrap().place(0.0, 0.0);
-        let mut tasks: [Box<dyn TaskPort>; 2] = [
+        let later = |parallelism| LaterTasks {
+            parallelism,
+            ..LaterTasks::default()
+        };
+        let mut tasks: [Box<dyn TaskPort>; 3] = [
             Box::new(InlineTasks::new()),
-            Box::new(LaterTasks::default()),
+            Box::new(later(2)),
+            Box::new(later(1)),
         ];
         for task in &mut tasks {
             let (ground, held) = after(60, MakeTiles::AsTheyCome, task.as_mut());

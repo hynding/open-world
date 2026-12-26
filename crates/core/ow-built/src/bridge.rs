@@ -8,7 +8,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear};
 use crate::paint::{InTheWay, Laid, LaidPoint, PAINT_FROM_LEVEL, Plan, pavement};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
 
 /// How far a deck goes on beyond the pavement on each side, in metres.
 const LEDGE_M: f64 = 0.35;
@@ -311,7 +311,7 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
                 }
                 let share = -(from.0 * along.0 + from.1 * along.1) / square;
                 let share = share.clamp(0.0, 1.0);
-                let away_m = (from.0 + along.0 * share).hypot(from.1 + along.1 * share);
+                let away_m = length_2d(from.0 + along.0 * share, from.1 + along.1 * share);
                 let height_m = f64::from(a.height_m) + f64::from(b.height_m - a.height_m) * share;
                 if away_m <= half_m
                     && height_m <= below_m

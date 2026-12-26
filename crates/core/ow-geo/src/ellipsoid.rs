@@ -1,6 +1,6 @@
 //! The WGS 84 ellipsoid and conversion to and from Earth-centred coordinates.
 
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
 
 /// The equatorial radius of the WGS 84 ellipsoid, in metres.
 pub const WGS84_A_M: f64 = 6_378_137.0;
@@ -79,7 +79,13 @@ impl Geodetic {
     /// Earth-fixed metres. At the centre of the Earth, where direction has no
     /// meaning, latitude and longitude are zero.
     pub fn from_ecef(ecef: DVec3) -> Self {
-        let p = ecef.x.hypot(ecef.y);
+        // `f64::hypot` is slow in a browser. Elsewhere it stays, so that worlds
+        // go on the same to the last digit as those recorded before.
+        let p = if cfg!(target_family = "wasm") {
+            length_2d(ecef.x, ecef.y)
+        } else {
+            ecef.x.hypot(ecef.y)
+        };
         let longitude_rad = if p == 0.0 { 0.0 } else { ecef.y.atan2(ecef.x) };
         if p < 1.0e-9 {
             // On the polar axis the iteration below divides by zero.

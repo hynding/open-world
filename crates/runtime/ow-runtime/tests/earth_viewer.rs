@@ -144,6 +144,9 @@ fn near_the_ground_the_finest_tiles_are_drawn_and_the_camera_stands_on_them() {
 /// the order they were asked for, as on threads.
 #[derive(Default)]
 struct SlowTasks {
+    /// How many jobs it says it can run at once. With one, tiles are made a
+    /// step at a time.
+    parallelism: u32,
     next: u64,
     waiting: VecDeque<(u32, TaskId, Job)>,
 }
@@ -152,7 +155,7 @@ impl TaskPort for SlowTasks {
     fn capabilities(&self) -> TaskCapabilities {
         TaskCapabilities {
             adapter_name: "slow".to_owned(),
-            parallelism: 4,
+            parallelism: self.parallelism,
             runs_inline: false,
         }
     }
@@ -186,16 +189,21 @@ fn tiles_made_beside_the_frame_come_to_the_same_picture() {
     run_until_settled(&mut simulation, &at_once);
     let inline = client(&simulation).ports().render.stats();
 
-    let (mut simulation, beside) =
-        city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
-    simulation.client_mut().unwrap().ports_mut().task = Box::new(SlowTasks::default());
-    run_until_settled(&mut simulation, &beside);
-    assert_eq!(client(&simulation).ports().render.stats(), inline);
     let shown = |viewer: &Arc<Mutex<EarthViewer>>| {
         let viewer = viewer.lock().unwrap();
         (viewer.terrain_stats(), viewer.built_stats())
     };
-    assert_eq!(shown(&beside), shown(&at_once));
+    for parallelism in [4, 1] {
+        let (mut simulation, beside) =
+            city_viewer(geodata_with_city("base"), config(pier(300.0, -30.0)));
+        simulation.client_mut().unwrap().ports_mut().task = Box::new(SlowTasks {
+            parallelism,
+            ..SlowTasks::default()
+        });
+        run_until_settled(&mut simulation, &beside);
+        assert_eq!(client(&simulation).ports().render.stats(), inline);
+        assert_eq!(shown(&beside), shown(&at_once));
+    }
 }
 
 #[test]

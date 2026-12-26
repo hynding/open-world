@@ -8,7 +8,7 @@ use crate::mesh::{BuiltMesh, linear};
 use crate::paint::{Laid, LaidPoint, PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Barrier, BarrierKind, BuiltTile, GeoPoint, Pole, PoleKind, Road, RoadPoint};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
 
 /// The number of a tile's first panel, and of its first timber pole: past
 /// those of everything else that stands in it.
@@ -408,11 +408,11 @@ fn wires_run(tile: &BuiltTile, ground: &Ground, at: Plan) -> Option<Plan> {
         let line: Vec<Plan> = wire.iter().map(|point| ground.local(point.point)).collect();
         let here = line
             .iter()
-            .position(|there| (there.0 - at.0).hypot(there.1 - at.1) < HELD_WITHIN_M)?;
+            .position(|there| length_2d(there.0 - at.0, there.1 - at.1) < HELD_WITHIN_M)?;
         let from = line.get(here.saturating_sub(1))?;
         let to = line.get(here + 1).or(line.get(here))?;
         let way = (to.0 - from.0, to.1 - from.1);
-        let length_m = way.0.hypot(way.1);
+        let length_m = length_2d(way.0, way.1);
         (length_m > 1e-3).then(|| (way.0 / length_m, way.1 / length_m))
     })
 }
@@ -490,7 +490,7 @@ fn add_wires(mesh: &mut BuiltMesh, tile: &BuiltTile, ground: &Ground, down: &[&P
             }
             let (from, to) = (ground.local(a.point), ground.local(b.point));
             let way = (to.0 - from.0, to.1 - from.1);
-            let span_m = way.0.hypot(way.1);
+            let span_m = length_2d(way.0, way.1);
             if span_m < 0.5 {
                 continue;
             }
@@ -520,7 +520,7 @@ fn is_loose(ground: &Ground, wire_end: GeoPoint, down: &[&Pole]) -> bool {
     let at = ground.local(wire_end);
     down.iter().any(|pole| {
         let foot = ground.local(pole.point);
-        (foot.0 - at.0).hypot(foot.1 - at.1) < HELD_WITHIN_M
+        length_2d(foot.0 - at.0, foot.1 - at.1) < HELD_WITHIN_M
     })
 }
 

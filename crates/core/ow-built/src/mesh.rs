@@ -13,7 +13,8 @@ use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
+use std::ops::Range;
 
 /// How far a road surface is drawn above the baked ground height, in
 /// metres, so that it is not level with the ground it lies on.
@@ -134,7 +135,8 @@ pub struct BuiltMesh {
 }
 
 impl BuiltMesh {
-    pub(crate) fn new(tile: &BuiltTile) -> Self {
+    /// A mesh of a tile with nothing in it yet.
+    pub fn new(tile: &BuiltTile) -> Self {
         Self {
             center: tile.id.bounds().center().to_ecef(),
             positions: Vec::new(),
@@ -419,7 +421,7 @@ fn breach_in_wall(corners: &[(f64, f64)], wall_height: f64, section: u32) -> Opt
     let wall = |index: usize| {
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
-        Some((from, to, (to.0 - from.0).hypot(to.1 - from.1)))
+        Some((from, to, length_2d(to.0 - from.0, to.1 - from.1)))
     };
     let around: f64 = (0..count)
         .filter_map(wall)
@@ -473,13 +475,16 @@ pub fn wall_section_near(building: &Building, point: GeoPoint) -> Option<(u32, f
     for index in 0..count {
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
-        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let length = length_2d(to.0 - from.0, to.1 - from.1);
         if length < 1e-6 {
             continue;
         }
         let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
         let run = ((east - from.0) * along.0 + (north - from.1) * along.1).clamp(0.0, length);
-        let away = (east - from.0 - along.0 * run).hypot(north - from.1 - along.1 * run);
+        let away = length_2d(
+            east - from.0 - along.0 * run,
+            north - from.1 - along.1 * run,
+        );
         if best.is_none_or(|(least, _)| away < least) {
             best = Some((away, around + run));
         }
@@ -540,7 +545,7 @@ pub(crate) fn door_in_wall(corners: &[(f64, f64)], place: &Place) -> Option<Door
     let count = corners.len();
     let from = *corners.get(usize::from(place.edge))?;
     let to = *corners.get((usize::from(place.edge) + 1) % count)?;
-    let length = (to.0 - from.0).hypot(to.1 - from.1);
+    let length = length_2d(to.0 - from.0, to.1 - from.1);
     let width = DOOR_WIDTH_M.min(length - 2.0 * DOOR_MARGIN_M);
     if width.is_nan() || width < NARROWEST_DOOR_M {
         return None;
@@ -665,7 +670,7 @@ fn add_underside(
             let from = corners.get(index)?;
             let to = corners.get((index + 1) % corners.len())?;
             let (east, north) = (to.0 - from.0, to.1 - from.1);
-            Some((east.hypot(north), east, north))
+            Some((length_2d(east, north), east, north))
         })
         .max_by(|a, b| a.0.total_cmp(&b.0));
     let Some((length, east, north)) = longest.filter(|(length, ..)| positive(*length)) else {
@@ -816,14 +821,14 @@ fn add_building(
     // The windows of a wall, if it has any.
     let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
-        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let length = length_2d(to.0 - from.0, to.1 - from.1);
         WallWindows::on(front, length, wall_height, draw, index)
     };
 
     if doorways.is_empty() && breaches.is_empty() {
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             let at = |distance: f64, up: f64| {
                 let share = distance / length.max(1e-9);
                 let mix = |a: f64, b: f64| a + (b - a) * share;
@@ -838,7 +843,7 @@ fn add_building(
         let dark = linear(BREACH_DARK, 1.0);
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             if length < 1e-6 {
                 continue;
             }
@@ -932,7 +937,7 @@ fn add_building(
         let inside = linear(INSIDE_WALL, 1.0);
         for index in 0..count {
             let (from, to) = (corner(index), corner(index + 1));
-            let length = (to.0 - from.0).hypot(to.1 - from.1);
+            let length = length_2d(to.0 - from.0, to.1 - from.1);
             if length < 1e-6 {
                 continue;
             }
@@ -1035,7 +1040,7 @@ fn add_building(
     }
     match building.roof {
         Roof::Gabled | Roof::Hipped if shaped && count == 4 => {
-            let length = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+            let length = |a: (f64, f64), b: (f64, f64)| length_2d(b.0 - a.0, b.1 - a.1);
             // Start from the corner whose edge is one of the two long sides.
             let start = usize::from(length(corner(0), corner(1)) < length(corner(1), corner(2)));
             let c = |offset: usize| corner(start + offset);
@@ -1114,7 +1119,8 @@ pub fn buildings_mesh(tile: &BuiltTile) -> BuiltMesh {
 /// The mesh of every building in a tile, with nothing that only lies on it
 /// and with what `lost_walls` names as in [`buildings_mesh_as`].
 pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
-    let mut mesh = buildings_only(tile, lost_walls);
+    let mut mesh = BuiltMesh::new(tile);
+    add_buildings(&mut mesh, tile, 0..tile.buildings.len(), lost_walls);
     mesh.bare_from_here();
     mesh
 }
@@ -1124,10 +1130,31 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
 /// with the building's place in the tile's list. The landing places on them
 /// and on the ground are drawn too.
 pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
-    let mut mesh = buildings_only(tile, lost_walls);
-    add_pads(&mut mesh, tile);
-    mesh.bare_from_here();
+    let mut mesh = BuiltMesh::new(tile);
+    for part in 0..BUILDING_PARTS {
+        add_buildings_part(&mut mesh, tile, part, lost_walls);
+    }
     mesh
+}
+
+/// How many parts [`add_buildings_part`] cuts the buildings of a tile into.
+pub const BUILDING_PARTS: usize = 4;
+
+/// Adds one part of what [`buildings_mesh_as`] makes to `mesh`, for a program
+/// that has other things to do in between. Adding part 0, 1 and so on up to
+/// [`BUILDING_PARTS`] to an empty mesh gives the same mesh as that does.
+pub fn add_buildings_part(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    part: usize,
+    lost_walls: &dyn Fn(u32) -> u64,
+) {
+    let until = |part: usize| tile.buildings.len() * part / BUILDING_PARTS;
+    add_buildings(mesh, tile, until(part)..until(part + 1), lost_walls);
+    if part + 1 == BUILDING_PARTS {
+        add_pads(mesh, tile);
+        mesh.bare_from_here();
+    }
 }
 
 /// Adds the steps up to the door of a shop, as far down as the ground can be.
@@ -1168,10 +1195,15 @@ fn add_shop_steps(mesh: &mut BuiltMesh, building: &Building, place: &Place) {
     add_steps(mesh, &at, (-half, half), foot, count.min(MOST_SHOP_STEPS));
 }
 
-fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
-    let mut mesh = BuiltMesh::new(tile);
-    let mut open = open_doorways(&mut mesh, tile, lost_walls);
-    for (index, building) in tile.buildings.iter().enumerate() {
+fn add_buildings(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    which: Range<usize>,
+    lost_walls: &dyn Fn(u32) -> u64,
+) {
+    let mut open = open_doorways(mesh, tile, which.clone(), lost_walls);
+    let buildings = tile.buildings.iter().enumerate();
+    for (index, building) in buildings.skip(which.start).take(which.len()) {
         let places: Vec<&Place> = tile
             .places
             .iter()
@@ -1180,13 +1212,12 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMes
         let lost = lost_walls(index as u32);
         let near = (tile.id.level >= PAINT_FROM_LEVEL).then_some(tile);
         let doorway = open.remove(&(index as u32));
-        add_building(&mut mesh, building, &places, lost, near, doorway);
+        add_building(mesh, building, &places, lost, near, doorway);
         for place in &places {
-            add_shop_steps(&mut mesh, building, place);
+            add_shop_steps(mesh, building, place);
         }
-        add_shopfronts(&mut mesh, building, &places, lost);
+        add_shopfronts(mesh, building, &places, lost);
     }
-    mesh
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
@@ -1195,7 +1226,6 @@ fn buildings_only(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMes
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
-    mesh.bare_from_here();
     mesh
 }
 
@@ -1229,7 +1259,7 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
     let color = linear(road_color(road.kind), 1.0);
     let unit = |from: (f64, f64, f64), to: (f64, f64, f64)| {
         let (east, north) = (to.0 - from.0, to.1 - from.1);
-        let length = east.hypot(north);
+        let length = length_2d(east, north);
         (length > 1e-6).then(|| (east / length, north / length))
     };
     // The left and right edge at each point, widened at bends so the road
@@ -1245,7 +1275,7 @@ fn add_road(mesh: &mut BuiltMesh, road: &Road) {
         let (direction, widen) = match (before, after) {
             (Some(a), Some(b)) => {
                 let sum = (a.0 + b.0, a.1 + b.1);
-                let length = sum.0.hypot(sum.1);
+                let length = length_2d(sum.0, sum.1);
                 if length < 1e-6 {
                     (b, 1.0)
                 } else {
