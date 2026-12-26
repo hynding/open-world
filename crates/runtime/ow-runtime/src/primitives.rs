@@ -8,6 +8,7 @@ use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::slide_mesh::{push_heap, push_stone};
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use ow_math::{Quat, Vec3};
@@ -712,6 +713,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
+        StandIn::Stone => push_stone(&mut mesh, size, floor, color),
+        StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
@@ -1135,6 +1138,8 @@ mod figure_tests {
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Stone, Vec3::new(1.2, 0.9, 1.0), 0.45, 1.0),
+            (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),

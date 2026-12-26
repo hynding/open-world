@@ -188,6 +188,7 @@ impl PlayServer {
             return;
         }
         let mut made_of: BTreeMap<BodyId, Material> = self.damage.bodies().collect();
+        made_of.extend(self.slides.bodies());
         made_of.extend(self.props.iter().map(|prop| (prop.body, Material::Wood)));
         // A crate drops the last hand's breadth when it is put into the
         // world, and nobody is told of that.

@@ -60,6 +60,7 @@ pub(in crate::play) use damage::{Post, posts_of};
 mod open_ground;
 mod pads;
 mod scooters;
+mod slide;
 mod trains;
 mod trams;
 pub(crate) use traffic::road_marks;
@@ -88,6 +89,7 @@ pub use quake::{QuakeWatch, Shake};
 pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
+pub use slide::{SlideWatch, Slip};
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
@@ -728,6 +730,7 @@ pub struct PlayServer {
     damage: damage::Damage,
     noise: noise::Hearsay,
     quakes: quake::Quakes,
+    slides: slide::Slides,
     pets: pet::Pets,
     fishing: fishing::Fishing,
     equipment: equipment::Equipment,
@@ -887,6 +890,7 @@ impl PlayServer {
         let mut conflict_rules = ow_agents::ConflictRules::default();
         let mut law_rules = ow_agents::LawRules::default();
         let mut quake_rules = ow_destruction::QuakeRules::default();
+        let mut slide_rules = ow_destruction::SlideRules::default();
         let mut dog_rules = ow_wildlife::DogRules::default();
         let mut fishing_rules = ow_wildlife::FishingRules::default();
         let mut shot_rules = ow_flight::ShotRules::default();
@@ -928,6 +932,7 @@ impl PlayServer {
             .and_then(|()| conflict_rules.apply(&rules))
             .and_then(|()| law_rules.apply(&rules))
             .and_then(|()| quake_rules.apply(&rules))
+            .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| dog_rules.apply(&rules))
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
@@ -991,6 +996,7 @@ impl PlayServer {
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
             quakes: quake::Quakes::new(quake_rules),
+            slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
             equipment: equipment::Equipment::new(shot_rules),
@@ -1064,6 +1070,7 @@ impl PlayServer {
             self.town.conflict.rule_set(),
             self.town.law.rule_set(),
             self.quakes.rules.rule_set(),
+            self.slides.rules.rule_set(),
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
@@ -2863,6 +2870,7 @@ impl ServerModule for PlayServer {
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
             self.step_quake(context);
+            self.step_slides(dt, context);
             self.step_surge(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });

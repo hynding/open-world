@@ -32,6 +32,7 @@ mod seats;
 mod server;
 mod server_board;
 mod simulation;
+mod slide_mesh;
 mod stage_mesh;
 mod stall_mesh;
 mod steps;

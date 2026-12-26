@@ -2185,6 +2185,16 @@ impl PlayServer {
             heading_rad: None,
         }));
         in_the_way.extend(self.traffic.riders_in_the_way());
+        // Earth and stones that have come down in the road.
+        in_the_way.extend(self.slides.in_the_way().into_iter().map(|place| InTheWay {
+            place,
+            track: Track::None,
+            parked: true,
+            driven: false,
+            moving: false,
+            speed_m_s: 0.0,
+            heading_rad: None,
+        }));
         // Whoever is crossing the road, where they are and where they are
         // about to be.
         in_the_way.extend(

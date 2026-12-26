@@ -147,11 +147,17 @@ pub enum StandIn {
     Stage,
     /// Someone who moves to music where they stand.
     Dancing,
+    /// A stone broken out of a bank, as large as it is said; the origin is its
+    /// middle.
+    Stone,
+    /// Earth that has come down in a heap, highest towards +Z. The size is
+    /// width, height and depth; the origin is under its middle.
+    Heap,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 42] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -192,6 +198,8 @@ impl StandIn {
         Self::Stall,
         Self::Stage,
         Self::Dancing,
+        Self::Stone,
+        Self::Heap,
     ];
 }
 

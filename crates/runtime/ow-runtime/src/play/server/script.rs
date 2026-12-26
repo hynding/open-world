@@ -33,7 +33,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 37] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 38] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -93,6 +93,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 37] = [
     (
         "quake(magnitude)",
         "starts an earthquake under the player; false if one is going on or they are switched off",
+    ),
+    (
+        "landslide()",
+        "brings a steep bank by a road near the players down; false if the rules have none",
     ),
     (
         "shaking()",
@@ -246,6 +250,7 @@ impl ScriptHost for Host<'_> {
                 let magnitude = number(arguments, 0)?;
                 Bool(self.server.quakes.ask(magnitude))
             }
+            "landslide" => Bool(self.server.slides.ask()),
             "shaking" => Float(self.server.quakes.shaking_m_s()),
             "surge" => {
                 let metres = number(arguments, 0)?;

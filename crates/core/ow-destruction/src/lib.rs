@@ -16,6 +16,8 @@
 //! A [`Quake`] is an earthquake: how fast the ground moves, for how
 //! long, and what share of walls give way.
 //!
+//! [`SlideRules`] say when rain brings steep banks down on the roads.
+//!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
@@ -26,6 +28,7 @@ mod fracture;
 mod impact;
 mod material;
 mod quake;
+mod slide;
 
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
@@ -37,3 +40,4 @@ pub use fracture::{Piece, fracture, lengths};
 pub use impact::{DestructionRules, crash, damage_from, impact_energy_j, power_left};
 pub use material::{Failure, Material};
 pub use quake::{Quake, QuakeRules, peak_velocity_m_s, shaking_seconds, share_failing};
+pub use slide::SlideRules;

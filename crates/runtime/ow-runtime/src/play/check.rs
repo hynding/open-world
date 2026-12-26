@@ -79,6 +79,7 @@ mod scooter;
 mod session;
 mod shared;
 mod shove;
+mod slide;
 mod solid;
 mod sound;
 mod strike;
@@ -156,6 +157,7 @@ pub use scooter::{ScooterReport, check_scooter};
 pub use session::{SessionReport, check_session};
 pub use shared::{SharedReport, check_shared};
 pub use shove::{ShoveReport, check_shove};
+pub use slide::{SlideReport, check_slide};
 pub use solid::{SolidReport, check_solid};
 pub use sound::{SoundReport, check_sound};
 pub use strike::{StrikeReport, check_strike};
@@ -295,6 +297,11 @@ const CAR_SLACK_M: f64 = 0.05;
 const BUS_ROAD_EAST_M: f64 = -20.0;
 const BUS_ROAD_ENDS_M: (f64, f64) = (-10.0, 220.0);
 const BUS_ROAD_WIDTH_M: f32 = 14.0;
+/// How far from the edge of that road the steep bank of some checks begins, how
+/// wide it is, in metres, and how much it rises for each.
+const BANK_FROM_ROAD_M: f64 = 1.0;
+const BANK_WIDE_M: f64 = 25.0;
+const BANK_STEEP: f64 = 0.9;
 /// How far north of the start its bus stops are, in metres.
 const BUS_STOPS_NORTH_M: [f64; 2] = [10.0, 130.0];
 
@@ -411,8 +418,25 @@ impl Coast {
         Self::reaching(RINGS)
     }
 
+    /// The coast with a steep bank along the east side of the road that buses
+    /// take.
+    fn with_bank() -> Result<Self, String> {
+        let foot_m = BUS_ROAD_EAST_M + f64::from(BUS_ROAD_WIDTH_M) * 0.5 + BANK_FROM_ROAD_M;
+        let mut coast = Self::shaped(RINGS, |east_m, north_m| {
+            coast_height_m(north_m) + (east_m - foot_m).clamp(0.0, BANK_WIDE_M) * BANK_STEEP
+        })?;
+        coast.bus_road = true;
+        Ok(coast)
+    }
+
     /// The coast out to `rings` tiles from the start in each direction.
     fn reaching(rings: u32) -> Result<Self, String> {
+        Self::shaped(rings, |_, north_m| coast_height_m(north_m))
+    }
+
+    /// The same with the height of the ground at each place, in metres east and
+    /// north of the start.
+    fn shaped(rings: u32, height_m: impl Fn(f64, f64) -> f64) -> Result<Self, String> {
         let start = Geodetic::from_degrees(34.0086, -118.4986, 0.0);
         let frame = LocalFrame::at(start);
         let at = TileId::containing(LEVEL, start.latitude_rad, start.longitude_rad);
@@ -434,8 +458,8 @@ impl Coast {
                             bounds.west_rad + u * bounds.width_rad(),
                             0.0,
                         );
-                        let north_m = -frame.to_local(place.to_ecef()).z;
-                        heights.push(coast_height_m(north_m) as f32);
+                        let local = frame.to_local(place.to_ecef());
+                        heights.push(height_m(local.x, -local.z) as f32);
                     }
                 }
                 tiles.push(
