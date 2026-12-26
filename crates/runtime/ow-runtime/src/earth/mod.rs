@@ -30,6 +30,7 @@ mod rim;
 mod sky;
 mod small;
 mod spouts;
+mod sprinklers;
 mod terrain;
 mod tiles;
 mod tour;

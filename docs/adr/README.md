@@ -162,3 +162,4 @@ core crate, and any exception to the engineering standards.
 | [0205](0205-water-mains-burst-under-the-road.md) | Water mains burst under the road, and lifts go on without the mains |
 | [0206](0206-tsunamis-and-phones-without-a-signal.md) | Tsunami advisories, and phones without a signal |
 | [0207](0207-film-crews-take-the-place-of-a-stage.md) | Film crews take the place of a stage |
+| [0208](0208-lawn-sprinklers-follow-from-the-clock.md) | Lawn sprinklers follow from the clock |

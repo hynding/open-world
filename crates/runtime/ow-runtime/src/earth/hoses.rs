@@ -1,11 +1,13 @@
-//! The water out of fire hoses and broken hydrants. Nothing of it is sent: it follows
-//! from who holds a hose and where they stand, and from where a hydrant is broken.
+//! The water out of fire hoses, broken hydrants and lawn sprinklers. Nothing of it is sent: it follows
+//! from who holds a hose and where they stand, from where a hydrant is broken, and from
+//! which sprinklers run.
 
 use super::flames::{across, lit};
 use crate::ClientPorts;
 use crate::body::hand_of;
 use ow_destruction::leaves_m_s;
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, Quat, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
@@ -29,6 +31,16 @@ const DROP_M: (f32, f32) = (0.05, 0.5);
 const HYDRANT_DROPS: usize = 420;
 const HYDRANT_STRAYS: f32 = 0.08;
 const HYDRANT_DROP_M: (f32, f32) = (0.16, 0.6);
+/// The same for a lawn sprinkler, how many arms one has, and how fast it turns, in
+/// radians per second.
+const SPRINKLER_M_S: (f32, f32) = (3.1, 3.4);
+const SPRINKLER_DROPS: usize = 90;
+const SPRINKLER_STRAYS: f32 = 0.12;
+const SPRINKLER_DROP_M: (f32, f32) = (0.025, 0.13);
+const ARMS: usize = 3;
+const TURNS_RAD_S: f64 = 2.4;
+/// How high over the ground its head is, in metres.
+const HEAD_UP_M: f32 = 0.12;
 /// How many sides the spray of a drop has.
 const SIDES: usize = 6;
 /// How much of what is behind it the water hides, as it leaves and at the end.
@@ -55,6 +67,8 @@ struct Jet {
     lasts_s: f64,
     drops: usize,
     drop_m: (f32, f32),
+    /// Whether it comes out of the turning arms of a sprinkler.
+    is_turning: bool,
 }
 
 impl Jet {
@@ -68,6 +82,7 @@ impl Jet {
             lasts_s: LASTS_S,
             drops: DROPS,
             drop_m: DROP_M,
+            is_turning: false,
         }
     }
 
@@ -82,6 +97,20 @@ impl Jet {
             lasts_s: 2.0 * up / f64::from(GRAVITY_M_S2),
             drops: HYDRANT_DROPS,
             drop_m: HYDRANT_DROP_M,
+            is_turning: false,
+        }
+    }
+
+    /// All round a lawn sprinkler.
+    fn of_sprinkler() -> Self {
+        Self {
+            from: Vec3::Y * HEAD_UP_M,
+            leaves_m_s: SPRINKLER_M_S,
+            strays: SPRINKLER_STRAYS,
+            lasts_s: 2.0 * f64::from(SPRINKLER_M_S.1) / f64::from(GRAVITY_M_S2),
+            drops: SPRINKLER_DROPS,
+            drop_m: SPRINKLER_DROP_M,
+            is_turning: true,
         }
     }
 
@@ -101,6 +130,14 @@ impl Jet {
                 stray() * (fast - ahead) - ahead * (1.0 + stray()),
             );
             let age = share * self.lasts_s as f32;
+            let leaves = if self.is_turning {
+                // Each left the way its arm pointed at the time.
+                let arm = (number % ARMS) as f64 / ARMS as f64 * std::f64::consts::TAU;
+                let turned = arm + (seconds - f64::from(age)) * TURNS_RAD_S;
+                Quat::from_rotation_y((turned % std::f64::consts::TAU) as f32).rotate(leaves)
+            } else {
+                leaves
+            };
             let at = self.from + leaves * age - Vec3::Y * (0.5 * GRAVITY_M_S2 * age * age);
             if at.y < 0.0 {
                 continue;
@@ -143,11 +180,12 @@ impl HoseLayer {
     }
 
     /// Shows the water of everyone in `snapshot` near `eye` who holds a hose, and of
-    /// broken hydrants, as it is `seconds` after the start, with the sun `sun_rad` up, in radians.
+    /// broken hydrants and the sprinklers at some places in Earth-centred metres, as it is
+    /// `seconds` after the start, with the sun `sun_rad` up, in radians.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
-        snapshot: &Snapshot,
+        (snapshot, sprinklers): (&Snapshot, &[DVec3]),
         eye: DVec3,
         seconds: f64,
         sun_rad: f64,
@@ -157,7 +195,7 @@ impl HoseLayer {
             let _ = render.despawn_instance(instance);
             let _ = render.destroy_mesh(mesh);
         }
-        for entity in &snapshot.entities {
+        let jets = snapshot.entities.iter().filter_map(|entity| {
             let jet = match entity.appearance {
                 Appearance::Figure {
                     kind: StandIn::Hosing,
@@ -169,20 +207,29 @@ impl HoseLayer {
                     size,
                     ..
                 } => Jet::of_hydrant(size.y),
-                _ => continue,
+                _ => return None,
             };
-            if entity.transform.translation.distance(eye) > SEEN_WITHIN_M {
-                continue;
-            }
+            Some((jet, entity.transform))
+        });
+        let sprinklers = sprinklers.iter().map(|at| {
+            let up = LocalFrame::at(Geodetic::from_ecef(*at)).orientation();
+            let place = Transform::from_translation(*at).with_rotation(up.as_quat());
+            (Jet::of_sprinkler(), place)
+        });
+        let jets: Vec<(Jet, Transform)> = jets
+            .chain(sprinklers)
+            .filter(|(_, place)| place.translation.distance(eye) < SEEN_WITHIN_M)
+            .collect();
+        for (jet, place) in jets {
             let Some(material) = self.material(render) else {
                 return;
             };
-            let away = (eye - entity.transform.translation).as_vec3();
-            let from = entity.transform.rotation.inverse() * away;
+            let away = (eye - place.translation).as_vec3();
+            let from = place.rotation.inverse() * away;
             let Ok(mesh) = render.create_mesh(jet.mesh(from, seconds, lit(sun_rad))) else {
                 continue;
             };
-            let mut instance = InstanceDesc::new(mesh, material, entity.transform);
+            let mut instance = InstanceDesc::new(mesh, material, place);
             instance.casts_shadows = false;
             match render.spawn_instance(instance) {
                 Ok(instance) => self.drawn.push((mesh, instance)),
@@ -197,7 +244,6 @@ impl HoseLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::Transform;
     use ow_session::{NetId, ReplicatedEntity};
 
     #[test]
@@ -218,6 +264,19 @@ mod tests {
         let wide = wide.fold(0.0, f32::max);
         assert!((8.0..11.5).contains(&high), "{high} m high");
         assert!((1.0..4.0).contains(&wide), "{wide} m from the middle");
+    }
+
+    #[test]
+    fn a_sprinkler_wets_the_grass_all_round_it() {
+        let mesh = Jet::of_sprinkler().mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
+        let far = |from: usize, sign: f32| {
+            let all = mesh.positions.iter().map(|at| at[from] * sign);
+            all.fold(0.0, f32::max)
+        };
+        for (axis, sign) in [(0, 1.0), (0, -1.0), (2, 1.0), (2, -1.0)] {
+            assert!((0.9..3.2).contains(&far(axis, sign)), "{}", far(axis, sign));
+        }
+        assert!(far(1, 1.0) < 1.2);
     }
 
     #[test]
@@ -242,8 +301,10 @@ mod tests {
                     },
                 }],
             };
-            layer.update(&mut ports, &snapshot, DVec3::ZERO, 1.0, 0.5);
+            layer.update(&mut ports, (&snapshot, &[]), DVec3::ZERO, 1.0, 0.5);
             assert_eq!(layer.drawn.len(), jets);
+            layer.update(&mut ports, (&snapshot, &[DVec3::X]), DVec3::ZERO, 1.0, 0.5);
+            assert_eq!(layer.drawn.len(), jets + 1);
         }
     }
 }

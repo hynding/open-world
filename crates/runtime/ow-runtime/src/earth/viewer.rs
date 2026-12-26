@@ -14,6 +14,7 @@ use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::spouts::SpoutLayer;
+use crate::earth::sprinklers::{Morning, running};
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
@@ -790,6 +791,25 @@ impl EarthViewer {
         }
         self.units.reword(widgets.iter_mut().skip(said));
         (placed, widgets)
+    }
+
+    /// Where the lawn sprinklers that run near `eye` stand, in Earth-centred metres.
+    fn sprinklers_near(&self, status: Option<&PlayerStatus>, eye: DVec3) -> Vec<DVec3> {
+        let (Some(built), Some(status)) = (&self.built, status) else {
+            return Vec::new();
+        };
+        let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+        let morning = Morning {
+            day: (status.world_seconds / 86_400.0 + longitude_deg / 360.0).floor() as i64,
+            hour: Hud::hour(status, longitude_deg),
+            rain_mm_h: status.weather.rain_mm_h,
+        };
+        running(
+            built.house_fronts(),
+            eye,
+            &morning,
+            &|latitude, longitude| self.terrain.as_ref()?.ground_height_m(latitude, longitude),
+        )
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -1921,9 +1941,10 @@ impl ClientModule for EarthViewer {
             weather,
             by_light_rad,
         );
+        let sprinklers = self.sprinklers_near(context.status, eye);
         self.hoses.update(
             context.ports,
-            context.snapshot,
+            (context.snapshot, &sprinklers),
             eye,
             self.viewed_seconds,
             by_light_rad,

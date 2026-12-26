@@ -5,6 +5,7 @@ use crate::ClientPorts;
 use crate::earth::flames::Fire;
 use crate::earth::guide::ShopSign;
 use crate::earth::hearing::Flat;
+use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
@@ -197,6 +198,8 @@ pub(crate) struct DrawnBuilt {
     rooms: Vec<Room>,
     /// Those of the houses whose doors stand open.
     home_rooms: Vec<Room>,
+    /// The fronts of its houses.
+    fronts: Vec<HouseFront>,
 }
 
 /// How built tiles are built. The materials are shared by every tile
@@ -454,6 +457,11 @@ fn tile_of(
     tile
 }
 
+/// How far before its door a house has to have nothing built for a front yard, in metres,
+/// and how far off a building is looked at for that, in degrees.
+const YARD_M: [f64; 3] = [2.5, 5.0, 8.0];
+const LOOKED_AT_DEG: f64 = 0.000_6;
+
 /// The mesh of a tile's buildings, with the holes that have been knocked
 /// in their walls and the front doors that stand open.
 fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltMesh {
@@ -484,6 +492,30 @@ fn home_rooms(tile: &BuiltTile, breached: &[(u32, u64)]) -> Vec<Room> {
             Some(Room::behind(&opened, door.building))
         })
         .collect()
+}
+
+/// Whether there is room for a front yard before a house, and not another's wall.
+fn has_a_yard(front: &HouseFront, buildings: &[Building]) -> bool {
+    let frame = LocalFrame::at(front.door);
+    let (sin, cos) = front.faces_rad.sin_cos();
+    let ahead = YARD_M.map(|out_m| {
+        let at = Geodetic::from_ecef(frame.to_world(DVec3::new(sin * out_m, 0.0, -cos * out_m)));
+        (at.longitude_deg(), at.latitude_deg())
+    });
+    !buildings.iter().any(|building| {
+        let is_near = building.footprint.first().is_some_and(|corner| {
+            (corner.latitude_deg - front.door.latitude_deg()).abs() < LOOKED_AT_DEG
+                && (corner.longitude_deg - front.door.longitude_deg()).abs() < LOOKED_AT_DEG
+        });
+        is_near && {
+            let corners: Vec<(f64, f64)> = building
+                .footprint
+                .iter()
+                .map(|corner| (corner.longitude_deg, corner.latitude_deg))
+                .collect();
+            ahead.iter().any(|at| inside_footprint(&corners, *at))
+        }
+    })
 }
 
 /// How the tree at a place in a tile's list is drawn.
@@ -1032,6 +1064,18 @@ fn made_of(making: Making) -> MadeBuilt {
         .filter_map(|place| Some(Room::behind(&door_of(&tile, place)?, place.building)))
         .collect();
     let home_rooms = home_rooms(&tile, &breached);
+    let fronts = house_doors(&tile)
+        .iter()
+        .map(|door| HouseFront {
+            door: Geodetic::from_degrees(
+                door.point.latitude_deg,
+                door.point.longitude_deg,
+                door.step_m,
+            ),
+            faces_rad: door.outward_rad,
+        })
+        .filter(|front| has_a_yard(front, &tile.buildings))
+        .collect();
     MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
@@ -1057,6 +1101,7 @@ fn made_of(making: Making) -> MadeBuilt {
             signs,
             rooms,
             home_rooms,
+            fronts,
             near: false,
         },
         meshes,
@@ -1357,6 +1402,14 @@ impl BuiltLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, lamp)| lamp).collect()
+    }
+
+    /// The fronts of the houses that are drawn.
+    pub(crate) fn house_fronts(&self) -> impl Iterator<Item = HouseFront> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.fronts.iter().copied())
     }
 
     /// The street lamps nearest `eye` that are on, at most `most` of them
