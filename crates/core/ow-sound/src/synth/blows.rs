@@ -272,6 +272,26 @@ pub(super) fn hook() -> Tape {
     Tape::blank(1.0).with(&bang, 1.0).with_at(&line, 0.04, 0.5)
 }
 
+pub(super) fn blast() -> Tape {
+    // The front of it cracks, the air it drove out rushes back, streets away it is
+    // thrown back from walls, and what it threw up comes down.
+    let crack = Tape::noise(0.4, 1_001).high(300.0).struck(0.001, 0.035);
+    let boom = Tape::noise(3.6, 1_002).low(190.0).struck(0.004, 0.42);
+    let rush = Tape::noise(3.6, 1_003).band(420.0, 0.5).struck(0.05, 0.3);
+    let mut out = boom.with(&crack, 0.8).with(&rush, 0.5);
+    let echo = Tape::noise(1.6, 1_004).low(260.0).struck(0.05, 0.25);
+    for (late, share) in [(0.38, 0.35), (0.71, 0.22), (1.18, 0.14)] {
+        out = out.with_at(&echo, late, share);
+    }
+    for (index, (at, size)) in scattered(1.9, 26.0, 1_005).into_iter().enumerate() {
+        let clod = Tape::noise(0.12, 1_010 + index as u64)
+            .band(700.0 + 900.0 * size, 0.6)
+            .struck(0.002, 0.02);
+        out = out.with_at(&clod, 0.8 + at, 0.05 + 0.07 * size);
+    }
+    out.driven(0.8)
+}
+
 pub(super) fn canopy() -> Tape {
     // A rustle, a crack as it fills, and a few flaps.
     let rustle = Tape::noise(1.2, 981)

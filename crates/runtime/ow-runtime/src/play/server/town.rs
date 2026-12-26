@@ -1460,6 +1460,7 @@ impl PlayServer {
             .hydrants
             .places()
             .chain(self.gas.leaks().map(|(_, place)| place))
+            .chain(self.blasts.craters())
             .collect();
         self.town.walk(
             dt,

@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 mod aboard;
 mod beast;
 mod bench;
+mod blast;
 mod breach;
 mod brigade;
 mod course;
@@ -89,6 +90,7 @@ pub(crate) mod weather;
 mod wildlife;
 
 pub use bench::BenchWatch;
+pub use blast::BlastWatch;
 pub use brigade::BrigadeWatch;
 pub use charging::ChargingWatch;
 pub use craft::CraftWatch;
@@ -842,6 +844,7 @@ pub struct PlayServer {
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
+    blasts: blast::Blasts,
     holes: dig::Holes,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
@@ -1013,6 +1016,7 @@ impl PlayServer {
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut blast_rules = ow_destruction::BlastRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
         let mut main_rules = ow_destruction::MainRules::default();
         let mut fire_rules = ow_destruction::FireRules::default();
@@ -1084,6 +1088,7 @@ impl PlayServer {
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
+            .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| haulout_rules.apply(&rules))
             .and_then(|()| snake_rules.apply(&rules))
@@ -1156,6 +1161,7 @@ impl PlayServer {
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
+            blasts: blast::Blasts::new(blast_rules),
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
@@ -2938,7 +2944,11 @@ impl PlayServer {
                 world_seconds: self
                     .world_time(context.clock.simulated_seconds())
                     .unix_seconds,
-                shaking_m_s: self.quakes.shaking_m_s() as f32,
+                shaking_m_s: {
+                    let at = player.place.to_ecef();
+                    let blast_m_s = self.blasts.shaking_m_s(at, seconds);
+                    self.quakes.shaking_m_s().max(blast_m_s) as f32
+                },
                 weather: self.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
@@ -3230,6 +3240,7 @@ impl ServerModule for PlayServer {
             self.step_brigade(dt, context);
             self.step_water_mains(context);
             self.step_gas(dt, context);
+            self.step_blasts(context);
             self.step_hydrants(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);

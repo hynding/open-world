@@ -16,12 +16,16 @@
 //! A [`Quake`] is an earthquake: how fast the ground moves, for how
 //! long, and what share of walls give way.
 //!
+//! A blast is energy too: [`blast_kpa`] says how hard it pushes the air at a distance,
+//! and [`BlastRules`] what that does.
+//!
 //! [`DigRules`] say how much a spade takes out of sand and earth.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
+mod blast;
 mod brigade;
 mod condition;
 mod debris;
@@ -35,6 +39,7 @@ mod material;
 mod quake;
 mod slide;
 
+pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,

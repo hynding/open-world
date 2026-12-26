@@ -194,6 +194,7 @@ impl Mixer {
                 Breaker,
                 ThunderFar,
                 ThunderNear,
+                Blast,
                 Surf,
                 Wind,
                 City,

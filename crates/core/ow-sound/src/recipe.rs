@@ -85,6 +85,8 @@ pub enum Recipe {
     ThunderNear,
     /// Lightning that struck far off.
     ThunderFar,
+    /// Gas that went off all at once.
+    Blast,
 
     /// One wave breaking on a beach and drawing back.
     Breaker,
@@ -202,7 +204,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 78] = [
+        const PLAIN: [Recipe; 79] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -241,6 +243,7 @@ impl Recipe {
             Leaves,
             ThunderNear,
             ThunderFar,
+            Blast,
             Breaker,
             Surf,
             Brook,
@@ -374,6 +377,7 @@ impl Recipe {
             Wind => 54.0,
             Leaves => 52.0,
             ThunderNear | ThunderFar => 164.0,
+            Blast => 160.0,
 
             Breaker => 96.0,
             Surf => 58.0,
@@ -533,6 +537,7 @@ impl Recipe {
             Leaves => like((6.0, 30.0), (2_000.0, 6_500.0), (0.2, 1.0)),
             ThunderNear => like((4.0, 12.0), (80.0, 900.0), (0.0, 0.5)),
             ThunderFar => like((5.0, 14.0), (40.0, 250.0), (0.0, 0.2)),
+            Blast => like((1.5, 6.0), (50.0, 700.0), (0.0, 0.5)),
 
             Breaker => like((4.0, 9.0), (250.0, 2_500.0), (0.02, 1.0)),
             Surf => like((8.0, 30.0), (250.0, 1_500.0), (0.02, 1.0)),
@@ -651,6 +656,7 @@ impl Recipe {
             Siren => "a siren",
             Skid => "tyres screeching",
             ThunderNear | ThunderFar => "thunder",
+            Blast => "an explosion",
             Bark => "dog barking",
             Howl => "coyote howling",
             Snort => "deer snorting",
@@ -781,11 +787,12 @@ mod tests {
             Rotor,
             Propeller,
             Jet,
+            Blast,
             ThunderNear,
         ];
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 75 + 25);
+        assert_eq!(Recipe::all().count(), 76 + 25);
     }
 }

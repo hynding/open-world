@@ -2,6 +2,7 @@
 //! strong earthquake, or because a script or a tool asks for it. It hisses and smells
 //! until the fire brigade has shut it off. A fire beside it lights it, and it may catch
 //! fire by itself; then it burns as a flame out of the road and lights trees beside it.
+//! When it has leaked for long, what has gathered goes off first.
 
 use super::PlayServer;
 use crate::{ServerContext, spawn_replicated};
@@ -233,7 +234,12 @@ impl PlayServer {
             context.world.despawn(leak.entity);
             (leak.entity, _) =
                 spawn_replicated(context.world, leak.at, looks(StandIn::GasFlame, &rules));
-            self.tell_near(leak.place, "The gas has caught fire.", context);
+            if let Some(energy_j) = self.blasts.rules.energy_j(leak.for_s) {
+                self.set_off(leak.place, energy_j, context);
+                self.tell_near(leak.place, "The gas has exploded.", context);
+            } else {
+                self.tell_near(leak.place, "The gas has caught fire.", context);
+            }
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",

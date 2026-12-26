@@ -122,6 +122,11 @@ const LAMP_COLOR: [f32; 4] = [0.49, 0.515, 0.503, 1.0];
 const LAMP_SIZE_M: Vec3 = Vec3::new(0.7, 0.12, 0.3);
 /// How heavy a lamp is for its size, in kilograms per cubic metre.
 const LAMP_DENSITY_KG_M3: f32 = 400.0;
+/// Up to this heavy a foot or a trunk gives way to the push of the air as something
+/// light does, in kilograms; heavier ones stand it so much better. A push this share of
+/// what brings something down does nothing to it.
+const BLOWN_KG: f64 = 80.0;
+const BLOWN_LEAST: f64 = 0.15;
 /// How often the session's save is brought up to date, in ticks.
 const SAVE_EVERY_TICKS: u64 = 60;
 /// Mixed into a tree's place to seed how its trunk is cut.
@@ -682,6 +687,43 @@ impl Damage {
                     .iter()
                     .filter_map(|piece| Some((piece.body?, piece.material))),
             )
+    }
+
+    /// The bodies of what lies about.
+    pub(super) fn loose(&self) -> impl Iterator<Item = BodyId> {
+        self.pieces.iter().filter_map(|piece| piece.body)
+    }
+
+    /// Brings down what the push of the air is too much for. `push` says how hard it is
+    /// at a place in Earth-centred metres, against what brings down something light, and
+    /// how fast it throws things there, in metres per second. Returns how many things
+    /// came down, and whether a pole with wires was among them.
+    pub(super) fn blown_down(
+        &mut self,
+        push: &dyn Fn(DVec3) -> (f64, Vec3),
+        context: &mut ServerContext<'_>,
+    ) -> (u32, bool) {
+        let reached: Vec<(StandingKey, f64, Vec3)> = self
+            .trunks
+            .iter()
+            .filter_map(|(key, trunk)| {
+                let (share, velocity) = push(trunk.foot_ecef);
+                let share = share * (BLOWN_KG / trunk.breaking_kg().max(BLOWN_KG));
+                (share >= BLOWN_LEAST).then_some((*key, share, velocity))
+            })
+            .collect();
+        let poles_down = self.poles_down;
+        let mut down = 0;
+        for (key, share, velocity) in reached {
+            let mut condition: Condition = self.book.condition(key.0, key.1);
+            let is_down = condition.hit(share);
+            self.book.set(key.0, key.1, condition);
+            if is_down && let Some(trunk) = self.drop_trunk(key, context.ports.physics.as_mut()) {
+                self.fell(key, &trunk, velocity, context);
+                down += 1;
+            }
+        }
+        (down, self.poles_down > poles_down)
     }
 
     /// How many loose pieces are lying about or still falling.

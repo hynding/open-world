@@ -2437,6 +2437,7 @@ impl PlayServer {
         in_the_way.extend(
             lies.chain(self.hydrants.in_roads())
                 .chain(self.gas.leaks().map(|(_, place)| place))
+                .chain(self.blasts.craters())
                 .map(|place| InTheWay {
                     place,
                     track: Track::None,

@@ -2,6 +2,7 @@
 //! Nothing of them is sent but where they are: they follow from the damage record, the
 //! wind and the clock.
 
+use super::fireball::Fireball;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -97,6 +98,8 @@ pub(crate) struct Fire {
 #[derive(Debug, Default)]
 pub(crate) struct FlameLayer {
     drawn: Vec<(MeshHandle, InstanceHandle)>,
+    /// What went off of late.
+    fireballs: Vec<Fireball>,
     material: Option<MaterialHandle>,
 }
 
@@ -276,6 +279,13 @@ pub(crate) fn as_one(mut pieces: Vec<Piece>) -> MeshData {
     whole
 }
 
+/// Where the eye is from the middle of something, in metres east, up and south of it.
+fn seen_from(middle: DVec3, eye: DVec3) -> Vec3 {
+    LocalFrame::at(Geodetic::from_ecef(middle))
+        .to_local(eye)
+        .as_vec3()
+}
+
 impl FlameLayer {
     /// What both flames and smoke are made of, made when first needed.
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
@@ -291,6 +301,18 @@ impl FlameLayer {
                 .ok();
         }
         self.material
+    }
+
+    /// Something went off at a place in Earth-centred metres with so many joules,
+    /// `seconds` after the start.
+    pub(crate) fn goes_off(&mut self, middle: DVec3, energy_j: f32, seconds: f64) {
+        self.fireballs
+            .push(Fireball::new(middle, energy_j, seconds));
+    }
+
+    /// How many blasts are still to be seen.
+    pub(crate) fn fireballs(&self) -> usize {
+        self.fireballs.len()
     }
 
     /// Shows `fires` near `eye` as they are `seconds` after the start in a weather,
@@ -314,7 +336,8 @@ impl FlameLayer {
             .map(|fire| (fire.crown.distance(eye), *fire))
             .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
             .collect();
-        if near.is_empty() {
+        self.fireballs.retain(|ball| !ball.is_over(seconds));
+        if near.is_empty() && self.fireballs.is_empty() {
             return;
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -329,12 +352,10 @@ impl FlameLayer {
                 -weather.wind_north_m_s as f32,
             )
         });
+        let light = lit(sun_rad);
+        let mut shown: Vec<(DVec3, Vec<Piece>)> = Vec::new();
         for (_, fire) in near {
-            let frame = LocalFrame::at(Geodetic::from_ecef(fire.crown));
-            let at = Transform::from_translation(frame.origin)
-                .with_rotation(frame.orientation().as_quat());
-            let from = frame.to_local(eye).as_vec3();
-            let light = lit(sun_rad);
+            let from = seen_from(fire.crown, eye);
             let pieces = match fire.burns {
                 Burns::Tree => {
                     let mut pieces = smoke(&fire, from, wind, seconds, light);
@@ -344,6 +365,16 @@ impl FlameLayer {
                 Burns::Gas => flames(&fire, from, wind, seconds),
                 Burns::Unlit | Burns::Engine => wisps(&fire, from, wind, seconds, light),
             };
+            shown.push((fire.crown, pieces));
+        }
+        for ball in &self.fireballs {
+            let from = seen_from(ball.middle, eye);
+            shown.push((ball.middle, ball.pieces(from, wind, seconds, light)));
+        }
+        for (middle, pieces) in shown {
+            let frame = LocalFrame::at(Geodetic::from_ecef(middle));
+            let at = Transform::from_translation(frame.origin)
+                .with_rotation(frame.orientation().as_quat());
             let Ok(mesh) = render.create_mesh(as_one(pieces)) else {
                 continue;
             };

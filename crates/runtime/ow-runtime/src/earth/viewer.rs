@@ -46,6 +46,7 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
 use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapshot, StandIn};
 use ow_sky::WorldTime;
+use ow_sound::NoiseKind;
 use ow_terrain::TerrainTile;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
@@ -2127,6 +2128,12 @@ impl ClientModule for EarthViewer {
                 radius_m: size.y / 3.0,
             })
         }));
+        for noise in context.noises {
+            if noise.kind == NoiseKind::Blast {
+                self.flames
+                    .goes_off(noise.at, noise.energy_j, self.viewed_seconds);
+            }
+        }
         self.flames.update(
             context.ports,
             &fires,
@@ -2135,6 +2142,10 @@ impl ClientModule for EarthViewer {
             weather,
             by_light_rad,
         );
+        context
+            .ports
+            .telemetry
+            .gauge("fire.blasts", self.flames.fireballs() as f64);
         let sprinklers = self.sprinklers_near(context.status, eye);
         self.hoses.update(
             context.ports,

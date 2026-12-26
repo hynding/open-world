@@ -328,7 +328,7 @@ impl PlayServer {
     }
 
     /// Something flat at a place, tilted as the ground is there and turned to a heading.
-    fn as_the_ground_lies(&self, at: Geodetic, heading_rad: f64) -> Transform {
+    pub(super) fn as_the_ground_lies(&self, at: Geodetic, heading_rad: f64) -> Transform {
         let frame = LocalFrame::at(at);
         let height_m = |out: DVec3| {
             let there = Geodetic::from_ecef(frame.to_world(out));

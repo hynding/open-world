@@ -64,12 +64,14 @@ pub enum NoiseKind {
     Yelp,
     /// Something went into the water.
     Splash,
+    /// Gas that had gathered went off. Its energy says how large it was.
+    Blast,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 14] = [
+    const PLAIN: [(Self, Recipe); 15] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -84,6 +86,7 @@ impl NoiseKind {
         (Self::Oof, Recipe::Oof),
         (Self::Yelp, Recipe::Yelp),
         (Self::Splash, Recipe::Splash),
+        (Self::Blast, Recipe::Blast),
     ];
 
     fn numbers(self) -> [u8; 3] {
@@ -118,7 +121,7 @@ pub struct Noise {
     pub kind: NoiseKind,
     /// Where, in metres of the world.
     pub at: DVec3,
-    /// How hard, in joules, of what knocks and what breaks. Of anything else
+    /// How hard, in joules, of what knocks what breaks and what goes off. Of anything else
     /// it says nothing.
     pub energy_j: f32,
 }

@@ -14,6 +14,7 @@ mod clouds;
 mod deep;
 mod dust;
 mod escalators;
+mod fireball;
 mod flames;
 mod flora;
 mod glow;

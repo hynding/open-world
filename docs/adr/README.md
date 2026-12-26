@@ -182,3 +182,4 @@ core crate, and any exception to the engineering standards.
 | [0225](0225-the-tall-stairs-of-stations-move.md) | The tall stairs of stations move |
 | [0226](0226-pools-and-ponds-are-openings-in-the-ground.md) | Pools and ponds are openings in the ground, held by the terrain tile |
 | [0227](0227-creeks-lie-along-the-ground.md) | Creeks lie along the ground, and run with the rain |
+| [0228](0228-gathered-gas-goes-off.md) | Gas that has gathered goes off, and leaves a crater |

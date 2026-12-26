@@ -441,6 +441,15 @@ impl Town {
         landed
     }
 
+    /// Where the people are who are not on the ground.
+    pub(in crate::play::server) fn on_their_feet(&self) -> Vec<Geodetic> {
+        self.people
+            .iter()
+            .filter(|person| !person.composure.is_down())
+            .map(|person| person.place)
+            .collect()
+    }
+
     /// What has happened to the people, for checks and tools.
     fn conflict_watch(&self) -> ConflictWatch {
         ConflictWatch {
@@ -453,12 +462,7 @@ impl Town {
                 .count(),
             people: self.people.len(),
             fines_cents: self.fines_cents,
-            standing: self
-                .people
-                .iter()
-                .filter(|person| !person.composure.is_down())
-                .map(|person| person.place)
-                .collect(),
+            standing: self.on_their_feet(),
             lying: self
                 .people
                 .iter()
@@ -479,7 +483,8 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let rules = self.town.conflict;
-        let vehicles = self.oncoming(context.ports.physics.as_ref());
+        let mut vehicles = self.oncoming(context.ports.physics.as_ref());
+        vehicles.extend(self.blasts.take_pushes());
         let mut knocked = self.town.knock(&vehicles, dt, &rules);
         knocked.extend(self.knock_players(&vehicles, dt));
         let now = context.clock.simulated_seconds();
