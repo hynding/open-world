@@ -32,7 +32,7 @@ const BREAKS_OUT_M: (f64, f64) = (5.0, 10.0);
 /// How far along the road stones and earth come down, in metres.
 const ALONG_M: f64 = 13.0;
 /// How fast stones set off, towards the road, in metres per second.
-const SETS_OFF_M_S: (f64, f64) = (2.0, 4.5);
+const SETS_OFF_M_S: (f64, f64) = (3.0, 7.0);
 /// How fast they turn over at first, in radians per second.
 const TURNS_RAD_S: f64 = 2.0;
 /// The heap's height and depth, how far into the road from its edge its toe
@@ -271,6 +271,9 @@ impl PlayServer {
                     continue;
                 }
                 let half_m = f64::from(road.width_m) * 0.5;
+                // How far it is to the next place to look at. The first is a little
+                // way from the junction the road may begin at.
+                let mut left_m = LOOKED_AT_EVERY_M;
                 for pair in road.points.windows(2) {
                     let [from, to] = pair else {
                         continue;
@@ -286,20 +289,19 @@ impl PlayServer {
                     let frame = LocalFrame::at(from);
                     let way = frame.to_local(to.to_ecef());
                     let long_m = way.x.hypot(way.z);
-                    // Neither end is a junction's.
-                    let steps = (long_m / LOOKED_AT_EVERY_M) as u32;
-                    for step in 1..steps {
-                        let on_road = way * (f64::from(step) / f64::from(steps));
-                        let middle = frame.to_world(on_road);
+                    let along_rad = way.x.atan2(-way.z);
+                    while left_m < long_m {
+                        let middle = frame.to_world(way * (left_m / long_m));
+                        left_m += LOOKED_AT_EVERY_M;
                         if !near(middle) || lying.iter().any(|at| at.distance(middle) < APART_M) {
                             continue;
                         }
-                        let along_rad = way.x.atan2(-way.z);
                         for turn in [-1.0, 1.0] {
                             let up_rad = along_rad + turn * std::f64::consts::FRAC_PI_2;
                             found.extend(self.bank_beside(middle, up_rad, half_m));
                         }
                     }
+                    left_m -= long_m;
                 }
             }
         }
@@ -538,7 +540,7 @@ fn stone_body(
         half_extents_m: size * 0.45,
     });
     collider.density_kg_m3 = Material::Masonry.density_kg_m3() as f32;
-    collider.friction = 0.55;
+    collider.friction = 0.5;
     if physics.add_collider(body, collider).is_err() {
         let _ = physics.remove_body(body);
         return None;

@@ -14,7 +14,7 @@ rule_struct! {
         enabled: 1.0,
         /// The least steep a bank is that comes down, as metres it rises for
         /// each metre away from the road.
-        steep_least: 0.65,
+        steep_least: 0.45,
         /// The rain of three days from which banks begin to come down, in
         /// millimetres.
         rain_least_mm: 40.0,

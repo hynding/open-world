@@ -13,7 +13,7 @@ slope that moved would have to be cut into tiles that every player shares.
 - The ground does not change. What comes down is put on it: a heap of earth
   that wells up over the edge of the road, and stones that the physics rolls.
 - A bank comes down where the terrain beside a road for cars climbs at least
-  0.65 metres for each metre over 12 metres, with no building or bridge there.
+  0.45 metres for each metre over 12 metres, its verge included, with no building or bridge there.
   It is 35 to 130 metres from a player, so that it is seen and buries nobody.
 - The rain of today and the two days before decides. Under 40 millimetres
   nothing happens; at 80 there is about one an hour near a player, and at most

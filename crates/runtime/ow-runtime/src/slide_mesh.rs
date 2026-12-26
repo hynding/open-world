@@ -8,25 +8,37 @@ use ow_port_render::MeshData;
 /// middle of a face to be a corner.
 const FACE: u32 = 4;
 /// How far a stone's corners are drawn in towards a ball, from 0, a box, to 1.
-const ROUNDED: f32 = 0.6;
+const ROUNDED: f32 = 0.72;
+/// How far a corner may be knocked in, as a share of the way to the middle.
+const KNOCKED: f32 = 0.2;
 /// How many quads a heap has along its width and its depth.
 const HEAP: (u32, u32) = (18, 10);
 /// How far the lumps of a heap stand out, as a share of its height.
 const LUMPS: f32 = 0.16;
+/// How much less far its toe reaches at the sides, as a share of its depth.
+const TONGUE: f32 = 0.6;
 /// How dark the damp hollows of a heap are, as a share of its colour.
 const DAMP: f32 = 0.72;
 
-/// Adds one flat triangle of a colour, so that every face shows its edges.
-fn facet(mesh: &mut MeshData, corners: [Vec3; 3], color: [f32; 4]) {
+/// Adds one flat triangle, so that every face shows its edges, with a colour
+/// for each corner.
+fn facet(mesh: &mut MeshData, corners: [Vec3; 3], colors: [[f32; 4]; 3]) {
     let [a, b, c] = corners;
     let normal = (b - a).cross(c - a).normalize_or(Vec3::Y);
     let first = mesh.positions.len() as u32;
-    for at in corners {
+    for (at, color) in corners.into_iter().zip(colors) {
         mesh.positions.push([at.x, at.y, at.z]);
         mesh.normals.push([normal.x, normal.y, normal.z]);
         mesh.colors.push(color);
     }
     mesh.indices.extend([first, first + 1, first + 2]);
+}
+
+/// How far a corner of the box `at` is knocked in, from 0 to 1.
+fn knock(at: Vec3, seed: u64) -> f32 {
+    let step = |along: f32| ((along + 1.0) * FACE as f32).round() as u64;
+    let number = step(at.x) << 16 | step(at.y) << 8 | step(at.z);
+    SeededRng::new(seed ^ number << 24).next_f64() as f32
 }
 
 /// Adds a stone `size` metres large whose lowest point is at `floor`.
@@ -40,23 +52,31 @@ pub(crate) fn push_stone(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f3
         (Vec3::Z, Vec3::X, Vec3::Y),
         (-Vec3::Z, Vec3::Y, Vec3::X),
     ];
-    let mut rng = SeededRng::new(u64::from(size.x.to_bits()) << 32 | u64::from(size.z.to_bits()));
+    let seed = u64::from(size.x.to_bits()) << 32 | u64::from(size.z.to_bits());
+    let mut rng = SeededRng::new(seed);
     for (out, u, v) in faces {
         let at = |row: u32, column: u32| {
             let along = |step: u32| step as f32 / FACE as f32 * 2.0 - 1.0;
             let on_box = out + u * along(column) + v * along(row);
             let on_ball = on_box.normalize_or(out);
-            // The middle of every face still reaches the size.
             let drawn = on_box + (on_ball - on_box) * ROUNDED;
+            // Corners of neighbouring faces are the same place and are knocked
+            // in alike. The middle of every face still reaches the size.
+            let is_middle = row * 2 == FACE && column * 2 == FACE;
+            let drawn = if is_middle {
+                drawn
+            } else {
+                drawn * (1.0 - KNOCKED * knock(on_box, seed))
+            };
             middle + Vec3::new(drawn.x * size.x, drawn.y * size.y, drawn.z * size.z) * 0.5
         };
         for row in 0..FACE {
             for column in 0..FACE {
-                let dyed = shade(color, rng.range(0.8, 1.12) as f32);
+                let dyed = shade(color, rng.range(0.88, 1.08) as f32);
                 let (a, b) = (at(row, column), at(row, column + 1));
                 let (c, d) = (at(row + 1, column), at(row + 1, column + 1));
-                facet(mesh, [a, b, d], dyed);
-                facet(mesh, [a, d, c], dyed);
+                facet(mesh, [a, b, d], [dyed; 3]);
+                facet(mesh, [a, d, c], [dyed; 3]);
             }
         }
     }
@@ -84,6 +104,8 @@ pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
         for column in 0..=wide {
             let across = column as f32 / wide as f32 * 2.0 - 1.0;
             let back = row as f32 / deep as f32 * 2.0 - 1.0;
+            // Its toe is a tongue, farthest out in the middle.
+            let toe = 1.0 - (1.0 - back) * (1.0 - TONGUE * across * across);
             let is_edge = row == 0 || row == deep || column == 0 || column == wide;
             let high = heap_height(across, back);
             let lump = if is_edge {
@@ -101,9 +123,15 @@ pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
             let at = Vec3::new(
                 across * size.x * 0.5,
                 floor + up * size.y,
-                back * size.z * 0.5,
+                toe * size.z * 0.5,
             );
-            places.push((at, shade(color, if lump < 0.0 { DAMP } else { 1.0 })));
+            places.push((
+                at,
+                shade(
+                    color,
+                    1.0 - (1.0 - DAMP) * (0.5 - lump / (2.0 * LUMPS)).clamp(0.0, 1.0),
+                ),
+            ));
         }
     }
     let at = |row: u32, column: u32| places.get((row * (wide + 1) + column) as usize).copied();
@@ -118,8 +146,8 @@ pub(crate) fn push_heap(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
             let (Some(a), Some(b), Some(c), Some(d)) = corners else {
                 continue;
             };
-            facet(mesh, [a.0, c.0, d.0], a.1);
-            facet(mesh, [a.0, d.0, b.0], d.1);
+            facet(mesh, [a.0, c.0, d.0], [a.1, c.1, d.1]);
+            facet(mesh, [a.0, d.0, b.0], [a.1, d.1, b.1]);
         }
     }
 }
