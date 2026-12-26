@@ -5,10 +5,13 @@
 //! can be read and mended by hand, and lines that mean nothing are passed over.
 
 mod keys;
+mod language;
 mod menu;
 mod units;
 
 pub use keys::{ACTIONS, KeyMap};
+pub(crate) use language::Interpreter;
+pub use language::Language;
 pub use menu::{Menu, Pressed};
 pub use units::Units;
 
@@ -61,6 +64,8 @@ pub struct Settings {
     pub steady: bool,
     /// How much is seen from top to bottom, in degrees.
     pub view_deg: u32,
+    /// The language the game is read in.
+    pub language: Language,
     /// The units measures are read in.
     pub units: Units,
     /// How the world is heard.
@@ -91,6 +96,7 @@ impl Default for Settings {
             contrast: false,
             steady: false,
             view_deg: 55,
+            language: Language::English,
             units: Units::Metric,
             hearing: Hearing::default(),
             look_percent: 100,
@@ -188,8 +194,14 @@ impl Settings {
         ] {
             let _ = writeln!(text, "{name} {value}");
         }
+        let _ = writeln!(text, "language {}", self.language.tag());
         self.keys.write(&mut text);
         text
+    }
+
+    /// A line of the game as this player reads it: in their units and language.
+    pub fn line(&self, text: &str) -> String {
+        self.language.line(&self.units.line(text))
     }
 
     /// Takes in settings kept as text. What is not there, or cannot be read,
@@ -202,6 +214,10 @@ impl Settings {
             };
             if name == "key" {
                 self.keys.read(value);
+                continue;
+            }
+            if name == "language" {
+                self.language = Language::of_tag(value.trim()).unwrap_or(self.language);
                 continue;
             }
             let Ok(number) = value.trim().parse::<u32>() else {
@@ -319,6 +335,7 @@ mod tests {
             text_percent: 140,
             contrast: true,
             view_deg: 70,
+            language: Language::Spanish,
             units: Units::Imperial,
             look_percent: 50,
             inverted: true,

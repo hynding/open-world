@@ -1,0 +1,118 @@
+use super::*;
+use std::collections::HashSet;
+
+fn spanish(text: &str) -> String {
+    Language::Spanish.line(text)
+}
+
+#[test]
+fn a_line_is_said_whole_or_a_part_at_a_time() {
+    for (text, said) in [
+        ("Press E to talk to Ana", "Pulsa E para hablar con Ana"),
+        ("Tap Use to talk to Ana", "Toca Usar para hablar con Ana"),
+        (
+            "Press the left stick to jump out",
+            "Pulsa la palanca izquierda para saltar",
+        ),
+        ("Wait. Do you smell that?", "Espera. ¿Hueles eso?"),
+        ("1 How are you?", "1 ¿Cómo estás?"),
+        ("> 2 Sound", "> 2 Sonido"),
+        (
+            "You ran into a car. Fine: $75.00. Someone has called the police.",
+            "Has chocado con un auto. Multa: $75.00. Alguien ha llamado a la policía.",
+        ),
+        (
+            "Clear, 18 °C, wind 3 m/s from the south-west",
+            "Despejado, 18 °C, viento 3 m/s del suroeste",
+        ),
+        (
+            "[dog barking, to the left]",
+            "[ladrido de perro, a la izquierda]",
+        ),
+        ("Cup of coffee: sold out", "Taza de café: agotado"),
+        (
+            "40 km/h   gear 3   2100 rpm",
+            "40 km/h   marcha 3   2100 rpm",
+        ),
+        (
+            "Hello! How's it going? The Coral Cafe. It's 40 metres north of here.",
+            "¡Hola! ¿Qué tal? The Coral Cafe. Está a 40 metros al norte de aquí.",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
+fn what_the_book_does_not_have_stays_as_it_is() {
+    for text in [
+        "",
+        "12:30",
+        "The Lucky Kitchen",
+        "Pacific Tool and Supply",
+        "Something nobody ever wrote down",
+        "¿Cómo estás?",
+    ] {
+        assert_eq!(spanish(text), text);
+    }
+    assert_eq!(Language::English.line("Sound"), "Sound");
+}
+
+/// The phrases of a book, each with how it is said.
+fn phrases(book: &str) -> impl Iterator<Item = (&str, &str)> {
+    book.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '~']))
+        .map(|line| line.split_once(" = ").expect(line))
+}
+
+#[test]
+fn every_phrase_is_there_once_and_can_be_reached() {
+    let mut seen = HashSet::new();
+    for (phrase, said) in phrases(SPANISH) {
+        assert!(seen.insert(phrase), "twice: {phrase}");
+        let gaps = phrase.matches(GAP).count();
+        assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
+        let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
+        assert_eq!(
+            spanish(&fitted(phrase, &parts)),
+            fitted(said, &parts),
+            "{phrase}"
+        );
+    }
+    assert!(seen.len() > 700, "{} phrases", seen.len());
+}
+
+#[test]
+fn a_language_is_known_by_its_tag() {
+    assert_eq!(Language::of_tag("es-MX"), Some(Language::Spanish));
+    assert_eq!(Language::of_tag("en_US.UTF-8"), Some(Language::English));
+    assert_eq!(Language::of_tag("tlh"), None);
+    for language in Language::ALL {
+        assert_eq!(Language::of_tag(language.tag()), Some(language));
+        assert!(Language::ALL.contains(&language.next()));
+    }
+}
+
+#[test]
+fn an_interpreter_changes_its_language_when_told() {
+    let mut interpreter = Interpreter::default();
+    let mut line = "Sound".to_owned();
+    interpreter.turn(&mut line);
+    assert_eq!(line, "Sound");
+    interpreter.speak(Language::Spanish);
+    for _ in 0..2 {
+        let mut line = "Sound".to_owned();
+        interpreter.turn(&mut line);
+        assert_eq!(line, "Sonido");
+    }
+    let mut label = [PlacedWidget {
+        anchor: ow_port_ui::Anchor::Center,
+        offset_px: [0.0; 2],
+        widget: Widget::Progress {
+            fraction: 1.0,
+            label: "Health".to_owned(),
+        },
+    }];
+    interpreter.reword(label.iter_mut());
+    assert!(matches!(&label[0].widget, Widget::Progress { label, .. } if label == "Salud"));
+}

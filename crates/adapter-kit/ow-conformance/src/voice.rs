@@ -86,21 +86,26 @@ pub fn check_narrator(port: &mut dyn NarratorPort) -> Report {
     report.check("it is quiet at first", || {
         ensure(!port.is_speaking(), || "it speaks unasked".to_owned())
     });
-    report.check("it takes any text at any speed", || {
+    report.check("it takes any text at any speed in any language", || {
         let (slowest, fastest) = NARRATION_PERCENT;
-        for (text, percent) in [
-            ("One.", slowest),
-            ("--help", fastest),
-            ("$(exit) `exit` \"; exit; ' & <b>", 100),
-            ("1\n2\u{0}3", 0),
-            ("", u32::MAX),
+        for (text, percent, language) in [
+            ("One.", slowest, "en"),
+            ("Uno.", 100, "es"),
+            ("--help", fastest, "--help"),
+            ("$(exit) `exit` \"; exit; ' & <b>", 100, "$(exit)"),
+            ("1\n2\u{0}3", 0, "\u{0}"),
+            ("", u32::MAX, ""),
         ] {
-            port.say(text, percent);
+            port.say(text, percent, language);
         }
         Ok(())
     });
     report.check("told to stop, it is quiet", || {
-        port.say("This is stopped before it has been read to its end.", 100);
+        port.say(
+            "This is stopped before it has been read to its end.",
+            100,
+            "en",
+        );
         port.hush();
         ensure(!port.is_speaking(), || {
             "it still speaks after being told to stop".to_owned()

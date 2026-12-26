@@ -126,6 +126,8 @@ impl Menu {
                             Units::Imperial => "feet, miles, Fahrenheit",
                         }
                     ),
+                    // Said in the language itself, for whoever reads no other.
+                    format!("Language: {}", settings.language.name()),
                 ],
             ),
             Page::Sound => (
@@ -264,7 +266,7 @@ impl Menu {
             return;
         }
         self.said = if settings.keys.bind(*usual, key) {
-            format!("{words} is on {}", key.words())
+            format!("{words}: on {} now", key.words())
         } else {
             format!("{} keeps its meaning", key.words())
         };
@@ -301,6 +303,7 @@ impl Menu {
                     Units::Imperial => Units::Metric,
                 };
             }
+            (Page::Screen, 6) => settings.language = settings.language.next(),
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),
@@ -393,7 +396,7 @@ mod tests {
         assert!(!menu.takes_any_key());
         assert_eq!(settings.keys.key_for(Key::E), Key::J);
         let lines = menu.lines(&settings);
-        assert_eq!(lines[1], "Use is on J");
+        assert_eq!(lines[1], "Use: on J now");
         assert_eq!(lines[4], "3 Use: J");
         press(&mut menu, &mut settings, &[Key::Digit3, Key::Escape]);
         assert_eq!(settings.keys.key_for(Key::E), Key::J);

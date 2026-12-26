@@ -216,6 +216,8 @@ pub struct EarthViewer {
     camera: FlyCamera,
     /// The units the player reads.
     units: crate::settings::Units,
+    /// Puts what is shown in the player's language.
+    interpreter: crate::settings::Interpreter,
     terrain: Option<TerrainLayer>,
     built: Option<BuiltLayer>,
     /// The count of damage records from the server that the built layer
@@ -518,6 +520,7 @@ impl EarthViewer {
             spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
+            interpreter: crate::settings::Interpreter::default(),
             terrain: None,
             built: None,
             damage_shown: None,
@@ -727,12 +730,17 @@ impl EarthViewer {
                 }
                 notice.push_str(&session.board.join("\n"));
             }
+            self.interpreter.turn(&mut notice);
             widgets.extend(Hud::talk_widgets(&lines, play.controls.saying(), &notice));
-            widgets.extend(Hud::voice_widget(
+            let mut voice: Vec<PlacedWidget> = Hud::voice_widget(
                 play.voice.is_talking(),
                 play.voice.problem(),
                 &speaking_now(&play.voice, session),
-            ));
+            )
+            .into_iter()
+            .collect();
+            self.interpreter.reword(voice.iter_mut());
+            widgets.append(&mut voice);
         }
         // What people said stays as they said it.
         let said = widgets.len();
@@ -838,6 +846,7 @@ impl EarthViewer {
             }
         }
         self.units.reword(widgets.iter_mut().skip(said));
+        self.interpreter.reword(widgets.iter_mut().skip(said));
         (placed, widgets)
     }
 
@@ -1946,6 +1955,7 @@ impl ClientModule for EarthViewer {
             ));
         }
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
+        self.interpreter.speak(context.settings.language);
         let interface = if let Some(photo) = picturing {
             let place = self.camera.pose().position;
             let hour = context.status.map_or(0.0, |status| {
@@ -1961,6 +1971,7 @@ impl ClientModule for EarthViewer {
             if !photo.is_taking() {
                 widgets.extend_from_slice(context.on_screen);
             }
+            self.interpreter.reword(widgets.iter_mut());
             UiFrame {
                 widgets,
                 ..UiFrame::default()
@@ -1973,6 +1984,9 @@ impl ClientModule for EarthViewer {
                 let mut lines = menu.lines(context.settings);
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
                     line.insert_str(0, "> ");
+                }
+                for line in &mut lines {
+                    self.interpreter.turn(line);
                 }
                 lines
             });
@@ -2005,7 +2019,10 @@ impl ClientModule for EarthViewer {
             if context.settings.contrast {
                 interface.backing = TEXT_BACKING;
             }
+            let buttons = interface.widgets.len();
             interface.widgets.extend_from_slice(context.on_screen);
+            self.interpreter
+                .reword(interface.widgets.iter_mut().skip(buttons));
             interface
         };
         let _ = context.ports.ui.submit(interface);

@@ -155,7 +155,11 @@ impl Narrator {
         if (cut_short || !port.is_speaking())
             && let Some(text) = self.waiting.pop_front()
         {
-            port.say(&settings.units.line(&text), settings.narration_percent);
+            port.say(
+                &settings.line(&text),
+                settings.narration_percent,
+                settings.language.tag(),
+            );
         }
         problem
     }

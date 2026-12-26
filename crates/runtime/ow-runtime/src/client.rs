@@ -300,6 +300,8 @@ pub struct Client {
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
     narrator: Narrator,
+    /// Puts what the player is told in their language.
+    interpreter: crate::settings::Interpreter,
 }
 
 impl Client {
@@ -337,6 +339,7 @@ impl Client {
             settings: Settings::default(),
             settings_keeper: None,
             narrator: Narrator::default(),
+            interpreter: crate::settings::Interpreter::default(),
         }
     }
 
@@ -850,6 +853,13 @@ impl Client {
             .status
             .as_ref()
             .and_then(|status| self.devices.reword(status, viewport, &self.settings));
+        // The last thing done to it: all that is done before reads English.
+        self.interpreter.speak(self.settings.language);
+        let reworded = reworded
+            .as_ref()
+            .or(self.status.as_ref())
+            .and_then(|status| self.interpreter.status(status))
+            .or(reworded);
         let Self {
             ports,
             modules,

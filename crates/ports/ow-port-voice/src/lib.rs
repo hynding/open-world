@@ -84,8 +84,10 @@ pub trait NarratorPort: Send {
     /// Reads `text` aloud in place of anything it is still reading, at
     /// `percent` of the usual speed, kept within [`NARRATION_PERCENT`].
     /// Returns at once. The text is words to say and nothing else, whatever is in
-    /// it: it may hold what another player wrote.
-    fn say(&mut self, text: &str, percent: u32);
+    /// it: it may hold what another player wrote. `language` is the tag of the language
+    /// most of it is in, as in BCP 47: "en", "es". Where there is no voice for that,
+    /// any voice reads it.
+    fn say(&mut self, text: &str, percent: u32, language: &str);
     /// Whether it is still reading.
     fn is_speaking(&mut self) -> bool;
     /// Stops reading.

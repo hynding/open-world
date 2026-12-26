@@ -55,7 +55,7 @@ impl NarratorPort for NullNarrator {
     fn state(&mut self) -> NarratorState {
         NarratorState::Failed("there is nothing to read aloud with".to_owned())
     }
-    fn say(&mut self, _text: &str, _percent: u32) {}
+    fn say(&mut self, _text: &str, _percent: u32, _language: &str) {}
     fn is_speaking(&mut self) -> bool {
         false
     }
@@ -96,7 +96,7 @@ impl NarratorPort for WritingNarrator {
     fn state(&mut self) -> NarratorState {
         NarratorState::Ready
     }
-    fn say(&mut self, text: &str, _percent: u32) {
+    fn say(&mut self, text: &str, _percent: u32, _language: &str) {
         let mut read = self.read();
         read.0.push(text.to_owned());
         read.1 = true;
