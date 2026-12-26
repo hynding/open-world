@@ -37,6 +37,15 @@ const AIRBORNE_DISTANCE: f64 = 1.8;
 /// How far behind a person under a parachute the camera sits compared
 /// with one on the ground, so the canopy overhead is in the picture.
 const PARACHUTE_DISTANCE: f64 = 3.5;
+/// How far short of a wall behind the player the camera stops, in metres:
+/// enough that the wall is not cut open at the edge of the picture.
+const WALL_CLEARANCE_M: f64 = 0.45;
+/// The nearest a wall brings the camera to the player, in metres. That near
+/// their own head is not drawn, so the view is that from their eyes.
+const NEAREST_M: f64 = 0.1;
+/// How much of its distance the camera takes back in a second once no wall
+/// is in its way. It comes in at once.
+const BACK_OUT_PER_S: f64 = 1.5;
 /// The longest name that can be typed into the search, in characters.
 const MAX_SEARCH_CHARS: usize = 40;
 
@@ -145,6 +154,8 @@ struct Held {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayControls {
     rig: CameraRig,
+    /// How much of its distance walls leave the camera, 0 to 1.
+    drawn_out: f64,
     /// The heading of what carried the player when last told, in radians.
     carried_rad: Option<f64>,
     held: Held,
@@ -175,11 +186,24 @@ pub struct PlayControls {
     sequence: u32,
 }
 
+/// What the camera must keep clear of, from whatever the client has loaded.
+pub struct CameraRoom<'a> {
+    /// The height of the ground at a latitude and longitude in radians, in
+    /// metres above the ellipsoid, when it is known.
+    pub ground_m: &'a dyn Fn(f64, f64) -> Option<f64>,
+    /// How far along the line from one place to another the first wall or
+    /// roof is, in metres, when there is one.
+    pub wall_m: &'a dyn Fn(Geodetic, Geodetic) -> Option<f64>,
+    /// The time since the camera was last placed, in seconds.
+    pub elapsed_s: f64,
+}
+
 impl PlayControls {
     /// Controls with the camera looking along a compass heading, in radians.
     pub fn new(heading_rad: f64) -> Self {
         Self {
             rig: CameraRig::new(heading_rad),
+            drawn_out: 1.0,
             carried_rad: None,
             held: Held::default(),
             use_presses: 0,
@@ -440,15 +464,15 @@ impl PlayControls {
     /// Where the camera is and where it looks when following an entity.
     ///
     /// `followed` is the entity's transform in world metres, `activity`
-    /// what the player is doing, and `ground_m` gives the height of the
-    /// ground at a latitude and longitude in radians when it is known.
+    /// what the player is doing, and `room` what the camera must keep clear
+    /// of. A wall behind the player brings the camera in front of it.
     /// Returns the eye in world metres with its height above the ellipsoid,
     /// and the heading and pitch of the view in radians.
     pub fn view(
-        &self,
+        &mut self,
         followed: &Transform,
         activity: PlayerActivity,
-        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+        room: &CameraRoom<'_>,
     ) -> (Geodetic, f64, f64) {
         let in_seat = activity == PlayerActivity::OnBus && self.rig.kind == CameraKind::FirstPerson;
         let seat = if in_seat {
@@ -469,7 +493,10 @@ impl PlayControls {
             PERSON_FOCUS_M
         };
         let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
-        let world = FollowGround { frame, ground_m };
+        let world = FollowGround {
+            frame,
+            ground_m: room.ground_m,
+        };
         let mut rig = self.rig;
         rig.distance_m *= match activity {
             PlayerActivity::Flying | PlayerActivity::Helicopter => PLANE_DISTANCE,
@@ -483,13 +510,30 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
-        let view = rig.view(DVec3::new(0.0, at.height_m, 0.0), &world);
-        let eye = Geodetic::from_ecef(frame.to_world(view.eye));
-        (
-            Geodetic::new(eye.latitude_rad, eye.longitude_rad, view.eye.y),
-            self.rig.heading_rad,
-            self.rig.pitch_rad,
-        )
+        let focus = DVec3::new(0.0, at.height_m, 0.0);
+        let place = |local: DVec3| {
+            let on_map = Geodetic::from_ecef(frame.to_world(local));
+            Geodetic::new(on_map.latitude_rad, on_map.longitude_rad, local.y)
+        };
+        // A lift and a carousel are inside what would stop the camera.
+        let within = matches!(
+            activity,
+            PlayerActivity::OnLift | PlayerActivity::OnCarousel
+        );
+        let free = rig.kind == CameraKind::FirstPerson || within;
+        let wall_m = (!free)
+            .then(|| rig.view(focus, &world).eye)
+            .and_then(|eye| (room.wall_m)(place(focus), place(eye)));
+        let open = wall_m.map_or(1.0, |wall_m| {
+            ((wall_m - WALL_CLEARANCE_M).max(NEAREST_M) / rig.distance_m).min(1.0)
+        });
+        let eased = self.drawn_out + BACK_OUT_PER_S * room.elapsed_s.max(0.0);
+        self.drawn_out = open.min(eased);
+        if !free {
+            rig.distance_m *= self.drawn_out;
+        }
+        let view = rig.view(focus, &world);
+        (place(view.eye), self.rig.heading_rad, self.rig.pitch_rad)
     }
 }
 
@@ -526,19 +570,58 @@ mod tests {
         InputEvent::Key { key, pressed }
     }
 
+    /// Ground with no wall on it.
+    fn open(ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> CameraRoom<'_> {
+        CameraRoom {
+            ground_m,
+            wall_m: &|_, _| None,
+            elapsed_s: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_wall_brings_the_camera_in_at_once_and_it_goes_back_out_slowly() {
+        let mut controls = PlayControls::new(0.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let followed = Transform::from_translation(place.to_ecef());
+        let ground = |_: f64, _: f64| Some(30.0);
+        let mut behind_m = |wall: Option<f64>, activity: PlayerActivity| {
+            let room = CameraRoom {
+                ground_m: &ground,
+                wall_m: &|_, _| wall,
+                elapsed_s: 0.1,
+            };
+            let (eye, _, _) = controls.view(&followed, activity, &room);
+            (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
+        };
+        let far = behind_m(None, PlayerActivity::OnFoot);
+        assert!(far > 4.0, "{far}");
+        let near = behind_m(Some(2.0), PlayerActivity::OnFoot);
+        assert!((1.2..1.6).contains(&near), "{near} m behind");
+        assert!(behind_m(Some(0.2), PlayerActivity::OnFoot) < 0.2);
+        let first = behind_m(None, PlayerActivity::OnFoot);
+        assert!(first > 0.2 && first < far * 0.5, "{first} m behind");
+        for _ in 0..10 {
+            behind_m(None, PlayerActivity::OnFoot);
+        }
+        assert!((behind_m(None, PlayerActivity::OnFoot) - far).abs() < 0.01);
+        // Far walls change nothing.
+        assert!((behind_m(Some(30.0), PlayerActivity::OnFoot) - far).abs() < 0.01);
+    }
+
     #[test]
     fn a_bus_rider_in_the_first_person_looks_out_from_their_seat() {
         let mut controls = PlayControls::new(0.0);
         let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 20.0));
         let bus =
             Transform::from_translation(frame.origin).with_rotation(frame.orientation().as_quat());
-        let eye = |controls: &PlayControls| {
-            let (eye, _, _) = controls.view(&bus, PlayerActivity::OnBus, &|_, _| None);
+        let eye = |controls: &mut PlayControls| {
+            let (eye, _, _) = controls.view(&bus, PlayerActivity::OnBus, &open(&|_, _| None));
             frame.to_local(eye.to_ecef())
         };
-        assert!(eye(&controls).length() > 6.0, "from outside at first");
+        assert!(eye(&mut controls).length() > 6.0, "from outside at first");
         controls.handle(&[key(Key::V, true)], 0.016);
-        let seated = eye(&controls);
+        let seated = eye(&mut controls);
         assert!(
             (seated - BUS_EYE_M.as_dvec3()).length() < 0.01,
             "{seated:?}"
@@ -678,11 +761,12 @@ mod tests {
 
     #[test]
     fn the_camera_sits_behind_a_person_and_farther_behind_a_car() {
-        let controls = PlayControls::new(0.0);
+        let mut controls = PlayControls::new(0.0);
         let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
         let followed = Transform::from_translation(place.to_ecef());
         let ground = |_: f64, _: f64| Some(30.0);
-        let (eye, heading, pitch) = controls.view(&followed, PlayerActivity::OnFoot, &ground);
+        let (eye, heading, pitch) =
+            controls.view(&followed, PlayerActivity::OnFoot, &open(&ground));
         assert_eq!(heading, 0.0);
         assert!(pitch < 0.0);
         // Facing north, the camera is south of the person and above their head.
@@ -695,7 +779,7 @@ mod tests {
         let behind = |eye: Geodetic| (place.latitude_rad - eye.latitude_rad) * 6_371_000.0;
         let on_foot = behind(eye);
         assert!((on_foot - 4.4).abs() < 0.3, "{on_foot} m behind");
-        let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &ground);
+        let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &open(&ground));
         assert!(behind(eye) > on_foot * 1.5);
 
         // A hillside behind lifts the camera over it.
@@ -706,7 +790,7 @@ mod tests {
                 30.0
             })
         };
-        let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &hill);
+        let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&hill));
         assert!(eye.height_m >= 40.3);
     }
 }

@@ -253,6 +253,63 @@ fn flat_top_under(
         .max_by(f64::total_cmp)
 }
 
+/// How far from `from` towards `to` the first wall or roof of a building
+/// is, in metres, when the line meets one. Decks are open underneath and
+/// do not count, and a roof counts as level with the top of its walls.
+fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
+    let flat = Flat::around(from);
+    let (east, north) = flat.of(GeoPoint {
+        longitude_deg: to.longitude_rad.to_degrees(),
+        latitude_deg: to.latitude_rad.to_degrees(),
+    });
+    let up = to.height_m - from.height_m;
+    let mut nearest: Option<f64> = None;
+    let mut meet = |share: f64| {
+        if (0.0..=1.0).contains(&share) && nearest.is_none_or(|nearest| share < nearest) {
+            nearest = Some(share);
+        }
+    };
+    for building in buildings.iter().filter(|it| it.roof != Roof::Deck) {
+        let base_m = f64::from(building.base_m);
+        let top_m = base_m + f64::from(building.height_m);
+        if from.height_m.min(to.height_m) > top_m {
+            continue;
+        }
+        let corners: Vec<(f64, f64)> = building.footprint.iter().map(|at| flat.of(*at)).collect();
+        // Nothing of it is on the line when it all lies to one side.
+        let beside = |least: f64, most: f64, of: &dyn Fn(&(f64, f64)) -> f64| {
+            corners.iter().all(|at| of(at) < least) || corners.iter().all(|at| of(at) > most)
+        };
+        if beside(east.min(0.0), east.max(0.0), &|at| at.0)
+            || beside(north.min(0.0), north.max(0.0), &|at| at.1)
+        {
+            continue;
+        }
+        let next = corners.iter().cycle().skip(1);
+        for (a, b) in corners.iter().zip(next) {
+            let (along_e, along_n) = (b.0 - a.0, b.1 - a.1);
+            let across = east * along_n - north * along_e;
+            if across == 0.0 {
+                continue;
+            }
+            let share = (a.0 * along_n - a.1 * along_e) / across;
+            let on_wall = (a.0 * north - a.1 * east) / across;
+            if (0.0..=1.0).contains(&on_wall)
+                && (base_m..=top_m).contains(&(from.height_m + up * share))
+            {
+                meet(share);
+            }
+        }
+        if up != 0.0 {
+            let share = (top_m - from.height_m) / up;
+            if inside_footprint(&corners, (east * share, north * share)) {
+                meet(share);
+            }
+        }
+    }
+    nearest.map(|share| share * (east * east + north * north + up * up).sqrt())
+}
+
 /// A tree more burnt than this, 0 to 1, when it lost the last of its
 /// strength was burnt down, not knocked down.
 const BURNT_DOWN_ABOVE: f32 = 0.5;
@@ -1468,6 +1525,16 @@ impl BuiltLayer {
             .max_by(f64::total_cmp)
     }
 
+    /// How far from one place towards another the first wall or roof of the
+    /// buildings being drawn is, in metres, when one is in the way.
+    pub fn wall_between(&self, from: Geodetic, to: Geodetic) -> Option<f64> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .filter_map(|(_, drawn, _)| wall_between(&drawn.buildings, from, to))
+            .min_by(f64::total_cmp)
+    }
+
     /// The names of the shops in the tiles being drawn, over their doors.
     pub fn signs(&self) -> impl Iterator<Item = &ShopSign> {
         self.tiles
@@ -1628,6 +1695,69 @@ mod tests {
     use super::*;
     use ow_built::{GeoPoint, TreeKind};
     use ow_destruction::{Condition, ObjectKey};
+
+    #[test]
+    fn the_first_wall_or_roof_on_a_line_is_found() {
+        let flat = Flat::around(Geodetic::from_degrees(34.0, -118.5, 0.0));
+        // Places in metres east and north of a corner of a house ten metres
+        // square and six high, whose foot is at 20 m.
+        let at = |east: f64, north: f64, height_m: f64| {
+            let metres = 6_378_137.0_f64.to_radians();
+            Geodetic::from_degrees(
+                34.0 + north / metres,
+                -118.5 + east / (metres * 34.0_f64.to_radians().cos()),
+                height_m,
+            )
+        };
+        let corner = |east: f64, north: f64| {
+            let place = at(east, north, 0.0);
+            GeoPoint::new(
+                place.longitude_rad.to_degrees(),
+                place.latitude_rad.to_degrees(),
+            )
+        };
+        assert!((flat.of(corner(3.0, 4.0)).0 - 3.0).abs() < 1e-3);
+        let mut house = Building {
+            footprint: vec![
+                corner(0.0, 0.0),
+                corner(10.0, 0.0),
+                corner(10.0, 10.0),
+                corner(0.0, 10.0),
+            ],
+            base_m: 20.0,
+            height_m: 6.0,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [100; 3],
+        };
+        let along =
+            |house: &Building, from, to| wall_between(std::slice::from_ref(house), from, to);
+        // From the street into it, and from inside it out.
+        let wall = along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0));
+        assert!(wall.is_some_and(|m| (m - 2.0).abs() < 0.01), "{wall:?}");
+        let wall = along(&house, at(5.0, 3.0, 22.0), at(5.0, -5.0, 22.0));
+        assert!(wall.is_some_and(|m| (m - 3.0).abs() < 0.01), "{wall:?}");
+        // Down onto the roof from above it.
+        let roof = along(&house, at(5.0, 5.0, 28.0), at(5.0, 5.0, 24.0));
+        assert!(roof.is_some_and(|m| (m - 2.0).abs() < 0.01), "{roof:?}");
+        // Over it, beside it and short of it.
+        assert_eq!(
+            along(&house, at(5.0, -2.0, 27.0), at(5.0, 20.0, 29.0)),
+            None
+        );
+        assert_eq!(
+            along(&house, at(-1.0, -2.0, 22.0), at(-1.0, 20.0, 22.0)),
+            None
+        );
+        assert_eq!(
+            along(&house, at(5.0, -9.0, 22.0), at(5.0, -1.0, 22.0)),
+            None
+        );
+        // Under a pier's deck there is no wall.
+        house.roof = Roof::Deck;
+        assert_eq!(along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0)), None);
+    }
 
     /// Makes and places a tile, as the layer does.
     fn build(

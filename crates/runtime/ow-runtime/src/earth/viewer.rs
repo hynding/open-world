@@ -23,7 +23,7 @@ use crate::earth::{
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
-use crate::play::{Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
+use crate::play::{CameraRoom, Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
 use crate::{ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
@@ -1043,9 +1043,15 @@ impl EarthViewer {
             ahead.x.atan2(-ahead.z)
         });
         play.controls.turn_with(carried);
+        let built = self.built.as_ref();
+        let room = CameraRoom {
+            ground_m: &ground_m,
+            wall_m: &|from, to| built.and_then(|built| built.wall_between(from, to)),
+            elapsed_s: context.elapsed_seconds,
+        };
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
-                .view(&followed.transform, status.activity, &ground_m);
+                .view(&followed.transform, status.activity, &room);
         if status.shaking_m_s > 0.0 && !context.settings.steady {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
