@@ -919,7 +919,7 @@ impl Making {
 }
 
 /// What takes time about a built tile, in the order it is done. Each should
-/// take a few milliseconds at most, since a page does one at a time.
+/// take a few milliseconds at most, since a page cannot stop one halfway.
 const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
     |making| {
         making.lights = street_lights(&making.tile);
@@ -1272,15 +1272,7 @@ impl BuiltLayer {
             return false;
         };
         self.looking = None;
-        let mut look = match steps::outcome(output) {
-            Some(Step::More(rest)) => {
-                let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, rest);
-                self.looking = Some((wanted, job));
-                return false;
-            }
-            Some(Step::Done(look)) => Some(look),
-            None => return false,
-        };
+        let mut look = steps::outcome(output);
         let mut done = false;
         self.tiles.rework(|content, id, drawn, shown| {
             if id == wanted

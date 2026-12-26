@@ -222,8 +222,8 @@ pub(crate) struct TileLayer<C: TileContent> {
     /// Tiles whose bytes have come and are not being made yet, each with
     /// its priority.
     arrived: VecDeque<(TileId, f32, Vec<u8>)>,
-    /// The jobs that are making tiles, each with how urgent it is.
-    making: HashMap<TaskId, (TileId, f32)>,
+    /// The jobs that are making tiles.
+    making: HashMap<TaskId, TileId>,
     /// Tiles that have been made, or could not be, in the order they were
     /// finished.
     made: VecDeque<(TileId, Result<C::Made, String>)>,
@@ -451,34 +451,18 @@ impl<C: TileContent> TileLayer<C> {
             };
             begun_bytes = begun_bytes.saturating_add(bytes.len());
             let make = self.content.maker(ports, id);
-            self.go_on(ports, id, priority, Box::new(move || make(&bytes)));
+            let rest: Rest<Result<C::Made, String>> = Box::new(move || make(&bytes));
+            let job = steps::spawn(ports.task.as_mut(), priority, rest);
+            self.making.insert(job, id);
         }
-    }
-
-    /// Has the next of what makes a tile done.
-    fn go_on(
-        &mut self,
-        ports: &mut ClientPorts,
-        id: TileId,
-        priority: f32,
-        rest: Rest<Result<C::Made, String>>,
-    ) {
-        let job = steps::spawn(ports.task.as_mut(), priority, rest);
-        self.making.insert(job, (id, priority));
     }
 
     /// Takes the finished jobs that are this layer's.
     fn take_made(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox) {
         inbox.collect_jobs(ports);
-        while let Some(((id, priority), output)) = inbox.take_job(|job| self.making.remove(&job)) {
-            let made = match steps::outcome(output) {
-                Some(Step::More(rest)) => {
-                    self.go_on(ports, id, priority, rest);
-                    continue;
-                }
-                Some(Step::Done(made)) => made,
-                None => Err("the job that was making it failed".to_owned()),
-            };
+        while let Some((id, output)) = inbox.take_job(|job| self.making.remove(&job)) {
+            let made = steps::outcome(output)
+                .unwrap_or_else(|| Err("the job that was making it failed".to_owned()));
             self.made.push_back((id, made));
         }
     }
@@ -546,7 +530,7 @@ impl<C: TileContent> TileLayer<C> {
                 ports.geodata.cancel(request);
             }
             self.arrived.retain(|(arrived, _, _)| arrived != id);
-            self.making.retain(|_, (making, _)| making != id);
+            self.making.retain(|_, making| making != id);
             self.made.retain(|(made, _)| made != id);
         }
         for (id, priority) in &update.requests {

@@ -387,15 +387,8 @@ impl<T: Collidable> Layer<T> {
                 finished.push((job, output));
                 continue;
             };
-            let made = match steps::outcome(output) {
-                Some(Step::More(rest)) => {
-                    let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
-                    self.making.insert(job, id);
-                    continue;
-                }
-                Some(Step::Done(made)) => made,
-                None => Err("the job that was making it failed".to_owned()),
-            };
+            let made = steps::outcome(output)
+                .unwrap_or_else(|| Err("the job that was making it failed".to_owned()));
             self.made.push_back((id, made));
         }
         let beside = how == MakeTiles::AsTheyCome && !ports.task.capabilities().runs_inline;
