@@ -1357,7 +1357,10 @@ impl EarthViewer {
                 trees,
                 lamps,
             };
-            self.small.look(eye, seconds, haunts);
+            let terrain = self.terrain.as_ref();
+            let ground_m =
+                |latitude, longitude| terrain.and_then(|t| t.ground_height_m(latitude, longitude));
+            self.small.look(eye, seconds, haunts, &ground_m);
         }
         let entities = context.snapshot.entities.iter();
         let near: Vec<DVec3> = entities

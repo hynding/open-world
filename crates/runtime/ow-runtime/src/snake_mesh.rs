@@ -6,9 +6,9 @@ use std::f32::consts::TAU;
 
 /// How many corners a ring of the body has, and how many rings there are.
 const SIDES: usize = 7;
-const RINGS: usize = 44;
+const RINGS: usize = 96;
 /// How many dark bands it has from head to tail.
-const BANDS: f32 = 15.0;
+const BANDS: f32 = 13.0;
 /// How many times it goes round when coiled up.
 const TURNS: f32 = 2.75;
 /// The share of the body that is coiled, the rest of it being the neck.

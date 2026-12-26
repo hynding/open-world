@@ -26,4 +26,4 @@ every player would cost more than everything else that is sent.
 
 - Bees and flies are too small to see and are left out.
 - A replay does not hold the small ones, and shows them wherever the clock puts them.
-- Play messages stay at version 41, which has not been published before this.
+- Play messages go to version 42 for the two shapes a snake has.

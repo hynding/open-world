@@ -40,6 +40,8 @@ const UNDER_LAMP_M: f64 = 0.55;
 const OVER_PLANT_M: f64 = 0.03;
 /// How far outside the leaves of its plant a lizard lies, in metres.
 const LIZARD_OUT_M: f64 = 0.25;
+/// Over how far the slope of the ground under a lizard is taken, in metres.
+const SLOPE_OVER_M: f64 = 0.3;
 /// Mixed into a number, so that each use of it draws other lots.
 const SALT: u64 = 0x736d_616c_6c21;
 
@@ -65,6 +67,9 @@ pub(crate) struct Home {
     /// In Earth-centred metres.
     pub(crate) at: DVec3,
     pub(crate) seed: u64,
+    /// How the ground there rises to the east and to the north, as metres up for each
+    /// metre along. What flies has no use for it.
+    pub(crate) rises: (f64, f64),
 }
 
 /// A lot between 0 and 1 for a number, and a seed.
@@ -112,6 +117,7 @@ pub(crate) fn home_at_plant(plant: &Plant, number: u64) -> Option<Home> {
         kind,
         at: at.to_ecef(),
         seed,
+        rises: (0.0, 0.0),
     })
 }
 
@@ -136,6 +142,7 @@ fn homes_at_tree(foot: DVec3) -> impl Iterator<Item = Home> {
             },
             at: foot + up * (TREE_HEIGHT_M.0 + (TREE_HEIGHT_M.1 - TREE_HEIGHT_M.0) * share),
             seed,
+            rises: (0.0, 0.0),
         }
     })
 }
@@ -149,6 +156,28 @@ fn homes_at_lamp(lamp: DVec3) -> impl Iterator<Item = Home> {
         kind: Small::Moth,
         at: lamp + under,
         seed: seed.wrapping_add(which),
+        rises: (0.0, 0.0),
+    })
+}
+
+/// The same home on the ground as `ground_m` has it, for what lies there.
+fn on_ground(home: Home, ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> Option<Home> {
+    if home.kind != Small::Lizard {
+        return Some(home);
+    }
+    let place = Geodetic::from_ecef(home.at);
+    let (latitude, longitude) = (place.latitude_rad, place.longitude_rad);
+    let step_rad = SLOPE_OVER_M / ow_geo::MEAN_RADIUS_M;
+    let height_m = ground_m(latitude, longitude)?;
+    let east_m = ground_m(latitude, longitude + step_rad / latitude.cos().max(0.01))?;
+    let north_m = ground_m(latitude + step_rad, longitude)?;
+    Some(Home {
+        at: Geodetic { height_m, ..place }.to_ecef(),
+        rises: (
+            (east_m - height_m) / SLOPE_OVER_M,
+            (north_m - height_m) / SLOPE_OVER_M,
+        ),
+        ..home
     })
 }
 
@@ -191,6 +220,18 @@ impl Axes {
             ahead: Vec3::new(sin, 0.0, -cos),
             up: Vec3::Y,
             right: Vec3::new(cos, 0.0, sin),
+        }
+    }
+
+    /// The same on ground that rises so to the east and to the north.
+    fn lying_on(self, (east, north): (f64, f64)) -> Self {
+        let up = Vec3::new(-east as f32, 1.0, north as f32).normalize_or(Vec3::Y);
+        let ahead = (self.ahead - up * self.ahead.dot(up)).normalize_or(self.ahead);
+        Self {
+            ahead,
+            up,
+            right: ahead.cross(up),
+            ..self
         }
     }
 
@@ -376,8 +417,15 @@ impl SmallLife {
         })
     }
 
-    /// Takes in what has something living by it round `eye`.
-    pub(crate) fn look(&mut self, eye: DVec3, seconds: f64, haunts: Haunts) {
+    /// Takes in what has something living by it round `eye`, on ground as high as
+    /// `ground_m` says for a latitude and a longitude in radians.
+    pub(crate) fn look(
+        &mut self,
+        eye: DVec3,
+        seconds: f64,
+        haunts: Haunts,
+        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+    ) {
         self.looked = Some((eye, seconds));
         let trees = haunts.trees.into_iter().flat_map(homes_at_tree);
         let lamps = haunts.lamps.into_iter().flat_map(homes_at_lamp);
@@ -386,6 +434,8 @@ impl SmallLife {
             .into_iter()
             .chain(trees)
             .chain(lamps)
+            .filter(|home| home.at.distance(eye) < SEEN_WITHIN_M * 1.2)
+            .filter_map(|home| on_ground(home, ground_m))
             .map(|home| (home.at.distance(eye), home))
             .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
             .collect();
@@ -446,6 +496,7 @@ impl SmallLife {
             } else {
                 lizard_push(home.seed, seconds)
             };
+            axes = axes.lying_on(home.rises);
             axes.at += axes.ahead * ran_m as f32;
             push_lizard(&mut mesh, &axes, pushed as f32);
             count += 1;
@@ -513,6 +564,7 @@ mod tests {
             kind: Small::Lizard,
             at: Geodetic::from_degrees(34.05, -118.55, 200.0).to_ecef(),
             seed: 7,
+            rises: (0.0, 0.0),
         }
     }
 
@@ -530,7 +582,8 @@ mod tests {
         let mut life = SmallLife::default();
         let home = lizard();
         let mut count = |seconds: f64, people: &[DVec3]| {
-            life.look(home.at, seconds, haunts(vec![home], Vec::new()));
+            let ground_m = |_: f64, _: f64| Some(200.0);
+            life.look(home.at, seconds, haunts(vec![home], Vec::new()), &ground_m);
             life.update(&mut ports, &NOON, seconds, people);
             life.count()
         };
@@ -546,7 +599,7 @@ mod tests {
         let mut ports = ClientPorts::null();
         let mut life = SmallLife::default();
         let lamp = lizard().at;
-        life.look(lamp, 0.0, haunts(Vec::new(), vec![lamp]));
+        life.look(lamp, 0.0, haunts(Vec::new(), vec![lamp]), &|_, _| None);
         life.update(&mut ports, &NOON, 0.0, &[]);
         assert_eq!(life.count(), 0);
         let night = Outdoors {

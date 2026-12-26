@@ -14,7 +14,7 @@ use ow_built::RoadKind;
 use ow_character::Mode;
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, Vec3, wrap_angle};
+use ow_math::{DVec3, Quat, SeededRng, Transform, Vec3, wrap_angle};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_wildlife::{Snake, SnakeMood, SnakeRules};
@@ -34,7 +34,7 @@ const PATH_WITHIN_M: f64 = 140.0;
 /// How far they stay from buildings, in metres, and how steep the ground may be, as
 /// metres up for each metre along.
 const CLEAR_M: f64 = 25.0;
-const STEEPEST: f64 = 0.6;
+const STEEPEST: f64 = 0.45;
 /// How high over the sea they live, in metres.
 const OVER_SEA_M: f64 = 8.0;
 /// How far one crawls off before it is under a bush, in metres.
@@ -160,6 +160,29 @@ impl PlayServer {
         (is_gentle && is_wild).then_some(place)
     }
 
+    /// How one lies at a place with its head toward a compass direction in radians:
+    /// flat on the ground, however that slopes.
+    fn lying_at(&self, place: Geodetic, heading_rad: f64) -> Transform {
+        let frame = LocalFrame::at(place);
+        let rises = |way: DVec3| {
+            let height_at = |at: DVec3| {
+                let there = Geodetic::from_ecef(frame.to_world(at));
+                self.ground
+                    .height_m(there.latitude_rad, there.longitude_rad)
+            };
+            let half = way * (f64::from(STRETCHED_M.z) * 0.5);
+            match (height_at(half), height_at(half * -1.0)) {
+                (Some(there), Some(back)) => ((there - back) / f64::from(STRETCHED_M.z)).atan(),
+                _ => 0.0,
+            }
+        };
+        let (sin, cos) = heading_rad.sin_cos();
+        let pitch_rad = rises(DVec3::new(sin, 0.0, -cos));
+        let roll_rad = rises(DVec3::new(cos, 0.0, sin));
+        let level = beast_transform(place, heading_rad, pitch_rad);
+        level.with_rotation(level.rotation * Quat::from_rotation_z(roll_rad as f32))
+    }
+
     fn look_for_snakes(&mut self, players: &[Geodetic], context: &mut ServerContext<'_>) {
         let air_c = self.weather.temperature_c;
         let rules = self.snakes.rules;
@@ -209,7 +232,7 @@ impl PlayServer {
             let snake = Snake::default();
             let (entity, _) = spawn_replicated(
                 context.world,
-                beast_transform(place, heading_rad, 0.0),
+                self.lying_at(place, heading_rad),
                 look_of(snake.mood()),
             );
             context.ports.telemetry.log(
@@ -327,7 +350,7 @@ impl PlayServer {
                 };
             }
             if let Some(shown) = context.world.get_mut(one.entity) {
-                *shown = beast_transform(one.place, one.heading_rad, 0.0);
+                *shown = self.lying_at(one.place, one.heading_rad);
             }
             true
         });
