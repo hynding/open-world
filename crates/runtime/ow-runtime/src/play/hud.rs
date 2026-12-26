@@ -38,7 +38,7 @@ const WAY: [u8; 4] = [40, 210, 255, 255];
 const GLYPH_WIDTH_SHARE: f32 = 0.58;
 /// How much room there is right of the middle for what the player is told, before the
 /// time and the weather, in logical pixels.
-const TOLD_ROOM_PX: f32 = 350.0;
+const TOLD_ROOM_PX: f32 = 320.0;
 /// How far down the screen what is told, the money and the time and weather reach, in
 /// logical pixels. No name in the world is written there.
 pub(crate) const TOP_LINES_PX: f32 = 2.0 * MARGIN_PX + 2.0 * TEXT_PX + 4.0;
