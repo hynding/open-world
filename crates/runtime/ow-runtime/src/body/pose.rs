@@ -92,6 +92,8 @@ pub(crate) struct Pose {
     pub(crate) hips_up_m: Option<f32>,
 }
 
+/// The right arm of someone under an umbrella.
+const UNDER_UMBRELLA: Arm = (0.3, 0.1, 1.9, 0.0);
 /// How far a swimmer goes with one stroke of each arm, in metres.
 pub(crate) const STROKES_M: f32 = 1.9;
 /// How many times each leg kicks meanwhile.
@@ -697,6 +699,17 @@ impl Pose {
         self
     }
 
+    /// The same with the right hand before the shoulder, at the stick of an umbrella.
+    pub(crate) fn under_umbrella(mut self) -> Self {
+        let side = &mut self.sides[1];
+        side.shoulder_rad = UNDER_UMBRELLA.0;
+        side.out_rad = UNDER_UMBRELLA.1;
+        side.elbow_rad = UNDER_UMBRELLA.2;
+        side.in_rad = UNDER_UMBRELLA.3;
+        self.twists_rad = 0.0;
+        self
+    }
+
     /// Part of the way from this pose to another.
     pub(crate) fn toward(&self, to: &Self, share: f32) -> Self {
         let hips = (self.hips_up_m, to.hips_up_m);
@@ -864,6 +877,7 @@ pub(crate) fn sits_lower_m(height_m: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::mesh::STICK;
     use super::*;
 
     #[test]
@@ -911,6 +925,17 @@ mod tests {
         for hand in [up, down] {
             assert!((0.05..0.2).contains(&hand.x) && (-0.27..-0.2).contains(&hand.z));
         }
+    }
+
+    #[test]
+    fn who_is_under_an_umbrella_has_a_hand_at_its_stick() {
+        let frames = Frames::of(&Pose::walking(1.4, 1.0).under_umbrella());
+        let (hips, trunk) = frames.at(Joint::Chest);
+        let hand = trunk.inverse().rotate(frames.hand() - hips);
+        let (low, high) = STICK;
+        let along = (high - low).normalize_or(Vec3::Y);
+        let on_stick = low + along * (hand - low).dot(along).max(0.0);
+        assert!((hand - on_stick).length() < 0.04, "{hand:?} {on_stick:?}");
     }
 
     fn soles(pose: &Pose) -> [Vec3; 2] {

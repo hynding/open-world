@@ -30,6 +30,11 @@ const TORCHES_AT_MOST: usize = 6;
 /// How many steps there are of each channel of a breaking wave's colour, so
 /// that one that whitens as it runs in needs few meshes.
 const WATER_STEPS: f32 = 40.0;
+/// Umbrellas go up when it rains harder than the second of these, and down when it rains
+/// less than the first, in millimetres an hour.
+const UMBRELLAS_MM_H: (f64, f64) = (0.1, 0.3);
+/// Whoever has gone this far is out for a walk, in metres.
+const WALKED_M: f64 = 1.5;
 /// How far a helicopter's rotor turns in one tick, in radians: about 400
 /// turns a minute at 60 ticks a second.
 const ROTOR_TURN_RAD: f64 = 0.7;
@@ -37,6 +42,8 @@ const ROTOR_TURN_RAD: f64 = 0.7;
 struct Drawn {
     instance: InstanceHandle,
     appearance: Appearance,
+    /// Whether it is a person under an umbrella.
+    is_under_umbrella: bool,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
     /// The part of it that turns: the rotor of a helicopter or the sail of a
@@ -84,6 +91,38 @@ pub struct Presenter {
     wind_from_rad: f64,
     /// The people near enough to be drawn limb by limb.
     people: People,
+    umbrellas: Umbrellas,
+}
+
+/// Who has an umbrella up.
+#[derive(Default)]
+struct Umbrellas {
+    is_raining: bool,
+    /// Who the player is, who has none up.
+    own: Option<NetId>,
+    /// Where each person was first seen since it began to rain, and whether they have
+    /// walked since. Whoever stands still may stand under a roof.
+    seen: BTreeMap<NetId, (DVec3, bool)>,
+}
+
+impl Umbrellas {
+    /// Whether someone who is in a snapshot, and holds something or does not, has one up.
+    fn over(&mut self, entity: &ReplicatedEntity, holds: bool) -> bool {
+        let walks = matches!(
+            entity.appearance,
+            Appearance::Figure {
+                kind: StandIn::Person,
+                ..
+            }
+        );
+        if !walks || !self.is_raining || self.own == Some(entity.id) {
+            return false;
+        }
+        let at = entity.transform.translation;
+        let (from, walked) = self.seen.entry(entity.id).or_insert((at, false));
+        *walked |= from.distance(at) > WALKED_M;
+        *walked && !holds && Looks::of(entity.id.0).has_umbrella()
+    }
 }
 
 impl Presenter {
@@ -96,6 +135,18 @@ impl Presenter {
     /// the sails to be set by.
     pub fn blow_from(&mut self, wind_from_rad: f64) {
         self.wind_from_rad = wind_from_rad;
+    }
+
+    /// Says how hard it rains, in millimetres an hour, and who the player is, for the
+    /// umbrellas of everybody else.
+    pub fn rain_on(&mut self, rain_mm_h: f64, own: Option<NetId>) {
+        let (down, up) = UMBRELLAS_MM_H;
+        let umbrellas = &mut self.umbrellas;
+        umbrellas.own = own;
+        umbrellas.is_raining = rain_mm_h > if umbrellas.is_raining { down } else { up };
+        if !umbrellas.is_raining {
+            umbrellas.seen.clear();
+        }
     }
 
     /// Says where the scene is looked at from, and how many seconds after
@@ -158,7 +209,11 @@ impl Presenter {
     /// What to draw for an appearance: a shape, the scale to draw it at and
     /// its material colour. Models are drawn as a placeholder box until
     /// model loading arrives.
-    fn look(entity: &ReplicatedEntity, snapshot: &Snapshot) -> Option<(Shape, Vec3, [f32; 4])> {
+    fn look(
+        entity: &ReplicatedEntity,
+        umbrella: bool,
+        snapshot: &Snapshot,
+    ) -> Option<(Shape, Vec3, [f32; 4])> {
         match &entity.appearance {
             Appearance::Hidden => None,
             Appearance::Primitive { shape, size, color }
@@ -199,7 +254,8 @@ impl Presenter {
                     Shape::Figure {
                         kind: *kind,
                         key,
-                        looks: looks_of(entity, *kind, snapshot),
+                        looks: looks_of(entity, *kind, snapshot)
+                            .map(|looks| looks.under_umbrella(umbrella)),
                     },
                     Vec3::ONE,
                     FIGURE_MATERIAL,
@@ -334,7 +390,7 @@ impl Presenter {
     fn walks(
         &mut self,
         entity: &ReplicatedEntity,
-        carries: bool,
+        (carries, umbrella): (bool, bool),
         mounts: &[Mounted],
         render: &mut dyn RenderPort,
     ) -> Result<bool, RenderError> {
@@ -367,6 +423,7 @@ impl Presenter {
                 drop_m: *ground_drop,
                 shirt: *color,
                 carries,
+                umbrella,
                 mount: mount_of(entity, *kind, mounts),
             },
             _ => {
@@ -420,6 +477,7 @@ impl Presenter {
             .collect();
         for id in gone {
             self.remove(id, render)?;
+            self.umbrellas.seen.remove(&id);
         }
         // Whoever has something in their hand holds that arm still.
         let holders: BTreeSet<NetId> = snapshot
@@ -436,10 +494,12 @@ impl Presenter {
             .collect();
         let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
         for entity in &snapshot.entities {
-            if self.walks(entity, holders.contains(&entity.id), &mounts, render)? {
+            let holds = holders.contains(&entity.id);
+            let umbrella = self.umbrellas.over(entity, holds);
+            if self.walks(entity, (holds, umbrella), &mounts, render)? {
                 continue;
             }
-            let Some((shape, size, color)) = Self::look(entity, snapshot) else {
+            let Some((shape, size, color)) = Self::look(entity, umbrella, snapshot) else {
                 self.remove(entity.id, render)?;
                 continue;
             };
@@ -449,6 +509,7 @@ impl Presenter {
             };
             if let Some(drawn) = self.drawn.get_mut(&entity.id)
                 && drawn.appearance == entity.appearance
+                && drawn.is_under_umbrella == umbrella
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
@@ -470,6 +531,7 @@ impl Presenter {
                 Drawn {
                     instance,
                     appearance: entity.appearance.clone(),
+                    is_under_umbrella: umbrella,
                     light: None,
                     turning: None,
                     turned_rad: 0.0,
@@ -821,5 +883,53 @@ mod tests {
             )
             .unwrap();
         assert_eq!(render.stats().instances, 1);
+    }
+
+    #[test]
+    fn whoever_walks_in_the_rain_puts_an_umbrella_up() {
+        let person = |id: u64, x: f64| {
+            let look = Appearance::Figure {
+                kind: StandIn::Person,
+                size: Vec3::new(0.5, 1.8, 0.3),
+                color: [0.6, 0.2, 0.2, 1.0],
+                ground_drop: 0.0,
+            };
+            entity(id, x, look)
+        };
+        let mut owners = (1..40).filter(|id| Looks::of(*id).has_umbrella());
+        let (own, walker, keeper) = (
+            owners.next().unwrap(),
+            owners.next().unwrap(),
+            owners.next().unwrap(),
+        );
+        let mut render = NullRender::new();
+        let mut presenter = Presenter::new();
+        let mut ups = |rain_mm_h: f64, x: f64, eye: Option<DVec3>| {
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![person(own, x), person(walker, x), person(keeper, 0.0)],
+            };
+            presenter.rain_on(rain_mm_h, Some(NetId(own)));
+            presenter.look_from(eye, 0.1);
+            presenter.sync(&snapshot, &mut render).unwrap();
+            let near = presenter.people.ids().len();
+            let instances = render.stats().instances;
+            let far = presenter
+                .drawn
+                .values()
+                .filter(|drawn| drawn.is_under_umbrella);
+            (far.count(), instances - near * 14)
+        };
+        assert_eq!(ups(0.0, 0.0, None), (0, 3));
+        assert_eq!(ups(2.0, 0.0, None), (0, 3), "nobody has walked yet");
+        assert_eq!(
+            ups(2.0, 3.0, None),
+            (1, 3),
+            "only who walks and is no player"
+        );
+        // From near by it is a part of its own.
+        assert_eq!(ups(2.0, 3.0, Some(DVec3::ZERO)), (0, 1));
+        assert_eq!(ups(0.2, 3.0, Some(DVec3::ZERO)), (0, 1), "a lull");
+        assert_eq!(ups(0.0, 3.0, Some(DVec3::ZERO)), (0, 0));
     }
 }

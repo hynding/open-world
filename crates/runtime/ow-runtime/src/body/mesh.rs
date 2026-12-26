@@ -70,6 +70,16 @@ const TROUSERS: [[f32; 3]; 6] = [
     [0.12, 0.12, 0.13],
     [0.09, 0.1, 0.06],
 ];
+const UMBRELLAS: [[f32; 3]; 6] = [
+    [0.02, 0.02, 0.022],
+    [0.02, 0.02, 0.022],
+    [0.02, 0.035, 0.1],
+    [0.32, 0.03, 0.04],
+    [0.03, 0.14, 0.09],
+    [0.5, 0.33, 0.04],
+];
+/// Of so many people, one leaves home without an umbrella.
+const GOES_WITHOUT_ONE_IN: u8 = 3;
 /// Whoever wears a shirt whose luminance is below this, as the police do, wears trousers
 /// of the same cloth.
 const UNIFORM_BELOW: f32 = 0.13;
@@ -83,6 +93,9 @@ pub(crate) struct Looks {
     long_hair: bool,
     helmet: bool,
     guitar: bool,
+    /// Which umbrella they own, and whether it is up.
+    umbrella: u8,
+    is_under_umbrella: bool,
 }
 
 impl Looks {
@@ -112,6 +125,8 @@ impl Looks {
             long_hair: pick(5) < 2,
             helmet: false,
             guitar: false,
+            umbrella: pick(UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN)) as u8,
+            is_under_umbrella: false,
         }
     }
 
@@ -123,6 +138,24 @@ impl Looks {
     /// The same person with a guitar, or without.
     pub(crate) fn with_guitar(self, guitar: bool) -> Self {
         Self { guitar, ..self }
+    }
+
+    /// Whether they have an umbrella with them.
+    pub(crate) fn has_umbrella(&self) -> bool {
+        !self.umbrella.is_multiple_of(GOES_WITHOUT_ONE_IN)
+    }
+
+    /// The same person with their umbrella up, or down and out of sight.
+    pub(crate) fn under_umbrella(self, is_under_umbrella: bool) -> Self {
+        Self {
+            is_under_umbrella,
+            ..self
+        }
+    }
+
+    /// Whether their umbrella is up.
+    pub(crate) fn is_under_umbrella(&self) -> bool {
+        self.is_under_umbrella
     }
 
     /// The colour of a kind of cloth, or of what is not covered by any, for
@@ -138,6 +171,7 @@ impl Looks {
             Cloth::Skin => of(&SKINS, self.skin),
             Cloth::Hair => of(&HAIRS, self.hair),
             Cloth::Helmet => of(&HELMETS, (self.hair + self.trousers) % HELMETS.len() as u8),
+            Cloth::Umbrella => of(&UMBRELLAS, self.umbrella / GOES_WITHOUT_ONE_IN),
             Cloth::Trousers if luminance(shirt) < UNIFORM_BELOW => {
                 [shirt[0] * 0.7, shirt[1] * 0.7, shirt[2] * 0.7, shirt[3]]
             }
@@ -159,6 +193,7 @@ pub(crate) enum Cloth {
     Skin,
     Hair,
     Helmet,
+    Umbrella,
     /// Nothing of theirs: it has colours of its own.
     Own,
 }
@@ -178,6 +213,7 @@ pub(crate) enum Part {
     Shin,
     Shoe,
     Guitar,
+    Umbrella,
 }
 
 impl Part {
@@ -190,6 +226,7 @@ impl Part {
             Self::Hair | Self::LongHair => Cloth::Hair,
             Self::Helmet => Cloth::Helmet,
             Self::Guitar => Cloth::Own,
+            Self::Umbrella => Cloth::Umbrella,
         }
     }
 
@@ -220,6 +257,11 @@ impl Part {
         ]
         .into_iter()
         .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
+        .chain(
+            looks
+                .is_under_umbrella
+                .then_some((Self::Umbrella, Joint::Chest)),
+        )
     }
 
     /// The part itself, white where the material colours it.
@@ -357,6 +399,7 @@ impl Part {
             ),
             Self::Shoe => push_shoe(&mut mesh),
             Self::Guitar => push_guitar(&mut mesh),
+            Self::Umbrella => push_umbrella(&mut mesh),
             Self::Shin => {
                 push_tube(
                     &mut mesh,
@@ -448,6 +491,62 @@ fn push_guitar(mesh: &mut MeshData) {
     own.uvs.resize(own.positions.len(), [0.0, 0.0]);
     let turned = Quat::from_rotation_y(-GUITAR_AHEAD_RAD) * Quat::from_rotation_z(-GUITAR_UP_RAD);
     add(mesh, &own, (GUITAR_AT, turned), Vec3::ONE, WHITE);
+}
+
+/// The lower end of an umbrella's stick, in the hand, and the upper, from between the
+/// hips, in metres.
+pub(crate) const STICK: (Vec3, Vec3) = (Vec3::new(0.19, 0.34, -0.37), Vec3::new(0.07, 1.16, -0.1));
+/// How thick the stick is, in metres.
+const STICK_M: f32 = 0.014;
+/// The rings of its cloth from the top out: how wide each is and how far below the top.
+const CLOTH_RINGS_M: [(f32, f32); 3] = [(0.21, 0.035), (0.39, 0.11), (0.54, 0.24)];
+/// How many ribs it has, and how bright the cloth is from below.
+const RIBS: usize = 8;
+const FROM_BELOW: f32 = 0.6;
+const STEEL: [f32; 4] = [0.4, 0.4, 0.42, 1.0];
+
+/// An umbrella over the head of whoever holds it.
+fn push_umbrella(mesh: &mut MeshData) {
+    let (hand, top) = STICK;
+    let along = top - hand;
+    let way = along.normalize_or(Vec3::Y);
+    let turned = Quat::from_rotation_z((-way.x).atan2(way.y)) * Quat::from_rotation_x(way.z.asin());
+    let mut own = MeshData::default();
+    let stick = Vec3::new(STICK_M, along.length(), STICK_M);
+    push_box(&mut own, Vec3::new(0.0, -stick.y * 0.5, 0.0), stick, STEEL);
+    own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    let place = |ring: usize, rib: usize| {
+        let Some((wide_m, down_m)) = ring.checked_sub(1).and_then(|r| CLOTH_RINGS_M.get(r)) else {
+            return Vec3::ZERO;
+        };
+        let (sin, cos) = (rib as f32 / RIBS as f32 * TAU).sin_cos();
+        Vec3::new(cos * wide_m, -down_m, sin * wide_m)
+    };
+    let mut face = |corners: [Vec3; 3]| {
+        let [a, b, c] = corners;
+        let Some(normal) = (b - a).cross(c - a).try_normalize() else {
+            return;
+        };
+        for (corners, normal, light) in [([a, b, c], normal, 1.0), ([a, c, b], -normal, FROM_BELOW)]
+        {
+            for corner in corners {
+                own.indices.push(own.positions.len() as u32);
+                own.positions.push(corner.to_array());
+                own.normals.push(normal.to_array());
+                own.uvs.push([0.0, 0.0]);
+                own.colors.push([light, light, light, 1.0]);
+            }
+        }
+    };
+    for rib in 0..RIBS {
+        for ring in 0..CLOTH_RINGS_M.len() {
+            let [a, b] = [rib, rib + 1].map(|rib| place(ring, rib));
+            let [c, d] = [rib, rib + 1].map(|rib| place(ring + 1, rib));
+            face([a, b, d]);
+            face([a, d, c]);
+        }
+    }
+    add(mesh, &own, (top, turned), Vec3::ONE, WHITE);
 }
 
 /// How much a helmet stands out from the skull.
@@ -724,7 +823,7 @@ mod tests {
 
     #[test]
     fn every_part_is_whole_and_faces_outwards() {
-        for (part, _) in Part::all(Looks::of(1).with_guitar(true))
+        for (part, _) in Part::all(Looks::of(1).with_guitar(true).under_umbrella(true))
             .chain([(Part::Hair, Joint::Neck), (Part::LongHair, Joint::Neck)])
         {
             let mesh = part.mesh();

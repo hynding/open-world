@@ -47,6 +47,8 @@ pub(crate) struct Body {
     pub(crate) shirt: [f32; 4],
     /// Whether they have something in their right hand.
     pub(crate) carries: bool,
+    /// Whether they hold their umbrella over them.
+    pub(crate) umbrella: bool,
     /// What they steer by its bars, if they sit on such a thing.
     pub(crate) mount: Option<Mount>,
 }
@@ -127,11 +129,12 @@ impl People {
         let plays = |body: &Body| body.kind == StandIn::Strumming;
         let looks = Looks::of(id.0)
             .in_helmet(body.mount.is_some())
-            .with_guitar(plays(&body));
-        let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body));
+            .with_guitar(plays(&body))
+            .under_umbrella(body.umbrella);
+        let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body), body.umbrella);
         let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
         if dressed.is_some_and(|dressed| dressed != wears(&body)) {
-            // Another shirt is another material, and a helmet or a guitar another part: they are
+            // Another shirt is another material, and a helmet, a guitar or an umbrella another part: they are
             // drawn afresh, in the pose they were in.
             let Some(mut drawn) = self.drawn.remove(&id) else {
                 return Ok(());
@@ -221,6 +224,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         Pose::walking(speed_m_s, turns_rad)
     };
     match body.kind {
+        StandIn::Person if body.umbrella => walks.under_umbrella(),
         StandIn::Person if body.carries => walks.carrying(),
         StandIn::Person => walks,
         StandIn::Guarding => walks.guarding(),
@@ -284,6 +288,7 @@ impl Drawn {
         }
         let changes = body.kind != self.body.kind
             || body.carries != self.body.carries
+            || body.umbrella != self.body.umbrella
             || body.mount != self.body.mount;
         if changes {
             self.left = self.pose;
@@ -321,6 +326,7 @@ mod tests {
             drop_m: 0.0,
             shirt: [0.7, 0.2, 0.2, 1.0],
             carries: false,
+            umbrella: false,
             mount: None,
         }
     }

@@ -775,6 +775,8 @@ impl Client {
         let span = self.ports.telemetry.begin_span("client.present");
         if let Some(status) = &self.status {
             self.presenter.blow_from(status.weather.wind_from_rad());
+            self.presenter
+                .rain_on(status.weather.rain_mm_h, status.follow);
         }
         // The camera is never far from what it follows.
         let eye = self

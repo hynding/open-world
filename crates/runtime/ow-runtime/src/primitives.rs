@@ -755,7 +755,11 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Hosing
         | StandIn::Swimming => {
             let looks = looks.with_guitar(kind == StandIn::Strumming);
-            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
+            let mut pose = Pose::of(kind);
+            if looks.is_under_umbrella() {
+                pose = pose.under_umbrella();
+            }
+            body_mesh(&mut mesh, h, floor, color, looks, &pose);
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
