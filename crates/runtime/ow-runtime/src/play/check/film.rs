@@ -19,6 +19,9 @@ const UP_WITHIN_S: u32 = 10;
 const TAKE_S: f64 = 4.0;
 const PAYS_DOLLARS: f64 = 50.0;
 
+/// Where the way from the start to the path behind is clear of the shop, in metres east.
+const CLEAR_OF_SHOP_EAST_M: f64 = 25.0;
+
 /// What the check of a film crew measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FilmReport {
@@ -95,9 +98,10 @@ pub fn check_film(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FilmRepo
     )?;
     let (east_m, north_m) = set_at(&session).ok_or("nothing of the crew is there")?;
 
-    // From beside the set to its middle, round the lamps and the camera.
+    // Behind the shop first, then from beside the set to its middle, round the lamps and the camera.
     let ahead = (BACK_PATH_NORTH_M - north_m).signum();
     for (going, to) in [
+        ("round the shop", (CLEAR_OF_SHOP_EAST_M, BACK_PATH_NORTH_M)),
         ("along the path", (east_m - 1.9, BACK_PATH_NORTH_M)),
         ("onto the set", (east_m - 1.9, north_m + ahead * 0.6)),
         ("before the wall", (east_m, north_m + ahead * 0.4)),
