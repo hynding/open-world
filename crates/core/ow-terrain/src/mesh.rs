@@ -1,6 +1,7 @@
 //! Turning a terrain tile into a mesh on the curved Earth.
 
 use crate::TerrainTile;
+use crate::cut::cut_openings;
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 
@@ -108,6 +109,7 @@ pub fn build_mesh(tile: &TerrainTile, skirt_m: f64, exaggeration: f64) -> Terrai
             mesh.indices.extend([a, b, c, a, c, d]);
         }
     }
+    cut_openings(&mut mesh, tile);
     if skirt_m > 0.0 {
         mesh.add_skirts(side, skirt_m);
     }

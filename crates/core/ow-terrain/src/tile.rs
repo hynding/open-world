@@ -1,11 +1,17 @@
 //! The terrain tile and its file format.
 
+use crate::basin::{Basin, Footing, Site};
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
-/// The version of the terrain tile file format this crate writes.
-pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 1;
+/// The version of the terrain tile file format this crate writes. A tile without pools
+/// or ponds is written as version 1, which is the same but for them.
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 2;
+/// The version without pools and ponds, which is read too.
+const WITHOUT_BASINS: u32 = 1;
+/// The most pools and ponds a tile may have.
+const MAX_BASINS: u64 = 4096;
 
 /// The four bytes every terrain tile file starts with.
 const MAGIC: [u8; 4] = *b"OWTT";
@@ -37,6 +43,8 @@ pub enum TerrainTileError {
     BadAddress,
     /// The picture is larger than a tile may carry.
     ImageryTooLarge(usize),
+    /// A pool or a pond makes no sense.
+    BadBasin,
     /// The bytes are not a terrain tile file.
     Wire(WireError),
 }
@@ -59,6 +67,7 @@ impl fmt::Display for TerrainTileError {
                 f,
                 "the picture is {bytes} bytes, more than a tile may carry"
             ),
+            Self::BadBasin => write!(f, "a pool or a pond has too few or too many corners"),
             Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
         }
     }
@@ -84,6 +93,7 @@ pub struct TerrainTile {
     samples: u16,
     heights_m: Vec<f32>,
     imagery: Vec<u8>,
+    basins: Vec<Basin>,
 }
 
 impl TerrainTile {
@@ -121,6 +131,7 @@ impl TerrainTile {
             samples,
             heights_m,
             imagery,
+            basins: Vec::new(),
         })
     }
 
@@ -128,6 +139,28 @@ impl TerrainTile {
     pub fn flat(id: TileId, samples: u16, height_m: f32) -> Result<Self, TerrainTileError> {
         let side = Self::grid_side(samples.clamp(MIN_SAMPLES, MAX_SAMPLES));
         Self::new(id, samples, vec![height_m; side * side], Vec::new())
+    }
+
+    /// The same tile with pools and ponds in it.
+    pub fn with_basins(self, basins: Vec<Basin>) -> Self {
+        Self { basins, ..self }
+    }
+
+    /// The pools and ponds that are in the tile or reach into it.
+    pub fn basins(&self) -> &[Basin] {
+        &self.basins
+    }
+
+    /// What there is to stand on at a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], if that is in a pool or a pond or on its rim.
+    pub fn basin_at(&self, u: f64, v: f64) -> Option<Footing> {
+        if self.basins.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        self.basins
+            .iter()
+            .find_map(|basin| basin.footing_at(&site, u, v))
     }
 
     /// The side of the stored grid, ring included.
@@ -225,7 +258,12 @@ impl TerrainTile {
         for byte in MAGIC {
             w.u8(byte);
         }
-        w.varint(u64::from(TERRAIN_TILE_FORMAT_VERSION));
+        let version = if self.basins.is_empty() {
+            WITHOUT_BASINS
+        } else {
+            TERRAIN_TILE_FORMAT_VERSION
+        };
+        w.varint(u64::from(version));
         w.u8(self.id.level);
         w.varint(u64::from(self.id.x));
         w.varint(u64::from(self.id.y));
@@ -239,6 +277,12 @@ impl TerrainTile {
             previous = centimetres;
         }
         w.bytes(&self.imagery);
+        if !self.basins.is_empty() {
+            w.varint(self.basins.len() as u64);
+            for basin in &self.basins {
+                basin.write(&mut w);
+            }
+        }
         w.into_bytes()
     }
 
@@ -251,7 +295,10 @@ impl TerrainTile {
             }
         }
         let version = r.varint()?;
-        if version != u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+        if ![WITHOUT_BASINS, TERRAIN_TILE_FORMAT_VERSION]
+            .map(u64::from)
+            .contains(&version)
+        {
             return Err(
                 WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
             );
@@ -279,7 +326,17 @@ impl TerrainTile {
             heights_m.push((previous as f64 / CENTIMETRES_PER_METRE) as f32);
         }
         let imagery = r.bytes()?.to_vec();
-        Self::new(id, samples, heights_m, imagery)
+        let mut basins = Vec::new();
+        if version != u64::from(WITHOUT_BASINS) {
+            let count = r.varint()?;
+            if count > MAX_BASINS {
+                return Err(TerrainTileError::BadBasin);
+            }
+            for _ in 0..count {
+                basins.push(Basin::read(&mut r)?);
+            }
+        }
+        Ok(Self::new(id, samples, heights_m, imagery)?.with_basins(basins))
     }
 }
 

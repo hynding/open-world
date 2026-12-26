@@ -5,8 +5,8 @@
 //! stretch of its edge that has water under it, and more along the longest.
 
 use crate::mesh::{BuiltMesh, Site, linear, local_corners};
-use crate::polygon::{holds_point, signed_area_m2};
 use crate::tile::{Building, BuiltTile, Roof};
+use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{DVec3, length_2d};
 
 /// The shortest edge of a deck that has a ladder, in metres, and how far apart

@@ -591,8 +591,8 @@ impl BuiltTile {
             .iter_mut()
             .filter_map(|building| {
                 let corners: Vec<(f64, f64)> = building.footprint.iter().map(flat).collect();
-                let area = crate::polygon::signed_area_m2(&corners).abs();
-                (area < most_m2 && crate::polygon::holds_origin(&corners))
+                let area = ow_math::polygon::signed_area_m2(&corners).abs();
+                (area < most_m2 && ow_math::polygon::holds_origin(&corners))
                     .then_some((area, building))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));

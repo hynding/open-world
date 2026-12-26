@@ -20,7 +20,7 @@ use ow_port_geodata::{GeodataPort, TileAddress, TileRequestId};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
-use ow_terrain::{TerrainTile, build_mesh};
+use ow_terrain::{Footing, TerrainTile, build_basin_mesh, build_mesh};
 use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -72,7 +72,16 @@ impl Collidable for TerrainTile {
     }
 
     fn solid(&self) -> Option<Solid> {
-        let mesh = build_mesh(self, 0.0, 1.0);
+        let mut mesh = build_mesh(self, 0.0, 1.0);
+        if let Some(basins) = build_basin_mesh(self) {
+            let base = mesh.positions.len() as u32;
+            let off = (basins.center - mesh.center).as_vec3();
+            let shifted = |[x, y, z]: [f32; 3]| [x + off.x, y + off.y, z + off.z];
+            let positions = basins.solid.positions.into_iter().map(shifted);
+            mesh.positions.extend(positions);
+            let indices = basins.solid.indices.into_iter().map(|index| base + index);
+            mesh.indices.extend(indices);
+        }
         Some((mesh.center, mesh.positions, mesh.indices))
     }
 
@@ -736,14 +745,29 @@ impl GroundTiles {
         finished
     }
 
-    /// The height of the terrain at a place in metres above the ellipsoid,
-    /// or `None` while the finest tile there has not arrived.
-    pub fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+    /// The finest tile of terrain at a place, once it has arrived, and where in it that
+    /// is, as shares of its sides from its south-west corner.
+    fn in_tile(&self, latitude_rad: f64, longitude_rad: f64) -> Option<(&TerrainTile, f64, f64)> {
         let tile = self.terrain.at(latitude_rad, longitude_rad).ok()?;
         let bounds = tile.id().bounds();
         let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
         let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
-        Some(tile.sample_height_m(u, v))
+        Some((tile, u, v))
+    }
+
+    /// The height of the terrain at a place in metres above the ellipsoid,
+    /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
+    /// the height of its floor.
+    pub fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
+        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
+    }
+
+    /// What there is to stand on at a place that is in a pool or a pond or on its rim.
+    pub fn basin_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Footing> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        tile.basin_at(u, v)
     }
 
     /// The height of what there is to stand on at a place, in metres above

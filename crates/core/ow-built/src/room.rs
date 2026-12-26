@@ -6,9 +6,9 @@
 //! lies asks here which ground is under it.
 
 use crate::mesh::{Site, local_corners};
-use crate::polygon::holds_point;
 use crate::tile::{Building, GeoPoint};
 use ow_geo::Geodetic;
+use ow_math::polygon::holds_point;
 
 /// A place, or a way, in metres east and north.
 type Plan = (f64, f64);
@@ -151,8 +151,8 @@ pub fn room_places(building: &Building, door: GeoPoint, inward_rad: f64) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::polygon::signed_area_m2;
     use crate::tile::tests::sample;
+    use ow_math::polygon::signed_area_m2;
 
     const SOUTH_DOOR: Behind = Behind {
         door: (15.0, 0.0),

@@ -21,7 +21,7 @@ use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
 use ow_sound::Noise;
-use ow_terrain::TerrainTile;
+use ow_terrain::{Basin, BasinCorner, BasinKind, TerrainTile};
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -83,6 +83,7 @@ mod off_road;
 mod pass;
 mod pet;
 mod phone;
+mod pool;
 mod pursuit;
 mod quake;
 mod ragdoll;
@@ -184,6 +185,7 @@ pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
+pub use pool::{PoolReport, check_pool};
 pub use pursuit::{PursuitReport, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
 pub use ragdoll::{RagdollReport, check_ragdoll};
@@ -571,6 +573,34 @@ impl Coast {
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
         })
+    }
+
+    /// Digs a swimming pool, `size_m` metres from west to east and from south to north,
+    /// whose near side is `north_m` metres north of the start.
+    fn dig_pool(&mut self, north_m: f64, size_m: (f64, f64), depth_m: f64) {
+        let (half, far_m) = (size_m.0 * 0.5, north_m + size_m.1);
+        let places = [
+            (-half, north_m),
+            (half, north_m),
+            (half, far_m),
+            (-half, far_m),
+        ]
+        .map(|(east_m, north_m)| (self.place(east_m, north_m), coast_height_m(north_m)));
+        for tile in &mut self.tiles {
+            let bounds = tile.id().bounds();
+            let corners = places.map(|(at, ground_m)| BasinCorner {
+                u: (at.longitude_rad - bounds.west_rad) / bounds.width_rad(),
+                v: (at.latitude_rad - bounds.south_rad) / bounds.height_rad(),
+                ground_m,
+            });
+            let basin = Basin {
+                kind: BasinKind::Pool,
+                corners: corners.to_vec(),
+                level_m: pool_level_m(north_m, far_m),
+                depth_m,
+            };
+            *tile = tile.clone().with_basins(vec![basin]);
+        }
     }
 
     /// The place a distance east and north of the start, in metres.
@@ -1267,8 +1297,15 @@ impl Coast {
         let bounds = tile.id().bounds();
         let u = (at.longitude_rad - bounds.west_rad) / bounds.width_rad();
         let v = (at.latitude_rad - bounds.south_rad) / bounds.height_rad();
-        Some(tile.sample_height_m(u, v))
+        let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
+        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
     }
+}
+
+/// How high the water of a pool stands that lies between two places north of the start, in
+/// metres: half way between the ground at either side.
+fn pool_level_m(north_m: f64, far_m: f64) -> f64 {
+    (coast_height_m(north_m) + coast_height_m(far_m)) * 0.5
 }
 
 /// What the script and the client share.

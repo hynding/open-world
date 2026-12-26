@@ -681,6 +681,10 @@ fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f
 /// The terrain's height and unit normal (east, up, south) at a place.
 fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
     let height = ground.height_m(at.latitude_rad, at.longitude_rad)?;
+    if ground.basin_at(at.latitude_rad, at.longitude_rad).is_some() {
+        // The floor and the rim of a pool are level.
+        return Some((height, Vec3::Y));
+    }
     let d_lat = SLOPE_SPAN_M / EARTH_RADIUS_M;
     let d_lon = d_lat / at.latitude_rad.cos().max(0.01);
     let north = ground
@@ -749,6 +753,12 @@ impl Surroundings for Around<'_> {
     fn water_m(&self, east_m: f64, south_m: f64) -> Option<f64> {
         let at = self.geodetic(east_m, south_m);
         let terrain = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
+        let basin = self.ground.basin_at(at.latitude_rad, at.longitude_rad);
+        if let Some(level_m) = basin.and_then(|footing| footing.water_m)
+            && level_m > self.ocean.level_m()
+        {
+            return Some(level_m);
+        }
         // Water stands wherever the ground is below the sea's own level.
         let depth_m = self.ocean.level_m() - terrain;
         if depth_m <= 0.02 {

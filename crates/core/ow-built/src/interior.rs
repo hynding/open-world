@@ -5,7 +5,7 @@
 //! same for everybody who holds the same tile. They are solid.
 
 use crate::mesh::{BuiltMesh, Site, linear};
-use crate::polygon::holds_point;
+use ow_math::polygon::holds_point;
 
 /// A place in metres east and north of a building's first corner.
 type Plan = (f64, f64);

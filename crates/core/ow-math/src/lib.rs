@@ -7,6 +7,7 @@
 
 mod aabb;
 mod matrix;
+pub mod polygon;
 mod quat;
 mod random;
 mod scalar;

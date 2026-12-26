@@ -180,3 +180,4 @@ core crate, and any exception to the engineering standards.
 | [0223](0223-marks-are-left-by-each-client.md) | Each client leaves its own player's marks |
 | [0224](0224-other-languages-are-phrasebooks-on-the-client.md) | Other languages are phrasebooks on the client |
 | [0225](0225-the-tall-stairs-of-stations-move.md) | The tall stairs of stations move |
+| [0226](0226-pools-and-ponds-are-openings-in-the-ground.md) | Pools and ponds are openings in the ground, held by the terrain tile |

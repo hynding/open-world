@@ -7,8 +7,8 @@
 
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use crate::polygon::{holds_origin, signed_area_m2};
 use ow_math::DVec3;
+use ow_math::polygon::{holds_origin, signed_area_m2};
 
 /// The most corners an outline may have to be cut into wings.
 const MOST_CORNERS: usize = 16;

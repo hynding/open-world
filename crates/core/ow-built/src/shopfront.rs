@@ -6,8 +6,8 @@ use crate::mesh::{
     BuiltMesh, DoorInWall, Hole, SHOP_GLASS, Site, door_in_wall, is_knocked_in, linear,
     local_corners, tone_of,
 };
-use crate::polygon::signed_area_m2;
 use crate::tile::{Building, BuiltTile, Place};
+use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, SeededRng};
 use std::collections::BTreeSet;
 

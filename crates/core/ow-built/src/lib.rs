@@ -23,7 +23,6 @@ mod mesh;
 mod pads;
 mod paint;
 mod parking;
-mod polygon;
 mod roof;
 mod room;
 mod shopfront;
@@ -50,10 +49,10 @@ pub use mesh::{
     buildings_look_as, buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh,
     trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
+pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
-pub use polygon::{signed_area_m2, triangulate};
 pub use room::room_places;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use tile::{

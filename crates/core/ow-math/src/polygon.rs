@@ -20,7 +20,7 @@ pub fn holds_origin(corners: &[(f64, f64)]) -> bool {
 
 /// Whether a polygon has a point inside it, all in metres east and north,
 /// either way round.
-pub(crate) fn holds_point(corners: &[(f64, f64)], at: (f64, f64)) -> bool {
+pub fn holds_point(corners: &[(f64, f64)], at: (f64, f64)) -> bool {
     let from = |corner: &(f64, f64)| (corner.0 - at.0, corner.1 - at.1);
     let Some(last) = corners.last() else {
         return false;

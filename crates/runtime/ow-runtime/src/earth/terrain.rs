@@ -16,7 +16,10 @@ use ow_port_render::{
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
-use ow_terrain::{TerrainTile, WaterMesh, build_mesh, build_water_mesh, skirt_height_m};
+use ow_terrain::{
+    BasinMesh, BasinPart, TerrainTile, WaterMesh, build_basin_mesh, build_mesh, build_water_mesh,
+    skirt_height_m,
+};
 use ow_world::{QualitySettings, View};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -108,6 +111,17 @@ pub(crate) const SEA_BREEZE_M_S: f64 = 4.0;
 pub(crate) const SEA_BREEZE_TOWARD_RAD: f64 = 1.2;
 /// The seed of the ripples.
 const RIPPLE_SEED: u64 = 0x5EA;
+/// How rough the sides and rims of pools are, and still water, 0 to 1.
+const BASIN_ROUGHNESS: f32 = 0.7;
+const STILL_WATER_ROUGHNESS: f32 = 0.08;
+/// The clear water of a pool and the murky water of a pond, as linear red, green and
+/// blue, and how much of what is under it it hides.
+const POOL_WATER: [f32; 4] = [0.01, 0.2, 0.3, 0.55];
+const POND_WATER: [f32; 4] = [0.02, 0.045, 0.035, 0.88];
+/// How many times finer than the sea's the ripples on still water are, and how steep
+/// they are against those.
+const STILL_FINER: f64 = 9.0;
+const STILL_STEEPNESS: f32 = 0.45;
 /// Bytes per mesh vertex as a renderer packs them: a position in 12, a normal
 /// in 4 and a picture coordinate in 8.
 const BYTES_PER_VERTEX: u64 = 24;
@@ -149,6 +163,8 @@ pub(crate) struct DrawnTile {
     center: DVec3,
     /// The water surface over the tile's sea, when it has any.
     water: Option<Water>,
+    /// Its pools and ponds: what is solid of them, and their water.
+    basins: Vec<(MeshHandle, InstanceHandle)>,
     /// The heights, kept for ground queries, and the picture's file.
     tile: TerrainTile,
     /// The grass its picture was coloured for.
@@ -230,11 +246,42 @@ impl Placeable {
     }
 }
 
+/// The pools and ponds of a tile: what is solid, the clear water, and the murky.
+type Basins = [Placeable; 3];
+
+/// The pools and ponds of a tile, ready for the renderer.
+fn basins_of(tile: &TerrainTile) -> Option<Basins> {
+    let BasinMesh {
+        center,
+        solid,
+        clear,
+        murky,
+    } = build_basin_mesh(tile)?;
+    let (east_m, north_m) = patch_m();
+    let share = |of_m: f32, patch_m: f64| of_m * (STILL_FINER / patch_m) as f32;
+    let placeable = |part: BasinPart| Placeable {
+        center,
+        mesh: MeshData {
+            positions: part.positions,
+            normals: part.normals,
+            uvs: part
+                .flat_m
+                .into_iter()
+                .map(|[east, north]| [share(east, east_m), share(north, north_m)])
+                .collect(),
+            colors: part.colors,
+            indices: part.indices,
+        },
+    };
+    Some([solid, clear, murky].map(placeable))
+}
+
 /// Everything there is to a terrain tile before the renderer has it.
 pub(crate) struct MadeTile {
     tile: TerrainTile,
     ground: Placeable,
     water: Option<Placeable>,
+    basins: Option<Basins>,
     /// The tile's picture, or why it could not be read. `None` when it has
     /// none.
     picture: Option<Result<TextureData, String>>,
@@ -366,6 +413,7 @@ fn make(
     let drawn = sunk.as_ref().unwrap_or(&tile);
     let mesh = build_mesh(drawn, skirt_height_m(id.level, tile.samples()), TRUE_SCALE);
     let water = water_of(drawn);
+    let basins = basins_of(&tile);
     let file_bytes = bytes.len() as u64;
     Ok(Step::more(move || {
         let picture =
@@ -382,6 +430,7 @@ fn make(
                 },
             },
             water,
+            basins,
             picture,
             grass: growth.grass,
             tile,
@@ -455,6 +504,8 @@ pub(crate) struct TerrainContent {
     /// The material the water of every tile of a level shares, by level,
     /// made when first needed.
     water_materials: BTreeMap<u8, MaterialHandle>,
+    /// What every pool and pond is made of, and their water, made when first needed.
+    basin_materials: Option<[MaterialHandle; 3]>,
     /// How the land stands, for the colour of the ground.
     growth: Growth,
     /// Where the tide has the sea, in metres above the ellipsoid.
@@ -465,6 +516,7 @@ impl Default for TerrainContent {
     fn default() -> Self {
         Self {
             water_materials: BTreeMap::new(),
+            basin_materials: None,
             growth: Growth::default(),
             tide_level_m: MEAN_TIDE_M,
         }
@@ -472,6 +524,62 @@ impl Default for TerrainContent {
 }
 
 impl TerrainContent {
+    /// Adds the pools and ponds of a tile. A renderer that refuses them leaves the tile
+    /// without.
+    fn basins(
+        &mut self,
+        render: &mut dyn RenderPort,
+        basins: Basins,
+    ) -> Vec<(MeshHandle, InstanceHandle)> {
+        if self.basin_materials.is_none() {
+            let solid = MaterialDesc {
+                roughness: BASIN_ROUGHNESS,
+                double_sided: true,
+                ..MaterialDesc::default()
+            };
+            let mut ripples = sea_ripples(PATCH_LEVEL);
+            for train in &mut ripples {
+                train.steepness *= STILL_STEEPNESS;
+            }
+            let water = |base_color: [f32; 4]| MaterialDesc {
+                base_color,
+                roughness: STILL_WATER_ROUGHNESS,
+                alpha_blend: true,
+                double_sided: true,
+                ripples: ripples.clone(),
+                ..MaterialDesc::default()
+            };
+            let mut make = |material: MaterialDesc| render.create_material(material).ok();
+            self.basin_materials =
+                match [solid, water(POOL_WATER), water(POND_WATER)].map(&mut make) {
+                    [Some(solid), Some(clear), Some(murky)] => Some([solid, clear, murky]),
+                    _ => None,
+                };
+        }
+        let Some(materials) = self.basin_materials else {
+            return Vec::new();
+        };
+        basins
+            .into_iter()
+            .zip(materials)
+            .filter(|(part, _)| !part.mesh.indices.is_empty())
+            .filter_map(|(part, material)| {
+                let mesh = render.create_mesh(part.mesh).ok()?;
+                let mut instance =
+                    InstanceDesc::new(mesh, material, Transform::from_translation(part.center));
+                instance.casts_shadows = false;
+                instance.visible = false;
+                match render.spawn_instance(instance) {
+                    Ok(instance) => Some((mesh, instance)),
+                    Err(_) => {
+                        let _ = render.destroy_mesh(mesh);
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
     /// Adds the water surface over a tile's sea. A renderer that refuses it
     /// leaves the tile without, which is not worth losing the ground for.
     fn water(
@@ -612,6 +720,7 @@ impl TileContent for TerrainContent {
             tile,
             ground,
             water,
+            basins,
             picture,
             grass,
             file_bytes,
@@ -679,6 +788,10 @@ impl TileContent for TerrainContent {
                 size += bytes;
                 water
             });
+        let basins = basins.map_or_else(Vec::new, |basins| {
+            size += basins.iter().map(Placeable::bytes).sum::<u64>();
+            self.basins(render, basins)
+        });
         Ok(Built {
             drawn: DrawnTile {
                 mesh: mesh_handle,
@@ -687,6 +800,7 @@ impl TileContent for TerrainContent {
                 instance,
                 center: ground.center,
                 water,
+                basins,
                 tile,
                 grass,
             },
@@ -701,6 +815,9 @@ impl TileContent for TerrainContent {
         if let Some(water) = drawn.water {
             let _ = render.set_instance_visible(water.instance, visible);
         }
+        for (_, instance) in &drawn.basins {
+            let _ = render.set_instance_visible(*instance, visible);
+        }
     }
 
     fn release(&mut self, render: &mut dyn RenderPort, drawn: &DrawnTile) {
@@ -710,6 +827,10 @@ impl TileContent for TerrainContent {
         if let Some(water) = drawn.water {
             let _ = render.despawn_instance(water.instance);
             let _ = render.destroy_mesh(water.mesh);
+        }
+        for (mesh, instance) in &drawn.basins {
+            let _ = render.despawn_instance(*instance);
+            let _ = render.destroy_mesh(*mesh);
         }
         let _ = render.destroy_material(drawn.material);
         if let Some(texture) = drawn.texture {

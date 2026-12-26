@@ -14,9 +14,9 @@ use crate::mesh::{
 };
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
-use crate::polygon::{holds_origin, signed_area_m2};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use ow_geo::Geodetic;
+use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, SeededRng};
 use std::collections::BTreeMap;
 use std::ops::Range;

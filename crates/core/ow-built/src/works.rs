@@ -7,11 +7,11 @@
 //! hoarding around it all.
 
 use crate::lights::STREET_LIGHTS_FROM_LEVEL;
-use crate::polygon::{holds_point, signed_area_m2};
 use crate::tile::{
     Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
     Roof,
 };
+use ow_math::polygon::{holds_point, signed_area_m2};
 
 /// One in this many of the buildings that could be is a building site.
 const ONE_IN: u64 = 12;

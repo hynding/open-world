@@ -7,10 +7,10 @@
 use crate::bridge::add_drawn_bridges;
 use crate::lights::within_of_stretch;
 use crate::mesh::{BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, roads_mesh};
-use crate::polygon::holds_point;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
+use ow_math::polygon::holds_point;
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose streets are painted. In coarser tiles the
