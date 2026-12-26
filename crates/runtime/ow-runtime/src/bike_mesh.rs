@@ -1,7 +1,8 @@
-//! Motorcycles, bicycles and electric scooters, drawn from tubes, wheels and boxes.
+//! Motorcycles, bicycles, electric scooters and skateboards, drawn from tubes, wheels and boxes.
 //!
 //! All are the same figure and differ in size: what is narrower than a
-//! motorcycle's bars is a bicycle, and what is narrower still a scooter.
+//! motorcycle's bars is a bicycle, what is narrower
+//! still a scooter, and what is as narrow as a foot is long a skateboard.
 
 use crate::primitives::{push_box, shade};
 use crate::seats::SADDLE_UP_SHARE;
@@ -13,6 +14,9 @@ use std::f32::consts::TAU;
 pub(crate) const MOTORCYCLE_FROM_M: f32 = 0.7;
 /// Two wheels narrower than this, in metres, are a scooter to stand on.
 pub(crate) const SCOOTER_BELOW_M: f32 = 0.55;
+
+/// Two wheels narrower than this, in metres, are a skateboard.
+pub(crate) const SKATEBOARD_BELOW_M: f32 = 0.3;
 
 const TYRE: [f32; 4] = [0.025, 0.025, 0.028, 1.0];
 const METAL: [f32; 4] = [0.45, 0.46, 0.48, 1.0];
@@ -114,11 +118,13 @@ fn tyre(mesh: &mut MeshData, middle: Vec3, radius: f32, thick: (f32, f32), color
     }
 }
 
-/// Adds a motorcycle, a bicycle or a scooter of a size to a mesh, its wheels on `floor`
+/// Adds a motorcycle, a bicycle, a scooter or a skateboard of a size to a mesh, its wheels on `floor`
 /// and facing -Z.
 pub(crate) fn push_bike(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     if size.x >= MOTORCYCLE_FROM_M {
         push_motorcycle(mesh, size, floor, color);
+    } else if size.x < SKATEBOARD_BELOW_M {
+        push_skateboard(mesh, size, floor, color);
     } else if size.x < SCOOTER_BELOW_M {
         push_scooter(mesh, size, floor, color);
     } else {
@@ -183,6 +189,56 @@ fn push_bicycle(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     }
     let gear = crank + Vec3::X * 0.055;
     tube(mesh, gear, gear + Vec3::X * 0.008, 0.09, METAL);
+}
+
+/// How thick the deck of a skateboard is and how large its wheels are across, in metres;
+/// how much of its length its nose and its tail each take, and how far they turn up, in
+/// radians.
+const BOARD_M: f32 = 0.014;
+const BOARD_WHEEL_M: f32 = 0.054;
+const BOARD_ENDS: f32 = 0.17;
+const BOARD_ENDS_UP_RAD: f32 = 0.32;
+
+fn push_skateboard(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let (w, h, l) = (size.x, size.y, size.z);
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, floor + y, z);
+    let flat_l = l * (1.0 - BOARD_ENDS * 2.0);
+    let end_l = l * BOARD_ENDS / BOARD_ENDS_UP_RAD.cos();
+    let deck_y = h - BOARD_M * 0.5;
+    // The grip on top, and the painted wood under it.
+    for (up, thick, color) in [(0.0, 0.004, DARK), (-0.006, 0.01, color)] {
+        let middle = at(0.0, deck_y + up, 0.0);
+        push_box(mesh, middle, Vec3::new(w, thick, flat_l), color);
+        for end in [-1.0, 1.0] {
+            let turned = Quat::from_rotation_x(-end * BOARD_ENDS_UP_RAD);
+            let out = turned.rotate(Vec3::new(0.0, 0.0, end * end_l * 0.5));
+            let mut piece = MeshData::default();
+            let narrow = Vec3::new(w * 0.88, thick, end_l);
+            push_box(&mut piece, Vec3::ZERO, narrow, color);
+            let from = middle + Vec3::Z * (end * flat_l * 0.5) + out;
+            let base = mesh.positions.len() as u32;
+            for (position, normal) in piece.positions.iter().zip(&piece.normals) {
+                let placed = from + turned.rotate(Vec3::from_array(*position));
+                mesh.positions.push(placed.to_array());
+                let normal = turned.rotate(Vec3::from_array(*normal));
+                mesh.normals.push(normal.to_array());
+            }
+            mesh.colors.extend(&piece.colors);
+            mesh.indices.extend(piece.indices.iter().map(|i| base + i));
+        }
+    }
+    for z in [-flat_l * 0.36, flat_l * 0.36] {
+        let axle = at(0.0, BOARD_WHEEL_M * 0.5, z);
+        let foot = Vec3::new(0.05, h - BOARD_WHEEL_M * 0.5 - BOARD_M, 0.05);
+        push_box(mesh, axle + Vec3::Y * (foot.y * 0.5), foot, METAL);
+        let half = Vec3::X * (w * 0.4);
+        tube(mesh, axle - half, axle + half, 0.006, METAL);
+        for side in [-1.0, 1.0] {
+            let out = axle + half * side;
+            let wide = Vec3::X * (side * 0.032);
+            tube(mesh, out - wide, out, BOARD_WHEEL_M * 0.5, LAMP);
+        }
+    }
 }
 
 fn push_scooter(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {

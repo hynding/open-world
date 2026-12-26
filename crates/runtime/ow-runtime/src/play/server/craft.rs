@@ -33,8 +33,8 @@ use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, ScooterRules, Sub, SubControls,
-    SubRules,
+    DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, ScooterRules, SkateboardRules,
+    Sub, SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -124,6 +124,7 @@ const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
 pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+const SKATEBOARD_COLOR: [f32; 4] = [0.75, 0.2, 0.12, 1.0];
 const SCOOTER_COLOR: [f32; 4] = [0.12, 0.62, 0.28, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
 const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
@@ -322,6 +323,7 @@ pub(crate) struct GearRules {
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
+    pub(crate) skateboard: SkateboardRules,
     pub(crate) sub: SubRules,
 }
 
@@ -343,6 +345,7 @@ impl GearRules {
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
+                skateboard: SkateboardRules::default(),
                 sub: SubRules::arcade(),
             }
         } else {
@@ -360,6 +363,7 @@ impl GearRules {
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
+                skateboard: SkateboardRules::default(),
                 sub: SubRules::realistic(),
             }
         }
@@ -380,6 +384,7 @@ impl GearRules {
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
+        self.skateboard.apply(rules)?;
         self.bike.apply(rules)
     }
 
@@ -399,6 +404,7 @@ impl GearRules {
             self.bike.rule_set(),
             self.bicycle.rule_set(),
             self.scooter.rule_set(),
+            self.skateboard.rule_set(),
             self.sub.rule_set(),
         ] {
             rules.overlay(&part);
@@ -482,6 +488,8 @@ pub(super) enum Craft {
     Cycle(Bike),
     /// An electric scooter on hire.
     Scooter(Bike),
+    /// A skateboard, for as long as somebody is on it.
+    Skateboard(Bike),
     Sub(Sub),
 }
 
@@ -493,7 +501,9 @@ impl Craft {
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Dinghy(_) => PlayerActivity::Sailing,
             Self::JetSki(_) => PlayerActivity::JetSkiing,
-            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) => PlayerActivity::Riding,
+            Self::Bike(_) | Self::Cycle(_) | Self::Scooter(_) | Self::Skateboard(_) => {
+                PlayerActivity::Riding
+            }
             Self::Sub(_) => PlayerActivity::Submerged,
         }
     }
@@ -505,7 +515,9 @@ impl Craft {
             Self::Boat(boat) => boat.velocity(),
             Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::JetSki(ski) => ski.hull.velocity(),
-            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) => bike.velocity(),
+            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) | Self::Skateboard(bike) => {
+                bike.velocity()
+            }
             Self::Sub(sub) => sub.velocity(),
         }
     }
@@ -520,6 +532,7 @@ impl Craft {
             Self::Bike(_) => "ride",
             Self::Cycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
+            Self::Skateboard(_) => "ride the skateboard",
             Self::Sub(_) => "take the submersible",
         }
     }
@@ -544,7 +557,9 @@ impl Craft {
             Self::Boat(boat)
             | Self::Dinghy(Dinghy { hull: boat, .. })
             | Self::JetSki(JetSki { hull: boat, .. }) => boat.heading_rad,
-            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) => bike.heading_rad,
+            Self::Bike(bike) | Self::Cycle(bike) | Self::Scooter(bike) | Self::Skateboard(bike) => {
+                bike.heading_rad
+            }
             Self::Sub(sub) => sub.heading_rad,
         }
     }
@@ -616,7 +631,11 @@ impl CraftUnit {
             Craft::JetSki(_) => rules.jet_ski_tank_l,
             Craft::Plane { .. } => rules.plane_tank_l,
             Craft::Helicopter { .. } => rules.helicopter_tank_l,
-            Craft::Dinghy(_) | Craft::Cycle(_) | Craft::Scooter(_) | Craft::Sub(_) => return None,
+            Craft::Dinghy(_)
+            | Craft::Cycle(_)
+            | Craft::Scooter(_)
+            | Craft::Skateboard(_)
+            | Craft::Sub(_) => return None,
         };
         rules.is_burnt().then_some(holds_l.max(1.0))
     }
@@ -820,6 +839,7 @@ impl PlayServer {
                 _ if slow && unit.is_dry(&self.garage.fuel) => {
                     "The tank is empty. Press E to get out".to_owned()
                 }
+                Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
                 _ if slow => "Press E to get out".to_owned(),
                 _ => String::new(),
             });
@@ -852,7 +872,7 @@ impl PlayServer {
         self.crafts
             .iter()
             .enumerate()
-            .filter(|(_, unit)| unit.rider.is_none())
+            .filter(|(_, unit)| unit.rider.is_none() && !matches!(unit.craft, Craft::Skateboard(_)))
             .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
             .filter(|(index, distance)| {
                 let reach = match self.crafts[*index].craft {
@@ -1177,6 +1197,16 @@ impl PlayServer {
                 color: SCOOTER_COLOR,
                 ground_drop: 0.0,
             },
+            Craft::Skateboard(_) => Appearance::Figure {
+                kind: StandIn::Bike,
+                size: Vec3::new(
+                    self.gear.skateboard.width_m as f32,
+                    self.gear.skateboard.height_m as f32,
+                    self.gear.skateboard.length_m as f32,
+                ),
+                color: SKATEBOARD_COLOR,
+                ground_drop: 0.0,
+            },
             Craft::Cycle(_) => Appearance::Figure {
                 kind: StandIn::Bike,
                 size: Vec3::new(
@@ -1389,7 +1419,8 @@ impl PlayServer {
             | Craft::JetSki(_)
             | Craft::Bike(_)
             | Craft::Cycle(_)
-            | Craft::Scooter(_) => {
+            | Craft::Scooter(_)
+            | Craft::Skateboard(_) => {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
@@ -1405,6 +1436,19 @@ impl PlayServer {
         player.world_known = true;
         player.riding = None;
         unit.rider = None;
+    }
+
+    /// Has whoever is on a board that goes step off it, however fast it is.
+    pub(super) fn leave_skateboard(&mut self, index: usize) {
+        let Some(unit) = self.crafts.get_mut(index) else {
+            return;
+        };
+        if let Craft::Skateboard(board) = &mut unit.craft {
+            board.speed_m_s = 0.0;
+        }
+        if let Some(peer) = unit.rider {
+            self.leave_craft(peer, index);
+        }
     }
 
     /// Frees whatever a departing player was riding.
@@ -1607,6 +1651,7 @@ impl PlayServer {
             let wheels = match unit.craft {
                 Craft::Cycle(_) => Wheels::Bicycle,
                 Craft::Scooter(_) => Wheels::Scooter,
+                Craft::Skateboard(_) => Wheels::Skateboard,
                 _ => Wheels::Motorcycle,
             };
             let (position, rotation) = match &mut unit.craft {
@@ -1965,10 +2010,14 @@ impl PlayServer {
                     }
                     (sub.position, attitude(&frame, sub.heading_rad, 0.0, 0.0))
                 }
-                Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) => {
+                Craft::Bike(bike)
+                | Craft::Cycle(bike)
+                | Craft::Scooter(bike)
+                | Craft::Skateboard(bike) => {
                     let moving = match wheels {
                         Wheels::Motorcycle => gear.bike,
                         Wheels::Scooter => gear.scooter.moving(bike.speed_m_s),
+                        Wheels::Skateboard => gear.skateboard.moving(bike.speed_m_s),
                         Wheels::Bicycle => {
                             // Sprinting on the pedals costs what it costs on
                             // foot.

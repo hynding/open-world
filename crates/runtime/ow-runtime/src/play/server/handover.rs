@@ -949,8 +949,8 @@ fn handed_flyer(
 
 /// What a vehicle at a height above the ellipsoid, in metres, is as its
 /// rider is passed on, with its tank as full as `fuel` says from 0 to 1, or
-/// nothing when it stays behind: a wrecked
-/// aeroplane does.
+/// nothing when it stays behind, as a wrecked
+/// aeroplane does, or goes in the bag.
 fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     let still = HandedRide {
         kind: RideKind::Motorcycle,
@@ -963,6 +963,8 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         fuel: fuel as f32,
     };
     Some(match craft {
+        // It goes in its rider's bag.
+        Craft::Skateboard(_) => return None,
         Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) => HandedRide {
             kind: match craft {
                 Craft::Cycle(_) => RideKind::Bicycle,

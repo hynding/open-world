@@ -127,6 +127,7 @@ pub(crate) enum Mount {
     Motorcycle,
     Bicycle,
     Scooter,
+    Skateboard,
 }
 
 /// How far a bicycle goes for each turn of its pedals, in metres.
@@ -198,6 +199,7 @@ impl Pose {
             Mount::Motorcycle => ON_MOTORCYCLE,
             Mount::Bicycle => ON_BICYCLE,
             Mount::Scooter => ON_SCOOTER,
+            Mount::Skateboard => return Self::on_skateboard(),
         };
         // Only pedals go round.
         let turns_rad = if mount == Mount::Bicycle {
@@ -242,6 +244,26 @@ impl Pose {
             leans_rad: reach.leans_rad,
             twists_rad: 0.0,
             hips_up_m: Some(reach.hips_up_m),
+        }
+    }
+
+    /// Someone across a skateboard, a foot over each pair of wheels, with the knees bent
+    /// and the arms out.
+    fn on_skateboard() -> Self {
+        let side = Side {
+            hip_rad: 0.5,
+            knee_rad: 0.85,
+            spread_rad: 0.27,
+            foot_rad: 0.0,
+            shoulder_rad: 0.2,
+            out_rad: 0.75,
+            elbow_rad: 0.55,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad: 0.2,
+            ..Self::default()
         }
     }
 

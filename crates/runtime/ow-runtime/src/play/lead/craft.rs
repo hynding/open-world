@@ -179,6 +179,7 @@ pub(crate) enum Wheels {
     Motorcycle,
     Bicycle,
     Scooter,
+    Skateboard,
 }
 
 /// What a pilot's keys ask of a submersible.
@@ -556,6 +557,7 @@ impl Shadow {
                     Wheels::Motorcycle => rules.bike,
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
+                    Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
                 };
                 let (east, south) = bike.step(dt, &moving, &bike_controls(input), around.slope);
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
@@ -678,7 +680,10 @@ impl CraftLead {
         let far = |own_m: f64| (length_m - own_m).abs();
         let rules = &self.rules;
         let (motorcycle, bicycle) = (far(rules.bike.length_m), far(rules.bicycle.length_m));
-        if far(rules.scooter.length_m) < motorcycle.min(bicycle) {
+        let (scooter, skateboard) = (far(rules.scooter.length_m), far(rules.skateboard.length_m));
+        if skateboard < scooter.min(motorcycle).min(bicycle) {
+            Wheels::Skateboard
+        } else if scooter < motorcycle.min(bicycle) {
             Wheels::Scooter
         } else if bicycle < motorcycle {
             Wheels::Bicycle

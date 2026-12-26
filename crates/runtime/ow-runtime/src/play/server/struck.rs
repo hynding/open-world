@@ -149,6 +149,7 @@ impl PlayServer {
                 Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
                 Craft::Cycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
+                Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),

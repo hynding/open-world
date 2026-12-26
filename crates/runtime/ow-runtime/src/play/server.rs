@@ -71,6 +71,7 @@ pub(in crate::play) use damage::{Post, posts_of};
 mod open_ground;
 mod pads;
 mod scooters;
+mod skateboard;
 mod slide;
 mod snakes;
 mod trains;
@@ -3092,6 +3093,7 @@ impl ServerModule for PlayServer {
             self.drive(&inputs, dt as f32, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
+            self.step_skateboards(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.show_aboard(context.clock.simulated_seconds(), context);

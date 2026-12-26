@@ -1755,10 +1755,15 @@ impl PlayServer {
     ) {
         if let Some(said) = self.use_by_hand(peer, line, context) {
             if let Some(player) = self.players.get_mut(&peer) {
-                player.panel = Panel::Bag {
-                    said,
-                    page,
-                    putting_down: false,
+                // Whoever is off on what they took out needs the bag no more.
+                player.panel = if player.riding.is_some() {
+                    Panel::Closed
+                } else {
+                    Panel::Bag {
+                        said,
+                        page,
+                        putting_down: false,
+                    }
                 };
             }
             return;
@@ -1812,6 +1817,7 @@ impl PlayServer {
                 Effect::None
                 | Effect::Cut
                 | Effect::Spikes
+                | Effect::Skateboard
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }

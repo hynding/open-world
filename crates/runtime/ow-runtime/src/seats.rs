@@ -1,7 +1,7 @@
 //! Where people sit on what is open to view: a boat, a dinghy, a motorcycle
-//! or a bicycle, and where they stand on a scooter.
+//! or a bicycle, and where they stand on a scooter or a skateboard.
 
-use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M};
+use crate::bike_mesh::{SCOOTER_BELOW_M, SCOOTER_DECK_UP_M, SKATEBOARD_BELOW_M};
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
 use std::f32::consts::FRAC_PI_2;
@@ -55,8 +55,12 @@ pub(crate) fn seat(
             let back = *SKI_BACK_SHARES.get(number)?;
             (Vec3::new(0.0, size.y, back * size.z), 0.0)
         }
-        // On a scooter the feet are on the deck, and nobody else has room.
+        // On a scooter or a skateboard the feet are on the deck, and nobody else has room.
         StandIn::Bike if size.x < SCOOTER_BELOW_M && number > 0 => return None,
+        // Across a skateboard, the left foot ahead.
+        StandIn::Bike if size.x < SKATEBOARD_BELOW_M => {
+            (Vec3::new(0.0, size.y + HIPS_UP_M, 0.0), -FRAC_PI_2)
+        }
         StandIn::Bike if size.x < SCOOTER_BELOW_M => {
             let hips = SCOOTER_DECK_UP_M + HIPS_UP_M;
             (Vec3::new(0.0, hips, SCOOTER_BACK_M), 0.0)
