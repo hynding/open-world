@@ -91,7 +91,7 @@ pub fn check_market(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Market
         &mut session,
         "walking up",
         (east_m, north_m + side_m),
-        0.9,
+        0.6,
         60.0,
     )?;
     session.run("standing before it", 0.3)?;
