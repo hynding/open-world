@@ -81,6 +81,43 @@ impl Default for Viewport {
     }
 }
 
+/// A shake of a gamepad, which has a heavy motor and a light one.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rumble {
+    /// How hard the heavy, slow motor goes, from 0 to 1.
+    pub strong: f32,
+    /// How hard the light, fast motor goes, from 0 to 1.
+    pub weak: f32,
+    /// How long it lasts, in seconds.
+    pub seconds: f32,
+}
+
+impl Rumble {
+    /// The same within what a motor can do, or none when there is nothing to feel.
+    pub fn felt(self) -> Option<Self> {
+        let share = |value: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let felt = Self {
+            strong: share(self.strong),
+            weak: share(self.weak),
+            seconds: if self.seconds.is_finite() {
+                self.seconds.clamp(0.0, MOST_RUMBLE_S)
+            } else {
+                0.0
+            },
+        };
+        (felt.seconds > 0.0 && felt.strong.max(felt.weak) > 0.0).then_some(felt)
+    }
+}
+
+/// The longest one rumble goes on, in seconds.
+const MOST_RUMBLE_S: f32 = 5.0;
+
 /// What the core needs from the device it runs on.
 pub trait PlatformPort: Send {
     /// What the device offers.
@@ -92,6 +129,9 @@ pub trait PlatformPort: Send {
     /// Hides the pointer and reports its movement without limit, for looking
     /// around, or releases it again.
     fn set_pointer_captured(&mut self, captured: bool);
+    /// Shakes the gamepads. Those that overlap add up. Does nothing where there is no
+    /// gamepad or it has no motors.
+    fn rumble(&mut self, rumble: Rumble);
     /// Asks the host to stop the frame loop and close.
     fn request_exit(&mut self);
 }
@@ -118,4 +158,25 @@ pub trait HostPort {
     /// or the window is closed. In a browser this returns straight away and
     /// the loop continues on animation frames.
     fn run(self: Box<Self>, handler: Box<dyn FrameHandler>) -> Result<(), PlatformError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rumble_stays_within_what_a_motor_can_do() {
+        let wild = Rumble {
+            strong: 7.0,
+            weak: f32::NAN,
+            seconds: 900.0,
+        };
+        let felt = Rumble {
+            strong: 1.0,
+            weak: 0.0,
+            seconds: MOST_RUMBLE_S,
+        };
+        assert_eq!(wild.felt(), Some(felt));
+        assert_eq!(Rumble::default().felt(), None);
+    }
 }

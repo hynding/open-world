@@ -159,6 +159,7 @@ fn escape_closes_the_application() {
             }
         }
         fn set_pointer_captured(&mut self, _captured: bool) {}
+        fn rumble(&mut self, _rumble: ow_port_platform::Rumble) {}
         fn request_exit(&mut self) {}
     }
     let mut client_ports = ClientPorts::null();

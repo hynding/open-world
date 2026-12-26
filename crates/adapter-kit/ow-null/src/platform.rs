@@ -2,7 +2,7 @@
 
 use ow_port_platform::{
     FrameControl, FrameHandler, HostPort, InputEvent, PlatformCapabilities, PlatformError,
-    PlatformPort, Viewport,
+    PlatformPort, Rumble, Viewport,
 };
 
 /// A platform adapter with no window or devices. Tests queue the input they
@@ -13,6 +13,7 @@ pub struct NullPlatform {
     queued: Vec<InputEvent>,
     exit_requested: bool,
     pointer_captured: bool,
+    rumbles: Vec<Rumble>,
 }
 
 impl NullPlatform {
@@ -29,6 +30,11 @@ impl NullPlatform {
     /// True once the core has asked to exit.
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+
+    /// The rumbles the core has asked for, oldest first.
+    pub fn rumbles(&self) -> &[Rumble] {
+        &self.rumbles
     }
 
     /// True while the core has the pointer captured.
@@ -59,6 +65,10 @@ impl PlatformPort for NullPlatform {
 
     fn set_pointer_captured(&mut self, captured: bool) {
         self.pointer_captured = captured;
+    }
+
+    fn rumble(&mut self, rumble: Rumble) {
+        self.rumbles.extend(rumble.felt());
     }
 
     fn request_exit(&mut self) {

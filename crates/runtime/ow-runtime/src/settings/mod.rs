@@ -51,6 +51,8 @@ pub struct Settings {
     pub inverted: bool,
     /// The key to run with is pressed to begin and pressed again to stop.
     pub run_toggles: bool,
+    /// A gamepad shakes with what happens to the player.
+    pub rumble: bool,
     /// The player's own keys.
     pub keys: KeyMap,
 }
@@ -66,6 +68,7 @@ impl Default for Settings {
             look_percent: 100,
             inverted: false,
             run_toggles: false,
+            rumble: true,
             keys: KeyMap::default(),
         }
     }
@@ -110,6 +113,7 @@ impl Settings {
             ("look_percent", self.look_percent),
             ("look_inverted", bit(self.inverted)),
             ("run_toggles", bit(self.run_toggles)),
+            ("rumble", bit(self.rumble)),
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
             ("night_sound", bit(self.is_night())),
@@ -150,6 +154,7 @@ impl Settings {
                 "look_percent" => self.look_percent = number.clamp(10, 400),
                 "look_inverted" => self.inverted = on,
                 "run_toggles" => self.run_toggles = on,
+                "rumble" => self.rumble = on,
                 "captions" => self.hearing.captions = on,
                 "mono" => self.hearing.mono = on,
                 "night_sound" => self.set_night(on),
@@ -244,6 +249,7 @@ mod tests {
             view_deg: 70,
             look_percent: 50,
             inverted: true,
+            rumble: false,
             ..Settings::default()
         };
         settings.set_night(true);

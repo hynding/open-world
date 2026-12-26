@@ -1,6 +1,6 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, Moment, Steering};
+use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Steering};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, run_dry};
 use crate::seats::{aboard, sits_on};
 use crate::settings::SettingsKeeper;
@@ -266,6 +266,7 @@ pub struct Client {
     session: SessionNews,
     /// What turns gamepads and touch screens into keys.
     devices: Devices,
+    rumbler: Rumbler,
     /// What was heard said since the last frame.
     speech: Vec<Speech>,
     noises: Vec<Noise>,
@@ -294,6 +295,7 @@ impl Client {
         Self {
             ports,
             devices,
+            rumbler: Rumbler::default(),
             modules: Vec::new(),
             presenter: Presenter::new(),
             origin: OriginTracker::default(),
@@ -810,6 +812,18 @@ impl Client {
             &self.settings,
             aside.raw_keys,
         );
+        // It is read whatever is used, so that nothing old is felt on the first press
+        // of a gamepad.
+        let rumbles = self
+            .status
+            .as_ref()
+            .map(|status| self.rumbler.read(status, elapsed_seconds))
+            .unwrap_or_default();
+        if self.settings.rumble && self.devices.using() == Device::Gamepad {
+            for rumble in rumbles {
+                self.ports.platform.rumble(rumble);
+            }
+        }
         let on_screen = self.devices.widgets(&moment);
         let at_line = self.devices.at_line(&moment);
         let reworded = self

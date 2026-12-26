@@ -7,6 +7,7 @@
 //! player really has in their hands.
 
 mod pad;
+mod rumble;
 mod touch;
 mod words;
 
@@ -15,6 +16,7 @@ use ow_port_platform::{InputEvent, Key, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{PlayerActivity, PlayerStatus};
 use pad::Pad;
+pub(crate) use rumble::Rumbler;
 use touch::Touches;
 
 /// What the player last used to play.

@@ -110,6 +110,7 @@ impl Menu {
                     format!("Looking around: {}%", settings.look_percent),
                     format!("Up looks down: {}", on(settings.inverted)),
                     format!("Press once to run: {}", on(settings.run_toggles)),
+                    format!("Gamepad shakes: {}", on(settings.rumble)),
                 ],
             ),
             Page::Keys(from) => (
@@ -227,6 +228,7 @@ impl Menu {
             }
             (Page::Controls, 2) => settings.inverted = !settings.inverted,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
+            (Page::Controls, 4) => settings.rumble = !settings.rumble,
             (Page::Keys(from), number) => {
                 let shown = ACTIONS.len().saturating_sub(from).min(KEYS_A_PAGE);
                 if number <= shown {

@@ -4,7 +4,7 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must, poll_until};
 use ow_math::DVec3;
 use ow_port_dialogue::{DialoguePort, DialogueRequest};
 use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
-use ow_port_platform::PlatformPort;
+use ow_port_platform::{PlatformPort, Rumble};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptHost, ScriptPort, ScriptValue};
 use ow_port_task::{TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -39,6 +39,25 @@ pub fn check_platform(port: &mut dyn PlatformPort) -> Report {
         port.set_pointer_captured(true);
         port.set_pointer_captured(false);
         Ok(())
+    });
+
+    report.check("any rumble is taken, with or without a gamepad", || {
+        for (strong, seconds) in [
+            (0.5, 0.1),
+            (0.0, 0.0),
+            (f32::NAN, f32::INFINITY),
+            (9.0, -1.0),
+        ] {
+            port.rumble(Rumble {
+                strong,
+                weak: strong,
+                seconds,
+            });
+        }
+        let capabilities = port.capabilities();
+        ensure(!capabilities.adapter_name.is_empty(), || {
+            "the platform is gone after a rumble".to_owned()
+        })
     });
 
     report
