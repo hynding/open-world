@@ -25,8 +25,8 @@ use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use junctions::road_marks;
 use junctions::{
-    Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first, is_left,
-    light_for, order,
+    GOES_ON_RAD, Junctions, Light, Order, Turn, before_corner_m_s, class_of, is_corner, is_first,
+    is_left, light_for, order,
 };
 pub(super) use junctions::{Stop, stops_of};
 use ow_built::BuiltTile;
@@ -232,6 +232,9 @@ const PATIENCE_S: f64 = 6.0;
 /// middle passes, in metres, when that is no wider than a person; it is
 /// more by as much as the thing reaches further across the road.
 const ROUND_ROOM_M: f64 = 2.8;
+/// How much room a driver leaves beside a car left standing beyond what
+/// would touch it, in metres.
+const CLEARS_BY_M: f64 = 0.1;
 /// How far to each side of its middle a person, or anything whose size
 /// is not known, is taken to reach, in metres.
 const NARROW_REACH_M: f64 = 0.8;
@@ -650,6 +653,94 @@ fn moved_aside(place: Geodetic, heading_rad: f64, right_m: f64) -> Geodetic {
     let moved = LocalFrame::at(place).to_world(DVec3::new(east * right_m, 0.0, -north * right_m));
     let moved = Geodetic::from_ecef(moved);
     Geodetic::new(moved.latitude_rad, moved.longitude_rad, place.height_m)
+}
+
+/// Where a car passes something that is `in_lane_m` to the right of the middle
+/// of its lane and reaches `reach_m` to each side, going by on the given side
+/// of it, 1 for the right and -1 for the left: how far right of the middle
+/// of the lane, in metres.
+fn way_past_m(in_lane_m: f64, side: f64, reach_m: f64) -> f64 {
+    (in_lane_m + side * (ROUND_ROOM_M - NARROW_REACH_M + reach_m))
+        .clamp(-ROUND_MOST_M, ROUND_MOST_M)
+}
+
+/// How far a car left standing is taken to reach to each side, in metres, so
+/// that a car `half_wide_m` to each side of its middle that finds it out of its
+/// way does not touch it.
+fn kept_clear_of_m(reach_m: f64, half_wide_m: f64) -> f64 {
+    let touches_m = half_wide_m + reach_m + TOUCH_MARGIN_M;
+    reach_m.max(touches_m + CLEARS_BY_M - IN_THE_WAY_M + NARROW_REACH_M)
+}
+
+/// What a driver who may have to go round something sees of the road.
+struct Standing {
+    /// The nearest standing thing in the lane: how far off it is, how far
+    /// right of the middle of the lane, and how far it reaches to each side,
+    /// in metres.
+    round: Option<(f64, f64, f64)>,
+    /// Everything near the road ahead, as how far ahead it is and how far
+    /// right of the middle of the lane, in metres.
+    around: Vec<(f64, f64)>,
+    /// Cars that come the other way, as how far right of the middle of the
+    /// lane each is, in metres.
+    coming: Vec<f64>,
+    /// Whether something parked is among what stands in the lane.
+    parked_ahead: bool,
+}
+
+impl TrafficCar {
+    /// Pulls out round what stands in the lane, or back in beyond it.
+    ///
+    /// A driver pulls out round something parked as they come up to it. One
+    /// held up by anything else that is standing, such as a person, waits a
+    /// while first. Both pull back in beyond it.
+    fn go_round(&mut self, seen: &Standing, keeps_m: f64, dt: f64, watch: &mut TrafficWatch) {
+        if (self.held_s >= PATIENCE_S || seen.parked_ahead)
+            && !self.rounding
+            && self.passing.is_none()
+        {
+            // Away from the side the thing is on, or on the other side if
+            // something else is in the way there. With both sides taken the
+            // driver waits for one to clear.
+            let side = seen.round.and_then(|(_, in_lane, reach)| {
+                let away = if in_lane >= 0.0 { -1.0 } else { 1.0 };
+                let clear = |side: f64| {
+                    let wanted = way_past_m(in_lane, side, reach);
+                    !seen.around.iter().any(|(_, beside)| {
+                        (beside - in_lane).abs() >= IN_THE_WAY_M
+                            && (beside - wanted).abs() < ROUND_CLEAR_M
+                    }) && !seen
+                        .coming
+                        .iter()
+                        .any(|other| (other - wanted).abs() < ROUND_CLEAR_M)
+                };
+                [away, -away].into_iter().find(|side| clear(*side))
+            });
+            if let Some(side) = side {
+                self.rounding = true;
+                self.round_side = side;
+                watch.waited += u32::from(self.held_s >= PATIENCE_S);
+                self.held_s = 0.0;
+            }
+        }
+        if self.rounding && self.held_s >= PATIENCE_S {
+            // Held up again on the way round: the other side is tried.
+            self.round_side = -self.round_side;
+            self.held_s = 0.0;
+        }
+        if self.rounding {
+            let wanted = seen.round.map_or(keeps_m, |(_, in_lane, reach)| {
+                way_past_m(in_lane, self.round_side, reach)
+            });
+            self.aside_m += (wanted - self.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
+            self.lean_rad = (wanted - self.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
+            if seen.round.is_none() && self.aside_m == keeps_m {
+                self.rounding = false;
+                self.held_s = 0.0;
+                watch.rounded += 1;
+            }
+        }
+    }
 }
 
 /// A seed for what is made up in a tile: the same for everyone.
@@ -1344,8 +1435,6 @@ impl Traffic {
         let merging = self.merging();
         let mut junctions = Junctions::of(&self.cars, &self.lanes, self.dark);
         let (mut at_line, mut let_go) = (0_usize, 0_u32);
-        let mut rounded = 0_u32;
-        let mut waited = 0_u32;
         let mut finished: Vec<usize> = Vec::new();
         let mut towed: Vec<usize> = Vec::new();
         let cleared_s = self.rules.wreck_cleared_s.max(0.0);
@@ -1403,8 +1492,11 @@ impl Traffic {
                 )
             };
             let turn = car.turn;
+            // On a way that goes straight on, a driver sees what is ahead,
+            // and goes round what stands there, as on a lane.
+            let bend = turn.filter(|turn| !turn.goes_on());
             let seen = |at: DVec3| {
-                if let Some(turn) = turn {
+                if let Some(turn) = bend {
                     return same_road(at).then(|| turn.ahead_m(at)).flatten();
                 }
                 let (ahead, aside) = from_car(at);
@@ -1429,18 +1521,14 @@ impl Traffic {
             // to pass: it may stand across the road, or be long.
             let aside_now = car.aside_m;
             let (going_round, round_side) = (car.rounding, car.round_side);
-            let line = |in_lane: f64, side: f64, reach: f64| {
-                (in_lane + side * (ROUND_ROOM_M - NARROW_REACH_M + reach))
-                    .clamp(-ROUND_MOST_M, ROUND_MOST_M)
-            };
             let seen_standing = |at: DVec3, reach: f64| {
-                if let Some(turn) = turn {
+                if let Some(turn) = bend {
                     return same_road(at).then(|| turn.ahead_m(at)).flatten();
                 }
                 let (ahead, aside) = from_car(at);
                 let in_lane = aside + aside_now;
                 let room = if going_round && in_lane.abs() < way(reach) {
-                    ((line(in_lane, round_side, reach) - in_lane).abs() - ROUND_SHORT_M)
+                    ((way_past_m(in_lane, round_side, reach) - in_lane).abs() - ROUND_SHORT_M)
                         .max(way(reach))
                 } else {
                     way(reach)
@@ -1629,7 +1717,12 @@ impl Traffic {
                 let reach = if *driven {
                     NARROW_REACH_M
                 } else {
-                    reach(*heading, of_a_car_m)
+                    let reach = reach(*heading, of_a_car_m);
+                    // A car left standing is run into by whoever comes near.
+                    match heading {
+                        Some(_) => kept_clear_of_m(reach, car.half_m.0),
+                        None => reach,
+                    }
                 };
                 let is_on =
                     |distance: f64| *track == Track::Closed && distance < half_length + ON_TRACK_M;
@@ -1722,7 +1815,7 @@ impl Traffic {
                 turn.is_none() && onward.is_some_and(|heading| is_corner(car.heading_rad, heading));
             let held = told != Order::Stop
                 && !gives_way
-                && turn.is_none()
+                && bend.is_none()
                 && car.driver.speed_m_s < STANDING_M_S
                 && ahead.is_some_and(|(found, standing)| standing && found.gap_m < HELD_WITHIN_M);
             // The lane beside this one to pass what is ahead in: how far
@@ -1784,7 +1877,7 @@ impl Traffic {
             let lane_length = lane.length_m;
             // Whether there is room to pass what is slow, and where: the
             // middle of the way past it.
-            let past_it = slow.map(|slow| line(slow.in_lane_m, -1.0, slow.reach_m));
+            let past_it = slow.map(|slow| way_past_m(slow.in_lane_m, -1.0, slow.reach_m));
             let has_room = slow.zip(past_it).is_some_and(|(slow, aside_m)| {
                 slow.takes(usual, self.rules.acceleration_m_s2)
                     .is_some_and(|takes| {
@@ -1847,9 +1940,18 @@ impl Traffic {
                     let_go += 1;
                 }
             }
+            let standing = Standing {
+                round,
+                around,
+                coming,
+                parked_ahead,
+            };
             if let Some(mut turn) = car.turn {
                 // Across a junction or round a corner.
-                car.held_s = 0.0;
+                car.held_s = if held { car.held_s + dt } else { 0.0 };
+                if turn.goes_on() {
+                    car.go_round(&standing, keeps_m, dt, &mut self.watch);
+                }
                 let mut driver = Driver {
                     along_m: turn.at_m,
                     forward: true,
@@ -1874,9 +1976,6 @@ impl Traffic {
                 self.watch.moved_over += 1;
                 continue;
             }
-            // A driver pulls out round something parked as they come up to
-            // it. One held up by anything else that is standing, such as
-            // a person, waits a while first. Both pull back in beyond it.
             car.held_s = if held { car.held_s + dt } else { 0.0 };
             if begins_to_pass {
                 car.slowed_s = 0.0;
@@ -1898,51 +1997,7 @@ impl Traffic {
                     None => None,
                 };
             }
-            if (car.held_s >= PATIENCE_S || parked_ahead) && !car.rounding && car.passing.is_none()
-            {
-                // Away from the side the thing is on, or on the other
-                // side if something else is in the way there. With both
-                // sides taken the driver waits for one to clear.
-                let side = round.and_then(|(_, in_lane, reach)| {
-                    let away = if in_lane >= 0.0 { -1.0 } else { 1.0 };
-                    let clear = |side: f64| {
-                        let wanted = line(in_lane, side, reach);
-                        !around.iter().any(|(_, beside)| {
-                            (beside - in_lane).abs() >= IN_THE_WAY_M
-                                && (beside - wanted).abs() < ROUND_CLEAR_M
-                        }) && !coming
-                            .iter()
-                            .any(|other| (other - wanted).abs() < ROUND_CLEAR_M)
-                    };
-                    [away, -away].into_iter().find(|side| clear(*side))
-                });
-                if let Some(side) = side {
-                    car.rounding = true;
-                    car.round_side = side;
-                    if car.held_s >= PATIENCE_S {
-                        waited += 1;
-                    }
-                    car.held_s = 0.0;
-                }
-            }
-            if car.rounding && car.held_s >= PATIENCE_S {
-                // Held up again on the way round: the other side is tried.
-                car.round_side = -car.round_side;
-                car.held_s = 0.0;
-            }
-            if car.rounding {
-                let wanted = round.map_or(keeps_m, |(_, in_lane, reach)| {
-                    line(in_lane, car.round_side, reach)
-                });
-                let across = (wanted - car.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
-                car.aside_m += across;
-                car.lean_rad = (wanted - car.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
-                if round.is_none() && car.aside_m == keeps_m {
-                    car.rounding = false;
-                    car.held_s = 0.0;
-                    rounded += 1;
-                }
-            }
+            car.go_round(&standing, keeps_m, dt, &mut self.watch);
             let aside_m = car.passing.and(past_it).unwrap_or(keeps_m);
             if !car.rounding && car.aside_m != aside_m {
                 // Out to pass something slow, or on the way over from the
@@ -1958,8 +2013,6 @@ impl Traffic {
             let moved_m = Self::show(car, lane, ground, world, physics);
             self.watch.largest_step_m = self.watch.largest_step_m.max(moved_m);
         }
-        self.watch.rounded += rounded;
-        self.watch.waited += waited;
         self.watch.let_go += let_go;
         self.watch.at_line = at_line;
 
@@ -1991,15 +2044,28 @@ impl Traffic {
             };
             let (tile, number, lane) = lane;
             let keeps_m = car.ride.keeps_m(lane);
-            car.turn = lane
-                .place(lane.entry_m(), car.place.height_m)
-                .map(|(place, heading)| (moved_aside(place, heading, keeps_m), heading))
+            let entry = lane.place(lane.entry_m(), car.place.height_m);
+            // One who is on the way round something where the road goes
+            // straight on stays out: it may stand by the end of the lane.
+            let stays_out_m = entry
+                .filter(|(_, heading)| {
+                    car.rounding
+                        && ow_math::wrap_angle(heading - car.heading_rad).abs() < GOES_ON_RAD
+                })
+                .map(|(place, heading)| {
+                    let from = LocalFrame::at(place).to_local(car.place.to_ecef());
+                    (from.x * heading.cos() + from.z * heading.sin())
+                        .clamp(-ROUND_MOST_M, ROUND_MOST_M)
+                });
+            let aside_m = stays_out_m.unwrap_or(keeps_m);
+            car.turn = entry
+                .map(|(place, heading)| (moved_aside(place, heading, aside_m), heading))
                 .filter(|(place, _)| place.to_ecef().distance(car.place.to_ecef()) > ACROSS_FROM_M)
-                .map(|to| Turn::between(junction, (car.place, car.heading_rad), to));
+                .map(|to| Turn::between(junction, (car.place, car.heading_rad), to, aside_m));
             self.watch.crossed += u32::from(junction.is_some());
             // Where the car is already has in it how far out of its lane
             // it was.
-            (car.aside_m, car.lean_rad, car.rounding) = (keeps_m, 0.0, false);
+            (car.aside_m, car.lean_rad, car.rounding) = (aside_m, 0.0, stays_out_m.is_some());
             car.passing = None;
             car.came_by = came_by;
             car.next = None;
@@ -2071,10 +2137,10 @@ impl Traffic {
             };
             ground.surface_m(at.latitude_rad, at.longitude_rad, near_m)
         };
-        // The way round a corner ends as far aside as they keep.
-        if car.turn.is_none() {
-            place = moved_aside(place, heading_rad, car.aside_m);
-        }
+        // A way from one lane to the next ends as far aside as the car was to
+        // be then, and it may have pulled out since.
+        let aside_m = car.aside_m - car.turn.map_or(0.0, |turn| turn.ends_aside_m);
+        place = moved_aside(place, heading_rad, aside_m);
         if let Some(height) = ground.surface_m(place.latitude_rad, place.longitude_rad, near_m) {
             place.height_m = height;
         }
@@ -2500,5 +2566,24 @@ impl PlayServer {
             }
         }
         context.world.insert_resource(self.traffic.watch());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_car_that_is_out_of_the_way_of_another_does_not_touch_it() {
+        // Half as wide as a car, and as a bus.
+        for half_wide_m in [0.89, 1.25] {
+            let reach_m = 0.95;
+            let kept_m = kept_clear_of_m(reach_m, half_wide_m);
+            let in_the_way_m = IN_THE_WAY_M - NARROW_REACH_M + kept_m;
+            assert!(in_the_way_m > half_wide_m + reach_m + TOUCH_MARGIN_M);
+            assert!(kept_m >= reach_m);
+            // And whoever goes round it goes by further out than that.
+            assert!(way_past_m(0.0, 1.0, kept_m) > in_the_way_m);
+        }
     }
 }

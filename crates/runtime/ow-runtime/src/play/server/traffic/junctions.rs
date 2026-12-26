@@ -48,6 +48,9 @@ const UP_IS_OUT_BY: f64 = 0.004;
 const SWING_M: f64 = 7.0;
 /// A change of direction greater than this is a corner, in radians.
 const CORNER_FROM_RAD: f64 = 0.5;
+/// A way from one lane to the next goes straight on if neither its line nor
+/// either lane is off the others by more than this, in radians.
+pub(super) const GOES_ON_RAD: f64 = 0.35;
 /// How near a player's light must be to be put up, in metres, and how far
 /// from every player it is taken down.
 const LIGHT_WITHIN_M: (f64, f64) = (230.0, 300.0);
@@ -340,14 +343,21 @@ pub(super) struct Turn {
     pub(super) at_m: f64,
     /// How far it turns the car, in radians, either way.
     turned_rad: f64,
+    /// How far the line from its start to its end is off the direction the
+    /// car faces at either, in radians.
+    skewed_rad: f64,
+    /// How far right of the middle of the next lane it ends, in metres.
+    pub(super) ends_aside_m: f64,
 }
 
 impl Turn {
-    /// The way from one place and compass direction to another.
+    /// The way from one place and compass direction to another, which is
+    /// `ends_aside_m` right of the middle of the lane there.
     pub(super) fn between(
         junction: Option<u64>,
         from: (Geodetic, f64),
         to: (Geodetic, f64),
+        ends_aside_m: f64,
     ) -> Self {
         let frame = LocalFrame::at(from.0);
         let local = frame.to_local(to.0.to_ecef());
@@ -380,6 +390,11 @@ impl Turn {
             length_m: 0.0,
             at_m: 0.0,
             turned_rad: ow_math::wrap_angle(to.1 - from.1).abs(),
+            skewed_rad: {
+                let off = |heading: f64| ow_math::wrap_angle(to_m.x.atan2(-to_m.z) - heading).abs();
+                off(from.1).max(off(to.1))
+            },
+            ends_aside_m,
         };
         const PIECES: u32 = 16;
         turn.length_m = (0..PIECES)
@@ -404,6 +419,12 @@ impl Turn {
 
     pub(super) fn is_corner(&self) -> bool {
         self.turned_rad > CORNER_FROM_RAD
+    }
+
+    /// Whether it carries straight on, so that what is ahead is seen and gone
+    /// round as on a lane.
+    pub(super) fn goes_on(&self) -> bool {
+        self.skewed_rad < GOES_ON_RAD
     }
 
     /// Where the car is on its way, and the compass direction it faces.
@@ -830,7 +851,7 @@ mod tests {
             ((2.0, 8.0), 0.0),
         ] {
             let from = (place(2.0, -8.0), 0.0);
-            let mut turn = Turn::between(None, from, (place(to.0, to.1), heading));
+            let mut turn = Turn::between(None, from, (place(to.0, to.1), heading), 0.0);
             let (at, faces) = turn.place();
             assert!(at.to_ecef().distance(from.0.to_ecef()) < 0.01);
             assert!(ow_math::wrap_angle(faces).abs() < 0.01, "{faces}");
@@ -843,9 +864,20 @@ mod tests {
     }
 
     #[test]
+    fn only_a_way_between_lanes_in_line_goes_straight_on() {
+        let from = (place(0.0, 0.0), 0.0);
+        let to =
+            |east, north, heading| Turn::between(None, from, (place(east, north), heading), 0.0);
+        assert!(to(1.0, 15.0, 0.1).goes_on());
+        assert!(!to(8.0, 8.0, FRAC_PI_2).goes_on());
+        // Over to a lane well to the side, though it runs the same way.
+        assert!(!to(3.0, 3.0, 0.0).goes_on());
+    }
+
+    #[test]
     fn a_driver_in_a_corner_minds_the_way_round_it_and_not_the_other_lane() {
         let from = (place(2.0, -8.0), 0.0);
-        let turn = Turn::between(None, from, (place(-8.0, 2.0), -FRAC_PI_2));
+        let turn = Turn::between(None, from, (place(-8.0, 2.0), -FRAC_PI_2), 0.0);
         assert!(turn.ahead_m(place(-14.0, 2.0).to_ecef()).is_some());
         assert_eq!(turn.ahead_m(place(-12.0, -2.0).to_ecef()), None);
         assert_eq!(turn.ahead_m(place(2.0, 8.0).to_ecef()), None);
