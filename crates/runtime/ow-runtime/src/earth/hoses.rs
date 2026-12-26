@@ -13,16 +13,16 @@ use ow_session::{Appearance, Snapshot, StandIn};
 /// How far from the eye the water is drawn, in metres.
 const SEEN_WITHIN_M: f64 = 400.0;
 /// How many drops a jet is drawn with, and how long each is in the air, in seconds.
-const DROPS: usize = 170;
-const LASTS_S: f64 = 1.05;
+const DROPS: usize = 420;
+const LASTS_S: f64 = 1.2;
 /// How fast the water comes out, forward and up, in metres per second.
-const LEAVES_M_S: (f32, f32) = (9.6, 6.6);
+const LEAVES_M_S: (f32, f32) = (9.4, 8.6);
 /// How fast it falls, in metres per second squared.
 const GRAVITY_M_S2: f32 = 9.81;
 /// How much of its speed goes astray, and how large a drop is when it leaves and at
 /// the end, from its middle, in metres.
 const STRAYS: f32 = 0.07;
-const DROP_M: (f32, f32) = (0.035, 0.13);
+const DROP_M: (f32, f32) = (0.02, 0.06);
 /// How far before the hand the nozzle ends, in metres.
 const NOZZLE_M: f32 = 0.35;
 /// The colour of white water, as linear red, green, blue and alpha.
@@ -128,7 +128,7 @@ mod tests {
         let far = mesh.positions.iter().map(|at| -at[2]).fold(0.0, f32::max);
         let high = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
         assert!((8.0..13.0).contains(&far), "{far} m far");
-        assert!((2.5..5.0).contains(&high), "{high} m high");
+        assert!((3.5..6.0).contains(&high), "{high} m high");
     }
 
     #[test]

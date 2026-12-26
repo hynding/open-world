@@ -2,6 +2,7 @@
 
 use crate::Cleared;
 use crate::ClientPorts;
+use crate::earth::flames::Fire;
 use crate::earth::guide::ShopSign;
 use crate::earth::hearing::Flat;
 use crate::earth::tiles::{
@@ -1441,6 +1442,32 @@ impl BuiltLayer {
                 take(&drawn.buildings, &drawn.roads);
             }
         }
+    }
+
+    /// The trees on fire in the tiles being drawn.
+    pub(crate) fn fires(&self) -> Vec<Fire> {
+        self.tiles
+            .held()
+            .filter(|(_, drawn, shown)| *shown && !drawn.felled.is_empty())
+            .flat_map(|(_, drawn, _)| {
+                let burning = drawn
+                    .felled
+                    .iter()
+                    .filter(|(_, look)| *look == TreeLook::Burning);
+                burning.filter_map(|(index, _)| {
+                    let tree = drawn.trees.get(*index as usize)?;
+                    Some(Fire {
+                        crown: Geodetic::from_degrees(
+                            tree.point.latitude_deg,
+                            tree.point.longitude_deg,
+                            f64::from(tree.base_m + tree.height_m * 0.7),
+                        )
+                        .to_ecef(),
+                        radius_m: tree.crown_radius_m,
+                    })
+                })
+            })
+            .collect()
     }
 
     /// What stands within some metres of the middle of `flat`, or has its

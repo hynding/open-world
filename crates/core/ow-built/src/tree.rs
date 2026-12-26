@@ -10,6 +10,10 @@ use crate::tile::{Tree, TreeKind};
 use ow_math::SeededRng;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+/// The share of the leaves of a burning tree that glow, and what tells one leaf from
+/// the next by its tone.
+const ALIGHT_SHARE: f64 = 0.4;
+const LEAVES_APART: f64 = 977.0;
 /// How many sides a trunk has, and how many pieces one above another.
 const TRUNK_SIDES: usize = 5;
 const TRUNK_PIECES: usize = 2;
@@ -83,7 +87,11 @@ impl Growing<'_> {
     /// A leaf colour, so much brighter or darker.
     fn leaf(&self, color: [u8; 3], tone: f64) -> [f32; 4] {
         if self.burning {
-            // Brighter than anything the sun lights, so it glows at night.
+            // Most leaves are black already; the others are brighter than anything
+            // the sun lights, so the tree glows at night.
+            if (tone * LEAVES_APART).fract() > ALIGHT_SHARE {
+                return linear(CHARRED_COLOR, 1.0);
+            }
             let [r, g, b, a] = linear(FLAME_COLOR, tone.clamp(0.7, 1.2) as f32);
             return [r * FLAME_GLOW, g * FLAME_GLOW, b * FLAME_GLOW, a];
         }

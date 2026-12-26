@@ -2,6 +2,7 @@
 
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::deep;
+use crate::earth::flames::FlameLayer;
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
@@ -229,6 +230,7 @@ pub struct EarthViewer {
     wakes: WakeLayer,
     spouts: SpoutLayer,
     hoses: HoseLayer,
+    flames: FlameLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -505,6 +507,7 @@ impl EarthViewer {
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             hoses: HoseLayer::default(),
+            flames: FlameLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1848,6 +1851,14 @@ impl ClientModule for EarthViewer {
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
+        let fires = self.built.as_ref().map(BuiltLayer::fires);
+        self.flames.update(
+            context.ports,
+            &fires.unwrap_or_default(),
+            eye,
+            self.viewed_seconds,
+            weather,
+        );
         self.hoses
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);
         let wheels = self.wheel_states(context);

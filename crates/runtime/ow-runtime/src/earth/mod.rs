@@ -12,6 +12,7 @@ mod built;
 mod camera;
 mod clouds;
 mod deep;
+mod flames;
 mod flora;
 mod glow;
 mod grunion;
