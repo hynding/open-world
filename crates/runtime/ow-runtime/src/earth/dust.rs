@@ -21,13 +21,13 @@ const WET_FROM: f64 = 0.25;
 /// How long a puff is seen, in seconds, and how large it is at first and in the end,
 /// in metres.
 const LASTS_S: f32 = 2.4;
-const PUFF_M: (f32, f32) = (0.3, 1.5);
+const PUFF_M: (f32, f32) = (0.45, 1.9);
 /// How fast it rises, in metres per second, and the share of the wind's speed it
 /// goes with.
 const RISES_M_S: f32 = 0.45;
 const DRIFTS_SHARE: f32 = 0.6;
 /// How much of what is behind the middle of a fresh puff it hides.
-const HIDES: f32 = 0.3;
+const HIDES: f32 = 0.5;
 /// The most puffs there are at once.
 const MOST: usize = 130;
 /// How far beside and behind the middle of a car its rear wheels are, as shares of
@@ -38,7 +38,7 @@ const WHEEL_BEHIND: f32 = 0.34;
 /// metres.
 const PUT_ELSEWHERE_M: f64 = 8.0;
 /// The dust of earth and of sand, as linear red, green and blue.
-const EARTH: [f32; 3] = [0.34, 0.25, 0.16];
+const EARTH: [f32; 3] = [0.42, 0.32, 0.21];
 const SAND: [f32; 3] = [0.6, 0.51, 0.36];
 
 /// One puff.
@@ -100,7 +100,8 @@ impl DustLayer {
             return;
         };
         let now = transform.translation;
-        let went_m = self.was.replace(now).map_or(0.0, |was| was.distance(now));
+        let was = self.was.replace(now).unwrap_or(now);
+        let went_m = was.distance(now);
         if went_m > PUT_ELSEWHERE_M {
             return;
         }
@@ -110,6 +111,8 @@ impl DustLayer {
         self.gone_m += went_m;
         while self.gone_m >= EVERY_M {
             self.gone_m -= EVERY_M;
+            // Along the way the car came since the last frame, not all in one place.
+            let back = (was - now) * (self.gone_m / went_m.max(f64::MIN_POSITIVE)).min(1.0);
             for side in [-1.0, 1.0] {
                 self.thrown += 1;
                 let wheel = Vec3::new(
@@ -118,7 +121,7 @@ impl DustLayer {
                     size.z * WHEEL_BEHIND,
                 );
                 self.puffs.push(Puff {
-                    at: transform.transform_point(wheel),
+                    at: transform.transform_point(wheel) + back,
                     age_s: 0.0,
                     color,
                     thick,
@@ -178,7 +181,7 @@ impl DustLayer {
                     + Vec3::Y * (RISES_M_S * dust.age_s)
                     + wind * (DRIFTS_SHARE * dust.age_s);
                 let size = PUFF_M.0 + (PUFF_M.1 - PUFF_M.0) * share.sqrt();
-                let hides = HIDES * dust.thick * (1.0 - share) * (share * 14.0).min(1.0);
+                let hides = HIDES * dust.thick * (1.0 - share) * (share * 30.0).min(1.0);
                 let [red, green, blue] = dust.color.map(|part| part * lit);
                 puff(at, from, size, [red, green, blue, hides], &mut rough)
             })
