@@ -12,6 +12,7 @@ use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::HoseLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
+use crate::earth::pins::covers;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
@@ -23,7 +24,7 @@ use crate::earth::{
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene};
-use crate::play::{CameraRoom, Hud, PlayControls, VoiceChat, VoiceMode, WorldSound};
+use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
 use crate::{ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings};
 use ow_assembly::{BigWheel, WheelRules, WheelState};
@@ -776,6 +777,11 @@ impl EarthViewer {
                     Some((name.as_str(), drawn.transform.translation))
                 });
             placed.extend(place_names(others.chain(across), view, viewport));
+        }
+        if self.play.is_some() {
+            // The top of the screen says what the player is told, has and what time
+            // it is.
+            placed.retain(|name| covers(name).is_none_or(|[_, top, _, _]| top > TOP_LINES_PX));
         }
         if (self.map_on || self.labels_on) && !list_open && !in_room {
             self.pins.write_over(&mut placed, view, viewport);

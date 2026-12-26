@@ -79,7 +79,7 @@ fn far(distance_m: f64) -> String {
 
 /// What a text placed from the top left covers: its left, top, right and bottom, in
 /// logical pixels.
-fn covers(placed: &PlacedWidget) -> Option<[f32; 4]> {
+pub(super) fn covers(placed: &PlacedWidget) -> Option<[f32; 4]> {
     let (Anchor::TopLeft, Widget::Text { text, size_px, .. }) = (placed.anchor, &placed.widget)
     else {
         return None;
