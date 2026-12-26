@@ -1753,10 +1753,14 @@ impl PlayServer {
         line: usize,
         context: &mut ServerContext<'_>,
     ) {
+        let rode = self
+            .players
+            .get(&peer)
+            .is_some_and(|player| player.riding.is_some());
         if let Some(said) = self.use_by_hand(peer, line, context) {
             if let Some(player) = self.players.get_mut(&peer) {
                 // Whoever is off on what they took out needs the bag no more.
-                player.panel = if player.riding.is_some() {
+                player.panel = if player.riding.is_some() && !rode {
                     Panel::Closed
                 } else {
                     Panel::Bag {
