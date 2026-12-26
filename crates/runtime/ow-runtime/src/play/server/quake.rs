@@ -10,13 +10,16 @@
 //! same earthquake in the same world does the same damage. What comes
 //! down is written in the damage book like any other damage, and so
 //! outlives the tiles being unloaded and the game being saved.
+//!
+//! Smaller shocks follow in the minutes after it, each an earthquake of its
+//! own. Another earthquake that is asked for ends the ones still to come.
 
 use super::PlayServer;
 use super::breach::{BuildingKey, wall_of};
 use super::damage::PaneKey;
 use crate::ServerContext;
 use ow_built::WALL_SECTIONS;
-use ow_destruction::{Material, Quake, share_failing};
+use ow_destruction::{Material, Quake, aftershocks, share_failing};
 use ow_math::{DVec3, SeededRng};
 use ow_port_telemetry::Severity;
 use std::collections::BTreeSet;
@@ -46,6 +49,8 @@ const TOLD_FOR_S: f64 = 6.0;
 const SECOND_SECTION_CHANCE: f64 = 0.3;
 /// Mixed into the seed of which walls give way.
 const QUAKE_SALT: u64 = 0x0071_7561_6b65;
+/// Mixed into the seed of the aftershocks.
+const AFTER_SALT: u64 = 0x6166_7465;
 /// Mixed into the seed of which windows break.
 const GLASS_SALT: u64 = 0x676c_6173;
 
@@ -61,8 +66,12 @@ pub struct Shake {
 /// server's world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct QuakeWatch {
-    /// How many earthquakes there have been.
+    /// How many earthquakes there have been, aftershocks left out.
     pub quakes: u32,
+    /// How many aftershocks there have been.
+    pub aftershocks: u32,
+    /// How many aftershocks are still to come.
+    pub to_come: u32,
     /// How fast the ground is moving now, in metres per second.
     pub shaking_m_s: f64,
     /// The fastest the ground moved in the last earthquake, in metres
@@ -117,6 +126,9 @@ pub(super) struct Quakes {
     now: Option<Shaking>,
     /// The magnitude a script has asked for, taken on the next tick.
     asked: Option<f64>,
+    /// The aftershocks to come: the second of play each begins and its
+    /// magnitude, soonest last.
+    to_come: Vec<(f64, f64)>,
     watch: QuakeWatch,
 }
 
@@ -126,6 +138,7 @@ impl Quakes {
             rules,
             now: None,
             asked: None,
+            to_come: Vec::new(),
             watch: QuakeWatch::default(),
         }
     }
@@ -154,6 +167,11 @@ impl PlayServer {
     /// Returns false when one is already going on, when the rules switch
     /// earthquakes off, or when nobody is playing.
     pub fn start_quake(&mut self, magnitude: f64, context: &mut ServerContext<'_>) -> bool {
+        self.shake(magnitude, false, context)
+    }
+
+    /// Starts an earthquake, or an aftershock of the last one.
+    fn shake(&mut self, magnitude: f64, is_after: bool, context: &mut ServerContext<'_>) -> bool {
         if self.quakes.now.is_some() {
             return false;
         }
@@ -167,7 +185,7 @@ impl PlayServer {
         // It starts straight below, so the whole of what is loaded is
         // as good as the same distance from it.
         let peak_m_s = quake.peak_m_s(0.0);
-        let number = self.quakes.watch.quakes;
+        let number = self.quakes.watch.quakes + self.quakes.watch.aftershocks;
         let rng = SeededRng::new(self.config.weather_seed ^ QUAKE_SALT).fork(u64::from(number));
         let mut due = Vec::new();
         let (mut shaken, mut damaged) = (0_u32, BTreeSet::new());
@@ -200,15 +218,25 @@ impl PlayServer {
         let glass_due = self.windows_to_break(&quake, peak_m_s, &rng);
         let now = context.clock.simulated_seconds();
         for player in self.players.values_mut() {
-            player.said = Some(("An earthquake!".to_owned(), now + TOLD_FOR_S));
+            let words = if is_after {
+                "An aftershock!"
+            } else {
+                "An earthquake!"
+            };
+            player.said = Some((words.to_owned(), now + TOLD_FOR_S));
         }
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!(
-                "an earthquake of magnitude {:.1} began {:.0} km below the players: the \
-                 ground moves at up to {peak_m_s:.2} m/s for {:.0} s; {shaken} buildings \
+                "{} of magnitude {:.1} began {:.0} km below the players: the ground \
+                 moves at up to {peak_m_s:.2} m/s for {:.0} s; {shaken} buildings \
                  are in reach, {} will lose part of a wall and {} shop windows will break",
+                if is_after {
+                    "an aftershock"
+                } else {
+                    "an earthquake"
+                },
                 quake.magnitude,
                 quake.depth_km,
                 quake.seconds,
@@ -216,8 +244,21 @@ impl PlayServer {
                 glass_due.len()
             ),
         );
+        if !is_after {
+            let mut to_come = aftershocks(&quake, &rules, &mut rng.fork(AFTER_SALT));
+            for (at_s, _) in &mut to_come {
+                *at_s += now;
+            }
+            to_come.reverse();
+            self.quakes.to_come = to_come;
+        }
         let watch = &mut self.quakes.watch;
-        watch.quakes += 1;
+        if is_after {
+            watch.aftershocks += 1;
+        } else {
+            watch.quakes += 1;
+        }
+        watch.to_come = self.quakes.to_come.len() as u32;
         watch.peak_m_s = peak_m_s;
         watch.seconds = quake.seconds;
         watch.buildings_shaken = shaken;
@@ -314,11 +355,16 @@ impl PlayServer {
         if let Some(magnitude) = self.quakes.asked.take() {
             self.start_quake(magnitude, context);
         }
+        let now = context.clock.simulated_seconds();
+        if self.quakes.now.is_none()
+            && let Some((_, magnitude)) = self.quakes.to_come.pop_if(|(at_s, _)| *at_s <= now)
+        {
+            self.shake(magnitude, true, context);
+        }
         let Some(mut shaking) = self.quakes.now.take() else {
             return;
         };
         let rules = self.quakes.rules;
-        let now = context.clock.simulated_seconds();
         let after_s = now - shaking.began_s;
         self.quakes.watch.shaking_m_s = shaking.peak_m_s * shaking.quake.strength(after_s);
 

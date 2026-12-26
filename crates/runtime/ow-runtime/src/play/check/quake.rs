@@ -4,7 +4,7 @@
 //! player, shake for its time and stop, throw everyone off their feet,
 //! the player among them, bring down part of a wall of the buildings
 //! and leave that in the game that is saved. A moderate one must set
-//! people running and throw nobody down. With earthquakes switched off
+//! people running and throw nobody down, and be followed by smaller ones. With earthquakes switched off
 //! the ground must not move.
 
 use super::{Coast, Session, expect};
@@ -17,6 +17,9 @@ use ow_session::{PlayerActivity, SaveGame};
 const GREAT: f64 = 8.0;
 /// The magnitude of the moderate one.
 const MODERATE: f64 = 6.7;
+
+/// How long the aftershocks of the check take to come, in seconds.
+const AFTER_WITHIN_S: f64 = 60.0;
 
 /// What the check of earthquakes measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,7 +40,10 @@ pub struct QuakeReport {
     pub moderate_peak_m_s: f64,
     /// How many people ran from the moderate earthquake.
     pub moderate_ran: u32,
-    /// How many frames the three sessions took.
+    /// How many aftershocks came after a moderate earthquake, with little time
+    /// between them.
+    pub aftershocks: u32,
+    /// How many frames the sessions took.
     pub frames: u32,
 }
 
@@ -76,8 +82,9 @@ fn town(physics: Box<dyn PhysicsPort>, switched_on: bool) -> Result<Session, Str
 /// Shakes the made-up town on `physics` and reports what happened, or
 /// says what went wrong.
 ///
-/// `physics` is asked for an adapter three times: for the great
-/// earthquake, the moderate one, and the session with them switched off.
+/// `physics` is asked for an adapter four times: for the great
+/// earthquake, the moderate one, its aftershocks, and the session with them
+/// switched off.
 pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeReport, String> {
     let mut session = town(physics(), true)?;
     let people = session
@@ -198,6 +205,30 @@ pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeRe
     let moderate_frames = moderate.frames;
     drop(moderate);
 
+    // Aftershocks follow by themselves, and stop.
+    let mut after = Session::start(physics(), Coast::with_town()?, |config| {
+        let _ = config.rules.set("quake.aftershocks_over_s", AFTER_WITHIN_S);
+    })?;
+    after.until("standing on the ground", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    ask(&mut after, MODERATE)?;
+    after.run("the earthquake", 1.0)?;
+    let expected = quake(&after).to_come;
+    expect(expected >= 2, || {
+        format!("a magnitude {MODERATE} earthquake should have aftershocks: {expected}")
+    })?;
+    // One that comes while another shakes waits for its turn.
+    let most_s = shaking_seconds(MODERATE) * f64::from(expected + 1);
+    after.run("the aftershocks", AFTER_WITHIN_S + most_s)?;
+    let shaken = quake(&after);
+    expect(
+        shaken.quakes == 1 && shaken.aftershocks == expected && shaken.to_come == 0,
+        || format!("{expected} aftershocks were to come: {shaken:?}"),
+    )?;
+    let after_frames = after.frames;
+    drop(after);
+
     // Switched off: the ground does not move.
     let mut still = town(physics(), false)?;
     ask(&mut still, GREAT)?;
@@ -216,7 +247,8 @@ pub fn check_quake(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuakeRe
         people_fell: fallen.people_fell,
         moderate_peak_m_s: seen.peak_m_s,
         moderate_ran: seen.people_ran,
-        frames: frames + moderate_frames + still.frames,
+        aftershocks: shaken.aftershocks,
+        frames: frames + moderate_frames + after_frames + still.frames,
     })
 }
 

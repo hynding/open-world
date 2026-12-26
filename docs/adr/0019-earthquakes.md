@@ -61,7 +61,6 @@ saved game. Nothing moved the ground.
 - People only fall or run: nobody shelters, nobody is hurt, and no
   help comes.
 - No sound.
-- No aftershocks unless a script asks for them.
 
 ## Addition, 2026-12-26
 
@@ -70,3 +69,11 @@ and see nothing broken. The large windows of shops go long before the walls:
 half of them at 0.7 m/s (`quake.glass_half_m_s`), which is some three in ten at
 that magnitude. They break as they do under a thrown ball, stay broken in the
 save, and nobody is blamed.
+
+Aftershocks follow an earthquake by themselves, each an earthquake of its own.
+How many comes from the relation of Gutenberg and Richter, with the largest
+about `quake.aftershock_below` (1.2) magnitudes under the earthquake, and only
+those of `quake.aftershock_least` (4.6) and more are counted: about eight after a
+magnitude 6.7. They grow rarer with time as Omori found, within half an hour of
+play where nature takes weeks (`quake.aftershocks_over_s`). They are not saved,
+and another earthquake that is asked for ends those still to come.

@@ -7,12 +7,16 @@
 //! makes of it is a chance: the share of wall sections of a kind of
 //! wall that give way at a ground speed ([`share_failing`]).
 //!
+//! Smaller shocks follow a larger one ([`aftershocks`]): many small and few
+//! large, close together at first and rarer with time.
+//!
 //! The numbers are of the right size, not a hazard model: the
 //! attenuation is of the usual form with constants chosen so that a
 //! magnitude 6.7 at 10 km moves the ground at about half a metre a
 //! second and a magnitude 5 at about three centimetres a second, and
 //! the fragility is a single curve per kind of wall.
 
+use ow_math::SeededRng;
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -42,6 +46,16 @@ rule_struct! {
         /// How deep under the surface an earthquake starts when
         /// nothing else is said, in kilometres.
         depth_km: 10.0,
+        /// How many aftershocks follow, as a multiple of what is usual; 0
+        /// has none.
+        aftershocks: 1.0,
+        /// How far the largest aftershock usually stays below the
+        /// earthquake, in magnitudes.
+        aftershock_below: 1.2,
+        /// The smallest aftershock that is felt, in magnitudes.
+        aftershock_least: 4.6,
+        /// Over how long aftershocks come, in seconds. Nature takes weeks.
+        aftershocks_over_s: 1800.0,
     }
 }
 
@@ -58,6 +72,11 @@ const NEAR_KM: f64 = 5.0;
 const ATTENUATION_CONSTANT: f64 = -3.8;
 /// The smallest and largest magnitudes taken.
 const MAGNITUDES: (f64, f64) = (3.0, 8.5);
+/// The most aftershocks that follow one earthquake.
+const MOST_AFTERSHOCKS: usize = 24;
+/// How soon after the shaking has stopped the first aftershock can come, in
+/// seconds.
+const AFTERSHOCKS_FROM_S: f64 = 20.0;
 /// The share of the shaking's time spent swelling to its strongest.
 const SWELL_SHARE: f64 = 0.25;
 
@@ -160,9 +179,65 @@ impl Quake {
     }
 }
 
+/// The aftershocks of `quake`: the seconds after its start at which each
+/// begins, and its magnitude, soonest first.
+///
+/// Ten times as many come for each magnitude smaller, the usual relation of
+/// Gutenberg and Richter, counted so that about one is as large as Bath's law
+/// says. Their rate falls off as one over the time since, as Omori found.
+pub fn aftershocks(quake: &Quake, rules: &QuakeRules, rng: &mut SeededRng) -> Vec<(f64, f64)> {
+    let least = rules.aftershock_least.max(MAGNITUDES.0);
+    let largest = quake.magnitude - rules.aftershock_below.max(0.0);
+    if !(rules.enabled >= 0.5 && rules.aftershocks > 0.0 && largest >= least) {
+        return Vec::new();
+    }
+    let usual = 10f64.powf(largest - least) * rules.aftershocks;
+    let count = (usual.round() as usize).min(MOST_AFTERSHOCKS);
+    let over = (rules.aftershocks_over_s / AFTERSHOCKS_FROM_S).max(1.0);
+    let mut shocks: Vec<(f64, f64)> = (0..count)
+        .map(|_| {
+            let after_s = quake.seconds + AFTERSHOCKS_FROM_S * over.powf(rng.next_f64());
+            // Drawn from the relation, and never above the earthquake itself.
+            let magnitude = least - (1.0 - rng.next_f64()).max(1e-9).log10();
+            (after_s, magnitude.min(quake.magnitude - 0.1))
+        })
+        .collect();
+    shocks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    shocks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aftershocks_are_smaller_and_get_rarer() {
+        let rules = QuakeRules::default();
+        let great = Quake::new(7.0, &rules).unwrap();
+        let mut soon = 0;
+        let mut all = 0;
+        for seed in 0..40 {
+            let shocks = aftershocks(&great, &rules, &mut SeededRng::new(seed));
+            assert!((10..=24).contains(&shocks.len()), "{}", shocks.len());
+            for (after_s, magnitude) in &shocks {
+                assert!(*after_s >= great.seconds + 20.0 && *after_s < 1_900.0);
+                assert!((4.6..7.0).contains(magnitude), "{magnitude}");
+                soon += usize::from(*after_s < 300.0);
+                all += 1;
+            }
+            assert!(shocks.is_sorted_by(|a, b| a.0 <= b.0));
+        }
+        // More than half come in the first sixth of the time.
+        assert!(soon * 2 > all, "{soon} of {all}");
+        // A small one has none, and nor has any with them switched off.
+        let small = Quake::new(5.0, &rules).unwrap();
+        assert!(aftershocks(&small, &rules, &mut SeededRng::new(1)).is_empty());
+        let none = QuakeRules {
+            aftershocks: 0.0,
+            ..rules
+        };
+        assert!(aftershocks(&great, &none, &mut SeededRng::new(1)).is_empty());
+    }
 
     #[test]
     fn the_ground_moves_faster_for_a_bigger_and_a_nearer_earthquake() {
