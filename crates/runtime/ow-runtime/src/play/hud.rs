@@ -41,6 +41,9 @@ const PROMPT_LINE_CHARS: usize = 44;
 const PANEL_LINE_PX: f32 = 26.0;
 /// How far down the screen an open list starts, in logical pixels.
 const PANEL_TOP_PX: f32 = 150.0;
+/// And where a touch screen's buttons are shown, which may be a phone's: ten
+/// lines have to fit.
+const HIGH_PANEL_TOP_PX: f32 = 92.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
@@ -61,17 +64,18 @@ pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
     text.chars().count() as f32 * size_px * GLYPH_WIDTH_SHARE
 }
 
-/// Which line of an open list is at a distance from the top of the screen
-/// in logical pixels, counted from 0.
+/// Which line of an open list on a touch screen is at a distance from the top
+/// of the screen in logical pixels, counted from 0.
 pub(crate) fn panel_line_at_px(y_px: f32) -> Option<usize> {
-    let line = (y_px - PANEL_TOP_PX) / PANEL_LINE_PX;
+    let line = (y_px - HIGH_PANEL_TOP_PX) / PANEL_LINE_PX;
     (line >= 0.0).then_some(line as usize)
 }
 
-/// How far down the middle of a line of an open list is, in logical pixels.
+/// How far down the middle of a line of an open list on a touch screen is, in
+/// logical pixels.
 #[cfg(test)]
 pub(crate) fn panel_line_middle_px(line: usize) -> f32 {
-    PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
+    HIGH_PANEL_TOP_PX + PANEL_LINE_PX * (line as f32 + 0.5)
 }
 
 /// A small round map, drawn with the player's heading at the top.
@@ -581,13 +585,18 @@ impl Hud {
         }
 
         // An open list: a heading, what was said, and the choices.
+        let panel_px = if self.crowded {
+            HIGH_PANEL_TOP_PX
+        } else {
+            PANEL_TOP_PX
+        };
         for (number, line) in status.panel.iter().enumerate() {
             if line.is_empty() {
                 continue;
             }
             widgets.push(text(
                 Anchor::TopLeft,
-                [MARGIN_PX, PANEL_TOP_PX + PANEL_LINE_PX * number as f32],
+                [MARGIN_PX, panel_px + PANEL_LINE_PX * number as f32],
                 line.clone(),
                 if number == 0 { TEXT_PX + 4.0 } else { TEXT_PX },
                 if number == 1 { SOFT } else { WHITE },
