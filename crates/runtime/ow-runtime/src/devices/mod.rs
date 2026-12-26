@@ -14,6 +14,8 @@ mod words;
 
 use crate::Settings;
 use board::Board;
+use ow_built::Escalator;
+use ow_math::DVec3;
 use ow_port_platform::{InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
 use ow_session::{PlayerActivity, PlayerStatus};
@@ -91,6 +93,9 @@ pub(crate) struct Aside {
     pub(crate) raw_keys: bool,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
+    /// The escalators drawn, and how each carries whoever stands on it, in metres per
+    /// second.
+    pub(crate) carrying: Vec<(Escalator, DVec3)>,
 }
 
 impl Aside {

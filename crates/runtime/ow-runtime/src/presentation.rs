@@ -9,6 +9,7 @@ use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
 use crate::seats::sits_on;
 use crate::{cuboid_mesh, plane_mesh, spade_mesh, sphere_mesh};
+use ow_built::Escalator;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
@@ -156,6 +157,12 @@ impl Presenter {
     /// time goes on. Without a place everybody is drawn as from afar.
     pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
         self.people.look(eye, dt_seconds);
+    }
+
+    /// Says which escalators there are, and how each carries whoever stands on it, in
+    /// metres per second.
+    pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
+        self.people.carry_on(escalators);
     }
 
     /// The number of entities currently drawn.

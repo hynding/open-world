@@ -2187,6 +2187,7 @@ impl ClientModule for EarthViewer {
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
+            context.carry_on(self.escalators.carrying(speed_m_s));
             context
                 .ports
                 .telemetry

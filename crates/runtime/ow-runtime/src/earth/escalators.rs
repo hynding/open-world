@@ -89,6 +89,13 @@ impl EscalatorLayer {
         self.drawn.len()
     }
 
+    /// Those that are drawn moving, and how each carries whoever stands on it when its
+    /// steps go at a speed, in metres per second.
+    pub(crate) fn carrying(&self, speed_m_s: f64) -> Vec<(Escalator, DVec3)> {
+        let of = |drawn: &Drawn| (drawn.escalator, drawn.escalator.moves_m_s(speed_m_s));
+        self.drawn.iter().map(of).collect()
+    }
+
     /// Draws those of `about` that are near `eye`, with their steps gone on by
     /// `elapsed_seconds` at a speed in metres per second.
     pub(crate) fn update(

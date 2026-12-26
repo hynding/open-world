@@ -2,6 +2,7 @@
 
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
 use super::pose::{Frames, Mount, PEDALS_TURN_M, Pose, STROKES_M, stride_m};
+use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
 use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
@@ -21,6 +22,9 @@ const SETTLES_PER_S: f32 = 7.0;
 /// Someone who is this much further on at the next frame has been put there,
 /// in metres.
 const PUT_THERE_M: f64 = 3.0;
+/// How far from the slope of an escalator the feet of someone it carries may be, in
+/// metres.
+const ON_ESCALATOR_M: f64 = 0.4;
 /// Slower than this someone stands, in metres per second.
 const STANDS_M_S: f32 = 0.08;
 /// How often someone with a guitar strikes its strings, per second.
@@ -76,6 +80,9 @@ pub(crate) struct People {
     eye: Option<DVec3>,
     /// How long this frame is, in seconds.
     dt: f32,
+    /// The escalators near, and how each carries whoever stands on it, in metres per
+    /// second.
+    escalators: Vec<(Escalator, DVec3)>,
 }
 
 impl People {
@@ -84,6 +91,24 @@ impl People {
     pub(crate) fn look(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
         self.eye = eye;
         self.dt = dt_seconds.clamp(0.0, 0.25) as f32;
+    }
+
+    /// Says which escalators there are, and how each carries whoever stands on it, in
+    /// metres per second.
+    pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
+        self.escalators = escalators;
+    }
+
+    /// How someone is carried by what they stand on, in metres per second.
+    fn carried_m_s(&self, body: &Body) -> DVec3 {
+        let up = body.at.rotation.rotate(Vec3::Y).as_dvec3();
+        let feet = body.at.translation - up * f64::from(body.drop_m);
+        let under = |(escalator, _): &&(Escalator, DVec3)| {
+            let over_m = escalator.over_m(feet);
+            over_m.is_some_and(|over_m| over_m.abs() < ON_ESCALATOR_M)
+        };
+        let on = self.escalators.iter().find(under);
+        on.map_or(DVec3::ZERO, |(_, m_s)| *m_s)
     }
 
     /// Whether someone at a place is near enough to be drawn limb by limb.
@@ -147,8 +172,9 @@ impl People {
             self.drawn.insert(id, drawn);
         }
         let dt = self.dt;
+        let carried = self.carried_m_s(&body) * f64::from(dt);
         if let Some(drawn) = self.drawn.get_mut(&id) {
-            if drawn.goes(&body, dt) {
+            if drawn.goes(&body, dt, carried) {
                 let places = places(&body, looks, &drawn.pose);
                 for (part, place) in drawn.parts.iter().zip(places) {
                     render.set_instance_transform(*part, place)?;
@@ -244,14 +270,16 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
 
 impl Drawn {
     /// Moves them on to where they are now, `dt` seconds later, and says
-    /// whether anything of them moved.
-    fn goes(&mut self, body: &Body, dt: f32) -> bool {
+    /// whether anything of them moved. `carried` is how far what they stand on took them
+    /// meanwhile, in metres.
+    fn goes(&mut self, body: &Body, dt: f32, carried: DVec3) -> bool {
         let went = body.at.translation - self.body.at.translation;
         let went_m = went.length();
         if went_m < PUT_THERE_M && dt > 0.0 {
             // Along the ground, and backwards if they face the other way.
             let up = body.at.rotation.rotate(Vec3::Y).as_dvec3();
-            let level = went - up * went.dot(up);
+            let walked = went - carried;
+            let level = walked - up * walked.dot(up);
             let ahead = body.at.rotation.rotate(-Vec3::Z).as_dvec3();
             let back = level.dot(ahead) < -0.5 * level.length();
             let along_m = level.length() as f32 * if back { -1.0 } else { 1.0 };
@@ -363,6 +391,42 @@ mod tests {
         assert!(!people.is_near(id, DVec3::ZERO));
         people.remove(id, &mut render).unwrap();
         assert_eq!((render.stats().instances, people.count()), (0, 0));
+    }
+
+    #[test]
+    fn someone_who_stands_on_an_escalator_does_not_walk() {
+        let escalator = Escalator {
+            foot: DVec3::ZERO,
+            head: DVec3::new(0.0, 5.0, -8.0),
+            up: DVec3::Y,
+            half_wide_m: 0.9,
+            steps: 20,
+            is_up: true,
+        };
+        let goes = escalator.moves_m_s(0.5);
+        let ride = |carrying: Vec<(Escalator, DVec3)>, walks_m_s: f64| {
+            let mut render = NullRender::new();
+            let mut people = People::default();
+            people.carry_on(carrying);
+            let id = NetId(5);
+            for frame in 0..120 {
+                let on = goes + escalator.slope() * walks_m_s;
+                people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+                let body = Body {
+                    at: Transform::from_translation(on * (f64::from(frame) / 60.0)),
+                    ..someone(0.0)
+                };
+                people
+                    .show(id, body, &mut render, |color, render| {
+                        render.create_material(MaterialDesc::colored(color))
+                    })
+                    .unwrap();
+            }
+            people.drawn[&id].speed_m_s
+        };
+        assert!(ride(vec![(escalator, goes)], 0.0).abs() < 1e-3);
+        assert!(ride(vec![(escalator, goes)], 1.4) > 1.0);
+        assert!(ride(Vec::new(), 0.0) > 0.3);
     }
 
     #[test]

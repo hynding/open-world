@@ -6,9 +6,10 @@ use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Whe
 use crate::seats::{aboard, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, OriginTracker, Presenter, Settings};
+use ow_built::Escalator;
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
-use ow_math::{Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::{Delivery, NetEvent};
 use ow_port_platform::{InputEvent, Viewport};
 use ow_port_render::CameraDesc;
@@ -139,6 +140,12 @@ impl ClientContext<'_> {
     pub fn spell(&mut self, spelling: Spelling) {
         self.aside.raw_keys = true;
         self.aside.spelling = Some(spelling);
+    }
+
+    /// Says for this frame which escalators are drawn, and how each carries whoever
+    /// stands on it, in metres per second. People who are carried do not walk by it.
+    pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
+        self.aside.carrying = escalators;
     }
 
     /// Whether the world would wait for someone taking pictures.
@@ -815,6 +822,8 @@ impl Client {
                     .find(|entity| entity.id == own)
             })
             .map(|entity| entity.transform.translation);
+        self.presenter
+            .carry_on(std::mem::take(&mut self.aside.carrying));
         self.presenter.look_from(eye, world_seconds);
         if let Err(error) = self
             .presenter
