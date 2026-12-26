@@ -34,6 +34,9 @@ pub struct BusReport {
     pub frames: u32,
 }
 
+/// How far from the road the wheels of what drives on it may be, in metres.
+const WHEELS_OFF_M: f64 = 0.1;
+
 fn traffic(session: &Session) -> TrafficWatch {
     session
         .simulation
@@ -97,6 +100,11 @@ pub fn check_bus(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BusReport
         m.activity == OnFoot
     })?;
     let stood = session.run("standing where the bus was", 1.0)?;
+    let off_m = session.furthest_off_the_road_m();
+    expect(
+        off_m.is_some_and(|off_m| off_m.abs() < WHEELS_OFF_M),
+        || format!("what drives should stand on the road: {off_m:?} m over it"),
+    )?;
     // The townspeople take the bus too.
     let mut riders = riding(&session);
     let mut watched_s = 0.0;

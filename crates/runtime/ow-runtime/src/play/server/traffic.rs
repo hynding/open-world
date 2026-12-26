@@ -553,6 +553,8 @@ struct TrafficCar {
     body: Option<BodyId>,
     /// Half its width and half its length, in metres.
     half_m: (f64, f64),
+    /// How far over the road its balance point is, in metres.
+    ground_drop: f32,
     ride: Ride,
     /// What it is doing at its stops, if it is a bus.
     bus: Option<BusRun>,
@@ -650,6 +652,15 @@ pub(super) fn car_body(
     collider.offset_m = Vec3::new(0.0, size.y * 0.5 - ground_drop, 0.0);
     let _ = physics.add_collider(body, collider);
     Some(body)
+}
+
+/// Where the balance point of what stands on the road at `place` is, which is
+/// `ground_drop` metres up.
+fn stood_on(place: Geodetic, ground_drop: f32) -> Geodetic {
+    Geodetic {
+        height_m: place.height_m + f64::from(ground_drop),
+        ..place
+    }
 }
 
 pub(super) fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -> Transform {
@@ -801,7 +812,7 @@ fn put_out(
     } = what;
     let keeps_m = ride.keeps_m(lane);
     let at = moved_aside(at, heading_rad, keeps_m);
-    let transform = car_transform(at, heading_rad, 0.0);
+    let transform = car_transform(stood_on(at, shape.ground_drop), heading_rad, 0.0);
     let body = if physics.capabilities().collisions {
         car_body(physics, transform, shape.size, shape.ground_drop)
     } else {
@@ -855,6 +866,7 @@ fn put_out(
         entity,
         body,
         half_m: (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5),
+        ground_drop: shape.ground_drop,
         ride,
         bus: (ride == Ride::Bus).then(BusRun::default),
         errand: None,
@@ -2297,7 +2309,11 @@ impl Traffic {
         car.place = place;
         car.slope_rad = pitch_rad;
         car.heading_rad = heading_rad;
-        let transform = car_transform(place, heading_rad + car.lean_rad, pitch_rad);
+        let transform = car_transform(
+            stood_on(place, car.ground_drop),
+            heading_rad + car.lean_rad,
+            pitch_rad,
+        );
         if let Some(shown) = world.get_mut::<Transform>(car.entity) {
             *shown = transform;
         }
@@ -2542,7 +2558,8 @@ impl Traffic {
     /// `reach_m` past the sides and ends of each, in metres.
     pub(super) fn oncoming(&self, reach_m: f32) -> impl Iterator<Item = Oncoming> + '_ {
         self.cars.iter().map(move |car| {
-            let transform = car_transform(car.place, car.heading_rad, 0.0);
+            let stands = stood_on(car.place, car.ground_drop);
+            let transform = car_transform(stands, car.heading_rad, 0.0);
             Oncoming {
                 by: None,
                 name: car.ride.name(),

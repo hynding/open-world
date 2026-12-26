@@ -6,7 +6,9 @@
 //! into falls off, lies where they come to rest, gets up, walks back and
 //! rides on, unless what they rode is a wreck.
 
-use super::{CarShape, InTheWay, Lane, Track, Traffic, TrafficCar, car_paint, car_transform};
+use super::{
+    CarShape, InTheWay, Lane, Track, Traffic, TrafficCar, car_paint, car_transform, stood_on,
+};
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -334,7 +336,7 @@ impl TrafficCar {
         } else {
             (fallen.since_s / FALLS_IN_S).min(1.0)
         };
-        let upright = car_transform(place, heading_rad, slope_rad);
+        let upright = car_transform(stood_on(place, self.ground_drop), heading_rad, slope_rad);
         let leans = DQuat::from_rotation_z(-LIES_RAD * share).as_quat();
         let at = upright.with_rotation(upright.rotation * leans);
         if let Some(shown) = world.get_mut::<Transform>(self.entity) {

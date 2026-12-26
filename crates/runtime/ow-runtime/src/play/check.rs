@@ -1140,6 +1140,8 @@ struct Shared {
     people: Vec<Geodetic>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
+    /// The lowest point of every car and bus drawn, right under its middle.
+    wheels: Vec<Geodetic>,
     /// How many birds and how many dolphins are drawn.
     animals: (usize, usize),
     /// How many helicopters with a still rotor are drawn.
@@ -1324,6 +1326,24 @@ impl ClientModule for Scripted {
                     kind: kind @ (StandIn::Torso | StandIn::Head),
                     ..
                 } => Some((kind, Geodetic::from_ecef(entity.transform.translation))),
+                _ => None,
+            })
+            .collect();
+        shared.wheels = context
+            .snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Car | StandIn::Bus,
+                    ground_drop,
+                    ..
+                } => {
+                    let below =
+                        entity.transform.rotation * ow_math::Vec3::new(0.0, -ground_drop, 0.0);
+                    let at = entity.transform.translation + below.as_dvec3();
+                    Some(Geodetic::from_ecef(at))
+                }
                 _ => None,
             })
             .collect();
@@ -1558,6 +1578,16 @@ impl Session {
                 (local.x, -local.z)
             })
             .collect()
+    }
+
+    /// How far over the ground, in metres, the wheels of the car or the bus furthest
+    /// from standing on it are, or nothing when there are none.
+    fn furthest_off_the_road_m(&self) -> Option<f64> {
+        lock(&self.shared)
+            .wheels
+            .iter()
+            .filter_map(|at| Some(at.height_m - self.coast.height_m(*at)?))
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
 
     /// Runs one frame and returns what the client then knows, once it
