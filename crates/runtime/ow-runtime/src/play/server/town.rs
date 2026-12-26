@@ -9,11 +9,13 @@
 
 mod aim;
 mod brawl;
+mod buskers;
 mod company;
 mod crossing;
 mod grip;
 mod knock;
 mod law;
+mod market;
 mod onward;
 mod property;
 mod riders;
@@ -24,10 +26,11 @@ mod work;
 pub(super) use aim::{Arrival, Target};
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
+pub use buskers::StreetWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use knock::ConflictWatch;
-pub(super) use knock::stumble;
+pub(super) use knock::{Limp, stumble};
 pub use law::LawWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
@@ -40,12 +43,14 @@ use super::trail::Trail;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
+use buskers::Music;
 use company::{Hired, Passenger};
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
+use market::Market;
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, Thrown,
-    Topic, Walker, identity, say, share_outdoors,
+    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, StreetRules,
+    Thrown, Topic, Walker, identity, say, share_outdoors,
 };
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
@@ -175,6 +180,11 @@ struct ShopUnit {
     keeper: Identity,
     /// The keeper and the counter, while the tile is here.
     entities: Vec<Entity>,
+    /// The last turn in which it was seen to whether someone plays outside,
+    /// since a player came near.
+    busked: Option<u64>,
+    /// Whether it is a stall of a market.
+    is_stall: bool,
 }
 
 /// A place on a road where someone may be out walking.
@@ -241,6 +251,12 @@ struct Person {
     rest: Option<sitters::Rest>,
     /// The bench they last had to do with, until they are well away from it.
     rested_at: Option<Geodetic>,
+    /// What they have to do with music on the street.
+    music: Option<Music>,
+    /// Whoever they last heard play, or the stall they last looked at.
+    heard: Option<u64>,
+    /// Whether they came for a market.
+    at_market: bool,
     /// The bus stop they last had to do with, until they are well away from
     /// it.
     done_with: Option<Geodetic>,
@@ -277,6 +293,14 @@ pub(super) struct Town {
     hire: HireRules,
     /// How people remember what was done to them.
     regard: RegardRules,
+    /// How music is played on the streets.
+    street: StreetRules,
+    /// What there has been of it in this session.
+    street_watch: StreetWatch,
+    /// The markets that can be held.
+    markets: Vec<Market>,
+    /// The tiles that were looked over for where one can be.
+    looked_for_markets: BTreeSet<TileId>,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
@@ -416,7 +440,7 @@ impl Town {
 
     pub(super) fn new(
         economy: EconomyRules,
-        (work, hire, regard): (WorkRules, HireRules, RegardRules),
+        (work, hire, regard, street): (WorkRules, HireRules, RegardRules, StreetRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -427,6 +451,10 @@ impl Town {
             work,
             hire,
             regard,
+            street,
+            street_watch: StreetWatch::default(),
+            markets: Vec::new(),
+            looked_for_markets: BTreeSet::new(),
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
@@ -672,7 +700,7 @@ impl Town {
                 .map_or(person.place.to_ecef(), |slot| slot.home);
             let stays = !PlayServer::is_ceded(ceded, home)
                 && away <= VANISH_BEYOND_M
-                && (wanted_out || away <= INDOORS_BEYOND_M);
+                && (wanted_out || person.plays() || person.at_market || away <= INDOORS_BEYOND_M);
             if !stays {
                 person.vanish(physics, world);
                 if let Some(slot) = slot {
@@ -731,6 +759,9 @@ impl Town {
                         at_stop: None,
                         rest: None,
                         rested_at: None,
+                        music: None,
+                        heard: None,
+                        at_market: false,
                         done_with: None,
                         place: at,
                         heading_rad: heading,
@@ -771,6 +802,11 @@ impl Town {
                 }
             }
         }
+        for market in &mut self.markets {
+            if gone.contains(&market.tile) {
+                market.clear(physics);
+            }
+        }
         self.people.retain_mut(|person| {
             let leaves = gone.contains(&person.tile) && person.hired.is_none();
             if leaves {
@@ -807,6 +843,8 @@ impl Town {
                             counter: nowhere,
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
                             entities: Vec::new(),
+                            busked: None,
+                            is_stall: false,
                         });
                         self.shops.len() - 1
                     }
@@ -818,6 +856,9 @@ impl Town {
         for tile in &gone {
             self.stretches.remove(tile);
         }
+        // What has arrived may be the shops or the houses beside a footpath
+        // that was looked over before.
+        self.looked_for_markets = self.markets.iter().map(|market| market.tile).collect();
         self.since_populated = POPULATE_EVERY_TICKS;
         self.settled = here;
         true
@@ -839,7 +880,9 @@ impl Town {
             })
             .flat_map(|person| {
                 let limbs = person.ragdoll.as_ref().map(Ragdoll::limbs);
-                std::iter::once(person.entity).chain(limbs.unwrap_or_default().iter().copied())
+                std::iter::once(person.entity)
+                    .chain(limbs.unwrap_or_default().iter().copied())
+                    .chain(person.things().iter().copied())
             })
     }
 
@@ -915,6 +958,7 @@ impl Town {
                 || person.hired.is_some()
                 || person.at_stop.is_some()
                 || person.rest.is_some()
+                || person.music.is_some()
                 || person.composure.is_down()
                 || person.composure.is_fighting()
                 || person.composure.is_held()
@@ -1021,7 +1065,10 @@ impl Town {
             .filter(|person| person.hired.is_none())
             .map(|person| (person, apart(place, person.place)))
             .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
-            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            // Whoever plays comes before those who stand round them.
+            .min_by(|(a, (a_m, _)), (b, (b_m, _))| {
+                b.plays().cmp(&a.plays()).then(a_m.total_cmp(b_m))
+            })
             .map(|(person, _)| person)
     }
 
@@ -1175,6 +1222,7 @@ impl PlayServer {
             size,
             context.ports.physics.as_mut(),
         );
+        let turn = self.street_turn(context.clock.simulated_seconds());
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;
@@ -1196,6 +1244,27 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
+            let market = self.town.set_markets_out(
+                turn.has_market,
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some((stalls, at)) = market {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a market of {stalls} stalls is held at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            self.town
+                .set_buskers_out(&turn, &players, &self.ceded, &self.ground, context.world);
         }
         self.step_grips(context);
         if settled {
@@ -1262,6 +1331,9 @@ impl PlayServer {
         let taken = self.seats_taken();
         self.town
             .step_sitters(dt, &benches, &taken, &talking, &self.ground, context.world);
+        self.town
+            .step_music(dt, &turn, &talking, &self.ground, context.world);
+        self.note_music(context);
         let stops = std::mem::take(&mut self.town.bus_stops);
         self.town.step_riders(
             dt,
@@ -1446,7 +1518,7 @@ impl PlayServer {
         }
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
-            Panel::Closed => {}
+            Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
@@ -1588,6 +1660,7 @@ impl PlayServer {
             Ok(
                 Effect::None
                 | Effect::Cut
+                | Effect::Spikes
                 | Effect::Light { .. }
                 | Effect::Mend { .. }
                 | Effect::Paint { .. }
@@ -1647,6 +1720,7 @@ impl PlayServer {
             }
             2 => self.give_errand(peer, person, from, context),
             3 => say(&who, &Topic::Farewell),
+            4 if self.town.is_playing(person) => self.give_coin(peer, person),
             4 if self.town.hire.enabled >= 0.5 => self.ask_along(peer, person, &who, context),
             _ => return,
         };
@@ -1724,7 +1798,11 @@ impl PlayServer {
                     "3 Is there any work going?".to_owned(),
                     "4 Goodbye".to_owned(),
                 ];
-                lines.extend(self.hire_line(player, *person));
+                if self.town.is_playing(*person) {
+                    lines.push(self.coin_line());
+                } else {
+                    lines.extend(self.hire_line(player, *person));
+                }
                 lines.push("0 Walk away".to_owned());
                 lines
             }

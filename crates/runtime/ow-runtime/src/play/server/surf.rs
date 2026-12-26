@@ -16,20 +16,23 @@ use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_ocean::SurfRules;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_session::{Appearance, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How long the ridge drawn for a breaker is, along its crest, in metres.
 const RIDGE_LONG_M: f32 = 70.0;
-/// How thick a ridge is from back to front, in metres, on top of its
-/// height.
-const RIDGE_THICK_M: f32 = 1.6;
+/// How thick a ridge is from back to front, in metres, and how much of its
+/// height it is thicker by.
+const RIDGE_THICK_M: f32 = 5.0;
+const RIDGE_THICKER: f32 = 5.0;
 /// The lowest face worth drawing, in metres.
 const RIDGE_FROM_M: f64 = 0.12;
 /// How many crests ahead of and behind a player are looked at.
 const CRESTS_EACH_WAY: i64 = 2;
-/// The colour of a breaker: white water with the sea showing through.
-const RIDGE_COLOR: [f32; 4] = [0.84, 0.92, 0.94, 1.0];
+/// The colours of a breaker's water before it breaks and once it is all
+/// white, as linear red, green, blue and alpha.
+const WATER_COLOR: [f32; 4] = [0.02, 0.1, 0.12, 1.0];
+const WHITE_WATER_COLOR: [f32; 4] = [0.6, 0.7, 0.72, 1.0];
 /// The size of a board with someone on it: the board's width, the
 /// height of the two and the board's length, in metres.
 const SURFER_SIZE_M: Vec3 = Vec3::new(0.55, 1.85, 2.0);
@@ -186,10 +189,20 @@ impl PlayServer {
                 let transform = Transform::from_translation(frame.origin).with_rotation(
                     (frame.orientation() * DQuat::from_rotation_y(-toward_rad)).as_quat(),
                 );
-                let look = Appearance::Primitive {
-                    shape: PrimitiveShape::Cuboid,
-                    size: Vec3::new(RIDGE_LONG_M, face as f32, RIDGE_THICK_M + face as f32),
-                    color: RIDGE_COLOR,
+                let white = rules.white_share(depth) as f32;
+                let size = Vec3::new(
+                    RIDGE_LONG_M,
+                    face as f32,
+                    RIDGE_THICK_M + RIDGE_THICKER * face as f32,
+                );
+                let look = Appearance::Figure {
+                    kind: StandIn::Breaker,
+                    size,
+                    color: [0, 1, 2, 3].map(|channel: usize| {
+                        let (water, foam) = (WATER_COLOR[channel], WHITE_WATER_COLOR[channel]);
+                        water + (foam - water) * white
+                    }),
+                    ground_drop: size.y * 0.5,
                 };
                 match self.surf.ridges.get(&(peer, number)) {
                     Some(entity) => {

@@ -3,7 +3,7 @@
 
 use super::super::{PlayServer, Player};
 use super::junctions::road_marks;
-use super::{CarShape, Lane, Slot, Traffic, TrafficCar, Way};
+use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar, Way};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::{BuiltTile, FittingKind, fittings};
 use ow_character::{Character, Mode};
@@ -120,9 +120,9 @@ impl TrafficCar {
     }
 
     /// Whether it is going nowhere for now: a wreck, stopped after a crash,
-    /// or a bus at a stop.
+    /// without its rider, or a bus at a stop.
     pub(super) fn goes_nowhere(&self) -> bool {
-        self.wreck_s.is_some() || self.halted_s > 0.0 || self.at_stop()
+        self.wreck_s.is_some() || self.halted_s > 0.0 || self.is_riderless() || self.at_stop()
     }
 
     /// The next stop a bus is to stand at on the lane it is on, and how far
@@ -245,7 +245,7 @@ pub(super) fn add_stops(tile: &BuiltTile, lanes: &mut [Lane], stops_per_bus: f64
             home: home.to_ecef(),
             off_below,
             out: false,
-            bus: true,
+            ride: Ride::Bus,
         });
     }
 }

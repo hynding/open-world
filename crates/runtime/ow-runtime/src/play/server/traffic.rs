@@ -12,6 +12,7 @@
 mod buses;
 mod junctions;
 mod passing;
+mod riders;
 
 use super::PlayServer;
 use super::struck::Oncoming;
@@ -30,6 +31,7 @@ pub(super) use junctions::{Stop, stops_of};
 use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_inventory::money_text;
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
@@ -42,6 +44,7 @@ use ow_traffic::{
 };
 use ow_weather::Weather;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
+use riders::{Ride, Rider, Shapes};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player a car's place on a lane must be for the car to be
@@ -164,6 +167,15 @@ pub struct TrafficWatch {
     pub passed: u32,
     /// See [`TrafficWatch::passed`].
     pub dropped_back: u32,
+    /// How many motorcycles are in traffic, and how many bicycles.
+    pub motorcycles: usize,
+    /// See [`TrafficWatch::motorcycles`].
+    pub bicycles: usize,
+    /// How many riders have been thrown off in this session, and how many
+    /// are off what they rode now.
+    pub riders_thrown: u32,
+    /// See [`TrafficWatch::riders_thrown`].
+    pub riders_off: usize,
 }
 /// How near the end of a lane a car is for those in the lane beside it to
 /// let it go first into one lane they both lead to, in metres.
@@ -280,8 +292,8 @@ struct Slot {
     off_below: f64,
     /// Whether the car is out now.
     out: bool,
-    /// Whether it is a bus.
-    bus: bool,
+    /// What it is.
+    ride: Ride,
 }
 
 /// One direction of a road.
@@ -522,8 +534,11 @@ struct TrafficCar {
     body: Option<BodyId>,
     /// Half its width and half its length, in metres.
     half_m: (f64, f64),
+    ride: Ride,
     /// What it is doing at its stops, if it is a bus.
     bus: Option<BusRun>,
+    /// Whoever sits on it in the open.
+    rider: Option<Rider>,
     /// The share of its strength the car has left, 0 to 1.
     health: f64,
     /// How much longer its driver stays stopped after a crash, in seconds.
@@ -576,11 +591,6 @@ pub(super) struct CarShape {
     pub(super) ground_drop: f32,
 }
 
-/// The paint of the car or bus made from a number.
-fn paint_of(id: u64, is_bus: bool) -> [f32; 4] {
-    if is_bus { BUS_PAINT } else { car_paint(id) }
-}
-
 /// The paint of the car made from a number.
 pub(super) fn car_paint(id: u64) -> [f32; 4] {
     let [r, g, b, a] = COLORS[(id % COLORS.len() as u64) as usize];
@@ -616,6 +626,18 @@ pub(super) fn car_transform(place: Geodetic, heading_rad: f64, pitch_rad: f64) -
     Transform::from_translation(frame.origin).with_rotation(rotation.as_quat())
 }
 
+/// A place so many metres to the right of another for someone who faces a
+/// compass direction, in radians. Its height is the same.
+fn moved_aside(place: Geodetic, heading_rad: f64, right_m: f64) -> Geodetic {
+    if right_m == 0.0 {
+        return place;
+    }
+    let (east, north) = (heading_rad.cos(), -heading_rad.sin());
+    let moved = LocalFrame::at(place).to_world(DVec3::new(east * right_m, 0.0, -north * right_m));
+    let moved = Geodetic::from_ecef(moved);
+    Geodetic::new(moved.latitude_rad, moved.longitude_rad, place.height_m)
+}
+
 /// A seed for what is made up in a tile: the same for everyone.
 pub(super) fn tile_seed(tile: TileId) -> u64 {
     (u64::from(tile.level) << 56)
@@ -639,7 +661,10 @@ impl Traffic {
                     .iter()
                     .any(|eye| eye.distance(at) <= VANISH_BEYOND_M)
             })
-            .map(|car| car.entity)
+            .flat_map(|car| {
+                let rider = car.rider.iter().flat_map(Rider::entities);
+                std::iter::once(car.entity).chain(rider)
+            })
     }
 
     pub(super) fn new(rules: TrafficRules) -> Self {
@@ -677,7 +702,9 @@ impl Traffic {
 
     /// What its drivers may be heard by.
     pub(super) fn heard(&self) -> impl Iterator<Item = super::noise::HeardCar> {
-        self.cars.iter().map(|car| super::noise::HeardCar {
+        // Nobody honks from a bicycle.
+        let heard = self.cars.iter().filter(|car| car.ride != Ride::Bicycle);
+        heard.map(|car| super::noise::HeardCar {
             id: car.id,
             place: car.place,
             is_bus: car.bus.is_some(),
@@ -813,7 +840,7 @@ impl Traffic {
                             home: world(along_m)?,
                             off_below,
                             out: false,
-                            bus: false,
+                            ride: Ride::at_place(id, class, &self.rules),
                         })
                     })
                     .collect();
@@ -845,7 +872,10 @@ impl Traffic {
         self.lights.insert(tile.id, lights);
     }
 
-    fn remove(car: &TrafficCar, world: &mut World, physics: &mut dyn PhysicsPort) {
+    fn remove(car: &mut TrafficCar, world: &mut World, physics: &mut dyn PhysicsPort) {
+        if let Some(rider) = car.rider.take() {
+            rider.vanish(physics, world);
+        }
         world.despawn(car.entity);
         if let Some(body) = car.body {
             let _ = physics.remove_body(body);
@@ -865,7 +895,7 @@ impl Traffic {
             return false;
         }
         let gone: Vec<TileId> = self.settled.difference(&here).copied().collect();
-        self.cars.retain(|car| {
+        self.cars.retain_mut(|car| {
             let leaves = gone.contains(&car.tile);
             if leaves {
                 Self::remove(car, world, physics);
@@ -894,7 +924,7 @@ impl Traffic {
         players: &[DVec3],
         ceded: &[ServerArea],
         share: f64,
-        shape: CarShape,
+        shapes: &Shapes,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) {
@@ -905,7 +935,7 @@ impl Traffic {
                 .fold(f64::MAX, f64::min)
         };
         let lanes = &mut self.lanes;
-        self.cars.retain(|car| {
+        self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
             let slot = lanes
                 .get_mut(&car.home.0)
@@ -943,8 +973,8 @@ impl Traffic {
                 (level.to_ecef(), (car.tile, car.lane))
             })
             .collect();
-        let bus = buses::shape(shape.ground_drop);
-        let room = f64::from(shape.size.z) * 2.0;
+        let bus = buses::shape(shapes.car.ground_drop);
+        let room = f64::from(shapes.car.size.z) * 2.0;
         let with_bodies = physics.capabilities().collisions;
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
@@ -958,7 +988,12 @@ impl Traffic {
                         continue;
                     };
                     let away = nearest(slot.home);
-                    let shape = if slot.bus { bus } else { shape };
+                    let shape = match slot.ride {
+                        Ride::Car => shapes.car,
+                        Ride::Bus => bus,
+                        Ride::Motorcycle => shapes.motorcycle,
+                        Ride::Bicycle => shapes.bicycle,
+                    };
                     let room = room.max(f64::from(shape.size.z) * 1.5);
                     if slot.out
                         || slot.off_below >= wanted
@@ -972,12 +1007,14 @@ impl Traffic {
                     {
                         continue;
                     }
-                    let (id, along_m, is_bus) = (slot.id, slot.along_m, slot.bus);
+                    let (id, along_m, ride) = (slot.id, slot.along_m, slot.ride);
                     let home = slot.home;
                     let Some((at, heading_rad)) = lane.place(along_m, lane.height_m(along_m))
                     else {
                         continue;
                     };
+                    let keeps_m = ride.keeps_m(lane);
+                    let at = moved_aside(at, heading_rad, keeps_m);
                     let transform = car_transform(at, heading_rad, 0.0);
                     let body = if with_bodies {
                         car_body(physics, transform, shape.size, shape.ground_drop)
@@ -988,16 +1025,21 @@ impl Traffic {
                         world,
                         transform,
                         Appearance::Figure {
-                            kind: if is_bus { StandIn::Bus } else { StandIn::Car },
-                            size: if is_bus {
-                                shape.size
-                            } else {
-                                drawn_size(shape.size, paint_of(id, is_bus))
+                            kind: match ride {
+                                Ride::Car => StandIn::Car,
+                                Ride::Bus => StandIn::Bus,
+                                Ride::Motorcycle | Ride::Bicycle => StandIn::Bike,
                             },
-                            color: paint_of(id, is_bus),
+                            size: if ride == Ride::Car {
+                                drawn_size(shape.size, ride.paint(id))
+                            } else {
+                                shape.size
+                            },
+                            color: ride.paint(id),
                             ground_drop: shape.ground_drop,
                         },
                     );
+                    let rider = Rider::on(ride, id, shape, shapes.person, &transform, world);
                     if let Some(slot) = lane.slots.get_mut(place) {
                         slot.out = true;
                     }
@@ -1012,7 +1054,8 @@ impl Traffic {
                             along_m,
                             forward: lane.forward,
                             // Already under way, as a car met on the road is.
-                            speed_m_s: lane.class.speed_m_s() * 0.7,
+                            speed_m_s: (lane.class.speed_m_s() * 0.7)
+                                .min(ride.fastest_m_s(&self.rules)),
                             keenness: rng.range(0.85, 1.12),
                         },
                         place: at,
@@ -1028,7 +1071,9 @@ impl Traffic {
                         entity,
                         body,
                         half_m: (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5),
-                        bus: is_bus.then(BusRun::default),
+                        ride,
+                        bus: (ride == Ride::Bus).then(BusRun::default),
+                        rider,
                         health: 1.0,
                         halted_s: 0.0,
                         wreck_s: None,
@@ -1036,7 +1081,7 @@ impl Traffic {
                         rounding: false,
                         passing: None,
                         round_side: 1.0,
-                        aside_m: 0.0,
+                        aside_m: keeps_m,
                         lean_rad: 0.0,
                         slope_rad: 0.0,
                     });
@@ -1065,12 +1110,15 @@ impl Traffic {
         // The roads that lead on, each with its lanes from the middle out
         // and which way a driver turns to take it.
         let mut onward: Vec<(TileId, Vec<usize>, Way)> = Vec::new();
+        // Buses and bicycles stay by the edge of the road.
+        let keeps_out = matches!(car.ride, Ride::Bus | Ride::Bicycle);
         let mut back: Option<(TileId, usize)> = None;
         for (tile, list) in &self.lanes {
             for (number, other) in list.iter().enumerate() {
                 if (*tile, number) == (car.tile, car.lane)
                     || other.start.distance(lane.end) > JOIN_WITHIN_M
                     || (other.entry_height_m() - lane.exit_height_m()).abs() > LEVELS_APART_M
+                    || (car.ride == Ride::Bicycle && other.class == RoadClass::Motorway)
                 {
                     continue;
                 }
@@ -1092,8 +1140,8 @@ impl Traffic {
                             onward.push((*tile, vec![number], Way::of(turned)));
                         }
                     }
-                } else if back.is_none() || (car.bus.is_some() && other.index + 1 == other.of) {
-                    // A bus stays by the edge, where its stops are.
+                } else if back.is_none() || (keeps_out && other.index + 1 == other.of) {
+                    // By the edge, where the stops are.
                     back = Some((*tile, number));
                 }
             }
@@ -1132,7 +1180,7 @@ impl Traffic {
         let last = numbers.len() - 1;
         let which = match way {
             _ if lane.of == 1 && lane.class == RoadClass::Motorway => last,
-            _ if car.bus.is_some() => last,
+            _ if keeps_out => last,
             _ if lane.of == 1 && *way == Way::On => rng.index(numbers.len()),
             Way::Left if lane.of == 1 => 0,
             _ if outermost => last,
@@ -1276,6 +1324,10 @@ impl Traffic {
                     car.driver.speed_m_s = 0.0;
                     continue;
                 }
+                if car.is_riderless() {
+                    car.driver.speed_m_s = 0.0;
+                    continue;
+                }
             }
             let Some(car) = self.cars.get(index) else {
                 continue;
@@ -1389,7 +1441,9 @@ impl Traffic {
             let mut coming: Vec<f64> = Vec::new();
             // For passing something slow: the nearest thing that goes this
             // way in the lane, or the one being passed, and all else there is.
-            let passes = lane.is_one_each_way() && turn.is_none() && car.bus.is_none();
+            let may_overtake = !matches!(car.ride, Ride::Bus | Ride::Bicycle);
+            let keeps_m = car.ride.keeps_m(lane);
+            let passes = lane.is_one_each_way() && turn.is_none() && may_overtake;
             let was_m = car.passing;
             let mut slow: Option<Slow> = None;
             let mut may_pass = |found: Slow| {
@@ -1678,6 +1732,7 @@ impl Traffic {
             } else {
                 usual
             };
+            let usual = usual.min(car.ride.fastest_m_s(&self.rules));
             let lane_length = lane.length_m;
             // Whether there is room to pass what is slow, and where: the
             // middle of the way past it.
@@ -1705,12 +1760,12 @@ impl Traffic {
                 }
             }
             let slowed = turn.is_none()
-                && car.bus.is_none()
+                && may_overtake
                 && (lane.of > 1 || passes)
                 && left_m > MOVE_OVER_BEFORE_M
                 && !car.rounding
                 && car.passing.is_none()
-                && car.aside_m == 0.0
+                && car.aside_m == keeps_m
                 && in_front.is_some_and(|(found, _)| {
                     found.gap_m < ROUND_AHEAD_M && found.speed_m_s < usual * SLOW_SHARE
                 });
@@ -1828,19 +1883,19 @@ impl Traffic {
                 car.held_s = 0.0;
             }
             if car.rounding {
-                let wanted = round.map_or(0.0, |(_, in_lane, reach)| {
+                let wanted = round.map_or(keeps_m, |(_, in_lane, reach)| {
                     line(in_lane, car.round_side, reach)
                 });
                 let across = (wanted - car.aside_m).clamp(-ACROSS_M_S * dt, ACROSS_M_S * dt);
                 car.aside_m += across;
                 car.lean_rad = (wanted - car.aside_m).clamp(-1.0, 1.0) * ACROSS_LEAN_RAD;
-                if round.is_none() && car.aside_m == 0.0 {
+                if round.is_none() && car.aside_m == keeps_m {
                     car.rounding = false;
                     car.held_s = 0.0;
                     rounded += 1;
                 }
             }
-            let aside_m = car.passing.and(past_it).unwrap_or(0.0);
+            let aside_m = car.passing.and(past_it).unwrap_or(keeps_m);
             if !car.rounding && car.aside_m != aside_m {
                 // Out to pass something slow, or on the way over from the
                 // other side of the road or from the lane beside this one.
@@ -1887,14 +1942,16 @@ impl Traffic {
                 continue;
             };
             let (tile, number, lane) = lane;
+            let keeps_m = car.ride.keeps_m(lane);
             car.turn = lane
                 .place(lane.entry_m(), car.place.height_m)
+                .map(|(place, heading)| (moved_aside(place, heading, keeps_m), heading))
                 .filter(|(place, _)| place.to_ecef().distance(car.place.to_ecef()) > ACROSS_FROM_M)
                 .map(|to| Turn::between(junction, (car.place, car.heading_rad), to));
             self.watch.crossed += u32::from(junction.is_some());
             // Where the car is already has in it how far out of its lane
             // it was.
-            (car.aside_m, car.lean_rad, car.rounding) = (0.0, 0.0, false);
+            (car.aside_m, car.lean_rad, car.rounding) = (keeps_m, 0.0, false);
             car.passing = None;
             car.came_by = came_by;
             car.next = None;
@@ -1916,8 +1973,8 @@ impl Traffic {
             if index >= self.cars.len() {
                 continue;
             }
-            let car = self.cars.remove(index);
-            Self::remove(&car, world, physics);
+            let mut car = self.cars.remove(index);
+            Self::remove(&mut car, world, physics);
             if let Some(slot) = self
                 .lanes
                 .get_mut(&car.home.0)
@@ -1966,15 +2023,9 @@ impl Traffic {
             };
             ground.surface_m(at.latitude_rad, at.longitude_rad, near_m)
         };
-        if car.aside_m != 0.0 {
-            let (east, north) = (heading_rad.cos(), -heading_rad.sin());
-            let moved = LocalFrame::at(place).to_world(DVec3::new(
-                east * car.aside_m,
-                0.0,
-                -north * car.aside_m,
-            ));
-            let moved = Geodetic::from_ecef(moved);
-            place = Geodetic::new(moved.latitude_rad, moved.longitude_rad, place.height_m);
+        // The way round a corner ends as far aside as they keep.
+        if car.turn.is_none() {
+            place = moved_aside(place, heading_rad, car.aside_m);
         }
         if let Some(height) = ground.surface_m(place.latitude_rad, place.longitude_rad, near_m) {
             place.height_m = height;
@@ -2000,26 +2051,14 @@ impl Traffic {
         if let Some(body) = car.body {
             let _ = physics.set_body_transform(body, transform);
         }
+        if let Some(rider) = &car.rider {
+            rider.go_with(&transform, world);
+        }
         step_m
     }
 }
 
 impl PlayServer {
-    /// The size and stance of a car in traffic: the same car players
-    /// drive.
-    fn traffic_shape(&self) -> CarShape {
-        let rules = self.car_rules;
-        let rest = ow_vehicles::Car::new(rules).rest_height_m();
-        CarShape {
-            size: Vec3::new(
-                rules.width_m as f32,
-                rules.height_m as f32,
-                rules.length_m as f32,
-            ),
-            ground_drop: rest,
-        }
-    }
-
     /// How many cars are in traffic around the players.
     pub fn traffic_count(&self) -> usize {
         self.traffic.count()
@@ -2036,9 +2075,10 @@ impl PlayServer {
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.traffic.dark = !self.power.is_on();
         self.step_collisions(dt, context);
+        self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let shape = self.traffic_shape();
+        let shapes = self.traffic_shapes();
         let physics = &mut *context.ports.physics;
         let settled = self.traffic.settle(&self.ground, context.world, physics);
         self.traffic.since_filled += 1;
@@ -2047,8 +2087,14 @@ impl PlayServer {
             let players = self.watchers();
             let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);
             let before = self.traffic.count();
-            self.traffic
-                .fill(&players, &self.ceded, share, shape, context.world, physics);
+            self.traffic.fill(
+                &players,
+                &self.ceded,
+                share,
+                &shapes,
+                context.world,
+                physics,
+            );
             if (settled || before == 0) && self.traffic.count() > 0 {
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -2099,6 +2145,7 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             heading_rad: None,
         }));
+        in_the_way.extend(self.traffic.riders_in_the_way());
         // Whoever is crossing the road, where they are and where they are
         // about to be.
         in_the_way.extend(
@@ -2149,7 +2196,7 @@ impl PlayServer {
             physics,
             &in_the_way,
             &weather,
-            shape,
+            shapes.car,
             seconds,
         );
         let watchers = self.watchers();
@@ -2164,17 +2211,24 @@ impl PlayServer {
 }
 
 impl Traffic {
+    fn count_of(&self, ride: Ride) -> usize {
+        self.cars.iter().filter(|car| car.ride == ride).count()
+    }
+
     fn watch(&self) -> TrafficWatch {
         TrafficWatch {
             cars: self.cars.len(),
             halted: self
                 .cars
                 .iter()
-                .filter(|car| car.wreck_s.is_none() && car.halted_s > 0.0)
+                .filter(|car| car.wreck_s.is_none() && (car.halted_s > 0.0 || car.is_riderless()))
                 .count(),
             wrecks: self.cars.iter().filter(|car| car.wreck_s.is_some()).count(),
             rounding: self.cars.iter().filter(|car| car.rounding).count(),
             buses: self.cars.iter().filter(|car| car.bus.is_some()).count(),
+            motorcycles: self.count_of(Ride::Motorcycle),
+            bicycles: self.count_of(Ride::Bicycle),
+            riders_off: self.cars.iter().filter(|car| car.is_riderless()).count(),
             at_bus_stops: self.cars.iter().filter(|car| car.at_stop()).count(),
             crossing: self
                 .cars
@@ -2198,6 +2252,9 @@ struct Collision {
     closing_m_s: f64,
     health: f64,
     wreck: bool,
+    ride: Ride,
+    /// Where whoever rode it was, if they fell off.
+    threw: Option<Geodetic>,
 }
 
 impl Traffic {
@@ -2208,7 +2265,7 @@ impl Traffic {
             let transform = car_transform(car.place, car.heading_rad, 0.0);
             Oncoming {
                 by: None,
-                name: if car.bus.is_some() { "a bus" } else { "a car" },
+                name: car.ride.name(),
                 in_traffic: true,
                 middle: transform.translation,
                 rotation: transform.rotation,
@@ -2273,7 +2330,7 @@ impl PlayServer {
                     continue;
                 }
                 // The two stick, so the lighter one loses more of its speed.
-                let share_of_mass = if car.bus.is_some() { BUS_WEIGHS } else { 1.0 };
+                let share_of_mass = car.ride.weighs();
                 let lost = closing * share_of_mass / (1.0 + share_of_mass);
                 let its_loss = closing - lost;
                 let _ = context.ports.physics.set_body_velocity(
@@ -2283,6 +2340,11 @@ impl PlayServer {
                 );
                 let (share, _) = ow_destruction::crash(its_loss, dt, &self.damage.rules);
                 car.health = (car.health - share).max(0.0);
+                let threw = car.throw_rider(
+                    closing,
+                    along * car.driver.speed_m_s + toward * its_loss,
+                    &self.town.conflict,
+                );
                 car.driver.speed_m_s = 0.0;
                 car.halted_s = rules.stopped_after_crash_s.max(0.0);
                 let wreck = car.health < rules.wreck_below;
@@ -2297,7 +2359,7 @@ impl PlayServer {
                     } else {
                         WRECK_SHADE + (1.0 - WRECK_SHADE) * car.health as f32
                     };
-                    let paint = paint_of(car.id, car.bus.is_some());
+                    let paint = car.ride.paint(car.id);
                     *color = [paint[0] * shade, paint[1] * shade, paint[2] * shade, 1.0];
                 }
                 self.traffic.watch.struck += 1;
@@ -2313,6 +2375,8 @@ impl PlayServer {
                     closing_m_s: closing,
                     health: car.health,
                     wreck,
+                    ride: car.ride,
+                    threw: threw.then_some(car.place),
                 });
             }
         }
@@ -2328,20 +2392,46 @@ impl PlayServer {
                     collision.health * 100.0
                 )
             };
+            let name = collision.ride.name();
+            let fell = if collision.threw.is_some() {
+                "; its rider fell off"
+            } else {
+                ""
+            };
             context.ports.telemetry.log(
                 Severity::Info,
                 "play",
                 &format!(
-                    "a car ran into a car in traffic at {:.0} m/s, which {state}",
+                    "a car ran into {name} in traffic at {:.0} m/s, which {state}{fell}",
                     collision.closing_m_s
                 ),
             );
+            if let Some(at) = collision.threw {
+                self.traffic.watch.riders_thrown += 1;
+                let within_m = self.town.conflict.flee_within_m;
+                self.town.frighten(at, within_m);
+            }
             let Some(peer) = collision.driver else {
                 continue;
             };
+            let (heat, fine_cents, did) = if collision.threw.is_some() {
+                let fine = self.town.conflict.fine_dollars.max(0.0) * 100.0;
+                let did = format!("You ran into {name} and its rider fell off.");
+                (self.town.law.knock_heat, fine.round() as i64, did)
+            } else {
+                (heat, 0, format!("You ran into {name}."))
+            };
             let law = self.offend(peer, heat, context);
+            self.town.fined(fine_cents);
             if let Some(player) = self.players.get_mut(&peer) {
-                player.said = Some((format!("You ran into a car.{law}"), until));
+                // A fine is owed whether or not it can be paid.
+                player.inventory.money_cents -= fine_cents;
+                let fine = if fine_cents > 0 {
+                    format!(" Fine: {}.", money_text(fine_cents))
+                } else {
+                    String::new()
+                };
+                player.said = Some((format!("{did}{fine}{law}"), until));
             }
         }
         context.world.insert_resource(self.traffic.watch());

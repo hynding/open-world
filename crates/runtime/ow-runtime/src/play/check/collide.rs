@@ -6,7 +6,7 @@
 //! or, if it is a wreck, stand until it is towed; and someone must call
 //! the police.
 
-use super::{Coast, STREET_NORTH_M, Session, expect};
+use super::{Coast, Moment, STREET_NORTH_M, Session, expect};
 use crate::play::{LawWatch, TrafficWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -46,7 +46,7 @@ pub struct CollideReport {
     pub frames: u32,
 }
 
-fn traffic(session: &Session) -> TrafficWatch {
+pub(super) fn traffic(session: &Session) -> TrafficWatch {
     session
         .simulation
         .server()
@@ -75,20 +75,11 @@ pub fn check_collide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Colli
     Ok(report)
 }
 
-/// One crash. `wreck_below` replaces the rule of that name.
-fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<CollideReport, String> {
+/// Has the player get into their car, drive onto the street and run into the
+/// nearest thing in traffic, and then let go of the controls with the brake on.
+/// Returns how they were just before.
+pub(super) fn run_into_traffic(session: &mut Session) -> Result<Moment, String> {
     use PlayerActivity::{Driving, OnFoot};
-    let mut session = Session::start(physics, Coast::with_town()?, |config| {
-        config.set_local_hour(12.0);
-        let _ = config.rules.set("traffic.density", 4.0);
-        let _ = config.rules.set("traffic.stopped_after_crash_s", STOPPED_S);
-        let _ = config.rules.set("traffic.wreck_cleared_s", CLEARED_S);
-        // Nobody to knock down on the way.
-        let _ = config.rules.set("conflict.enabled", 0.0);
-        if let Some(share) = wreck_below {
-            let _ = config.rules.set("traffic.wreck_below", share);
-        }
-    })?;
     let stood = session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town settling", 1.0)?;
     session.set(|input| {
@@ -114,7 +105,7 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
         if let Some(now) = moment.course_rad {
             course = now;
         }
-        if traffic(&session).struck > 0 {
+        if traffic(session).struck > 0 {
             break;
         }
         before = Some(moment);
@@ -154,11 +145,28 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
         input.forward = 0.0;
         input.jump = true;
     });
-    let hit = traffic(&session);
-    let before = before.ok_or("the session never began")?;
+    let hit = traffic(session);
     expect(hit.struck == 1, || {
-        format!("no car in traffic was run into in {HUNT_SECONDS} s: {hit:?}")
+        format!("nothing in traffic was run into in {HUNT_SECONDS} s: {hit:?}")
     })?;
+    before.ok_or_else(|| "the session never began".to_owned())
+}
+
+/// One crash. `wreck_below` replaces the rule of that name.
+fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<CollideReport, String> {
+    let mut session = Session::start(physics, Coast::with_town()?, |config| {
+        config.set_local_hour(12.0);
+        let _ = config.rules.set("traffic.density", 4.0);
+        let _ = config.rules.set("traffic.stopped_after_crash_s", STOPPED_S);
+        let _ = config.rules.set("traffic.wreck_cleared_s", CLEARED_S);
+        // Nobody to knock down on the way.
+        let _ = config.rules.set("conflict.enabled", 0.0);
+        if let Some(share) = wreck_below {
+            let _ = config.rules.set("traffic.wreck_below", share);
+        }
+    })?;
+    let before = run_into_traffic(&mut session)?;
+    let hit = traffic(&session);
     expect(hit.last_closing_m_s >= 1.5, || {
         format!("a crash at {:.1} m/s was counted", hit.last_closing_m_s)
     })?;

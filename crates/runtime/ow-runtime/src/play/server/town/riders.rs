@@ -193,6 +193,7 @@ impl Town {
         for (index, person) in self.people.iter_mut().enumerate() {
             let calm = person.composure == Composure::Calm
                 && person.hired.is_none()
+                && person.music.is_none()
                 && person.rest.is_none();
             if !calm || person.crossing.is_some() {
                 person.at_stop = None;

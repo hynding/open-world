@@ -9,6 +9,16 @@ pub enum LimbKind {
     Head,
     /// The part the others hang from.
     Trunk,
+    /// What a person's legs hang from.
+    Hips,
+    /// An arm from the shoulder to the elbow.
+    UpperArm,
+    /// An arm from the elbow down, with the hand.
+    Forearm,
+    /// A leg from the hip to the knee.
+    Thigh,
+    /// A leg from the knee down, with the foot.
+    Shin,
     /// Any other part.
     Limb,
 }
@@ -132,7 +142,7 @@ impl BodyPlan {
                 SHIRT,
             ),
             limb(
-                LimbKind::Limb,
+                LimbKind::Hips,
                 [0.0, leg_h + hips_h * 0.5, 0.0],
                 [w * 0.9, hips_h, l],
                 0.14,
@@ -165,18 +175,23 @@ impl BodyPlan {
         for side in SIDES {
             let (arm_x, leg_x) = (side * w * 0.58, side * w * 0.2);
             let upper = limbs.len();
-            for (part, mass_share) in [(0.5, 0.03), (1.5, 0.025)] {
+            for (kind, part, mass_share) in [
+                (LimbKind::UpperArm, 0.5, 0.03),
+                (LimbKind::Forearm, 1.5, 0.025),
+            ] {
                 limbs.push(limb(
-                    LimbKind::Limb,
+                    kind,
                     [arm_x, arm_y - arm_h * part, 0.0],
                     [w * 0.2, arm_h, l * 0.6],
                     mass_share,
                     SHIRT,
                 ));
             }
-            for (part, mass_share) in [(1.5, 0.11), (0.5, 0.065)] {
+            for (kind, part, mass_share) in
+                [(LimbKind::Thigh, 1.5, 0.11), (LimbKind::Shin, 0.5, 0.065)]
+            {
                 limbs.push(limb(
-                    LimbKind::Limb,
+                    kind,
                     [leg_x, shin_h * part, 0.0],
                     [w * 0.32, shin_h, l * 0.7],
                     mass_share,

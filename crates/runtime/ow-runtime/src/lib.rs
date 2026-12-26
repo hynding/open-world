@@ -7,6 +7,9 @@
 //! through the network port, so single player, a dedicated server and a remote
 //! client are the same code with different adapters.
 
+mod bike_mesh;
+mod body;
+mod breaker_mesh;
 mod car_mesh;
 mod carried;
 mod client;
@@ -29,6 +32,7 @@ mod seats;
 mod server;
 mod server_board;
 mod simulation;
+mod stall_mesh;
 mod steps;
 pub mod test_scene;
 mod voice_relay;

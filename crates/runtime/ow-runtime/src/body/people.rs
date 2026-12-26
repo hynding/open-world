@@ -1,0 +1,385 @@
+//! The people near enough to see walk, drawn limb by limb.
+
+use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
+use super::pose::{Frames, Mount, PEDALS_TURN_M, Pose, STROKES_M, stride_m};
+use ow_math::{DVec3, Transform, Vec3};
+use ow_port_render::RenderPort;
+use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
+use ow_session::{NetId, StandIn};
+use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::TAU;
+
+/// How near someone comes to be drawn limb by limb, and how far they go to
+/// be drawn as one piece again, in metres.
+const NEAR_M: (f64, f64) = (45.0, 50.0);
+/// The most people drawn limb by limb at once.
+const PEOPLE_AT_MOST: usize = 48;
+/// How quickly how fast someone looks to go follows how fast they go, and
+/// how quickly they change from one way of standing to another, per second.
+const SPEED_FOLLOWS_PER_S: f32 = 9.0;
+const SETTLES_PER_S: f32 = 7.0;
+/// Someone who is this much further on at the next frame has been put there,
+/// in metres.
+const PUT_THERE_M: f64 = 3.0;
+/// Slower than this someone stands, in metres per second.
+const STANDS_M_S: f32 = 0.08;
+/// How often someone with a guitar strikes its strings, per second.
+const STRUMS_PER_S: f32 = 1.6;
+/// A joint that turned less than this has not moved, in radians.
+const STILL_RAD: f32 = 0.004;
+
+/// Someone to draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Body {
+    /// Where they are and which way they face, their feet at `drop_m` below.
+    pub(crate) at: Transform,
+    /// How they hold themselves.
+    pub(crate) kind: StandIn,
+    /// How tall they are, in metres.
+    pub(crate) height_m: f32,
+    /// How far under their place their feet are, in metres.
+    pub(crate) drop_m: f32,
+    /// The colour of their shirt.
+    pub(crate) shirt: [f32; 4],
+    /// Whether they have something in their right hand.
+    pub(crate) carries: bool,
+    /// What they steer by its bars, if they sit on such a thing.
+    pub(crate) mount: Option<Mount>,
+}
+
+struct Drawn {
+    parts: Vec<InstanceHandle>,
+    body: Body,
+    pose: Pose,
+    /// How they stood when they last changed how they hold themselves, and
+    /// how much of the change is done.
+    left: Pose,
+    settled: f32,
+    /// How far through a stride they are, in radians.
+    turns_rad: f32,
+    /// How fast they look to go, in metres per second, backwards if below 0.
+    speed_m_s: f32,
+}
+
+/// The people drawn limb by limb.
+#[derive(Default)]
+pub(crate) struct People {
+    drawn: BTreeMap<NetId, Drawn>,
+    meshes: HashMap<Part, MeshHandle>,
+    /// Where they are looked at from. Nobody is near while nobody looks.
+    eye: Option<DVec3>,
+    /// How long this frame is, in seconds.
+    dt: f32,
+}
+
+impl People {
+    /// Says where the world is looked at from, and how many seconds after
+    /// the last time that is.
+    pub(crate) fn look(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
+        self.eye = eye;
+        self.dt = dt_seconds.clamp(0.0, 0.25) as f32;
+    }
+
+    /// Whether someone at a place is near enough to be drawn limb by limb.
+    pub(crate) fn is_near(&self, id: NetId, at: DVec3) -> bool {
+        let Some(eye) = self.eye else {
+            return false;
+        };
+        let known = self.drawn.contains_key(&id);
+        let reach_m = if known { NEAR_M.1 } else { NEAR_M.0 };
+        (known || self.drawn.len() < PEOPLE_AT_MOST) && eye.distance(at) < reach_m
+    }
+
+    /// How many are drawn limb by limb.
+    pub(crate) fn count(&self) -> usize {
+        self.drawn.len()
+    }
+
+    /// Everybody drawn limb by limb.
+    pub(crate) fn ids(&self) -> Vec<NetId> {
+        self.drawn.keys().copied().collect()
+    }
+
+    /// Stops drawing someone limb by limb.
+    pub(crate) fn remove(
+        &mut self,
+        id: NetId,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        for part in self.drawn.remove(&id).into_iter().flat_map(|d| d.parts) {
+            render.despawn_instance(part)?;
+        }
+        Ok(())
+    }
+
+    /// Draws someone. `material` gives the material of a colour.
+    pub(crate) fn show(
+        &mut self,
+        id: NetId,
+        body: Body,
+        render: &mut dyn RenderPort,
+        mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
+    ) -> Result<(), RenderError> {
+        let plays = |body: &Body| body.kind == StandIn::Strumming;
+        let looks = Looks::of(id.0)
+            .in_helmet(body.mount.is_some())
+            .with_guitar(plays(&body));
+        let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body));
+        let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
+        if dressed.is_some_and(|dressed| dressed != wears(&body)) {
+            // Another shirt is another material, and a helmet or a guitar another part: they are
+            // drawn afresh, in the pose they were in.
+            let Some(mut drawn) = self.drawn.remove(&id) else {
+                return Ok(());
+            };
+            for part in drawn.parts.drain(..) {
+                render.despawn_instance(part)?;
+            }
+            drawn.parts = self.spawn(&body, looks, &drawn.pose, render, &mut material)?;
+            drawn.body.shirt = body.shirt;
+            self.drawn.insert(id, drawn);
+        }
+        let dt = self.dt;
+        if let Some(drawn) = self.drawn.get_mut(&id) {
+            if drawn.goes(&body, dt) {
+                let places = places(&body, looks, &drawn.pose);
+                for (part, place) in drawn.parts.iter().zip(places) {
+                    render.set_instance_transform(*part, place)?;
+                }
+            }
+            return Ok(());
+        }
+        let pose = standing(&body, 0.0, 0.0);
+        let parts = self.spawn(&body, looks, &pose, render, &mut material)?;
+        self.drawn.insert(
+            id,
+            Drawn {
+                parts,
+                body,
+                pose,
+                left: pose,
+                settled: 1.0,
+                // Nobody walks in step with whoever is beside them.
+                turns_rad: (id.0 % 7) as f32,
+                speed_m_s: 0.0,
+            },
+        );
+        Ok(())
+    }
+
+    fn spawn(
+        &mut self,
+        body: &Body,
+        looks: Looks,
+        pose: &Pose,
+        render: &mut dyn RenderPort,
+        material: &mut impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
+    ) -> Result<Vec<InstanceHandle>, RenderError> {
+        let mut parts = Vec::new();
+        for ((part, _), place) in Part::all(looks).zip(places(body, looks, pose)) {
+            let mesh = match self.meshes.get(&part) {
+                Some(mesh) => *mesh,
+                None => {
+                    let mesh = render.create_mesh(part.mesh())?;
+                    self.meshes.insert(part, mesh);
+                    mesh
+                }
+            };
+            let cloth: Cloth = part.cloth();
+            let material = material(looks.color(cloth, body.shirt), render)?;
+            parts.push(render.spawn_instance(InstanceDesc::new(mesh, material, place))?);
+        }
+        Ok(parts)
+    }
+}
+
+/// Where each part of someone goes, in the order of [`Part::all`].
+fn places(body: &Body, looks: Looks, pose: &Pose) -> impl Iterator<Item = Transform> {
+    let frames = Frames::of(pose);
+    let scale = body.height_m / MADE_FOR_M;
+    let (at, drop) = (body.at, Vec3::new(0.0, body.drop_m, 0.0));
+    Part::all(looks).map(move |(_, joint)| {
+        let (from, turned) = frames.at(joint);
+        Transform {
+            translation: at.translation + at.rotation.rotate(from * scale - drop).as_dvec3(),
+            rotation: (at.rotation * turned).normalize(),
+            scale: Vec3::splat(scale),
+        }
+    })
+}
+
+/// How someone holds themselves who goes at a speed and is so far through a
+/// stride.
+fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
+    let walks = if speed_m_s.abs() < STANDS_M_S {
+        Pose::standing()
+    } else {
+        Pose::walking(speed_m_s, turns_rad)
+    };
+    match body.kind {
+        StandIn::Person if body.carries => walks.carrying(),
+        StandIn::Person => walks,
+        StandIn::Guarding => walks.guarding(),
+        StandIn::Strumming => walks.strumming(turns_rad),
+        StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
+        StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
+            Pose::on(mount, turns_rad)
+        }),
+        kind => Pose::of(kind),
+    }
+}
+
+impl Drawn {
+    /// Moves them on to where they are now, `dt` seconds later, and says
+    /// whether anything of them moved.
+    fn goes(&mut self, body: &Body, dt: f32) -> bool {
+        let went = body.at.translation - self.body.at.translation;
+        let went_m = went.length();
+        if went_m < PUT_THERE_M && dt > 0.0 {
+            // Along the ground, and backwards if they face the other way.
+            let up = body.at.rotation.rotate(Vec3::Y).as_dvec3();
+            let level = went - up * went.dot(up);
+            let ahead = body.at.rotation.rotate(-Vec3::Z).as_dvec3();
+            let back = level.dot(ahead) < -0.5 * level.length();
+            let along_m = level.length() as f32 * if back { -1.0 } else { 1.0 };
+            let share = (SPEED_FOLLOWS_PER_S * dt).min(1.0);
+            self.speed_m_s += (along_m / dt - self.speed_m_s) * share;
+            let stride = if body.kind == StandIn::Swimming {
+                STROKES_M
+            } else if body.kind == StandIn::Riding {
+                PEDALS_TURN_M
+            } else {
+                stride_m(self.speed_m_s)
+            };
+            let turns = along_m / stride * TAU;
+            self.turns_rad = (self.turns_rad + turns).rem_euclid(TAU);
+        }
+        if body.kind == StandIn::Strumming {
+            self.turns_rad = (self.turns_rad + STRUMS_PER_S * TAU * dt).rem_euclid(TAU);
+        }
+        let changes = body.kind != self.body.kind
+            || body.carries != self.body.carries
+            || body.mount != self.body.mount;
+        if changes {
+            self.left = self.pose;
+            self.settled = 0.0;
+        }
+        self.settled = (self.settled + SETTLES_PER_S * dt).min(1.0);
+        let wanted = standing(body, self.speed_m_s, self.turns_rad);
+        let pose = if self.settled < 1.0 {
+            self.left.toward(&wanted, self.settled)
+        } else {
+            wanted
+        };
+        let moved = body.at != self.body.at
+            || body.height_m != self.body.height_m
+            || pose.apart_rad(&self.pose) > STILL_RAD;
+        self.body = *body;
+        if moved {
+            self.pose = pose;
+        }
+        moved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_null::NullRender;
+    use ow_port_render::MaterialDesc;
+
+    fn someone(z: f64) -> Body {
+        Body {
+            at: Transform::from_translation(DVec3::new(0.0, 0.0, z)),
+            kind: StandIn::Person,
+            height_m: 1.8,
+            drop_m: 0.0,
+            shirt: [0.7, 0.2, 0.2, 1.0],
+            carries: false,
+            mount: None,
+        }
+    }
+
+    #[test]
+    fn someone_who_walks_swings_their_legs_and_stops_when_they_stop() {
+        let mut render = NullRender::new();
+        let mut people = People::default();
+        let id = NetId(5);
+        assert!(!people.is_near(id, DVec3::ZERO), "nobody looks yet");
+        let mut turned = Vec::new();
+        for frame in 0..120 {
+            let seconds = f64::from(frame) / 60.0;
+            people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+            // Walks north for a second, and stands.
+            let body = someone(-1.4 * seconds.min(1.0));
+            assert!(people.is_near(id, body.at.translation));
+            people
+                .show(id, body, &mut render, |color, render| {
+                    render.create_material(MaterialDesc::colored(color))
+                })
+                .unwrap();
+            turned.push(people.drawn[&id].pose);
+        }
+        let swing = |poses: &[Pose]| {
+            let hips = poses.iter().map(|pose| pose.sides[0].hip_rad);
+            hips.clone().fold(f32::MIN, f32::max) - hips.fold(f32::MAX, f32::min)
+        };
+        assert!(swing(&turned[20..60]) > 0.4, "{}", swing(&turned[20..60]));
+        assert!(swing(&turned[110..]) < 1e-3);
+        assert_eq!(render.stats().instances, 14);
+        assert!(render.stats().meshes < 14, "both sides share a mesh");
+        people.look(Some(DVec3::new(80.0, 0.0, 0.0)), 1.0);
+        assert!(!people.is_near(id, DVec3::ZERO));
+        people.remove(id, &mut render).unwrap();
+        assert_eq!((render.stats().instances, people.count()), (0, 0));
+    }
+
+    #[test]
+    fn a_guitar_comes_with_whoever_plays_it_and_goes_when_they_stop() {
+        let mut render = NullRender::new();
+        let mut people = People::default();
+        let id = NetId(6);
+        let mut show = |kind: StandIn, frames: u32| {
+            let mut arms = Vec::new();
+            for _ in 0..frames {
+                people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+                let body = Body {
+                    kind,
+                    ..someone(0.0)
+                };
+                people
+                    .show(id, body, &mut render, |color, render| {
+                        render.create_material(MaterialDesc::colored(color))
+                    })
+                    .unwrap();
+                arms.push(people.drawn[&id].pose.sides[1].shoulder_rad);
+            }
+            let most = arms.iter().copied().fold(f32::MIN, f32::max);
+            let least = arms.iter().copied().fold(f32::MAX, f32::min);
+            (render.stats().instances, most - least)
+        };
+        assert_eq!(show(StandIn::Person, 2).0, 14);
+        show(StandIn::Strumming, 30);
+        let (parts, swings) = show(StandIn::Strumming, 60);
+        assert_eq!(parts, 15);
+        assert!(swings > 0.15, "{swings}");
+        show(StandIn::Person, 30);
+        assert_eq!(show(StandIn::Person, 10), (14, 0.0));
+    }
+
+    #[test]
+    fn someone_put_elsewhere_does_not_run_there() {
+        let mut render = NullRender::new();
+        let mut people = People::default();
+        let id = NetId(9);
+        for z in [0.0, 0.0, -30.0, -30.0] {
+            people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+            people
+                .show(id, someone(z), &mut render, |color, render| {
+                    render.create_material(MaterialDesc::colored(color))
+                })
+                .unwrap();
+            assert_eq!(people.drawn[&id].speed_m_s, 0.0);
+        }
+    }
+}

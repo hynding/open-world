@@ -419,7 +419,7 @@ impl PlayServer {
                 let carried = matches!(&entity.appearance, Appearance::Carried { .. });
                 let car_size = match &entity.appearance {
                     Appearance::Figure {
-                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram,
+                        kind: StandIn::Car | StandIn::Bus | StandIn::Tram | StandIn::Bike,
                         size,
                         ground_drop,
                         ..
@@ -917,6 +917,7 @@ fn handed_flyer(
     throttle: f64,
     on_ground: bool,
     height_m: f64,
+    fuel: f64,
 ) -> HandedRide {
     HandedRide {
         kind,
@@ -926,8 +927,7 @@ fn handed_flyer(
         climb_m_s: flyer.velocity.y as f32,
         throttle: throttle.clamp(0.0, 1.0) as f32,
         on_ground,
-        // It has no tank to run dry.
-        fuel: 1.0,
+        fuel: fuel as f32,
     }
 }
 
@@ -991,7 +991,14 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             if *wrecked {
                 return None;
             }
-            handed_flyer(RideKind::Aeroplane, flyer, *throttle, *on_ground, height_m)
+            handed_flyer(
+                RideKind::Aeroplane,
+                flyer,
+                *throttle,
+                *on_ground,
+                height_m,
+                fuel,
+            )
         }
         Craft::Helicopter {
             machine,
@@ -1008,6 +1015,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
                 share,
                 *on_ground,
                 height_m,
+                fuel,
             )
         }
     })
@@ -1016,7 +1024,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
 /// The vehicle a rider who was passed on arrives with, moving as it was.
 /// Its height is given apart, since what keeps to the ground arrives at
 /// the height of the ground here.
-fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
+pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     let at = DVec3::new(0.0, height_m, 0.0);
     let speed_m_s = f64::from(ride.speed_m_s);
     let bike = Bike {

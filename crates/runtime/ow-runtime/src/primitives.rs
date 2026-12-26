@@ -1,11 +1,15 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
+use crate::bike_mesh::push_bike;
+use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
+use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::push_car;
 use crate::helicopter_mesh::push_helicopter;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::sail_mesh::push_dinghy;
-use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, SADDLE_UP_SHARE};
-use ow_math::Vec3;
+use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::stall_mesh::push_stall;
+use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::StandIn;
 use std::f32::consts::{PI, TAU};
@@ -205,116 +209,6 @@ pub(crate) fn push_wheel(
 
 pub(crate) fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
     [color[0] * by, color[1] * by, color[2] * by, color[3]]
-}
-
-/// A standing person facing -Z with their feet at `floor`: shoulder width
-/// `w`, height `h` and depth `l`, all in metres.
-fn push_person(mesh: &mut MeshData, w: f32, h: f32, l: f32, floor: f32, color: [f32; 4]) {
-    push_posed(mesh, w, h, l, floor, color, StandIn::Person);
-}
-
-/// How high a seat is, as a share of the length of the legs of whoever sits
-/// on it.
-const SEAT_SHARE: f32 = 0.55;
-
-/// How much lower the head of someone `h` metres tall is while they sit, in
-/// metres.
-pub(crate) fn sits_lower_m(h: f32) -> f32 {
-    h * LEG_SHARE * (1.0 - SEAT_SHARE)
-}
-
-/// How much of someone's height their legs are.
-const LEG_SHARE: f32 = 0.47;
-
-/// A person with their arms as a figure of a person has them: at their
-/// sides, one out in a blow, or both up before the face; or sitting.
-fn push_posed(
-    mesh: &mut MeshData,
-    w: f32,
-    h: f32,
-    l: f32,
-    floor: f32,
-    color: [f32; 4],
-    pose: StandIn,
-) {
-    const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
-    // Legs to 47 percent of the height, a torso to 82, then the head.
-    let leg_h = h * LEG_SHARE;
-    let torso_h = h * 0.35;
-    let head = h * 0.13;
-    let trousers = shade(color, 0.35);
-    // Whoever sits is lower by what their legs reach forward.
-    let sits = matches!(pose, StandIn::Sitting | StandIn::Riding);
-    let floor = if sits { floor - sits_lower_m(h) } else { floor };
-    for side in [-1.0, 1.0] {
-        if sits {
-            let (hip, thick) = (floor + leg_h, l * 0.6);
-            let shin_h = leg_h * SEAT_SHARE;
-            let reach = leg_h * 0.5;
-            push_box(
-                mesh,
-                Vec3::new(side * w * 0.2, hip + thick * 0.5, -reach * 0.5),
-                Vec3::new(w * 0.32, thick, reach),
-                trousers,
-            );
-            push_box(
-                mesh,
-                Vec3::new(side * w * 0.2, hip - shin_h * 0.5, -reach + thick * 0.5),
-                Vec3::new(w * 0.3, shin_h, thick),
-                trousers,
-            );
-        } else {
-            push_box(
-                mesh,
-                Vec3::new(side * w * 0.2, floor + leg_h * 0.5, 0.0),
-                Vec3::new(w * 0.32, leg_h, l * 0.7),
-                trousers,
-            );
-        }
-        let thick = w * 0.2;
-        let shoulder = floor + leg_h + torso_h * 0.88;
-        let (middle, size) = match pose {
-            // The right arm, straight out from the shoulder.
-            StandIn::Striking if side > 0.0 => (
-                Vec3::new(w * 0.4, shoulder, -l * 0.5 - torso_h * 0.45),
-                Vec3::new(thick, thick, torso_h * 0.9),
-            ),
-            // Both forearms up, side by side, from the ribs to the brow.
-            StandIn::Guarding => (
-                Vec3::new(side * w * 0.17, shoulder + h * 0.02, -l * 0.5 - thick),
-                Vec3::new(thick, torso_h * 0.7, thick),
-            ),
-            // Forward and a little down, to a wheel or bars.
-            StandIn::Riding => (
-                Vec3::new(side * w * 0.5, shoulder - h * 0.05, -torso_h * 0.4),
-                Vec3::new(thick, thick, torso_h * 0.9),
-            ),
-            _ => (
-                Vec3::new(side * w * 0.58, floor + leg_h + torso_h * 0.55, 0.0),
-                Vec3::new(thick, torso_h * 0.9, l * 0.6),
-            ),
-        };
-        push_box(mesh, middle, size, color);
-    }
-    push_box(
-        mesh,
-        Vec3::new(0.0, floor + leg_h + torso_h * 0.5, 0.0),
-        Vec3::new(w * 0.9, torso_h, l),
-        color,
-    );
-    push_box(
-        mesh,
-        Vec3::new(0.0, floor + leg_h + torso_h + head * 0.7, 0.0),
-        Vec3::new(head, head * 1.2, head),
-        SKIN,
-    );
-    // A nose, so the way the figure faces can be seen.
-    push_box(
-        mesh,
-        Vec3::new(0.0, floor + leg_h + torso_h + head * 0.65, -head * 0.55),
-        Vec3::splat(head * 0.22),
-        shade(SKIN, 0.8),
-    );
 }
 
 /// How thick the panels, the floor and the roof of a bus are, in metres.
@@ -655,7 +549,17 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
 /// `size` is the figure's overall width, height and length in metres and
 /// `ground_drop` how far below its origin it reaches.
 pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32) -> MeshData {
-    const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
+    figure_mesh_of(kind, size, color, ground_drop, Looks::of(0))
+}
+
+/// The same for a person with these looks.
+pub(crate) fn figure_mesh_of(
+    kind: StandIn,
+    size: Vec3,
+    color: [f32; 4],
+    ground_drop: f32,
+    looks: Looks,
+) -> MeshData {
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const GLASS: [f32; 4] = [0.16, 0.22, 0.27, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -668,8 +572,11 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
         | StandIn::Striking
         | StandIn::Guarding
         | StandIn::Sitting
-        | StandIn::Riding => {
-            push_posed(&mut mesh, w, h, l, floor, color, kind);
+        | StandIn::Riding
+        | StandIn::Strumming
+        | StandIn::Swimming => {
+            let looks = looks.with_guitar(kind == StandIn::Strumming);
+            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
         }
         StandIn::Car => push_car(&mut mesh, size, floor, color, ground_drop),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
@@ -751,6 +658,13 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             }
         }
         StandIn::Dinghy => push_dinghy(&mut mesh, size, floor, color),
+        StandIn::Breaker => {
+            mesh = breaker_mesh(color);
+            for position in &mut mesh.positions {
+                let [x, y, z] = *position;
+                *position = [x * w, y * h + floor + h * 0.5, z * l];
+            }
+        }
         StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
         StandIn::Boat => {
             // Hull, a narrower bow, the well inside, a screen and an engine.
@@ -793,66 +707,21 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 DARK,
             );
         }
-        StandIn::Bike => {
-            let wheel_radius = h * 0.23;
-            for end in [-0.34, 0.34] {
-                push_wheel(
-                    &mut mesh,
-                    Vec3::new(0.0, floor + wheel_radius, l * end),
-                    wheel_radius,
-                    0.13,
-                    DARK,
-                );
-            }
-            // Frame and tank, seat and bars.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + wheel_radius + h * 0.12, 0.0),
-                Vec3::new(w * 0.32, h * 0.22, l * 0.55),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * SADDLE_UP_SHARE - h * 0.03, l * 0.2),
-                Vec3::new(w * 0.3, h * 0.06, l * 0.3),
-                DARK,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.62, -l * 0.27),
-                Vec3::new(w, 0.04, 0.04),
-                DARK,
-            );
-        }
+        StandIn::Bike => push_bike(&mut mesh, size, floor, color),
+        StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Flier => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
-            let y = floor + h * 0.5;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, y, -l * 0.1),
-                Vec3::new(w * 0.26, h, l * 0.36),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, y, -l * 0.36),
-                Vec3::new(l * 0.12, h * 0.9, l * 0.13),
-                SKIN,
-            );
-            for side in [-1.0, 1.0] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.31, y, -l * 0.14),
-                    Vec3::new(w * 0.38, h * 0.45, l * 0.16),
-                    shade(color, 0.8),
-                );
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.1, y, l * 0.28),
-                    Vec3::new(w * 0.11, h * 0.7, l * 0.44),
-                    shade(color, 0.35),
-                );
+            body_mesh(&mut mesh, l, -l * 0.5, color, looks, &Pose::of(kind));
+            // Tipped forward onto the belly.
+            let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+            for part in mesh.positions.iter_mut().chain(&mut mesh.normals) {
+                let turned = down.rotate(Vec3::new(part[0], part[1], part[2]));
+                *part = [turned.x, turned.y, turned.z];
+            }
+            let low = mesh.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            for position in &mut mesh.positions {
+                position[1] += floor - low;
             }
         }
         StandIn::Bird => {
@@ -1071,30 +940,31 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 Vec3::new(w * 0.6, board, l * 0.08),
                 BOARD,
             );
-            push_person(&mut mesh, w * 0.9, h - board, w * 0.5, floor + board, color);
+            let pose = Pose::of(kind);
+            body_mesh(&mut mesh, h - board, floor + board, color, looks, &pose);
         }
-        StandIn::Torso => {
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.5, 0.0),
-                Vec3::new(w, h, l),
-                color,
-            );
-        }
-        StandIn::Head => {
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.5, 0.0),
-                Vec3::new(w, h, l),
-                color,
-            );
-            // A nose, where the standing figure has one.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.46, -l * 0.55),
-                Vec3::splat(w * 0.22),
-                shade(color, 0.8),
-            );
+        StandIn::Torso
+        | StandIn::Head
+        | StandIn::Hips
+        | StandIn::UpperArm
+        | StandIn::Forearm
+        | StandIn::Thigh
+        | StandIn::Shin => {
+            let limb = |part| limb_mesh(part, h, looks, color);
+            let part = match kind {
+                StandIn::Head => head_mesh(size, looks, color),
+                StandIn::Hips => torso_mesh(size, looks.color(Cloth::Trousers, color)),
+                StandIn::UpperArm => limb(Part::UpperArm),
+                StandIn::Forearm => limb(Part::Forearm),
+                StandIn::Thigh => limb(Part::Thigh),
+                StandIn::Shin => limb(Part::Shin),
+                _ => torso_mesh(size, color),
+            };
+            let up = floor + h * 0.5;
+            mesh = part;
+            for position in &mut mesh.positions {
+                position[1] += up;
+            }
         }
         StandIn::TrafficLight => {
             // A post, a dark head on top of it and three lamps on the
@@ -1179,7 +1049,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             }
         }
         StandIn::Parachutist => {
-            push_person(&mut mesh, w, h, l, floor, color);
+            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
             // The canopy, three and a bit body heights up, and two risers.
             const CANOPY: [f32; 4] = [0.95, 0.42, 0.08, 1.0];
             push_box(
@@ -1198,7 +1068,7 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
             }
         }
         StandIn::Jetpacker => {
-            push_person(&mut mesh, w, h, l, floor, color);
+            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
             push_box(
                 &mut mesh,
                 Vec3::new(0.0, floor + h * 0.64, l * 0.5 + 0.11),
@@ -1214,6 +1084,10 @@ pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32)
                 );
             }
         }
+    }
+    // A picture's places are for all of a mesh or for none of it.
+    if !mesh.uvs.is_empty() {
+        mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
     }
     mesh
 }
@@ -1239,7 +1113,8 @@ mod figure_tests {
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
             (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
-            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.63),
+            (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
+            (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
@@ -1253,6 +1128,8 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
+            (StandIn::Strumming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Sitting, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Riding, Vec3::new(0.5, 1.8, 0.3), 0.0, 0.79),
             (StandIn::Torso, Vec3::new(0.45, 0.42, 0.27), 0.21, 1.0),
@@ -1267,6 +1144,7 @@ mod figure_tests {
                     .all(|i| (*i as usize) < mesh.positions.len())
             );
             assert_eq!(mesh.indices.len() % 3, 0);
+            assert_eq!(mesh.validate(), Ok(()), "{kind:?}");
             let low = mesh.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
             let high = mesh.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
             assert!((low + drop).abs() < 1e-4, "{kind:?} floor at {low}");

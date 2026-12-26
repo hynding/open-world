@@ -159,7 +159,7 @@ pub fn check_jump(physics: Box<dyn PhysicsPort>) -> Result<JumpReport, String> {
         format!("that is not the sea: {wet:?}")
     })?;
     expect(wet.health > 0.99, || format!("the landing hurt: {wet:?}"))?;
-    drawn_as(&wet, StandIn::Person)?;
+    drawn_as(&wet, StandIn::Swimming)?;
     expect((-2.2..0.3).contains(&wet.height_m), || {
         format!("the swimmer is not at the surface: {wet:?}")
     })?;

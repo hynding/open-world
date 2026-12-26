@@ -1,4 +1,5 @@
-//! Radios in cars: the player's own, and the nearest that goes by.
+//! Radios in cars: the player's own, and the nearest that goes by. Whoever
+//! plays the guitar on the street is heard as a radio is.
 //!
 //! Which station a car is tuned to follows from the car alone, and what a
 //! station plays from the time everyone shares, so nothing about radios is
@@ -8,7 +9,7 @@ use super::mixer::Mixer;
 use super::scene::SoundScene;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::{AudioPort, PlayDesc, VoiceHandle};
-use ow_session::{NetId, PlayerActivity};
+use ow_session::{Appearance, NetId, PlayerActivity, StandIn};
 use ow_sound::{OnAir, RADIO_HZ, Radio, Station};
 use std::collections::BTreeMap;
 
@@ -29,6 +30,12 @@ const WITH_WINDOWS_DOWN: f64 = 0.2;
 /// this much nearer to be heard in its place.
 const WITHIN_M: f64 = 60.0;
 const NEARER_M: f64 = 4.0;
+/// How loud a guitar is a metre away, in decibels, how far off it is listened
+/// for, in metres, and how far apart in their songs two who play can be, in
+/// seconds.
+const GUITAR_DB: f32 = 74.0;
+const GUITAR_WITHIN_M: f64 = 70.0;
+const GUITARS_APART_S: f64 = 3_600.0;
 /// A car that has lost this share of its strength has no power.
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
@@ -185,6 +192,8 @@ pub(super) struct Radios {
     shown_s: f64,
     /// The car whose radio is heard from outside.
     passing: Option<NetId>,
+    /// Whoever is heard to play on the street.
+    playing: Option<NetId>,
 }
 
 impl Radios {
@@ -225,7 +234,55 @@ impl Radios {
                 return;
             }
         }
-        self.goes_by(scene, passing, air, mixer);
+        // A tune on the street is not mixed with another from a car.
+        if !self.on_the_street(scene, air, mixer) {
+            self.goes_by(scene, passing, air, mixer);
+        }
+    }
+
+    /// Whoever plays the guitar nearest by, if anybody does.
+    fn on_the_street(&mut self, scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
+        let before = self.playing.take();
+        let nearest = scene
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Strumming,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| {
+                let at = entity.transform.translation;
+                let away_m = at.distance(scene.ear.translation);
+                let is_kept = before == Some(entity.id);
+                let kept_m = if is_kept { NEARER_M } else { 0.0 };
+                (entity.id, at, away_m - kept_m)
+            })
+            .filter(|(.., away_m)| *away_m < GUITAR_WITHIN_M)
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((id, at, _)) = nearest else {
+            return false;
+        };
+        self.playing = Some(id);
+        self.passing = None;
+        // Everyone who listens hears the same song, and each who plays has
+        // their own.
+        let mut rng = SeededRng::new(0x6775_6974).fork(id.0);
+        mixer.on_air(Playing {
+            set: Set::Of(id),
+            station: Station::Street,
+            level_db: GUITAR_DB,
+            clear_below_hz: f32::INFINITY,
+            from: Some((at, Vec3::ZERO)),
+            seconds: scene.seconds + rng.range(0.0, GUITARS_APART_S),
+            air,
+        });
+        true
     }
 
     fn goes_by(

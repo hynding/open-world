@@ -30,7 +30,7 @@ use ow_port_physics::{BodyId, Shape};
 use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_scenario::{Activity, Observation};
-use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, StandIn};
+use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
     DinghyControls, DinghyRules, FuelRules, JetSki, JetSkiRules, Sub, SubControls, SubRules,
@@ -45,7 +45,7 @@ const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;
 const PLANE_REACH_M: f64 = 7.0;
 /// The fastest a boat or motorcycle may be going for the rider to get off,
 /// in metres per second.
-const DISMOUNT_SPEED_M_S: f64 = 3.0;
+pub(super) const DISMOUNT_SPEED_M_S: f64 = 3.0;
 /// Where the aeroplane is parked: metres ahead and to the right of the start.
 const PLANE_PARKED_AT_M: (f64, f64) = (0.0, 30.0);
 /// Where the helicopter is parked: metres ahead and to the right of the
@@ -59,6 +59,9 @@ const HELICOPTER_ROOM_M: f64 = 7.0;
 const ROOM_LOOKED_FOR_EVERY_TICKS: u64 = 15;
 /// Where the motorcycle is parked: metres ahead and to the right of the start.
 const BIKE_PARKED_AT_M: (f64, f64) = (2.0, -5.5);
+/// How far from the walls of buildings a motorcycle or a bicycle is put out,
+/// in metres.
+const BIKE_ROOM_M: f64 = 1.3;
 /// Where the bicycle is parked: metres ahead and to the right of the start.
 const BICYCLE_PARKED_AT_M: (f64, f64) = (-2.0, -7.5);
 /// How far from the start a boat is looked for water to float in, in metres.
@@ -117,9 +120,9 @@ const ROTOR_STRUCK_M_S: f64 = 9.0;
 /// The colour of the boat.
 const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The colour of the motorcycle.
-const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
+pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
-const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
 /// The colour of the submersible: the yellow that shows under water.
 const SUB_COLOR: [f32; 4] = [0.95, 0.75, 0.1, 1.0];
 /// The least depth of water the submersible is moored in, in metres:
@@ -524,7 +527,7 @@ impl Craft {
     }
 
     /// The compass direction it points, in radians.
-    fn heading_rad(&self) -> f64 {
+    pub(super) fn heading_rad(&self) -> f64 {
         match self {
             Self::Plane { flyer, .. } => flyer.heading_rad,
             Self::Helicopter { machine, .. } => machine.flyer.heading_rad,
@@ -537,7 +540,7 @@ impl Craft {
     }
 
     /// How high its place is above the ground it stands on, in metres.
-    fn stands_m(&self, gear: &GearRules) -> f64 {
+    pub(super) fn stands_m(&self, gear: &GearRules) -> f64 {
         match self {
             Self::Plane { .. } => gear.plane.gear_height_m,
             Self::Helicopter { .. } => gear.helicopter.gear_height_m,
@@ -601,13 +604,9 @@ impl CraftUnit {
             Craft::Bike(_) => rules.bike_tank_l,
             Craft::Boat(_) => rules.boat_tank_l,
             Craft::JetSki(_) => rules.jet_ski_tank_l,
-            Craft::Dinghy(_)
-            | Craft::Cycle(_)
-            | Craft::Plane { .. }
-            | Craft::Helicopter { .. }
-            | Craft::Sub(_) => {
-                return None;
-            }
+            Craft::Plane { .. } => rules.plane_tank_l,
+            Craft::Helicopter { .. } => rules.helicopter_tank_l,
+            Craft::Dinghy(_) | Craft::Cycle(_) | Craft::Sub(_) => return None,
         };
         rules.is_burnt().then_some(holds_l.max(1.0))
     }
@@ -780,11 +779,27 @@ impl PlayServer {
                 Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. }
                     if !on_ground =>
                 {
-                    "Press E to jump out".to_owned()
+                    if unit.is_dry(&self.garage.fuel) {
+                        "The tank is empty: come down. Press E to jump out".to_owned()
+                    } else {
+                        "Press E to jump out".to_owned()
+                    }
                 }
                 Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
                 Craft::Boat(_) | Craft::JetSki(_) if unit.is_dry(&self.garage.fuel) => {
                     "The tank is empty, so you paddle".to_owned()
+                }
+                _ if slow && self.can_fill_craft_up(unit) => {
+                    let price = self.craft_filling_cents(unit);
+                    let cannot = if player.inventory.money_cents < price {
+                        " (you cannot pay)"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Press 3 to fill it up for {}{cannot}, E to get out",
+                        ow_inventory::money_text(price)
+                    )
                 }
                 _ if slow && unit.is_dry(&self.garage.fuel) => {
                     "The tank is empty. Press E to get out".to_owned()
@@ -848,6 +863,11 @@ impl PlayServer {
         };
         let sea = self.config.ocean.level_m(context.clock.simulated_seconds());
 
+        if self.starts_at_home() {
+            // Nothing but what they left there stands in their doorway.
+            self.craft_spawned[1] = true;
+            self.craft_spawned[4] = true;
+        }
         if !self.craft_spawned[0] {
             let at = spot(PLANE_PARKED_AT_M.0, PLANE_PARKED_AT_M.1);
             if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
@@ -913,7 +933,8 @@ impl PlayServer {
         }
 
         if !self.craft_spawned[1] {
-            let at = spot(BIKE_PARKED_AT_M.0, BIKE_PARKED_AT_M.1);
+            let at = self.clear_of_buildings(&spot, BIKE_PARKED_AT_M, BIKE_ROOM_M);
+            let at = spot(at.0, at.1);
             if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
                 && let Some(height) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
             {
@@ -926,7 +947,8 @@ impl PlayServer {
         }
 
         if !self.craft_spawned[4] {
-            let at = spot(BICYCLE_PARKED_AT_M.0, BICYCLE_PARKED_AT_M.1);
+            let at = self.clear_of_buildings(&spot, BICYCLE_PARKED_AT_M, BIKE_ROOM_M);
+            let at = spot(at.0, at.1);
             if self.gear.bicycle.present < 0.5 {
                 self.craft_spawned[4] = true;
             } else if self.ground.is_ready_at(at.latitude_rad, at.longitude_rad)
@@ -981,11 +1003,11 @@ impl PlayServer {
                 // Bow out to sea.
                 let up = DVec3::new(0.0, sea, 0.0);
                 self.add_craft(context, Craft::Boat(Boat::new(up, bearing)), place, bearing);
-                if self.gear.dinghy.present >= 0.5 {
+                if self.gear.dinghy.present >= 0.5 && !self.has_one(RideKind::Dinghy) {
                     let dinghy = |at| Craft::Dinghy(Dinghy::new(at, bearing));
                     self.moor_beside(context, place, bearing, MOORED_BESIDE_M, dinghy);
                 }
-                if self.gear.jet_ski.present >= 0.5 {
+                if self.gear.jet_ski.present >= 0.5 && !self.has_one(RideKind::JetSki) {
                     let ski = |at| Craft::JetSki(JetSki::new(at, bearing));
                     self.moor_beside(context, place, bearing, -MOORED_BESIDE_M, ski);
                 }
@@ -1154,6 +1176,14 @@ impl PlayServer {
             fuel: 1.0,
         });
         self.crafts.len() - 1
+    }
+
+    /// True when a saved game brought something of this kind, or will.
+    fn has_one(&self, kind: RideKind) -> bool {
+        self.crafts
+            .iter()
+            .any(|unit| super::kept::kind_of(&unit.craft) == Some(kind))
+            || self.crafts_due.iter().any(|kept| kept.kind == kind)
     }
 
     /// Moors something `starboard_m` metres to starboard of the boat, if the
@@ -1524,14 +1554,17 @@ impl PlayServer {
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let dry = unit.is_dry(&self.garage.fuel);
-            let on_water = matches!(unit.craft, Craft::Boat(_) | Craft::JetSki(_));
+            let activity = unit.craft.activity();
             let input = input.map(|input| {
                 if dry {
-                    run_dry(&input, on_water)
+                    run_dry(&input, activity)
                 } else {
                     input
                 }
             });
+            if dry {
+                unit.craft.close_throttle();
+            }
             let mut power_w = 0.0;
             let height = unit.place.height_m;
             let pedalled = matches!(unit.craft, Craft::Cycle(_));
@@ -1573,6 +1606,7 @@ impl PlayServer {
                             controls.brake = 1.0;
                         }
                     }
+                    power_w = *throttle * wing.power_w;
                     let banked = flyer.bank_rad.abs();
                     let was_flying = !*on_ground;
                     let report = flyer.step(
@@ -1653,7 +1687,11 @@ impl PlayServer {
                         }),
                     );
                     let controls = match input {
-                        Some(input) if !*wrecked => helicopter_controls(&input),
+                        // One that has come down with nothing in its tank
+                        // stays down.
+                        Some(input) if !*wrecked && !(dry && *on_ground) => {
+                            helicopter_controls(&input)
+                        }
                         // Nobody at the controls: the engine stops.
                         _ => HelicopterControls::default(),
                     };
@@ -1666,6 +1704,11 @@ impl PlayServer {
                         if *on_ground { DVec3::ZERO } else { wind },
                         rest,
                     );
+                    if controls.engine {
+                        // Running light it still turns its blades.
+                        power_w = (report.power_share.min(1.0) * rules.power_w)
+                            .max(rules.profile_power_w);
+                    }
                     *on_ground = report.on_ground;
                     let motion = machine.flyer.position - from;
                     let feet = from - DVec3::new(0.0, rules.gear_height_m, 0.0);

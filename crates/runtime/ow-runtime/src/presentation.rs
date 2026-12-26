@@ -1,18 +1,25 @@
 //! Turning snapshots into a drawn scene.
 
+use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use crate::body::{Body, Looks, Mount, People};
+use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
+use crate::primitives::figure_mesh_of;
 use crate::sail_mesh::{mast_foot, rig_mesh};
-use crate::{cuboid_mesh, figure_mesh, plane_mesh, sphere_mesh};
+use crate::seats::sits_on;
+use crate::{cuboid_mesh, plane_mesh, sphere_mesh};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshHandle,
     RenderError, RenderPort,
 };
-use ow_session::{Appearance, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn};
+use ow_session::{
+    Appearance, CarriedAt, NetId, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+};
 use ow_vehicles::boom_rad;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The number of divisions around a primitive sphere.
 const SPHERE_SEGMENTS: u32 = 32;
@@ -20,6 +27,9 @@ const SPHERE_SEGMENTS: u32 = 32;
 const PLACEHOLDER_COLOR: [f32; 4] = [0.8, 0.2, 0.8, 1.0];
 /// The most torches lit at once: each is a light the renderer pays for.
 const TORCHES_AT_MOST: usize = 6;
+/// How many steps there are of each channel of a breaking wave's colour, so
+/// that one that whitens as it runs in needs few meshes.
+const WATER_STEPS: f32 = 40.0;
 /// How far a helicopter's rotor turns in one tick, in radians: about 400
 /// turns a minute at 60 ticks a second.
 const ROTOR_TURN_RAD: f64 = 0.7;
@@ -48,7 +58,12 @@ enum Shape {
         /// The bits of the size, colour and ground drop, so equal figures
         /// share one mesh.
         key: [u32; 8],
+        /// The looks of a person. Nothing else has any.
+        looks: Option<Looks>,
     },
+    /// A breaking wave, stretched to size, by the colour of its water in
+    /// steps of [`WATER_STEPS`]: it changes as the wave runs in.
+    Breaker([u8; 3]),
     /// The rotor of a helicopter, by the bits of its width.
     Rotor(u32),
     /// The mast and the sail of a dinghy, by the bits of its length.
@@ -67,6 +82,8 @@ pub struct Presenter {
     materials: HashMap<[u32; 4], MaterialHandle>,
     /// Where the wind comes from, in radians clockwise from north.
     wind_from_rad: f64,
+    /// The people near enough to be drawn limb by limb.
+    people: People,
 }
 
 impl Presenter {
@@ -81,9 +98,16 @@ impl Presenter {
         self.wind_from_rad = wind_from_rad;
     }
 
+    /// Says where the scene is looked at from, and how many seconds after
+    /// the last time that is. The people near there are drawn limb by limb, and walk as
+    /// time goes on. Without a place everybody is drawn as from afar.
+    pub fn look_from(&mut self, eye: Option<DVec3>, dt_seconds: f64) {
+        self.people.look(eye, dt_seconds);
+    }
+
     /// The number of entities currently drawn.
     pub fn drawn_count(&self) -> usize {
-        self.drawn.len()
+        self.drawn.len() + self.people.count()
     }
 
     fn mesh(
@@ -97,14 +121,21 @@ impl Presenter {
         }
         let data = match (shape, appearance) {
             (
-                Shape::Figure { kind, .. },
+                Shape::Figure { kind, looks, .. },
                 Appearance::Figure {
                     size,
                     color,
                     ground_drop,
                     ..
                 },
-            ) => figure_mesh(kind, *size, *color, *ground_drop),
+            ) => {
+                let looks = looks.unwrap_or(Looks::of(0));
+                figure_mesh_of(kind, *size, *color, *ground_drop, looks)
+            }
+            (Shape::Breaker(steps), _) => {
+                let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
+                breaker_mesh([r, g, b, 1.0])
+            }
             (Shape::Rotor(width), _) => rotor_mesh(f32::from_bits(width)),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::Solid(PrimitiveShape::Sphere), _) => sphere_mesh(SPHERE_SEGMENTS),
@@ -121,25 +152,32 @@ impl Presenter {
         color: [f32; 4],
         render: &mut dyn RenderPort,
     ) -> Result<MaterialHandle, RenderError> {
-        let key = color.map(f32::to_bits);
-        if let Some(handle) = self.materials.get(&key) {
-            return Ok(*handle);
-        }
-        let handle = render.create_material(MaterialDesc::colored(color))?;
-        self.materials.insert(key, handle);
-        Ok(handle)
+        material_of(&mut self.materials, color, render)
     }
 
     /// What to draw for an appearance: a shape, the scale to draw it at and
     /// its material colour. Models are drawn as a placeholder box until
     /// model loading arrives.
-    fn look(appearance: &Appearance) -> Option<(Shape, Vec3, [f32; 4])> {
-        match appearance {
+    fn look(entity: &ReplicatedEntity, snapshot: &Snapshot) -> Option<(Shape, Vec3, [f32; 4])> {
+        match &entity.appearance {
             Appearance::Hidden => None,
             Appearance::Primitive { shape, size, color }
             | Appearance::Carried {
                 shape, size, color, ..
             } => Some((Shape::Solid(*shape), *size, *color)),
+            Appearance::Figure {
+                kind: StandIn::Breaker,
+                size,
+                color: [r, g, b, _],
+                ..
+            } => {
+                let step = |channel: f32| (channel.clamp(0.0, 1.0) * WATER_STEPS).round() as u8;
+                Some((
+                    Shape::Breaker([r, g, b].map(|channel| step(*channel))),
+                    *size,
+                    FIGURE_MATERIAL,
+                ))
+            }
             Appearance::Figure {
                 kind,
                 size,
@@ -158,7 +196,11 @@ impl Presenter {
                 ]
                 .map(f32::to_bits);
                 Some((
-                    Shape::Figure { kind: *kind, key },
+                    Shape::Figure {
+                        kind: *kind,
+                        key,
+                        looks: looks_of(entity, *kind, snapshot),
+                    },
                     Vec3::ONE,
                     FIGURE_MATERIAL,
                 ))
@@ -288,7 +330,54 @@ impl Presenter {
         Ok(())
     }
 
+    /// Draws someone near limb by limb, and says whether it did.
+    fn walks(
+        &mut self,
+        entity: &ReplicatedEntity,
+        carries: bool,
+        mounts: &[Mounted],
+        render: &mut dyn RenderPort,
+    ) -> Result<bool, RenderError> {
+        let id = entity.id;
+        let body = match &entity.appearance {
+            Appearance::Figure {
+                kind:
+                    kind @ (StandIn::Person
+                    | StandIn::Striking
+                    | StandIn::Guarding
+                    | StandIn::Sitting
+                    | StandIn::Riding
+                    | StandIn::Strumming
+                    | StandIn::Swimming),
+                size,
+                color,
+                ground_drop,
+            } if self.people.is_near(id, entity.transform.translation) => Body {
+                at: entity.transform,
+                kind: *kind,
+                height_m: size.y,
+                drop_m: *ground_drop,
+                shirt: *color,
+                carries,
+                mount: mount_of(entity, *kind, mounts),
+            },
+            _ => {
+                self.people.remove(id, render)?;
+                return Ok(false);
+            }
+        };
+        if self.drawn.contains_key(&id) {
+            self.remove(id, render)?;
+        }
+        let materials = &mut self.materials;
+        self.people.show(id, body, render, |color, render| {
+            material_of(materials, color, render)
+        })?;
+        Ok(true)
+    }
+
     fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        self.people.remove(id, render)?;
         match self.drawn.remove(&id) {
             Some(drawn) => {
                 if let Some(light) = drawn.light {
@@ -312,19 +401,37 @@ impl Presenter {
         let gone: Vec<NetId> = self
             .drawn
             .keys()
+            .copied()
+            .chain(self.people.ids())
             .filter(|id| {
                 snapshot
                     .entities
-                    .binary_search_by_key(*id, |entity| entity.id)
+                    .binary_search_by_key(id, |entity| entity.id)
                     .is_err()
             })
-            .copied()
             .collect();
         for id in gone {
             self.remove(id, render)?;
         }
+        // Whoever has something in their hand holds that arm still.
+        let holders: BTreeSet<NetId> = snapshot
+            .entities
+            .iter()
+            .filter_map(|entity| match &entity.appearance {
+                Appearance::Carried {
+                    by,
+                    at: CarriedAt::Hand,
+                    ..
+                } => Some(*by),
+                _ => None,
+            })
+            .collect();
+        let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
         for entity in &snapshot.entities {
-            let Some((shape, size, color)) = Self::look(&entity.appearance) else {
+            if self.walks(entity, holders.contains(&entity.id), &mounts, render)? {
+                continue;
+            }
+            let Some((shape, size, color)) = Self::look(entity, snapshot) else {
                 self.remove(entity.id, render)?;
                 continue;
             };
@@ -368,10 +475,103 @@ impl Presenter {
     }
 }
 
+/// A motorcycle or a bicycle that someone may sit on: where it is, its size and
+/// how far it reaches below its origin, in metres.
+type Mounted = (Transform, Vec3, f32);
+
+/// An entity as something to sit on, if it is one.
+fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
+    match &entity.appearance {
+        Appearance::Figure {
+            kind: StandIn::Bike,
+            size,
+            ground_drop,
+            ..
+        } => Some((entity.transform, *size, *ground_drop)),
+        _ => None,
+    }
+}
+
+/// What someone sits on that they steer by its bars.
+fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Option<Mount> {
+    if kind != StandIn::Riding {
+        return None;
+    }
+    mounts
+        .iter()
+        .find(|(at, size, drop)| sits_on(&entity.transform, at, StandIn::Bike, *size, *drop))
+        .map(|(_, size, _)| {
+            if size.x >= MOTORCYCLE_FROM_M {
+                Mount::Motorcycle
+            } else {
+                Mount::Bicycle
+            }
+        })
+}
+
+/// The material of a colour, made when it is first asked for.
+fn material_of(
+    materials: &mut HashMap<[u32; 4], MaterialHandle>,
+    color: [f32; 4],
+    render: &mut dyn RenderPort,
+) -> Result<MaterialHandle, RenderError> {
+    let key = color.map(f32::to_bits);
+    if let Some(handle) = materials.get(&key) {
+        return Ok(*handle);
+    }
+    let handle = render.create_material(MaterialDesc::colored(color))?;
+    materials.insert(key, handle);
+    Ok(handle)
+}
+
+/// What an entity looks like if it is a person. A part by itself belongs to
+/// the nearest trunk: both are of someone lying limp, and the trunk is what
+/// was them.
+fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Option<Looks> {
+    let of = match kind {
+        StandIn::Person
+        | StandIn::Striking
+        | StandIn::Guarding
+        | StandIn::Sitting
+        | StandIn::Riding
+        | StandIn::Strumming
+        | StandIn::Swimming
+        | StandIn::Surfer
+        | StandIn::Flier
+        | StandIn::Parachutist
+        | StandIn::Jetpacker => entity.id,
+        StandIn::Head
+        | StandIn::Hips
+        | StandIn::UpperArm
+        | StandIn::Forearm
+        | StandIn::Thigh
+        | StandIn::Shin => {
+            let at = entity.transform.translation;
+            let is_trunk = |other: &&ReplicatedEntity| {
+                matches!(
+                    other.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Torso,
+                        ..
+                    }
+                )
+            };
+            let apart = |other: &ReplicatedEntity| other.transform.translation.distance(at);
+            snapshot
+                .entities
+                .iter()
+                .filter(is_trunk)
+                .min_by(|a, b| apart(a).total_cmp(&apart(b)))?
+                .id
+        }
+        _ => return None,
+    };
+    Some(Looks::of(of.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::DVec3;
     use ow_null::NullRender;
 
     fn entity(id: u64, x: f64, appearance: Appearance) -> ReplicatedEntity {

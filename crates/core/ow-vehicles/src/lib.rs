@@ -30,4 +30,4 @@ pub use fuel::FuelRules;
 pub use jet_ski::{JetSki, JetSkiRules};
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
 pub use sub::{Sub, SubControls, SubRules};
-pub use tune::{TUNED_PARTS, TuneRules, TuneStages};
+pub use tune::{FLAT, TUNED_PARTS, TuneRules, TuneStages, has_flat_tyres, with_tyres_flat};

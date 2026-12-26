@@ -15,6 +15,7 @@ mod bridge;
 mod entrance;
 mod facade;
 mod fittings;
+mod interior;
 mod lights;
 mod mesh;
 mod pads;
@@ -22,6 +23,7 @@ mod paint;
 mod parking;
 mod polygon;
 mod roof;
+mod room;
 mod shopfront;
 mod tile;
 mod tree;
@@ -30,7 +32,7 @@ pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
-pub use entrance::{HouseDoor, add_entrances, house_doors};
+pub use entrance::{HouseDoor, add_entrances, door_steps, house_doors};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use lights::{
@@ -38,15 +40,17 @@ pub use lights::{
     street_lights_meshes,
 };
 pub use mesh::{
-    BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_WIDTH_M, Door, ROAD_LIFT_M,
-    ROOM_HEIGHT_M, TreeLook, WALL_SECTIONS, add_buildings_part, breach_of, buildings_look_as,
-    buildings_mesh, buildings_mesh_as, door_of, roads_mesh, trees_look_as, trees_mesh,
-    trees_mesh_as, trunk_of, wall_section_near,
+    BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door, OPEN_DOOR,
+    ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook, WALL_SECTIONS, add_buildings_part, breach_of,
+    buildings_look_as, buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh,
+    trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use pads::PAD_RADIUS_M;
 pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use polygon::{signed_area_m2, triangulate};
+pub use room::room_places;
+pub use shopfront::{ShopWindow, shop_windows};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,

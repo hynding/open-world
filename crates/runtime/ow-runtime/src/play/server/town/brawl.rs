@@ -251,6 +251,10 @@ impl Person {
         let wanted = if self.composure.is_held() {
             // Struggling.
             StandIn::Guarding
+        } else if self.plays() {
+            StandIn::Strumming
+        } else if self.sits() {
+            StandIn::Sitting
         } else {
             self.fighter.figure(rules)
         };

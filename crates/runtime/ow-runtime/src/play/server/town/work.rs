@@ -75,7 +75,10 @@ impl Town {
     fn errand_from(&self, place: Geodetic, hour: f64) -> Option<(String, Geodetic, f64)> {
         self.shops
             .iter()
-            .filter(|unit| !unit.entities.is_empty() && unit.shop.is_open(hour, &self.economy))
+            .filter(|unit| {
+                let is_out = !unit.is_stall && !unit.entities.is_empty();
+                is_out && unit.shop.is_open(hour, &self.economy)
+            })
             .map(|unit| (unit, apart(place, unit.door).0))
             .filter(|(_, far)| self.work.goes_to(*far))
             .min_by(|a, b| a.1.total_cmp(&b.1))

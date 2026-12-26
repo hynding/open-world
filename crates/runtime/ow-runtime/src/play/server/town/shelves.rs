@@ -327,6 +327,9 @@ impl PlayServer {
         if let Effect::Tune(part) = item.effect {
             return Some(self.tune_by_hand(peer, &item, part, context));
         }
+        if item.effect == Effect::Spikes {
+            return self.put_down(peer, line, context);
+        }
         if item.effect == Effect::Cut {
             return Some(self.cut_by_hand(peer, &item, context));
         }

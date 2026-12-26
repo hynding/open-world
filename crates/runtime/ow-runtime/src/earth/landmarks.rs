@@ -664,10 +664,10 @@ mod tests {
         };
         let (day, night) = (sky(20_000.0), sky(1.0));
         let mut lamps = crate::earth::lamps::StreetLamps::default();
-        assert_eq!(lamps.eye_opens(&layer, outside.translation, &day, 0.1), 0.0);
-        let first = lamps.eye_opens(&layer, eye, &day, 0.1);
-        let later = lamps.eye_opens(&layer, eye, &day, 5.0);
+        assert_eq!(lamps.eye_opens(false, &day, 0.1), 0.0);
+        let first = lamps.eye_opens(true, &day, 0.1);
+        let later = lamps.eye_opens(true, &day, 5.0);
         assert!(0.0 < first && first < 1.0 && later > 2.0, "{first} {later}");
-        assert!(lamps.eye_opens(&layer, eye, &night, 60.0) < 0.01);
+        assert!(lamps.eye_opens(true, &night, 60.0) < 0.01);
     }
 }

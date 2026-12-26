@@ -25,6 +25,9 @@ const MOST: usize = 8;
 const LOOKED_AT_EVERY_TICKS: u64 = 30;
 /// How far from its pad a helicopter counts as gone, in metres.
 const LEFT_PAD_M: f64 = 1.0;
+/// How near the middle of a pad anything else that flies keeps one from being
+/// put out there, in metres.
+const PAD_CLEAR_M: f64 = 11.0;
 
 /// A pad by its tile and its place in the tile's list.
 type PadId = (TileId, usize);
@@ -44,10 +47,28 @@ pub(super) struct Pads {
     settled: BTreeSet<TileId>,
     /// The pads that have a helicopter.
     known: BTreeMap<PadId, Pad>,
+    /// Where every pad is, in Earth-centred metres.
+    places: BTreeMap<PadId, DVec3>,
     /// Where the helicopters that were put out stood. Those that players
     /// took are not put out again.
     out: BTreeMap<PadId, DVec3>,
     ticks: u64,
+}
+
+impl Pads {
+    /// Whether a helicopter at `at`, in Earth-centred metres, is one that
+    /// was put out on a pad and still stands there.
+    pub(super) fn put_out_at(&self, at: DVec3) -> bool {
+        self.out
+            .values()
+            .any(|stood| stood.distance(at) < LEFT_PAD_M)
+    }
+
+    /// Whether the middle of a pad is within `reach_m` metres of a place.
+    pub(super) fn has_one_near(&self, place: Geodetic, reach_m: f64) -> bool {
+        let here = place.to_ecef();
+        self.places.values().any(|at| at.distance(here) <= reach_m)
+    }
 }
 
 impl PlayServer {
@@ -58,6 +79,7 @@ impl PlayServer {
             return;
         }
         self.pads.known.retain(|(tile, _), _| here.contains(tile));
+        self.pads.places.retain(|(tile, _), _| here.contains(tile));
         for tile in self.ground.built_tiles() {
             if self.pads.settled.contains(&tile.id) {
                 continue;
@@ -66,15 +88,16 @@ impl PlayServer {
                 if thing.kind != FittingKind::Helipad {
                     continue;
                 }
-                let mut rng = SeededRng::new(tile_seed(tile.id) ^ (index as u64 + 1));
-                if rng.next_f64() >= TAKEN_SHARE {
-                    continue;
-                }
                 let place = Geodetic::from_degrees(
                     thing.point.latitude_deg,
                     thing.point.longitude_deg,
                     f64::from(thing.base_m),
                 );
+                self.pads.places.insert((tile.id, index), place.to_ecef());
+                let mut rng = SeededRng::new(tile_seed(tile.id) ^ (index as u64 + 1));
+                if rng.next_f64() >= TAKEN_SHARE {
+                    continue;
+                }
                 self.pads.known.insert(
                     (tile.id, index),
                     Pad {
@@ -134,6 +157,13 @@ impl PlayServer {
             .filter(|(away_m, ..)| *away_m < PUT_OUT_WITHIN_M)
             .collect();
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Somebody may have landed on it.
+        let is_free = |at: DVec3| {
+            self.crafts
+                .iter()
+                .all(|unit| unit.place.to_ecef().distance(at) > PAD_CLEAR_M)
+        };
+        wanted.retain(|(_, _, pad)| is_free(pad.at));
         let room = MOST.saturating_sub(self.pads.out.len());
         for (_, id, pad) in wanted.into_iter().take(room) {
             let place = Geodetic {

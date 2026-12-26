@@ -4,6 +4,7 @@ use super::{GroundPorts, GroundTiles, MakeTiles};
 use crate::car_mesh::drawn_size;
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
+use ow_built::{Building, Roof};
 use ow_character::{Blocked, Character, CharacterRules, Gait, Ground, Intent, Mode, Surroundings};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
@@ -35,6 +36,7 @@ mod fishing;
 mod garage;
 mod handover;
 mod haul;
+mod kept;
 mod kerb;
 mod landmarks;
 mod noise;
@@ -88,7 +90,8 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch};
 pub use thicket::ThicketWatch;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StrikeWatch,
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, StreetWatch,
+    StrikeWatch,
 };
 use town::{Panel, Town};
 pub use traffic::TrafficWatch;
@@ -121,6 +124,15 @@ const JOINING_ABREAST_M: f64 = 1.5;
 const JOINING_ROWS_APART_M: f64 = 1.6;
 /// How far ahead and to the right of the player the car is parked, in metres.
 const CAR_PARKED_AT_M: (f64, f64) = (7.0, 3.5);
+/// How far from the walls of buildings its middle is, in metres.
+const CAR_ROOM_M: f64 = 2.6;
+/// Where the middle of the crates and balls is, as for the car, and how far
+/// from the walls of buildings that is, in metres.
+const LOOSE_AT_M: (f64, f64) = (4.5, -1.5);
+const LOOSE_ROOM_M: f64 = 2.2;
+/// Buildings that start farther north or south than this from where something
+/// is put out are not in its way, in degrees: some 550 m.
+const NEAR_BUILDING_DEG: f64 = 0.005;
 /// How near a player must be to a loose object to kick it, in metres.
 const KICK_REACH_M: f64 = 2.2;
 /// The speed a kick gives an object, in metres per second.
@@ -156,6 +168,44 @@ const DECK_WAIT_TICKS: u32 = 5;
 const PERSON_COLOR: [f32; 4] = [0.12, 0.3, 0.62, 1.0];
 /// The car's colour: red.
 pub(crate) const CAR_COLOR: [f32; 4] = [0.62, 0.08, 0.07, 1.0];
+/// The colours of what stands ready for players and never drives by itself.
+pub(crate) const OWN_COLORS: [[f32; 4]; 3] = [CAR_COLOR, craft::BIKE_COLOR, craft::BICYCLE_COLOR];
+
+/// How far the origin is from a wall that goes from one place to another, all
+/// in metres east and north.
+fn origin_from_wall_m(from: (f64, f64), to: (f64, f64)) -> f64 {
+    let way = (to.0 - from.0, to.1 - from.1);
+    let along = -(from.0 * way.0 + from.1 * way.1);
+    let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
+    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+}
+
+/// Whether a place is inside the outline of a building or this near it, in
+/// metres.
+fn is_within(place: Geodetic, building: &Building, near_m: f64) -> bool {
+    let is_far = building.footprint.first().is_none_or(|corner| {
+        let away_deg = corner.latitude_deg - place.latitude_rad.to_degrees();
+        away_deg.abs() >= NEAR_BUILDING_DEG
+    });
+    if is_far {
+        return false;
+    }
+    let frame = LocalFrame::at(place);
+    let corners: Vec<(f64, f64)> = building
+        .footprint
+        .iter()
+        .map(|corner| {
+            let at = frame.to_local(
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, place.height_m)
+                    .to_ecef(),
+            );
+            (at.x, -at.z)
+        })
+        .collect();
+    let mut walls = corners.iter().zip(corners.iter().cycle().skip(1));
+    town::inside(&corners, (0.0, 0.0))
+        || walls.any(|(from, to)| origin_from_wall_m(*from, *to) < near_m)
+}
 
 /// How a play session starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -751,6 +801,8 @@ pub struct PlayServer {
     /// The cars of the save the session was carried on from, besides the
     /// first, that wait for the ground they stand on.
     cars_due: Vec<ow_session::SavedCar>,
+    /// What there is to ride in the save that is not put out yet.
+    crafts_due: Vec<ow_session::KeptCraft>,
     /// How many ticks the car has waited for the deck it is to stand on.
     spawn_waited: u32,
     origin: Option<DVec3>,
@@ -811,10 +863,16 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.other_cars.clone())
             .unwrap_or_default();
+        let crafts_due = config
+            .load
+            .as_ref()
+            .map(|save| save.crafts.clone())
+            .unwrap_or_default();
         let mut economy = EconomyRules::default();
         let mut work_rules = ow_economy::WorkRules::default();
         let mut hire_rules = ow_economy::HireRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
+        let mut street_rules = ow_agents::StreetRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
@@ -855,6 +913,7 @@ impl PlayServer {
             .and_then(|()| work_rules.apply(&rules))
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
+            .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
@@ -911,7 +970,7 @@ impl PlayServer {
             gear,
             town: Town::new(
                 economy,
-                (work_rules, hire_rules, regard_rules),
+                (work_rules, hire_rules, regard_rules, street_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -971,6 +1030,7 @@ impl PlayServer {
             craft_watch: CraftWatch::default(),
             world_spawned: false,
             cars_due,
+            crafts_due,
             spawn_waited: 0,
             origin: None,
             rule_problem,
@@ -1518,6 +1578,37 @@ impl PlayServer {
         }
     }
 
+    /// Where to put something out that would go `at` metres ahead and to the
+    /// right of the start: there, or behind the start or on its other side when
+    /// a building is in the way within `room_m` metres. `spot` says where such
+    /// a place is on the map.
+    fn clear_of_buildings(
+        &self,
+        spot: &dyn Fn(f64, f64) -> Geodetic,
+        at: (f64, f64),
+        room_m: f64,
+    ) -> (f64, f64) {
+        let is_clear = |(ahead_m, right_m): (f64, f64)| {
+            let place = spot(ahead_m, right_m);
+            !self
+                .ground
+                .built_tiles()
+                .flat_map(|tile| &tile.buildings)
+                .filter(|building| building.roof != Roof::Deck)
+                .any(|building| is_within(place, building, room_m))
+        };
+        let (ahead_m, right_m) = at;
+        [
+            at,
+            (-ahead_m, right_m),
+            (-ahead_m, -right_m),
+            (ahead_m, -right_m),
+        ]
+        .into_iter()
+        .find(|place| is_clear(*place))
+        .unwrap_or(at)
+    }
+
     /// Parks the car and sets out the loose objects, once the ground under
     /// the start has arrived.
     fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
@@ -1538,7 +1629,10 @@ impl PlayServer {
         // left, as it was left.
         let kept = self.config.load.as_ref().and_then(|save| save.car);
         let car_at = kept.map_or_else(
-            || spot(CAR_PARKED_AT_M.0, CAR_PARKED_AT_M.1),
+            || {
+                let at = self.clear_of_buildings(&spot, CAR_PARKED_AT_M, CAR_ROOM_M);
+                spot(at.0, at.1)
+            },
             |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
         );
         let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
@@ -1579,10 +1673,15 @@ impl PlayServer {
         if let (Some(index), Some(car)) = (index, kept) {
             self.fit_car(index, car.fit);
         }
+        let starts_at_home = self.starts_at_home();
+        // They go to one side of the start or another together.
+        let pile = self.clear_of_buildings(&spot, LOOSE_AT_M, LOOSE_ROOM_M);
+        let side = (pile.0 / LOOSE_AT_M.0, pile.1 / LOOSE_AT_M.1);
         let physics = context.ports.physics.as_mut();
 
-        // Loose objects need something to rest on.
-        if !physics.capabilities().collisions {
+        // Loose objects need something to rest on, and do not lie about
+        // where people live.
+        if !physics.capabilities().collisions || starts_at_home {
             return;
         }
         let crate_color = [0.55, 0.38, 0.2, 1.0];
@@ -1643,7 +1742,7 @@ impl PlayServer {
         for (index, (forward_m, right_m, shape, size, color, look, density)) in
             loose.into_iter().enumerate()
         {
-            let at = spot(forward_m, right_m);
+            let at = spot(forward_m * side.0, right_m * side.1);
             let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad) else {
                 continue;
             };
@@ -2018,14 +2117,15 @@ impl PlayServer {
     ) -> String {
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             // Only offered while it can be done: nobody gets out at speed.
-            return if unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
-                if unit.has_fuel(&self.garage.fuel) {
-                    "Press E to get out".to_owned()
-                } else {
+            let flat = ow_vehicles::has_flat_tyres(unit.stages);
+            return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
+                true if !unit.has_fuel(&self.garage.fuel) => {
                     "The tank is empty. Press E to get out".to_owned()
                 }
-            } else {
-                String::new()
+                true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true => "Press E to get out".to_owned(),
+                false if flat => "The tyres are flat".to_owned(),
+                false => String::new(),
             };
         }
         // With full hands E sets the load down, whatever else is near.
@@ -2341,6 +2441,8 @@ impl PlayServer {
                 {
                     *kind = if player.sits.is_some() {
                         StandIn::Sitting
+                    } else if player.character.mode == Mode::Swimming {
+                        StandIn::Swimming
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
@@ -2656,6 +2758,9 @@ impl ServerModule for PlayServer {
             self.spawn_world(context);
         } else if !self.cars_due.is_empty() {
             self.stand_cars_due(context);
+        }
+        if !self.crafts_due.is_empty() {
+            self.stand_crafts_due(context);
         }
         if self.craft_spawned.contains(&false) {
             self.spawn_crafts(context);

@@ -115,11 +115,37 @@ pub enum StandIn {
     Riding,
     /// A jet ski, measured as a boat is.
     JetSki,
+    /// A person in the water, measured as one who stands there would be: the
+    /// origin is where their feet would hang. Under way they lie along it.
+    Swimming,
+    /// The hips of someone lying limp, in the clothes of the nearest trunk as
+    /// the parts after it are. The size is that of the solid it is to the
+    /// physics; the origin is its middle.
+    Hips,
+    /// An arm of someone lying limp, from the shoulder at the top of the
+    /// size to the elbow at the bottom.
+    UpperArm,
+    /// An arm from the elbow down. The hand is past the size's bottom.
+    Forearm,
+    /// A leg from the hip to the knee.
+    Thigh,
+    /// A leg from the knee down, with the foot.
+    Shin,
+    /// A breaking wave that comes toward -Z. The size is how long, how high
+    /// and how thick it is, and the origin its middle; the colour is that of
+    /// its water, and the client adds the foam.
+    Breaker,
+    /// A person standing with a guitar, playing it, measured as a person is.
+    Strumming,
+    /// A market stall: a tent open towards -Z, with crates of goods where its
+    /// table stands. The size is width, height and depth; the origin is on the
+    /// ground under its middle.
+    Stall,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 38] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -149,6 +175,15 @@ impl StandIn {
         Self::Dinghy,
         Self::Riding,
         Self::JetSki,
+        Self::Swimming,
+        Self::Hips,
+        Self::UpperArm,
+        Self::Forearm,
+        Self::Thigh,
+        Self::Shin,
+        Self::Breaker,
+        Self::Strumming,
+        Self::Stall,
     ];
 }
 

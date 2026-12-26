@@ -34,6 +34,7 @@ mod body_lead;
 mod breach;
 mod bridge;
 mod bus;
+mod buskers;
 mod carousel;
 mod challenge;
 mod collide;
@@ -63,12 +64,14 @@ mod knock;
 mod lamp;
 mod landmark;
 mod law;
+mod market;
 mod pass;
 mod pet;
 mod quake;
 mod ragdoll;
 mod replay;
 mod rewind;
+mod riders;
 mod round;
 mod sail;
 mod session;
@@ -103,6 +106,7 @@ pub use body_lead::{BodyLeadReport, check_body_lead};
 pub use breach::{BreachReport, check_breach};
 pub use bridge::{BridgeReport, check_bridge};
 pub use bus::{BusReport, check_bus};
+pub use buskers::{BuskerReport, check_buskers};
 pub use carousel::{CarouselReport, check_carousel};
 pub use challenge::{ChallengeReport, KEEPER_RUN, check_challenge, check_keeper};
 pub use collide::{CollideReport, check_collide};
@@ -123,7 +127,7 @@ pub use fence::{
 };
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
-pub use garage::{GarageReport, check_garage};
+pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use helicopter::{HelicopterReport, check_helicopter};
@@ -132,15 +136,17 @@ pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use junctions::{JunctionReport, check_junctions};
 pub use kerb::{KerbReport, check_kerb};
 pub use knock::{KnockReport, check_knock};
-pub use lamp::{LampReport, check_lamp, check_street_things};
+pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{LandmarkReport, check_landmark};
 pub use law::{LawReport, check_law};
+pub use market::{MarketReport, check_market};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use quake::{QuakeReport, check_quake};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rewind::{RewindReport, check_rewind};
+pub use riders::{RidersReport, check_riders};
 pub use round::{RoundReport, check_round};
 pub use sail::{SailReport, check_sail};
 pub use session::{SessionReport, check_session};
@@ -213,6 +219,11 @@ const SHOP_EAST_M: f64 = 40.0;
 const SHOP_NORTH_M: f64 = 30.0;
 /// The made-up street runs east and west this many metres north of the start.
 const STREET_NORTH_M: f64 = 14.0;
+/// How far north of the start a footpath before the made-up shop runs, and
+/// one behind it, far from the street, and their width, in metres.
+const FOOTPATH_NORTH_M: f64 = 21.0;
+const BACK_PATH_NORTH_M: f64 = 48.0;
+const FOOTPATH_WIDTH_M: f32 = 3.0;
 /// How far the made-up street reaches east and west of the start, in metres.
 const STREET_REACH_M: f64 = 120.0;
 /// The width of the made-up street, in metres.
@@ -331,6 +342,9 @@ pub(super) struct Coast {
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
+    /// How far north of the start a footpath runs along the street, in
+    /// metres.
+    footpath_north_m: Option<f64>,
     /// A row of trees across the way north: how many metres north of the
     /// start it stands, how tall its trees are in metres, and how far
     /// apart they stand in metres.
@@ -426,6 +440,7 @@ impl Coast {
             start,
             tiles,
             town: false,
+            footpath_north_m: None,
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
@@ -473,7 +488,8 @@ impl Coast {
             building,
             edge: 0,
             along: 0.5,
-            floor_m: block.base_m,
+            // Over the ground, which climbs towards the back of its room.
+            floor_m: block.base_m + 0.3,
             kind: self.shop_kind.index(),
             seed: 41,
         };
@@ -699,23 +715,28 @@ impl Coast {
 
     /// The made-up street: straight, east to west, north of the start.
     fn street(&self) -> Road {
+        self.street_like(STREET_NORTH_M, STREET_WIDTH_M, RoadKind::Residential)
+    }
+
+    /// A road from east to west past the start, so far north of it.
+    fn street_like(&self, north_m: f64, width_m: f32, kind: RoadKind) -> Road {
         let points = [-STREET_REACH_M, 0.0, STREET_REACH_M]
             .into_iter()
             .map(|east_m| {
-                let at = self.place(east_m, STREET_NORTH_M);
+                let at = self.place(east_m, north_m);
                 RoadPoint {
                     point: GeoPoint::new(
                         at.longitude_rad.to_degrees(),
                         at.latitude_rad.to_degrees(),
                     ),
-                    height_m: coast_height_m(STREET_NORTH_M) as f32,
+                    height_m: coast_height_m(north_m) as f32,
                 }
             })
             .collect();
         Road {
             points,
-            width_m: STREET_WIDTH_M,
-            kind: RoadKind::Residential,
+            width_m,
+            kind,
             ..Road::default()
         }
     }
@@ -759,6 +780,7 @@ impl Coast {
             ],
             base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
             height_m: (DECK_M - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
     }
@@ -981,6 +1003,13 @@ impl Coast {
                     == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
                 {
                     things.roads.push(self.street());
+                    if let Some(north_m) = self.footpath_north_m {
+                        things.roads.push(self.street_like(
+                            north_m,
+                            FOOTPATH_WIDTH_M,
+                            RoadKind::Path,
+                        ));
+                    }
                 }
             }
             geodata.insert_tile(
@@ -1045,6 +1074,10 @@ struct Shared {
     riders: usize,
     /// Where every dog drawn is.
     dogs: Vec<Geodetic>,
+    /// Where everyone who plays the guitar is.
+    guitars: Vec<Geodetic>,
+    /// Where every stall of a market is.
+    stalls: Vec<Geodetic>,
     /// The trunks and heads drawn by themselves, of people lying limp.
     parts: Vec<(StandIn, Geodetic)>,
     /// How many of the people are shopkeepers at their counters.
@@ -1121,6 +1154,8 @@ impl ClientModule for Scripted {
                                 | StandIn::Guarding
                                 | StandIn::Sitting
                                 | StandIn::Riding
+                                | StandIn::Strumming
+                                | StandIn::Swimming
                                 | StandIn::Torso,
                             ..
                         }
@@ -1171,6 +1206,36 @@ impl ClientModule for Scripted {
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
             .collect();
+        shared.guitars = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Strumming,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
+        shared.stalls = context
+            .snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Stall,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
         shared.parts = context
             .snapshot
             .entities
@@ -1192,10 +1257,10 @@ impl ClientModule for Scripted {
                     && matches!(
                         entity.appearance,
                         Appearance::Figure {
-                            kind: StandIn::Car | StandIn::Bus,
+                            kind: StandIn::Car | StandIn::Bus | StandIn::Bike,
                             color,
                             ..
-                        } if color != super::server::CAR_COLOR
+                        } if !super::server::OWN_COLORS.contains(&color)
                     )
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
@@ -1333,6 +1398,19 @@ impl Session {
     fn dogs(&self) -> Vec<(f64, f64)> {
         lock(&self.shared)
             .dogs
+            .iter()
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// Where every stall of a market is, in metres east and north
+    /// of the start.
+    fn stalls(&self) -> Vec<(f64, f64)> {
+        lock(&self.shared)
+            .stalls
             .iter()
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());

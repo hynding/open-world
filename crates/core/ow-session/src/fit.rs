@@ -8,7 +8,8 @@ pub struct CarFit {
     /// How full its tank is, 0 to 1.
     pub fuel: f32,
     /// How far its engine, its brakes and its tyres have been made better,
-    /// in stages from 0 for as it was made.
+    /// in stages from 0 for as it was made. While its tyres are flat the
+    /// highest bit of theirs is set.
     pub stages: [u8; 3],
 }
 

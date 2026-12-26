@@ -117,4 +117,16 @@ core crate, and any exception to the engineering standards.
 | [0154](0154-company-goes-where-you-go.md) | Company goes where you go |
 | [0155](0155-motorcycles-and-boats-burn-petrol.md) | Motorcycles and boats burn petrol |
 | [0156](0156-people-sit-and-every-car-is-kept.md) | People sit on benches, and every car of a player's is kept |
+| [0157](0157-aircraft-burn-fuel-and-rides-are-kept.md) | Aircraft burn fuel, and what a player rides is kept |
+| [0158](0158-shots-put-street-lamps-out.md) | Shots put street lamps out |
+| [0159](0159-players-walk-into-their-houses.md) | Players walk into the houses they own |
 | [0160](0160-a-jet-ski-steers-by-its-jet.md) | A jet ski turns by its jet, and hardly with the throttle let go |
+| [0161](0161-people-have-bodies-and-walk.md) | People are drawn with rounded bodies and their own looks, and walk and run |
+| [0162](0162-white-water.md) | Boats leave wakes of foam, and breakers are drawn as waves |
+| [0163](0163-motorcycles-and-bicycles-in-traffic.md) | Motorcycles and bicycles go along with the traffic, and riders fall off when struck |
+| [0164](0164-music-on-the-street.md) | Somebody plays outside some shops, and people stop to listen |
+| [0165](0165-street-markets.md) | Markets are held in streets without cars |
+| [0170](0170-rooms-are-a-box-behind-their-door.md) | Rooms are a box behind their door |
+| [0171](0171-shots-break-shop-windows.md) | Shots break shop windows |
+| [0172](0172-boats-fill-up-at-piers.md) | Boats fill up at piers |
+| [0173](0173-spikes-let-tyres-down.md) | Spikes let a car's tyres down |

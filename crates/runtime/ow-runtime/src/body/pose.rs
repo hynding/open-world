@@ -1,0 +1,792 @@
+//! How the joints of a body bend, and where that puts its parts.
+//!
+//! All of it is for someone 1.8 m tall facing -Z with their feet at the
+//! origin, in metres and radians.
+
+use super::mesh::{ANKLE_M, FOREARM_M, MADE_FOR_M, SHIN_M, THIGH_M, UPPER_ARM_M};
+use ow_math::{Quat, Vec3};
+use ow_session::StandIn;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// How high the hips are of someone who stands straight.
+const HIPS_UP_M: f32 = THIGH_M + SHIN_M + ANKLE_M;
+/// How far from the middle the legs hang, and the arms.
+const HIP_OUT_M: f32 = 0.09;
+const SHOULDER_OUT_M: f32 = 0.182;
+/// How high above the hips the shoulders and the neck are.
+const SHOULDERS_UP_M: f32 = 0.5;
+const NECK_UP_M: f32 = 0.59;
+/// How high the hips are of someone who sits.
+const SITS_UP_M: f32 = 0.52;
+
+/// The speeds between which a walk becomes a run, in metres per second.
+const RUNS_FROM_M_S: (f32, f32) = (1.9, 3.2);
+/// How long a stride of two steps is at a standstill, how much longer it gets
+/// with speed, in metres per metre per second, and the longest there is.
+const STRIDE_M: (f32, f32, f32) = (0.75, 0.5, 4.2);
+/// How much of a stride each foot stands on the ground, walking and running.
+const STANDS_FOR: (f32, f32) = (0.6, 0.34);
+/// The furthest a foot is put ahead of the hips, as a share of the leg.
+const REACH_MOST: f32 = 0.72;
+
+/// How one leg and the arm on its side bend.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Side {
+    /// How far forward the thigh is swung, and how far the knee bends.
+    pub(crate) hip_rad: f32,
+    pub(crate) knee_rad: f32,
+    /// How far the leg is turned out to its side.
+    pub(crate) spread_rad: f32,
+    /// How far the toes are off level, down where it is negative.
+    pub(crate) foot_rad: f32,
+    /// How far forward the upper arm is, how far out to the side, how far
+    /// the elbow bends and how far the forearm turns in.
+    pub(crate) shoulder_rad: f32,
+    pub(crate) out_rad: f32,
+    pub(crate) elbow_rad: f32,
+    pub(crate) in_rad: f32,
+}
+
+impl Side {
+    /// Part of the way from here to another.
+    fn toward(&self, to: &Self, share: f32) -> Self {
+        Self {
+            hip_rad: mix(self.hip_rad, to.hip_rad, share),
+            knee_rad: mix(self.knee_rad, to.knee_rad, share),
+            spread_rad: mix(self.spread_rad, to.spread_rad, share),
+            foot_rad: mix(self.foot_rad, to.foot_rad, share),
+            shoulder_rad: mix(self.shoulder_rad, to.shoulder_rad, share),
+            out_rad: mix(self.out_rad, to.out_rad, share),
+            elbow_rad: mix(self.elbow_rad, to.elbow_rad, share),
+            in_rad: mix(self.in_rad, to.in_rad, share),
+        }
+    }
+}
+
+/// How an arm is held: how far forward and how far out the upper arm is, how
+/// far the elbow bends and how far the forearm turns in, in radians.
+type Arm = (f32, f32, f32, f32);
+
+/// The left arm of someone with a guitar, and the right arm at the top and at
+/// the bottom of a stroke.
+const ON_THE_FRETS: Arm = (-0.127, 0.474, 1.801, -0.37);
+const OVER_THE_STRINGS: (Arm, Arm) = ((0.286, 0.827, 1.978, 0.836), (0.072, 0.581, 1.549, 0.844));
+
+/// How a whole body is held: the left side first, then the right.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Pose {
+    pub(crate) sides: [Side; 2],
+    /// How far the body leans forward from the hips.
+    pub(crate) leans_rad: f32,
+    /// How far the shoulders turn to the left against the hips.
+    pub(crate) twists_rad: f32,
+    /// How high the hips are, in metres, where the feet do not say.
+    pub(crate) hips_up_m: Option<f32>,
+}
+
+/// How far a swimmer goes with one stroke of each arm, in metres.
+pub(crate) const STROKES_M: f32 = 1.9;
+/// How many times each leg kicks meanwhile.
+const KICKS: f32 = 3.0;
+/// Between these speeds a swimmer goes from upright to lying down, in metres
+/// per second.
+const LIES_FROM_M_S: (f32, f32) = (0.2, 0.8);
+/// How far a swimmer under way leans ahead and how far their legs trail, in
+/// radians.
+const LIES_RAD: f32 = 1.42;
+const LIES_LEGS_RAD: f32 = -1.4;
+/// How high the hips are over where the feet of someone afloat would hang,
+/// in metres: under way, and treading water with the face out. The water
+/// comes to 1.73 m.
+const LIES_UP_M: f32 = 1.62;
+const TREADS_UP_M: f32 = HIPS_UP_M + 0.18;
+
+/// How long a stride of two steps is at a speed, in metres.
+pub(crate) fn stride_m(speed_m_s: f32) -> f32 {
+    let (least, grows, most) = STRIDE_M;
+    (least + grows * speed_m_s.abs()).min(most)
+}
+
+fn mix(from: f32, to: f32, share: f32) -> f32 {
+    from + (to - from) * share
+}
+
+/// What someone sits on that they steer by its bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mount {
+    Motorcycle,
+    Bicycle,
+}
+
+/// How far a bicycle goes for each turn of its pedals, in metres.
+pub(crate) const PEDALS_TURN_M: f32 = 4.6;
+
+/// Where the bars and the rests for the feet are from the hips of whoever sits
+/// there: how far ahead, how far down and how far aside, in metres.
+struct Reach {
+    leans_rad: f32,
+    hands_m: (f32, f32, f32),
+    ankles_m: (f32, f32),
+    /// How long the cranks are.
+    cranks_m: f32,
+    spread_rad: f32,
+}
+
+const ON_MOTORCYCLE: Reach = Reach {
+    leans_rad: 0.12,
+    hands_m: (0.46, -0.1, 0.33),
+    ankles_m: (0.05, 0.37),
+    cranks_m: 0.0,
+    spread_rad: 0.42,
+};
+const ON_BICYCLE: Reach = Reach {
+    leans_rad: 0.27,
+    hands_m: (0.47, -0.12, 0.26),
+    ankles_m: (0.2, 0.51),
+    cranks_m: 0.17,
+    spread_rad: 0.05,
+};
+
+/// How far the first of two lengths is swung forward from hanging down, and
+/// how far the joint between them bends, for the end of the second to be so far
+/// ahead and down. `folds` is 1 where the joint points ahead, as a knee does,
+/// and -1 where it points back, as an elbow does.
+fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f32) -> (f32, f32) {
+    let far = ahead_m.hypot(down_m);
+    let far = far.clamp((upper_m - lower_m).abs() + 1e-3, upper_m + lower_m - 1e-3);
+    let corner = |a: f32, b: f32, across: f32| {
+        ((a * a + b * b - across * across) / (2.0 * a * b))
+            .clamp(-1.0, 1.0)
+            .acos()
+    };
+    let toward = ahead_m.atan2(down_m);
+    let swung = toward + folds * corner(upper_m, far, lower_m);
+    (swung, PI - corner(upper_m, lower_m, far))
+}
+
+impl Pose {
+    /// Someone on a motorcycle or a bicycle whose pedals have turned
+    /// `turns_rad`.
+    pub(crate) fn on(mount: Mount, turns_rad: f32) -> Self {
+        let reach = match mount {
+            Mount::Motorcycle => ON_MOTORCYCLE,
+            Mount::Bicycle => ON_BICYCLE,
+        };
+        let (sin, cos) = reach.leans_rad.sin_cos();
+        // From the shoulders to the bars.
+        let (hands_ahead_m, hands_down_m, hands_out_m) = reach.hands_m;
+        let ahead_m = hands_ahead_m - SHOULDERS_UP_M * sin;
+        let down_m = hands_down_m + SHOULDERS_UP_M * cos;
+        // The same as whoever leans has it, and aside.
+        let (ahead_m, down_m) = (ahead_m * cos + down_m * sin, down_m * cos - ahead_m * sin);
+        let aside_m = hands_out_m - SHOULDER_OUT_M;
+        let out_rad = aside_m.atan2(down_m);
+        let bones_m = (UPPER_ARM_M, FOREARM_M);
+        let (shoulder_rad, elbow_rad) = two_bones(ahead_m, down_m.hypot(aside_m), bones_m, -1.0);
+        let side = |turns_rad: f32| {
+            // The upper pedal goes ahead.
+            let (up, on) = (-turns_rad).sin_cos();
+            let (ankle_ahead_m, ankle_down_m) = reach.ankles_m;
+            let (hip_rad, knee_rad) = two_bones(
+                ankle_ahead_m + on * reach.cranks_m,
+                ankle_down_m - up * reach.cranks_m,
+                (THIGH_M, SHIN_M),
+                1.0,
+            );
+            Side {
+                hip_rad,
+                knee_rad,
+                spread_rad: reach.spread_rad,
+                foot_rad: 0.0,
+                shoulder_rad,
+                out_rad,
+                elbow_rad,
+                in_rad: 0.0,
+            }
+        };
+        Self {
+            sides: [side(turns_rad), side(turns_rad + PI)],
+            leans_rad: reach.leans_rad,
+            twists_rad: 0.0,
+            hips_up_m: Some(SITS_UP_M),
+        }
+    }
+
+    /// Someone standing about.
+    pub(crate) fn standing() -> Self {
+        let side = Side {
+            hip_rad: 0.02,
+            knee_rad: 0.04,
+            spread_rad: 0.0,
+            foot_rad: 0.0,
+            shoulder_rad: 0.02,
+            out_rad: 0.1,
+            elbow_rad: 0.2,
+            in_rad: 0.0,
+        };
+        Self {
+            sides: [side; 2],
+            ..Self::default()
+        }
+    }
+
+    /// Someone who has gone `turns_rad` through their stride at a speed in
+    /// metres per second, backwards where it is negative.
+    pub(crate) fn walking(speed_m_s: f32, turns_rad: f32) -> Self {
+        let speed = speed_m_s.abs();
+        let (from, to) = RUNS_FROM_M_S;
+        let runs = ((speed - from) / (to - from)).clamp(0.0, 1.0);
+        let runs = runs * runs * (3.0 - 2.0 * runs);
+        // The foot on the ground goes back as fast as the body goes on, for
+        // as much of the stride as it stands there. A runner flies between.
+        let stands_for = mix(STANDS_FOR.0, STANDS_FOR.1, runs);
+        let reach = (stride_m(speed) * stands_for * 0.5 / HIPS_UP_M).min(REACH_MOST);
+        // Slow steps are small ones.
+        let moves = (speed / 0.4).min(1.0);
+        let stands = Self::standing();
+        let leg = |turns: f32, still: &Side| {
+            let through = (turns / TAU).rem_euclid(1.0);
+            // How far ahead of the hips the foot is, from 1 to -1, and how
+            // far it is lifted, from 0 to 1.
+            let (ahead, lifts) = if through < stands_for {
+                (1.0 - 2.0 * through / stands_for, 0.0)
+            } else {
+                let share = (through - stands_for) / (1.0 - stands_for);
+                let eased = share * share * (3.0 - 2.0 * share);
+                (2.0 * eased - 1.0, (share * PI).sin())
+            };
+            let bends = mix(0.85, 1.6, runs) * lifts + mix(0.05, 0.3, runs);
+            // A bent knee leaves the foot behind, so the thigh goes further.
+            let hip_rad = (ahead * reach).asin() + bends * 0.5;
+            Side {
+                hip_rad: mix(still.hip_rad, hip_rad, moves),
+                knee_rad: mix(still.knee_rad, bends, moves),
+                spread_rad: 0.0,
+                // The toes hang while the foot is off the ground.
+                foot_rad: -0.55 * lifts * moves,
+                // The arm goes against the leg on its side.
+                shoulder_rad: mix(still.shoulder_rad, -ahead * mix(0.38, 0.75, runs), moves),
+                out_rad: mix(still.out_rad, mix(0.08, 0.16, runs), moves),
+                elbow_rad: mix(still.elbow_rad, mix(0.3, 1.5, runs), moves),
+                in_rad: 0.25 * runs * moves,
+            }
+        };
+        Self {
+            sides: [
+                leg(turns_rad, &stands.sides[0]),
+                leg(turns_rad + PI, &stands.sides[1]),
+            ],
+            leans_rad: mix(0.02, 0.16, runs) * moves,
+            twists_rad: 0.12 * turns_rad.cos() * moves,
+            hips_up_m: None,
+        }
+    }
+
+    /// How a figure of a kind holds itself while it goes nowhere.
+    pub(crate) fn of(kind: StandIn) -> Self {
+        let stands = Self::standing();
+        match kind {
+            StandIn::Sitting | StandIn::Riding => {
+                let rides = kind == StandIn::Riding;
+                let side = Side {
+                    hip_rad: 1.45,
+                    knee_rad: 1.4,
+                    spread_rad: 0.0,
+                    foot_rad: 0.0,
+                    shoulder_rad: if rides { 1.0 } else { 0.45 },
+                    out_rad: if rides { 0.2 } else { 0.08 },
+                    elbow_rad: if rides { 0.35 } else { 0.95 },
+                    in_rad: if rides { 0.0 } else { 0.35 },
+                };
+                Self {
+                    sides: [side; 2],
+                    leans_rad: if rides { 0.18 } else { 0.0 },
+                    twists_rad: 0.0,
+                    hips_up_m: Some(SITS_UP_M),
+                }
+            }
+            StandIn::Striking => {
+                // A step forward with the left, and the right arm straight out.
+                let mut pose = stands;
+                pose.sides[0] = Side {
+                    hip_rad: 0.5,
+                    knee_rad: 0.45,
+                    spread_rad: 0.0,
+                    foot_rad: 0.0,
+                    shoulder_rad: 0.75,
+                    elbow_rad: 2.0,
+                    in_rad: 0.4,
+                    out_rad: 0.1,
+                };
+                pose.sides[1] = Side {
+                    hip_rad: -0.35,
+                    knee_rad: 0.2,
+                    spread_rad: 0.0,
+                    foot_rad: 0.0,
+                    shoulder_rad: FRAC_PI_2,
+                    elbow_rad: 0.05,
+                    in_rad: 0.0,
+                    out_rad: 0.0,
+                };
+                pose.leans_rad = 0.12;
+                pose.twists_rad = 0.45;
+                pose
+            }
+            StandIn::Guarding => Self::guarding(stands),
+            StandIn::Strumming => stands.strumming(0.0),
+            StandIn::Swimming => Self::swimming(0.0, 0.0),
+            StandIn::Surfer => {
+                // Crouched across the board with the arms out.
+                let mut pose = stands;
+                for (side, hip_rad) in pose.sides.iter_mut().zip([0.75, 0.35]) {
+                    *side = Side {
+                        hip_rad,
+                        knee_rad: hip_rad + 0.35,
+                        spread_rad: 0.0,
+                        foot_rad: 0.0,
+                        shoulder_rad: 0.35,
+                        out_rad: 1.05,
+                        elbow_rad: 0.35,
+                        in_rad: 0.0,
+                    };
+                }
+                pose.leans_rad = 0.25;
+                pose
+            }
+            StandIn::Flier => {
+                let mut pose = stands;
+                for side in &mut pose.sides {
+                    side.hip_rad = -0.03;
+                    side.knee_rad = 0.12;
+                    side.foot_rad = -1.4;
+                    side.shoulder_rad = -0.05;
+                    side.out_rad = 1.3;
+                    side.elbow_rad = 0.08;
+                }
+                pose
+            }
+            StandIn::Parachutist => {
+                // Hands on the risers overhead.
+                let mut pose = stands;
+                for (side, hip_rad) in pose.sides.iter_mut().zip([0.35, 0.2]) {
+                    side.hip_rad = hip_rad;
+                    side.knee_rad = 0.45;
+                    side.foot_rad = -0.4;
+                    side.shoulder_rad = 2.75;
+                    side.elbow_rad = 0.35;
+                }
+                pose
+            }
+            StandIn::Jetpacker => {
+                let mut pose = stands;
+                for (side, hip_rad) in pose.sides.iter_mut().zip([0.3, 0.1]) {
+                    side.hip_rad = hip_rad;
+                    side.knee_rad = 0.5;
+                    side.foot_rad = -0.5;
+                    side.shoulder_rad = 0.15;
+                    side.elbow_rad = 1.35;
+                }
+                pose
+            }
+            _ => stands,
+        }
+    }
+
+    /// Someone in the water who has gone `turns_rad` through a stroke of each
+    /// arm at a speed in metres per second: upright, treading water, while
+    /// they stay, and lying along the surface in a crawl under way.
+    pub(crate) fn swimming(speed_m_s: f32, turns_rad: f32) -> Self {
+        let tread = |hip_rad: f32| Side {
+            hip_rad,
+            knee_rad: hip_rad + 0.6,
+            spread_rad: 0.0,
+            foot_rad: -0.7,
+            shoulder_rad: 0.55,
+            out_rad: 0.75,
+            elbow_rad: 0.8,
+            in_rad: 0.0,
+        };
+        let treads = Self {
+            sides: [tread(0.6), tread(0.25)],
+            leans_rad: 0.1,
+            hips_up_m: Some(TREADS_UP_M),
+            ..Self::default()
+        };
+        let stroke = |turns: f32| {
+            // The arm goes round: down through the water from ahead to the
+            // hip, and over it with a bent elbow back to the front.
+            let shoulder_rad = PI - turns.rem_euclid(TAU);
+            let kick = (turns * KICKS).sin();
+            Side {
+                hip_rad: LIES_LEGS_RAD + 0.2 * kick,
+                knee_rad: 0.15 + 0.15 * kick,
+                spread_rad: 0.0,
+                foot_rad: -PI * 0.88,
+                shoulder_rad,
+                out_rad: 0.12,
+                elbow_rad: 0.25 + 0.9 * (-shoulder_rad.sin()).max(0.0),
+                in_rad: 0.0,
+            }
+        };
+        let crawls = Self {
+            sides: [stroke(turns_rad), stroke(turns_rad + PI)],
+            leans_rad: LIES_RAD,
+            twists_rad: 0.35 * turns_rad.sin(),
+            hips_up_m: Some(LIES_UP_M),
+        };
+        let (from, to) = LIES_FROM_M_S;
+        let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
+        treads.toward(&crawls, lies)
+    }
+
+    /// The same legs with both fists up before the face.
+    pub(crate) fn guarding(mut self) -> Self {
+        for side in &mut self.sides {
+            side.shoulder_rad = 0.95;
+            side.out_rad = 0.12;
+            side.elbow_rad = 2.0;
+            side.in_rad = 0.3;
+        }
+        self
+    }
+
+    /// The same with a guitar before the chest: the left hand on its neck, and
+    /// the right hand `turns_rad` through a stroke down and up over its strings.
+    pub(crate) fn strumming(mut self, turns_rad: f32) -> Self {
+        let arm = |side: &Side, (shoulder_rad, out_rad, elbow_rad, in_rad)| Side {
+            shoulder_rad,
+            out_rad,
+            elbow_rad,
+            in_rad,
+            ..*side
+        };
+        let [left, right] = &mut self.sides;
+        *left = arm(left, ON_THE_FRETS);
+        let down = 0.5 - 0.5 * turns_rad.cos();
+        *right = arm(right, OVER_THE_STRINGS.0).toward(&arm(right, OVER_THE_STRINGS.1), down);
+        self.leans_rad = 0.04;
+        self.twists_rad = 0.0;
+        self
+    }
+
+    /// The same with the right arm hanging still, for what is in its hand.
+    pub(crate) fn carrying(mut self) -> Self {
+        let still = Self::standing().sides[1];
+        let side = &mut self.sides[1];
+        side.shoulder_rad = still.shoulder_rad;
+        side.out_rad = still.out_rad;
+        side.elbow_rad = still.elbow_rad;
+        side.in_rad = still.in_rad;
+        self.twists_rad = 0.0;
+        self
+    }
+
+    /// Part of the way from this pose to another.
+    pub(crate) fn toward(&self, to: &Self, share: f32) -> Self {
+        let hips = (self.hips_up_m, to.hips_up_m);
+        Self {
+            sides: [
+                self.sides[0].toward(&to.sides[0], share),
+                self.sides[1].toward(&to.sides[1], share),
+            ],
+            leans_rad: mix(self.leans_rad, to.leans_rad, share),
+            twists_rad: mix(self.twists_rad, to.twists_rad, share),
+            hips_up_m: match hips {
+                (None, None) => None,
+                _ => Some(mix(self.hips_m(), to.hips_m(), share)),
+            },
+        }
+    }
+
+    /// How far below the hips the lower foot is, in metres.
+    fn reaches_m(&self) -> f32 {
+        let leg = |side: &Side| {
+            THIGH_M * side.hip_rad.cos() + SHIN_M * (side.hip_rad - side.knee_rad).cos() + ANKLE_M
+        };
+        leg(&self.sides[0]).max(leg(&self.sides[1]))
+    }
+
+    fn hips_m(&self) -> f32 {
+        self.hips_up_m.unwrap_or_else(|| self.reaches_m())
+    }
+
+    /// The largest turn of any joint between two poses, in radians.
+    pub(crate) fn apart_rad(&self, other: &Self) -> f32 {
+        let side = |a: &Side, b: &Side| {
+            [
+                a.hip_rad - b.hip_rad,
+                a.knee_rad - b.knee_rad,
+                a.spread_rad - b.spread_rad,
+                a.foot_rad - b.foot_rad,
+                a.shoulder_rad - b.shoulder_rad,
+                a.out_rad - b.out_rad,
+                a.elbow_rad - b.elbow_rad,
+                a.in_rad - b.in_rad,
+            ]
+            .into_iter()
+            .fold(0.0_f32, |most, apart| most.max(apart.abs()))
+        };
+        side(&self.sides[0], &other.sides[0])
+            .max(side(&self.sides[1], &other.sides[1]))
+            .max((self.leans_rad - other.leans_rad).abs())
+            .max((self.twists_rad - other.twists_rad).abs())
+            .max((self.hips_m() - other.hips_m()).abs())
+    }
+}
+
+/// What a part of a body hangs on. The number is 0 for the left side and 1
+/// for the right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Joint {
+    Hips,
+    Chest,
+    Neck,
+    Shoulder(usize),
+    Elbow(usize),
+    Hip(usize),
+    Knee(usize),
+    Ankle(usize),
+}
+
+/// Where every joint of a pose is and how what hangs on it is turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frames {
+    hips: (Vec3, Quat),
+    chest: (Vec3, Quat),
+    neck: (Vec3, Quat),
+    shoulders: [(Vec3, Quat); 2],
+    elbows: [(Vec3, Quat); 2],
+    thighs: [(Vec3, Quat); 2],
+    knees: [(Vec3, Quat); 2],
+    ankles: [(Vec3, Quat); 2],
+}
+
+impl Frames {
+    /// Works out the frames of a pose.
+    pub(crate) fn of(pose: &Pose) -> Self {
+        let hips = Vec3::new(0.0, pose.hips_m(), 0.0);
+        // A turn about X swings what hangs forward for a positive angle, and
+        // tips what stands back.
+        let trunk = Quat::from_rotation_x(-pose.leans_rad) * Quat::from_rotation_y(pose.twists_rad);
+        let up = |height: f32| hips + trunk.rotate(Vec3::new(0.0, height, 0.0));
+        // The head looks where the body goes.
+        let neck = (up(NECK_UP_M), Quat::from_rotation_x(-pose.leans_rad * 0.35));
+        let side_of = |index: usize| if index == 0 { -1.0 } else { 1.0 };
+        let arm = |index: usize| {
+            let side = &pose.sides[index];
+            let out = side_of(index);
+            let from = hips + trunk.rotate(Vec3::new(out * SHOULDER_OUT_M, SHOULDERS_UP_M, 0.0));
+            let turned = trunk
+                * Quat::from_rotation_z(out * side.out_rad)
+                * Quat::from_rotation_x(side.shoulder_rad);
+            let elbow = from + turned.rotate(Vec3::new(0.0, -UPPER_ARM_M, 0.0));
+            let fore = turned
+                * Quat::from_rotation_y(out * side.in_rad)
+                * Quat::from_rotation_x(side.elbow_rad);
+            ((from, turned), (elbow, fore))
+        };
+        let leg = |index: usize| {
+            let side = &pose.sides[index];
+            let from = hips + Vec3::new(side_of(index) * HIP_OUT_M, 0.0, 0.0);
+            let spread = Quat::from_rotation_y(-side_of(index) * side.spread_rad);
+            let turned = spread * Quat::from_rotation_x(side.hip_rad);
+            let knee = from + turned.rotate(Vec3::new(0.0, -THIGH_M, 0.0));
+            let shin = spread * Quat::from_rotation_x(side.hip_rad - side.knee_rad);
+            let ankle = knee + shin.rotate(Vec3::new(0.0, -SHIN_M, 0.0));
+            let foot = spread * Quat::from_rotation_x(side.foot_rad);
+            ((from, turned), (knee, shin), (ankle, foot))
+        };
+        let (arms, legs) = ([arm(0), arm(1)], [leg(0), leg(1)]);
+        Self {
+            hips: (hips, Quat::from_rotation_x(-pose.leans_rad * 0.5)),
+            chest: (hips, trunk),
+            neck,
+            shoulders: arms.map(|(shoulder, _)| shoulder),
+            elbows: arms.map(|(_, elbow)| elbow),
+            thighs: legs.map(|(thigh, _, _)| thigh),
+            knees: legs.map(|(_, knee, _)| knee),
+            ankles: legs.map(|(_, _, ankle)| ankle),
+        }
+    }
+
+    /// Where a joint is and how it is turned.
+    pub(crate) fn at(&self, joint: Joint) -> (Vec3, Quat) {
+        match joint {
+            Joint::Hips => self.hips,
+            Joint::Chest => self.chest,
+            Joint::Neck => self.neck,
+            Joint::Shoulder(side) => self.shoulders[side.min(1)],
+            Joint::Elbow(side) => self.elbows[side.min(1)],
+            Joint::Hip(side) => self.thighs[side.min(1)],
+            Joint::Knee(side) => self.knees[side.min(1)],
+            Joint::Ankle(side) => self.ankles[side.min(1)],
+        }
+    }
+
+    /// The middle of the right hand.
+    pub(crate) fn hand(&self) -> Vec3 {
+        let (elbow, turned) = self.elbows[1];
+        elbow + turned.rotate(Vec3::new(0.0, -FOREARM_M, 0.0))
+    }
+}
+
+/// The middle of the right hand of a figure of a kind `height_m` tall that
+/// goes nowhere, from the ground between its feet, in metres.
+pub(crate) fn hand_of(kind: StandIn, height_m: f32) -> Vec3 {
+    let pose = match kind {
+        StandIn::Person => Pose::standing().carrying(),
+        kind => Pose::of(kind),
+    };
+    Frames::of(&pose).hand() * (height_m / MADE_FOR_M)
+}
+
+/// How much lower the head of someone `height_m` tall is while they sit, in
+/// metres.
+pub(crate) fn sits_lower_m(height_m: f32) -> f32 {
+    (HIPS_UP_M - SITS_UP_M) * height_m / MADE_FOR_M
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swimmers_lie_along_the_water_and_tread_it_with_the_face_out() {
+        let water_m = 1.73;
+        let treads = Frames::of(&Pose::swimming(0.0, 1.0));
+        assert!(treads.neck.0.y > water_m - 0.1 && treads.hips.0.y < water_m - 0.5);
+        for turns_rad in [0.0, 1.0, 2.5, 4.0, 5.5] {
+            let under_way = Frames::of(&Pose::swimming(1.5, turns_rad));
+            for (at, _) in [
+                under_way.hips,
+                under_way.neck,
+                under_way.ankles[0],
+                under_way.ankles[1],
+            ] {
+                assert!((at.y - water_m).abs() < 0.45, "{at:?}");
+            }
+            assert!(under_way.neck.0.z < -0.4 && under_way.ankles[0].0.z > 0.6);
+        }
+        // An arm comes over the water and goes back under it.
+        let hand = |turns_rad| Frames::of(&Pose::swimming(1.5, turns_rad)).hand().y;
+        assert!(hand(1.6) > water_m + 0.1 && hand(4.7) < water_m - 0.3);
+    }
+
+    #[test]
+    fn who_plays_a_guitar_has_both_hands_at_it() {
+        let hands = |turns_rad| {
+            let pose = Pose::standing().strumming(turns_rad);
+            let frames = Frames::of(&pose);
+            let (hips, trunk) = frames.at(Joint::Chest);
+            [0, 1].map(|side| {
+                let (elbow, turned) = frames.at(Joint::Elbow(side));
+                let hand = elbow + turned.rotate(Vec3::new(0.0, -FOREARM_M, 0.0));
+                trunk.inverse().rotate(hand - hips)
+            })
+        };
+        let ([frets, up], [still, down]) = (hands(0.0), hands(PI));
+        assert_eq!(frets, still);
+        // The neck runs up and away to the left.
+        assert!(
+            (frets - Vec3::new(-0.4, 0.33, -0.27)).length() < 0.02,
+            "{frets:?}"
+        );
+        assert!((up.y - down.y - 0.14).abs() < 0.02, "{up:?} {down:?}");
+        for hand in [up, down] {
+            assert!((0.05..0.2).contains(&hand.x) && (-0.27..-0.2).contains(&hand.z));
+        }
+    }
+
+    fn soles(pose: &Pose) -> [Vec3; 2] {
+        let frames = Frames::of(pose);
+        [0, 1].map(|side| {
+            let (ankle, turned) = frames.at(Joint::Ankle(side));
+            ankle + turned.rotate(Vec3::new(0.0, -ANKLE_M, 0.0))
+        })
+    }
+
+    #[test]
+    fn a_walkers_foot_stays_where_it_is_put() {
+        // Through the middle of a step the lower foot goes back under the
+        // body as fast as the body goes on.
+        let speed = 1.4;
+        let per_metre = std::f32::consts::TAU / stride_m(speed);
+        let ahead_m = 0.01;
+        let mut stood = 0;
+        for step in 0..60 {
+            let turns = step as f32 * TAU / 60.0;
+            let now = soles(&Pose::walking(speed, turns));
+            let then = soles(&Pose::walking(speed, turns + ahead_m * per_metre));
+            for (now, then) in now.into_iter().zip(then) {
+                assert!(now.y > -1e-3 && then.y > -1e-3);
+                let slides = (then.z - now.z - ahead_m) / ahead_m;
+                stood += usize::from(now.y < 0.05 && slides.abs() < 0.15);
+            }
+        }
+        // Of 120 feet, those that stand for their six tenths of a stride.
+        assert!(stood > 60, "{stood}");
+    }
+
+    #[test]
+    fn a_runner_bends_knees_and_arms_and_leans_on() {
+        let bend = |speed: f32| {
+            (0..20)
+                .map(|i| Pose::walking(speed, i as f32 * 0.3).sides[0].knee_rad)
+                .fold(0.0_f32, f32::max)
+        };
+        assert!(bend(5.0) > bend(1.2) + 0.5);
+        let runs = Pose::walking(5.0, 1.0);
+        assert!(runs.sides[1].elbow_rad > 1.2 && runs.leans_rad > 0.1);
+        // A leg and the arm on its side go opposite ways.
+        assert!(runs.sides[0].hip_rad * runs.sides[0].shoulder_rad < 0.0);
+    }
+
+    #[test]
+    fn feet_go_round_with_the_pedals_and_hands_stay_on_the_bars() {
+        for (mount, reach) in [
+            (Mount::Motorcycle, ON_MOTORCYCLE),
+            (Mount::Bicycle, ON_BICYCLE),
+        ] {
+            for step in 0..12 {
+                let turned = step as f32 / 12.0 * TAU;
+                let pose = Pose::on(mount, turned);
+                let frames = Frames::of(&pose);
+                let hips = Vec3::new(0.0, SITS_UP_M, 0.0);
+                let hand = frames.hand() - hips;
+                let (ahead, down, out) = reach.hands_m;
+                assert!((hand.z + ahead).abs() < 0.03, "{mount:?} {hand:?}");
+                assert!((hand.y + down).abs() < 0.03, "{mount:?} {hand:?}");
+                assert!((hand.x - out).abs() < 0.04, "{mount:?} {hand:?}");
+                let feet = [0, 1].map(|side| frames.at(Joint::Ankle(side)).0 - hips);
+                let middle = (feet[0] + feet[1]) * 0.5;
+                let (ahead, down) = reach.ankles_m;
+                let spread = reach.spread_rad.cos();
+                assert!((middle.z + ahead * spread).abs() < 0.03, "{middle:?}");
+                assert!((middle.y + down).abs() < 0.03, "{middle:?}");
+                let apart = Vec3::new(0.0, feet[0].y - feet[1].y, feet[0].z - feet[1].z);
+                assert!((apart.length() - reach.cranks_m * 2.0).abs() < 0.03);
+            }
+        }
+        // The upper foot goes ahead.
+        let foot = |turned: f32| {
+            Frames::of(&Pose::on(Mount::Bicycle, turned))
+                .at(Joint::Ankle(0))
+                .0
+        };
+        let (now, next) = (foot(-FRAC_PI_2), foot(-FRAC_PI_2 + 0.1));
+        assert!(now.y > foot(FRAC_PI_2).y && next.z < now.z);
+    }
+
+    #[test]
+    fn hands_are_where_each_pose_has_them() {
+        let hand = |kind| Frames::of(&Pose::of(kind)).hand();
+        let (hangs, strikes) = (hand(StandIn::Person), hand(StandIn::Striking));
+        assert!(hangs.y < 1.0 && hangs.x > 0.2);
+        assert!(strikes.z < -0.55 && strikes.y > 1.2);
+        assert!(hand(StandIn::Guarding).y > 1.35);
+        assert!(hand(StandIn::Riding).z < -0.4);
+        // Someone who stops comes to stand as everybody does.
+        let stops = Pose::walking(3.0, 1.0).toward(&Pose::standing(), 1.0);
+        assert!(stops.apart_rad(&Pose::standing()) < 1e-6);
+    }
+}
