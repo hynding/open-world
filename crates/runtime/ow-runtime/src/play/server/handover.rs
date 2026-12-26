@@ -848,7 +848,7 @@ impl PlayServer {
                         speed_m_s: unit.car.speed_m_s,
                         health: unit.health.clamp(0.0, 1.0) as f32,
                         look: unit.look,
-                        fit: unit.fit(&self.garage.fuel),
+                        fit: unit.fit(),
                     }),
                 ride,
             };

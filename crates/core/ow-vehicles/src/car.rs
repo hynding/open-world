@@ -19,6 +19,12 @@ const SLIP_RELAXATION: f32 = 0.5;
 const HOLD_SPEED_M_S: f32 = 0.3;
 /// Gearbox ratios from first gear up.
 const GEAR_RATIOS: [f32; 5] = [3.45, 1.95, 1.3, 0.97, 0.78];
+/// How many times an electric motor turns for each turn of the wheels. It has
+/// no gears to change.
+const MOTOR_RATIO: f32 = 10.0;
+/// The turns a minute from which an electric motor gives no more power, only
+/// the same at a higher speed, as a share of the red line.
+const MOTOR_FULL_POWER_SHARE: f32 = 0.7;
 /// The reverse gear ratio.
 const REVERSE_RATIO: f32 = 3.2;
 /// Engine speed at which the gearbox shifts up, as a share of the red line.
@@ -171,11 +177,16 @@ pub struct Car {
     pub rules: CarRules,
     /// Where the front wheels point, in radians, positive to the right.
     pub steer_rad: f32,
+    /// Whether an electric motor drives it: that pulls at once from a stand,
+    /// has one gear, and gives something back when the car brakes.
+    pub electric: bool,
     /// The gear engaged: -1 for reverse, otherwise 1 upward.
     pub gear: i8,
-    /// Engine speed in turns per minute.
+    /// Engine speed in turns per minute: 0 in an electric car, which has no
+    /// engine.
     pub engine_rpm: f32,
-    /// What the engine gave in the last step, in watts.
+    /// What the engine or the motor gave in the last step, in watts. It is
+    /// below 0 by what the brakes of an electric car took.
     pub engine_power_w: f32,
     /// How far each wheel's suspension is squeezed, in metres.
     pub compression_m: [f32; WHEELS],
@@ -196,6 +207,7 @@ impl Car {
         Self {
             rules,
             steer_rad: 0.0,
+            electric: false,
             gear: 1,
             engine_rpm: 800.0,
             engine_power_w: 0.0,
@@ -259,6 +271,17 @@ impl Car {
         (0.55 + 1.6 * x - 1.45 * x * x).clamp(0.0, 1.0)
     }
 
+    /// What an electric motor turns the wheels with, in newton metres, at a
+    /// speed in metres per second.
+    fn motor_torque(&self, throttle: f32, speed_m_s: f32) -> f32 {
+        let rules = &self.rules;
+        let turns_rad_s = speed_m_s.abs() / (rules.wheel_radius_m as f32).max(0.05) * MOTOR_RATIO;
+        let full_rad_s =
+            rules.red_line_rpm as f32 * MOTOR_FULL_POWER_SHARE * std::f32::consts::TAU / 60.0;
+        let share = (full_rad_s / turns_rad_s.max(1e-3)).min(1.0);
+        rules.engine_torque_n_m as f32 * share * throttle * MOTOR_RATIO
+    }
+
     /// Advances the car's moving parts by `dt_seconds` and returns the
     /// forces to apply to its body for that time.
     pub fn step(
@@ -298,7 +321,9 @@ impl Car {
             (speed / radius * ratio * rules.final_drive as f32 * 60.0 / std::f32::consts::TAU).abs()
         };
         let mut rpm = rpm_for(self.ratio(), self.speed_m_s);
-        if self.gear > 0 {
+        if self.electric {
+            self.gear = self.gear.signum();
+        } else if self.gear > 0 {
             if rpm > red_line * SHIFT_UP_SHARE && (self.gear as usize) < GEAR_RATIOS.len() {
                 self.gear += 1;
             } else if rpm < red_line * SHIFT_DOWN_SHARE && self.gear > 1 {
@@ -311,8 +336,23 @@ impl Car {
         let engine_torque =
             rules.engine_torque_n_m as f32 * self.torque_share(self.engine_rpm) * throttle;
         self.engine_power_w = engine_torque * self.engine_rpm * std::f32::consts::TAU / 60.0;
-        let wheel_torque =
+        let mut wheel_torque =
             engine_torque * self.ratio() * rules.final_drive as f32 * rules.drive_efficiency as f32;
+        if self.electric {
+            self.engine_rpm = 0.0;
+            let at_wheels = self.motor_torque(throttle, self.speed_m_s);
+            self.engine_power_w = if throttle > 0.0 {
+                at_wheels * self.speed_m_s.abs() / radius
+            } else {
+                // The motor can take no more from the wheels than it gives.
+                let brakes_w = controls.brake.clamp(0.0, 1.0)
+                    * rules.brake_force_n as f32
+                    * self.speed_m_s.abs();
+                -brakes_w
+                    .min(self.motor_torque(1.0, self.speed_m_s) * self.speed_m_s.abs() / radius)
+            };
+            wheel_torque = at_wheels * f32::from(self.gear) * rules.drive_efficiency as f32;
+        }
         // Front-wheel drive: the push is shared by the two front wheels.
         let drive_per_wheel_n = wheel_torque / radius * 0.5;
         let brake = controls.brake.clamp(0.0, 1.0);
@@ -543,6 +583,48 @@ mod tests {
         assert!(rig.car.grounded.iter().all(|g| *g));
         assert!(rig.rotation.rotate(Vec3::Y).y > 0.999);
         assert!(rig.position.x.abs() < 0.01 && rig.position.z.abs() < 0.01);
+    }
+
+    #[test]
+    fn an_electric_car_pulls_at_once_in_one_gear_and_gives_back_when_it_brakes() {
+        let mut petrol = Rig::new(CarRules::realistic());
+        let mut electric = Rig::new(CarRules::realistic());
+        electric.car.electric = true;
+        for rig in [&mut petrol, &mut electric] {
+            rig.run(1.0, CarControls::default());
+            rig.run(9.0, full_throttle());
+        }
+        let (was, now) = (petrol.forward_speed(), electric.forward_speed());
+        assert!((0.8..1.6).contains(&(now / was)), "{now} and {was} m/s");
+        assert_eq!((electric.car.gear, electric.car.engine_rpm), (1, 0.0));
+        assert!(electric.car.engine_power_w > 50_000.0);
+        electric.run(
+            0.1,
+            CarControls {
+                brake: 1.0,
+                ..CarControls::default()
+            },
+        );
+        assert!(electric.car.engine_power_w < 0.0);
+        electric.run(60.0, full_throttle());
+        let top_km_h = electric.forward_speed() * 3.6;
+        assert!((150.0..230.0).contains(&top_km_h), "{top_km_h} km/h");
+        // Backwards too, and no faster for having no gears.
+        electric.run(
+            20.0,
+            CarControls {
+                brake: 1.0,
+                ..CarControls::default()
+            },
+        );
+        electric.run(
+            2.0,
+            CarControls {
+                reverse: true,
+                ..full_throttle()
+            },
+        );
+        assert!(electric.forward_speed() < -1.0);
     }
 
     #[test]

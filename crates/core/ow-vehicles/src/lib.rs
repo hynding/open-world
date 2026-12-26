@@ -17,6 +17,7 @@
 mod bike;
 mod boat;
 mod car;
+mod electric;
 mod fuel;
 mod jet_ski;
 mod sail;
@@ -26,6 +27,7 @@ mod tune;
 pub use bike::{BicycleRules, Bike, BikeControls, BikeRules, ScooterRules, SkateboardRules};
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
+pub use electric::ElectricRules;
 pub use fuel::FuelRules;
 pub use jet_ski::{JetSki, JetSkiRules};
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};

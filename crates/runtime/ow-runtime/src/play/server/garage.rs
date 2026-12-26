@@ -12,7 +12,7 @@ use ow_math::Vec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, MAX_OTHER_CARS, SavedCar};
-use ow_vehicles::{FuelRules, TuneRules, has_flat_tyres, with_tyres_flat};
+use ow_vehicles::{ElectricRules, FuelRules, TuneRules, has_flat_tyres, with_tyres_flat};
 
 /// What a garage asks for mending a car's flat tyres, in dollars.
 const TYRES_DOLLARS: f64 = 80.0;
@@ -25,26 +25,31 @@ pub(super) const THEIRS_WITHIN_M: f64 = 60.0;
 #[derive(Default)]
 pub(super) struct Garage {
     pub(super) fuel: FuelRules,
+    pub(super) electric: ElectricRules,
     pub(super) tune: TuneRules,
+    /// How the charging of cars goes.
+    pub(super) charging: super::charging::ChargingWatch,
 }
 
 impl CarUnit {
     /// Whether there is anything in the tank, or nothing needs to be.
     pub(super) fn has_fuel(&self, rules: &FuelRules) -> bool {
-        self.fuel_l > 0.0 || !rules.is_burnt()
+        self.fuel > 0.0 || !rules.is_burnt()
     }
 
-    /// Takes what the engine burnt in `dt` seconds out of the tank.
-    pub(super) fn burn(&mut self, dt: f64, rules: &FuelRules) {
-        if self.fuel_l > 0.0 {
-            let burnt_l = rules.burnt_l(f64::from(self.car.engine_power_w), dt);
-            self.fuel_l = (self.fuel_l - burnt_l).max(0.0);
+    /// Takes what the engine burnt in `dt` seconds out of the tank, or what
+    /// the motor drew out of the battery. Both last as many times shorter
+    /// than in life.
+    pub(super) fn burn(&mut self, dt: f64, garage: &Garage) {
+        let power_w = f64::from(self.car.engine_power_w);
+        let used = if self.electric {
+            garage.electric.drawn(power_w, dt) * garage.fuel.burns.max(0.0)
+        } else {
+            garage.fuel.burnt_l(power_w, dt) / garage.fuel.tank()
+        };
+        if self.fuel > 0.0 {
+            self.fuel = (self.fuel - used).clamp(0.0, 1.0);
         }
-    }
-
-    /// How full the tank is, 0 to 1.
-    pub(super) fn tank_share(&self, rules: &FuelRules) -> f64 {
-        (self.fuel_l / rules.tank()).clamp(0.0, 1.0)
     }
 
     /// Whether there is nothing about it to mend.
@@ -53,9 +58,9 @@ impl CarUnit {
     }
 
     /// What is kept of its tank and its parts.
-    pub(super) fn fit(&self, rules: &FuelRules) -> CarFit {
+    pub(super) fn fit(&self) -> CarFit {
         CarFit {
-            fuel: self.tank_share(rules) as f32,
+            fuel: self.fuel as f32,
             stages: self.stages,
         }
     }
@@ -71,7 +76,7 @@ impl PlayServer {
             heading_rad: unit.heading_rad,
             health: unit.health.clamp(0.0, 1.0) as f32,
             look: Some(unit.look),
-            fit: unit.fit(&self.garage.fuel),
+            fit: unit.fit(),
         }
     }
 
@@ -128,7 +133,7 @@ impl PlayServer {
     pub(super) fn fit_car(&mut self, index: usize, fit: CarFit) {
         let garage = &self.garage;
         if let Some(unit) = self.cars.get_mut(index) {
-            unit.fuel_l = f64::from(fit.fuel) * garage.fuel.tank();
+            unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
             unit.stages = garage.tune.held_to(fit.stages);
             unit.car.rules = garage.tune.tuned(&self.car_rules, unit.stages);
         }
@@ -144,21 +149,37 @@ impl PlayServer {
     }
 
     /// Whether a car stands where it can be filled up and has room for it.
-    pub(super) fn can_fill_up(&self, unit: &CarUnit) -> bool {
+    pub(super) fn can_fill_up(&self, index: usize) -> bool {
+        let Some(unit) = self.cars.get(index) else {
+            return false;
+        };
         let rules = &self.garage.fuel;
-        rules.is_burnt()
-            && unit.tank_share(rules) < FULL_ENOUGH
-            && self
-                .town
-                .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
+        if unit.charging.is_some() {
+            return true;
+        }
+        if !rules.is_burnt() || unit.fuel >= FULL_ENOUGH {
+            return false;
+        }
+        if unit.electric {
+            return self.can_charge(unit);
+        }
+        self.town
+            .has_shop_near(ShopKind::Fuel, unit.place, rules.pump_reach_m)
     }
 
-    /// The line that offers to fill a car up, where that can be done.
-    fn pump_line(&self, unit: &CarUnit, money_cents: i64) -> Option<String> {
-        if !self.can_fill_up(unit) {
-            return None;
+    /// What is in a car's tank, in litres.
+    fn litres_in(&self, unit: &CarUnit) -> f64 {
+        unit.fuel * self.garage.fuel.tank()
+    }
+
+    /// The line that offers to fill or charge a car up, where that can be
+    /// done.
+    fn pump_line(&self, index: usize, money_cents: i64) -> Option<String> {
+        let unit = self.cars.get(index).filter(|_| self.can_fill_up(index))?;
+        if unit.electric {
+            return Some(self.charging_line(unit));
         }
-        let price = self.garage.fuel.filling_cents(unit.fuel_l);
+        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
         let cannot = if money_cents < price {
             " (you cannot pay)"
         } else {
@@ -166,17 +187,21 @@ impl PlayServer {
         };
         Some(format!(
             "3 Fill it up, it is {:.0}% full: {}{cannot}",
-            unit.tank_share(&self.garage.fuel) * 100.0,
+            unit.fuel * 100.0,
             ow_inventory::money_text(price)
         ))
     }
 
     /// Fills a car up at a filling station, if the player can pay.
     fn fill_up(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
-        let Some(unit) = self.cars.get(index).filter(|unit| self.can_fill_up(unit)) else {
+        let Some(unit) = self.cars.get(index).filter(|_| self.can_fill_up(index)) else {
             return;
         };
-        let price = self.garage.fuel.filling_cents(unit.fuel_l);
+        if unit.electric {
+            self.plug_in_or_out(peer, index, context);
+            return;
+        }
+        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
         let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
         else {
             return;
@@ -184,7 +209,7 @@ impl PlayServer {
         if player.inventory.pay(price).is_err() {
             return;
         }
-        unit.fuel_l = self.garage.fuel.tank();
+        unit.fuel = 1.0;
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -361,11 +386,13 @@ impl PlayServer {
             return format!("{name}: for anything with a tank. Stand by one with your hands free.");
         };
         let rules = self.garage.fuel;
-        if self
-            .cars
-            .get(index)
-            .is_none_or(|unit| unit.tank_share(&rules) >= FULL_ENOUGH)
-        {
+        let unit = self.cars.get(index);
+        if unit.is_some_and(|unit| unit.electric) {
+            return format!(
+                "{name}: this car is electric. It is charged at a street light with a box on its post."
+            );
+        }
+        if unit.is_none_or(|unit| unit.fuel >= FULL_ENOUGH) {
             return format!("{name}: the tank is full already.");
         }
         if !self.uses_up(peer, item) {
@@ -374,10 +401,10 @@ impl PlayServer {
         let Some(unit) = self.cars.get_mut(index) else {
             return String::new();
         };
-        unit.fuel_l = (unit.fuel_l + litres.max(0.0)).min(rules.tank());
+        unit.fuel = (unit.fuel + litres.max(0.0) / rules.tank()).min(1.0);
         format!(
             "{name}: poured in. The tank is {:.0}% full.",
-            unit.tank_share(&rules) * 100.0
+            unit.fuel * 100.0
         )
     }
 
@@ -398,7 +425,7 @@ impl PlayServer {
             return String::new();
         };
         let was_flat = part == CarPart::Tyres && has_flat_tyres(unit.stages);
-        let mut fit = unit.fit(&self.garage.fuel);
+        let mut fit = unit.fit();
         if was_flat {
             fit.stages = with_tyres_flat(fit.stages, false);
         }
@@ -517,7 +544,7 @@ impl PlayServer {
             "1 Get in".to_owned(),
             mend,
         ];
-        lines.extend(self.pump_line(unit, player.inventory.money_cents));
+        lines.extend(self.pump_line(index, player.inventory.money_cents));
         lines.push("0 Leave".to_owned());
         lines
     }

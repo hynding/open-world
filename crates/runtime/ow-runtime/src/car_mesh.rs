@@ -32,21 +32,45 @@ enum Body {
     Estate,
     /// With an open bed behind a short cabin.
     Pickup,
+    /// Electric: smooth, with a short nose, a long cabin and no grille.
+    Electric,
+}
+
+/// How much taller than its rules say an electric car is drawn.
+const ELECTRIC_TALLER: f32 = 1.1;
+
+/// A number from the shares of red, green and blue in a paint, which says what
+/// kind of car wears it. The shares stay the same when it is dented and sooty.
+fn paint_number([r, g, b, _]: [f32; 4]) -> u32 {
+    const STEPS: f32 = 64.0;
+    let sum = (r + g + b).max(1e-3);
+    ((r / sum * STEPS).round() as u32 * 31 + (g / sum * STEPS).round() as u32 * 17) % KINDS
+}
+
+/// How many numbers there are.
+const KINDS: u32 = 7;
+/// The number of the electric cars.
+const ELECTRIC: u32 = 4;
+
+/// Whether a car that was made in `color` is electric.
+pub(crate) fn is_electric(color: [f32; 4]) -> bool {
+    paint_number(color) == ELECTRIC
+}
+
+/// Whether a car drawn with `size` in metres is an electric one.
+pub(crate) fn looks_electric(size: Vec3) -> bool {
+    Body::of(size) == Body::Electric
 }
 
 /// The width, height and length a car painted `color` is drawn with, when its
 /// rules say it is `size`. Cars of different kinds are on the road, and they
-/// all drive as the one the rules describe. The kind comes from the shares of
-/// red, green and blue, which stay the same when a car is dented and sooty.
+/// all drive as the one the rules describe. The kind comes from the paint.
 pub(crate) fn drawn_size(size: Vec3, color: [f32; 4]) -> Vec3 {
-    const STEPS: f32 = 64.0;
-    let [r, g, b, _] = color;
-    let sum = (r + g + b).max(1e-3);
-    let mixed = (r / sum * STEPS).round() as u32 * 31 + (g / sum * STEPS).round() as u32 * 17;
-    let by = match mixed % 7 {
+    let by = match paint_number(color) {
         0 | 3 => Vec3::new(1.0, 1.2, 1.04),
         1 => Vec3::new(1.0, 1.06, 0.93),
         5 => Vec3::new(1.02, 1.19, 1.12),
+        ELECTRIC => Vec3::new(1.0, ELECTRIC_TALLER, 1.0),
         _ => Vec3::ONE,
     };
     Vec3::new(size.x * by.x, size.y * by.y, size.z * by.z)
@@ -73,6 +97,8 @@ impl Body {
             Self::Hatchback
         } else if size.z > 4.8 {
             Self::Pickup
+        } else if size.y < 1.66 {
+            Self::Electric
         } else {
             Self::Estate
         }
@@ -118,6 +144,15 @@ impl Body {
                 (0.988, 0.99, 0.62),
                 (1.0, 0.95, 0.56),
             ],
+            Self::Electric => &[
+                (0.0, 0.82, 0.38),
+                (0.015, 0.91, 0.47),
+                (0.08, 0.98, 0.55),
+                (0.20, 1.0, 0.61),
+                (0.70, 1.0, 0.64),
+                (0.95, 0.96, 0.65),
+                (1.0, 0.88, 0.57),
+            ],
         }
     }
 
@@ -142,6 +177,11 @@ impl Body {
                 foot: (0.23, 0.58),
                 roof: (0.36, 0.56),
                 posts: &[0.5],
+            },
+            Self::Electric => Cabin {
+                foot: (0.19, 0.96),
+                roof: (0.41, 0.70),
+                posts: &[0.36, 0.76],
             },
         }
     }
@@ -380,12 +420,24 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
         );
     }
     // The grille, the bumpers and the plates.
-    push_box(
-        mesh,
-        Vec3::new(0.0, floor + h * 0.33, at_z(0.0) + 0.01),
-        Vec3::new(w * 0.42, h * 0.08, 0.05),
-        DARK,
-    );
+    if body == Body::Electric {
+        // Nothing to cool: a strip of light from lamp to lamp at either end.
+        for (end, out, high, light) in [(0.0, 0.02, 0.36, LAMP), (1.0, -0.02, 0.52, TAIL)] {
+            push_box(
+                mesh,
+                Vec3::new(0.0, floor + h * high, at_z(end) + out),
+                Vec3::new(w * 0.6, h * 0.02, 0.06),
+                light,
+            );
+        }
+    } else {
+        push_box(
+            mesh,
+            Vec3::new(0.0, floor + h * 0.33, at_z(0.0) + 0.01),
+            Vec3::new(w * 0.42, h * 0.08, 0.05),
+            DARK,
+        );
+    }
     for (end, out) in [(0.0, 1.0), (1.0, -1.0)] {
         push_box(
             mesh,
@@ -581,7 +633,7 @@ mod tests {
                 kinds.push(kind);
             }
         }
-        assert_eq!(kinds.len(), 4, "{kinds:?}");
+        assert_eq!(kinds.len(), 5, "{kinds:?}");
     }
 
     #[test]
@@ -590,6 +642,7 @@ mod tests {
             Vec3::ONE,
             Vec3::new(1.0, 1.06, 0.93),
             Vec3::new(1.02, 1.19, 1.12),
+            Vec3::new(1.0, ELECTRIC_TALLER, 1.0),
         ] {
             let size = Vec3::new(1.8 * by.x, 1.45 * by.y, 4.4 * by.z);
             let mut mesh = MeshData::default();

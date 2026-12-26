@@ -10,8 +10,9 @@
 use super::server::{Post, posts_of};
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, barriers_mesh, begin_sites,
-    bridges_mesh, buildings_solid, deck_height_m, house_doors, lifts, shop_windows,
+    BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, StreetLight, barriers_mesh,
+    begin_sites, bridges_mesh, buildings_solid, deck_height_m, house_doors, lifts, shop_windows,
+    street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -83,6 +84,8 @@ impl Collidable for TerrainTile {
 pub(super) struct BuiltWork {
     /// What stands on a trunk or a post, but for the trees.
     pub(super) posts: Vec<Post>,
+    /// The street lights that cars can be charged at.
+    pub(super) chargers: Vec<StreetLight>,
     /// The room there is to park.
     pub(super) parking: Arc<ParkingRoom>,
     /// The front doors of its houses.
@@ -109,6 +112,10 @@ impl Collidable for BuiltTile {
     fn work_out(&self) -> BuiltWork {
         BuiltWork {
             posts: posts_of(self),
+            chargers: street_lights(self)
+                .into_iter()
+                .filter(|light| light.charges)
+                .collect(),
             parking: Arc::new(ParkingRoom::new(self)),
             doors: house_doors(self),
             windows: shop_windows(self),

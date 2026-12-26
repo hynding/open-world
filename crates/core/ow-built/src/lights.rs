@@ -9,7 +9,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, square, squares};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, shorter_2d};
+use ow_math::{DVec3, SeededRng, shorter_2d};
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose tiles have street lights. Coarser tiles
@@ -43,6 +43,20 @@ const POOL_OPACITY: f32 = 0.55;
 /// The number of sides of a post and of a pool of light.
 const POST_SIDES: usize = 4;
 const POOL_SIDES: usize = 9;
+/// The share of street lights with a post that cars can be charged at. Several
+/// hundred in Los Angeles have one.
+const CHARGES_SHARE: f64 = 0.2;
+/// Mixed into a tile's number for its charging posts.
+const CHARGER_SALT: u64 = 0x766f_6c74;
+/// How high up its post the box to charge from is, and its depth, width and
+/// height, in metres.
+const CHARGER_UP_M: f64 = 1.25;
+const CHARGER_M: (f64, f64, f64) = (0.16, 0.28, 0.5);
+/// The depth, width and height of the light on it, in metres.
+const CHARGER_LIGHT_M: (f64, f64, f64) = (0.02, 0.2, 0.07);
+/// The box and its light, as sRGB.
+const CHARGER_COLOR: [u8; 3] = [226, 230, 232];
+const CHARGER_LIGHT_COLOR: [u8; 3] = [40, 200, 110];
 /// The height of the stub a felled post leaves, in metres.
 const STUB_M: f64 = 0.12;
 /// Painted metal, as sRGB.
@@ -88,6 +102,17 @@ pub struct StreetLight {
     /// How steeply the road climbs toward the right of the arm, in metres
     /// up for each metre along.
     pub climb: f64,
+    /// Whether cars can be charged at its post.
+    pub charges: bool,
+}
+
+/// Whether cars can be charged at the post of a tile's street light with a
+/// number: the same wherever it is asked.
+fn has_charger(tile: &BuiltTile, number: u32) -> bool {
+    let id = tile.id;
+    let seed = (u64::from(id.level) << 56) ^ (u64::from(id.x) << 28) ^ u64::from(id.y);
+    let mut rng = SeededRng::new(seed ^ CHARGER_SALT).fork(u64::from(number));
+    rng.next_f64() < CHARGES_SHARE
 }
 
 impl StreetLight {
@@ -305,6 +330,7 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
                         heading_rad: (-aside.0).atan2(-aside.1),
                         climb: f64::from(to.height_m - from.height_m) / length_m
                             * if left { -1.0 } else { 1.0 },
+                        charges: has_charger(tile, number),
                     });
                 }
                 number += 1;
@@ -427,6 +453,19 @@ pub fn street_lights_meshes(
             (ARM_M, thick, thick),
             paint,
         );
+        if light.charges {
+            let out_m = POST_RADIUS_M + CHARGER_M.0 * 0.5;
+            let on_post = (light.heading_rad, out_m, CHARGER_UP_M);
+            let color = linear(CHARGER_COLOR, 1.0);
+            add_box(&mut meshes.posts, &site, on_post, CHARGER_M, color);
+            let front = (
+                light.heading_rad,
+                out_m + CHARGER_M.0 * 0.5,
+                CHARGER_UP_M + CHARGER_M.2 * 0.3,
+            );
+            let color = linear(CHARGER_LIGHT_COLOR, 1.0);
+            add_box(&mut meshes.posts, &site, front, CHARGER_LIGHT_M, color);
+        }
         if !shines(light.number) {
             continue;
         }

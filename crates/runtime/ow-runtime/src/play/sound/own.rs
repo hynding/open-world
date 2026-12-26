@@ -2,7 +2,7 @@
 //! their ears, and the lists they open.
 
 use super::mixer::{Mixer, Sounding};
-use super::others::engine;
+use super::others::{engine, motor};
 use super::scene::{SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
 use ow_math::Vec3;
@@ -177,10 +177,16 @@ impl Own {
         match status.activity {
             PlayerActivity::Driving => {
                 let runs = status.vehicle_damage < WRECKED_FROM;
-                for (sounding, _) in
-                    engine(status.engine_rpm.max(IDLES_AT_RPM), None).filter(|_| runs)
-                {
-                    hold("own engine", sounding.louder(IN_CAR_DB));
+                if status.engine_rpm <= 0.0 {
+                    if runs {
+                        hold("own engine", motor(speed).louder(IN_CAR_DB));
+                    }
+                } else {
+                    for (sounding, _) in
+                        engine(status.engine_rpm.max(IDLES_AT_RPM), None).filter(|_| runs)
+                    {
+                        hold("own engine", sounding.louder(IN_CAR_DB));
+                    }
                 }
                 if let Some(tyres) = tyres(speed, status.weather.wetness) {
                     hold("own tyres", tyres.louder(IN_CAR_DB - 6.0));

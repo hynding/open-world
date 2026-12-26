@@ -172,8 +172,10 @@ impl CarLead {
         }
     }
 
-    /// Goes on in a car with parts made better to these stages.
-    pub(crate) fn fitted_with(&mut self, stages: TuneStages) {
+    /// Goes on in a car with parts made better to these stages, that is
+    /// `electric` or not.
+    pub(crate) fn fitted_with(&mut self, stages: TuneStages, electric: bool) {
+        self.car.electric = electric;
         if stages != self.stages {
             self.stages = stages;
             self.car.rules = self.tune.tuned(&self.made, stages);

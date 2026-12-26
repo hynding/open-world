@@ -172,3 +172,4 @@ core crate, and any exception to the engineering standards.
 | [0215](0215-keys-for-one-hand.md) | Keys for one hand |
 | [0216](0216-an-aeroplane-on-floats.md) | An aeroplane on floats |
 | [0217](0217-digging-leaves-the-ground-whole.md) | Digging leaves the ground whole |
+| [0218](0218-electric-cars-charge-at-street-lights.md) | Electric cars charge at street lights |

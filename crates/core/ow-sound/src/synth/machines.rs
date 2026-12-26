@@ -231,6 +231,20 @@ pub(super) fn jet() -> Tape {
     roar.with(&whine, 0.06)
 }
 
+pub(super) fn electric_motor() -> Tape {
+    // The low notes warn who walks by; the high one is the motor's own whine.
+    let seconds = 3.0;
+    let motor = Tape::of(seconds, |t| {
+        [(260.0, 0.8), (390.0, 1.0), (522.0, 0.5), (1_560.0, 0.12)]
+            .iter()
+            .map(|(hz, loud)| (TAU * hz * t).sin() * loud)
+            .sum::<f32>()
+            * (0.9 + 0.1 * (TAU * 2.0 * t).sin())
+    });
+    let whirr = Tape::noise(seconds + 0.3, 163).low(700.0).seamless(0.3);
+    motor.with(&whirr, 0.5)
+}
+
 pub(super) fn thrusters() -> Tape {
     let seconds = 3.0;
     let motor = Tape::of(seconds, |t| {

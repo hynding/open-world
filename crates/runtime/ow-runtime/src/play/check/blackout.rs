@@ -44,7 +44,8 @@ fn seen<T: Copy + Default + ow_entity::Component>(session: &Session) -> T {
         .unwrap_or_default()
 }
 
-fn cut(session: &mut Session, seconds: f64) -> Result<(), String> {
+/// Has the mains go off for a while.
+pub(super) fn cut(session: &mut Session, seconds: f64) -> Result<(), String> {
     session
         .simulation
         .server_mut()

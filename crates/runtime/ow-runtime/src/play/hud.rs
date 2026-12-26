@@ -744,11 +744,18 @@ impl Hud {
                     gear if gear < 0 => "R".to_owned(),
                     gear => gear.to_string(),
                 };
-                let mut line = format!(
-                    "{:.0} km/h   gear {gear}   {:.0} rpm",
-                    status.speed_m_s.abs() * 3.6,
-                    status.engine_rpm
-                );
+                let is_electric = status.engine_rpm <= 0.0;
+                let km_h = status.speed_m_s.abs() * 3.6;
+                let mut line = match (is_electric, status.gear < 0) {
+                    (false, _) => {
+                        format!(
+                            "{km_h:.0} km/h   gear {gear}   {:.0} rpm",
+                            status.engine_rpm
+                        )
+                    }
+                    (true, true) => format!("{km_h:.0} km/h   electric   R"),
+                    (true, false) => format!("{km_h:.0} km/h   electric"),
+                };
                 if status.vehicle_damage >= 0.995 {
                     line.push_str("   wrecked");
                 } else if status.vehicle_damage > 0.005 {
@@ -759,7 +766,8 @@ impl Hud {
                 }
                 if status.fuel >= 0.0 {
                     line.push_str(&format!(
-                        "   fuel {:.0}%",
+                        "   {} {:.0}%",
+                        if is_electric { "charge" } else { "fuel" },
                         (status.fuel.clamp(0.0, 1.0) * 100.0).ceil()
                     ));
                 }

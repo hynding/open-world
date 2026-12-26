@@ -811,7 +811,7 @@ impl PlayServer {
         let rules = &self.garage.fuel;
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
             return if rules.is_burnt() {
-                unit.tank_share(rules) as f32
+                unit.fuel as f32
             } else {
                 -1.0
             };

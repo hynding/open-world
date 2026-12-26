@@ -183,7 +183,8 @@ impl ClientContext<'_> {
                 ow_destruction::power_left(health, self.breaking) as f32
             };
             let grip = status.weather.grip() as f32;
-            self.car_lead.fitted_with(status.stages);
+            self.car_lead
+                .fitted_with(status.stages, status.engine_rpm <= 0.0);
             self.car_lead.sent(input, self.elapsed_seconds, power, grip);
         }
         let dry = self.status.filter(|status| status.fuel == 0.0);

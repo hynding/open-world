@@ -1,7 +1,7 @@
 //! The server side of play.
 
 use super::{GroundPorts, GroundTiles, MakeTiles};
-use crate::car_mesh::drawn_size;
+use crate::car_mesh::{drawn_size, is_electric};
 use crate::sea::sea_map;
 use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
 use ow_built::{Building, Roof};
@@ -68,6 +68,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 pub(in crate::play) use damage::{Post, posts_of};
+mod charging;
 mod open_ground;
 mod pads;
 mod scooters;
@@ -87,6 +88,7 @@ mod wildlife;
 
 pub use bench::BenchWatch;
 pub use brigade::BrigadeWatch;
+pub use charging::ChargingWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -502,8 +504,12 @@ struct CarUnit {
     blows: [f64; 4],
     /// What colour it is.
     look: CarLook,
-    /// What is in its tank, in litres.
-    fuel_l: f64,
+    /// Whether it is electric.
+    electric: bool,
+    /// How full its tank or its battery is, 0 to 1.
+    fuel: f64,
+    /// The charging that is under way.
+    charging: Option<charging::Charging>,
     /// How far its engine, brakes and tyres have been made better.
     stages: ow_vehicles::TuneStages,
     /// True while a mending that has been paid for is under way.
@@ -1041,6 +1047,7 @@ impl PlayServer {
             .and_then(|()| fishing_rules.apply(&rules))
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
+            .and_then(|()| garage.electric.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
@@ -1665,7 +1672,9 @@ impl PlayServer {
         let height = deck_m
             .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
             .unwrap_or(terrain);
-        let car = Car::new(self.car_rules);
+        let electric = is_electric(color);
+        let mut car = Car::new(self.car_rules);
+        car.electric = electric;
         let rules = self.car_rules;
         let place = Geodetic::new(
             at.latitude_rad,
@@ -1724,7 +1733,9 @@ impl PlayServer {
             health,
             blows: [0.0; 4],
             look: CarLook::as_made([color[0], color[1], color[2]]),
-            fuel_l: self.garage.fuel.tank(),
+            electric,
+            fuel: 1.0,
+            charging: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
             mending: false,
             gone: false,
@@ -2075,7 +2086,7 @@ impl PlayServer {
             }
 
             if unit.driver.is_some() {
-                unit.burn(f64::from(dt), &self.garage.fuel);
+                unit.burn(f64::from(dt), &self.garage);
             }
 
             // A car must never end up under the ground it was driving on.
@@ -2260,7 +2271,7 @@ impl PlayServer {
             if self
                 .cars
                 .get(index)
-                .is_some_and(|unit| unit.health < 1.0 || self.can_fill_up(unit))
+                .is_some_and(|unit| unit.health < 1.0 || self.can_fill_up(index))
             {
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.panel = Panel::Car { car: index };
@@ -2325,6 +2336,9 @@ impl PlayServer {
             // Only offered while it can be done: nobody gets out at speed.
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
+                true if unit.electric && unit.fuel < self.garage.electric.low_below => {
+                    self.low_battery_words(unit)
+                }
                 true if !unit.has_fuel(&self.garage.fuel) => {
                     "The tank is empty. Press E to get out".to_owned()
                 }
@@ -3119,6 +3133,7 @@ impl ServerModule for PlayServer {
             self.drive(&inputs, dt as f32, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
+            self.step_charging(dt, context);
             self.step_skateboards(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);

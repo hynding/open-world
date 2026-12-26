@@ -27,6 +27,9 @@ pub enum Recipe {
     EngineLow,
     /// The same engine turning fast.
     EngineHigh,
+    /// The motor of an electric car, with the hum it has to make when slow,
+    /// at [`Recipe::made_at`] metres a second.
+    ElectricMotor,
     /// A bus's diesel engine.
     Diesel,
     /// A motorcycle's engine.
@@ -193,7 +196,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 74] = [
+        const PLAIN: [Recipe; 75] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -204,6 +207,7 @@ impl Recipe {
             Stroke,
             EngineLow,
             EngineHigh,
+            ElectricMotor,
             Diesel,
             Motorcycle,
             Outboard,
@@ -282,6 +286,7 @@ impl Recipe {
             self,
             EngineLow
                 | EngineHigh
+                | ElectricMotor
                 | Diesel
                 | Motorcycle
                 | Outboard
@@ -330,6 +335,7 @@ impl Recipe {
 
             EngineLow => 72.0,
             EngineHigh => 86.0,
+            ElectricMotor => 60.0,
             Diesel => 88.0,
             Motorcycle => 92.0,
             Outboard => 92.0,
@@ -415,6 +421,7 @@ impl Recipe {
         match self {
             EngineLow => 1_500.0,
             EngineHigh => 4_000.0,
+            ElectricMotor => 10.0,
             Diesel => 1_200.0,
             Motorcycle => 3_000.0,
             Outboard => 3_000.0,
@@ -481,6 +488,7 @@ impl Recipe {
 
             EngineLow => engine((60.0, 500.0)),
             EngineHigh => engine((130.0, 1_100.0)),
+            ElectricMotor => like((1.0, 6.0), (200.0, 1_500.0), (0.0, 0.3)),
             Diesel => engine((60.0, 700.0)),
             Motorcycle => engine((60.0, 700.0)),
             Outboard => engine((140.0, 1_200.0)),
@@ -759,6 +767,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 71 + 25);
+        assert_eq!(Recipe::all().count(), 72 + 25);
     }
 }

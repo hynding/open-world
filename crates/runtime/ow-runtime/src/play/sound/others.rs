@@ -6,6 +6,7 @@ use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use crate::car_mesh::looks_electric;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
@@ -102,6 +103,13 @@ pub(super) fn engine(rpm: f32, from: Option<(DVec3, Vec3)>) -> impl Iterator<Ite
         };
         (sounding, share)
     })
+}
+
+/// The motor of an electric car at a speed in metres per second: it whines
+/// higher the faster it goes.
+pub(super) fn motor(speed_m_s: f32) -> Sounding {
+    let recipe = Recipe::ElectricMotor;
+    Sounding::here(recipe).pitched((0.6 + 0.4 * speed_m_s / recipe.made_at()).min(2.0))
 }
 
 /// How fast the engine of something in traffic turns at a speed in metres
@@ -367,8 +375,12 @@ fn vehicle(
     };
     match kind {
         StandIn::Car if runs => {
-            for (sounding, _) in engine(turns_at(speed), from) {
-                hold("engine", sounding);
+            if looks_electric(size) {
+                hold("engine", motor(speed));
+            } else {
+                for (sounding, _) in engine(turns_at(speed), from) {
+                    hold("engine", sounding);
+                }
             }
             if let Some(tyres) = tyres(speed, wetness) {
                 hold("tyres", tyres);

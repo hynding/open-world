@@ -412,7 +412,7 @@ impl PlayServer {
             // Nobody leaves every car with a full tank.
             let seed = tile_seed(key.0) ^ TANK_SALT ^ (u64::from(key.1) << 32);
             let share = (SeededRng::new(seed).next_u64() >> 32) as f64 / f64::from(u32::MAX);
-            unit.fuel_l = self.garage.fuel.tank() * (least + (1.0 - least) * share);
+            unit.fuel = least + (1.0 - least) * share;
         }
         self.goes_when_left(index);
         Some(index)

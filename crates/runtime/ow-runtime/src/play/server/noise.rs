@@ -281,9 +281,14 @@ impl PlayServer {
                 continue;
             };
             let at = player.place.to_ecef();
+            let car = player.driving.and_then(|index| self.cars.get(index));
+            let is_electric = car.is_some_and(|unit| unit.electric);
             let kinds = [
                 (now.in_car != before.in_car, NoiseKind::Door),
-                (now.in_car && !before.in_car, NoiseKind::Starter),
+                (
+                    now.in_car && !before.in_car && !is_electric,
+                    NoiseKind::Starter,
+                ),
                 (now.under_canopy && !before.under_canopy, NoiseKind::Canopy),
                 (now.on_line && !before.on_line, NoiseKind::Hook),
                 (now.is_down && !before.is_down, NoiseKind::Oof),
