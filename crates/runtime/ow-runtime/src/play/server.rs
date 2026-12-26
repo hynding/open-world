@@ -570,6 +570,8 @@ struct Around<'a> {
     ground: &'a GroundTiles,
     physics: &'a dyn PhysicsPort,
     ocean: &'a Ocean,
+    /// How the water runs while the sea rises or falls.
+    inflow: &'a surge::Inflow,
     seconds: f64,
     ignore: Option<BodyId>,
     rules: &'a CharacterRules,
@@ -730,6 +732,11 @@ impl Surroundings for Around<'_> {
         }
         let (east, north) = sea_map(at);
         Some(self.ocean.height_over_m(east, north, self.seconds, depth_m))
+    }
+
+    fn current_m_s(&self, east_m: f64, south_m: f64) -> DVec3 {
+        let at = self.geodetic(east_m, south_m);
+        self.inflow.at(at, self.ground, self.ocean.level_m())
     }
 
     fn ladder(&self, at: DVec3) -> Option<ow_character::Ladder> {
@@ -999,6 +1006,7 @@ impl PlayServer {
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
+        let mut current_rules = ow_ocean::CurrentRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
@@ -1059,6 +1067,7 @@ impl PlayServer {
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
+            .and_then(|()| current_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
@@ -1142,7 +1151,7 @@ impl PlayServer {
             trains,
             courts,
             power: power::Power::new(power_rules),
-            surges: surge::Surges::new(surge_rules, tsunami_rules),
+            surges: surge::Surges::new(surge_rules, tsunami_rules, current_rules),
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
@@ -1232,6 +1241,7 @@ impl PlayServer {
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
+            self.surges.inflow.rules.rule_set(),
             self.signal_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
@@ -2499,6 +2509,7 @@ impl PlayServer {
                     ground: &self.ground,
                     physics: &*physics,
                     ocean: &self.config.ocean,
+                    inflow: &self.surges.inflow,
                     seconds,
                     ignore: player.body,
                     rules: &rules,

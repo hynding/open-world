@@ -12,6 +12,7 @@
 
 mod buoyancy;
 mod chop;
+mod current;
 mod glow;
 mod rescue;
 mod surf;
@@ -23,6 +24,7 @@ mod tsunami;
 
 pub use buoyancy::{SEA_WATER_DENSITY_KG_M3, float_acceleration_m_s2, submerged_fraction};
 pub use chop::{Ripple, mean_square_slope, ripples};
+pub use current::CurrentRules;
 pub use glow::{GlowRules, sea_glow};
 pub use rescue::RescueRules;
 pub use surf::{Ride, SurfRules};

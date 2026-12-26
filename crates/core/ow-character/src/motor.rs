@@ -122,6 +122,11 @@ pub trait Surroundings {
     /// The height of the water surface at a place, if there is water there.
     fn water_m(&self, east_m: f64, south_m: f64) -> Option<f64>;
 
+    /// How the water at a place runs, in metres per second.
+    fn current_m_s(&self, _east_m: f64, _south_m: f64) -> DVec3 {
+        DVec3::ZERO
+    }
+
     /// Sweeps the character's body from where its feet are along a sideways
     /// move and reports the first thing in the way.
     fn sweep(&self, feet: DVec3, motion: DVec3) -> Option<Blocked>;
@@ -692,9 +697,11 @@ impl Character {
         } else {
             rules.swim_speed_m_s
         };
+        // Whoever swims does so through water that may itself be running.
+        let current = flat(world.current_m_s(self.position.x, self.position.z));
         let sideways = approach(
             flat(self.velocity),
-            wish * top,
+            wish * top + current,
             rules.swim_acceleration_m_s2 * dt,
         );
         self.velocity.x = sideways.x;
@@ -729,7 +736,7 @@ impl Character {
             }
         }
         self.slide(dt, world);
-        self.turn_toward(self.velocity, dt);
+        self.turn_toward(self.velocity - current, dt);
         self.position.y += self.velocity.y * dt;
 
         if let Some(ground) = world.ground(

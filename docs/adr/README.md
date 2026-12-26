@@ -173,3 +173,5 @@ core crate, and any exception to the engineering standards.
 | [0216](0216-an-aeroplane-on-floats.md) | An aeroplane on floats |
 | [0217](0217-digging-leaves-the-ground-whole.md) | Digging leaves the ground whole |
 | [0218](0218-electric-cars-charge-at-street-lights.md) | Electric cars charge at street lights |
+| [0219](0219-what-cannot-be-seen-to-move-is-not-sent.md) | What cannot be seen to move is not sent |
+| [0220](0220-a-rising-sea-runs-in-over-the-shore.md) | A rising sea runs in over the shore |

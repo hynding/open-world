@@ -1638,6 +1638,7 @@ impl PlayServer {
             ground: &self.ground,
             physics,
             ocean: &self.config.ocean,
+            inflow: &self.surges.inflow,
             seconds,
             ignore: player.body,
             rules: &self.character_rules,
@@ -1699,6 +1700,7 @@ impl PlayServer {
                 ground: &self.ground,
                 physics,
                 ocean: &self.config.ocean,
+                inflow: &self.surges.inflow,
                 seconds,
                 ignore: None,
                 rules: &self.character_rules,
@@ -2008,6 +2010,10 @@ impl PlayServer {
                         }
                         _ => continue,
                     };
+                    // An empty one lies to its anchor in a current.
+                    if input.is_some() {
+                        boat.position += around.current_m_s(0.0, 0.0) * dt;
+                    }
                     // The middle of the hull, which sits its draught deep.
                     let raised_m = hull.height_m * 0.5 - draught_m;
                     let middle = DVec3::new(0.0, level + raised_m, 0.0);
@@ -2288,6 +2294,7 @@ impl PlayServer {
                 ground: &self.ground,
                 physics: &*context.ports.physics,
                 ocean: &self.config.ocean,
+                inflow: &self.surges.inflow,
                 seconds,
                 ignore: player.body,
                 rules: &self.character_rules,

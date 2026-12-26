@@ -12,11 +12,12 @@
 //! everyone is warned a while before, and the sea draws back before each wave.
 
 use super::PlayServer;
+use crate::play::ground::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{Transform, Vec3};
-use ow_ocean::{Surge, SurgeRules, Tsunami, TsunamiRules};
+use ow_math::{DVec3, Transform, Vec3};
+use ow_ocean::{CurrentRules, Surge, SurgeRules, Tsunami, TsunamiRules};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape};
 
@@ -83,6 +84,8 @@ pub(super) struct Surges {
     /// The tsunami asked for: when people are warned, in seconds of play, and how high
     /// it comes, in metres.
     tsunami_due: Option<(f64, f64)>,
+    /// How the water runs because of it.
+    pub(super) inflow: Inflow,
     /// Whether people have run from the first wave.
     has_begun: bool,
     /// The height a script has asked for, taken on the next tick.
@@ -94,10 +97,18 @@ pub(super) struct Surges {
 }
 
 impl Surges {
-    pub(super) fn new(rules: SurgeRules, tsunami_rules: TsunamiRules) -> Self {
+    pub(super) fn new(
+        rules: SurgeRules,
+        tsunami_rules: TsunamiRules,
+        current_rules: CurrentRules,
+    ) -> Self {
         Self {
             rules,
             tsunami_rules,
+            inflow: Inflow {
+                rules: current_rules,
+                rises_m_s: 0.0,
+            },
             now: None,
             tsunami_due: None,
             has_begun: false,
@@ -139,6 +150,53 @@ impl Surges {
     /// How far the sea stands over its level now, in metres.
     pub(super) fn rise_m(&self) -> f64 {
         self.watch.rise_m
+    }
+}
+
+/// How the water runs over the shore while the sea rises or falls.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Inflow {
+    pub(super) rules: CurrentRules,
+    /// How fast the sea rises, in metres per second: less than 0 while it falls.
+    rises_m_s: f64,
+}
+
+/// How far each way the ground is looked at to tell where the land is, in
+/// metres.
+const LOOKS_M: f64 = 40.0;
+/// Ground that climbs less than this lies level: water has no way to run
+/// over it, in metres up for each metre along.
+const LEVEL_BELOW: f64 = 0.002;
+
+impl Inflow {
+    /// How the water at a place runs, in metres per second east and south, with
+    /// the sea at `level_m`.
+    pub(super) fn at(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> DVec3 {
+        if self.rises_m_s == 0.0 {
+            return DVec3::ZERO;
+        }
+        let frame = LocalFrame::at(place);
+        let height_m = |east_m: f64, south_m: f64| {
+            let to = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, south_m)));
+            ground.height_m(to.latitude_rad, to.longitude_rad)
+        };
+        let climb = |from: Option<f64>, to: Option<f64>| Some((to? - from?) / (2.0 * LOOKS_M));
+        let (Some(east), Some(south), Some(floor_m)) = (
+            climb(height_m(-LOOKS_M, 0.0), height_m(LOOKS_M, 0.0)),
+            climb(height_m(0.0, -LOOKS_M), height_m(0.0, LOOKS_M)),
+            height_m(0.0, 0.0),
+        ) else {
+            return DVec3::ZERO;
+        };
+        let uphill = DVec3::new(east, 0.0, south);
+        let climb = uphill.length();
+        if climb < LEVEL_BELOW {
+            return DVec3::ZERO;
+        }
+        let runs_m_s = self
+            .rules
+            .inflow_m_s(self.rises_m_s, climb, level_m - floor_m);
+        uphill * (runs_m_s / climb)
     }
 }
 
@@ -273,6 +331,12 @@ impl PlayServer {
                 None => {}
             }
         }
+        let dt = context.clock.scaled_step_seconds();
+        self.surges.inflow.rises_m_s = if over || dt <= 0.0 {
+            0.0
+        } else {
+            (rise - self.surges.watch.rise_m) / dt
+        };
         self.surges.watch.rise_m = rise;
         self.surges.watch.shown = shown && self.surges.sheet.is_some();
         context.world.insert_resource(self.surges.watch);

@@ -54,6 +54,11 @@ rule_struct! {
         /// A far entity that has changed is sent in one update out of
         /// this many.
         far_every: 4.0,
+        /// An entity that has moved or turned by less than this since it
+        /// was last sent, as seen from the client's player, in radians, is
+        /// not sent until it has gone further or is sent in full. A pixel
+        /// of a wide screen is about twice as much.
+        unseen_rad: 0.0005,
         /// Every entity a client holds is sent again in full at least
         /// this often, in seconds.
         refresh_seconds: 1.0,
@@ -73,6 +78,7 @@ impl ViewRules {
             interest_m: f64::INFINITY,
             send_hz: tick_hz,
             near_m: f64::INFINITY,
+            unseen_rad: 0.0,
             far_every: 1.0,
             budget_bytes_s: f64::INFINITY,
             ..Self::default()
@@ -246,6 +252,26 @@ impl Update {
     }
 }
 
+/// Whether any part of an entity is farther than `least_m` metres from where it
+/// was when it stood as `before`.
+fn is_seen_to_move(before: &Transform, entity: &ReplicatedEntity, least_m: f64) -> bool {
+    let now = &entity.transform;
+    let went_m = (now.translation - before.translation).length();
+    if went_m > least_m {
+        return true;
+    }
+    // Its ends go round its middle by about the angle times half its size.
+    let along: f32 = before
+        .rotation
+        .to_array()
+        .iter()
+        .zip(now.rotation.to_array())
+        .map(|(a, b)| a * b)
+        .sum();
+    let turned_rad = 2.0 * f64::from((1.0 - along * along).max(0.0).sqrt());
+    went_m + turned_rad * extent_m(entity) * 0.5 > least_m
+}
+
 /// How large an entity is drawn, in metres across.
 fn extent_m(entity: &ReplicatedEntity) -> f64 {
     let size = match &entity.appearance {
@@ -385,7 +411,8 @@ impl PeerView {
                     let looks = sent.appearance != entity.appearance
                         || sent.transform.scale != entity.transform.scale;
                     let stale = tick.saturating_sub(sent.refreshed) >= refresh_ticks;
-                    let moved = sent.transform != entity.transform;
+                    let moved = sent.transform != entity.transform
+                        && is_seen_to_move(&sent.transform, entity, distance * rules.unseen_rad);
                     let turn = distance <= rules.near_m
                         || (self.sends + entity.id.0).is_multiple_of(far_every);
                     if looks {
@@ -402,7 +429,8 @@ impl PeerView {
                             fresh: false,
                             rank: (0, millimetres),
                         });
-                    } else if (moved && turn) || (!moved && sent.moving) {
+                    } else if (moved && turn) || (sent.transform == entity.transform && sent.moving)
+                    {
                         due.push(Due {
                             entity,
                             full: stale,
@@ -928,6 +956,33 @@ mod tests {
         let _ = view.updates(&world(89, moved.clone()), eye, &rules, HZ, 1 << 20);
         let quiet = view.updates(&world(92, moved), eye, &rules, HZ, 1 << 20);
         assert!(quiet[0].gone.is_empty());
+    }
+
+    #[test]
+    fn what_nobody_sees_move_waits_until_it_has_gone_further() {
+        let mut view = PeerView::new();
+        let rules = remote();
+        let eye = Some(DVec3::ZERO);
+        let mut sent = 0;
+        // A boat 100 m off that bobs a centimetre, and one that sails.
+        for update in 0..10_u32 {
+            let bobs = 100.0 + f64::from(update % 2) * 0.01;
+            let sails = 100.0 + f64::from(update) * 0.2;
+            let things = vec![thing(1, bobs), thing(2, sails)];
+            let tick = 3 + u64::from(update) * 3;
+            let updates = view.updates(&world(tick, things), eye, &rules, HZ, 1 << 20);
+            sent += entries(&updates);
+        }
+        assert_eq!(sent, 2 + 9);
+        // Someone beside it sees it bob.
+        let near = Some(DVec3::new(98.0, 0.0, 0.0));
+        let things = vec![thing(1, 100.0), thing(2, 101.8)];
+        let mut view = PeerView::new();
+        let _ = view.updates(&world(3, things.clone()), near, &rules, HZ, 1 << 20);
+        let mut bobbed = things;
+        bobbed[0] = thing(1, 100.01);
+        let updates = view.updates(&world(6, bobbed), near, &rules, HZ, 1 << 20);
+        assert_eq!(entries(&updates), 1);
     }
 
     #[test]

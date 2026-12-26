@@ -2,7 +2,7 @@
 //!
 //! A player stands on the made-up beach 2 m above the sea. A surge of
 //! 4 m is asked for: they are told, the sea comes up over them and they
-//! are afloat where they stood on sand. A second surge asked for
+//! are afloat where they stood on sand, and carried inland with it. A second surge asked for
 //! meanwhile is not begun. The sea falls back and they stand on the
 //! sand again, unhurt. With surges switched off, asking does nothing.
 //! In a town, the people out on the street run when the sea begins to
@@ -22,6 +22,8 @@ const ASKED_M: f64 = 4.0;
 /// The least the swimmer's feet leave the sand at the surge's height,
 /// in metres: they float low, in 2 m of water.
 const LIFTED_M: f64 = 0.3;
+/// The least the current of the rising sea carries them inland, in metres.
+const CARRIED_M: f64 = 1.0;
 /// How long the sea takes to rise in this check, in seconds.
 const RISE_S: f64 = 8.0;
 /// How long it stands, in seconds.
@@ -38,6 +40,8 @@ pub struct SurgeReport {
     pub afloat_after_s: f64,
     /// How long the player was afloat, in seconds.
     pub afloat_for_s: f64,
+    /// How far the rising sea carried the swimmer inland, in metres.
+    pub carried_in_m: f64,
     /// How far the player was from where they waited when the sea had
     /// gone back, in metres.
     pub moved_m: f64,
@@ -180,6 +184,11 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         high.activity == Swimming && high.height_m > waiting.height_m + LIFTED_M,
         || format!("the swimmer did not rise with the sea: {waiting:?} then {high:?}"),
     )?;
+    // The land is to the north, and the water runs in over it.
+    let carried_in_m = high.north_m - waiting.north_m;
+    expect(carried_in_m > CARRIED_M, || {
+        format!("the current carried the swimmer {carried_in_m:.1} m inland")
+    })?;
 
     // And goes back.
     let down = session.until("the sea going back", HOLD_S + FALL_S + 4.0, |m| {
@@ -235,6 +244,7 @@ pub fn check_surge(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SurgeRe
         rise_m: at_height.rise_m,
         afloat_after_s: f64::from(afloat_at - from) / super::RATE_HZ,
         afloat_for_s: f64::from(down_at - afloat_at) / super::RATE_HZ,
+        carried_in_m,
         moved_m: down.distance_m(&waiting),
         people_ran,
         drew_back_m,
