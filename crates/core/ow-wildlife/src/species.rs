@@ -51,11 +51,24 @@ pub enum Species {
     Coyote,
     /// A brush rabbit: a few together, never far from the scrub.
     Rabbit,
+    /// A gray whale: one or two on their way along the coast, in winter and
+    /// spring.
+    GrayWhale,
+    /// A California sea lion: a few that hunt and rest off the beach.
+    SeaLion,
+    /// A young white shark: on its own in the warm shallows of summer, after
+    /// rays and not after people.
+    WhiteShark,
 }
+
+/// How many days a year has.
+const YEAR_DAYS: f64 = 365.2425;
+/// How long a species takes to arrive or to leave, in days.
+const COMES_DAYS: f64 = 14.0;
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 8] = [
+    pub const ALL: [Species; 11] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -64,6 +77,9 @@ impl Species {
         Species::Deer,
         Species::Coyote,
         Species::Rabbit,
+        Species::GrayWhale,
+        Species::SeaLion,
+        Species::WhiteShark,
     ];
 
     /// The species' name.
@@ -77,6 +93,9 @@ impl Species {
             Species::Deer => "deer",
             Species::Coyote => "coyote",
             Species::Rabbit => "rabbit",
+            Species::GrayWhale => "gray whale",
+            Species::SeaLion => "sea lion",
+            Species::WhiteShark => "young white shark",
         }
     }
 
@@ -84,7 +103,11 @@ impl Species {
     pub fn habitat(self) -> Habitat {
         match self {
             Species::Gull => Habitat::Shore,
-            Species::Pelican | Species::Dolphin => Habitat::Sea,
+            Species::Pelican
+            | Species::Dolphin
+            | Species::GrayWhale
+            | Species::SeaLion
+            | Species::WhiteShark => Habitat::Sea,
             Species::Crow => Habitat::Town,
             Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit => Habitat::Hills,
         }
@@ -92,7 +115,10 @@ impl Species {
 
     /// True for an animal that swims.
     pub fn swims(self) -> bool {
-        self == Species::Dolphin
+        matches!(
+            self,
+            Species::Dolphin | Species::GrayWhale | Species::SeaLion | Species::WhiteShark
+        )
     }
 
     /// True for an animal that goes on its feet. One that neither swims
@@ -123,6 +149,8 @@ impl Species {
             Species::Deer => 24.0,
             Species::Coyote => 16.0,
             Species::Rabbit => 9.0,
+            Species::SeaLion => 5.0,
+            Species::WhiteShark => 7.0,
             _ => 0.0,
         }
     }
@@ -138,6 +166,9 @@ impl Species {
             Species::Deer => 60.0,
             Species::Coyote => 14.0,
             Species::Rabbit => 0.8,
+            Species::GrayWhale => 20_000.0,
+            Species::SeaLion => 90.0,
+            Species::WhiteShark => 150.0,
         }
     }
 
@@ -152,6 +183,9 @@ impl Species {
             Species::Deer => (2, 6),
             Species::Coyote => (1, 2),
             Species::Rabbit => (2, 4),
+            Species::GrayWhale => (1, 2),
+            Species::SeaLion => (2, 5),
+            Species::WhiteShark => (1, 1),
         }
     }
 
@@ -166,6 +200,9 @@ impl Species {
             Species::Deer => 1.2,
             Species::Coyote => 1.7,
             Species::Rabbit => 0.5,
+            Species::GrayWhale => 2.0,
+            Species::SeaLion => 2.2,
+            Species::WhiteShark => 1.4,
         }
     }
 
@@ -178,6 +215,9 @@ impl Species {
             Species::Crow => (8.0, 30.0),
             Species::Hawk => (60.0, 160.0),
             Species::Dolphin => (-3.0, -0.3),
+            Species::GrayWhale => (-7.0, -4.5),
+            Species::SeaLion => (-2.5, -0.9),
+            Species::WhiteShark => (-1.8, -1.0),
             Species::Deer | Species::Coyote | Species::Rabbit => (0.0, 0.1),
         }
     }
@@ -194,6 +234,9 @@ impl Species {
             Species::Deer => (0.42, 1.45, 1.5),
             Species::Coyote => (0.26, 0.66, 1.1),
             Species::Rabbit => (0.13, 0.24, 0.34),
+            Species::GrayWhale => (5.0, 2.6, 12.5),
+            Species::SeaLion => (1.5, 0.75, 2.1),
+            Species::WhiteShark => (1.1, 0.8, 2.4),
         }
     }
 
@@ -208,6 +251,9 @@ impl Species {
             Species::Deer => [0.36, 0.25, 0.16, 1.0],
             Species::Coyote => [0.38, 0.31, 0.22, 1.0],
             Species::Rabbit => [0.27, 0.2, 0.13, 1.0],
+            Species::GrayWhale => [0.13, 0.14, 0.15, 1.0],
+            Species::SeaLion => [0.1, 0.06, 0.035, 1.0],
+            Species::WhiteShark => [0.2, 0.22, 0.24, 1.0],
         }
     }
 
@@ -223,6 +269,9 @@ impl Species {
             Species::Deer => 70.0,
             Species::Coyote => 110.0,
             Species::Rabbit => 22.0,
+            Species::GrayWhale => 320.0,
+            Species::SeaLion => 90.0,
+            Species::WhiteShark => 110.0,
         }
     }
 
@@ -247,6 +296,10 @@ impl Species {
             Species::Crow => (0.6 * day + 0.4 * bump(17.0, 1.2)).min(1.0),
             // Hawks ride the warm air of the middle of the day.
             Species::Hawk => bump(13.0, 3.5),
+            // Under way by day and by night.
+            Species::GrayWhale => 0.8,
+            Species::SeaLion => 0.45 + 0.4 * day,
+            Species::WhiteShark => 0.3 + 0.5 * day,
             Species::Dolphin => 0.35 + 0.45 * (bump(8.0, 2.5) + bump(17.0, 2.5)).min(1.0),
             Species::Deer => (0.4 * day + 0.6 * (bump(6.5, 1.8) + bump(18.5, 1.8))).min(1.0),
             Species::Coyote => (0.2 + 0.6 * (bump(5.5, 2.0) + bump(20.0, 2.5))).min(1.0),
@@ -261,6 +314,56 @@ impl Species {
             rain * gale
         };
         (by_hour * by_weather).clamp(0.0, 1.0)
+    }
+
+    /// How many of the species there are on a day of the year, counted from the
+    /// first of January, against its best time: 0 when it is far away, and 1 all
+    /// year for one that stays. Gray whales pass on their way south from the
+    /// middle of December and north again until May, and young white sharks come
+    /// to the beaches with the warm water, from June to October.
+    pub fn in_season(self, day_of_year: f64) -> f64 {
+        let (comes, goes) = match self {
+            Species::GrayWhale => (348.0, 135.0),
+            Species::WhiteShark => (152.0, 300.0),
+            _ => return 1.0,
+        };
+        let into = (day_of_year - comes).rem_euclid(YEAR_DAYS);
+        let left = (goes - comes).rem_euclid(YEAR_DAYS) - into;
+        (into.min(left) / COMES_DAYS).clamp(0.0, 1.0)
+    }
+
+    /// How deep the water must be for the species, in metres; 0 for one that
+    /// does not swim.
+    pub fn needs_depth_m(self) -> f64 {
+        match self {
+            Species::GrayWhale => 8.5,
+            Species::Dolphin => 3.5,
+            Species::SeaLion => 3.0,
+            Species::WhiteShark => 2.0,
+            _ => 0.0,
+        }
+    }
+
+    /// How often one that swims comes up, in seconds, and how far above the
+    /// water its underside is then, in metres: a dolphin rolls, a whale shows
+    /// its back, a sea lion its head and a shark its fin.
+    pub(crate) fn surfacing(self) -> (f64, f64) {
+        match self {
+            Species::GrayWhale => (26.0, -1.9),
+            Species::SeaLion => (16.0, -0.35),
+            Species::WhiteShark => (30.0, -0.66),
+            _ => (9.0, 0.35),
+        }
+    }
+
+    /// In how many of the places it could live a species does, against the
+    /// others that live there.
+    pub fn commonness(self) -> usize {
+        match self {
+            Species::Pelican | Species::Dolphin => 3,
+            Species::SeaLion => 2,
+            _ => 1,
+        }
     }
 
     /// True for a small animal that keeps to a patch of its own, so that
@@ -308,6 +411,36 @@ mod tests {
             Species::Dolphin.presence(9.0, 0.0, 0.0)
         );
         assert!(Species::Dolphin.presence(2.0, 0.0, 0.0) > 0.2);
+    }
+
+    #[test]
+    fn whales_pass_in_winter_and_sharks_come_in_summer() {
+        let (january, march, august) = (15.0, 75.0, 227.0);
+        assert_eq!(Species::GrayWhale.in_season(january), 1.0);
+        assert_eq!(Species::GrayWhale.in_season(march), 1.0);
+        assert_eq!(Species::GrayWhale.in_season(august), 0.0);
+        assert_eq!(Species::WhiteShark.in_season(august), 1.0);
+        assert_eq!(Species::WhiteShark.in_season(january), 0.0);
+        assert_eq!(Species::Dolphin.in_season(january), 1.0);
+        // They come and go over days and not from one to the next.
+        for day in 0..366 {
+            let (now, next) = (f64::from(day), f64::from(day + 1));
+            for species in Species::ALL {
+                let change = species.in_season(now) - species.in_season(next);
+                assert!(change.abs() < 0.1, "{species:?} on day {day}");
+            }
+        }
+    }
+
+    #[test]
+    fn swimmers_have_room_under_them_and_show_when_they_come_up() {
+        for species in Species::ALL.into_iter().filter(|species| species.swims()) {
+            let (low, _) = species.height_band_m();
+            let (_, up_m) = species.surfacing();
+            let height_m = species.size_m().1;
+            assert!(species.needs_depth_m() > -low, "{species:?} is aground");
+            assert!((0.05..1.0).contains(&(up_m + height_m)), "{species:?}");
+        }
     }
 
     #[test]

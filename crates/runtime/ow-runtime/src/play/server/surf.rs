@@ -61,6 +61,27 @@ pub struct SurfWatch {
     pub ridden_out: u32,
 }
 
+/// How far ahead of its crest, against how thick it is, and how far up its face
+/// a wave is ridden.
+const RIDER_AHEAD_SHARE: f64 = 0.23;
+const RIDER_UP_SHARE: f64 = 0.24;
+/// How far over the water the underside of a board is, in metres.
+const BOARD_OVER_M: f64 = 0.06;
+
+/// How thick a ridge with a face of so many metres is drawn, in metres.
+fn thick_m(face_m: f64) -> f32 {
+    RIDGE_THICK_M + RIDGE_THICKER * face_m as f32
+}
+
+/// How far ahead of its crest and how far over the sea's level a wave with a
+/// face of `face_m` metres carries whoever rides it, in metres.
+pub(super) fn rider_on(face_m: f64) -> (f64, f64) {
+    (
+        f64::from(thick_m(face_m)) * RIDER_AHEAD_SHARE,
+        face_m * RIDER_UP_SHARE + BOARD_OVER_M,
+    )
+}
+
 /// The surf of a session.
 pub(super) struct Surfing {
     pub(super) rules: SurfRules,
@@ -190,11 +211,7 @@ impl PlayServer {
                     (frame.orientation() * DQuat::from_rotation_y(-toward_rad)).as_quat(),
                 );
                 let white = rules.white_share(depth) as f32;
-                let size = Vec3::new(
-                    RIDGE_LONG_M,
-                    face as f32,
-                    RIDGE_THICK_M + RIDGE_THICKER * face as f32,
-                );
+                let size = Vec3::new(RIDGE_LONG_M, face as f32, thick_m(face));
                 let look = Appearance::Figure {
                     kind: StandIn::Breaker,
                     size,

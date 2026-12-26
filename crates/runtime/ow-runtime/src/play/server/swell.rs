@@ -1,7 +1,9 @@
 //! The waves of the sea on the server: as high as the wind makes them.
 
 use super::PlayServer;
-use ow_ocean::{SeaRules, SwellTrain};
+use ow_geo::Geodetic;
+use ow_ocean::{GlowRules, SeaRules, SwellTrain, sea_glow};
+use ow_sky::sun_elevation_rad;
 
 /// The height above the sea the wind that raises waves is measured at, in
 /// metres.
@@ -10,6 +12,7 @@ const WIND_AT_M: f64 = 10.0;
 /// The sea's waves.
 pub(super) struct Swell {
     pub(super) rules: SeaRules,
+    glow: GlowRules,
     trains: Vec<SwellTrain>,
     /// Their height now, trough to crest, in metres. `None` before the
     /// first tick: the sea has been answering the wind for hours by then.
@@ -17,9 +20,10 @@ pub(super) struct Swell {
 }
 
 impl Swell {
-    pub(super) fn new(rules: SeaRules) -> Self {
+    pub(super) fn new(rules: SeaRules, glow: GlowRules) -> Self {
         Self {
             rules,
+            glow,
             trains: crate::sea::swell_trains(),
             height_m: None,
         }
@@ -35,6 +39,14 @@ impl PlayServer {
     /// How high the sea's waves are, trough to crest, in metres.
     pub fn wave_height_m(&self) -> f64 {
         self.swell.height_m()
+    }
+
+    /// How brightly the sea at a place glows where it is stirred, 0 to 1, after
+    /// `simulated_seconds` of play.
+    pub(super) fn sea_glow(&self, place: Geodetic, simulated_seconds: f64) -> f64 {
+        let time = self.world_time(simulated_seconds);
+        let sun_rad = sun_elevation_rad(time, place);
+        sea_glow(time.unix_seconds, sun_rad, &self.swell.glow)
     }
 
     /// One tick of the waves: they follow the wind.

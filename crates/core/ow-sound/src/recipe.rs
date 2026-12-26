@@ -111,6 +111,10 @@ pub enum Recipe {
     DolphinWhistle,
     /// A dolphin breathing out.
     DolphinBlow,
+    /// A sea lion barking, over and over.
+    SeaLionBark,
+    /// A whale breathing out.
+    WhaleBlow,
 
     /// Many people talking at once.
     Murmur,
@@ -185,7 +189,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 70] = [
+        const PLAIN: [Recipe; 72] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -236,6 +240,8 @@ impl Recipe {
             Snort,
             DolphinWhistle,
             DolphinBlow,
+            SeaLionBark,
+            WhaleBlow,
             Murmur,
             Oof,
             Yelp,
@@ -358,6 +364,8 @@ impl Recipe {
             Snort => 84.0,
             DolphinWhistle => 82.0,
             DolphinBlow => 84.0,
+            SeaLionBark => 98.0,
+            WhaleBlow => 100.0,
 
             Murmur => 66.0,
             Oof => 74.0,
@@ -522,6 +530,8 @@ impl Recipe {
                 (0.0, 0.2),
             ),
             DolphinBlow => like((0.4, 1.5), (800.0, 5_000.0), (0.2, 1.0)),
+            SeaLionBark => like((0.8, 3.0), (250.0, 1_500.0), (0.0, 0.4)),
+            WhaleBlow => like((1.0, 4.0), (300.0, 3_000.0), (0.1, 1.0)),
 
             Murmur => like((5.0, 20.0), (250.0, 1_200.0), (0.0, 0.4)),
             Oof => like((0.2, 0.8), (150.0, 1_200.0), (0.0, 0.3)),
@@ -604,6 +614,8 @@ impl Recipe {
             Bark => "dog barking",
             Howl => "coyote howling",
             Snort => "deer snorting",
+            SeaLionBark => "sea lion barking",
+            WhaleBlow => "a whale breathing out",
             Yelp | Oof => "someone cries out",
             Screams => "screams from the ride",
             Cheer => "cheering",

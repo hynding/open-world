@@ -28,8 +28,8 @@ const MOST_TURN: f64 = 1.2;
 const WANDER_EVERY_S: f64 = 14.0;
 /// How fast the gathering point travels, as a share of cruising speed.
 const WANDER_SHARE: f64 = 0.45;
-/// How long a dolphin's roll to the surface and back takes, in seconds.
-const SURFACING_S: f64 = 9.0;
+/// How steeply an animal comes up and goes down at most, in radians.
+const STEEPEST_RAD: f64 = 0.5;
 /// How long an animal flees from one fright, in seconds.
 const FRIGHT_S: f64 = 4.0;
 /// Slower than this over the ground an animal stands, in metres per second.
@@ -39,8 +39,6 @@ const STANDING_M_S: f64 = 0.02;
 const CLIMBS_SHARE: f64 = 0.6;
 /// Where in its rhythm a dolphin is held while it flees: down.
 const DIVED_PHASE: f64 = 0.6;
-/// How far above the water a surfacing dolphin's back comes, in metres.
-const SURFACING_M: f64 = 0.35;
 
 /// One animal of a group.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,6 +51,8 @@ pub struct Animal {
     /// Where it is in its own rhythm of surfacing, 0 to 1; unused by
     /// birds.
     phase: f64,
+    /// How steeply one that swims comes up, in radians.
+    tilt_rad: f64,
     /// The compass direction it faces while it stands, in radians.
     pub(crate) facing_rad: f64,
     /// How much longer it flees, in seconds, and which way.
@@ -76,6 +76,9 @@ impl Animal {
 
     /// How steeply the animal climbs, in radians; negative when diving.
     pub fn pitch_rad(&self) -> f64 {
+        if self.tilt_rad != 0.0 {
+            return self.tilt_rad;
+        }
         self.velocity
             .y
             .atan2(self.velocity.x.hypot(self.velocity.z).max(1e-6))
@@ -161,6 +164,7 @@ impl Group {
                     position,
                     velocity: DVec3::new(wobble.sin(), 0.0, -wobble.cos()) * cruise,
                     phase: rng.next_f64(),
+                    tilt_rad: 0.0,
                     facing_rad: wobble,
                     fright_s: 0.0,
                     away: DVec3::ZERO,
@@ -297,15 +301,21 @@ impl Group {
             };
             animal.position += (velocity + carried) * dt;
             if species.swims() {
-                // Dolphins roll up to breathe and back down.
-                animal.phase = (animal.phase + dt / SURFACING_S).fract();
+                // They roll up to breathe and back down.
+                let (every_s, surfacing_m) = species.surfacing();
+                let depth = animal.position.y.clamp(low, high);
+                let was_m = before.get(index).map_or(depth, |was| was.position.y);
+                animal.phase = (animal.phase + dt / every_s).fract();
                 let up = (animal.phase * std::f64::consts::TAU)
                     .sin()
                     .max(0.0)
                     .powi(3);
-                let depth = animal.position.y.clamp(low, high);
-                animal.position.y = depth + (SURFACING_M - depth) * up;
+                animal.position.y = depth + (surfacing_m - depth) * up;
                 animal.velocity.y = 0.0;
+                if dt > 0.0 {
+                    let climbs = (animal.position.y - was_m) / dt;
+                    animal.tilt_rad = climbs.atan2(cruise).clamp(-STEEPEST_RAD, STEEPEST_RAD);
+                }
             }
         }
     }

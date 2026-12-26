@@ -164,11 +164,17 @@ pub enum StandIn {
     /// Earth that has come down in a heap, highest towards +Z. The size is
     /// width, height and depth; the origin is under its middle.
     Heap,
+    /// A whale, measured as a dolphin is, across its flippers.
+    Whale,
+    /// A sea lion in the water, measured as a dolphin is.
+    SeaLion,
+    /// A shark, measured as a dolphin is.
+    Shark,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 50] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -216,6 +222,9 @@ impl StandIn {
         Self::Barrier,
         Self::WorksSign,
         Self::Heap,
+        Self::Whale,
+        Self::SeaLion,
+        Self::Shark,
     ];
 }
 

@@ -38,6 +38,8 @@ mod slide_mesh;
 mod stage_mesh;
 mod stall_mesh;
 mod steps;
+mod surfboard_mesh;
+mod swimmer_mesh;
 pub mod test_scene;
 mod voice_relay;
 mod wild;

@@ -6,6 +6,7 @@ use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Ride, SoundScene, Underfoot};
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::AudioBus;
 use ow_session::{Appearance, NetId, PlayerActivity, ReplicatedEntity, StandIn};
@@ -421,6 +422,12 @@ fn vehicle(
     }
 }
 
+/// Whether a whale of a size in metres whose underside is at `at` has its back
+/// out of the sea.
+fn whale_is_up(at: DVec3, size: Vec3) -> bool {
+    Geodetic::from_ecef(at).height_m + f64::from(size.y) > 0.0
+}
+
 /// The voice of an animal, if it is one that has any now.
 fn calls_of(
     kind: StandIn,
@@ -444,6 +451,9 @@ fn calls_of(
             calls(Recipe::DolphinWhistle, 5.0, 0.6)
         }
         StandIn::Dolphin => calls(Recipe::DolphinBlow, 12.0, 0.6),
+        // It is heard breathing only while its back is out of the water.
+        StandIn::Whale if whale_is_up(mover.at, size) => calls(Recipe::WhaleBlow, 7.0, 0.2),
+        StandIn::SeaLion => calls(Recipe::SeaLionBark, 14.0, 0.5),
         _ => None,
     }
 }

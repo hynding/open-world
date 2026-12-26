@@ -912,6 +912,7 @@ impl PlayServer {
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
+        let mut glow_rules = ow_ocean::GlowRules::default();
         let mut view_rules = ow_session::ViewRules::default();
         let mut lobby_rules = crate::LobbyRules::default();
         let mut voice_rules = crate::VoiceRules::default();
@@ -956,6 +957,7 @@ impl PlayServer {
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
+            .and_then(|()| glow_rules.apply(&rules))
             .and_then(|()| view_rules.apply(&rules))
             .and_then(|()| lobby_rules.apply(&rules))
             .and_then(|()| voice_rules.apply(&rules))
@@ -1019,7 +1021,7 @@ impl PlayServer {
             courts,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(surge_rules),
-            swell: swell::Swell::new(sea_rules),
+            swell: swell::Swell::new(sea_rules, glow_rules),
             rest_rules,
             ragdoll_rules,
             view_rules,
@@ -2177,6 +2179,13 @@ impl PlayServer {
         if let Some(prompt) = self.bench_prompt(player).filter(|_| player.sits.is_some()) {
             return prompt;
         }
+        // Nobody on a wave gets into the boat it carries them past.
+        if let Some(prompt) = self
+            .surf_prompt(peer, seconds)
+            .filter(|_| player.surf.is_some())
+        {
+            return prompt;
+        }
         if let Some(prompt) = self.bus_prompt(player) {
             return prompt;
         }
@@ -2400,9 +2409,17 @@ impl PlayServer {
                                     && !came_off
                                     && player.character.is_alive() =>
                             {
-                                let local = frame.to_local(to.to_ecef());
+                                // Before the crest and low on its face.
+                                let face_m = surf_rules.face_m(depth);
+                                let (ahead_m, up_m) = surf::rider_on(face_m);
+                                let (toward_east, toward_north) = surf_rules.toward();
+                                let at = surf_map.place(
+                                    east + toward_east * ahead_m,
+                                    north + toward_north * ahead_m,
+                                );
+                                let local = frame.to_local(at.to_ecef());
                                 let was = player.character.position;
-                                let height = sea_level + surf_rules.face_m(depth) * 0.5;
+                                let height = sea_level + up_m;
                                 player.character.position = DVec3::new(local.x, height, local.z);
                                 player.character.velocity =
                                     (player.character.position - was) / dt.max(1e-6);
@@ -2678,6 +2695,7 @@ impl PlayServer {
                 weather: self.weather,
                 wheels: self.rides.states(),
                 wave_height_m: self.wave_height_m() as f32,
+                sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
@@ -2843,8 +2861,9 @@ impl ServerModule for PlayServer {
             };
             if presses != player.use_presses {
                 player.use_presses = presses;
+                let surfs = player.surf.is_some();
                 let crouches = inputs.of(peer).is_some_and(|input| input.crouch);
-                if !self.use_load(peer, crouches, context) {
+                if !surfs && !self.use_load(peer, crouches, context) {
                     self.use_pressed(peer, context);
                 }
             }

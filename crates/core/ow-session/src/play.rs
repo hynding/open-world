@@ -14,7 +14,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 35;
+pub const PLAY_FORMAT_VERSION: u32 = 36;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -447,6 +447,8 @@ pub struct PlayerStatus {
     pub wheels: Vec<WheelState>,
     /// The height of the sea's waves at `tick`, trough to crest, in metres.
     pub wave_height_m: f32,
+    /// How brightly the sea glows where it is stirred, 0 for not at all to 1.
+    pub sea_glow: f32,
     /// Whether the power is on where the player is.
     pub power_on: bool,
     /// The grappling line the player hangs on, if they do.
@@ -574,6 +576,7 @@ impl PlayerStatus {
             w.u8(u8::from(wheel.powered));
         }
         w.short_f32(self.wave_height_m);
+        w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8(u8::from(self.power_on));
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
@@ -643,6 +646,7 @@ impl PlayerStatus {
             input_sequence: 0,
             wheels: Vec::new(),
             wave_height_m: 0.0,
+            sea_glow: 0.0,
             power_on: true,
             line: None,
             injuries: [0; 4],
@@ -720,6 +724,7 @@ impl PlayerStatus {
         if height_m.is_finite() {
             status.wave_height_m = height_m.max(0.0);
         }
+        status.sea_glow = f32::from(r.u8()?) / 255.0;
         status.power_on = r.u8()? != 0;
         if r.u8()? != 0 {
             let line = HeldLine {
@@ -843,6 +848,7 @@ mod tests {
             world_seconds: 1_734_552_000.25,
             input_sequence: 4_000_000_000,
             wave_height_m: 1.5,
+            sea_glow: 0.6,
             power_on: false,
             line: Some(HeldLine {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),

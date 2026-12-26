@@ -68,6 +68,8 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Snort => life::snort(),
         DolphinWhistle => life::dolphin_whistle(),
         DolphinBlow => life::dolphin_blow(),
+        SeaLionBark => life::sea_lion_bark(),
+        WhaleBlow => life::whale_blow(),
         Murmur => life::murmur(),
         Oof => life::oof(),
         Yelp => life::yelp(),

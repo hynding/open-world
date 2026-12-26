@@ -11,6 +11,8 @@ use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use crate::slide_mesh::{push_heap, push_stone};
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
+use crate::surfboard_mesh::push_surfboard;
+use crate::swimmer_mesh::push_swimmer;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
@@ -766,39 +768,8 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
-        StandIn::Dolphin => {
-            // `h` is the height with the fin: the body is four fifths.
-            let body = h * 0.8;
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + body * 0.5, -l * 0.05),
-                Vec3::new(w, body, l * 0.5),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + body * 0.45, -l * 0.4),
-                Vec3::new(w * 0.55, body * 0.55, l * 0.2),
-                shade(color, 0.9),
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + body * 0.5, l * 0.33),
-                Vec3::new(w * 0.4, body * 0.45, l * 0.26),
-                shade(color, 0.85),
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + body * 0.5, l * 0.47),
-                Vec3::new(w * 1.2, body * 0.12, l * 0.06),
-                shade(color, 0.7),
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + body + (h - body) * 0.5, l * 0.02),
-                Vec3::new(w * 0.08, h - body, l * 0.12),
-                shade(color, 0.7),
-            );
+        StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => {
+            push_swimmer(&mut mesh, kind, size, floor, color);
         }
         StandIn::Dog => {
             // Four legs, a body, a neck and head, ears and a tail.
@@ -937,21 +908,9 @@ pub(crate) fn figure_mesh_of(
             );
         }
         StandIn::Surfer => {
-            // A board, pale, and someone standing on it.
-            const BOARD: [f32; 4] = [0.93, 0.9, 0.8, 1.0];
+            // A board, and someone standing on it.
             let board = (h * 0.04).max(0.05);
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + board * 0.5, 0.0),
-                Vec3::new(w, board, l),
-                BOARD,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + board * 0.5, -l * 0.47),
-                Vec3::new(w * 0.6, board, l * 0.08),
-                BOARD,
-            );
+            push_surfboard(&mut mesh, Vec3::new(w, board, l), floor);
             let pose = Pose::of(kind);
             body_mesh(&mut mesh, h - board, floor + board, color, looks, &pose);
         }
@@ -1132,6 +1091,9 @@ mod figure_tests {
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),
             (StandIn::Dolphin, Vec3::new(0.6, 0.6, 2.8), 0.0, 1.0),
+            (StandIn::Whale, Vec3::new(5.0, 2.6, 12.5), 0.0, 1.0),
+            (StandIn::SeaLion, Vec3::new(1.5, 0.75, 2.1), 0.0, 1.0),
+            (StandIn::Shark, Vec3::new(1.1, 0.8, 2.4), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),
             (StandIn::Dog, Vec3::new(0.32, 0.62, 0.95), 0.0, 1.0),
             (StandIn::Surfer, Vec3::new(0.55, 1.85, 2.0), 0.0, 1.0),

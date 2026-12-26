@@ -199,6 +199,33 @@ pub(super) fn dolphin_blow() -> Tape {
         )
 }
 
+pub(super) fn sea_lion_bark() -> Tape {
+    // Hoarse, lower than a dog, and never only once.
+    let one = |seed: u64| {
+        Tape::voice(
+            0.26,
+            |t| 210.0 + 90.0 * hump(t, 0.2) - 160.0 * t,
+            (OH, AH),
+            1.6,
+            seed,
+        )
+        .struck(0.02, 0.09)
+        .driven(4.0)
+    };
+    Tape::blank(2.0)
+        .with(&one(573), 1.0)
+        .with_at(&one(574), 0.42, 0.9)
+        .with_at(&one(575), 0.85, 1.0)
+        .with_at(&one(576), 1.3, 0.8)
+}
+
+pub(super) fn whale_blow() -> Tape {
+    Tape::noise(2.4, 577)
+        .band(900.0, 0.5)
+        .struck(0.08, 0.5)
+        .with(&Tape::noise(2.4, 578).low(350.0).struck(0.05, 0.3), 0.7)
+}
+
 /// One syllable of someone's talk.
 fn syllable(hz: f32, mouths: (Mouth, Mouth), seed: u64) -> Tape {
     Tape::voice(0.2, move |t| hz * (1.06 - 0.5 * t), mouths, 0.25, seed).shaped(|t| hump(t, 0.2))

@@ -74,6 +74,9 @@ const UNDERFOOT_SALT: u64 = 0x7761_7272_656e;
 /// The most of the animals out that may be small ones, so that they leave
 /// room for the rest.
 const UNDERFOOT_SHARE: f64 = 0.35;
+/// How long a day and a year are, in seconds and in days.
+const SECONDS_PER_DAY: f64 = 86_400.0;
+const YEAR_DAYS: f64 = 365.2425;
 /// How many patches small animals may have in a cell.
 const PATCHES: u8 = 3;
 
@@ -136,7 +139,7 @@ fn plan_of(species: Species) -> BodyPlan {
     if species.flies() {
         BodyPlan::bird(size, mass)
     } else {
-        // Nothing hits a dolphin: it dives.
+        // Nothing hits what swims: it dives.
         BodyPlan::four_legged(size, LEGS_SHARE, mass)
     }
 }
@@ -153,6 +156,9 @@ fn figure_of(species: Species) -> StandIn {
         Species::Deer => StandIn::Deer,
         Species::Coyote => StandIn::Coyote,
         Species::Rabbit => StandIn::Rabbit,
+        Species::GrayWhale => StandIn::Whale,
+        Species::SeaLion => StandIn::SeaLion,
+        Species::WhiteShark => StandIn::Shark,
         _ => StandIn::Bird,
     }
 }
@@ -324,13 +330,13 @@ fn spot_of(cell: Haunt, rng: &mut SeededRng) -> Geodetic {
     Geodetic::from_degrees(latitude, longitude, 0.0)
 }
 
-/// What a spot is, and the height of the ground or the sea there, once
-/// the ground around it has arrived.
-fn habitat_at(ground: &GroundTiles, spot: Geodetic, sea_m: f64) -> Option<(Habitat, f64)> {
+/// What a spot is, the height of the ground or the sea there and how deep the
+/// sea is, once the ground around it has arrived.
+fn habitat_at(ground: &GroundTiles, spot: Geodetic, sea_m: f64) -> Option<(Habitat, f64, f64)> {
     let height = ground.height_m(spot.latitude_rad, spot.longitude_rad)?;
     let is_sea = |height: f64| height < sea_m - SEA_DEPTH_M;
     if is_sea(height) {
-        return Some((Habitat::Sea, sea_m));
+        return Some((Habitat::Sea, sea_m, sea_m - height));
     }
     let frame = LocalFrame::at(spot);
     let near_sea = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
@@ -346,7 +352,7 @@ fn habitat_at(ground: &GroundTiles, spot: Geodetic, sea_m: f64) -> Option<(Habit
                 .is_some_and(is_sea)
         });
     if near_sea {
-        return Some((Habitat::Shore, height));
+        return Some((Habitat::Shore, height, 0.0));
     }
     let in_town = ground.built_tiles().any(|tile| {
         let bounds = tile.id.bounds();
@@ -362,6 +368,7 @@ fn habitat_at(ground: &GroundTiles, spot: Geodetic, sea_m: f64) -> Option<(Habit
             Habitat::Hills
         },
         height,
+        0.0,
     ))
 }
 
@@ -405,9 +412,14 @@ impl PlayServer {
                 .map(|player| player.to_ecef().distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        let days = self.world_time(seconds).unix_seconds / SECONDS_PER_DAY;
+        let day_of_year = days.rem_euclid(YEAR_DAYS);
         let plenty: BTreeMap<Species, f64> = Species::ALL
             .into_iter()
-            .map(|species| (species, self.plenty_of(species)))
+            .map(|species| {
+                let there_are = self.plenty_of(species) * species.in_season(day_of_year);
+                (species, there_are)
+            })
             .collect();
         let out = |species: Species, share: f64| {
             let there_are = density * plenty.get(&species).copied().unwrap_or(1.0);
@@ -455,12 +467,15 @@ impl PlayServer {
             if nearest(spot.to_ecef()) > APPEAR_WITHIN_M {
                 continue;
             }
-            let Some((habitat, surface_m)) = habitat_at(&self.ground, spot, sea_m) else {
+            let Some((habitat, surface_m, depth_m)) = habitat_at(&self.ground, spot, sea_m) else {
                 continue;
             };
             let underfoot = cell.2 > 0;
             let living: Vec<Species> = Species::living_in(habitat)
                 .filter(|species| species.is_underfoot() == underfoot)
+                .filter(|species| species.needs_depth_m() <= depth_m)
+                .filter(|species| species.in_season(day_of_year) > 0.0)
+                .flat_map(|species| std::iter::repeat_n(species, species.commonness()))
                 .collect();
             let Some(&species) = living.get(rng.index(living.len().max(1))) else {
                 continue;
@@ -680,6 +695,13 @@ impl PlayServer {
                 }
                 if species.walks() && ground.is_some_and(|ground| ground < sea_m) {
                     animal.turn_along(unit.frame.direction_to_local(way * -1.0), false);
+                    stopped = true;
+                }
+                let shoals_m = sea_m - species.needs_depth_m();
+                if species.swims() && ground.is_some_and(|ground| ground > shoals_m) {
+                    // Back to the deeper water it came from.
+                    let back = DVec3::new(-animal.position.x, 0.0, -animal.position.z);
+                    animal.turn_along(back.normalize_or(DVec3::X), false);
                     stopped = true;
                 }
                 if stopped {

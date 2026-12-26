@@ -1,9 +1,11 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::flora::Land;
+use crate::earth::glow::GlowLayer;
 use crate::earth::hearing::Surroundings;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::photo::{Asked, Photo};
+use crate::earth::spouts::SpoutLayer;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
@@ -217,6 +219,8 @@ pub struct EarthViewer {
     clouds: CloudLayer,
     rain: RainLayer,
     wakes: WakeLayer,
+    spouts: SpoutLayer,
+    glow: GlowLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
@@ -469,6 +473,8 @@ impl EarthViewer {
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
+            spouts: SpoutLayer::default(),
+            glow: GlowLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             viewed_seconds: 0.0,
@@ -1736,8 +1742,12 @@ impl ClientModule for EarthViewer {
         self.rain.update(context.ports, eye, elapsed, weather);
         let sea = self.sea(context);
         context.ports.render.set_sea(sea);
+        let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.wakes
-            .update(context.ports, context.snapshot, eye, &sea, elapsed);
+            .update(context.ports, context.snapshot, eye, (&sea, glow), elapsed);
+        self.glow.update(context.ports, context.snapshot, eye, glow);
+        self.spouts
+            .update(context.ports, context.snapshot, eye, elapsed);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels

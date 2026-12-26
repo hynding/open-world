@@ -23,6 +23,8 @@ const WHITE_WATER_RED: f32 = 0.6;
 /// The colour of the sea that shows between the foam of white water, as
 /// linear red, green, blue and alpha.
 const BETWEEN: [f32; 4] = [0.05, 0.16, 0.18, 1.0];
+/// How far over a wave the light of its foam lies, as a share of its height.
+const GLOW_OVER: f32 = 0.012;
 /// How many rows there are from one place of the profile to the next.
 const ROWS_BETWEEN: usize = 3;
 /// The seed of the unevenness, which is the same for every wave.
@@ -66,6 +68,20 @@ fn finer() -> Vec<(f32, f32, f32, f32)> {
     }
     rows.extend(PROFILE.last());
     rows
+}
+
+/// The foam of the same wave alone, as light of a colour over it: each place is
+/// as opaque as it is white.
+pub(crate) fn breaker_glow_mesh(water: [f32; 4], light: [f32; 3]) -> MeshData {
+    let mut mesh = breaker_mesh(water);
+    let [r, g, b] = light;
+    for (color, position) in mesh.colors.iter_mut().zip(&mut mesh.positions) {
+        let white = (color[0] / FOAM[0]).clamp(0.0, 1.0);
+        *color = [r, g, b, white * white];
+        // Just over the water it lies on.
+        position[1] += GLOW_OVER;
+    }
+    mesh
 }
 
 /// A wave one metre long, high and thick round the origin that comes

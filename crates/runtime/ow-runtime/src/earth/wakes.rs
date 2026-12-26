@@ -1,4 +1,4 @@
-//! The white water boats leave behind them.
+//! The white water boats leave behind them, and animals that come up.
 //!
 //! Every boat near the eye that is under way throws up flecks of foam: a
 //! churned trail from its stern, and a line from each side of its bow that
@@ -40,6 +40,8 @@ const BEHIND: usize = 28;
 /// The most flecks one boat has, and the most sets it leaves in one frame.
 const FLECKS: usize = 1_600;
 const SETS_IN_FRAME: usize = 40;
+/// How large the foam of an animal is, against its body.
+const SWIMMER_FOAM: f32 = 0.35;
 /// How long a fleck of the trail and one of the lines from the bow last, in
 /// seconds.
 const TRAIL_S: f32 = 6.0;
@@ -56,6 +58,10 @@ const OVER_M: f64 = 0.03;
 const BIAS_FRACTION: f32 = 0.004;
 /// The colour of foam, as linear red, green, blue and alpha.
 const FOAM: [f32; 4] = [0.93, 0.96, 0.97, 1.0];
+/// The light of the brightest glowing tide, as linear red, green and blue, and
+/// how many steps there are up to it.
+pub(super) const GLOW: [f32; 3] = [0.02, 0.36, 0.72];
+pub(super) const GLOW_STEPS: u8 = 6;
 /// How many corners a fleck has.
 const CORNERS: u32 = 8;
 
@@ -100,7 +106,8 @@ struct Wake {
 pub(crate) struct WakeLayer {
     wakes: BTreeMap<NetId, Wake>,
     trains: Vec<SwellTrain>,
-    material: Option<MaterialHandle>,
+    /// The foam's material for each step of how it glows.
+    materials: BTreeMap<u8, MaterialHandle>,
 }
 
 /// A boat as its wake sees it.
@@ -111,8 +118,15 @@ struct Hull {
     size: Vec3,
 }
 
-/// The boats of `snapshot` that are in the water near `eye`, nearest first.
-fn hulls(snapshot: &Snapshot, eye: DVec3) -> Vec<Hull> {
+/// The step a glow from 0 to 1 is drawn at.
+pub(super) fn glow_step(glow: f32) -> u8 {
+    (glow.clamp(0.0, 1.0) * f32::from(GLOW_STEPS)).round() as u8
+}
+
+/// The boats of `snapshot` that are in the water near `eye`, and the animals
+/// that break its surface, nearest first. Where the sea `glows` people who swim
+/// are among them.
+fn hulls(snapshot: &Snapshot, eye: DVec3, glows: bool) -> Vec<Hull> {
     let mut near: Vec<(f64, Hull)> = snapshot
         .entities
         .iter()
@@ -131,6 +145,31 @@ fn hulls(snapshot: &Snapshot, eye: DVec3) -> Vec<Hull> {
             )),
             _ => None,
         })
+        .chain(snapshot.entities.iter().filter_map(|entity| {
+            let Appearance::Figure { kind, size, .. } = entity.appearance else {
+                return None;
+            };
+            let swims = match kind {
+                StandIn::Dolphin | StandIn::Whale | StandIn::SeaLion | StandIn::Shark => true,
+                // People stir up little foam, but enough to glow.
+                StandIn::Swimming => glows,
+                _ => false,
+            };
+            if !swims {
+                return None;
+            }
+            // Only while some of it is out of the water.
+            let at = entity.transform.translation;
+            let under_m = -Geodetic::from_ecef(at).height_m;
+            (under_m < f64::from(size.y)).then_some((
+                at.distance(eye),
+                Hull {
+                    id: entity.id,
+                    at: entity.transform,
+                    size: size * SWIMMER_FOAM,
+                },
+            ))
+        }))
         .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
         .filter(|(_, hull)| {
             Geodetic::from_ecef(hull.at.translation).height_m.abs() < AFLOAT_WITHIN_M
@@ -285,13 +324,14 @@ impl Wake {
 
 impl WakeLayer {
     /// Moves the wakes of the boats in `snapshot` near `eye` on by `dt`
-    /// seconds and draws them on the sea `sea` says there is.
+    /// seconds and draws them on the sea `sea` says there is, which glows where
+    /// it is stirred by `glow`, from 0 to 1.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
         snapshot: &Snapshot,
         eye: DVec3,
-        sea: &SeaDesc,
+        (sea, glow): (&SeaDesc, f32),
         dt: f64,
     ) {
         let render = ports.render.as_mut();
@@ -299,7 +339,7 @@ impl WakeLayer {
         for wake in self.wakes.values_mut() {
             wake.ages(dt);
         }
-        let hulls = hulls(snapshot, eye);
+        let hulls = hulls(snapshot, eye, glow_step(glow) > 0);
         for hull in &hulls {
             self.wakes
                 .entry(hull.id)
@@ -329,18 +369,24 @@ impl WakeLayer {
             };
             let middle = LocalFrame::at(Geodetic::from_ecef(newest.at));
             let mesh = wake.mesh(&middle, &ocean, sea.seconds);
-            let material = match self.material {
-                Some(material) => material,
+            let step = glow_step(glow);
+            let material = match self.materials.get(&step) {
+                Some(material) => *material,
                 None => {
+                    let share = f32::from(step) / f32::from(GLOW_STEPS);
+                    let [r, g, b] = GLOW.map(|channel| channel * share);
+                    // Light needs none, so foam that glows is seen in the dark.
+                    let glows = step > 0;
                     let Ok(material) = render.create_material(MaterialDesc {
-                        base_color: FOAM,
+                        base_color: if glows { [r, g, b, 1.0] } else { FOAM },
+                        unlit: glows,
                         roughness: 1.0,
                         depth_bias_fraction: BIAS_FRACTION,
                         ..MaterialDesc::default()
                     }) else {
                         return;
                     };
-                    self.material = Some(material);
+                    self.materials.insert(step, material);
                     material
                 }
             };
@@ -403,7 +449,7 @@ mod tests {
         let mut goes = |layer: &mut WakeLayer, along_m: f64| {
             let snapshot = at_sea(along_m);
             let eye = snapshot.entities[0].transform.translation;
-            layer.update(&mut ports, &snapshot, eye, &sea, 0.1);
+            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0), 0.1);
         };
         // Lying still, it leaves none.
         for _ in 0..10 {
