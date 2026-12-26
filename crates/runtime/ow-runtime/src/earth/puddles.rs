@@ -9,7 +9,6 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
-    Ripple,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -42,10 +41,8 @@ const DEPTH_BIAS_FRACTION: f32 = 0.005;
 /// deep as it gets, as a share.
 const CORNERS: u32 = 22;
 const DEEP_WITHIN: f64 = 0.8;
-/// The colour of water lying on asphalt, and how much of the ground it hides, and how
-/// rough it is.
-const WATER: [f32; 4] = [0.012, 0.014, 0.016, 0.82];
-const ROUGHNESS: f32 = 0.045;
+/// How much of the ground dark water hides where nothing is mirrored in it.
+const HIDES: f64 = 0.45;
 /// How much of the sky water mirrors to an eye straight above it, and how fast that
 /// grows as the eye looks along it: Schlick's account of it.
 const MIRRORS_LEAST: f64 = 0.02;
@@ -53,23 +50,11 @@ const MIRRORS_POWER: i32 = 5;
 /// The most of the ground that the mirrored sky hides, and the share of it that is left
 /// while rain ruffles the water.
 const MIRRORS_MOST: f64 = 0.8;
-const MIRRORS_RUFFLED: f64 = 0.75;
-/// How much higher than the water its mirroring is drawn, in metres, and how much
-/// nearer the eye it is taken to be.
-const MIRROR_UP_M: f64 = 0.004;
-const MIRROR_BIAS_FRACTION: f32 = 0.0055;
+const MIRRORS_RUFFLED: f64 = 0.55;
 /// How far the eye goes before the mirroring is worked out again, in metres, and how
 /// many steps of brightness the sky changes in.
 const EYE_STEP_M: f64 = 1.0;
 const SKY_STEPS: f32 = 48.0;
-/// The rings that rain makes: turns in a metre east and south, how steep, and how long
-/// each takes, in seconds.
-const RINGS: [([f32; 2], f32, f32); 4] = [
-    ([3.1, 1.2], 0.07, 0.31),
-    ([-1.6, 3.4], 0.06, 0.27),
-    ([-3.9, -2.2], 0.05, 0.23),
-    ([2.0, -4.4], 0.05, 0.21),
-];
 /// Rain harder than this ruffles them, in millimetres an hour.
 const RUFFLED_FROM_MM_H: f64 = 0.1;
 /// How many new squares are looked at in a frame.
@@ -110,10 +95,8 @@ struct Hollow {
 #[derive(Debug, Default)]
 pub(crate) struct PuddleLayer {
     squares: BTreeMap<Square, Option<Hollow>>,
-    /// The material of still water, of water in the rain, and of the sky in them.
-    materials: Option<[MaterialHandle; 3]>,
-    /// The water, and the sky mirrored in it.
-    drawn: Vec<(MeshHandle, InstanceHandle)>,
+    material: Option<MaterialHandle>,
+    drawn: Option<(MeshHandle, InstanceHandle)>,
     /// What was drawn: how many hollows were known, how wet it was in steps, whether it
     /// rained, where the eye was, and how bright the sky was in steps.
     shown: Option<(usize, u32, bool, EyeStep, [u32; 3])>,
@@ -257,7 +240,7 @@ impl PuddleLayer {
     }
 
     fn erase(&mut self, render: &mut dyn RenderPort) {
-        for (mesh, instance) in self.drawn.drain(..) {
+        if let Some((mesh, instance)) = self.drawn.take() {
             let _ = render.despawn_instance(instance);
             let _ = render.destroy_mesh(mesh);
         }
@@ -265,41 +248,20 @@ impl PuddleLayer {
         self.count = 0;
     }
 
-    fn water(&mut self, render: &mut dyn RenderPort) -> Option<[MaterialHandle; 3]> {
-        if self.materials.is_none() {
-            let still = MaterialDesc {
-                roughness: ROUGHNESS,
+    /// What puddles are made of. They bring the sky they mirror in their own colours, so
+    /// no light falls on them.
+    fn water(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
+        if self.material.is_none() {
+            let water = MaterialDesc {
+                unlit: true,
                 double_sided: true,
                 alpha_blend: true,
                 depth_bias_fraction: DEPTH_BIAS_FRACTION,
                 ..MaterialDesc::default()
             };
-            let in_rain = MaterialDesc {
-                ripples: RINGS
-                    .iter()
-                    .zip(0_u8..)
-                    .map(|((turns, steepness, period_s), index)| Ripple {
-                        turns: *turns,
-                        steepness: *steepness,
-                        period_s: *period_s,
-                        phase_rad: f32::from(index),
-                    })
-                    .collect(),
-                ..still.clone()
-            };
-            let mirror = MaterialDesc {
-                unlit: true,
-                double_sided: true,
-                alpha_blend: true,
-                depth_bias_fraction: MIRROR_BIAS_FRACTION,
-                ..MaterialDesc::default()
-            };
-            let still = render.create_material(still).ok()?;
-            let in_rain = render.create_material(in_rain).ok()?;
-            let mirror = render.create_material(mirror).ok()?;
-            self.materials = Some([still, in_rain, mirror]);
+            self.material = render.create_material(water).ok();
         }
-        self.materials
+        self.material
     }
 
     /// Draws every hollow there is water in, with the sky in it as `sees` has it: from
@@ -322,46 +284,41 @@ impl PuddleLayer {
         let frame = LocalFrame::at(Geodetic::from_ecef(first.at));
         let (eye, sky) = (frame.to_local(sees.0), sees.1);
         let left = if is_ruffled { MIRRORS_RUFFLED } else { 1.0 };
-        let (mut water, mut mirror) = (MeshData::default(), MeshData::default());
+        let mut mesh = MeshData::default();
         for hollow in &hollows {
             let full = fullness(hollow, wetness);
-            let [red, green, blue, hides] = WATER;
-            let deep = hides * (0.5 + 0.5 * full as f32);
-            push_puddle(&mut water, &frame, hollow, (full, LIES_M), &|_| {
-                [red, green, blue, deep]
+            // A shallow one hides less.
+            let dark = HIDES * (0.5 + 0.5 * full);
+            push_puddle(&mut mesh, &frame, hollow, full, &|at| {
+                let mirrors = (mirrored(eye - at) * left).min(MIRRORS_MOST);
+                let hides = 1.0 - (1.0 - dark) * (1.0 - mirrors);
+                let bright = (mirrors / hides) as f32;
+                [
+                    sky[0] * bright,
+                    sky[1] * bright,
+                    sky[2] * bright,
+                    hides as f32,
+                ]
             });
-            push_puddle(
-                &mut mirror,
-                &frame,
-                hollow,
-                (full, LIES_M + MIRROR_UP_M),
-                &|at| {
-                    let hides = (mirrored(eye - at) * left).min(MIRRORS_MOST) as f32;
-                    [sky[0], sky[1], sky[2], hides]
-                },
-            );
         }
         let count = hollows.len();
-        let Some([still, in_rain, sky_in_it]) = self.water(render) else {
+        let Some(material) = self.water(render) else {
+            return;
+        };
+        let Ok(mesh) = render.create_mesh(mesh) else {
             return;
         };
         let at =
             Transform::from_translation(frame.origin).with_rotation(frame.orientation().as_quat());
-        let looks = if is_ruffled { in_rain } else { still };
-        for (mesh, material) in [(water, looks), (mirror, sky_in_it)] {
-            let Ok(mesh) = render.create_mesh(mesh) else {
-                return;
-            };
-            let mut instance = InstanceDesc::new(mesh, material, at);
-            instance.casts_shadows = false;
-            match render.spawn_instance(instance) {
-                Ok(instance) => {
-                    self.drawn.push((mesh, instance));
-                    self.count = count;
-                }
-                Err(_) => {
-                    let _ = render.destroy_mesh(mesh);
-                }
+        let mut instance = InstanceDesc::new(mesh, material, at);
+        instance.casts_shadows = false;
+        match render.spawn_instance(instance) {
+            Ok(instance) => {
+                self.drawn = Some((mesh, instance));
+                self.count = count;
+            }
+            Err(_) => {
+                let _ = render.destroy_mesh(mesh);
             }
         }
     }
@@ -374,19 +331,18 @@ fn mirrored(to_eye: DVec3) -> f64 {
     MIRRORS_LEAST + (1.0 - MIRRORS_LEAST) * (1.0 - steep).powi(MIRRORS_POWER)
 }
 
-/// Adds the water in one hollow, as `full` as that from 0 to 1 and `lies_m` metres over
-/// the ground, to a mesh that lies in `frame`. `paint` gives the colour of the water at a
+/// Adds the water in one hollow, as `full` as that from 0 to 1, to a mesh that lies in `frame`. `paint` gives the colour of the water at a
 /// place in that frame, linear, and how much of the ground it hides; at the edge it
 /// hides nothing.
 fn push_puddle(
     mesh: &mut MeshData,
     frame: &LocalFrame,
     hollow: &Hollow,
-    (full, lies_m): (f64, f64),
+    full: f64,
     paint: &dyn Fn(DVec3) -> [f32; 4],
 ) {
     let base = mesh.positions.len() as u32;
-    let middle = frame.to_local(hollow.at) + DVec3::new(0.0, lies_m, 0.0);
+    let middle = frame.to_local(hollow.at) + DVec3::new(0.0, LIES_M, 0.0);
     let mut vertex = |aside: (f64, f64), is_edge: bool| {
         let place = middle + DVec3::new(aside.0, 0.0, aside.1);
         let at: Vec3 = place.as_vec3();
@@ -485,7 +441,7 @@ mod tests {
         };
         let mut mesh = MeshData::default();
         let frame = LocalFrame::at(place);
-        push_puddle(&mut mesh, &frame, &hollow, (1.0, LIES_M), &|_| WATER);
+        push_puddle(&mut mesh, &frame, &hollow, 1.0, &|_| [0.5; 4]);
         assert_eq!(mesh.validate(), Ok(()));
         for [a, b, c] in mesh.indices.as_chunks::<3>().0 {
             let at = |index: &u32| Vec3::from_array(mesh.positions[*index as usize]);
