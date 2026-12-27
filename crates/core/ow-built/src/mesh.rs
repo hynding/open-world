@@ -1256,7 +1256,7 @@ pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> B
     mesh
 }
 
-fn road_color(kind: RoadKind) -> [u8; 3] {
+pub(crate) fn road_color(kind: RoadKind) -> [u8; 3] {
     match kind {
         RoadKind::Motorway => [92, 92, 96],
         RoadKind::Major => [100, 100, 104],

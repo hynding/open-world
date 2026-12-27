@@ -6,7 +6,9 @@
 
 use crate::bridge::add_drawn_bridges;
 use crate::lights::within_of_stretch;
-use crate::mesh::{BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, roads_mesh, variation};
+use crate::mesh::{
+    BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
+};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use crate::worn::{gutters, worn};
 use ow_geo::{Geodetic, LocalFrame};
@@ -48,6 +50,8 @@ const OVER_OR_UNDER_M: f64 = 2.5;
 /// How often along a road it is asked whether anything is in the way, in
 /// metres.
 const STEP_M: f64 = 1.0;
+/// How far within the edge of a greater road a lesser one goes on, in metres.
+const INTO_GREATER_M: f64 = 0.3;
 /// The shortest stretch of anything that is drawn, in metres.
 const SHORTEST_M: f64 = 0.8;
 /// The side of a square of the plan that lists what is in it, in metres.
@@ -280,8 +284,9 @@ pub(crate) type Plan = (f64, f64);
 
 /// A straight stretch of road.
 struct Stretch {
-    /// The number of its road.
+    /// The number of its road, and what that gives way to.
     road: usize,
+    rank: Option<u8>,
     from: Plan,
     to: Plan,
     /// Half its width, in metres.
@@ -381,6 +386,7 @@ impl InTheWay {
                     let here = found.roads.entry(square).or_default();
                     here.push(Stretch {
                         road: number,
+                        rank: rank(road.kind),
                         from: *a,
                         to: *b,
                         half_m,
@@ -439,6 +445,18 @@ impl InTheWay {
 }
 
 impl InTheWay {
+    /// Whether a place on a road, and so many metres high, is on one of a kind it gives way
+    /// to.
+    fn is_on_greater(&self, (at, height_m): (Plan, f64), own_rank: u8) -> bool {
+        self.roads.get(&square(at)).is_some_and(|roads| {
+            roads.iter().any(|other| {
+                other.rank.is_some_and(|rank| rank < own_rank)
+                    && (other.height_m - height_m).abs() < OVER_OR_UNDER_M
+                    && other.is_near(at, -INTO_GREATER_M)
+            })
+        })
+    }
+
     /// Whether a place is at least `clear_m` metres from the edge of every
     /// road but `own`, however high.
     pub(crate) fn clear_below(&self, at: Plan, own: usize, clear_m: f64) -> bool {
@@ -559,6 +577,39 @@ impl Laid {
         Some((at, point.height_m))
     }
 
+    /// The stretches of a road that are not wholly within one it gives way to, from one place
+    /// along it to another in metres.
+    fn not_under_greater(&self, half_m: f64, own_rank: u8, way: &InTheWay) -> Vec<(f64, f64)> {
+        let length_m = self.length_m();
+        let steps = (length_m / STEP_M).ceil().max(1.0) as u32;
+        let along = |step: u32| length_m * f64::from(step) / f64::from(steps);
+        let is_under = |step: u32| {
+            self.at(along(step)).is_some_and(|point| {
+                [half_m, 0.0, -half_m].iter().all(|out_m| {
+                    let at = (
+                        point.at.0 + point.left.0 * out_m,
+                        point.at.1 + point.left.1 * out_m,
+                    );
+                    way.is_on_greater((at, point.height_m), own_rank)
+                })
+            })
+        };
+        let mut found: Vec<(f64, f64)> = Vec::new();
+        let mut was_under = is_under(0);
+        for step in 1..=steps {
+            let under = is_under(step);
+            // A piece that is in the other road at one end reaches that far into it.
+            if !(under && was_under) {
+                match found.last_mut() {
+                    Some((_, to_m)) if *to_m >= along(step - 1) => *to_m = along(step),
+                    _ => found.push((along(step - 1), along(step))),
+                }
+            }
+            was_under = under;
+        }
+        found
+    }
+
     /// The stretches of the road, from and to in metres along it, where a
     /// strip has nothing in its way.
     fn clear_stretches(&self, strip: &Strip, own: usize, way: &InTheWay) -> Vec<(f64, f64)> {
@@ -600,6 +651,19 @@ impl Laid {
         }
         stretches.retain(|(from_m, to_m)| to_m - from_m >= SHORTEST_M);
         stretches
+    }
+}
+
+/// Which road for cars is laid whole where two cross: the one with the lesser number. `None`
+/// for what is not one.
+fn rank(kind: RoadKind) -> Option<u8> {
+    match kind {
+        RoadKind::Motorway | RoadKind::Runway => Some(0),
+        RoadKind::Major => Some(1),
+        RoadKind::Minor => Some(2),
+        RoadKind::Residential => Some(3),
+        RoadKind::Service => Some(4),
+        RoadKind::Path | RoadKind::Rail => None,
     }
 }
 
@@ -656,7 +720,12 @@ pub const SLAB_M: f32 = 1.5;
 /// `marks` are the ends of roads where cars stop. The tile does not say
 /// which those are: whoever runs the traffic does.
 pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
-    let mut mesh = roads_mesh(tile);
+    let mut mesh = if tile.id.level < PAINT_FROM_LEVEL {
+        roads_mesh(tile)
+    } else {
+        // These are laid with what is painted on them.
+        BuiltMesh::new(tile)
+    };
     add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
     if !mesh.uvs.is_empty() {
@@ -697,6 +766,12 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
             continue;
         }
         let half_m = f64::from(road.width_m) * 0.5;
+        if let Some(rank) = rank(road.kind) {
+            let surface = Strip::slab(half_m, -half_m, 0.0, road_color(road.kind));
+            for piece in laid.not_under_greater(half_m, rank, &way) {
+                lay(&surface, &laid, piece);
+            }
+        }
         for strip in strips(
             road.kind,
             half_m,
@@ -887,12 +962,11 @@ mod tests {
     /// The middles of the triangles of what is painted in a tile, in metres
     /// east and north of the middle of the street, with their colours.
     fn painted(tile: &BuiltTile, marks: &[RoadMark]) -> Vec<(Plan, [f32; 4])> {
-        let roads = roads_mesh(tile);
         let mesh = streets_mesh(tile, marks);
         let up = tile.id.bounds().center().up().as_vec3();
         assert_eq!(mesh.positions.len(), mesh.colors.len());
         assert_eq!(mesh.positions.len(), mesh.normals.len());
-        mesh.indices[roads.indices.len()..]
+        mesh.indices
             .chunks(3)
             .filter_map(|triangle| {
                 let [a, b, c] =
@@ -935,6 +1009,31 @@ mod tests {
             longest = longest.max(uv[0] - PAVED_FROM_U);
         }
         assert!(longest > SLAB_M * 10.0, "{longest}");
+    }
+
+    #[test]
+    fn a_lesser_road_ends_within_the_edge_of_a_greater_one() {
+        let mut tile = street();
+        tile.buildings.clear();
+        // A drive that begins on the line of the street and goes north from it.
+        let mut drive = tile.roads[0].clone();
+        drive.kind = RoadKind::Service;
+        drive.width_m = 4.0;
+        drive.points.truncate(2);
+        for (point, north_m) in drive.points.iter_mut().zip([0.0, 40.0]) {
+            point.point = GeoPoint::new(-118.4970, 34.0086 + north_m / 110_900.0);
+            point.height_m = 13.5;
+        }
+        tile.roads.push(drive);
+        let found = of(road_color(RoadKind::Service), &painted(&tile, &[]));
+        assert_eq!(found.len(), 2, "{found:?}");
+        // The nearest face has two of its corners at the near end and one 40 m away.
+        let nearest = (found[1].1.min(found[0].1) * 3.0 - 40.0) * 0.5;
+        // The edge is 4.5 m from the line.
+        assert!((3.0..4.4).contains(&nearest), "{nearest}");
+        // The greater one is laid whole.
+        let street = of(road_color(RoadKind::Residential), &painted(&tile, &[]));
+        assert!(street.len() == 4, "{street:?}");
     }
 
     #[test]
