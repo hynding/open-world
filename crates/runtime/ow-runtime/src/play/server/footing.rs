@@ -67,9 +67,9 @@ impl PlayServer {
     /// nobody knows where it is not paved, and it is taken to be.
     fn ground_under(&self, place: Geodetic) -> Ground {
         let roads = || self.ground.built_tiles().flat_map(|tile| &tile.roads);
-        let Some(ground_m) = self
-            .ground
-            .height_m(place.latitude_rad, place.longitude_rad)
+        let Some(ground_m) =
+            self.ground
+                .floor_m(place.latitude_rad, place.longitude_rad, place.height_m)
         else {
             return Ground::Paved;
         };

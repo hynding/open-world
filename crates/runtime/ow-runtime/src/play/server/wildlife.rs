@@ -165,6 +165,7 @@ fn figure_of(species: Species) -> StandIn {
         Species::Rabbit => StandIn::Rabbit,
         Species::Raccoon => StandIn::Raccoon,
         Species::Bobcat => StandIn::Bobcat,
+        Species::MountainLion => StandIn::MountainLion,
         Species::GrayWhale => StandIn::Whale,
         Species::SeaLion => StandIn::SeaLion,
         Species::WhiteShark => StandIn::Shark,
@@ -505,10 +506,8 @@ impl PlayServer {
                 continue;
             };
             // A draw of its own, so that all else stays where it was.
-            let species = match species.gives_way_to() {
-                Some((other, chance)) if cell_rng(cell).fork(1).next_f64() < chance => other,
-                _ => species,
-            };
+            let drawn = cell_rng(cell).fork(1).next_f64();
+            let species = species.gives_way_to(drawn).unwrap_or(species);
             if !out(species, share) {
                 continue;
             }

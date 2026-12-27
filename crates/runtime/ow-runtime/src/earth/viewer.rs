@@ -689,10 +689,18 @@ impl EarthViewer {
                 .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is in a room of a landmark,
-    /// of a shop or of a house with an open door.
+    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel.
+    fn in_tunnel(&self, eye: DVec3) -> bool {
+        let terrain = self.terrain.as_ref();
+        terrain.is_some_and(|terrain| terrain.is_in_tunnel(Geodetic::from_ecef(eye)))
+    }
+
+    /// Whether `eye`, in Earth-centred metres, is in a tunnel or in a room of a
+    /// landmark, of a shop or of a house with an open door.
     fn indoors(&self, eye: DVec3) -> bool {
-        self.landmarks.indoors(eye) || self.built.as_ref().is_some_and(|built| built.indoors(eye))
+        self.in_tunnel(eye)
+            || self.landmarks.indoors(eye)
+            || self.built.as_ref().is_some_and(|built| built.indoors(eye))
     }
 
     /// Moves the camera in the map view: the keys slide the map and change
@@ -1083,9 +1091,12 @@ impl EarthViewer {
         let Some(followed) = followed else {
             return false;
         };
+        let place = Geodetic::from_ecef(followed.transform.translation);
         let terrain = self.terrain.as_ref();
+        // To whoever is in a tunnel its roadway is the ground, and not the hill above.
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
-            terrain.and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad))
+            let near_m = place.height_m;
+            terrain.and_then(|terrain| terrain.ground_under_m(latitude_rad, longitude_rad, near_m))
         };
         // A train or a carousel turns whoever is on it.
         let turns = matches!(
@@ -1117,7 +1128,6 @@ impl EarthViewer {
             eye.height_m += travel_m * phase.sin();
             heading_rad += travel_m * SHAKE_TURN_RAD_PER_M * (phase * 1.7).sin();
         }
-        let place = Geodetic::from_ecef(followed.transform.translation);
         play.followed = Some(place);
         // A change is logged as it happens. The line says how far above the
         // ground the player is only when the fine ground there is drawn; a
@@ -1581,10 +1591,9 @@ impl EarthViewer {
     /// How far under `sea` the eye is, in metres, when it is.
     fn depth_of_eye_m(&self, sea: &SeaDesc) -> Option<f64> {
         let eye = Geodetic::from_ecef(self.camera.eye());
-        let ground = self
-            .terrain
-            .as_ref()
-            .and_then(|terrain| terrain.ground_height_m(eye.latitude_rad, eye.longitude_rad));
+        let ground = self.terrain.as_ref().and_then(|terrain| {
+            terrain.ground_under_m(eye.latitude_rad, eye.longitude_rad, eye.height_m)
+        });
         let swell = (f64::from(sea.swell_m), sea.seconds);
         deep::depth_m(eye, ground, &self.trains, self.sea_level_m, swell)
     }
@@ -1810,10 +1819,9 @@ impl ClientModule for EarthViewer {
             context.choose_server(usize::from(number));
         }
         let place = self.camera.pose().position;
-        let ground = self
-            .terrain
-            .as_ref()
-            .and_then(|terrain| terrain.ground_height_m(place.latitude_rad, place.longitude_rad));
+        let ground = self.terrain.as_ref().and_then(|terrain| {
+            terrain.ground_under_m(place.latitude_rad, place.longitude_rad, place.height_m)
+        });
 
         let tour_pose = self
             .config
@@ -2080,7 +2088,8 @@ impl ClientModule for EarthViewer {
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         self.clouds
             .update(context.ports, eye, elapsed, weather, &light);
-        self.rain.update(context.ports, eye, elapsed, weather);
+        let falling = weather.filter(|_| !self.in_tunnel(eye));
+        self.rain.update(context.ports, eye, elapsed, falling);
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.wakes.update(
             context.ports,
@@ -2193,7 +2202,9 @@ impl ClientModule for EarthViewer {
                 .play
                 .as_ref()
                 .map_or(Underfoot::Paving, |play| play.surroundings.underfoot());
-            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
+            let near_m = Geodetic::from_ecef(eye).height_m;
+            let ground_m =
+                |latitude, longitude| terrain.ground_under_m(latitude, longitude, near_m);
             for noise in context.noises {
                 if noise.kind == NoiseKind::Blast {
                     self.marks
@@ -2210,10 +2221,9 @@ impl ClientModule for EarthViewer {
                 (context.status, context.snapshot),
                 underfoot,
                 elapsed,
-                (
-                    &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
-                    &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
-                ),
+                (&ground_m, &|at| {
+                    self.built.as_ref().is_some_and(|built| built.is_paved(at))
+                }),
             );
             self.puddles.update(
                 context.ports,
@@ -2223,7 +2233,13 @@ impl ClientModule for EarthViewer {
                     (now.wetness, now.rain_mm_h, light.haze_color)
                 }),
                 (
-                    &|latitude, longitude| terrain.ground_height_m(latitude, longitude),
+                    // The road under a hill is no reason for a puddle on the hill.
+                    &|latitude, longitude| {
+                        let deep = Geodetic::new(latitude, longitude, f64::NEG_INFINITY);
+                        let is_over = terrain.is_in_tunnel(deep);
+                        let height_m = terrain.ground_height_m(latitude, longitude);
+                        height_m.filter(|_| !is_over)
+                    },
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
                 ),
             );
@@ -2304,6 +2320,7 @@ impl ClientModule for EarthViewer {
             Lit {
                 built: self.built.as_mut(),
                 landmarks: &self.landmarks,
+                tunnels: self.terrain.as_ref(),
                 stages: &stages,
             },
             eye,

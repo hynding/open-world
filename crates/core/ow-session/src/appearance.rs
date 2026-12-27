@@ -239,11 +239,13 @@ pub enum StandIn {
     /// Water that falls out of one. The origin is where it comes down, and its height is
     /// how far it falls.
     FallingWater,
+    /// A mountain lion, measured as a deer is, with its tail in its length.
+    MountainLion,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 77] = [
+    pub const ALL: [Self; 78] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -321,6 +323,7 @@ impl StandIn {
         Self::Horse,
         Self::Bucket,
         Self::FallingWater,
+        Self::MountainLion,
     ];
 }
 

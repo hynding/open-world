@@ -10,7 +10,7 @@ use crate::fire_engine_mesh::push_fire_engine;
 use crate::helicopter_mesh::push_helicopter;
 use crate::horse_mesh::push_horse;
 use crate::jet_ski_mesh::push_jet_ski;
-use crate::night_mesh::{push_bobcat, push_raccoon};
+use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
 use crate::plane_mesh::push_plane;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
@@ -1095,6 +1095,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Horse => push_horse(&mut mesh, size, floor, color),
         StandIn::Raccoon => push_raccoon(&mut mesh, size, floor, color),
         StandIn::Bobcat => push_bobcat(&mut mesh, size, floor, color),
+        StandIn::MountainLion => push_mountain_lion(&mut mesh, size, floor, color),
         StandIn::Rabbit => {
             // A round back, a head held low, long ears laid back and a white
             // scut.
@@ -1336,6 +1337,7 @@ mod figure_tests {
             (StandIn::Rabbit, Vec3::new(0.13, 0.24, 0.34), 0.0, 1.0),
             (StandIn::Raccoon, Vec3::new(0.24, 0.34, 0.85), 0.0, 1.0),
             (StandIn::Bobcat, Vec3::new(0.24, 0.6, 0.85), 0.0, 1.0),
+            (StandIn::MountainLion, Vec3::new(0.36, 0.95, 2.1), 0.0, 1.0),
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),

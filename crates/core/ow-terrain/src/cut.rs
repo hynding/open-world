@@ -1,4 +1,4 @@
-//! Cutting the openings of pools and ponds out of the ground.
+//! Cutting the openings of pools, ponds and cuttings out of the ground.
 
 use crate::basin::Site;
 use crate::{TerrainMesh, TerrainTile};
@@ -84,10 +84,11 @@ fn apart(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]
 }
 
-/// Takes the ground out of a tile's mesh where its pools and ponds are. What is left of a
+/// Takes the ground out of a tile's mesh where its pools and ponds are and where the ends
+/// of its tunnels are open above. What is left of a
 /// triangle lies as the triangle did.
 pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
-    if tile.basins().is_empty() {
+    if tile.basins().is_empty() && tile.bores().is_empty() {
         return;
     }
     let site = Site::of(tile.id());
@@ -103,6 +104,11 @@ pub(crate) fn cut_openings(mesh: &mut TerrainMesh, tile: &TerrainTile) {
         }
     }
     let whole = site.reach();
+    for corners in tile.bores().iter().flat_map(|bore| bore.openings(&site)) {
+        if signed_area_m2(&corners) > LEAST_M2 {
+            openings.push((corners, reach(&corners)));
+        }
+    }
     openings.retain(|(_, extent)| !apart(extent, &whole));
     let mut indices = Vec::with_capacity(mesh.indices.len());
     let mut made: HashMap<[u64; 2], u32> = HashMap::new();

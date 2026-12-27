@@ -1,5 +1,6 @@
 //! Pools, fountains and ponds: openings in the ground that hold still water.
 
+use crate::bore::add_bore;
 use crate::{TerrainTile, TerrainTileError};
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::DVec3;
@@ -340,7 +341,8 @@ impl Basin {
     }
 }
 
-/// The floors, sides and rims of the pools and ponds of a tile, and their water.
+/// The floors, sides and rims of the pools and ponds of a tile and their water, and its
+/// tunnels.
 ///
 /// Positions are metres from `center` in the Earth-centred frame's orientation, as in a
 /// [`crate::TerrainMesh`].
@@ -373,7 +375,7 @@ pub struct BasinPart {
 }
 
 /// A part being made.
-struct Maker<'a> {
+pub(crate) struct Maker<'a> {
     site: &'a Site,
     center: DVec3,
     part: &'a mut BasinPart,
@@ -385,7 +387,7 @@ impl Maker<'_> {
     }
 
     /// Adds a flat piece with four corners, counter-clockwise from the side it faces.
-    fn quad(&mut self, corners: [(At, f64); 4], color: [f32; 4]) {
+    pub(crate) fn quad(&mut self, corners: [(At, f64); 4], color: [f32; 4]) {
         let places = corners.map(|(at, _)| at);
         let points = corners.map(|corner| self.point(corner));
         let [a, b, c, d] = points;
@@ -494,17 +496,29 @@ fn add_solid(maker: &mut Maker<'_>, basin: &Basin, inner: &[At], outer: &[At]) {
     }
 }
 
-/// Builds the pools and ponds whose first corner lies in a tile, or `None` if there are
-/// none.
+/// Builds the pools, ponds and tunnels whose first corner lies in a tile, or `None` if
+/// there are none.
 pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
     let site = Site::of(tile.id());
     let is_here = |basin: &&Basin| basin.begins_here();
     let mut basins = tile.basins().iter().filter(is_here).peekable();
-    let first = basins.peek()?;
-    let corner = first.corners.first()?;
-    let center = site
-        .place(site.at(corner.u, corner.v), first.level_m)
-        .to_ecef();
+    let mut bores = tile
+        .bores()
+        .iter()
+        .filter(|bore| bore.begins_here())
+        .peekable();
+    let (at, height_m) = match (basins.peek(), bores.peek()) {
+        (Some(basin), _) => {
+            let corner = basin.corners.first()?;
+            (site.at(corner.u, corner.v), basin.level_m)
+        }
+        (None, Some(bore)) => {
+            let section = bore.sections.first()?;
+            (site.at(section.left[0], section.left[1]), section.floor_m)
+        }
+        (None, None) => return None,
+    };
+    let center = site.place(at, height_m).to_ecef();
     let mut mesh = BasinMesh {
         center,
         ..BasinMesh::default()
@@ -532,6 +546,14 @@ pub fn build_basin_mesh(tile: &TerrainTile) -> Option<BasinMesh> {
             &mut mesh.murky
         };
         maker(water).level(&inner, basin.level_m, [1.0; 4]);
+    }
+    for bore in bores {
+        let mut maker = Maker {
+            site: &site,
+            center,
+            part: &mut mesh.solid,
+        };
+        add_bore(&mut maker, bore, &site);
     }
     (!mesh.solid.indices.is_empty()).then_some(mesh)
 }

@@ -63,6 +63,9 @@ pub enum Species {
     Raccoon,
     /// A bobcat: on its own on the hills, where a coyote might be instead.
     Bobcat,
+    /// A mountain lion: hardly ever there, on its own on the hills in the dark, and gone
+    /// before anyone is near.
+    MountainLion,
 }
 
 /// How a species leaps out of the water.
@@ -89,7 +92,7 @@ const COMES_DAYS: f64 = 14.0;
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 13] = [
+    pub const ALL: [Species; 14] = [
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -103,6 +106,7 @@ impl Species {
         Species::WhiteShark,
         Species::Raccoon,
         Species::Bobcat,
+        Species::MountainLion,
     ];
 
     /// The species' name.
@@ -121,6 +125,7 @@ impl Species {
             Species::WhiteShark => "young white shark",
             Species::Raccoon => "raccoon",
             Species::Bobcat => "bobcat",
+            Species::MountainLion => "mountain lion",
         }
     }
 
@@ -134,9 +139,12 @@ impl Species {
             | Species::SeaLion
             | Species::WhiteShark => Habitat::Sea,
             Species::Crow | Species::Raccoon => Habitat::Town,
-            Species::Hawk | Species::Deer | Species::Coyote | Species::Rabbit | Species::Bobcat => {
-                Habitat::Hills
-            }
+            Species::Hawk
+            | Species::Deer
+            | Species::Coyote
+            | Species::Rabbit
+            | Species::Bobcat
+            | Species::MountainLion => Habitat::Hills,
         }
     }
 
@@ -153,7 +161,12 @@ impl Species {
     pub fn walks(self) -> bool {
         matches!(
             self,
-            Species::Deer | Species::Coyote | Species::Rabbit | Species::Raccoon | Species::Bobcat
+            Species::Deer
+                | Species::Coyote
+                | Species::Rabbit
+                | Species::Raccoon
+                | Species::Bobcat
+                | Species::MountainLion
         )
     }
 
@@ -170,6 +183,7 @@ impl Species {
             Species::Rabbit => 9.0,
             Species::Raccoon => 5.0,
             Species::Bobcat => 12.0,
+            Species::MountainLion => 16.0,
             other => other.cruise_m_s() * 1.3,
         }
     }
@@ -185,6 +199,7 @@ impl Species {
             Species::WhiteShark => 7.0,
             Species::Raccoon => 5.0,
             Species::Bobcat => 26.0,
+            Species::MountainLion => 45.0,
             _ => 0.0,
         }
     }
@@ -205,6 +220,7 @@ impl Species {
             Species::WhiteShark => 150.0,
             Species::Raccoon => 7.0,
             Species::Bobcat => 9.0,
+            Species::MountainLion => 50.0,
         }
     }
 
@@ -224,6 +240,7 @@ impl Species {
             Species::WhiteShark => (1, 1),
             Species::Raccoon => (1, 4),
             Species::Bobcat => (1, 1),
+            Species::MountainLion => (1, 1),
         }
     }
 
@@ -243,6 +260,7 @@ impl Species {
             Species::WhiteShark => 1.4,
             Species::Raccoon => 0.6,
             Species::Bobcat => 1.3,
+            Species::MountainLion => 1.4,
         }
     }
 
@@ -262,7 +280,8 @@ impl Species {
             | Species::Coyote
             | Species::Rabbit
             | Species::Raccoon
-            | Species::Bobcat => (0.0, 0.1),
+            | Species::Bobcat
+            | Species::MountainLion => (0.0, 0.1),
         }
     }
 
@@ -283,6 +302,7 @@ impl Species {
             Species::WhiteShark => (1.1, 0.8, 2.4),
             Species::Raccoon => (0.24, 0.34, 0.85),
             Species::Bobcat => (0.24, 0.6, 0.85),
+            Species::MountainLion => (0.36, 0.95, 2.1),
         }
     }
 
@@ -302,6 +322,7 @@ impl Species {
             Species::WhiteShark => [0.2, 0.22, 0.24, 1.0],
             Species::Raccoon => [0.16, 0.15, 0.14, 1.0],
             Species::Bobcat => [0.4, 0.27, 0.16, 1.0],
+            Species::MountainLion => [0.42, 0.29, 0.17, 1.0],
         }
     }
 
@@ -322,6 +343,7 @@ impl Species {
             Species::WhiteShark => 110.0,
             Species::Raccoon => 18.0,
             Species::Bobcat => 90.0,
+            Species::MountainLion => 160.0,
         }
     }
 
@@ -358,6 +380,8 @@ impl Species {
             // Asleep up a tree or under a house all day.
             Species::Raccoon => 0.5 * (1.0 - day),
             Species::Bobcat => (0.15 + 0.6 * (bump(6.0, 2.0) + bump(19.5, 2.5))).min(1.0),
+            // It keeps out of sight as long as it is light.
+            Species::MountainLion => 0.05 + 0.75 * (1.0 - day),
         };
         let by_weather = if self.swims() {
             1.0
@@ -440,15 +464,20 @@ impl Species {
             Species::Pelican | Species::Dolphin => 3,
             Species::SeaLion => 2,
             // Only where a coyote might have been.
-            Species::Bobcat => 0,
+            Species::Bobcat | Species::MountainLion => 0,
             _ => 1,
         }
     }
 
     /// The species that is there in a coyote's place in some of the places it could
-    /// live, with the share of them.
-    pub fn gives_way_to(self) -> Option<(Species, f64)> {
-        (self == Species::Coyote).then_some((Species::Bobcat, 0.3))
+    /// live, for a number drawn evenly from 0 to 1 for the place. There are few bobcats
+    /// and hardly any mountain lions.
+    pub fn gives_way_to(self, drawn: f64) -> Option<Species> {
+        match self {
+            Species::Coyote if drawn < 0.3 => Some(Species::Bobcat),
+            Species::Coyote if drawn > 0.95 => Some(Species::MountainLion),
+            _ => None,
+        }
     }
 
     /// True for a small animal that keeps to a patch of its own, so that
@@ -494,10 +523,18 @@ mod tests {
         assert!(Species::Raccoon.presence(1.0, 0.0, 2.0) > 0.4);
         // A bobcat is never picked by itself, only in a coyote's place.
         assert_eq!(Species::Bobcat.commonness(), 0);
+        let there = |drawn: f64| Species::Coyote.gives_way_to(drawn);
+        assert_eq!(there(0.1), Some(Species::Bobcat));
+        assert_eq!(
+            (there(0.5), there(0.99)),
+            (None, Some(Species::MountainLion))
+        );
+        assert_eq!(Species::Deer.gives_way_to(0.1), None);
         for species in Species::ALL {
-            if let Some((other, share)) = species.gives_way_to() {
-                assert_eq!(species.habitat(), other.habitat());
-                assert!((0.0..1.0).contains(&share));
+            for drawn in [0.0, 0.99] {
+                if let Some(other) = species.gives_way_to(drawn) {
+                    assert_eq!(species.habitat(), other.habitat());
+                }
             }
         }
     }

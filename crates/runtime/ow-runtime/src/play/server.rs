@@ -687,9 +687,16 @@ fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f
     Some(from_m - hit.distance_m)
 }
 
-/// The terrain's height and unit normal (east, up, south) at a place.
+/// The terrain's height and unit normal (east, up, south) at a place, or those of the
+/// roadway of a tunnel that the place is in.
 fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
-    let height = ground.height_m(at.latitude_rad, at.longitude_rad)?;
+    let height = ground.floor_m(at.latitude_rad, at.longitude_rad, at.height_m)?;
+    if ground.has_tunnel(at.latitude_rad, at.longitude_rad)
+        && height < ground.undug_m(at.latitude_rad, at.longitude_rad)?
+    {
+        // A roadway is all but level.
+        return Some((height, Vec3::Y));
+    }
     if ground.basin_at(at.latitude_rad, at.longitude_rad).is_some() {
         // The floor and the rim of a pool are level.
         return Some((height, Vec3::Y));
@@ -715,7 +722,8 @@ fn terrain_at(ground: &GroundTiles, at: Geodetic) -> Option<(f64, Vec3)> {
 
 impl Surroundings for Around<'_> {
     fn ground(&self, east_m: f64, south_m: f64, below_m: f64) -> Option<Ground> {
-        let at = self.geodetic(east_m, south_m);
+        let mut at = self.geodetic(east_m, south_m);
+        at.height_m = below_m;
         let (terrain, normal) = terrain_at(self.ground, at)?;
         let mut best = Ground {
             height_m: terrain,
@@ -2163,7 +2171,9 @@ impl PlayServer {
 
             // A car must never end up under the ground it was driving on.
             let mut at = Geodetic::from_ecef(center);
-            if let Some(terrain) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
+            if let Some(terrain) =
+                self.ground
+                    .floor_m(at.latitude_rad, at.longitude_rad, at.height_m)
                 && at.height_m < terrain + 0.15
             {
                 at.height_m = terrain + f64::from(unit.car.rest_height_m());

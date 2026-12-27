@@ -1,15 +1,19 @@
 //! The terrain tile and its file format.
 
 use crate::basin::{Basin, Footing, Site};
+use crate::bore::{Bore, InBore};
 use crate::stream::{Stream, StreamAt, StreamRuns};
 use ow_geo::TileId;
+use ow_math::DVec3;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the terrain tile file format this crate writes. A tile without
-/// creeks is written as version 2, and one without pools and ponds too as version 1.
-/// They are the same but for what they leave out, and are read as well.
-pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 3;
+/// tunnels is written as version 3, one without creeks too as version 2, and one without
+/// pools and ponds either as version 1. They are the same but for what they leave out, and are read as well.
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 4;
+/// The version without tunnels.
+const WITHOUT_BORES: u32 = 3;
 /// The version without creeks.
 const WITHOUT_STREAMS: u32 = 2;
 /// The version without pools and ponds.
@@ -18,6 +22,8 @@ const WITHOUT_BASINS: u32 = 1;
 const MAX_BASINS: u64 = 4096;
 /// The most creeks a tile may have.
 const MAX_STREAMS: u64 = 4096;
+/// The most tunnels a tile may have.
+const MAX_BORES: u64 = 256;
 
 /// The four bytes every terrain tile file starts with.
 const MAGIC: [u8; 4] = *b"OWTT";
@@ -53,6 +59,8 @@ pub enum TerrainTileError {
     BadBasin,
     /// A creek makes no sense.
     BadStream,
+    /// A tunnel makes no sense.
+    BadBore,
     /// The bytes are not a terrain tile file.
     Wire(WireError),
 }
@@ -77,6 +85,7 @@ impl fmt::Display for TerrainTileError {
             ),
             Self::BadBasin => write!(f, "a pool or a pond has too few or too many corners"),
             Self::BadStream => write!(f, "a creek has too few or too many points"),
+            Self::BadBore => write!(f, "a tunnel makes no sense"),
             Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
         }
     }
@@ -104,6 +113,7 @@ pub struct TerrainTile {
     imagery: Vec<u8>,
     basins: Vec<Basin>,
     streams: Vec<Stream>,
+    bores: Vec<Bore>,
 }
 
 impl TerrainTile {
@@ -143,6 +153,7 @@ impl TerrainTile {
             imagery,
             basins: Vec::new(),
             streams: Vec::new(),
+            bores: Vec::new(),
         })
     }
 
@@ -170,6 +181,45 @@ impl TerrainTile {
     /// The creeks that run through the tile or near it.
     pub fn streams(&self) -> &[Stream] {
         &self.streams
+    }
+
+    /// The same tile with tunnels under it.
+    pub fn with_bores(self, bores: Vec<Bore>) -> Self {
+        Self { bores, ..self }
+    }
+
+    /// The tunnels that are in the tile or reach into it.
+    pub fn bores(&self) -> &[Bore] {
+        &self.bores
+    }
+
+    /// What there is of a tunnel at a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], if one is there.
+    pub fn bore_at(&self, u: f64, v: f64) -> Option<InBore> {
+        if self.bores.is_empty() {
+            return None;
+        }
+        let site = Site::of(self.id);
+        self.bores.iter().find_map(|bore| bore.at(&site, u, v))
+    }
+
+    /// What there is to stand on at a point inside the tile, given as for
+    /// [`TerrainTile::sample_height_m`], for whoever is `near_m` metres high: the roadway
+    /// of a tunnel if they are in it, or else the ground. In metres above the ellipsoid.
+    pub fn height_under_m(&self, u: f64, v: f64, near_m: f64) -> f64 {
+        match self.bore_at(u, v) {
+            Some(bore) if bore.ceiling_m.is_none_or(|top_m| near_m < top_m) => bore.floor_m,
+            _ => self.sample_height_m(u, v),
+        }
+    }
+
+    /// The lamps of the tunnels that reach into the tile, in Earth-centred metres.
+    pub fn tunnel_lamps(&self) -> Vec<DVec3> {
+        let site = Site::of(self.id);
+        let lamps = self.bores.iter().flat_map(|bore| bore.lamps(&site));
+        lamps
+            .map(|(at, height_m, _)| site.place(at, height_m).to_ecef())
+            .collect()
     }
 
     /// Which creek's bed a point inside the tile is in, given as for
@@ -311,10 +361,14 @@ impl TerrainTile {
         for byte in MAGIC {
             w.u8(byte);
         }
-        let version = match (self.basins.is_empty(), self.streams.is_empty()) {
-            (_, false) => TERRAIN_TILE_FORMAT_VERSION,
-            (false, true) => WITHOUT_STREAMS,
-            (true, true) => WITHOUT_BASINS,
+        let version = if !self.bores.is_empty() {
+            TERRAIN_TILE_FORMAT_VERSION
+        } else if !self.streams.is_empty() {
+            WITHOUT_BORES
+        } else if !self.basins.is_empty() {
+            WITHOUT_STREAMS
+        } else {
+            WITHOUT_BASINS
         };
         w.varint(u64::from(version));
         w.u8(self.id.level);
@@ -336,10 +390,16 @@ impl TerrainTile {
                 basin.write(&mut w);
             }
         }
-        if version >= TERRAIN_TILE_FORMAT_VERSION {
+        if version >= WITHOUT_BORES {
             w.varint(self.streams.len() as u64);
             for stream in &self.streams {
                 stream.write(&mut w);
+            }
+        }
+        if version >= TERRAIN_TILE_FORMAT_VERSION {
+            w.varint(self.bores.len() as u64);
+            for bore in &self.bores {
+                bore.write(&mut w);
             }
         }
         w.into_bytes()
@@ -394,7 +454,7 @@ impl TerrainTile {
             }
         }
         let mut streams = Vec::new();
-        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+        if version >= u64::from(WITHOUT_BORES) {
             let count = r.varint()?;
             if count > MAX_STREAMS {
                 return Err(TerrainTileError::BadStream);
@@ -403,9 +463,20 @@ impl TerrainTile {
                 streams.push(Stream::read(&mut r)?);
             }
         }
+        let mut bores = Vec::new();
+        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+            let count = r.varint()?;
+            if count > MAX_BORES {
+                return Err(TerrainTileError::BadBore);
+            }
+            for _ in 0..count {
+                bores.push(Bore::read(&mut r)?);
+            }
+        }
         Ok(Self::new(id, samples, heights_m, imagery)?
             .with_basins(basins)
-            .with_streams(streams))
+            .with_streams(streams)
+            .with_bores(bores))
     }
 }
 

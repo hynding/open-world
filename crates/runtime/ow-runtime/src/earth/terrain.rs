@@ -1222,6 +1222,45 @@ impl TerrainLayer {
     /// The height of the ground above the ellipsoid at a place, in metres,
     /// from the finest tile loaded there. `None` where nothing is loaded.
     pub fn ground_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        self.ground_under_m(latitude_rad, longitude_rad, f64::INFINITY)
+    }
+
+    /// The same height, but in a tunnel that of its roadway, for whoever is `near_m`
+    /// metres high.
+    pub(crate) fn ground_under_m(
+        &self,
+        latitude_rad: f64,
+        longitude_rad: f64,
+        near_m: f64,
+    ) -> Option<f64> {
+        let (tile, u, v) = self.finest_at(latitude_rad, longitude_rad)?;
+        Some(tile.height_under_m(u, v, near_m))
+    }
+
+    /// Whether a place is in a tunnel, under its ceiling.
+    pub(crate) fn is_in_tunnel(&self, at: Geodetic) -> bool {
+        self.finest_at(at.latitude_rad, at.longitude_rad)
+            .and_then(|(tile, u, v)| tile.bore_at(u, v)?.ceiling_m)
+            .is_some_and(|ceiling_m| at.height_m < ceiling_m)
+    }
+
+    /// The lamps in the tunnels no further from an eye than `within_m`, the nearest first
+    /// and at most `most`, in Earth-centred metres.
+    pub(crate) fn tunnel_lamps_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let at = Geodetic::from_ecef(eye);
+        let Some((tile, _, _)) = self.finest_at(at.latitude_rad, at.longitude_rad) else {
+            return Vec::new();
+        };
+        let mut lamps = tile.tunnel_lamps();
+        lamps.retain(|lamp| lamp.distance(eye) < within_m);
+        lamps.sort_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+        lamps.truncate(most);
+        lamps
+    }
+
+    /// The finest tile loaded at a place, and where in it that is, as shares of its sides
+    /// from its south-west corner.
+    fn finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> Option<(&TerrainTile, f64, f64)> {
         let finest = self.tiles.finest_level_held()?;
         (0..=finest).rev().find_map(|level| {
             let id = TileId::containing(level, latitude_rad, longitude_rad);
@@ -1229,7 +1268,7 @@ impl TerrainLayer {
             let bounds = id.bounds();
             let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
             let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
-            Some(drawn.tile.sample_height_m(u, v))
+            Some((&drawn.tile, u, v))
         })
     }
 

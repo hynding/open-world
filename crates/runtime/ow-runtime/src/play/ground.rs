@@ -757,11 +757,28 @@ impl GroundTiles {
 
     /// The height of the terrain at a place in metres above the ellipsoid,
     /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
-    /// the height of its floor.
+    /// the height of its floor, and where the end of a tunnel is open above that of the
+    /// roadway.
     pub fn height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
         let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
-        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
+        Some(basin.unwrap_or_else(|| tile.height_under_m(u, v, f64::INFINITY)))
+    }
+
+    /// The same height, but in a tunnel that of the roadway, for whoever is `near_m`
+    /// metres high.
+    pub fn floor_m(&self, latitude_rad: f64, longitude_rad: f64, near_m: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        match tile.bore_at(u, v) {
+            Some(_) => Some(tile.height_under_m(u, v, near_m)),
+            None => self.height_m(latitude_rad, longitude_rad),
+        }
+    }
+
+    /// Whether a tunnel runs at a place, whether it is open above there or not.
+    pub(crate) fn has_tunnel(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.in_tile(latitude_rad, longitude_rad)
+            .is_some_and(|(tile, u, v)| tile.bore_at(u, v).is_some())
     }
 
     /// The same height, but over a pool or a pond that of the ground it was dug in.
@@ -792,7 +809,7 @@ impl GroundTiles {
     /// bridge if they are on it, or else the terrain. `None` while the
     /// finest tile of terrain there has not arrived.
     pub fn surface_m(&self, latitude_rad: f64, longitude_rad: f64, near_m: f64) -> Option<f64> {
-        let terrain_m = self.height_m(latitude_rad, longitude_rad)?;
+        let terrain_m = self.floor_m(latitude_rad, longitude_rad, near_m)?;
         let below_m = near_m + STEP_ONTO_DECK_M;
         let at = GeoPoint::new(longitude_rad.to_degrees(), latitude_rad.to_degrees());
         // A deck may reach over the edge of the tile its road is in.

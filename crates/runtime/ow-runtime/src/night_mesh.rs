@@ -1,5 +1,5 @@
-//! The bodies of the animals that go about at night: a raccoon and a bobcat, made of
-//! boxes as the other animals on four legs are.
+//! The bodies of the animals that go about at night: a raccoon, a bobcat and a
+//! mountain lion, made of boxes as the other animals on four legs are.
 
 use crate::primitives::{push_box, shade};
 use ow_math::Vec3;
@@ -99,6 +99,49 @@ pub(crate) fn push_bobcat(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f
         for x in [-0.41, 0.41] {
             parts.push(((x, y, z), (0.04, 0.045, 0.035), spots));
         }
+    }
+    push_parts(mesh, size, floor, &parts);
+}
+
+/// Adds a mountain lion: a long low body all of one colour, a small round head, strong
+/// legs, and a tail nearly as long as the body that hangs down and turns up at its dark
+/// end.
+pub(crate) fn push_mountain_lion(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    const PALE: [f32; 4] = [0.6, 0.52, 0.42, 1.0];
+    const DARK: [f32; 4] = [0.035, 0.028, 0.022, 1.0];
+    let under = shade(color, 0.85);
+    let mut parts: Vec<Part> = vec![
+        ((0.0, 0.66, -0.13), (0.76, 0.3, 0.36), color),
+        ((0.0, 0.7, -0.24), (0.84, 0.36, 0.13), color),
+        ((0.0, 0.67, 0.07), (0.84, 0.36, 0.14), color),
+        ((0.0, 0.5, -0.1), (0.6, 0.06, 0.36), PALE),
+        ((0.0, 0.78, -0.33), (0.5, 0.26, 0.1), color),
+        ((0.0, 0.86, -0.41), (0.66, 0.22, 0.12), color),
+        ((0.0, 0.81, -0.48), (0.36, 0.12, 0.05), PALE),
+        ((0.0, 0.855, -0.5), (0.14, 0.035, 0.015), DARK),
+        // Dark beside the muzzle.
+        ((-0.2, 0.82, -0.475), (0.08, 0.08, 0.03), DARK),
+        ((0.2, 0.82, -0.475), (0.08, 0.08, 0.03), DARK),
+        ((-0.17, 0.9, -0.471), (0.1, 0.025, 0.008), DARK),
+        ((0.17, 0.9, -0.471), (0.1, 0.025, 0.008), DARK),
+        // The tail, from the rump down and up again.
+        ((0.0, 0.7, 0.17), (0.2, 0.1, 0.1), color),
+        ((0.0, 0.58, 0.24), (0.17, 0.2, 0.07), color),
+        ((0.0, 0.42, 0.3), (0.16, 0.2, 0.07), color),
+        ((0.0, 0.31, 0.38), (0.16, 0.09, 0.12), color),
+        ((0.0, 0.34, 0.46), (0.17, 0.1, 0.07), DARK),
+    ];
+    for x in [-0.24, 0.24] {
+        parts.push(((x, 0.98, -0.39), (0.2, 0.07, 0.025), under));
+    }
+    for (x, z, legs) in [
+        (-0.28, -0.25, 0.54),
+        (0.28, -0.25, 0.54),
+        (-0.3, 0.09, 0.58),
+        (0.3, 0.09, 0.58),
+    ] {
+        parts.push(((x, legs * 0.5, z), (0.26, legs, 0.065), under));
+        parts.push(((x, 0.035, z - 0.015), (0.3, 0.07, 0.09), under));
     }
     push_parts(mesh, size, floor, &parts);
 }

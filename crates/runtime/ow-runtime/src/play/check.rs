@@ -119,6 +119,7 @@ mod town;
 mod train;
 mod tram;
 mod traversal;
+mod tunnel;
 mod voice;
 mod volley;
 mod walls;
@@ -224,6 +225,7 @@ pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
 pub use tram::{TramReport, check_tram, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use tunnel::{TunnelReport, check_tunnel};
 pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across};
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
@@ -1304,7 +1306,7 @@ impl Coast {
         let u = (at.longitude_rad - bounds.west_rad) / bounds.width_rad();
         let v = (at.latitude_rad - bounds.south_rad) / bounds.height_rad();
         let basin = tile.basin_at(u, v).map(|footing| footing.floor_m);
-        Some(basin.unwrap_or_else(|| tile.sample_height_m(u, v)))
+        Some(basin.unwrap_or_else(|| tile.height_under_m(u, v, at.height_m)))
     }
 }
 

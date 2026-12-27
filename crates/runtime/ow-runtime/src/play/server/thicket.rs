@@ -142,7 +142,7 @@ impl PlayServer {
         let creature = match species {
             Species::Deer => Creature::Deer,
             // What hunts rabbits fares as what else does.
-            Species::Coyote | Species::Bobcat => Creature::Coyote,
+            Species::Coyote | Species::Bobcat | Species::MountainLion => Creature::Coyote,
             Species::Hawk => Creature::Hawk,
             Species::Rabbit => Creature::Rabbit,
             // The sea and the town feed their own.

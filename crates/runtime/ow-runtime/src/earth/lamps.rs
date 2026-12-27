@@ -4,11 +4,12 @@
 //! under it, as part of its tile. The few nearest the eye are given real
 //! lights as well, so that people, cars and walls that pass under them are
 //! lit. So are the rooms of the nearest shops,
-//! houses with open doors and landmarks, and the stages of bands.
+//! houses with open doors and landmarks, tunnels, and the stages of bands.
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
 use crate::earth::landmarks::LandmarkLayer;
+use crate::earth::terrain::TerrainLayer;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{LightDesc, LightHandle, LightKind, RenderPort};
 use ow_sky::SkyLight;
@@ -27,6 +28,18 @@ const ROOMS_WITHIN_M: f64 = 30.0;
 /// The same for the rooms of landmarks, which are larger.
 const HALL_LIGHTS: usize = 3;
 const HALLS_WITHIN_M: f64 = 60.0;
+/// The lamps of tunnels, which burn day and night: how many have a real light at one time,
+/// how far from the eye they may be, in metres, how strong the light of one is at night,
+/// in lumens, how many times that it is under a bright sky, so that nobody drives out of
+/// the day into the dark, how far it reaches, in metres, and its colour.
+const TUNNEL_LIGHTS: usize = 5;
+const TUNNELS_WITHIN_M: f64 = 70.0;
+const TUNNEL_LUMENS: f32 = 9_000.0;
+const TUNNEL_DAY_TIMES: f32 = 45.0;
+const TUNNEL_REACH_M: f32 = 24.0;
+const TUNNEL_COLOR: [f32; 3] = [1.0, 0.88, 0.7];
+/// How far under a lamp of a tunnel its light starts, in metres.
+const UNDER_CEILING_M: f64 = 0.5;
 /// Rooms have windows and open doors, tall ones in landmarks. What comes in
 /// through them under a bright sky is this many times the light of their
 /// lamps, in this colour, with the power on or off.
@@ -104,6 +117,8 @@ pub(crate) enum Overhead {
 pub(crate) struct Lit<'a> {
     /// The streets, shops and houses, if there are any.
     pub(crate) built: Option<&'a mut BuiltLayer>,
+    /// The ground, with the tunnels under it, if there is any.
+    pub(crate) tunnels: Option<&'a TerrainLayer>,
     /// The landmarks.
     pub(crate) landmarks: &'a LandmarkLayer,
     /// The stages of bands, wherever they are.
@@ -174,6 +189,7 @@ impl StreetLamps {
         let Lit {
             built,
             landmarks,
+            tunnels,
             stages,
         } = lit;
         let Some(built) = built else {
@@ -210,6 +226,22 @@ impl StreetLamps {
                 color,
                 ..room_light_at(at)
             });
+        let in_tunnels = tunnels
+            .filter(|_| power)
+            .map(|ground| ground.tunnel_lamps_near(eye, TUNNELS_WITHIN_M, TUNNEL_LIGHTS))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|lamp| LightDesc {
+                kind: LightKind::Point {
+                    power_lumens: TUNNEL_LUMENS * (1.0 + (TUNNEL_DAY_TIMES - 1.0) * bright(sky)),
+                    range_m: TUNNEL_REACH_M,
+                },
+                color: TUNNEL_COLOR,
+                transform: Transform::from_translation(
+                    lamp - lamp.normalize_or(DVec3::Y) * UNDER_CEILING_M,
+                ),
+                shadows_to_m: 0.0,
+            });
         // The rooms come first, so that one whose light the renderer has no
         // room for is that of a street lamp.
         let rooms = built.rooms_near(eye, ROOMS_WITHIN_M, ROOM_LIGHTS);
@@ -225,6 +257,7 @@ impl StreetLamps {
                 ..room_light_at(lamp)
             })
             .chain(halls)
+            .chain(in_tunnels)
             .chain(stage_lights(if on { stages } else { &[] }, eye))
             .chain(lamps.into_iter().map(light_at))
             .collect();
