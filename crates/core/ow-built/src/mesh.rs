@@ -11,6 +11,7 @@ use crate::roof::Wings;
 use crate::room::Behind;
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
+use crate::trim::{add_balconies, add_trims};
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -1035,6 +1036,10 @@ fn add_building(
         }
     }
 
+    if let Some(tile) = near {
+        add_balconies(mesh, (&site, &corners), building, tile, &breaches);
+    }
+
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
     let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
@@ -1237,6 +1242,7 @@ fn add_buildings(
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
+    add_trims(&mut mesh, tile, lost_walls);
     mesh
 }
 

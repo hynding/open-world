@@ -28,6 +28,7 @@ mod room;
 mod shopfront;
 mod tile;
 mod tree;
+mod trim;
 mod works;
 
 pub use barrier::{

@@ -1,0 +1,399 @@
+//! What stands out from the walls of blocks: the cornice round a flat roof,
+//! the band over the ground floor, and balconies.
+//!
+//! The map knows of none of these, so they are ours, as the windows are. The
+//! cornice and the band only show; balconies can be stood on.
+
+use crate::facade::{Front, WallWindows, is_house};
+use crate::mesh::{BuiltMesh, Hole, Site, linear, local_corners, tone_of, variation};
+use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::tile::{Building, BuiltTile, Roof};
+use ow_math::polygon::{holds_origin, signed_area_m2};
+
+/// How far a trim stands out from the wall and how high it is, in metres.
+type Profile = (f64, f64);
+
+/// The cornices of fronts of brick, of stucco and of glass.
+const BRICK_CORNICE_M: Profile = (0.32, 0.5);
+const STUCCO_CORNICE_M: Profile = (0.14, 0.3);
+const GLASS_CORNICE_M: Profile = (0.08, 0.35);
+/// How high the lip of a cornice is above the roof and how thick, in metres.
+const LIP_M: (f64, f64) = (0.3, 0.2);
+/// How much the lips of two buildings side by side may differ, in metres, so
+/// that where one lies over the other they are not in one plane.
+const LIP_DRAW_M: f64 = 0.08;
+/// The band over the ground floor.
+const BAND_M: Profile = (0.09, 0.22);
+/// A band is on buildings from this many storeys.
+const BAND_FROM_STOREYS: f64 = 2.0;
+/// Stone and metal, as sRGB.
+const STONE: [u8; 3] = [206, 196, 178];
+const METAL: [u8; 3] = [74, 78, 82];
+/// How much brighter than its wall the trim of stucco is.
+const STUCCO_LIFT: f32 = 1.12;
+/// The sharpest corner a trim is mitred round, as one and the cosine between
+/// the ways its walls look.
+const SHARPEST: f64 = 0.35;
+
+/// The share of blocks of stucco that have balconies.
+const WITH_BALCONIES: f64 = 0.5;
+/// The heights a block with balconies has, in metres, and its most ground, in
+/// square metres.
+const BLOCK_M: (f64, f64) = (6.0, 45.0);
+const BLOCK_MOST_M2: f64 = 2_500.0;
+/// The shortest wall with balconies, in metres.
+const BALCONY_WALL_M: f64 = 8.0;
+/// How wide a balcony is at the most, in metres and as a share of its bay, and
+/// how far it stands out, in metres.
+const BALCONY_WIDE_M: f64 = 2.9;
+const BALCONY_WIDE_SHARE: f64 = 0.88;
+const BALCONY_OUT_M: f64 = 1.3;
+/// How thick its floor is and how high its rail is above that, in metres.
+const BALCONY_FLOOR_M: f64 = 0.16;
+const BALCONY_RAIL_M: f64 = 1.0;
+/// How much room is before a wall with balconies, in metres.
+const BALCONY_CLEAR_M: f64 = 2.5;
+/// Buildings whose first corner is further than this are not in the way, in
+/// metres.
+const NEIGHBOUR_M: f64 = 90.0;
+/// What rails are made of when they are not of the wall's own stucco, as
+/// sRGB.
+const RAILS: [[u8; 3]; 2] = [[226, 222, 212], METAL];
+
+/// The way a wall looks, one metre long, of an outline that runs
+/// counter-clockwise, and the wall's length in metres.
+fn outward(from: Plan, to: Plan) -> Option<(Plan, f64)> {
+    let way = (to.0 - from.0, to.1 - from.1);
+    let length_m = way.0.hypot(way.1);
+    (length_m > 1e-3).then(|| ((way.1 / length_m, -way.0 / length_m), length_m))
+}
+
+/// An outline that runs counter-clockwise, `out_m` metres further out.
+fn widened(corners: &[Plan], out_m: f64) -> Vec<Plan> {
+    let count = corners.len();
+    let corner = |index: usize| corners.get(index % count).copied().unwrap_or_default();
+    let looks = |index: usize| outward(corner(index), corner(index + 1)).map(|(way, _)| way);
+    (0..count)
+        .map(|index| {
+            let after = looks(index);
+            let before = looks(index + count - 1);
+            let (a, b) = match (before, after) {
+                (Some(a), Some(b)) => (a, b),
+                (Some(one), None) | (None, Some(one)) => (one, one),
+                (None, None) => return corner(index),
+            };
+            let mitre = out_m / (1.0 + a.0 * b.0 + a.1 * b.1).max(SHARPEST);
+            let at = corner(index);
+            (at.0 + (a.0 + b.0) * mitre, at.1 + (a.1 + b.1) * mitre)
+        })
+        .collect()
+}
+
+/// Adds a strip round a building between two outlines, each at its height.
+fn add_strip(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    (low, low_m): (&[Plan], f64),
+    (high, high_m): (&[Plan], f64),
+    color: [f32; 4],
+) {
+    let pairs = low.iter().zip(high);
+    for ((a, d), (b, c)) in pairs
+        .clone()
+        .zip(pairs.cycle().skip(1))
+        .take(low.len().min(high.len()))
+    {
+        mesh.quad(
+            [
+                site.world(a.0, a.1, low_m),
+                site.world(b.0, b.1, low_m),
+                site.world(c.0, c.1, high_m),
+                site.world(d.0, d.1, high_m),
+            ],
+            color,
+        );
+    }
+}
+
+/// Adds the cornices and bands of the buildings of a tile. One with holes
+/// knocked in it keeps its cornice and loses its band.
+pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    for (index, building) in tile.buildings.iter().enumerate() {
+        add_trim(mesh, building, lost_walls(index as u32) != 0);
+    }
+    mesh.bare_from_here();
+}
+
+fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let height_m = f64::from(building.height_m);
+    let site = Site::at(first, f64::from(building.base_m));
+    let mut corners = local_corners(building, &site);
+    let area_m2 = signed_area_m2(&corners);
+    if area_m2 < 0.0 {
+        corners.reverse();
+    }
+    let area_m2 = area_m2.abs();
+    let is_plain = building.roof == Roof::Flat && height_m.is_finite() && area_m2.is_finite();
+    if !is_plain || corners.len() < 3 || is_house(height_m, area_m2) {
+        return;
+    }
+    let draw = f64::from(variation(first));
+    let front = Front::of(height_m, area_m2, draw);
+    let tone = tone_of(first);
+    let ((out_m, tall_m), color) = match front {
+        Front::Brick => (BRICK_CORNICE_M, linear(STONE, tone)),
+        Front::Glass => (GLASS_CORNICE_M, linear(METAL, tone)),
+        Front::Stucco | Front::Boards => (
+            STUCCO_CORNICE_M,
+            linear(building.wall_color, tone * STUCCO_LIFT),
+        ),
+    };
+    let lip_m = height_m + LIP_M.0 + LIP_DRAW_M * (draw * 509.0).fract();
+    let (outer, inner) = (widened(&corners, out_m), widened(&corners, -LIP_M.1));
+    let under_m = height_m - tall_m;
+    add_strip(mesh, &site, (&corners, under_m), (&outer, under_m), color);
+    add_strip(mesh, &site, (&outer, under_m), (&outer, lip_m), color);
+    add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color);
+    add_strip(mesh, &site, (&inner, lip_m), (&inner, height_m), color);
+
+    let Some(windows) = WallWindows::on(front, area_m2.sqrt(), height_m, draw, 0) else {
+        return;
+    };
+    let storey_m = windows.cell_m().1;
+    if is_damaged || front == Front::Glass || height_m < storey_m * BAND_FROM_STOREYS - 0.1 {
+        return;
+    }
+    let (out_m, tall_m) = BAND_M;
+    let outer = widened(&corners, out_m);
+    let (low_m, high_m) = (storey_m - tall_m / 2.0, storey_m + tall_m / 2.0);
+    add_strip(mesh, &site, (&corners, low_m), (&outer, low_m), color);
+    add_strip(mesh, &site, (&outer, low_m), (&outer, high_m), color);
+    add_strip(mesh, &site, (&outer, high_m), (&corners, high_m), color);
+}
+
+/// Adds the balconies of a building, if it is a block that has any. `corners`
+/// run counter-clockwise, `holes` are those knocked in its walls, each with
+/// its wall, and `tile` tells what stands before them.
+pub(crate) fn add_balconies(
+    mesh: &mut BuiltMesh,
+    (site, corners): (&Site, &[Plan]),
+    building: &Building,
+    tile: &BuiltTile,
+    holes: &[(usize, Hole)],
+) {
+    let Some(first) = building.footprint.first().copied() else {
+        return;
+    };
+    let height_m = f64::from(building.height_m);
+    let area_m2 = signed_area_m2(corners).abs();
+    let draw = f64::from(variation(first));
+    let is_block = building.roof != Roof::Deck
+        && (BLOCK_M.0..BLOCK_M.1).contains(&height_m)
+        && area_m2 <= BLOCK_MOST_M2
+        && !is_house(height_m, area_m2)
+        && (draw * 6_007.0).fract() < WITH_BALCONIES
+        && Front::of(height_m, area_m2, draw) == Front::Stucco;
+    if !is_block {
+        return;
+    }
+    let tone = tone_of(first);
+    let color = match RAILS.get((draw * 4.0) as usize) {
+        Some(rail) => linear(*rail, tone),
+        None => linear(building.wall_color, tone),
+    };
+    let every = 1 + (draw * 811.0) as usize % 2;
+    let neighbours: Vec<(Vec<Plan>, f64)> = tile
+        .buildings
+        .iter()
+        .filter(|other| !std::ptr::eq(*other, building))
+        .filter_map(|other| {
+            let first = other.footprint.first()?;
+            let (east, north, _) = site.local(*first, f64::from(building.base_m));
+            (east.hypot(north) < NEIGHBOUR_M).then(|| {
+                let top_m = f64::from(other.base_m + other.height_m - building.base_m);
+                (local_corners(other, site), top_m)
+            })
+        })
+        .collect();
+    let is_built_on = |at: Plan, up_m: f64| {
+        neighbours.iter().any(|(corners, top_m)| {
+            let seen: Vec<Plan> = corners.iter().map(|c| (c.0 - at.0, c.1 - at.1)).collect();
+            *top_m > up_m && holds_origin(&seen)
+        }) || {
+            let seen: Vec<Plan> = corners.iter().map(|c| (c.0 - at.0, c.1 - at.1)).collect();
+            holds_origin(&seen)
+        }
+    };
+    for (wall, (from, to)) in corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .enumerate()
+    {
+        let Some((out, length_m)) = outward(*from, *to) else {
+            continue;
+        };
+        let windows = WallWindows::on(Front::Stucco, length_m, height_m, draw, wall);
+        let Some(windows) = windows.filter(|_| length_m >= BALCONY_WALL_M) else {
+            continue;
+        };
+        let (bay_m, storey_m) = windows.cell_m();
+        let half_m = (bay_m * BALCONY_WIDE_SHARE).min(BALCONY_WIDE_M) / 2.0;
+        let at = |along_m: f64, out_m: f64| {
+            let share = along_m / length_m;
+            (
+                from.0 + (to.0 - from.0) * share + out.0 * out_m,
+                from.1 + (to.1 - from.1) * share + out.1 * out_m,
+            )
+        };
+        let bays = (length_m / bay_m).round() as usize;
+        let storeys = (height_m / storey_m).round() as usize;
+        for bay in (wall % every..bays).step_by(every) {
+            let middle_m = (bay as f64 + 0.5) * bay_m;
+            let (start, end) = (middle_m - half_m, middle_m + half_m);
+            for storey in 1..storeys {
+                let floor_m = storey as f64 * storey_m;
+                let is_holed = holes.iter().any(|(holed, hole)| {
+                    *holed == wall && hole.0 < end && hole.1 > start && hole.3 > floor_m
+                });
+                let is_shut_in = [start, end]
+                    .iter()
+                    .any(|along| is_built_on(at(*along, BALCONY_CLEAR_M), floor_m));
+                if !is_holed && !is_shut_in {
+                    let place = |along_m: f64, out_m: f64, up_m: f64| {
+                        let place = at(along_m, out_m);
+                        site.world(place.0, place.1, floor_m + up_m)
+                    };
+                    add_balcony(mesh, &place, (start, end), color);
+                }
+            }
+        }
+    }
+}
+
+/// Adds one balcony. `at` gives a place by how far along the wall it is, how
+/// far out from it and how high above the storey's floor, in metres.
+fn add_balcony(
+    mesh: &mut BuiltMesh,
+    at: &dyn Fn(f64, f64, f64) -> ow_math::DVec3,
+    (start, end): (f64, f64),
+    color: [f32; 4],
+) {
+    let (foot, floor, rail) = (-BALCONY_FLOOR_M, 0.0, BALCONY_RAIL_M);
+    let out = BALCONY_OUT_M;
+    // Its two sides and its front, from left to right as seen from outside.
+    let ring = [(start, 0.0), (start, out), (end, out), (end, 0.0)];
+    for pair in ring.windows(2) {
+        let [a, b] = pair else { continue };
+        for (a, b, low) in [(a, b, foot), (b, a, floor)] {
+            mesh.quad(
+                [
+                    at(a.0, a.1, low),
+                    at(b.0, b.1, low),
+                    at(b.0, b.1, rail),
+                    at(a.0, a.1, rail),
+                ],
+                color,
+            );
+        }
+    }
+    let [a, b, c, d] = ring;
+    mesh.quad([a, b, c, d].map(|p| at(p.0, p.1, floor)), color);
+    mesh.quad([d, c, b, a].map(|p| at(p.0, p.1, foot)), color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::{buildings_mesh, buildings_solid};
+    use crate::tile::GeoPoint;
+    use ow_geo::TileId;
+
+    const EAST: f64 = 1.0 / 92_300.0;
+    const NORTH: f64 = 1.0 / 110_900.0;
+
+    /// A tile with blocks 24 m by 14 m, each so many metres east of the first.
+    fn blocks(height_m: f32, east_m: &[f64]) -> BuiltTile {
+        let first: (f64, f64) = (-118.49, 34.02);
+        let id = TileId::containing(15, first.1.to_radians(), first.0.to_radians());
+        let mut tile = BuiltTile::empty(id);
+        for off_m in east_m {
+            let at = |east: f64, north: f64| {
+                GeoPoint::new(first.0 + (east + off_m) * EAST, first.1 + north * NORTH)
+            };
+            tile.buildings.push(Building {
+                footprint: vec![at(0.0, 0.0), at(24.0, 0.0), at(24.0, 14.0), at(0.0, 14.0)],
+                base_m: 20.0,
+                height_m,
+                roof_height_m: 0.0,
+                roof: Roof::Flat,
+                wall_color: [200, 190, 180],
+                roof_color: [120, 120, 120],
+            });
+        }
+        tile
+    }
+
+    /// The first block of so many metres with balconies, or without.
+    fn block(height_m: f32, with: bool) -> BuiltTile {
+        (0..60)
+            .map(|step| blocks(height_m, &[f64::from(step) * 0.37]))
+            .find(|tile| {
+                let many = buildings_solid(tile, &|_| 0).triangle_count() > 80;
+                many == with
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn some_blocks_have_balconies_that_hold_who_stands_on_them() {
+        let tile = block(13.0, true);
+        let count = |tile: &BuiltTile| buildings_solid(tile, &|_| 0).triangle_count();
+        let alone = count(&tile);
+
+        // One block close beside takes the balconies of the wall between.
+        let mut beside = tile.clone();
+        let mut other = tile.buildings[0].clone();
+        for point in &mut other.footprint {
+            point.latitude_deg += 15.0 * NORTH;
+        }
+        beside.buildings.push(other.clone());
+        beside.buildings.remove(0);
+        let other_alone = count(&beside);
+        beside.buildings.insert(0, tile.buildings[0].clone());
+        assert!(count(&beside) < alone + other_alone);
+        // A house has none.
+        assert!(count(&blocks(5.0, &[0.0])) < 60);
+    }
+
+    #[test]
+    fn a_trim_stands_out_from_the_walls_and_only_shows() {
+        let tile = block(13.0, false);
+        let mut mesh = BuiltMesh::new(&tile);
+        add_trims(&mut mesh, &tile, &|_| 0);
+        let whole = mesh.triangle_count();
+        assert!(whole >= 4 * 4 * 2, "{whole}");
+        assert_eq!(mesh.uvs.len(), mesh.positions.len());
+        let mut damaged = BuiltMesh::new(&tile);
+        add_trims(&mut damaged, &tile, &|_| 1);
+        assert!(damaged.triangle_count() < whole, "it has no band any more");
+        assert_eq!(
+            buildings_mesh(&tile).triangle_count(),
+            buildings_solid(&tile, &|_| 0).triangle_count()
+        );
+    }
+
+    #[test]
+    fn an_outline_grows_by_the_same_on_every_side() {
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let grown = widened(&square, 0.5);
+        assert!((signed_area_m2(&grown) - 121.0).abs() < 1e-9);
+        let shrunk = widened(&square, -0.5);
+        assert!((signed_area_m2(&shrunk) - 81.0).abs() < 1e-9);
+    }
+}
