@@ -10,8 +10,10 @@ use crate::ServerContext;
 use ow_character::heading_vector;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
+use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_vehicles::{Bike, Leap};
+use std::collections::BTreeSet;
 
 /// How near a player comes before the horses of a stable are put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 250.0;
@@ -43,6 +45,8 @@ pub struct Stable {
 pub(super) struct Horses {
     /// Which of the stables have theirs out.
     out: Vec<bool>,
+    /// Who has jumped with one, and so need not be told how.
+    pub(super) jumped: BTreeSet<PeerId>,
     watch: HorseWatch,
 }
 
@@ -69,6 +73,8 @@ impl PlayServer {
             self.send_horses_home(context);
             self.put_horses_out(context);
         }
+        let players = &self.players;
+        self.horses.jumped.retain(|peer| players.contains_key(peer));
         self.horses.watch.places = self
             .crafts
             .iter()

@@ -951,6 +951,15 @@ impl PlayServer {
                     format!("The tank is empty. Press E to {}", unit.craft.left_by())
                 }
                 Craft::DockCycle(_) if slow => self.dock_prompt(unit.place),
+                Craft::Horse { ref horse, .. }
+                    if horse.speed_m_s >= self.gear.horse.jumps_from_m_s
+                        && self.gear.horse.jumps_m > 0.0
+                        && unit
+                            .rider
+                            .is_some_and(|peer| !self.horses.jumped.contains(&peer)) =>
+                {
+                    "Press Space to jump".to_owned()
+                }
                 Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
                 _ if slow => format!("Press E to {}", unit.craft.left_by()),
                 _ => String::new(),
@@ -1836,6 +1845,9 @@ impl PlayServer {
             if let Craft::Horse { horse, leap, .. } = &mut unit.craft {
                 let asked = input.is_some_and(|input| input.jump);
                 rose_m = leap.step(dt, asked, horse.speed_m_s, &gear.horse);
+                if let Some(peer) = unit.rider.filter(|_| leap.is_up()) {
+                    self.horses.jumped.insert(peer);
+                }
             }
             let (position, rotation) = match &mut unit.craft {
                 Craft::Plane {

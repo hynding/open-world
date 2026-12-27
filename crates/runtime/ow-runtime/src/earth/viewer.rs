@@ -439,11 +439,12 @@ impl Play {
     fn draw_guide(
         &mut self,
         render: &mut dyn RenderPort,
-        ground_m: &dyn Fn(f64, f64) -> Option<f64>,
+        from_m: f64,
+        ground_m: super::guide::GroundUnder<'_>,
     ) {
         self.erase_guide(render);
-        let Some((origin, mesh)) = self.guide.as_ref().and_then(|guide| guide.ribbon(ground_m))
-        else {
+        let guide = self.guide.as_ref();
+        let Some((origin, mesh)) = guide.and_then(|guide| guide.ribbon(from_m, ground_m)) else {
             return;
         };
         let material = match self.guide_material {
@@ -1375,7 +1376,10 @@ impl EarthViewer {
                 }
                 play.guide = Some(fresh);
                 play.guide_age = 0;
-                play.draw_guide(context.ports.render.as_mut(), &ground_m);
+                let under = |latitude_rad: f64, longitude_rad: f64, near_m: f64| {
+                    terrain?.ground_under_m(latitude_rad, longitude_rad, near_m)
+                };
+                play.draw_guide(context.ports.render.as_mut(), place.height_m, &under);
             }
         }
         if play.controls.take_save() {

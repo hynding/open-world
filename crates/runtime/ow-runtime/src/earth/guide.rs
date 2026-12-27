@@ -24,6 +24,13 @@ const RIBBON_STEP_M: f64 = 8.0;
 /// second: motorway, major, minor, residential and service.
 const DRIVING_M_S: [f64; 5] = [29.0, 18.0, 13.0, 11.0, 6.0];
 
+/// How far the ground has to be over the roadway for that to be in a tunnel, in metres.
+const IN_TUNNEL_FROM_M: f64 = 0.5;
+
+/// The height of the ground at a latitude and a longitude in radians, for what is so many
+/// metres high.
+pub type GroundUnder<'a> = &'a dyn Fn(f64, f64, f64) -> Option<f64>;
+
 /// A shop's name over its door.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShopSign {
@@ -208,10 +215,12 @@ impl Guide {
     }
 
     /// The line as a flat strip to draw: where its first point is in the
-    /// world, and the strip around that point. `ground_m` gives the
-    /// height of the ground at a latitude and longitude in radians.
+    /// world, and the strip around that point, for whoever is `from_m` metres
+    /// high. `ground_m` gives the height of the ground at a latitude and
+    /// longitude in radians, which in a tunnel is its roadway for what is no
+    /// higher than its last number.
     /// `None` when the line is too short to draw.
-    pub fn ribbon(&self, ground_m: &dyn Fn(f64, f64) -> Option<f64>) -> Option<(DVec3, MeshData)> {
+    pub fn ribbon(&self, from_m: f64, ground_m: GroundUnder<'_>) -> Option<(DVec3, MeshData)> {
         let first = *self.line.first()?;
         let frame = LocalFrame::at(Geodetic::new(first.latitude_rad, first.longitude_rad, 0.0));
         let flat: Vec<(f64, f64)> = self
@@ -261,9 +270,21 @@ impl Guide {
             // To the right of the way, seen from above.
             let side = (north / length, -east / length);
             let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
-            height = ground_m(at.latitude_rad, at.longitude_rad).or(height);
-            let road_m = road_m.get(index).copied().unwrap_or(f64::MIN);
-            let up = height?.max(road_m) + RIBBON_LIFT_M;
+            // The line goes on from the height it has come to: into a tunnel from its mouth,
+            // and over one from the hill.
+            let near_m = height.unwrap_or(from_m);
+            let ground = |near_m: f64| ground_m(at.latitude_rad, at.longitude_rad, near_m);
+            let (under, top) = (ground(near_m), ground(f64::INFINITY));
+            let in_tunnel = under
+                .zip(top)
+                .is_some_and(|(under, top)| top - under > IN_TUNNEL_FROM_M);
+            let road_m = road_m
+                .get(index)
+                .copied()
+                .filter(|_| !in_tunnel)
+                .unwrap_or(f64::MIN);
+            height = under.or(height).map(|ground| ground.max(road_m));
+            let up = height? + RIBBON_LIFT_M;
             for sign in [-0.5, 0.5] {
                 let corner = Geodetic::from_ecef(frame.to_world(DVec3::new(
                     point.0 + side.0 * sign * RIBBON_WIDTH_M,
@@ -380,7 +401,7 @@ mod tests {
     fn the_line_is_drawn_as_a_strip_over_the_ground() {
         let roads = [road(RoadKind::Residential, &[(0.0, 0.0), (100.0, 0.0)])];
         let guide = plan("There", roads.iter(), here(), at(100.0, 0.0), false);
-        let (origin, mesh) = guide.ribbon(&|_, _| Some(12.0)).unwrap();
+        let (origin, mesh) = guide.ribbon(12.0, &|_, _, _| Some(12.0)).unwrap();
         assert!(origin.distance(here().to_ecef()) < 0.01);
         assert!(mesh.positions.len() >= 4 && mesh.positions.len() % 2 == 0);
         assert_eq!(mesh.indices.len(), (mesh.positions.len() - 2) * 3);
@@ -398,6 +419,48 @@ mod tests {
             assert!(frame.to_local(world).x > -1.0);
         }
         // With no ground known there is nothing to draw on.
-        assert!(guide.ribbon(&|_, _| None).is_none());
+        assert!(guide.ribbon(12.0, &|_, _, _| None).is_none());
+    }
+
+    #[test]
+    fn the_line_goes_through_a_tunnel_from_its_mouth_and_over_it_from_the_hill() {
+        let roads = [road(RoadKind::Major, &[(0.0, 0.0), (200.0, 0.0)])];
+        let guide = plan("There", roads.iter(), here(), at(200.0, 0.0), true);
+        // A hill 20 m high from 60 m to 140 m on, with a roadway at 12 m through it, whose
+        // ceiling is at 17 m.
+        let frame = LocalFrame::at(here());
+        let ground = |latitude: f64, longitude: f64, near_m: f64| {
+            let on = frame
+                .to_local(Geodetic::new(latitude, longitude, 0.0).to_ecef())
+                .x;
+            let is_hill = (60.0..140.0).contains(&on);
+            Some(if is_hill && near_m > 17.0 { 32.0 } else { 12.0 })
+        };
+        let heights = |guide: &Guide, from_m: f64, ground: GroundUnder<'_>| -> (f64, f64) {
+            let (origin, mesh) = guide.ribbon(from_m, ground).unwrap();
+            let heights = mesh.positions.iter().map(|at| {
+                let at = DVec3::new(f64::from(at[0]), f64::from(at[1]), f64::from(at[2]));
+                Geodetic::from_ecef(origin + at).height_m
+            });
+            heights.fold((f64::MAX, f64::MIN), |(low, high), at| {
+                (low.min(at), high.max(at))
+            })
+        };
+        let (low, high) = heights(&guide, 12.0, &ground);
+        assert!(
+            (low - 12.7).abs() < 0.05 && (high - 12.7).abs() < 0.05,
+            "{low} to {high}"
+        );
+        // Someone on the hill whose way leads along it.
+        let mut over = guide;
+        for point in &mut over.line {
+            point.height_m = 0.0;
+        }
+        let hill = |_: f64, _: f64, near_m: f64| Some(if near_m > 17.0 { 32.0 } else { 12.0 });
+        let (low, high) = heights(&over, 32.0, &hill);
+        assert!(
+            (low - 32.7).abs() < 0.05 && (high - 32.7).abs() < 0.05,
+            "{low} to {high}"
+        );
     }
 }

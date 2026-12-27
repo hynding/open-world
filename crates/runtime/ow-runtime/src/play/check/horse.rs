@@ -62,6 +62,11 @@ fn jumps_two_walls(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> 
     session.set(|input| input.use_presses += 1);
     session.until("getting on", 3.0, |m| m.activity == Riding)?;
     session.set(|input| (input.forward, input.sprint) = (1.0, true));
+    session.run("setting off", 1.5)?;
+    let told = session.status().prompt;
+    expect(told.contains("to jump"), || {
+        format!("the rider is not told that it jumps: {told:?}")
+    })?;
     let mut top_m = 0.0_f64;
     for wall_north_m in [FENCE_NORTH_M, FENCE_NORTH_M + HEDGE_BEYOND_M] {
         session.until("galloping at the wall", 20.0, |m| {
@@ -76,6 +81,10 @@ fn jumps_two_walls(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> 
         })?;
     }
     let over = session.run("galloping on", 1.0)?;
+    let told = session.status().prompt;
+    expect(!told.contains("to jump"), || {
+        "someone who has jumped is still told how".to_owned()
+    })?;
     let down = panels_down(&session);
     expect(
         over.speed_m_s > 10.0 && over.clearance_m < 0.2 && down == 0,
