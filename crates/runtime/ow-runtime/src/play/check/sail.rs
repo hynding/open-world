@@ -61,6 +61,8 @@ pub fn check_sail(physics: Box<dyn PhysicsPort>) -> Result<SailReport, String> {
         // A day with a good breeze.
         let rain = f64::from(WeatherKind::Rain.number());
         let _ = config.rules.set("weather.fixed", rain);
+        // The seaplane is moored just where the reach across the wind goes.
+        let _ = config.rules.set("floats.present", 0.0);
     })?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     let (east_m, north_m) = MOORED_AT_M;

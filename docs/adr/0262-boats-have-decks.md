@@ -23,4 +23,6 @@ into the sea. The feature list asks for standing on vehicles (VEH-08).
 ## Consequences
 
 - `check_boat_deck` climbs aboard, stands on the swell, sails, stands up and walks off.
+- An aeroplane or a helicopter that stands empty is solid as well: its body and tail, its wing
+  and its floats. Whoever gets in finds no solid of their own in the way.
 - Dinghies and jet skis have no deck: they are too narrow to stand on.

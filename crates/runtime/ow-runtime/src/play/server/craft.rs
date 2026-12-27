@@ -6,7 +6,7 @@
 //! from the core crates and asks the world only where the ground and the
 //! water are, so it behaves the same on every adapter.
 
-use super::decks::{beside_the_helm, bumps_up_to_m, deck_body};
+use super::decks::{beside_the_helm, bumps_up_to_m, craft_body, is_solid};
 use super::open_ground::Room;
 use super::scooters::OnHire;
 use super::weather::wind_of;
@@ -1401,12 +1401,16 @@ impl PlayServer {
             0.0,
         ));
         let (entity, net_id) = spawn_replicated(context.world, transform, appearance);
-        let solid = deck_body(
-            context.ports.physics.as_mut(),
-            &craft,
-            transform,
-            &self.gear,
-        );
+        let solid = is_solid(&craft, false)
+            .then(|| {
+                craft_body(
+                    context.ports.physics.as_mut(),
+                    &craft,
+                    transform,
+                    &self.gear,
+                )
+            })
+            .flatten();
         self.crafts.push(CraftUnit {
             craft,
             entity,
@@ -2406,6 +2410,7 @@ impl PlayServer {
         for (solid, transform) in decks {
             let _ = context.ports.physics.set_body_transform(solid, transform);
         }
+        self.solidify_crafts(context);
 
         for line in told {
             context.ports.telemetry.log(Severity::Info, "play", &line);
@@ -2439,6 +2444,26 @@ impl PlayServer {
                 // Out of a ditched aeroplane or a drowned motorcycle,
                 // whatever speed it had is gone.
                 self.leave_craft(peer, index);
+            }
+        }
+    }
+
+    /// Makes aircraft solid while they stand empty, and no longer once somebody is in one.
+    fn solidify_crafts(&mut self, context: &mut ServerContext<'_>) {
+        let physics = context.ports.physics.as_mut();
+        for unit in &mut self.crafts {
+            let wants = is_solid(&unit.craft, unit.rider.is_some());
+            match unit.solid {
+                Some(solid) if !wants => {
+                    let _ = physics.remove_body(solid);
+                    unit.solid = None;
+                }
+                None if wants => {
+                    if let Some(at) = context.world.get::<Transform>(unit.entity) {
+                        unit.solid = craft_body(physics, &unit.craft, *at, &self.gear);
+                    }
+                }
+                _ => {}
             }
         }
     }

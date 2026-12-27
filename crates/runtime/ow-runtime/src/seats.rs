@@ -20,6 +20,8 @@ const FULLY_OUT_AT_RAD: f32 = 0.08;
 pub(crate) const SADDLE_UP_SHARE: f32 = 0.51;
 /// How high the floor of a motor boat is, as a share of its height.
 pub(crate) const DECK_UP_SHARE: f32 = 0.625;
+/// How wide the cabin of a helicopter is, as a share of its length.
+const HELICOPTER_WIDE_SHARE: f32 = 0.155;
 /// The seats of a motor boat: how far to starboard as a share of its width,
 /// and how far behind the middle as a share of its length. The helm is first.
 pub(crate) const BOAT_SEATS: [(f32, f32); 4] =
@@ -34,6 +36,21 @@ const SCOOTER_BACK_M: f32 = 0.05;
 /// How far behind its middle the helm of a dinghy sits, as a share of its
 /// length.
 const HELM_BACK_SHARE: f32 = 0.24;
+
+/// The body of an aircraft of `size` that stands `ground_drop` over the ground, as a box: its
+/// middle from the origin and its size, in metres.
+pub(crate) fn aircraft_body(kind: StandIn, size: Vec3, ground_drop: f32) -> (Vec3, Vec3) {
+    if kind == StandIn::Helicopter {
+        let (tall, long) = (size.y, size.z);
+        (
+            Vec3::new(0.0, tall * 0.45 - ground_drop, long * -0.04),
+            Vec3::new(long * HELICOPTER_WIDE_SHARE, tall * 0.6, long * 0.32),
+        )
+    } else {
+        // Of an aeroplane there is one, and it is drawn in metres.
+        (Vec3::new(0.0, 0.2, -0.9), Vec3::new(0.95, 1.3, 6.0))
+    }
+}
 
 /// Where the feet of whoever sits on seat `number` of a figure of `size` are,
 /// from its origin, and how they are turned. Seat 0 is whoever steers.

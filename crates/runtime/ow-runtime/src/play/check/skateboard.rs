@@ -5,13 +5,16 @@
 //! is left in the street.
 
 use super::town::{choice_for, choose};
-use super::traversal::drawn_as;
+use super::traversal::{drawn_as, walk_to};
 use super::{Coast, Session, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// The board and what is narrower than this, in metres, is one.
 const NARROW_M: f32 = 0.3;
+/// Where the ride begins, in metres east and north of the start, so that it goes past the
+/// aeroplane and not into it.
+const CLEAR_AT_M: (f64, f64) = (0.0, -12.0);
 
 /// What the check of the skateboard measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +54,13 @@ pub fn check_skateboard(
         let _ = config.rules.set("economy.starter_gear", 0.0);
     })?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    walk_to(
+        &mut session,
+        "going clear of the aeroplane",
+        CLEAR_AT_M,
+        1.5,
+        30.0,
+    )?;
     take_out(&mut session)?;
     session.until("stepping onto the board", 1.0, |m| m.activity == Riding)?;
     expect(

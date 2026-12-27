@@ -2,7 +2,8 @@
 //!
 //! A player swims out to the moored boat, climbs out of the water onto its deck and stands
 //! there while it lies on the swell. They take the helm, go out to sea, stop, and stand up
-//! on the deck again, not in the water. They walk off the side and swim.
+//! on the deck again, not in the water. They walk off the side and swim. Before that they walk
+//! up to an aeroplane that stands empty, and its side holds them.
 
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
@@ -11,6 +12,10 @@ use ow_session::PlayerActivity::{Boating, OnFoot, Swimming};
 
 /// Where the boat is, in metres east and north of the start.
 const BOAT_AT_M: (f64, f64) = (0.0, -80.0);
+/// Where the aeroplane stands, in metres east and north of the start.
+const PLANE_AT_M: (f64, f64) = (30.0, 0.0);
+/// How far off the middle of the aeroplane its side keeps a walker at the least, in metres.
+const PLANE_HOLDS_OFF_M: f64 = 0.6;
 /// How near its middle a swimmer comes before they climb, in metres.
 const BESIDE_M: f64 = 4.2;
 /// How far the deck is above the water at the least and at the most, in metres, with the
@@ -40,6 +45,22 @@ pub fn check_boat_deck(
     let is_solid = physics.capabilities().collisions;
     let mut session = Session::start(physics, Coast::new()?, |_| {})?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    if is_solid {
+        walk_to(
+            &mut session,
+            "going to the aeroplane",
+            PLANE_AT_M,
+            4.5,
+            60.0,
+        )?;
+        session.set(|input| input.forward = 1.0);
+        let held = session.run("walking at the aeroplane", 4.0)?;
+        let off_m = (held.east_m - PLANE_AT_M.0).hypot(held.north_m - PLANE_AT_M.1);
+        expect(held.activity == OnFoot && off_m > PLANE_HOLDS_OFF_M, || {
+            format!("the player walked into an aeroplane that stands: {held:?}")
+        })?;
+        session.set(|input| input.forward = 0.0);
+    }
     walk_to(&mut session, "swimming out", BOAT_AT_M, BESIDE_M, 180.0)?;
 
     let mut stood_m = None;

@@ -3,7 +3,7 @@
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
-use crate::seats::{DECK_UP_SHARE, aboard, sits_on};
+use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
@@ -1090,6 +1090,25 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                             f64::from(size.z * scale.z) * 0.5,
                         ),
                         reach_m: (bottom, bottom + f64::from(tall)),
+                    })
+                }
+                Appearance::Figure {
+                    kind: kind @ (StandIn::Plane | StandIn::Seaplane | StandIn::Helicopter),
+                    size,
+                    ground_drop,
+                    ..
+                } => {
+                    // The body, for the wing and the rotor are over people's heads.
+                    let (middle, body) = aircraft_body(*kind, *size, *ground_drop);
+                    let back_m = f64::from(middle.z);
+                    Some(Seen::Box {
+                        centre_m: (at.x - axis.1 * back_m, at.z + axis.0 * back_m),
+                        axis,
+                        half_m: (f64::from(body.x) * 0.5, f64::from(body.z) * 0.5),
+                        reach_m: (
+                            at.y + f64::from(middle.y - body.y * 0.5),
+                            at.y + f64::from(middle.y + body.y * 0.5),
+                        ),
                     })
                 }
                 Appearance::Figure {
