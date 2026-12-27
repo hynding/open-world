@@ -1,7 +1,7 @@
 //! What stands in the rooms of a house somebody lives in.
 //!
 //! The map knows nothing of it, so it is ours: a bed, a wardrobe, a kitchen
-//! counter and a table, each with its back to a wall with room for it, the
+//! counter, a table, a sofa and a bookcase, each with its back to a wall with room for it, the
 //! same for everybody who holds the same tile. They are solid.
 
 use crate::mesh::{BuiltMesh, Site, linear};
@@ -10,41 +10,147 @@ use ow_math::polygon::holds_point;
 /// A place in metres east and north of a building's first corner.
 type Plan = (f64, f64);
 
-/// A piece of furniture.
-struct Piece {
-    /// Along the wall, out from it, and up, in metres.
-    size_m: (f64, f64, f64),
-    /// How far its back is from the inside of the wall, in metres.
-    off_wall_m: f64,
+/// A box that is a part of a piece of furniture. Seen by whoever stands before it with its
+/// wall behind it, it goes from right to left, from its back towards them, and up from the
+/// floor, all in metres from the piece's right end at its back.
+struct Part {
+    across_m: (f64, f64),
+    out_m: (f64, f64),
+    up_m: (f64, f64),
     /// Its colour, as sRGB.
     color: [u8; 3],
 }
 
+/// A piece of furniture.
+struct Piece {
+    /// Along the wall and out from it, in metres. All its parts are within.
+    size_m: (f64, f64),
+    /// How far its back is from the inside of the wall, in metres.
+    off_wall_m: f64,
+    parts: &'static [Part],
+}
+
+const fn part(across_m: (f64, f64), out_m: (f64, f64), up_m: (f64, f64), color: [u8; 3]) -> Part {
+    Part {
+        across_m,
+        out_m,
+        up_m,
+        color,
+    }
+}
+
+const PINE: [u8; 3] = [166, 120, 74];
+const WALNUT: [u8; 3] = [118, 84, 56];
+const DARK_WALNUT: [u8; 3] = [84, 58, 40];
+const LINEN: [u8; 3] = [232, 228, 218];
+const BLANKET: [u8; 3] = [104, 138, 164];
+const CUPBOARD: [u8; 3] = [214, 210, 200];
+const STONE: [u8; 3] = [92, 90, 88];
+const STEEL: [u8; 3] = [168, 172, 176];
+const BLACK: [u8; 3] = [34, 34, 36];
+const SOFA: [u8; 3] = [112, 118, 96];
+const CUSHION: [u8; 3] = [136, 142, 116];
+
+/// A bed, its head to the wall.
+const BED: [Part; 7] = [
+    part((0.0, 1.5), (0.0, 0.06), (0.0, 1.0), WALNUT),
+    part((0.0, 1.5), (0.06, 2.0), (0.0, 0.26), WALNUT),
+    part((0.04, 1.46), (0.06, 1.96), (0.26, 0.46), LINEN),
+    part((0.02, 1.48), (0.62, 1.98), (0.28, 0.52), BLANKET),
+    part((0.02, 1.48), (0.62, 0.86), (0.52, 0.55), LINEN),
+    part((0.12, 0.7), (0.12, 0.5), (0.46, 0.58), LINEN),
+    part((0.8, 1.38), (0.12, 0.5), (0.46, 0.58), LINEN),
+];
+/// A wardrobe with two doors.
+const WARDROBE: [Part; 5] = [
+    part((0.0, 1.6), (0.0, 0.56), (0.0, 2.0), DARK_WALNUT),
+    part((0.03, 0.79), (0.56, 0.59), (0.1, 1.96), WALNUT),
+    part((0.81, 1.57), (0.56, 0.59), (0.1, 1.96), WALNUT),
+    part((0.72, 0.75), (0.59, 0.6), (0.95, 1.15), STEEL),
+    part((0.85, 0.88), (0.59, 0.6), (0.95, 1.15), STEEL),
+];
+/// A kitchen counter with a hob and a sink, and cupboards over it.
+const KITCHEN: [Part; 12] = [
+    part((0.0, 2.4), (0.0, 0.54), (0.0, 0.86), WALNUT),
+    part((0.0, 2.4), (0.0, 0.6), (0.86, 0.9), STONE),
+    part((0.02, 0.59), (0.54, 0.57), (0.1, 0.84), CUPBOARD),
+    part((0.61, 1.19), (0.54, 0.57), (0.1, 0.84), CUPBOARD),
+    part((1.21, 1.79), (0.54, 0.57), (0.1, 0.84), STEEL),
+    part((1.81, 2.38), (0.54, 0.57), (0.1, 0.84), CUPBOARD),
+    part((1.24, 1.76), (0.08, 0.52), (0.9, 0.91), BLACK),
+    part((0.3, 0.86), (0.12, 0.5), (0.9, 0.905), STEEL),
+    part((0.56, 0.59), (0.05, 0.08), (0.9, 1.15), STEEL),
+    part((0.56, 0.59), (0.08, 0.24), (1.12, 1.15), STEEL),
+    part((0.0, 1.19), (0.0, 0.32), (1.45, 2.1), CUPBOARD),
+    part((1.8, 2.4), (0.0, 0.32), (1.45, 2.1), CUPBOARD),
+];
+/// A table with a bowl on it.
+const TABLE: [Part; 6] = [
+    part((0.0, 1.4), (0.0, 0.8), (0.71, 0.75), PINE),
+    part((0.05, 0.11), (0.05, 0.11), (0.0, 0.71), PINE),
+    part((1.29, 1.35), (0.05, 0.11), (0.0, 0.71), PINE),
+    part((1.29, 1.35), (0.69, 0.75), (0.0, 0.71), PINE),
+    part((0.05, 0.11), (0.69, 0.75), (0.0, 0.71), PINE),
+    part((0.58, 0.82), (0.28, 0.52), (0.75, 0.83), BLANKET),
+];
+/// A sofa.
+const COUCH: [Part; 6] = [
+    part((0.0, 1.9), (0.0, 0.22), (0.08, 0.82), SOFA),
+    part((0.0, 1.9), (0.22, 0.85), (0.08, 0.28), SOFA),
+    part((0.0, 0.18), (0.22, 0.85), (0.28, 0.6), SOFA),
+    part((1.72, 1.9), (0.22, 0.85), (0.28, 0.6), SOFA),
+    part((0.2, 0.94), (0.22, 0.84), (0.28, 0.44), CUSHION),
+    part((0.96, 1.7), (0.22, 0.84), (0.28, 0.44), CUSHION),
+];
+/// A bookcase with some books in it.
+const BOOKCASE: [Part; 14] = [
+    part((0.0, 1.0), (0.0, 0.03), (0.0, 1.8), DARK_WALNUT),
+    part((0.0, 0.03), (0.03, 0.3), (0.0, 1.8), WALNUT),
+    part((0.97, 1.0), (0.03, 0.3), (0.0, 1.8), WALNUT),
+    part((0.03, 0.97), (0.03, 0.3), (0.0, 0.08), WALNUT),
+    part((0.03, 0.97), (0.03, 0.29), (0.48, 0.51), WALNUT),
+    part((0.03, 0.97), (0.03, 0.29), (0.91, 0.94), WALNUT),
+    part((0.03, 0.97), (0.03, 0.29), (1.34, 1.37), WALNUT),
+    part((0.03, 0.97), (0.03, 0.3), (1.77, 1.8), WALNUT),
+    part((0.06, 0.4), (0.05, 0.25), (0.51, 0.8), [142, 52, 46]),
+    part((0.4, 0.7), (0.05, 0.22), (0.51, 0.76), [44, 78, 112]),
+    part((0.3, 0.8), (0.05, 0.24), (0.94, 1.2), [58, 104, 82]),
+    part((0.8, 0.95), (0.05, 0.2), (0.94, 1.24), [206, 166, 72]),
+    part((0.06, 0.34), (0.05, 0.23), (1.37, 1.63), [222, 214, 196]),
+    part((0.55, 0.85), (0.05, 0.28), (0.08, 0.36), [120, 92, 66]),
+];
+
 /// What a home has, the first the farthest from its door.
-const PIECES: [Piece; 4] = [
-    // A bed, its head to the wall.
+const PIECES: [Piece; 6] = [
     Piece {
-        size_m: (1.5, 2.0, 0.5),
+        size_m: (1.5, 2.0),
         off_wall_m: 0.02,
-        color: [150, 172, 190],
+        parts: &BED,
     },
-    // A wardrobe.
     Piece {
-        size_m: (1.6, 0.6, 2.0),
+        size_m: (1.6, 0.6),
         off_wall_m: 0.02,
-        color: [118, 84, 56],
+        parts: &WARDROBE,
     },
-    // A kitchen counter.
     Piece {
-        size_m: (2.4, 0.6, 0.9),
+        size_m: (2.4, 0.6),
         off_wall_m: 0.02,
-        color: [214, 210, 200],
+        parts: &KITCHEN,
     },
-    // A table.
     Piece {
-        size_m: (1.4, 0.8, 0.75),
+        size_m: (1.4, 0.8),
         off_wall_m: 1.0,
-        color: [166, 120, 74],
+        parts: &TABLE,
+    },
+    Piece {
+        size_m: (1.9, 0.85),
+        off_wall_m: 0.05,
+        parts: &COUCH,
+    },
+    Piece {
+        size_m: (1.0, 0.3),
+        off_wall_m: 0.02,
+        parts: &BOOKCASE,
     },
 ];
 /// How far from the middle of the door the nearest point of anything is, in
@@ -96,7 +202,7 @@ fn places(corners: &[Plan], door: Plan, thick_m: f64) -> Vec<(&'static Piece, St
     walls.sort_by(|a, b| apart(middle(b), door).total_cmp(&apart(middle(a), door)));
     let mut stand: Vec<(&'static Piece, Standing)> = Vec::new();
     for piece in &PIECES {
-        let (wide, deep, _) = piece.size_m;
+        let (wide, deep) = piece.size_m;
         let back = thick_m + piece.off_wall_m;
         let found = walls.iter().find_map(|(from, along, length_m)| {
             let inward = (-along.1, along.0);
@@ -152,34 +258,65 @@ pub(crate) fn furnish(
     door: Plan,
     (floor_m, thick_m): (f64, f64),
 ) {
-    for (piece, foot) in places(corners, door, thick_m) {
-        let color = linear(piece.color, 1.0);
-        let top_m = floor_m + piece.size_m.2;
-        let at = |index: usize, up: f64| {
-            let (east, north) = foot[index % foot.len()];
-            site.world(east, north, up)
-        };
-        for side in 0..foot.len() {
-            mesh.quad(
-                [
-                    at(side, floor_m),
-                    at(side + 1, floor_m),
-                    at(side + 1, top_m),
-                    at(side, top_m),
-                ],
-                color,
-            );
+    for (piece, [back, end, _, front]) in places(corners, door, thick_m) {
+        let (wide, deep) = piece.size_m;
+        let along = ((end.0 - back.0) / wide, (end.1 - back.1) / wide);
+        let into = ((front.0 - back.0) / deep, (front.1 - back.1) / deep);
+        for part in piece.parts {
+            let color = linear(part.color, 1.0);
+            let (low, high) = (floor_m + part.up_m.0, floor_m + part.up_m.1);
+            let foot = [
+                (part.across_m.0, part.out_m.0),
+                (part.across_m.1, part.out_m.0),
+                (part.across_m.1, part.out_m.1),
+                (part.across_m.0, part.out_m.1),
+            ];
+            let at = |index: usize, up: f64| {
+                let (across, out) = foot[index % foot.len()];
+                site.world(
+                    back.0 + along.0 * across + into.0 * out,
+                    back.1 + along.1 * across + into.1 * out,
+                    up,
+                )
+            };
+            for side in 0..foot.len() {
+                mesh.quad(
+                    [
+                        at(side, low),
+                        at(side + 1, low),
+                        at(side + 1, high),
+                        at(side, high),
+                    ],
+                    color,
+                );
+            }
+            mesh.quad([at(0, high), at(1, high), at(2, high), at(3, high)], color);
+            // Some hang over the floor and are seen from below.
+            if part.up_m.0 > 1.0 {
+                mesh.quad([at(3, low), at(2, low), at(1, low), at(0, low)], color);
+            }
         }
-        mesh.quad(
-            [at(0, top_m), at(1, top_m), at(2, top_m), at(3, top_m)],
-            color,
-        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_part_is_within_its_piece_and_has_a_size() {
+        for piece in &PIECES {
+            for part in piece.parts {
+                for ((from, to), most) in [
+                    (part.across_m, piece.size_m.0),
+                    (part.out_m, piece.size_m.1),
+                    (part.up_m, 2.2),
+                ] {
+                    assert!(from >= 0.0 && from < to && to <= most, "{from} to {to}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_house_is_furnished_and_the_way_in_is_clear() {
