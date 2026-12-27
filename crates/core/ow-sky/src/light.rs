@@ -11,10 +11,10 @@ const NOON_SUN_LUX: f64 = 100_000.0;
 const DAY_SKY_LUX: f64 = 20_000.0;
 /// The brightness of a clear night with some moon, in lux. Real moonlight is
 /// dimmer; this keeps the ground readable.
-const NIGHT_SKY_LUX: f64 = 2.0;
+const NIGHT_SKY_LUX: f64 = 2.9;
 /// The brightness of a full moon overhead on a surface facing it, in lux. Real
-/// moonlight is some six times dimmer, as is the rest of the night.
-const FULL_MOON_LUX: f64 = 1.7;
+/// moonlight is some ten times dimmer, as is the rest of the night.
+const FULL_MOON_LUX: f64 = 2.6;
 /// How much faster moonlight fades than the lit share of the moon: half a moon
 /// gives a tenth of the light of a full one.
 const MOON_FADES: f64 = 3.0;
