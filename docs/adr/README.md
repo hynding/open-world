@@ -201,3 +201,4 @@ core crate, and any exception to the engineering standards.
 | [0244](0244-shops-show-what-they-sell.md) | Shop windows show goods by the kind of shop, drawn from near only |
 | [0245](0245-a-wingsuit-has-wings.md) | A wingsuit is a figure of its own with wings; play messages are version 56 |
 | [0246](0246-houses-have-something-planted-before-them.md) | Hedges and shrubs grow along the fronts of houses, drawn from near only |
+| [0247](0247-houses-have-drives-paths-porches-and-chimneys.md) | Houses have drives, paths, porches and chimneys, drawn from near only |

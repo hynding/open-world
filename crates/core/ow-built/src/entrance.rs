@@ -13,7 +13,7 @@ use crate::mesh::{
     variation,
 };
 use crate::pads::PAD_RADIUS_M;
-use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::paint::{PAINT_FROM_LEVEL, Plan, pavement};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
@@ -116,6 +116,8 @@ struct Stretch {
     to: Plan,
     heights_m: (f64, f64),
     is_alley: bool,
+    /// How far from the line the road and its pavement end, in metres.
+    edge_m: f64,
 }
 
 /// The streets and alleys of a tile, in metres east and north of `middle`.
@@ -144,6 +146,8 @@ impl Streets {
                 RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
                 _ => continue,
             };
+            let beside_m = pavement(road.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+            let edge_m = f64::from(road.width_m) * 0.5 + beside_m;
             for pair in road.points.windows(2) {
                 let [a, b] = pair else { continue };
                 let stretch = Stretch {
@@ -151,6 +155,7 @@ impl Streets {
                     to: streets.plan(b.point),
                     heights_m: (f64::from(a.height_m), f64::from(b.height_m)),
                     is_alley,
+                    edge_m,
                 };
                 streets.stretches.push(stretch);
             }
@@ -158,11 +163,39 @@ impl Streets {
         Some(streets)
     }
 
-    fn plan(&self, point: GeoPoint) -> Plan {
+    pub(crate) fn plan(&self, point: GeoPoint) -> Plan {
         (
             (point.longitude_deg - self.middle.longitude_deg) * self.metres_per_degree.0,
             (point.latitude_deg - self.middle.latitude_deg) * self.metres_per_degree.1,
         )
+    }
+
+    /// How far straight ahead of a place the nearest street, or alley, begins, and the
+    /// height of the road there, both in metres. `outward` is one metre ahead.
+    pub(crate) fn ahead(&self, from: Plan, outward: Plan, alleys: bool) -> Option<(f64, f64)> {
+        self.stretches
+            .iter()
+            .filter(|stretch| stretch.is_alley == alleys)
+            .filter_map(|stretch| {
+                let way = (stretch.to.0 - stretch.from.0, stretch.to.1 - stretch.from.1);
+                let to = (stretch.from.0 - from.0, stretch.from.1 - from.1);
+                let cross = outward.0 * way.1 - outward.1 * way.0;
+                let long_m = way.0.hypot(way.1);
+                // How squarely the way ahead meets the road, 0 to 1.
+                let square = cross.abs() / long_m.max(1e-9);
+                if square < LOOKS_AT {
+                    return None;
+                }
+                let ahead_m = (to.0 * way.1 - to.1 * way.0) / cross;
+                let share = (to.0 * outward.1 - to.1 * outward.0) / cross;
+                let (low, high) = stretch.heights_m;
+                let is_met = ahead_m > 0.0 && (0.0..=1.0).contains(&share);
+                is_met.then_some((
+                    ahead_m - stretch.edge_m / square,
+                    low + (high - low) * share,
+                ))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// How far the nearest street, or alley, is that a wall looks on from its
@@ -280,23 +313,23 @@ pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn
 }
 
 /// Where the doors of a building are.
-struct Doors {
-    house: bool,
+pub(crate) struct Doors {
+    pub(crate) house: bool,
     /// A garage on the alley, one beside the front door, and the front door,
     /// each with its wall, where its middle is along that, and its size, in
     /// metres.
-    alley: Option<DoorIn>,
-    garage: Option<DoorIn>,
-    front: Option<DoorIn>,
+    pub(crate) alley: Option<DoorIn>,
+    pub(crate) garage: Option<DoorIn>,
+    pub(crate) front: Option<DoorIn>,
     door_color: [u8; 3],
     garage_color: [u8; 3],
 }
 
-type DoorIn = (Wall, f64, Plan);
+pub(crate) type DoorIn = (Wall, f64, Plan);
 
 /// Works out where the doors of a building with the corners `corners`,
 /// counter-clockwise, are. `None` for one too small to have any.
-fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
+pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
     let first = building.footprint.first().copied()?;
     let area_m2 = signed_area_m2(corners);
     if area_m2.is_nan() || area_m2 < LEAST_AREA_M2 {
@@ -563,11 +596,11 @@ enum Kind {
 }
 
 /// A place by a wall: metres along it, up, and out from it.
-type ByWall<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
+pub(crate) type ByWall<'a> = &'a dyn Fn(f64, f64, f64) -> DVec3;
 
 /// A block that reaches out from a wall, seen from all sides but the wall's,
 /// and from below only when it hangs.
-fn add_block(
+pub(crate) fn add_block(
     mesh: &mut BuiltMesh,
     at: ByWall<'_>,
     (start, end, low, high): (f64, f64, f64, f64),
@@ -645,6 +678,22 @@ pub(crate) fn add_steps(mesh: &mut BuiltMesh, at: ByWall<'_>, door: Plan, foot: 
     }
 }
 
+/// How high a wall lets the foot of a door so high be above the building's base, in metres.
+fn most_foot_m(building: &Building, high_m: f64) -> f64 {
+    f64::from(building.height_m) - high_m - CANOPY_M
+}
+
+/// How high the ground before a door so high in a wall is taken to be, in metres above the
+/// building's base: as high as its road where the wall allows. `None` when that is too low.
+pub(crate) fn door_ground_m(building: &Building, wall: &Wall, high_m: f64) -> Option<f64> {
+    let highest = most_foot_m(building, high_m) - STEP_M;
+    if highest < 0.0 {
+        return None;
+    }
+    let above_m = wall.road_m.1 - f64::from(building.base_m);
+    Some(above_m.clamp(0.0, highest))
+}
+
 /// A door in a wall.
 struct Hung<'a> {
     site: &'a Site,
@@ -701,7 +750,7 @@ impl Hung<'_> {
     /// How high the wall lets the foot of the door be above the building's
     /// base, in metres.
     fn most_foot_m(&self) -> f64 {
-        f64::from(self.building.height_m) - self.size_m.1 - CANOPY_M
+        most_foot_m(self.building, self.size_m.1)
     }
 
     /// How high the foot of the door is above the building's base, in
@@ -709,12 +758,7 @@ impl Hung<'_> {
     fn foot_m(&self, kind: Kind) -> Option<f64> {
         // The ground slopes, and the building's base is its lowest corner:
         // the door is as high as the road before it if the wall allows.
-        let base = f64::from(self.building.base_m);
-        let highest = self.most_foot_m() - STEP_M;
-        if highest < 0.0 {
-            return None;
-        }
-        let ground = (self.wall.road_m.1 - base).clamp(0.0, highest);
+        let ground = door_ground_m(self.building, self.wall, self.size_m.1)?;
         Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
     }
 

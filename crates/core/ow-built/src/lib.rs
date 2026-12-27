@@ -10,6 +10,7 @@
 //! the tile, from the same ground the terrain tiles hold, so that nothing
 //! floats or sinks.
 
+mod approach;
 mod barrier;
 mod bridge;
 mod display;
@@ -34,6 +35,7 @@ mod tree;
 mod trim;
 mod works;
 
+pub use approach::add_approaches;
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
