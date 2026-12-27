@@ -310,6 +310,13 @@ pub enum PavedKind {
     Taxiway,
 }
 
+impl PavedKind {
+    /// Whether it is a runway or a taxiway, which coarser tiles have as well.
+    pub fn is_of_an_airfield(self) -> bool {
+        matches!(self, Self::Runway | Self::RunwayEnd | Self::Taxiway)
+    }
+}
+
 /// Paved ground that is not a road.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PavedArea {

@@ -6,7 +6,7 @@
 //! any and along its longest side if not. Everybody who holds the same tile works out the same
 //! bays, each with the same number.
 
-use crate::approach::PavedWay;
+use crate::approach::{PavedWay, WayKind};
 use crate::lights::Clear;
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
 use crate::parking::ParkingPlace;
@@ -433,7 +433,7 @@ impl<'a> Laid<'a> {
 /// Calls `take` with each paved area of a tile, its number and a frame at the middle of the
 /// tile.
 fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)) {
-    if tile.id.level < PAINT_FROM_LEVEL || tile.areas.is_empty() {
+    if tile.areas.is_empty() {
         return;
     }
     let frame = LocalFrame::at(tile.id.bounds().center());
@@ -451,6 +451,10 @@ fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)
         }));
     }
     for (number, area) in (0_u32..).zip(&tile.areas) {
+        // Only what is looked for from the air is laid out of coarser tiles.
+        if tile.id.level < PAINT_FROM_LEVEL && !area.kind.is_of_an_airfield() {
+            continue;
+        }
         let corners: Vec<Plan> = area.outline.iter().map(|c| local(c.point)).collect();
         if corners.len() < 3 {
             continue;
@@ -518,6 +522,11 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
+        let kind = if laid.area.kind.is_of_an_airfield() {
+            WayKind::Airfield
+        } else {
+            WayKind::CarPark
+        };
         let mut lay = |corners: [Plan; 4], color: [u8; 3], over_m: f64| {
             // Going round the way that a drive does, with the clock.
             let [d, c, b, a] = corners;
@@ -528,7 +537,7 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
                 wide_m: long_m(a, b).max(long_m(d, c)),
                 color,
                 over_m,
-                has_sides: false,
+                kind,
             });
         };
         let (color, over_m) = match laid.area.kind {
@@ -691,6 +700,9 @@ mod tests {
         let mut coarse = tile;
         coarse.id = coarse.id.parent().unwrap();
         assert!(paved_areas(&coarse).is_empty());
+        // A runway shows from afar.
+        coarse.areas[0].kind = PavedKind::Runway;
+        assert!(!paved_areas(&coarse).is_empty());
     }
 
     #[test]

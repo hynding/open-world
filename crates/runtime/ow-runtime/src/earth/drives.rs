@@ -7,7 +7,7 @@
 
 use crate::earth::built::BuiltLayer;
 use crate::earth::terrain::TerrainLayer;
-use ow_built::{GeoPoint, PavedWay};
+use ow_built::{GeoPoint, PavedWay, WayKind};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
@@ -15,24 +15,49 @@ use ow_port_render::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The level of the tiles that are patches, 76 m and 153 m across, and how far from the camera
-/// they are drawn, in metres: for drives and paths, and for car parks.
-const PATCHES: [(u8, f64); 2] = [(18, 130.0), (17, 420.0)];
+/// One size of patches.
+struct Patches {
+    /// The level of the tiles that are patches.
+    level: u8,
+    /// How far from the camera they are drawn, in metres.
+    reach_m: f64,
+    /// The coarsest ground they are laid on.
+    ground_from: u8,
+    /// How long the pieces are they are laid in at most, in metres.
+    piece_m: f64,
+}
+
+/// The patches of drives and paths, of car parks, and of runways, which are looked for from
+/// the air. They are 76 m and 153 m across.
+const PATCHES: [Patches; 3] = [
+    Patches {
+        level: 18,
+        reach_m: 130.0,
+        ground_from: 15,
+        piece_m: 1.6,
+    },
+    Patches {
+        level: 17,
+        reach_m: 420.0,
+        ground_from: 15,
+        piece_m: 2.5,
+    },
+    Patches {
+        level: 17,
+        reach_m: 2_500.0,
+        ground_from: 12,
+        piece_m: 5.0,
+    },
+];
 /// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
-/// The coarsest ground they are laid on.
-const GROUND_FROM_LEVEL: u8 = 15;
 /// How far down their sides go, in metres.
 const DEEP_M: f64 = 0.35;
-/// How long the pieces are they are laid in at most, in metres: drives and paths, and the
-/// large paved areas, which lie on smoother ground.
-const PIECE_M: f64 = 1.6;
-const AREA_PIECE_M: f64 = 2.5;
 
-/// A patch that is drawn, and how fine the ground and the buildings were under it.
+/// A patch that is drawn, how fine the ground was under it and how many ways it has.
 struct Patch {
     held: Option<(MeshHandle, InstanceHandle)>,
-    fineness: (u8, u8),
+    made_of: (u8, usize),
 }
 
 /// A patch by which of [`PATCHES`] it is one of and its tile.
@@ -41,19 +66,28 @@ type PatchId = (usize, TileId);
 /// What lies on the land of a built tile.
 struct Known {
     ways: Vec<PavedWay>,
-    /// The patches that have some of it.
-    patches: BTreeSet<PatchId>,
+    /// The patches that have some of it, and how many ways.
+    patches: BTreeMap<PatchId, usize>,
+}
+
+/// Which of [`PATCHES`] a way is laid with.
+fn size_of(way: &PavedWay) -> usize {
+    match way.kind {
+        WayKind::ToADoor => 0,
+        WayKind::CarPark => 1,
+        WayKind::Airfield => 2,
+    }
 }
 
 /// The patch that a way is in.
 fn patch_of(way: &PavedWay) -> PatchId {
-    let which = usize::from(!way.has_sides);
+    let which = size_of(way);
     let [first, ..] = way.corners;
     let (latitude, longitude) = (
         first.latitude_deg.to_radians(),
         first.longitude_deg.to_radians(),
     );
-    let (level, _) = PATCHES[which];
+    let level = PATCHES[which].level;
     (which, TileId::containing(level, latitude, longitude))
 }
 
@@ -105,7 +139,7 @@ fn lay(
             from.latitude_deg + (to.latitude_deg - from.latitude_deg) * share,
         )
     };
-    let piece_m = if way.has_sides { PIECE_M } else { AREA_PIECE_M };
+    let piece_m = PATCHES[size_of(way)].piece_m;
     let count = |long_m: f64| (long_m / piece_m).ceil().max(1.0) as usize;
     let (pieces, across) = (count(way.long_m), count(way.wide_m));
     // The heights at twice as many places each way as there are corners.
@@ -172,7 +206,7 @@ fn lay(
                 face([*s, *r, *q, *p]);
             }
         }
-        if !way.has_sides {
+        if way.kind != WayKind::ToADoor {
             continue;
         }
         if let (Some(p), Some(s)) = (near.first(), far.first()) {
@@ -209,74 +243,65 @@ impl DriveLayer {
             .map_or(f64::INFINITY, |ground| (eye.height_m - ground).max(0.0));
         let farthest_m = PATCHES
             .iter()
-            .fold(0.0, |most: f64, (_, reach_m)| most.max(*reach_m));
-        let near = within(eye, farthest_m * KEEPS);
+            .fold(0.0, |most: f64, patches| most.max(patches.reach_m));
         let shown = if above_m < farthest_m {
-            built.shown_in(&near)
+            built.shown_in(&within(eye, farthest_m * KEEPS))
         } else {
             Vec::new()
         };
         self.known.retain(|id, _| shown.contains(id));
-        // One tile a frame, for a tile has hundreds of houses.
-        let unknown = shown.iter().find(|id| !self.known.contains_key(id));
-        if let Some(id) = unknown {
+        for id in &shown {
+            if self.known.contains_key(id) {
+                continue;
+            }
             let ways = built.ways_in(*id);
-            let patches = ways.iter().map(patch_of).collect();
+            let mut patches = BTreeMap::new();
+            for way in &ways {
+                *patches.entry(patch_of(way)).or_insert(0) += 1;
+            }
+            let is_bare = ways.is_empty();
             self.known.insert(*id, Known { ways, patches });
+            // One a frame that has any, for a tile may have hundreds of houses.
+            if !is_bare {
+                break;
+            }
         }
         self.waiting = shown.len() - self.known.len();
 
+        let mut around: BTreeMap<PatchId, usize> = self.patches.keys().map(|id| (*id, 0)).collect();
+        for (id, count) in self.known.values().flat_map(|known| &known.patches) {
+            *around.entry(*id).or_insert(0) += count;
+        }
         let mut kept = BTreeSet::new();
-        let mut next: Option<(f64, PatchId, (u8, u8))> = None;
-        let around = PATCHES
-            .iter()
-            .enumerate()
-            .flat_map(|(which, (level, reach_m))| {
-                let (x0, y0, x1, y1) =
-                    TileId::range_covering(*level, &within(eye, reach_m * KEEPS));
-                (y0..=y1)
-                    .flat_map(move |y| (x0..=x1).map(move |x| (x, y)))
-                    .filter_map(move |(x, y)| Some((which, TileId::new(*level, x, y)?, *reach_m)))
-            });
-        for (which, tile, reach_m) in around {
-            let id = (which, tile);
-            let (latitude, longitude) = tile.bounds().clamp(eye.latitude_rad, eye.longitude_rad);
+        let mut next: Option<(f64, PatchId, (u8, usize))> = None;
+        for (id, count) in around {
+            let (which, tile) = id;
+            let bounds = tile.bounds();
+            let (latitude, longitude) = bounds.clamp(eye.latitude_rad, eye.longitude_rad);
             let east = (longitude - eye.longitude_rad) * eye.latitude_rad.cos();
             let away_m = (latitude - eye.latitude_rad).hypot(east) * MEAN_RADIUS_M;
             let patch = self.patches.get(&id);
-            let reach_m = reach_m * if patch.is_some() { KEEPS } else { 1.0 };
+            let reach_m = PATCHES[which].reach_m * if patch.is_some() { KEEPS } else { 1.0 };
             if away_m.hypot(above_m) >= reach_m {
                 continue;
             }
-            kept.insert(id);
-            let middle = tile.bounds().center();
-            let level = |of: Option<u8>| of.unwrap_or(0);
-            let fineness = (
-                level(terrain.level_at(middle.latitude_rad, middle.longitude_rad)),
-                level(built.level_at(middle.latitude_rad, middle.longitude_rad)),
-            );
-            let is_made = patch.is_some_and(|patch| patch.fineness == fineness);
-            if fineness.0 < GROUND_FROM_LEVEL || is_made {
-                continue;
-            }
-            // The ways of all the tiles that touch it have to be known.
+            // The ways of all the tiles that touch it have to be known. Until then it stays.
             let is_known = shown
                 .iter()
-                .all(|on| self.known.contains_key(on) || !on.bounds().intersects(&tile.bounds()));
-            let is_bare = self
-                .known
-                .values()
-                .all(|known| !known.patches.contains(&id));
-            if is_known && is_bare {
-                let held = None;
-                if let Some(old) = self.patches.insert(id, Patch { held, fineness }) {
-                    release(render, &old);
-                }
+                .all(|on| self.known.contains_key(on) || !on.bounds().intersects(&bounds));
+            if count > 0 || !is_known {
+                kept.insert(id);
+            }
+            let middle = bounds.center();
+            let level = terrain.level_at(middle.latitude_rad, middle.longitude_rad);
+            let made_of = (level.unwrap_or(0), count);
+            let is_made = patch.is_some_and(|patch| patch.made_of == made_of);
+            if count == 0 || made_of.0 < PATCHES[which].ground_from || is_made {
                 continue;
             }
             self.waiting += 1;
             if is_known && next.is_none_or(|(nearest_m, ..)| away_m < nearest_m) {
-                next = Some((away_m, id, fineness));
+                next = Some((away_m, id, made_of));
             }
         }
         let gone: Vec<PatchId> = self.patches.keys().copied().collect();
@@ -285,10 +310,10 @@ impl DriveLayer {
                 release(render, &patch);
             }
         }
-        if let Some((_, id, fineness)) = next {
+        if let Some((_, id, made_of)) = next {
             self.waiting -= 1;
             let held = self.make(render, id, terrain);
-            if let Some(old) = self.patches.insert(id, Patch { held, fineness }) {
+            if let Some(old) = self.patches.insert(id, Patch { held, made_of }) {
                 release(render, &old);
             }
         }
@@ -371,7 +396,7 @@ mod tests {
             wide_m: 3.0,
             color: [178, 173, 163],
             over_m: 0.05,
-            has_sides: true,
+            kind: WayKind::ToADoor,
         };
         // A metre higher halfway than at either end.
         let bulge = |at: GeoPoint| {

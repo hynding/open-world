@@ -51,7 +51,18 @@ const OVER_ROOF_M: f64 = 0.5;
 const CHIMNEY_WALL_M: f64 = 4.0;
 const CHIMNEYS: [[u8; 3]; 3] = [[142, 84, 66], [168, 152, 132], [206, 198, 184]];
 
-/// A drive or a path that leads from a door to its road.
+/// What a [`PavedWay`] is part of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WayKind {
+    /// The drive to a garage or the path to a door.
+    ToADoor,
+    /// A car park, or an apron where aircraft stand, or what is painted on one.
+    CarPark,
+    /// A runway or a taxiway, or what is painted on one.
+    Airfield,
+}
+
+/// A drive or a path that leads from a door to its road, or a piece of other paving.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PavedWay {
     /// Its corners: two at the house, and then the two at the road, going round.
@@ -64,8 +75,8 @@ pub struct PavedWay {
     pub color: [u8; 3],
     /// How far over the ground it lies, in metres.
     pub over_m: f64,
-    /// Whether its sides are seen where the ground falls away.
-    pub has_sides: bool,
+    /// What it is part of.
+    pub kind: WayKind,
 }
 
 /// Adds the porches and chimneys of the houses of a tile that nobody trades in.
@@ -191,7 +202,7 @@ impl Lot<'_> {
             wide_m,
             color,
             over_m: OVER_M,
-            has_sides: true,
+            kind: WayKind::ToADoor,
         })
     }
 

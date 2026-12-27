@@ -33,6 +33,8 @@ const SEA_BELOW_M: f64 = 0.3;
 /// How far from a building wild growth is cleared, as the fire code of the
 /// hills asks, in metres.
 const CLEARED_M: f64 = 30.0;
+/// How far from a runway or a taxiway the ground is mown, in metres.
+const MOWN_M: f64 = 60.0;
 /// How far from the edge of a road plants keep, in metres.
 const VERGE_M: f64 = 1.5;
 /// How far from the bed of a creek and from the edge of a pool or a pond, in metres.
@@ -106,6 +108,13 @@ impl Bars {
                     ),
                 )
             });
+            if paved.kind.is_of_an_airfield() {
+                for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+                    if touches(&near, *a, *b) {
+                        self.kept_clear.push((*a, *b, MOWN_M));
+                    }
+                }
+            }
             if touches(&near, bounds.0, bounds.1) {
                 self.covered.push(outline);
             }
