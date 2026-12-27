@@ -15,8 +15,8 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng};
 
 /// How wide a bay is, how long, and how wide the aisle between two rows of them, in metres.
-const BAY_M: (f64, f64) = (2.6, 5.2);
-const AISLE_M: f64 = 6.8;
+const BAY_M: (f64, f64) = (2.6, 4.9);
+const AISLE_M: f64 = 6.6;
 /// From one aisle to the next, in metres.
 const PERIOD_M: f64 = AISLE_M + 2.0 * BAY_M.1;
 /// How far the first row is from the side of the car park, in metres.
@@ -31,12 +31,18 @@ const PAVING_OVER_M: f64 = 0.025;
 const PAINT_OVER_M: f64 = 0.07;
 /// The most a piece of paving is long and wide, in metres.
 const PIECE_M: (f64, f64) = (24.0, 12.0);
-/// The shortest lane that says which way the aisles run, in metres.
+/// How far each goes over the next, in metres, so that no ground shows between them.
+const LAPS_M: f64 = 0.2;
+/// The shortest stretch of a lane that says anything of the aisles, and how much of its lanes
+/// have to run one way for the aisles to run that way, in metres.
+const STRETCH_M: f64 = 4.0;
 const LANE_M: f64 = 12.0;
 /// How much a lane may turn from the longest and still be an aisle, as the sine of the angle,
-/// and how near two lanes are that are one aisle, in metres.
+/// how near two lanes are that are one aisle, and how much nearer than usual two aisles may
+/// be with two rows between them, in metres.
 const ALIKE: f64 = 0.12;
 const SAME_AISLE_M: f64 = 4.0;
+const TIGHTER_M: f64 = 0.8;
 /// The most aisles, and the most bays in a row.
 const MOST_AISLES: usize = 80;
 const MOST_BAYS: i32 = 200;
@@ -91,6 +97,23 @@ fn way(a: Plan, b: Plan) -> Option<(Plan, f64)> {
     (long_m > 1e-6).then(|| ((east / long_m, north / long_m), long_m))
 }
 
+/// The middles of the lines that lie close together. Each is given by where it is and how
+/// long, in metres.
+fn together(mut lines: Vec<(f64, f64)>) -> Vec<f64> {
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    for (at_m, long_m) in lines {
+        match found.last_mut() {
+            Some((middle_m, all_m)) if at_m - *middle_m < SAME_AISLE_M => {
+                *middle_m += (at_m - *middle_m) * long_m / (*all_m + long_m);
+                *all_m += long_m;
+            }
+            _ => found.push((at_m, long_m)),
+        }
+    }
+    found.into_iter().map(|(middle_m, _)| middle_m).collect()
+}
+
 impl<'a> Laid<'a> {
     fn new(area: &'a PavedArea, corners: Vec<Plan>, lanes: &[(Plan, Plan)]) -> Option<Self> {
         let outline = Footing::new(corners.clone());
@@ -99,24 +122,27 @@ impl<'a> Laid<'a> {
                 .filter_map(|(a, b)| way(a, b).map(|(way, long_m)| (a, b, way, long_m)))
                 .max_by(|a, b| a.3.total_cmp(&b.3))
         };
-        let inside: Vec<(Plan, Plan)> = lanes
+        // The stretches of lanes in it: which way each goes, how long it is and its middle.
+        let lanes: Vec<(Plan, f64, Plan)> = lanes
             .iter()
-            .copied()
-            .filter(|(a, b)| outline.holds(((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)))
+            .map(|(a, b)| (*a, *b, ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)))
+            .filter(|(_, _, middle)| outline.holds(*middle))
+            .filter_map(|(a, b, middle)| way(a, b).map(|(way, long_m)| (way, long_m, middle)))
+            .filter(|lane| lane.1 >= STRETCH_M)
             .collect();
-        let lane = longest(&mut inside.iter().copied()).filter(|lane| lane.3 >= LANE_M);
-        let (along, aisles_m) = match lane {
-            Some((.., along, _)) => {
-                let left = left_of(along);
-                let alike = inside.iter().filter_map(|(a, b)| {
-                    let (way, long_m) = way(*a, *b)?;
-                    let is_alike = long_m >= LANE_M && dot(way, left).abs() < ALIKE;
-                    is_alike.then(|| (dot(*a, left) + dot(*b, left)) * 0.5)
-                });
-                let mut aisles_m: Vec<f64> = alike.collect();
-                aisles_m.sort_by(f64::total_cmp);
-                aisles_m.dedup_by(|a, b| *a - *b < SAME_AISLE_M);
-                (along, aisles_m)
+        let alike = |along: Plan| {
+            let is_alike = move |way: Plan| dot(way, left_of(along)).abs() < ALIKE;
+            lanes.iter().filter(move |lane| is_alike(lane.0))
+        };
+        let main = lanes
+            .iter()
+            .map(|lane| (lane.0, alike(lane.0).map(|other| other.1).sum::<f64>()))
+            .filter(|(_, long_m)| *long_m >= LANE_M)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let (along, aisles_m) = match main {
+            Some((along, _)) => {
+                let lines = alike(along).map(|lane| (dot(lane.2, left_of(along)), lane.1));
+                (along, together(lines.collect()))
             }
             None => {
                 let (a, b, along, _) = longest(&mut sides(&corners))?;
@@ -153,7 +179,7 @@ impl<'a> Laid<'a> {
         lines.extend(beyond(*last, PERIOD_M));
         for (from_m, next_m) in self.aisles_m.iter().zip(self.aisles_m.iter().skip(1)) {
             let gap_m = next_m - from_m;
-            let parts = (gap_m / PERIOD_M).floor().max(1.0) as usize;
+            let parts = ((gap_m + TIGHTER_M) / PERIOD_M).floor().max(1.0) as usize;
             lines.extend((1..parts).map(|part| from_m + gap_m * part as f64 / parts as f64));
         }
         lines.extend(&self.aisles_m);
@@ -167,7 +193,7 @@ impl<'a> Laid<'a> {
             let before = index.checked_sub(1).and_then(|index| lines.get(index));
             // Where there is room for one row between two aisles, it is the first one's.
             let left = gap_m(Some(&line_m), lines.get(index + 1)) >= AISLE_M + BAY_M.1;
-            let right = gap_m(before, Some(&line_m)) >= PERIOD_M - 0.01;
+            let right = gap_m(before, Some(&line_m)) >= PERIOD_M - TIGHTER_M;
             (line_m, [left, right])
         };
         let numbered = lines.iter().enumerate();
@@ -278,16 +304,19 @@ impl<'a> Laid<'a> {
                     let [first, second] = two;
                     let long_m = (at(*second, middle_m) - at(*first, middle_m)).abs();
                     let count = (long_m / PIECE_M.0).ceil().max(1.0);
-                    let corner = |step: u32, left_m: f64| {
+                    let corner = |step: f64, left_m: f64| {
                         let (a, b) = (at(*first, left_m), at(*second, left_m));
-                        self.plan(a + (b - a) * f64::from(step) / count, left_m)
+                        self.plan(a + (b - a) * step / count, left_m)
                     };
+                    let lap = LAPS_M / long_m.max(1.0) * count;
+                    let (from_m, to_m) = (from_m - LAPS_M, to_m + LAPS_M);
                     for step in 0..count as u32 {
+                        let (start, end) = (f64::from(step) - lap, f64::from(step + 1) + lap);
                         found.push([
-                            corner(step, from_m),
-                            corner(step + 1, from_m),
-                            corner(step + 1, to_m),
-                            corner(step, to_m),
+                            corner(start, from_m),
+                            corner(end, from_m),
+                            corner(end, to_m),
+                            corner(start, to_m),
                         ]);
                     }
                 }
@@ -566,7 +595,7 @@ mod tests {
             .iter()
             .map(|way| ow_math::polygon::signed_area_m2(&way.corners.map(metres)))
             .sum();
-        assert!((area_m2 + 2_400.0).abs() < 10.0, "{area_m2}");
+        assert!((-2_700.0..-2_400.0).contains(&area_m2), "{area_m2}");
         let painted = paved_areas(&with_car_park(PavedKind::CarPark));
         let lines = painted.iter().filter(|way| way.color == PAINT).count();
         // One line more than there are bays in each row.
