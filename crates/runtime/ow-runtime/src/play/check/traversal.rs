@@ -215,6 +215,21 @@ pub struct GearReport {
     pub frames: u32,
 }
 
+/// Where a swimmer goes past the moored boat, in metres east and north of the start.
+const ROUND_THE_BOAT_M: (f64, f64) = (24.0, -80.0);
+
+/// Swims out past the boat, which lies straight out from the start and is in the way of
+/// whoever wants to go further.
+pub(super) fn swim_round_the_boat(session: &mut Session) -> Result<Moment, String> {
+    walk_to(
+        session,
+        "swimming round the boat",
+        ROUND_THE_BOAT_M,
+        2.0,
+        180.0,
+    )
+}
+
 /// Walks toward a spot, steering each frame, until within `within_m` of it.
 pub(super) fn walk_to(
     session: &mut Session,
@@ -396,6 +411,15 @@ pub fn check_gear(physics: Box<dyn PhysicsPort>) -> Result<GearReport, String> {
     })?;
     session.until("drifting to a stop", 90.0, |m| m.speed_m_s < 2.0)?;
     session.set(|input| input.use_presses += 1);
+    if walls {
+        // Where things are solid the boat has a deck to stand on, and the
+        // way into the water is over its side.
+        session.until("standing up on the deck", 5.0, |m| m.activity == OnFoot)?;
+        session.set(|input| {
+            input.heading_rad = std::f32::consts::FRAC_PI_2;
+            input.forward = 1.0;
+        });
+    }
     let overboard = session.until("getting out of the boat", 5.0, |m| m.activity == Swimming)?;
     expect(overboard.health > 0.99, || {
         format!("getting out of the boat hurt: {overboard:?}")

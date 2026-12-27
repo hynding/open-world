@@ -6,6 +6,7 @@
 //! from the core crates and asks the world only where the ground and the
 //! water are, so it behaves the same on every adapter.
 
+use super::decks::{beside_the_helm, bumps_up_to_m, deck_body};
 use super::open_ground::Room;
 use super::scooters::OnHire;
 use super::weather::wind_of;
@@ -41,6 +42,9 @@ use ow_vehicles::{
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
 const CRAFT_REACH_M: f64 = 5.0;
+/// How far above the deck whoever leaves the helm of a boat comes down onto it, in metres:
+/// clear of a deck that the sea tilts.
+const LANDS_FROM_M: f64 = 0.15;
 /// The height above the ground the wind is read at for an aeroplane over
 /// ground that has not loaded, in metres.
 const UNKNOWN_GROUND_WIND_HEIGHT_M: f64 = 100.0;
@@ -725,6 +729,8 @@ pub(super) struct CraftUnit {
     pub(super) fuel: f64,
     /// What is under its wheels, if it has two and somebody rides it.
     pub(super) ground: Ground,
+    /// What others stand on and come up against, if it is a boat with a deck.
+    pub(super) solid: Option<BodyId>,
 }
 
 impl CraftUnit {
@@ -1395,6 +1401,12 @@ impl PlayServer {
             0.0,
         ));
         let (entity, net_id) = spawn_replicated(context.world, transform, appearance);
+        let solid = deck_body(
+            context.ports.physics.as_mut(),
+            &craft,
+            transform,
+            &self.gear,
+        );
         self.crafts.push(CraftUnit {
             craft,
             entity,
@@ -1403,6 +1415,7 @@ impl PlayServer {
             place,
             fuel: 1.0,
             ground: Ground::default(),
+            solid,
         });
         self.crafts.len() - 1
     }
@@ -1464,6 +1477,9 @@ impl PlayServer {
         }
         let unit = self.crafts.remove(index);
         context.world.despawn(unit.entity);
+        if let Some(solid) = unit.solid {
+            let _ = context.ports.physics.remove_body(solid);
+        }
         for player in self.players.values_mut() {
             player.riding = match player.riding {
                 Some(held) if held == index => None,
@@ -1597,6 +1613,17 @@ impl PlayServer {
                 let place = place_of(&frame, DVec3::new(aside.x, level, aside.z));
                 fresh(player, &self.character_rules);
                 player.place = place;
+            }
+            // Up from the helm, onto the deck.
+            Craft::Boat(_) if unit.solid.is_some() => {
+                if velocity.length() > DISMOUNT_SPEED_M_S {
+                    return;
+                }
+                let stands = beside_the_helm(&self.gear).as_dvec3();
+                let at = heading_vector(heading_rad) * -stands.z;
+                let up_m = unit.place.height_m + stands.y + LANDS_FROM_M;
+                fresh(player, &self.character_rules);
+                player.place = place_of(&frame, DVec3::new(at.x, up_m, at.z));
             }
             Craft::Boat(_)
             | Craft::Dinghy(_)
@@ -1809,6 +1836,8 @@ impl PlayServer {
         // Loose things a motorcycle or bicycle ran into, and the push
         // each is given, in kilogram metres per second in the world.
         let mut shoved: Vec<(BodyId, DVec3)> = Vec::new();
+        // Where the boats with decks are now.
+        let mut decks: Vec<(BodyId, Transform)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
             let frame = frame_under(unit.place);
             let around = Around {
@@ -1818,7 +1847,7 @@ impl PlayServer {
                 ocean: &self.config.ocean,
                 inflow: &self.surges.inflow,
                 seconds,
-                ignore: None,
+                ignore: unit.solid,
                 rules: &self.character_rules,
                 people: &[],
                 ladders: &[],
@@ -2161,7 +2190,7 @@ impl PlayServer {
                             let hull = Hull {
                                 length_m: rules.length_m,
                                 width_m: rules.width_m,
-                                height_m: rules.height_m,
+                                height_m: bumps_up_to_m(&gear),
                             };
                             (boat, 0.0, hull, rules.draught_m)
                         }
@@ -2371,7 +2400,11 @@ impl PlayServer {
             if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
                 transform.translation = unit.place.to_ecef();
                 transform.rotation = rotation;
+                decks.extend(unit.solid.map(|solid| (solid, *transform)));
             }
+        }
+        for (solid, transform) in decks {
+            let _ = context.ports.physics.set_body_transform(solid, transform);
         }
 
         for line in told {

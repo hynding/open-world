@@ -33,6 +33,7 @@ mod bucket;
 mod course;
 pub(crate) mod craft;
 mod damage;
+mod decks;
 mod eclipses;
 mod equipment;
 mod escalators;

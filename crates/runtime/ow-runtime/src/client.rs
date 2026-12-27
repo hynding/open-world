@@ -3,7 +3,7 @@
 use crate::devices::{Aside, Device, Devices, Moment, Rumbler, Spelling, Steering};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
-use crate::seats::{aboard, sits_on};
+use crate::seats::{DECK_UP_SHARE, aboard, sits_on};
 use crate::settings::SettingsKeeper;
 use crate::{ClientPorts, OriginTracker, Presenter, Settings};
 use ow_built::Escalator;
@@ -1051,7 +1051,8 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                 }
                 Appearance::Figure {
                     kind:
-                        StandIn::Car
+                        kind @ (StandIn::Car
+                        | StandIn::Boat
                         | StandIn::Bus
                         | StandIn::Ambulance
                         | StandIn::AmbulanceHurrying
@@ -1063,7 +1064,7 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         | StandIn::PoliceCarHurrying
                         | StandIn::PoliceCarThere
                         | StandIn::Tram
-                        | StandIn::Bike,
+                        | StandIn::Bike),
                     size,
                     ground_drop,
                     ..
@@ -1074,6 +1075,13 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                         return None;
                     }
                     let bottom = at.y - f64::from(ground_drop * scale.y);
+                    // A boat is solid up to its deck.
+                    let share = if *kind == StandIn::Boat {
+                        DECK_UP_SHARE
+                    } else {
+                        1.0
+                    };
+                    let tall = size.y * scale.y * share;
                     Some(Seen::Box {
                         centre_m: (at.x, at.z),
                         axis,
@@ -1081,7 +1089,7 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                             f64::from(size.x * scale.x) * 0.5,
                             f64::from(size.z * scale.z) * 0.5,
                         ),
-                        reach_m: (bottom, bottom + f64::from(size.y * scale.y)),
+                        reach_m: (bottom, bottom + f64::from(tall)),
                     })
                 }
                 Appearance::Figure {

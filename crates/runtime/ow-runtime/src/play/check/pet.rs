@@ -160,7 +160,7 @@ pub fn check_pet(physics: Box<dyn PhysicsPort>) -> Result<PetReport, String> {
     )?;
     session
         .until("swimming", 30.0, |m| m.activity == Swimming)
-        .or_else(|_| walk_to(&mut session, "going further out", (0.0, -90.0), 2.0, 60.0))?;
+        .or_else(|_| walk_to(&mut session, "going further out", (24.0, -90.0), 2.0, 60.0))?;
     session.run("swimming about", 3.0)?;
     let ashore = pet(&session);
     expect(ashore.mood == Some(DogMood::Waiting), || {

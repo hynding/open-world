@@ -5,7 +5,7 @@
 //! a submersible are driven at a block that stands in the sea. Someone who has
 //! nothing left after riding a bicycle at a wall falls off it.
 
-use super::traversal::walk_to;
+use super::traversal::{swim_round_the_boat, walk_to};
 use super::{Coast, HOUSE_HALF_DEPTH_M, HOUSE_NORTH_M, Session, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -50,6 +50,10 @@ fn drive_at_the_mole(
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
+    if north_m < BOAT_NORTH_M {
+        // Past the boat, which lies in the way.
+        swim_round_the_boat(session)?;
+    }
     walk_to(session, "going out to it", (0.0, north_m), 2.0, 300.0)?;
     session.set(|input| input.use_presses += 1);
     session.until("getting in", 3.0, |m| m.activity == aboard)?;

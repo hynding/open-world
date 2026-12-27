@@ -15,7 +15,7 @@ use ow_session::PlayerActivity;
 
 /// Where the player dives and paddles for a wave, in metres east and north
 /// of the start: the made-up sea is about 4.5 m deep there.
-const OUT_AT_M: (f64, f64) = (0.0, -92.0);
+const OUT_AT_M: (f64, f64) = (24.0, -92.0);
 /// The deepest water a breaker can be caught in for this check, in
 /// metres: deeper than as shipped, because the made-up beach is steep.
 const CATCH_DEPTH_M: f64 = 5.5;

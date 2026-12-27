@@ -216,3 +216,4 @@ core crate, and any exception to the engineering standards.
 | [0259](0259-rainbows-while-the-sun-gets-through.md) | A rainbow opposite the sun while it rains and part of the sky is clear |
 | [0260](0260-airliners-pass-over.md) | Airliners on ways the application gives, with lights by night and trails high up |
 | [0261](0261-people-stop-to-look.md) | People stop some way off what has happened, and some film it with their phones |
+| [0262](0262-boats-have-decks.md) | Boats have a deck to climb onto, stand on and be carried by |

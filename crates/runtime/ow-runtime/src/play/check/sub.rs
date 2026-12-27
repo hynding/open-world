@@ -6,7 +6,7 @@
 //! comes up and gets out. It must go under, must never go into the
 //! floor, must keep its hatch shut under water, and must float again.
 
-use super::traversal::{drawn_as, walk_to};
+use super::traversal::{drawn_as, swim_round_the_boat, walk_to};
 use super::{Coast, SEA_FLOOR_M, Session, coast_height_m, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
@@ -40,6 +40,7 @@ pub fn check_sub(physics: Box<dyn PhysicsPort>) -> Result<SubReport, String> {
     let half_m = rules.height_m * 0.5;
     let mut session = Session::start(physics, Coast::new()?, |_| {})?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    swim_round_the_boat(&mut session)?;
     walk_to(
         &mut session,
         "swimming out to the submersible",

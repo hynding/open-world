@@ -14,11 +14,14 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 
 /// How far out the surfer swims: metres east and north of the start,
-/// where the made-up sea is about 4.5 m deep.
-const OUT_AT_M: (f64, f64) = (0.0, -92.0);
+/// where the made-up sea is about 4.5 m deep, well clear of the moored boats.
+const OUT_AT_M: (f64, f64) = (24.0, -92.0);
 /// The deepest water a breaker can be caught in for this check, in
 /// metres: deeper than as shipped, because the made-up beach is steep.
 const CATCH_DEPTH_M: f64 = 5.5;
+/// How far behind the surfer the breaker is that they start to paddle for, at the least
+/// and at the most, in metres: they have to turn round first.
+const COMES_FROM_M: (f64, f64) = (14.0, 18.0);
 
 /// What the check of surfing measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,6 +65,17 @@ fn paddle_for_a_wave(
     rules: &SurfRules,
 ) -> Result<(Option<super::Moment>, f64), String> {
     walk_to(session, "swimming out", OUT_AT_M, 2.0, 60.0)?;
+    // Off again as the next one comes up behind, as a surfer does.
+    for _ in 0..(rules.period_s * super::RATE_HZ) as u32 {
+        let now = session.simulation.server().map(|server| server.clock());
+        let seconds = now.map_or(0.0, |clock| clock.simulated_seconds());
+        // The beach is to the north.
+        let behind_m = OUT_AT_M.1 - rules.crest_along_m(0, seconds);
+        if (COMES_FROM_M.0..COMES_FROM_M.1).contains(&behind_m.rem_euclid(rules.spacing_m())) {
+            break;
+        }
+        session.step()?;
+    }
     session.set(|input| {
         input.heading_rad = 0.0;
         input.forward = 1.0;
