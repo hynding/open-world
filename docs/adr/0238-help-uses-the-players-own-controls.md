@@ -23,4 +23,5 @@ the client foresees it from the controls it sends.
 ## Consequences
 
 - It sees only the roads and the figures the client has loaded.
-- It does not know signals and stop signs yet: it stops for who crosses, not for a red light.
+- It stops at red lights, which it knows by the lamp the figure shows. It does not know stop
+  signs: at those it stops only for who crosses.

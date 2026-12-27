@@ -14,6 +14,7 @@ mod echo;
 mod film;
 mod ground;
 mod hud;
+pub(crate) mod lamps;
 pub(crate) mod lead;
 mod replay;
 mod server;

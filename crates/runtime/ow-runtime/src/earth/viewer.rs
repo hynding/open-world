@@ -3,7 +3,7 @@
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
-use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now};
+use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::flags::{Air, FlagLayer};
@@ -31,6 +31,7 @@ use crate::earth::{
     LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
+use crate::play::lamps::lamp_of;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
@@ -1150,10 +1151,33 @@ impl EarthViewer {
                 })
                 .map(|entity| Geodetic::from_ecef(entity.transform.translation))
                 .collect();
+            let signals: Vec<Signal> = context
+                .snapshot
+                .entities
+                .iter()
+                .filter_map(|entity| {
+                    let Appearance::Figure {
+                        kind: StandIn::TrafficLight,
+                        color,
+                        ..
+                    } = entity.appearance
+                    else {
+                        return None;
+                    };
+                    let place = Geodetic::from_ecef(entity.transform.translation);
+                    let faces = entity.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+                    let faces = LocalFrame::at(place).direction_to_local(faces);
+                    Some(Signal {
+                        place,
+                        faces_rad: faces.x.atan2(-faces.z),
+                        lamp: lamp_of(color)?,
+                    })
+                })
+                .collect();
             let area = GeoRect::around(place, LOOKS_M);
             let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
-            play.drive_help.look(&now, roads, way, &others);
+            play.drive_help.look(&now, roads, way, &others, &signals);
         } else {
             play.drive_help.rest();
         }

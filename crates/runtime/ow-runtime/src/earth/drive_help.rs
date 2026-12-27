@@ -2,13 +2,14 @@
 //!
 //! While the player does not steer, the car is kept in its lane and taken along the way
 //! that is shown to a place that was asked for. It is braked before a bend it would not
-//! hold, before the end of a road, and before whoever is in its lane. All of it is done
+//! hold, before the end of a road, at a red light, and before whoever is in its lane. All of it is done
 //! with the player's own controls: the server sees somebody who drives with care.
 
 use super::guide::flat_distance_m;
 use ow_built::{Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_session::PlayerInput;
+use ow_traffic::Lamp;
 use ow_vehicles::CarRules;
 
 /// A player who steers more than this steers for themselves.
@@ -36,6 +37,15 @@ const AT_END_M_S: f64 = 3.0;
 const STOPS_BEFORE_M: f64 = 7.0;
 /// How far beside the way somebody still is in it, in metres.
 const IN_THE_WAY_M: f64 = 1.9;
+/// How far before a traffic light the middle of the car stops, in metres: the light stands
+/// a metre past the line, and the car has a front.
+const STOPS_BEFORE_LIGHT_M: f64 = 4.0;
+/// How far past that place the car still waits, in metres. Further on it is over the line.
+const OVER_LINE_M: f64 = 2.5;
+/// How far right of the way the light for it stands at the most, in metres.
+const LIGHT_BESIDE_M: f64 = 14.0;
+/// How squarely a light faces who it is for, as a cosine.
+const LIGHT_FACES_LEAST: f64 = 0.7;
 /// How far beside a road the car may be to be put back on it, in metres.
 const OFF_ROAD_M: f64 = 3.0;
 /// The most a road may point another way than the car to be its road, as a cosine.
@@ -123,6 +133,47 @@ pub(super) struct Now {
     pub speed_m_s: f64,
 }
 
+/// A traffic light near the car.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Signal {
+    /// Where it stands.
+    pub place: Geodetic,
+    /// The compass direction it faces, toward those it is for, in radians.
+    pub faces_rad: f64,
+    /// What it shows.
+    pub lamp: Lamp,
+}
+
+/// How far along the path the car has to stop for a light, in metres, if it does.
+fn stop_at_m(path: &[Flat], signals: &[(Flat, Signal)], speed_m_s: f64) -> Option<f64> {
+    signals
+        .iter()
+        .filter_map(|(at, signal)| {
+            let (index, pair) = path.windows(2).enumerate().min_by(|a, b| {
+                let off =
+                    |pair: &[Flat]| pair.first().map_or(f64::MAX, |place| apart_m(*place, *at));
+                off(a.1).total_cmp(&off(b.1))
+            })?;
+            let from = *pair.first()?;
+            let along = toward(from, *pair.get(1)?)?;
+            let (east, north) = (at.0 - from.0, at.1 - from.1);
+            let on_m = east * along.0 + north * along.1;
+            let right_m = east * along.1 - north * along.0;
+            let (sin, cos) = signal.faces_rad.sin_cos();
+            let is_for_us = -(sin * along.0 + cos * along.1) > LIGHT_FACES_LEAST
+                && (0.0..LIGHT_BESIDE_M).contains(&right_m)
+                && on_m.abs() < 2.0 * STEP_M;
+            let stop_m = index as f64 * STEP_M + on_m - STOPS_BEFORE_LIGHT_M;
+            let stops = match signal.lamp {
+                Lamp::Green => false,
+                Lamp::Red => stop_m > -OVER_LINE_M,
+                Lamp::Yellow => stop_m > speed_m_s * speed_m_s / (2.0 * BRAKES_M_S2),
+            };
+            (is_for_us && stops).then_some(stop_m)
+        })
+        .min_by(f64::total_cmp)
+}
+
 /// What helps somebody drive.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct DriveHelp {
@@ -137,13 +188,14 @@ pub(super) struct DriveHelp {
 
 impl DriveHelp {
     /// Looks at the road ahead. `way` is the line to a place that was asked for and
-    /// `others` are whoever else is about.
+    /// `others` are whoever else is about, and `signals` the traffic lights.
     pub fn look<'a>(
         &mut self,
         now: &Now,
         roads: impl Iterator<Item = &'a Road>,
         way: &[Geodetic],
         others: &[Geodetic],
+        signals: &[Signal],
     ) {
         let frame = LocalFrame::at(now.place);
         let flat = |at: Geodetic| {
@@ -206,7 +258,13 @@ impl DriveHelp {
                 .collect()
         };
         let (path, ends) = ahead.unwrap_or_else(|| (straight(), false));
-        self.brake = brake(&path, ends, &others, now.speed_m_s);
+        let signals: Vec<(Flat, Signal)> = signals
+            .iter()
+            .filter(|signal| flat_distance_m(signal.place, now.place) < LOOKS_M)
+            .map(|signal| (flat(signal.place), *signal))
+            .collect();
+        let stop_m = stop_at_m(&path, &signals, now.speed_m_s);
+        self.brake = brake(&path, ends, &others, stop_m, now.speed_m_s);
     }
 
     /// Forgets the road: nobody drives.
@@ -427,8 +485,9 @@ fn steer(path: &[Flat], heading_rad: f64, speed_m_s: f64) -> Option<f32> {
     Some((wheels_rad / (rules.max_steer_rad * narrowing)).clamp(-1.0, 1.0) as f32)
 }
 
-/// How hard to brake for what is on the path, 0 to 1.
-fn brake(path: &[Flat], ends: bool, others: &[Flat], speed_m_s: f64) -> f32 {
+/// How hard to brake for what is on the path, 0 to 1. `stop_m` is how far along it a red
+/// light stops the car, in metres.
+fn brake(path: &[Flat], ends: bool, others: &[Flat], stop_m: Option<f64>, speed_m_s: f64) -> f32 {
     /// How many places of the path a bend is measured over.
     const SPAN: usize = 3;
     // For each thing to brake for: how far off it is, and how fast to be there.
@@ -462,6 +521,10 @@ fn brake(path: &[Flat], ends: bool, others: &[Flat], speed_m_s: f64) -> f32 {
     }
     if ends {
         need(path.len() as f64 * STEP_M - STEERS_FOR_LEAST_M, AT_END_M_S);
+    }
+    if let Some(stop_m) = stop_m {
+        need(stop_m, 0.0);
+        is_there |= stop_m <= STEP_M;
     }
     if is_there {
         // The car stays where it has stopped.
@@ -517,6 +580,17 @@ mod tests {
         others: &[Geodetic],
         seconds: f64,
     ) -> Vec<(Flat, f64)> {
+        drives_by(roads, way, others, seconds, |_| Vec::new())
+    }
+
+    /// The same with traffic lights, which may change as time goes by.
+    fn drives_by(
+        roads: &[Road],
+        way: &[Geodetic],
+        others: &[Geodetic],
+        seconds: f64,
+        signals: impl Fn(f64) -> Vec<Signal>,
+    ) -> Vec<(Flat, f64)> {
         const DT: f64 = 1.0 / 30.0;
         let rules = CarRules::default();
         let (mut at, mut heading_rad, mut speed_m_s) = ((1.0, 0.0), 0.0_f64, 0.0_f64);
@@ -528,7 +602,13 @@ mod tests {
                 heading_rad,
                 speed_m_s,
             };
-            help.look(&now, roads.iter(), way, others);
+            help.look(
+                &now,
+                roads.iter(),
+                way,
+                others,
+                &signals(went.len() as f64 * DT),
+            );
             let mut input = PlayerInput {
                 forward: if speed_m_s < 14.0 { 0.6 } else { 0.0 },
                 ..PlayerInput::default()
@@ -585,6 +665,45 @@ mod tests {
         // With no way shown it goes straight on.
         let went = drives(&roads, &[], &[], 30.0);
         assert!(went.last().unwrap().0.1 > 200.0);
+    }
+
+    #[test]
+    fn it_waits_at_a_red_light_until_it_is_green() {
+        let roads = [
+            road(&[(0.0, -20.0), (0.0, 80.0), (0.0, 400.0)]),
+            road(&[(-200.0, 80.0), (0.0, 80.0), (200.0, 80.0)]),
+        ];
+        let light = |east_m: f64, north_m: f64, faces_rad: f64, lamp: Lamp| Signal {
+            place: place(east_m, north_m),
+            faces_rad,
+            lamp,
+        };
+        let south = std::f64::consts::PI;
+        let turning = |seconds: f64| {
+            let (ours, across) = if seconds < 25.0 {
+                (Lamp::Red, Lamp::Green)
+            } else {
+                (Lamp::Green, Lamp::Red)
+            };
+            vec![
+                light(4.3, 73.0, south, ours),
+                // The light of those who come the other way, and one of the road across.
+                light(-4.3, 87.0, 0.0, Lamp::Red),
+                light(7.0, 84.3, std::f64::consts::FRAC_PI_2, across),
+            ]
+        };
+        let went = drives_by(&roads, &[], &[], 45.0, turning);
+        let (at, speed_m_s) = went[24 * 30];
+        assert!(speed_m_s < 0.7, "goes at {speed_m_s} m/s");
+        assert!((65.0..69.5).contains(&at.1), "waits at {at:?}");
+        assert!(went.last().unwrap().0.1 > 200.0, "it goes on with green");
+        // Yellow stops who can still stop, and nobody else.
+        let path: Vec<Flat> = (0..40)
+            .map(|step| (1.75, f64::from(step) * STEP_M))
+            .collect();
+        let yellow = [((4.3, 30.0), light(4.3, 30.0, south, Lamp::Yellow))];
+        assert!(stop_at_m(&path, &yellow, 10.0).is_some_and(|stop_m| (stop_m - 26.0).abs() < 0.1));
+        assert_eq!(stop_at_m(&path, &yellow, 20.0), None);
     }
 
     #[test]

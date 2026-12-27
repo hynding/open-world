@@ -3,6 +3,7 @@
 
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar};
 use crate::play::GroundTiles;
+use crate::play::lamps::lamp_color;
 use crate::spawn_replicated;
 use ow_built::{BuiltTile, RoadMark};
 use ow_entity::{Entity, World};
@@ -62,20 +63,6 @@ const LIGHT_ASIDE_M: f64 = 0.8;
 const LIGHT_PAST_M: f64 = 1.0;
 /// How thick a light's post is, in metres.
 const POST_M: f32 = 0.16;
-
-/// The colour a light is given for what it shows. The figure draws the
-/// lamp of that colour lit.
-fn lamp_color(lamp: Option<Lamp>) -> [f32; 4] {
-    match lamp {
-        Some(Lamp::Red) => [1.0, 0.08, 0.05, 1.0],
-        Some(Lamp::Yellow) => [1.0, 0.75, 0.05, 1.0],
-        Some(Lamp::Green) => [0.05, 1.0, 0.35, 1.0],
-        None => NO_LAMP,
-    }
-}
-
-/// The colour of a light that shows nothing, for want of power.
-const NO_LAMP: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 
 /// A road's end where it meets others.
 #[derive(Debug, Clone, Copy, PartialEq)]
