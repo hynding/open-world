@@ -18,6 +18,7 @@ mod motor;
 mod rest;
 mod rope;
 mod tuning;
+mod warmth;
 
 pub use camera::{CameraKind, CameraRig, RigView};
 pub use handling::HandlingRules;
@@ -28,3 +29,4 @@ pub use motor::{
 pub use rest::RestRules;
 pub use rope::{GrappleRules, Rope};
 pub use tuning::CharacterRules;
+pub use warmth::{AT_EASE_C, Exposure, Feels, Warmth, WarmthRules};

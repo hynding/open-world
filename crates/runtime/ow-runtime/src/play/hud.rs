@@ -721,6 +721,23 @@ impl Hud {
             },
         });
 
+        // Too cold or too hot, over the bars.
+        let warmth = match status.warmth {
+            cold if cold <= -1.0 => "Too cold: get dry and warm up",
+            hot if hot >= 1.0 => "Overheated: stop running for a while",
+            _ => "",
+        };
+        if !warmth.is_empty() {
+            let width = warmth.chars().count() as f32 * TEXT_PX * GLYPH_WIDTH_SHARE;
+            widgets.push(text(
+                Anchor::BottomCenter,
+                [-width * 0.5, -106.0],
+                warmth.to_owned(),
+                TEXT_PX,
+                SOFT,
+            ));
+        }
+
         // What hurts, over the bars, the worst first.
         let sore = sore_words(&status.injuries);
         if !sore.is_empty() {
@@ -1057,6 +1074,7 @@ mod tests {
             engine_rpm: 3_000.0,
             health: 1.0,
             stamina: 0.5,
+            warmth: 1.0,
             prompt: "Press E to get out".to_owned(),
             scenario_title: "Controls: driving".to_owned(),
             scenario_text: "Reach 50 km/h.".to_owned(),
@@ -1073,6 +1091,7 @@ mod tests {
             })
             .collect();
         assert!(texts.contains(&"Controls: driving  (3 of 5)"));
+        assert!(texts.contains(&"Overheated: stop running for a while"));
         assert!(texts.contains(&"Reach 50 km/h."));
         assert!(texts.contains(&"Press E to get out"));
         assert!(

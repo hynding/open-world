@@ -434,6 +434,9 @@ pub struct PlayerStatus {
     pub ground: Ground,
     /// Breath left, 0 to 1.
     pub air: f32,
+    /// How far the body is from too cold, at -1 and below, to overheated, at 1
+    /// and above; 0 at ease.
+    pub warmth: f32,
     /// Footsteps since the session began, for sound.
     pub footsteps: u32,
     /// Landings since the session began, for sound.
@@ -579,6 +582,7 @@ impl PlayerStatus {
         w.short_f32(self.vehicle_damage);
         w.u8(self.ground.number());
         w.short_f32(self.air);
+        w.short_f32(self.warmth);
         w.varint(u64::from(self.footsteps));
         w.varint(u64::from(self.landings));
         w.varint(u64::from(self.splashes));
@@ -676,6 +680,7 @@ impl PlayerStatus {
                 Ground::from_number(code).ok_or(WireError::UnknownTag(code))?
             },
             air: r.short_f32()?,
+            warmth: r.short_f32()?,
             footsteps: small(r.varint()?),
             landings: small(r.varint()?),
             splashes: small(r.varint()?),
@@ -901,6 +906,7 @@ mod tests {
             vehicle_damage: 0.35,
             ground: Ground::Sand,
             air: 1.0,
+            warmth: -1.25,
             footsteps: 12,
             landings: 1,
             splashes: 2,

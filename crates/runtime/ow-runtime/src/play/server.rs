@@ -87,6 +87,7 @@ mod dig;
 mod gas;
 mod trail;
 mod volley;
+mod warmth;
 mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
@@ -476,6 +477,8 @@ struct Player {
     /// wave twice.
     surfed: Option<i64>,
     sprinting: bool,
+    /// How warm and how wet they are.
+    warmth: ow_character::Warmth,
     /// Whether the player is on their feet or knocked down.
     composure: ow_agents::Composure,
     /// A fall that has not begun yet.
@@ -894,6 +897,7 @@ pub struct PlayServer {
     /// How bodies fall limp.
     /// How sitting down does someone good.
     rest_rules: ow_character::RestRules,
+    warmth_rules: ow_character::WarmthRules,
     ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
     view_rules: ow_session::ViewRules,
@@ -1057,6 +1061,7 @@ impl PlayServer {
         let mut escalator_rules = ow_assembly::EscalatorRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
+        let mut warmth_rules = ow_character::WarmthRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
         let mut wheel_rules = ow_assembly::WheelRules::default();
@@ -1123,6 +1128,7 @@ impl PlayServer {
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
+            .and_then(|()| warmth_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
             .and_then(|()| wheel_rules.apply(&rules))
@@ -1223,6 +1229,7 @@ impl PlayServer {
             runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
+            warmth_rules,
             ragdoll_rules,
             view_rules,
             lobby_rules,
@@ -1644,6 +1651,7 @@ impl PlayServer {
                 fall: None,
                 ragdoll: None,
                 sprinting: false,
+                warmth: ow_character::Warmth::default(),
             },
         );
         // Someone who left at the wheel is back at it, if nobody has
@@ -2553,6 +2561,8 @@ impl PlayServer {
                 let pace = player.pace(&strike) * self.thicket.pace_at(player.place);
                 let mut rules = self.character_rules.at_pace(pace);
                 rules.breath_s += player.inventory.extra_air_s(&self.town.catalogue);
+                // The cold and the heat keep the breath from coming back.
+                rules.stamina_recovery *= player.warmth.breath_share(&self.warmth_rules);
                 // Someone with a board paddles faster than they swim.
                 if player
                     .inventory
@@ -2936,6 +2946,7 @@ impl PlayServer {
                     .or(unit.map(|unit| unit.ground))
                     .unwrap_or_default(),
                 air: (player.character.air_s / breath_s.max(1.0)) as f32,
+                warmth: warmth::told(player, &self.warmth_rules),
                 footsteps: player.footsteps,
                 landings: player.landings,
                 splashes: player.splashes,
@@ -3239,6 +3250,7 @@ impl ServerModule for PlayServer {
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
+            self.step_warmth(dt, context);
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);

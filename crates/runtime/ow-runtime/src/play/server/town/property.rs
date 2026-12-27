@@ -587,6 +587,7 @@ impl PlayServer {
         if let Some(player) = self.players.get_mut(&peer) {
             player.character.health = rules.health;
             player.character.stamina_s = rules.stamina_s;
+            player.warmth = ow_character::Warmth::default();
             player.fighter.injuries = ow_bodies::Injuries::default();
         }
         "You sit down for a while, and feel as good as new.".to_owned()

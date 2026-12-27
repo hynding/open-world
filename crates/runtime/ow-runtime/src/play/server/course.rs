@@ -409,6 +409,7 @@ impl PlayServer {
         }
         player.character.health = mark.health;
         player.character.stamina_s = mark.stamina_s;
+        player.warmth = ow_character::Warmth::default();
         player.inventory.money_cents = mark.money_cents;
         let step = mark.step.map(|step| step as usize);
         if player.runner.current_step() != step {

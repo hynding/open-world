@@ -114,7 +114,7 @@ impl Bars {
         }
     }
 
-    /// Takes in the creeks, pools and ponds of a tile of ground that reach near `cell`.
+    /// Takes in the creeks, pools, ponds and cuttings of a tile of ground that reach near `cell`.
     pub(crate) fn add_waters(&mut self, cell: TileId, tile: &TerrainTile) {
         let area = around(cell);
         let bounds = tile.id().bounds();
@@ -147,6 +147,22 @@ impl Bars {
                 }
             }
             self.under_water.push(outline);
+        }
+        // Where the end of a tunnel is open above there is no ground.
+        for pair in tile
+            .bores()
+            .iter()
+            .flat_map(|bore| bore.sections.windows(2))
+        {
+            let [near, far] = pair else { continue };
+            let ends = [near, far].map(|section| {
+                let middle = |axis: usize| (section.left[axis] + section.right[axis]) / 2.0;
+                place(middle(0), middle(1))
+            });
+            if near.is_open && touches(&area, ends[0], ends[1]) {
+                let half_m = near.wide_m(tile) / 2.0;
+                self.kept_clear.push((ends[0], ends[1], half_m + RIM_M));
+            }
         }
     }
 }

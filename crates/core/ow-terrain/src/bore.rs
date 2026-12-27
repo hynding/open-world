@@ -4,8 +4,8 @@
 //! too little of it to cover a ceiling, the roadway runs in a cutting that is open above,
 //! and there the ground is taken out.
 
-use crate::TerrainTileError;
 use crate::basin::{Maker, Site};
+use crate::{TerrainTile, TerrainTileError};
 use ow_math::polygon::holds_point;
 use ow_wire::{ByteReader, ByteWriter};
 
@@ -53,6 +53,15 @@ pub struct BoreSection {
     pub ground_m: [f64; 2],
     /// Whether it is open above from here to the next section.
     pub is_open: bool,
+}
+
+impl BoreSection {
+    /// How far apart its walls are, in metres, in the tile that holds it.
+    pub fn wide_m(&self, tile: &TerrainTile) -> f64 {
+        let site = Site::of(tile.id());
+        let [left, right] = [self.left, self.right].map(|at| site.at(at[0], at[1]));
+        (left.0 - right.0).hypot(left.1 - right.1)
+    }
 }
 
 /// A tunnel.
@@ -448,7 +457,7 @@ fn add_face(maker: &mut Maker<'_>, at: &Cut, inward: &Cut, high_m: f64, is_first
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TerrainTile, build_basin_mesh, build_mesh};
+    use crate::{build_basin_mesh, build_mesh};
     use ow_geo::TileId;
     use ow_math::DVec3;
 
