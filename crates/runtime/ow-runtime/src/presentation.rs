@@ -91,6 +91,38 @@ enum Shape {
 
 /// The colour of the material figures share; their own colours are per vertex.
 const FIGURE_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// The colour that stands for the material of what is painted and polished. It is as white
+/// as the other, and tells the two apart.
+const POLISHED_MATERIAL: [f32; 4] = [0.999, 1.0, 1.0, 1.0];
+/// How rough polished paint and glass are, 0 for a mirror to 1.
+const POLISHED_ROUGHNESS: f32 = 0.22;
+
+/// Whether a figure is painted and polished, as vehicles are.
+fn is_polished(kind: StandIn) -> bool {
+    matches!(
+        kind,
+        StandIn::Car
+            | StandIn::Bus
+            | StandIn::Tram
+            | StandIn::Ambulance
+            | StandIn::AmbulanceHurrying
+            | StandIn::AmbulanceThere
+            | StandIn::PoliceCar
+            | StandIn::PoliceCarHurrying
+            | StandIn::PoliceCarThere
+            | StandIn::FireEngine
+            | StandIn::FireEngineHurrying
+            | StandIn::FireEngineThere
+            | StandIn::Plane
+            | StandIn::Seaplane
+            | StandIn::Helicopter
+            | StandIn::HelicopterRunning
+            | StandIn::Boat
+            | StandIn::JetSki
+            | StandIn::Bike
+            | StandIn::Submersible
+    )
+}
 
 impl Drawn {
     /// Has it step on to where it is `since_s` seconds later, if it goes on legs.
@@ -307,7 +339,11 @@ impl Presenter {
                         dents: *dents,
                     },
                     Vec3::ONE,
-                    FIGURE_MATERIAL,
+                    if is_polished(*kind) {
+                        POLISHED_MATERIAL
+                    } else {
+                        FIGURE_MATERIAL
+                    },
                 ))
             }
             Appearance::Model { .. } => Some((
@@ -664,7 +700,11 @@ fn material_of(
     if let Some(handle) = materials.get(&key) {
         return Ok(*handle);
     }
-    let handle = render.create_material(MaterialDesc::colored(color))?;
+    let mut desc = MaterialDesc::colored(color);
+    if color == POLISHED_MATERIAL {
+        desc.roughness = POLISHED_ROUGHNESS;
+    }
+    let handle = render.create_material(desc)?;
     materials.insert(key, handle);
     Ok(handle)
 }

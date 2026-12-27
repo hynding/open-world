@@ -12,8 +12,20 @@ pub(crate) const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
 pub(crate) const TAIL: [f32; 4] = [0.6, 0.03, 0.03, 1.0];
 const PLATE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
 
-/// How far the corners of the body are cut off, as a share of its width.
-const BEVEL: f32 = 0.07;
+/// The side of a body from the sill to the middle of its top: how far out it is, as a
+/// share of the half width there, and how high, as a share of the height there.
+const SIDE: [(f32, f32); 6] = [
+    (0.94, 0.0),
+    (0.995, 0.25),
+    (0.99, 0.68),
+    (0.955, 0.88),
+    (0.86, 0.985),
+    (0.45, 1.0),
+];
+/// How high on the side the handles of the doors are, the same.
+const HANDLE_UP: f32 = 0.78;
+/// How many pieces a long stretch of the body between two stations is made of.
+const STRETCH: usize = 2;
 /// How thick a post between two windows is, in metres.
 const POST_M: f32 = 0.055;
 /// How much larger than its wheel an arch is.
@@ -156,6 +168,48 @@ impl Body {
         }
     }
 
+    /// The same with more places between those that are far apart, on a curve through them.
+    fn along(self) -> Vec<Station> {
+        let stations = self.stations();
+        let at = |index: usize| stations.get(index).copied();
+        let mut along = Vec::new();
+        for (index, from) in stations.iter().enumerate() {
+            along.push(*from);
+            let Some(to) = at(index + 1).filter(|to| to.0 - from.0 > 0.12) else {
+                continue;
+            };
+            let before = index.checked_sub(1).and_then(at).unwrap_or(*from);
+            let after = at(index + 2).unwrap_or(to);
+            // The slope at a station is that between its neighbours, and nothing at a crest.
+            let slope = |a: f32, b: f32, c: f32, wide: f32| {
+                if (b - a) * (c - b) <= 0.0 {
+                    0.0
+                } else {
+                    (c - a) / wide.max(1e-3)
+                }
+            };
+            for step in 1..STRETCH {
+                let t = step as f32 / STRETCH as f32;
+                let long = to.0 - from.0;
+                let curve = |a: f32, b: f32, c: f32, d: f32| {
+                    let first = slope(a, b, c, to.0 - before.0) * long;
+                    let last = slope(b, c, d, after.0 - from.0) * long;
+                    let (t2, t3) = (t * t, t * t * t);
+                    b * (2.0 * t3 - 3.0 * t2 + 1.0)
+                        + first * (t3 - 2.0 * t2 + t)
+                        + c * (3.0 * t2 - 2.0 * t3)
+                        + last * (t3 - t2)
+                };
+                along.push((
+                    from.0 + long * t,
+                    curve(before.1, from.1, to.1, after.1),
+                    curve(before.2, from.2, to.2, after.2),
+                ));
+            }
+        }
+        along
+    }
+
     fn cabin(self) -> Cabin {
         match self {
             Self::Saloon => Cabin {
@@ -205,6 +259,51 @@ pub(crate) fn push_face(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]
         // A face with two corners in one place is one triangle.
         if (*q - *p).cross(*r - *p).dot(normal) > 1e-9 {
             mesh.indices.extend(places.map(|place: u32| base + place));
+        }
+    }
+}
+
+/// A place with how far out it is times `by`, so that -1 puts it on the other side.
+fn mirrored(place: Vec3, by: f32) -> Vec3 {
+    Vec3::new(place.x * by, place.y, place.z)
+}
+
+/// Adds a curved sheet through rows of places, lit as one smooth surface. Each row has as
+/// many places as the first; the sheet is seen from where a row goes counter-clockwise
+/// before the next one.
+fn push_sheet(mesh: &mut MeshData, rows: &[Vec<Vec3>], color: [f32; 4]) {
+    let wide = rows.first().map_or(0, Vec::len);
+    let at = |row: usize, place: usize| rows.get(row).and_then(|row| row.get(place)).copied();
+    let base = mesh.positions.len() as u32;
+    for row in 0..rows.len() {
+        for place in 0..wide {
+            let here = at(row, place).unwrap_or(Vec3::ZERO);
+            // The surface lies along what is before and after on either way.
+            let along = at(row, place + 1).unwrap_or(here)
+                - place
+                    .checked_sub(1)
+                    .and_then(|it| at(row, it))
+                    .unwrap_or(here);
+            let onward = at(row + 1, place).unwrap_or(here)
+                - row
+                    .checked_sub(1)
+                    .and_then(|it| at(it, place))
+                    .unwrap_or(here);
+            let normal = along.cross(onward).normalize_or(Vec3::Y);
+            mesh.positions.push(here.to_array());
+            mesh.normals.push(normal.to_array());
+            mesh.colors.push(color);
+        }
+    }
+    let wide = wide as u32;
+    for row in 1..rows.len() as u32 {
+        for place in 1..wide {
+            let (a, b) = (
+                base + (row - 1) * wide + place - 1,
+                base + (row - 1) * wide + place,
+            );
+            let (c, d) = (a + wide, b + wide);
+            mesh.indices.extend([a, b, d, a, d, c]);
         }
     }
 }
@@ -281,48 +380,55 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
     let radius = (size.z.min(4.6) * 0.073).min(drop);
     let low = floor + radius * 0.55;
     let half = w * 0.5;
-    let bevel = w * BEVEL;
     let at_z = |share: f32| (share - 0.5) * l;
 
-    // The body: a tube of eight sides, from one station to the next.
-    let ring = |station: &Station| -> [Vec3; 8] {
-        let (along, wide, high) = *station;
-        let (x, z) = (half * wide, at_z(along));
-        let top = floor + h * high;
+    // The body: a sheet over it from sill to sill, and a dark floor under it.
+    let stations = body.along();
+    let foot_at = |along: f32| {
         // The ends curve up from below.
         let end = (0.5 - (along - 0.5).abs()).min(0.06) / 0.06;
-        let foot = low + (1.0 - end) * radius * 0.45;
-        [
-            Vec3::new(x, foot + bevel * 0.6, z),
-            Vec3::new(x * 1.0, top - bevel, z),
-            Vec3::new(x - bevel * 0.8, top, z),
-            Vec3::new(-(x - bevel * 0.8), top, z),
-            Vec3::new(-x, top - bevel, z),
-            Vec3::new(-x, foot + bevel * 0.6, z),
-            Vec3::new(-(x - bevel), foot, z),
-            Vec3::new(x - bevel, foot, z),
-        ]
+        low + (1.0 - end) * radius * 0.45
     };
-    let stations = body.stations();
-    let rings: Vec<[Vec3; 8]> = stations.iter().map(ring).collect();
-    for pair in rings.windows(2) {
-        let [front, back] = pair else { continue };
-        for side in 0..8 {
-            let next = (side + 1) % 8;
-            // The sill and the floor are not painted.
-            let paint = if side >= 5 { DARK } else { color };
-            push_face(
-                mesh,
-                [front[side], front[next], back[next], back[side]],
-                paint,
-            );
+    let row = |(along, wide, high): &Station| -> Vec<Vec3> {
+        let (z, foot, top) = (at_z(*along), foot_at(*along), floor + h * high);
+        let place = |side: f32, (out, up): (f32, f32)| {
+            Vec3::new(side * half * wide * out, foot + (top - foot) * up, z)
+        };
+        let right = SIDE.iter().map(|at| place(1.0, *at));
+        right
+            .chain(SIDE.iter().rev().map(|at| place(-1.0, *at)))
+            .collect()
+    };
+    let rows: Vec<Vec<Vec3>> = stations.iter().map(row).collect();
+    push_sheet(mesh, &rows, color);
+    // Level but for its ends, which curve up.
+    let level = |(along, ..): &&Station| (*along - 0.5).abs() < 0.44;
+    let floor_rows: Vec<&Vec<Vec3>> = stations
+        .iter()
+        .zip(&rows)
+        .enumerate()
+        .filter(|(index, (station, _))| {
+            let beside = |other: usize| stations.get(other).as_ref().is_some_and(level);
+            !level(station) || !(beside(index.wrapping_sub(1)) && beside(index + 1))
+        })
+        .map(|(_, (_, row))| row)
+        .collect();
+    for pair in floor_rows.windows(2) {
+        if let [front, back] = pair
+            && let (Some(a), Some(b)) = (front.first(), front.last())
+            && let (Some(c), Some(d)) = (back.first(), back.last())
+        {
+            push_face(mesh, [*b, *a, *c, *d], DARK);
         }
     }
     let paint = shade(color, 0.92);
-    for (ends, is_front) in [(rings.first(), true), (rings.last(), false)] {
-        let Some(r) = ends else { continue };
-        for four in [[0, 1, 4, 5], [1, 2, 3, 4], [0, 5, 6, 7]] {
-            let mut corners = four.map(|index: usize| r[index]);
+    for (end, is_front) in [(rows.first(), true), (rows.last(), false)] {
+        let Some(end) = end else { continue };
+        // Across from side to side, from the sill up.
+        for number in 1..SIDE.len() {
+            let across = end.len() - 1;
+            let four = [number - 1, number, across - number, across - number + 1];
+            let mut corners = four.map(|place| end.get(place).copied().unwrap_or(Vec3::ZERO));
             if is_front {
                 corners.reverse();
             }
@@ -331,16 +437,36 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
     }
 
     // The height of the top of the body at a place along it.
-    let top_at = |share: f32| {
-        let mut top = stations.last().map_or(0.6, |station| station.2);
+    let station_at = |share: f32| {
+        let mut found = stations.last().copied().unwrap_or((1.0, 1.0, 0.6));
         for pair in stations.windows(2) {
             if let [a, b] = pair
                 && (a.0..=b.0).contains(&share)
             {
-                top = a.2 + (b.2 - a.2) * (share - a.0) / (b.0 - a.0).max(1e-6);
+                let part = (share - a.0) / (b.0 - a.0).max(1e-6);
+                found = (share, a.1 + (b.1 - a.1) * part, a.2 + (b.2 - a.2) * part);
             }
         }
-        floor + h * top
+        found
+    };
+    let top_at = |share: f32| floor + h * station_at(share).2;
+    // The place on the right side of the body at a height, as a share of it.
+    let skin = |share: f32, up: f32| {
+        let (_, wide, _) = station_at(share);
+        let foot = foot_at(share);
+        let mut out = 1.0;
+        for pair in SIDE.windows(2) {
+            if let [a, b] = pair
+                && (a.1..=b.1).contains(&up)
+            {
+                out = a.0 + (b.0 - a.0) * (up - a.1) / (b.1 - a.1).max(1e-6);
+            }
+        }
+        Vec3::new(
+            half * wide * out,
+            foot + (top_at(share) - foot) * up,
+            at_z(share),
+        )
     };
     add_cabin(mesh, &body.cabin(), size, floor, color, &top_at, &at_z);
 
@@ -349,11 +475,11 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
     for side in [-1.0_f32, 1.0] {
         for axle in [front_axle, rear_axle] {
             let middle = Vec3::new(side * (half + 0.003), floor + radius, at_z(axle));
-            push_disc(mesh, 14, middle, radius * ARCH, low, side, DARK);
+            push_disc(mesh, 11, middle, radius * ARCH, low, side, DARK);
             let hub = Vec3::new(side * (half - 0.095), floor + radius, at_z(axle));
             push_wheel(mesh, hub, radius, 0.21, DARK);
             let face = Vec3::new(side * (half + 0.013), hub.y, hub.z);
-            push_disc(mesh, 12, face, radius * 0.62, floor, side, RIM);
+            push_disc(mesh, 10, face, radius * 0.62, floor, side, RIM);
             for spoke in 0..5 {
                 let angle = spoke as f32 / 5.0 * std::f32::consts::TAU;
                 let middle = Vec3::new(
@@ -361,7 +487,7 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
                     hub.y + angle.cos() * radius * 0.4,
                     hub.z + angle.sin() * radius * 0.4,
                 );
-                push_disc(mesh, 5, middle, radius * 0.13, floor, side, DARK);
+                push_disc(mesh, 4, middle, radius * 0.13, floor, side, DARK);
             }
         }
         // The gaps round the doors, and their handles.
@@ -374,21 +500,42 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
         };
         for (number, door) in doors.iter().enumerate() {
             let along = from + (to - from) * door;
-            let sill = low + bevel;
-            let shoulder = top_at(along) - bevel;
-            push_box(
-                mesh,
-                Vec3::new(side * half, (sill + shoulder) * 0.5, at_z(along)),
-                Vec3::new(0.012, shoulder - sill, GAP_M),
-                DARK,
-            );
-            if number > 0 {
-                push_box(
+            // The gap follows the side of the body, just proud of it.
+            let gap = |up: f32, back: f32| {
+                let at = skin(along, up);
+                Vec3::new(side * (at.x + 0.006), at.y, at.z + side * back)
+            };
+            for (from, to) in [(0.04, 0.25), (0.25, 0.68), (0.68, 0.88)] {
+                push_face(
                     mesh,
-                    Vec3::new(side * half, shoulder - 0.05, at_z(along) - 0.13),
-                    Vec3::new(0.05, 0.025, 0.14),
-                    shade(color, 0.7),
+                    [
+                        gap(from, GAP_M * 0.5),
+                        gap(from, -GAP_M * 0.5),
+                        gap(to, -GAP_M * 0.5),
+                        gap(to, GAP_M * 0.5),
+                    ],
+                    DARK,
                 );
+            }
+            if number > 0 {
+                // The handle: its top and its outside are all that is seen.
+                let at = mirrored(skin(along, HANDLE_UP), side) - Vec3::Z * 0.13;
+                let corner = |out: f32, up: f32, back: f32| {
+                    at + Vec3::new(side * out, up * 0.013, side * back * 0.07)
+                };
+                let metal = shade(color, 0.7);
+                for (low, high) in [((0.025, -1.0), (0.022, 1.0)), ((0.022, 1.0), (-0.01, 1.2))] {
+                    push_face(
+                        mesh,
+                        [
+                            corner(low.0, low.1, 1.0),
+                            corner(low.0, low.1, -1.0),
+                            corner(high.0, high.1, -1.0),
+                            corner(high.0, high.1, 1.0),
+                        ],
+                        metal,
+                    );
+                }
             }
         }
         // A mirror.
@@ -457,12 +604,13 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
         );
     }
     if body == Body::Pickup {
-        // The bed is open: its floor is seen as a dark hollow.
+        // A dark cover lies over the bed, clear of the body's rounded back.
         let (from, to) = (0.60, 0.975);
+        let highest = top_at(from).max(top_at(0.8)).max(top_at(to));
         push_box(
             mesh,
-            Vec3::new(0.0, top_at(0.8) + 0.002, at_z((from + to) * 0.5)),
-            Vec3::new(w * 0.8, 0.012, l * (to - from)),
+            Vec3::new(0.0, highest + 0.005, at_z((from + to) * 0.5)),
+            Vec3::new(w * 0.8, 0.03, l * (to - from)),
             DARK,
         );
     }
@@ -531,72 +679,53 @@ fn add_cabin(
     let roof = |along: f32, side: f32| Vec3::new(side * narrow, roof_y, at_z(along));
     let (a, b) = cabin.foot;
     let (c, d) = cabin.roof;
-    // Windscreen, back window and the two sides.
-    let faces = [
-        [foot(a, 1.0), foot(a, -1.0), roof(c, -1.0), roof(c, 1.0)],
-        [foot(b, -1.0), foot(b, 1.0), roof(d, 1.0), roof(d, -1.0)],
-        [foot(b, 1.0), foot(a, 1.0), roof(c, 1.0), roof(d, 1.0)],
-        [foot(a, -1.0), foot(b, -1.0), roof(d, -1.0), roof(c, -1.0)],
-    ];
-    for face in faces {
-        push_face(mesh, face, GLASS);
+    // Windscreen and back window, which bulge a little, and the two sides.
+    for (below, above, way) in [(a, c, -1.0), (b, d, 1.0)] {
+        let row = |place: &dyn Fn(f32, f32) -> Vec3, along: f32, out_m: f32| -> Vec<Vec3> {
+            (0..=SCREEN)
+                .map(|step| {
+                    let across = (step as f32 / SCREEN as f32 * 2.0 - 1.0) * way;
+                    let bulge = way * out_m * (1.0 - across * across);
+                    mirrored(place(along, 1.0), across) + Vec3::Z * bulge
+                })
+                .collect()
+        };
+        let rows = [row(&foot, below, BULGE_M), row(&roof, above, BULGE_M * 0.5)];
+        push_sheet(mesh, &rows, GLASS);
     }
-    // The roof, with its edge turned down a little.
-    let edge = |along: f32, side: f32| roof(along, side) + Vec3::new(side * 0.03, 0.0, 0.0);
-    let crown =
-        |along: f32, side: f32| Vec3::new(side * (narrow - 0.08), roof_y + ROOF_M, at_z(along));
+    push_face(
+        mesh,
+        [foot(b, 1.0), foot(a, 1.0), roof(c, 1.0), roof(d, 1.0)],
+        GLASS,
+    );
+    push_face(
+        mesh,
+        [foot(a, -1.0), foot(b, -1.0), roof(d, -1.0), roof(c, -1.0)],
+        GLASS,
+    );
+    // The roof: a sheet that is highest in the middle and turned down at its edges.
     let (front, back) = (c - 0.012, d + 0.012);
-    let (rise, fall) = (c + 0.04, d - 0.03);
-    push_face(
-        mesh,
-        [
-            crown(rise, -1.0),
-            crown(fall, -1.0),
-            crown(fall, 1.0),
-            crown(rise, 1.0),
-        ],
-        color,
-    );
-    push_face(
-        mesh,
-        [
-            edge(front, 1.0),
-            edge(front, -1.0),
-            crown(rise, -1.0),
-            crown(rise, 1.0),
-        ],
-        color,
-    );
-    push_face(
-        mesh,
-        [
-            edge(back, -1.0),
-            edge(back, 1.0),
-            crown(fall, 1.0),
-            crown(fall, -1.0),
-        ],
-        color,
-    );
-    push_face(
-        mesh,
-        [
-            edge(back, 1.0),
-            edge(front, 1.0),
-            crown(rise, 1.0),
-            crown(fall, 1.0),
-        ],
-        color,
-    );
-    push_face(
-        mesh,
-        [
-            edge(front, -1.0),
-            edge(back, -1.0),
-            crown(fall, -1.0),
-            crown(rise, -1.0),
-        ],
-        color,
-    );
+    let rows: Vec<Vec<Vec3>> = [
+        (front, 0.0, BULGE_M * 0.5),
+        (c + 0.04, 0.75, BULGE_M * 0.3),
+        ((c + d) * 0.5, 1.0, 0.0),
+        (d - 0.04, 0.75, -BULGE_M * 0.3),
+        (back, 0.0, -BULGE_M * 0.5),
+    ]
+    .iter()
+    .map(|(along, high, out_m)| {
+        ROOF.iter()
+            .map(|(across, up)| {
+                Vec3::new(
+                    across * (narrow + 0.03),
+                    roof_y + ROOF_M * high * up,
+                    at_z(*along) - out_m * (1.0 - across * across),
+                )
+            })
+            .collect()
+    })
+    .collect();
+    push_sheet(mesh, &rows, color);
     for side in [-1.0, 1.0] {
         push_post(mesh, foot(a, side), roof(c, side), color);
         push_post(mesh, foot(b, side), roof(d, side), color);
@@ -610,6 +739,18 @@ fn add_cabin(
 
 /// How thick the roof is in the middle, in metres.
 const ROOF_M: f32 = 0.05;
+/// The roof from right to left: how far out, as a share of its half width, and how high,
+/// as a share of the height of its middle.
+const ROOF: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (0.86, 0.7),
+    (0.0, 1.0),
+    (-0.86, 0.7),
+    (-1.0, 0.0),
+];
+/// How many pieces wide a windscreen is, and how far its middle bulges, in metres.
+const SCREEN: usize = 3;
+const BULGE_M: f32 = 0.1;
 
 #[cfg(test)]
 mod tests {
