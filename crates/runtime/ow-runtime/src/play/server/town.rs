@@ -399,6 +399,8 @@ pub(super) struct Town {
     street_watch: StreetWatch,
     /// What has happened that people stop to look at.
     sights: Vec<buskers::Stage>,
+    /// Whether somebody stands and looks at one of them.
+    is_looked_at: bool,
     /// How people run.
     running: RunRules,
     run_watch: RunWatch,
@@ -575,6 +577,7 @@ impl Town {
             street,
             street_watch: StreetWatch::default(),
             sights: Vec::new(),
+            is_looked_at: false,
             running,
             run_watch: RunWatch::default(),
             race_is_on: false,
@@ -1603,6 +1606,7 @@ impl PlayServer {
         self.town
             .step_music(dt, &turn, &talking, &self.ground, context.world);
         self.note_music(context);
+        self.note_onlookers(context);
         let stops = std::mem::take(&mut self.town.bus_stops);
         let mut open = self.traffic.open_buses();
         open.extend(self.trams.open_doors());

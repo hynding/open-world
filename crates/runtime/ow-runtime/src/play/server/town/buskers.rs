@@ -297,6 +297,15 @@ impl Person {
         )
     }
 
+    /// Whether they stand where they look at what has happened.
+    pub(super) fn looks_on(&self) -> bool {
+        matches!(
+            self.music,
+            Some(Music::Stops { kind: StageKind::Sight(_), at, .. })
+                if apart(self.place, at).0 < THERE_M
+        )
+    }
+
     /// Whether they stand there and film something with their phone.
     pub(super) fn films(&self) -> bool {
         matches!(

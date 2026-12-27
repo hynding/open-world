@@ -3,11 +3,13 @@
 //! on the side they came from, and some film it with their phones.
 
 use super::buskers::{Stage, StageKind};
+use crate::ServerContext;
 use crate::play::server::PlayServer;
 use crate::play::server::damage::Damage;
 use ow_destruction::ObjectKind;
 use ow_geo::Geodetic;
 use ow_math::DVec3;
+use ow_port_telemetry::Severity;
 use std::f64::consts::TAU;
 
 /// How many places there are in a ring round what has happened, and how many rings.
@@ -106,6 +108,24 @@ impl PlayServer {
         }
         sights.extend(fires);
         sights
+    }
+
+    /// Says so when the first of them stands there and looks on.
+    pub(super) fn note_onlookers(&mut self, context: &mut ServerContext<'_>) {
+        let there = self.town.people.iter().find(|person| person.looks_on());
+        let begins = there.filter(|_| !self.town.is_looked_at);
+        if let Some(at) = begins.map(|person| person.place) {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "people stop to look at what has happened, at {:.5}, {:.5}",
+                    at.latitude_deg(),
+                    at.longitude_deg()
+                ),
+            );
+        }
+        self.town.is_looked_at = there.is_some();
     }
 }
 
