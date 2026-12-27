@@ -119,14 +119,14 @@ struct Stretch {
 }
 
 /// The streets and alleys of a tile, in metres east and north of `middle`.
-struct Streets {
+pub(crate) struct Streets {
     middle: GeoPoint,
     metres_per_degree: Plan,
     stretches: Vec<Stretch>,
 }
 
 impl Streets {
-    fn of(tile: &BuiltTile) -> Option<Self> {
+    pub(crate) fn of(tile: &BuiltTile) -> Option<Self> {
         // A building cleared away for a landmark has no outline left.
         let middle = tile
             .buildings
@@ -193,14 +193,14 @@ impl Streets {
 
 /// A wall of a building that looks on a road.
 #[derive(Clone, Copy)]
-struct Wall {
-    from: Plan,
+pub(crate) struct Wall {
+    pub(crate) from: Plan,
     /// One metre along it, and one metre out from it.
-    along: Plan,
-    out: Plan,
-    length_m: f64,
+    pub(crate) along: Plan,
+    pub(crate) out: Plan,
+    pub(crate) length_m: f64,
     /// How far its road is, and how high it is there, in metres.
-    road_m: (f64, f64),
+    pub(crate) road_m: (f64, f64),
 }
 
 /// The wall of a building, its corners counter-clockwise, that looks on the
@@ -352,9 +352,25 @@ fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<
     Some(doors)
 }
 
+/// Where something may stand along the wall of a building that looks on its street: the wall,
+/// and what its doors take up of it, each from where to where along it, in metres.
+pub(crate) fn front_of(
+    streets: &Streets,
+    building: &Building,
+    corners: &[Plan],
+) -> Option<(Wall, Vec<(f64, f64)>)> {
+    let doors = doors_of(streets, building, corners)?;
+    let (wall, middle_m, size_m) = doors.front?;
+    let taken =
+        |middle_m: f64, size_m: Plan| (middle_m - size_m.0 / 2.0, middle_m + size_m.0 / 2.0);
+    let garage = doors.garage.map(|(_, at, size)| taken(at, size));
+    let taken = std::iter::once(taken(middle_m, size_m)).chain(garage);
+    Some((wall, taken.collect()))
+}
+
 /// A building's corners in metres east and north of its site,
 /// counter-clockwise.
-fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
+pub(crate) fn corners_of(building: &Building, site: &Site) -> Vec<Plan> {
     let mut corners = local_corners(building, site);
     if signed_area_m2(&corners) < 0.0 {
         corners.reverse();

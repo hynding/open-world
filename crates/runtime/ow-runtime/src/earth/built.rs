@@ -17,8 +17,9 @@ use ow_built::{
     Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, Place, ROOM_HEIGHT_M, Road, RoadMark,
     Roof, StreetLight, Tree, TreeLook, add_buildings_part, add_displays, add_entrances,
     add_fittings, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of,
-    door_steps, escalators, facade_pictures, fittings, house_doors, is_of_a_line, leaf_picture,
-    shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line,
+    leaf_picture, shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as,
+    trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -109,6 +110,8 @@ enum Part {
     Buildings,
     Roads,
     Trees,
+    /// What grows along the fronts of houses, only there while near.
+    Hedges,
     /// Walls, fences and hedges, and the poles and wires that carry power.
     Barriers,
     /// The posts of the street lights, with their lamps dark.
@@ -546,7 +549,9 @@ const LOOKED_AT_DEG: f64 = 0.000_6;
 fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltMesh {
     let lost = |index| lost_walls_of(breached, index);
     if near {
-        buildings_look_as(tile, &lost)
+        let mut mesh = buildings_look_as(tile, &lost);
+        add_displays(&mut mesh, tile, &lost, &goods_of);
+        mesh
     } else {
         buildings_mesh_as(tile, &lost)
     }
@@ -690,7 +695,7 @@ impl BuiltContent {
             _ => None,
         };
         let leaves = match part {
-            Part::Trees => Some(self.leaf_picture(render)?),
+            Part::Trees | Part::Hedges => Some(self.leaf_picture(render)?),
             _ => None,
         };
         let picture = |number: usize| walls.and_then(|walls| walls.get(number).copied());
@@ -715,7 +720,7 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
-            Part::Trees => (
+            Part::Trees | Part::Hedges => (
                 &mut self.trees,
                 MaterialDesc {
                     base_color_texture: leaves,
@@ -792,7 +797,7 @@ impl BuiltContent {
                 transform: Transform::from_translation(mesh.center),
                 casts_shadows: matches!(
                     part,
-                    Part::Buildings | Part::Barriers | Part::Trees | Part::Posts
+                    Part::Buildings | Part::Barriers | Part::Trees | Part::Hedges | Part::Posts
                 ),
                 visible: false,
             })
@@ -909,6 +914,7 @@ impl BuiltContent {
         }
         drawn.near = look.near;
         self.redraw_part(render, Part::Trees, look.trees, drawn, shown)?;
+        self.redraw_part(render, Part::Hedges, look.hedges, drawn, shown)?;
         self.redraw_part(render, Part::Buildings, look.buildings, drawn, shown)
     }
 
@@ -948,6 +954,7 @@ struct MadeLook {
     felled: Vec<(u32, TreeLook)>,
     breached: Vec<(u32, u64)>,
     trees: BuiltMesh,
+    hedges: BuiltMesh,
     buildings: BuiltMesh,
 }
 
@@ -966,6 +973,7 @@ impl DrawnBuilt {
                 felled,
                 breached,
                 trees,
+                hedges: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
             };
             look.build(tile, 0)
@@ -999,6 +1007,7 @@ impl MadeLook {
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
                 add_displays(&mut self.buildings, &tile, &lost, &goods_of);
+                self.hedges = hedges_mesh(&tile);
             }
             self.build(tile, part + 1)
         })

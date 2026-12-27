@@ -29,7 +29,7 @@ pub(crate) const OUT_M: (f64, f64) = (0.04, 0.06);
 /// How high above the floor an awning hangs from the wall and how high its
 /// outer edge is, how far out that is, and how deep the cloth along it
 /// hangs, in metres.
-const AWNING_M: (f64, f64, f64, f64) = (3.05, 2.6, 1.1, 0.22);
+pub(crate) const AWNING_M: (f64, f64, f64, f64) = (3.05, 2.6, 1.1, 0.22);
 /// A building lower than this above the floor has no room for one, in metres.
 const LOWEST_M: f64 = 3.2;
 /// The splinters left in the frame of a broken window: the two places each

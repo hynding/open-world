@@ -9,6 +9,7 @@ use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
 };
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
+use crate::shopfront::AWNING_M;
 use crate::tile::{Building, BuiltTile, Road, RoadKind, RoadPoint, Roof};
 use ow_math::polygon::{holds_origin, signed_area_m2};
 
@@ -303,6 +304,27 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
         Some(rail) => linear(*rail, tone),
         None => linear(building.wall_color, tone),
     };
+    // No floor hangs into the awning of a shop on its wall.
+    let count = corners.len();
+    let reversed = signed_area_m2(&stored) < 0.0;
+    let shops: Vec<(usize, f64)> = tile
+        .places
+        .iter()
+        .filter(|place| {
+            let own = tile.buildings.get(place.building as usize);
+            own.is_some_and(|own| std::ptr::eq(own, building))
+        })
+        .map(|place| {
+            let wall = usize::from(place.edge);
+            let wall = if reversed {
+                (2 * count).saturating_sub(2 + wall) % count.max(1)
+            } else {
+                wall
+            };
+            let top_m = f64::from(place.floor_m - building.base_m) + AWNING_M.0;
+            (wall, top_m + BALCONY_FLOOR_M)
+        })
+        .collect();
     let every = 1 + (draw * 811.0) as usize % 2;
     let neighbours: Vec<(Vec<Plan>, f64)> = tile
         .buildings
@@ -360,7 +382,10 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
                 let is_shut_in = [start, end]
                     .iter()
                     .any(|along| is_built_on(at(*along, BALCONY_CLEAR_M), floor_m));
-                if !is_holed && !is_shut_in {
+                let is_in_shop = shops
+                    .iter()
+                    .any(|(front, top_m)| *front == wall && floor_m < *top_m);
+                if !is_holed && !is_shut_in && !is_in_shop {
                     let place = |along_m: f64, out_m: f64, up_m: f64| {
                         let place = at(along_m, out_m);
                         site.world(place.0, place.1, floor_m + up_m)

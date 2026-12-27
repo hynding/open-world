@@ -200,3 +200,4 @@ core crate, and any exception to the engineering standards.
 | [0243](0243-people-dress-differently.md) | People wear short or long clothes, caps, glasses and beards, by who they are |
 | [0244](0244-shops-show-what-they-sell.md) | Shop windows show goods by the kind of shop, drawn from near only |
 | [0245](0245-a-wingsuit-has-wings.md) | A wingsuit is a figure of its own with wings; play messages are version 56 |
+| [0246](0246-houses-have-something-planted-before-them.md) | Hedges and shrubs grow along the fronts of houses, drawn from near only |
