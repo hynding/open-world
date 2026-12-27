@@ -500,6 +500,8 @@ pub struct PlayerStatus {
     pub sea_glow: f32,
     /// Whether the power is on where the player is.
     pub power_on: bool,
+    /// Whether fireworks are let off now.
+    pub has_fireworks: bool,
     /// The grappling line the player hangs on, if they do.
     pub line: Option<HeldLine>,
     /// How sore the player's head, chest, arms and legs are, each from 0
@@ -634,7 +636,7 @@ impl PlayerStatus {
         w.f32(self.sea_level_m);
         w.u8((self.grunion.clamp(0.0, 1.0) * 255.0).round() as u8);
         w.u8((self.sea_glow.clamp(0.0, 1.0) * 255.0).round() as u8);
-        w.u8(u8::from(self.power_on));
+        w.u8(u8::from(self.power_on) | u8::from(self.has_fireworks) << 1);
         w.u8(u8::from(self.line.is_some()));
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
@@ -724,6 +726,7 @@ impl PlayerStatus {
             grunion: 0.0,
             sea_glow: 0.0,
             power_on: true,
+            has_fireworks: false,
             line: None,
             injuries: [0; 4],
             slowed: 0.0,
@@ -808,7 +811,9 @@ impl PlayerStatus {
         }
         status.grunion = f32::from(r.u8()?) / 255.0;
         status.sea_glow = f32::from(r.u8()?) / 255.0;
-        status.power_on = r.u8()? != 0;
+        let flags = r.u8()?;
+        status.power_on = flags & 1 != 0;
+        status.has_fireworks = flags & 2 != 0;
         if r.u8()? != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -955,6 +960,7 @@ mod tests {
             grunion: 0.4,
             sea_glow: 0.6,
             power_on: false,
+            has_fireworks: true,
             line: Some(HeldLine {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),
                 length_m: 24.5,

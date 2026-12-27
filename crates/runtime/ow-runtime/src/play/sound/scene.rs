@@ -221,6 +221,8 @@ pub struct SoundScene<'a> {
     pub rides: &'a [Ride],
     /// What plays by itself.
     pub fixed: &'a [FixedSound],
+    /// Where fireworks are let off from.
+    pub fireworks_from: Option<Geodetic>,
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.

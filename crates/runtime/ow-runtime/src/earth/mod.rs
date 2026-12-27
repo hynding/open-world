@@ -45,6 +45,7 @@ mod seabed;
 mod shade;
 mod sky;
 mod small;
+mod sparks;
 mod spouts;
 mod sprinklers;
 mod terrain;

@@ -62,6 +62,7 @@ mod replay;
 mod rescue;
 mod rides;
 mod script;
+mod shows;
 mod stage;
 mod stands;
 mod struck;
@@ -916,6 +917,8 @@ pub struct PlayServer {
     /// The eclipse there is over the start now, if any.
     eclipse: Option<eclipses::Eclipse>,
     runs: grunion::Runs,
+    /// When fireworks are let off.
+    shows: ow_agents::ShowRules,
     /// How bodies fall limp.
     /// How sitting down does someone good.
     rest_rules: ow_character::RestRules,
@@ -1051,6 +1054,7 @@ impl PlayServer {
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
         let mut run_rules = ow_agents::RunRules::default();
+        let mut show_rules = ow_agents::ShowRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
@@ -1117,6 +1121,7 @@ impl PlayServer {
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
+            .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
@@ -1260,6 +1265,7 @@ impl PlayServer {
             ),
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
+            shows: show_rules,
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
             warmth_rules,
@@ -3063,6 +3069,7 @@ impl PlayServer {
                 grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
                 power_on: self.power.is_on(),
+                has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
                 slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))

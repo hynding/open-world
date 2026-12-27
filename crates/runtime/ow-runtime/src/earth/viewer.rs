@@ -28,6 +28,7 @@ use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::seabed::SeabedLife;
 use crate::earth::small::{self, Haunts, SmallLife};
+use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
@@ -195,6 +196,8 @@ pub struct EarthViewerConfig {
     /// Where nobody on the beach settles down, such as the courts there, each with how far
     /// round it, in metres.
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
+    /// Where fireworks are let off from on the nights that have them, such as a barge.
+    pub fireworks_from: Option<Geodetic>,
 }
 
 impl EarthViewerConfig {
@@ -221,6 +224,7 @@ impl EarthViewerConfig {
             wheels: Vec::new(),
             landmarks: Vec::new(),
             beach_kept_clear: Vec::new(),
+            fireworks_from: None,
         }
     }
 }
@@ -285,6 +289,7 @@ pub struct EarthViewer {
     kelp: KelpLayer,
     seabed: SeabedLife,
     bathers: Bathers,
+    sparks: SparkLayer,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -599,6 +604,7 @@ impl EarthViewer {
             puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
+            sparks: SparkLayer::default(),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -1562,6 +1568,7 @@ impl EarthViewer {
                 around,
                 rides: &rides,
                 fixed: &self.config.fixed_sounds,
+                fireworks_from: self.config.fireworks_from,
                 sun_rad: self.by_light_rad,
                 hour: Hud::hour(status, place.longitude_rad.to_degrees()),
             },
@@ -2299,6 +2306,17 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
+        }
+        if let Some(from) = self.config.fireworks_from {
+            let is_on = context
+                .status
+                .is_some_and(|status| status.has_fireworks && self.under_sea_m.is_none());
+            let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+            self.sparks.update(context.ports, from, is_on, eye, seconds);
+            context
+                .ports
+                .telemetry
+                .gauge("sky.fireworks", self.sparks.count() as f64);
         }
         self.beacons
             .update(context.ports, context.snapshot, eye, self.viewed_seconds);

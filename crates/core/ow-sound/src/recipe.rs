@@ -87,6 +87,8 @@ pub enum Recipe {
     ThunderFar,
     /// Gas that went off all at once.
     Blast,
+    /// A firework that bursts high up, and its sparks crackling.
+    Firework,
 
     /// One wave breaking on a beach and drawing back.
     Breaker,
@@ -204,7 +206,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 79] = [
+        const PLAIN: [Recipe; 80] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -244,6 +246,7 @@ impl Recipe {
             ThunderNear,
             ThunderFar,
             Blast,
+            Firework,
             Breaker,
             Surf,
             Brook,
@@ -378,6 +381,7 @@ impl Recipe {
             Leaves => 52.0,
             ThunderNear | ThunderFar => 164.0,
             Blast => 160.0,
+            Firework => 146.0,
 
             Breaker => 96.0,
             Surf => 58.0,
@@ -538,6 +542,7 @@ impl Recipe {
             ThunderNear => like((4.0, 12.0), (80.0, 900.0), (0.0, 0.5)),
             ThunderFar => like((5.0, 14.0), (40.0, 250.0), (0.0, 0.2)),
             Blast => like((1.5, 6.0), (50.0, 700.0), (0.0, 0.5)),
+            Firework => like((1.0, 4.0), (80.0, 2_000.0), (0.0, 0.6)),
 
             Breaker => like((4.0, 9.0), (250.0, 2_500.0), (0.02, 1.0)),
             Surf => like((8.0, 30.0), (250.0, 1_500.0), (0.02, 1.0)),
@@ -657,6 +662,7 @@ impl Recipe {
             Skid => "tyres screeching",
             ThunderNear | ThunderFar => "thunder",
             Blast => "an explosion",
+            Firework => "fireworks",
             Bark => "dog barking",
             Howl => "coyote howling",
             Snort => "deer snorting",
@@ -793,6 +799,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 76 + 25);
+        assert_eq!(Recipe::all().count(), 77 + 25);
     }
 }

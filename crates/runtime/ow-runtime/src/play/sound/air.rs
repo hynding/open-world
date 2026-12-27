@@ -2,6 +2,7 @@
 
 use super::mixer::{Mixer, Sounding};
 use super::scene::{Shut, SoundScene};
+use crate::fireworks::Display;
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, SeededRng};
 use ow_port_audio::AudioBus;
@@ -49,6 +50,8 @@ const FROGS_UP_TO_MM_H: f64 = 4.0;
 /// The ground's speed in an earthquake that the rumble was made for, in
 /// metres per second.
 const QUAKE_M_S: f32 = 0.3;
+/// How far the sparks fly of a firework that its sound was made for, in metres.
+const FIREWORK_M: f32 = 42.0;
 /// The most fires that are heard one by one.
 const MOST_FIRES: usize = 4;
 /// How much louder a creek is with each stage its water rises by, in decibels.
@@ -68,6 +71,8 @@ fn times_db(times: f64) -> f32 {
 pub(super) struct Air {
     /// The time everyone shares at the frame before, in seconds.
     before_s: Option<f64>,
+    /// The fireworks there are.
+    display: Display,
 }
 
 /// The moment within slot `turn`, `every_s` seconds long, that a dealt-out
@@ -98,6 +103,7 @@ impl Air {
             thunder(scene, since, mixer);
             birds(scene, since, mixer);
         }
+        self.fireworks(scene, before_s, mixer);
         if scene.status.shaking_m_s > 0.0 {
             let recipe = Recipe::Quake;
             let more_db = 20.0 * (scene.status.shaking_m_s / QUAKE_M_S).log10();
@@ -105,6 +111,27 @@ impl Air {
                 ("quake", 0),
                 Sounding::around(recipe, recipe.level_db() + more_db),
             );
+        }
+    }
+}
+
+impl Air {
+    /// Shells that burst since the frame before, as late as they are far.
+    fn fireworks(&mut self, scene: &SoundScene<'_>, before_s: Option<f64>, mixer: &mut Mixer) {
+        self.display.note(scene.status.has_fireworks, scene.seconds);
+        let (Some(from), Some(before_s)) = (scene.fireworks_from, before_s) else {
+            return;
+        };
+        let frame = LocalFrame::at(from);
+        for shell in self.display.bursts(before_s, scene.seconds) {
+            let place = frame.to_world(shell.at.as_dvec3());
+            // The larger one is, the deeper.
+            let pitch = (FIREWORK_M / shell.reach_m).clamp(0.75, 1.3);
+            mixer.once(Sounding {
+                bus: AudioBus::Ambience,
+                pitch,
+                ..Sounding::at(Recipe::Firework, place)
+            });
         }
     }
 }

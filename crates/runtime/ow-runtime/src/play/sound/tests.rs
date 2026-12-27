@@ -84,6 +84,7 @@ impl Listener {
             around: &self.around,
             rides: &self.rides,
             fixed: &self.fixed,
+            fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
             sun_rad: self.sun_rad,
             hour: 12.0,
         };
@@ -291,6 +292,17 @@ fn a_storm_thunders_about_as_often_as_it_strikes() {
     listener.run(600.0);
     let times = listener.times(Recipe::ThunderNear) + listener.times(Recipe::ThunderFar);
     assert!((15..=45).contains(&times), "{times} in ten minutes");
+}
+
+#[test]
+fn fireworks_are_heard_while_they_are_let_off() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(20.0);
+    assert_eq!(listener.times(Recipe::Firework), 0);
+    listener.status.has_fireworks = true;
+    listener.run(60.0);
+    let times = listener.times(Recipe::Firework);
+    assert!((30..90).contains(&times), "{times} in a minute");
 }
 
 #[test]

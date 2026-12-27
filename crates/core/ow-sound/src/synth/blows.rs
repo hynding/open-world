@@ -292,6 +292,21 @@ pub(super) fn blast() -> Tape {
     out.driven(0.8)
 }
 
+pub(super) fn firework() -> Tape {
+    // A thump that is felt, thrown back once from the town, and sparks that crackle.
+    let thump = Tape::noise(2.4, 1_101).low(260.0).struck(0.002, 0.2);
+    let crack = Tape::noise(0.3, 1_102).band(900.0, 0.4).struck(0.001, 0.03);
+    let echo = Tape::noise(1.2, 1_103).low(220.0).struck(0.04, 0.2);
+    let mut out = thump.with(&crack, 0.7).with_at(&echo, 0.55, 0.25);
+    for (index, (at, size)) in scattered(1.3, 45.0, 1_104).into_iter().enumerate() {
+        let snap = Tape::noise(0.05, 1_110 + index as u64)
+            .band(1_800.0 + 1_600.0 * size, 0.7)
+            .struck(0.0005, 0.007);
+        out = out.with_at(&snap, 0.35 + at, 0.05 + 0.1 * size);
+    }
+    out.driven(0.6)
+}
+
 pub(super) fn canopy() -> Tape {
     // A rustle, a crack as it fills, and a few flaps.
     let rustle = Tape::noise(1.2, 981)

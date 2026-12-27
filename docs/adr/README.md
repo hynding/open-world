@@ -212,3 +212,4 @@ core crate, and any exception to the engineering standards.
 | [0255](0255-trees-sway-and-near-leaves-are-left-out.md) | Town trees sway in the wind, and leaves right before the camera are left out |
 | [0256](0256-pavements-are-laid-of-slabs.md) | Pavements have joints between their slabs, drawn by the grain of the street |
 | [0257](0257-people-run-and-races-are-held.md) | Some people run, and on Sunday mornings races are held on wide paths, which players can join |
+| [0258](0258-fireworks-on-two-nights-of-the-year.md) | Fireworks on 4 July and at new year, which follow from the time players share |
