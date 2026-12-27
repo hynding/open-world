@@ -28,6 +28,9 @@ const BOAT_NORTH_M: f64 = -78.0;
 /// far the sea told may be from it.
 const DAY_M: (f64, f64) = (2.10, -0.58);
 const LEVEL_SLACK_M: f64 = 0.1;
+/// How near its highest and its lowest the sea counts as high and as low water, in metres.
+/// It is so for long enough that breakers, which lift a boat as they pass, even out.
+const NEAR_TURN_M: f64 = 0.5;
 
 /// What the check of the tide measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,7 +39,7 @@ pub struct TideReport {
     pub high_m: f64,
     /// The lowest, in metres.
     pub low_m: f64,
-    /// How far the boat went down from its highest to its lowest, in metres.
+    /// How far the boat went down from high to low water, breakers evened out, in metres.
     pub boat_fell_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
@@ -69,19 +72,29 @@ fn morning(physics: Box<dyn PhysicsPort>) -> Result<Session, String> {
     Ok(session)
 }
 
-/// Lets the morning go by. Gives the levels of the sea that were told and the
-/// heights the player was at.
-fn wait_for_low_water(session: &mut Session) -> Result<(Reach, Reach), String> {
+/// Lets the morning go by. Gives the levels of the sea that were told, and how far the player
+/// went down with it from high to low water, in metres.
+fn wait_for_low_water(session: &mut Session) -> Result<(Reach, f64), String> {
     let until = WorldTime::from_utc(2022, 12, 23, FROM_UTC_H, 0, 0.0).plus_seconds(FOR_H * 3_600.0);
-    let (mut sea, mut player) = (Reach::NONE, Reach::NONE);
+    let (mut sea, mut heights) = (Reach::NONE, Vec::new());
     while session.status().world_seconds < until.unix_seconds {
         let Some(moment) = session.step()? else {
             continue;
         };
-        sea.take(f64::from(session.status().sea_level_m));
-        player.take(moment.height_m);
+        let level_m = f64::from(session.status().sea_level_m);
+        sea.take(level_m);
+        heights.push((level_m, moment.height_m - level_m));
     }
-    Ok((sea, player))
+    // How high above the sea they mostly were while it stood as `is_then` says.
+    let above_m = |is_then: &dyn Fn(f64) -> bool| {
+        let then = heights.iter().filter(|(level_m, _)| is_then(*level_m));
+        let mut then: Vec<f64> = then.map(|(_, up_m)| *up_m).collect();
+        then.sort_by(f64::total_cmp);
+        then.get(then.len() / 2).copied().unwrap_or(f64::NAN)
+    };
+    let at_high_m = above_m(&|level_m| level_m > sea.1 - NEAR_TURN_M);
+    let at_low_m = above_m(&|level_m| level_m < sea.0 + NEAR_TURN_M);
+    Ok((sea, sea.1 - sea.0 + at_high_m - at_low_m))
 }
 
 /// Lets the tide go out under a swimmer and a boat on the adapters `physics`
@@ -122,8 +135,8 @@ pub fn check_tide(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<TideRepo
     });
     session.until("getting into the boat", 3.0, |m| m.activity == Boating)?;
     session.run("settling in the boat", 2.0)?;
-    let (sea, boat) = wait_for_low_water(&mut session)?;
-    let (sea_fell_m, boat_fell_m) = (sea.1 - sea.0, boat.1 - boat.0);
+    let (sea, boat_fell_m) = wait_for_low_water(&mut session)?;
+    let sea_fell_m = sea.1 - sea.0;
     expect((boat_fell_m - sea_fell_m).abs() < LEVEL_SLACK_M, || {
         format!("the sea fell {sea_fell_m:.2} m and the boat {boat_fell_m:.2} m")
     })?;
