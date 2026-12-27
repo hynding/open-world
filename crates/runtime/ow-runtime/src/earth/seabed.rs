@@ -36,14 +36,14 @@ const RAY_M_S: f64 = 0.75;
 const RAY_ROUND_M: (f64, f64) = (3.0, 7.0);
 const RAY_OVER_M: f64 = 0.55;
 const RAY_RISES_M: f64 = 0.25;
-/// How far over the sand one lies, in metres.
+/// How far over the sand what lies on it is drawn, in metres.
 const LIES_OVER_M: f64 = 0.05;
 /// How often its wings beat, in beats a second, and how far their tips go up and down, as a
 /// share of its width.
 const BEATS_HZ: f64 = 0.55;
 const BEAT_SHARE: f64 = 0.16;
 /// How far a star is across from its middle to the tip of an arm, in metres.
-const STAR_M: (f64, f64) = (0.08, 0.17);
+const STAR_M: (f64, f64) = (0.09, 0.2);
 /// The outline of one side of a ray from its nose to the root of its tail: how far out and how
 /// far ahead, as shares of its width.
 const EDGE: [(f64, f64); 6] = [
@@ -191,8 +191,9 @@ fn push_ray(
     push_piece(mesh, tail, Vec3::Y, [back; 4]);
 }
 
-/// Adds a sea star that lies at `at`, with Y up.
-fn push_star(mesh: &mut MeshData, at: Vec3, seed: u64) {
+/// Adds a sea star that lies at `at`, with Y up, on sand that rises so much a metre to the
+/// east and to the north.
+fn push_star(mesh: &mut MeshData, at: Vec3, (up_east, up_north): (f64, f64), seed: u64) {
     let mut rng = SeededRng::new(seed);
     let long_m = rng.range(STAR_M.0, STAR_M.1) as f32;
     let from = rng.range(0.0, TAU) as f32;
@@ -200,7 +201,9 @@ fn push_star(mesh: &mut MeshData, at: Vec3, seed: u64) {
     let (middle, edge) = ([r, g, b, 1.0], [r * 0.6, g * 0.6, b * 0.6, 1.0]);
     let place = |turn: f32, out: f32, up: f32| {
         let angle = from + turn * std::f32::consts::TAU;
-        at + Vec3::new(angle.sin() * out, up, -angle.cos() * out) * long_m
+        let (east, north) = (angle.sin() * out, angle.cos() * out);
+        let rises = up_east as f32 * east + up_north as f32 * north;
+        at + Vec3::new(east, up + rises, -north) * long_m
     };
     for arm in 0..5 {
         let turn = arm as f32 / 5.0;
@@ -259,7 +262,8 @@ impl SeabedLife {
         for star in &self.stars {
             let at = frame.to_local(star.at.to_ecef());
             if at.length() < SEEN_WITHIN_M {
-                push_star(&mut mesh, at.as_vec3(), star.seed);
+                let at = at.as_vec3() + Vec3::Y * LIES_OVER_M as f32;
+                push_star(&mut mesh, at, rises(star.at, ground_m), star.seed);
                 self.count += 1;
             }
         }
@@ -400,7 +404,7 @@ mod tests {
         // Its tail is as long again as its body.
         assert!((0.85..0.95).contains(&far(&ray)), "{}", far(&ray));
         let mut star = MeshData::default();
-        push_star(&mut star, Vec3::ZERO, 5);
-        assert!((0.08..0.18).contains(&far(&star)), "{}", far(&star));
+        push_star(&mut star, Vec3::ZERO, (0.0, 0.0), 5);
+        assert!((0.09..0.21).contains(&far(&star)), "{}", far(&star));
     }
 }
