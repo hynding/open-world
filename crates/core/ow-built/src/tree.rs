@@ -2,6 +2,7 @@
 //! cones in tiers, and palms with fronds. From further off `mesh.rs` draws each
 //! as a plain solid.
 
+use crate::leaves::{SOLID_UV, frond_uv, leaf_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
     TRUNK_RADIUS_SHARE, linear, variation,
@@ -29,7 +30,7 @@ const CLUMP_RINGS: usize = 2;
 const LUMPY: f64 = 0.2;
 /// How many tiers a conifer has, and sides each.
 const TIERS: usize = 4;
-const TIER_SIDES: usize = 7;
+const TIER_SIDES: usize = 8;
 /// How many fronds a palm has.
 const FRONDS: usize = 12;
 /// How much darker the underside and the heart of a crown are.
@@ -108,13 +109,17 @@ impl Growing<'_> {
         (east, north, up): (f64, f64, f64),
         normal: (f64, f64, f64),
         color: [f32; 4],
+        uv: [f32; 2],
     ) -> Option<u32> {
         let at = self.site.world(east, north, up);
         let normal = self
             .site
             .world(east + normal.0, north + normal.1, up + normal.2)
             - at;
-        self.mesh.vertex(at, normal, color)
+        let vertex = self.mesh.vertex(at, normal, color)?;
+        self.mesh.uvs.resize(vertex as usize, SOLID_UV);
+        self.mesh.uvs.push(uv);
+        Some(vertex)
     }
 
     /// The trunk up to a height, in metres. Gives where its top is, in metres
@@ -142,6 +147,7 @@ impl Growing<'_> {
                         ),
                         (cos, sin, 0.0),
                         color,
+                        SOLID_UV,
                     )
                 })
                 .collect();
@@ -177,7 +183,7 @@ impl Growing<'_> {
         let turn = self.rng.range(0.0, TAU);
         let tone = self.rng.range(0.85, 1.15);
         let top_m = self.height;
-        let place = |growing: &mut Self, out: f64, up: f64, angle: f64| {
+        let place = |growing: &mut Self, (out, up): (f64, f64), angle: f64, across: f64| {
             let bump = 1.0 + growing.rng.range(-LUMPY, LUMPY);
             let (sin, cos) = angle.sin_cos();
             let normal = (cos * out, sin * out, up);
@@ -192,9 +198,10 @@ impl Growing<'_> {
                 ),
                 normal,
                 color,
+                leaf_uv(across, 0.5 * (1.0 - up) * high / wide),
             )
         };
-        let foot = place(self, 0.0, -1.0, 0.0);
+        let foot = place(self, (0.0, -1.0), 0.0, 0.5);
         let rings: Vec<Vec<Option<u32>>> = (1..=CLUMP_RINGS)
             .map(|ring| {
                 let tilt = FRAC_PI_2 * (2.0 * ring as f64 / (CLUMP_RINGS + 1) as f64 - 1.0);
@@ -202,12 +209,15 @@ impl Growing<'_> {
                     .map(|side| {
                         let half = ring as f64 * 0.5;
                         let angle = turn + TAU * (side as f64 + half) / CLUMP_SIDES as f64;
-                        place(self, tilt.cos(), tilt.sin(), angle)
+                        // The picture is turned round at every side, so that it
+                        // closes round the clump.
+                        let across = (side % 2) as f64;
+                        place(self, (tilt.cos(), tilt.sin()), angle, across)
                     })
                     .collect()
             })
             .collect();
-        let top = place(self, 0.0, 1.0, 0.0);
+        let top = place(self, (0.0, 1.0), 0.0, 0.5);
         for pair in rings.windows(2) {
             if let [low, high] = pair {
                 self.sew(low, high);
@@ -273,10 +283,16 @@ impl Growing<'_> {
                 let (sin, cos) = angle.sin_cos();
                 let out = wide * self.rng.range(0.82, 1.0);
                 let droop = low - wide * self.rng.range(0.0, 0.16);
-                rim.push(self.vertex((cos * out, sin * out, droop), (cos, sin, 0.5), edge));
+                let uv = leaf_uv((side % 2) as f64, 1.0);
+                rim.push(self.vertex((cos * out, sin * out, droop), (cos, sin, 0.5), edge, uv));
             }
-            let tip = self.vertex((0.0, 0.0, tip_m), (0.0, 0.0, 1.0), heart);
-            let foot = self.vertex((0.0, 0.0, low + wide * 0.2), (0.0, 0.0, -1.0), under);
+            let tip = self.vertex((0.0, 0.0, tip_m), (0.0, 0.0, 1.0), heart, leaf_uv(0.5, 0.0));
+            let foot = self.vertex(
+                (0.0, 0.0, low + wide * 0.2),
+                (0.0, 0.0, -1.0),
+                under,
+                leaf_uv(0.5, 0.4),
+            );
             for side in 0..TIER_SIDES {
                 let pick = |index: usize| rim.get(index % TIER_SIDES).copied().flatten();
                 self.mesh.join([pick(side), pick(side + 1), tip]);
@@ -297,6 +313,7 @@ impl Growing<'_> {
         let dark = self.leaf(SKIRT_COLOR, 0.6);
         let (wide, long) = (radius * 0.3, (radius * 0.9).min(heart * 0.4));
         let ring = |growing: &mut Self, out: f64, up: f64, color: [f32; 4]| -> Vec<Option<u32>> {
+            let down = (heart - up) / long;
             (0..CLUMP_SIDES)
                 .map(|side| {
                     let (sin, cos) = (TAU * side as f64 / CLUMP_SIDES as f64).sin_cos();
@@ -304,6 +321,7 @@ impl Growing<'_> {
                         (top.0 + cos * out, top.1 + sin * out, up),
                         (cos, sin, 0.2),
                         color,
+                        leaf_uv((side % 2) as f64, down),
                     )
                 })
                 .collect()
@@ -339,7 +357,7 @@ impl Growing<'_> {
         (color, tone): ([u8; 3], f64),
     ) {
         let (sin, cos) = angle.sin_cos();
-        let wide = length * 0.17;
+        let wide = length * 0.21;
         let top_m = self.height;
         let at = |out: f64, up: f64, aside: f64| {
             (
@@ -360,11 +378,21 @@ impl Growing<'_> {
         let normal = (-cos * steep.sin(), -sin * steep.sin(), steep.cos().max(0.3));
         let bright = self.leaf(color, tone);
         let dull = self.leaf(color, tone * 0.72);
-        let root = self.vertex(from, normal, dull);
-        let spine = self.vertex(at(bend.0, bend.1, 0.0), normal, bright);
-        let left = self.vertex(at(bend.0, bend.1 - wide * 0.5, wide), normal, dull);
-        let right = self.vertex(at(bend.0, bend.1 - wide * 0.5, -wide), normal, dull);
-        let end = self.vertex(at(tip.0, tip.1, 0.0), normal, bright);
+        let root = self.vertex(from, normal, dull, frond_uv(0.5, 0.0));
+        let spine = self.vertex(at(bend.0, bend.1, 0.0), normal, bright, frond_uv(0.5, 0.55));
+        let left = self.vertex(
+            at(bend.0, bend.1 - wide * 0.5, wide),
+            normal,
+            dull,
+            frond_uv(1.0, 0.55),
+        );
+        let right = self.vertex(
+            at(bend.0, bend.1 - wide * 0.5, -wide),
+            normal,
+            dull,
+            frond_uv(0.0, 0.55),
+        );
+        let end = self.vertex(at(tip.0, tip.1, 0.0), normal, bright, frond_uv(0.5, 1.0));
         for corners in [
             [root, spine, left],
             [root, right, spine],

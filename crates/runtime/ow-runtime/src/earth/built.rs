@@ -17,8 +17,8 @@ use ow_built::{
     Escalator, Fitting, FittingKind, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     StreetLight, Tree, TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as,
     begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
-    facade_pictures, fittings, house_doors, is_of_a_line, shop_awnings, street_lights,
-    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    facade_pictures, fittings, house_doors, is_of_a_line, leaf_picture, shop_awnings,
+    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -45,6 +45,8 @@ const WET_ROAD_SHARE: f32 = 0.6;
 const WET_STEPS: f64 = 24.0;
 /// Leaves are matt.
 const TREE_ROUGHNESS: f32 = 1.0;
+/// Below what alpha the picture of leaves has a gap.
+const LEAF_CUTOFF: f32 = 0.5;
 /// Roads are treated as this fraction of their distance nearer than they
 /// are, so that they stay on top of ground drawn with less detail than the
 /// heights they were laid on.
@@ -219,6 +221,8 @@ pub(crate) struct BuiltContent {
     /// The same with the windows lit, and the pictures of both.
     lit_buildings: Option<MaterialHandle>,
     facade: Option<[TextureHandle; 3]>,
+    /// The picture of leaves.
+    leaves: Option<TextureHandle>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
     posts: Option<MaterialHandle>,
@@ -641,6 +645,23 @@ impl BuiltContent {
         Ok(handles)
     }
 
+    /// The picture of leaves, with gaps between them.
+    fn leaf_picture(&mut self, render: &mut dyn RenderPort) -> Result<TextureHandle, RenderError> {
+        if let Some(handle) = self.leaves {
+            return Ok(handle);
+        }
+        let picture = leaf_picture();
+        let handle = render.create_texture(TextureData {
+            width: picture.side_px,
+            height: picture.side_px,
+            format: TextureFormat::Rgba8Srgb,
+            pixels: picture.pixels,
+            repeat: true,
+        })?;
+        self.leaves = Some(handle);
+        Ok(handle)
+    }
+
     /// The material of buildings whose windows are lit.
     fn lit_material(&mut self, render: &mut dyn RenderPort) -> Result<MaterialHandle, RenderError> {
         if let Some(handle) = self.lit_buildings {
@@ -668,6 +689,10 @@ impl BuiltContent {
             Part::Buildings => Some(self.facade(render)?),
             _ => None,
         };
+        let leaves = match part {
+            Part::Trees => Some(self.leaf_picture(render)?),
+            _ => None,
+        };
         let picture = |number: usize| walls.and_then(|walls| walls.get(number).copied());
         let road = road_look(self.wet);
         let (slot, desc) = match part {
@@ -693,6 +718,8 @@ impl BuiltContent {
             Part::Trees => (
                 &mut self.trees,
                 MaterialDesc {
+                    base_color_texture: leaves,
+                    alpha_cutoff: LEAF_CUTOFF,
                     roughness: TREE_ROUGHNESS,
                     // Fronds are seen from below as well.
                     double_sided: true,

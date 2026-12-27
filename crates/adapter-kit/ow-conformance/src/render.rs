@@ -199,6 +199,25 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             }),
             "a material whose roughness names an unknown texture",
         )?;
+        let leaves = must(
+            port.create_material(MaterialDesc {
+                alpha_cutoff: 0.5,
+                double_sided: true,
+                ..MaterialDesc::default()
+            }),
+            "create a material with gaps",
+        )?;
+        must(
+            port.destroy_material(leaves),
+            "destroy a material with gaps",
+        )?;
+        ensure_err(
+            port.create_material(MaterialDesc {
+                alpha_cutoff: 1.5,
+                ..MaterialDesc::default()
+            }),
+            "a material with gaps where alpha is above 1",
+        )?;
         let biased = must(
             port.create_material(MaterialDesc {
                 depth_bias_fraction: 0.002,

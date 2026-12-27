@@ -5,6 +5,7 @@ use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
 use crate::interior::furnish;
 use crate::ladder::add_ladders;
+use crate::leaves::SOLID_UV;
 use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::roof::Wings;
@@ -1513,8 +1514,12 @@ pub fn trees_mesh_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltM
 /// The mesh of the trees in a tile as they look to someone among them: as
 /// [`trees_mesh_as`], but with leaves in clumps, tiers and fronds. It has
 /// some ten times as many vertices.
+///
+/// Its texture coordinates are those of [`leaf_picture`](crate::leaf_picture).
 pub fn trees_look_as(tile: &BuiltTile, look: &dyn Fn(u32) -> TreeLook) -> BuiltMesh {
-    trees_grown_as(tile, look, add_near_tree)
+    let mut mesh = trees_grown_as(tile, look, add_near_tree);
+    mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
+    mesh
 }
 
 fn trees_grown_as(

@@ -196,3 +196,4 @@ core crate, and any exception to the engineering standards.
 | [0239](0239-the-client-works-out-where-a-throw-lands.md) | The client works out where a throw lands |
 | [0240](0240-a-surface-may-be-smooth-in-places.md) | A material may name a picture of how rough it is from place to place, so that windows shine and walls do not |
 | [0241](0241-blocks-have-cornices-bands-and-balconies.md) | Blocks have cornices, bands and balconies, and balconies can be stood on |
+| [0242](0242-leaves-have-gaps-between-them.md) | A surface may leave out what has little alpha, and crowns of trees have gaps between their leaves |

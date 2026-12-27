@@ -201,6 +201,11 @@ pub struct MaterialDesc {
     pub double_sided: bool,
     /// Blend with what is behind using the alpha channel.
     pub alpha_blend: bool,
+    /// Leave out every place whose alpha is below this, 0 to 1: the gaps
+    /// between leaves. What is left is drawn whole. 0 leaves out nothing. Not
+    /// for a surface that blends. A renderer that cannot do this draws the
+    /// gaps as well.
+    pub alpha_cutoff: f32,
     /// Treats the surface as nearer the camera than it is when deciding
     /// what hides what, by this fraction of its distance. A thin thing lying
     /// on another surface, such as a road on the ground or a marking on a
@@ -254,6 +259,7 @@ impl Default for MaterialDesc {
             unlit: false,
             double_sided: false,
             alpha_blend: false,
+            alpha_cutoff: 0.0,
             depth_bias_fraction: 0.0,
             ripples: Vec::new(),
             swell: Vec::new(),
@@ -331,6 +337,12 @@ impl MaterialDesc {
         if !is_sound {
             return Err(RenderError::InvalidData(
                 "the grain of a material has a number that cannot be".to_owned(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.alpha_cutoff) || self.alpha_blend && self.alpha_cutoff > 0.0
+        {
+            return Err(RenderError::InvalidData(
+                "a material leaves out what no alpha is below, or blends as well".to_owned(),
             ));
         }
         if !self.sway_m.is_finite() || self.sway_m < 0.0 {
