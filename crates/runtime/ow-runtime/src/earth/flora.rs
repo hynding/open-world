@@ -7,9 +7,10 @@
 //! see, the meshes are made again a few at a time.
 
 use crate::ClientPorts;
+use crate::earth::built::LEAF_CUTOFF;
 use crate::earth::small::{Home, bees_at_plant, home_at_plant};
 use crate::wild::{Bars, LandSurvey, around};
-use ow_built::{Building, Road};
+use ow_built::{Building, Road, leaf_picture};
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_ecology::{
     CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
@@ -18,6 +19,7 @@ use ow_geo::{GeoRect, Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
+    TextureData, TextureFormat,
 };
 use ow_sky::WorldTime;
 use ow_terrain::TerrainTile;
@@ -51,8 +53,9 @@ const SWAY_M: f32 = 0.45;
 const SALT: u64 = 0x686f_6d65;
 /// Leaves are matt.
 const ROUGHNESS: f32 = 1.0;
-/// Bytes a vertex takes: a position, a normal and a colour.
-const BYTES_PER_VERTEX: u64 = 40;
+/// Bytes a vertex takes: a position, a normal, a place on the picture of
+/// leaves and a colour.
+const BYTES_PER_VERTEX: u64 = 48;
 /// The metres in a radian of latitude, near enough to measure reach by.
 const METRES_PER_RAD: f64 = 6_371_009.0;
 
@@ -517,8 +520,18 @@ fn make(
             continue;
         }
         if material.is_none() {
+            let picture = leaf_picture();
+            let leaves = render.create_texture(TextureData {
+                width: picture.side_px,
+                height: picture.side_px,
+                format: TextureFormat::Rgba8Srgb,
+                pixels: picture.pixels,
+                repeat: true,
+            });
             *material = render
                 .create_material(MaterialDesc {
+                    base_color_texture: leaves.ok(),
+                    alpha_cutoff: LEAF_CUTOFF,
                     roughness: ROUGHNESS,
                     sway_m: SWAY_M,
                     ..MaterialDesc::default()
@@ -533,7 +546,7 @@ fn make(
         let Ok(mesh) = render.create_mesh(MeshData {
             positions: mesh.positions,
             normals: mesh.normals,
-            uvs: Vec::new(),
+            uvs: mesh.uvs,
             colors: mesh.colors,
             indices: mesh.indices,
         }) else {

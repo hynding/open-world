@@ -22,6 +22,20 @@ const CUT_WOOD: [f32; 3] = [0.3, 0.2, 0.11];
 /// Scrub with less leaf than this shows its twigs.
 const TWIGGY_BELOW: f64 = 0.8;
 
+/// The corner of the picture of leaves that has no gaps, for bark and blades.
+const SOLID_UV: [f32; 2] = [0.0, 0.0];
+/// How much brighter leaves are painted, for the picture takes as much away.
+const LEAF_LIFT: f32 = 1.6;
+/// How large the dark inside of a mass of leaf is, as a share of its outside, and how
+/// bright.
+const INSIDE_SHARE: f64 = 0.86;
+const INSIDE_TONE: f32 = 0.55;
+
+/// Texture coordinates a share of the way across the leaves and so many times down them.
+fn leaf_uv(across: f64, down: f64) -> [f32; 2] {
+    [(across * 0.5) as f32, down as f32]
+}
+
 /// Triangles for the plants of a cell.
 ///
 /// Positions are metres east, up and south of the frame they were made in.
@@ -36,6 +50,10 @@ pub struct PlantMesh {
     pub normals: Vec<[f32; 3]>,
     /// Linear colours with the share of sway as alpha, one per vertex.
     pub colors: Vec<[f32; 4]>,
+    /// Texture coordinates, one per vertex, on the picture of leaves that the trees
+    /// of a town have: the leaves are its left half, repeated up and down, and its
+    /// first corner is whole.
+    pub uvs: Vec<[f32; 2]>,
     /// Triangles as triples of vertex indices.
     pub indices: Vec<u32>,
 }
@@ -53,6 +71,23 @@ impl PlantMesh {
             .push(normal.normalize_or(DVec3::Y).as_vec3().to_array());
         let [r, g, b] = color;
         self.colors.push([r, g, b, sway.clamp(0.0, 1.0) as f32]);
+        self.uvs.push(SOLID_UV);
+        index
+    }
+
+    /// A vertex on the picture of leaves.
+    fn leaf_vertex(
+        &mut self,
+        at: DVec3,
+        normal: DVec3,
+        color: [f32; 3],
+        sway: f64,
+        uv: [f32; 2],
+    ) -> u32 {
+        let index = self.vertex(at, normal, color.map(|channel| channel * LEAF_LIFT), sway);
+        if let Some(last) = self.uvs.last_mut() {
+            *last = uv;
+        }
         index
     }
 
@@ -60,13 +95,47 @@ impl PlantMesh {
         self.indices.extend([a, b, c]);
     }
 
-    /// A rounded mass from `low_m` up, `sides` round and with `rings` rings,
-    /// each vertex moved in or out by up to `rough` of the radius.
+    /// A rounded mass of leaf. From far off it is whole; nearer it is leaves with gaps
+    /// between them over a dark inside.
     fn blob(&mut self, blob: &Blob, detail: Detail, look: &Paint, rng: &mut SeededRng) {
-        let (sides, rings) = match detail {
-            Detail::Far => (4, 1),
-            Detail::Middle => (5, 1),
-            Detail::Near => (7, 2),
+        // The sides and rings of the leaves, and of what is inside them.
+        let (leaves, core) = match detail {
+            Detail::Far => return self.mass(blob, (4, 1), look, false, rng),
+            Detail::Middle => ((4, 1), (4, 0)),
+            Detail::Near => ((6, 2), (4, 1)),
+        };
+        let inside = Blob {
+            radius_m: blob.radius_m * INSIDE_SHARE,
+            half_m: blob.half_m * INSIDE_SHARE,
+            rough: blob.rough * 0.5,
+            ..*blob
+        };
+        let dark = Paint {
+            tone: look.tone * INSIDE_TONE,
+            ..*look
+        };
+        self.mass(&inside, core, &dark, false, rng);
+        self.mass(blob, leaves, look, true, rng);
+    }
+
+    /// A rounded mass, so many sides round and with so many rings, each vertex moved in
+    /// or out by up to `rough` of the radius; `leafy` when it is drawn with the picture
+    /// of leaves, for which its sides are even in number.
+    fn mass(
+        &mut self,
+        blob: &Blob,
+        (sides, rings): (usize, usize),
+        look: &Paint,
+        leafy: bool,
+        rng: &mut SeededRng,
+    ) {
+        // The picture is as wide as one side is.
+        let side_m = (TAU * blob.radius_m / sides as f64).max(0.01);
+        let uv = |side: usize, at: DVec3| {
+            leaf_uv(
+                (side % 2) as f64,
+                0.5 * (blob.middle.y + blob.half_m - at.y) / side_m,
+            )
         };
         let middle = blob.middle;
         let turn = rng.range(0.0, TAU);
@@ -95,7 +164,12 @@ impl PlantMesh {
                         out.z * blob.radius_m,
                     ) * far;
                 let color = paint(at, rng);
-                row.push(self.vertex(at, out + DVec3::Y * 0.3, color, blob.sway));
+                let normal = out + DVec3::Y * 0.3;
+                row.push(if leafy {
+                    self.leaf_vertex(at, normal, color, blob.sway, uv(side, at))
+                } else {
+                    self.vertex(at, normal, color, blob.sway)
+                });
             }
             if ring > 0 {
                 for side in 0..sides {
@@ -111,7 +185,11 @@ impl PlantMesh {
         }
         let top = middle + DVec3::Y * blob.half_m * (1.0 + 0.5 * blob.rough * rng.range(-1.0, 1.0));
         let color = paint(top, rng);
-        let tip = self.vertex(top, DVec3::Y, color, blob.sway);
+        let tip = if leafy {
+            self.leaf_vertex(top, DVec3::Y, color, blob.sway, leaf_uv(0.5, 0.0))
+        } else {
+            self.vertex(top, DVec3::Y, color, blob.sway)
+        };
         for side in 0..sides {
             let pick = |i: usize| below.get(i).copied().unwrap_or(0);
             self.triangle(pick((side + 1) % sides), pick(side), tip);
@@ -159,13 +237,16 @@ impl PlantMesh {
             let color = look.at(up, rng);
             let normal = out + DVec3::Y * 0.4;
             let width = aside * (size_m * 0.6);
-            let a = self.vertex(foot - width, normal, color, blob.sway);
-            let b = self.vertex(foot + width, normal, color, blob.sway);
-            let c = self.vertex(
+            // Each is a spray of a few leaves.
+            let down = rng.next_f64();
+            let a = self.leaf_vertex(foot - width, normal, color, blob.sway, leaf_uv(0.0, down));
+            let b = self.leaf_vertex(foot + width, normal, color, blob.sway, leaf_uv(1.0, down));
+            let c = self.leaf_vertex(
                 foot + way * size_m,
                 normal,
                 color,
                 (blob.sway * 1.4).min(1.0),
+                leaf_uv(0.5, down + 0.4),
             );
             self.triangle(b, a, c);
         }

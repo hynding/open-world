@@ -47,7 +47,7 @@ const WET_STEPS: f64 = 24.0;
 /// Leaves are matt.
 const TREE_ROUGHNESS: f32 = 1.0;
 /// Below what alpha the picture of leaves has a gap.
-const LEAF_CUTOFF: f32 = 0.5;
+pub(super) const LEAF_CUTOFF: f32 = 0.5;
 /// Roads are treated as this fraction of their distance nearer than they
 /// are, so that they stay on top of ground drawn with less detail than the
 /// heights they were laid on.
