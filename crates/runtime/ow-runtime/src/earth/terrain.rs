@@ -471,7 +471,7 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
 
 /// The picture of a tile as the land looks with this growth, or why it could
 /// not be read.
-fn picture_of(
+pub(crate) fn picture_of(
     codec: &dyn CodecPort,
     tile: &TerrainTile,
     growth: Growth,

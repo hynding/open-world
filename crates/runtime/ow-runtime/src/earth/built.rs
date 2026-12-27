@@ -18,8 +18,8 @@ use ow_built::{
     Roof, StreetLight, Tree, TreeLook, add_approaches, add_buildings_part, add_displays,
     add_entrances, add_fittings, barriers_mesh_as, begin_sites, buildings_look_as,
     buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
-    house_doors, is_of_a_line, leaf_picture, shop_awnings, street_lights, street_lights_meshes,
-    streets_mesh, trees_look_as, trees_mesh_as,
+    house_doors, is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -31,6 +31,7 @@ use ow_port_render::{
 };
 use ow_port_task::TaskId;
 use ow_world::{QualitySettings, View};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
@@ -1672,6 +1673,32 @@ impl BuiltLayer {
         for (id, drawn, shown) in self.tiles.held() {
             if shown && id.bounds().intersects(area) {
                 take(&drawn.buildings, &drawn.roads);
+            }
+        }
+    }
+
+    /// Gives `take` the drives and paths of the houses in the tiles being drawn that touch an
+    /// area. `known` keeps those of each tile, and forgets the tiles that are drawn no more.
+    pub(crate) fn paved_in(
+        &self,
+        area: &GeoRect,
+        known: &mut BTreeMap<TileId, Vec<[GeoPoint; 4]>>,
+        take: &mut dyn FnMut(&[GeoPoint; 4]),
+    ) {
+        let shown = |id: &TileId| {
+            self.tiles
+                .held()
+                .any(|(held, _, shown)| shown && held == *id)
+        };
+        known.retain(|id, _| shown(id));
+        for (id, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            if id.bounds().intersects(area) {
+                let ways = known.entry(id).or_insert_with(|| {
+                    let (buildings, places) = (&drawn.buildings, &drawn.places);
+                    let tile = tile_of(id, buildings, places, &drawn.roads, &drawn.standing);
+                    paved_ways(&tile)
+                });
+                ways.iter().for_each(&mut *take);
             }
         }
     }

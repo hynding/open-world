@@ -141,6 +141,14 @@ const LANE_LEAST_M: f64 = 3.0;
 const MOTORWAY_LANE_LEAST_M: f64 = 3.4;
 
 impl Road {
+    /// How far the road reaches from its centre line to each side, with what is paved beside
+    /// it to park and to walk on, in metres.
+    pub fn reaches_m(&self) -> f64 {
+        let beside_m =
+            crate::paint::pavement(self.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
+        f64::from(self.width_m) * 0.5 + beside_m
+    }
+
     /// How many lanes the road has for each way its cars go. The map does
     /// not say: a main road has as many as fit, others have one.
     pub fn lanes_each_way(&self) -> usize {

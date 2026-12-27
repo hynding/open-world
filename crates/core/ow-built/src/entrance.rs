@@ -13,7 +13,7 @@ use crate::mesh::{
     variation,
 };
 use crate::pads::PAD_RADIUS_M;
-use crate::paint::{PAINT_FROM_LEVEL, Plan, pavement};
+use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
@@ -146,8 +146,7 @@ impl Streets {
                 RoadKind::Major | RoadKind::Minor | RoadKind::Residential => false,
                 _ => continue,
             };
-            let beside_m = pavement(road.kind).map_or(0.0, |(wide_m, begins_m)| wide_m + begins_m);
-            let edge_m = f64::from(road.width_m) * 0.5 + beside_m;
+            let edge_m = road.reaches_m();
             for pair in road.points.windows(2) {
                 let [a, b] = pair else { continue };
                 let stretch = Stretch {

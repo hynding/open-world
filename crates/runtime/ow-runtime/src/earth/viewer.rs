@@ -18,6 +18,7 @@ use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
+use crate::earth::lawn::LawnLayer;
 use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pins::covers;
@@ -264,6 +265,7 @@ pub struct EarthViewer {
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
     flora: FloraLayer,
+    lawn: LawnLayer,
     clouds: CloudLayer,
     rain: RainLayer,
     wakes: WakeLayer,
@@ -572,6 +574,7 @@ impl EarthViewer {
             sea_level_m: 0.0,
             wet: 0.0,
             flora: FloraLayer::new(),
+            lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
             wakes: WakeLayer::default(),
@@ -664,12 +667,13 @@ impl EarthViewer {
     }
 
     fn are_plants_settled(&self) -> bool {
-        self.terrain.as_ref().is_some_and(|terrain| {
-            self.flora.is_settled_on(&DrawnLand {
-                terrain,
-                built: self.built.as_ref(),
+        self.lawn.is_settled()
+            && self.terrain.as_ref().is_some_and(|terrain| {
+                self.flora.is_settled_on(&DrawnLand {
+                    terrain,
+                    built: self.built.as_ref(),
+                })
             })
-        })
     }
 
     /// True while the map view is open.
@@ -1575,10 +1579,16 @@ impl EarthViewer {
         };
         self.flora.show_damage(context.damage);
         self.flora.update(context.ports, self.camera.eye(), &land);
+        if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
+            let layers = (terrain, built);
+            self.lawn
+                .update(context.ports, self.camera.eye(), growth, layers);
+        }
         let stats = self.flora.stats();
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("flora.plants", stats.plants as f64);
         telemetry.gauge("flora.triangles", stats.triangles as f64);
+        telemetry.gauge("lawn.triangles", self.lawn.triangles() as f64);
         telemetry.gauge("flora.megabytes", stats.bytes as f64 / 1_048_576.0);
         if !self.flora_told && self.settled_at.is_some() && self.are_plants_settled() {
             self.flora_told = true;
@@ -1884,6 +1894,7 @@ impl ClientModule for EarthViewer {
             self.damage_shown = None;
         }
         self.flora.set_tier(self.tier);
+        self.lawn.set_tier(self.tier);
         if self.config.map {
             self.set_map(true);
         }

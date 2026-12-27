@@ -32,6 +32,7 @@ mod kelp;
 mod labels;
 mod lamps;
 mod landmarks;
+mod lawn;
 mod marks;
 mod photo;
 mod pins;
