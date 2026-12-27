@@ -105,6 +105,31 @@ impl Surfing {
     }
 }
 
+/// How near the side of a hull a surfer comes off, in metres.
+const HULL_ROOM_M: f64 = 0.8;
+
+/// A boat with nobody in it that lies in the water.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct EmptyHull {
+    at: Geodetic,
+    /// The compass direction its bow points, in radians.
+    heading_rad: f64,
+    /// Half of how wide and of how long it is, in metres.
+    half_m: (f64, f64),
+}
+
+impl EmptyHull {
+    /// Whether someone on a wave at `place` runs into it.
+    pub(super) fn is_met_at(&self, place: Geodetic) -> bool {
+        let level = Geodetic::new(place.latitude_rad, place.longitude_rad, self.at.height_m);
+        let away = LocalFrame::at(self.at).to_local(level.to_ecef());
+        let (east, north) = (away.x, -away.z);
+        let (sin, cos) = self.heading_rad.sin_cos();
+        let (ahead_m, aside_m) = (east * sin + north * cos, east * cos - north * sin);
+        ahead_m.abs() < self.half_m.1 + HULL_ROOM_M && aside_m.abs() < self.half_m.0 + HULL_ROOM_M
+    }
+}
+
 /// The flat map the breakers are laid out on: metres east and north of
 /// where the session starts, true to the ground for as far as surf is
 /// looked for.
@@ -127,6 +152,21 @@ impl SurfMap {
 }
 
 impl PlayServer {
+    /// The boats that lie in the water with nobody in them.
+    pub(super) fn empty_hulls(&self) -> Vec<EmptyHull> {
+        let empty = self.crafts.iter().filter(|unit| unit.rider.is_none());
+        empty
+            .filter_map(|unit| {
+                let (width_m, length_m) = unit.craft.hull_size_m(&self.gear)?;
+                Some(EmptyHull {
+                    at: unit.place,
+                    heading_rad: unit.craft.heading_rad(),
+                    half_m: (width_m * 0.5, length_m * 0.5),
+                })
+            })
+            .collect()
+    }
+
     /// The map the breakers are laid out on.
     pub(super) fn surf_map(&self) -> SurfMap {
         let start = self.config.start;
@@ -339,5 +379,26 @@ impl PlayServer {
         if let Some(player) = self.players.get_mut(&peer) {
             player.said = Some((said, until));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surfer_meets_a_boat_along_its_whole_length() {
+        let at = Geodetic::from_degrees(34.0, -118.5, 0.0);
+        let hull = EmptyHull {
+            at,
+            heading_rad: std::f64::consts::FRAC_PI_2,
+            half_m: (1.0, 3.0),
+        };
+        let off = |east_m: f64, north_m: f64| {
+            let place = LocalFrame::at(at).to_world(DVec3::new(east_m, 0.0, -north_m));
+            hull.is_met_at(Geodetic::from_ecef(place))
+        };
+        assert!(off(0.0, 0.0) && off(3.5, 0.0) && off(-3.5, 1.5));
+        assert!(!off(4.5, 0.0) && !off(0.0, 2.5));
     }
 }

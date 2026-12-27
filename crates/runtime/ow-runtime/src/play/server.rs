@@ -2468,6 +2468,7 @@ impl PlayServer {
         let level_m = self.config.ocean.level_m();
         player.character.mode == Mode::Swimming
             && player.riding.is_none()
+            && player.surf.is_none()
             && self
                 .surges
                 .inflow
@@ -2581,6 +2582,7 @@ impl PlayServer {
         let people_in_the_way = self.town.people_standing();
         let surf_rules = self.surf.rules;
         let surf_map = self.surf_map();
+        let hulls = self.empty_hulls();
         let sea_level = self.config.ocean.level_m();
         let mut rides_ended: Vec<(PeerId, f64, bool)> = Vec::new();
         let players_at: Vec<(PeerId, DVec3)> = self
@@ -2752,7 +2754,12 @@ impl PlayServer {
                             .ground
                             .height_m(to.latitude_rad, to.longitude_rad)
                             .map(|floor| sea_level - floor);
-                        let came_off = intent.dive || intent.forward < -0.5 || down;
+                        // Running into a boat ends it too. One they were
+                        // beside as the wave came is left behind.
+                        let struck = hulls
+                            .iter()
+                            .any(|hull| hull.is_met_at(to) && !hull.is_met_at(player.place));
+                        let came_off = intent.dive || intent.forward < -0.5 || down || struck;
                         match depth {
                             Some(depth)
                                 if depth > surf_rules.end_depth_m

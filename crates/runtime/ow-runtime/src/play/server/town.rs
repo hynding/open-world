@@ -87,6 +87,8 @@ const PANEL_REACH_M: f64 = 6.0;
 /// How far above or below a player someone may be and still be in reach,
 /// in metres: the next floor is out of reach.
 const REACH_HEIGHT_M: f64 = 2.5;
+/// How far from the middle of a car that stands nobody stops, in metres.
+const CLEAR_OF_CAR_M: f64 = 2.9;
 /// How far above or below a filling station's door a car may stand and be
 /// filled up, in metres.
 const PUMP_HEIGHT_M: f64 = 6.0;
@@ -417,6 +419,8 @@ pub(super) struct Town {
     looked_for_markets: BTreeSet<TileId>,
     /// Where water comes up out of the ground, which people walk round.
     wet: Vec<Geodetic>,
+    /// Where the cars of the players stand, which nobody stops in.
+    parked: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
@@ -500,6 +504,14 @@ pub(super) fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
         from.to_ecef().distance(level.to_ecef()),
         to.height_m - from.height_m,
     )
+}
+
+/// Whether a place is in one of the cars that stand at `parked`, or right beside it.
+fn is_by_a_car(parked: &[Geodetic], at: Geodetic) -> bool {
+    parked.iter().any(|car| {
+        let (away_m, up_m) = apart(at, *car);
+        away_m < CLEAR_OF_CAR_M && up_m.abs() < REACH_HEIGHT_M
+    })
 }
 
 /// A person's given name: the first word of their name.
@@ -587,6 +599,7 @@ impl Town {
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
             wet: Vec::new(),
+            parked: Vec::new(),
             shops: Vec::new(),
             people: Vec::new(),
             riders: Vec::new(),
@@ -1457,6 +1470,7 @@ impl PlayServer {
             // weather that keeps fewer of them in.
             let share = share_outdoors(hour) * self.weather.outdoor_share().clamp(0.0, 1.0);
             self.town.sights = self.sights(&players);
+            self.town.parked = self.car_spots().collect();
             self.town.set_race(turn.has_race);
             self.town.populate(
                 &players,

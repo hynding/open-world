@@ -11,7 +11,7 @@ use super::onlook;
 use super::riders::nearest_path;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M, ShopUnit, Stretch, Town, apart,
-    inside, offset,
+    inside, is_by_a_car, offset,
 };
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -609,6 +609,7 @@ impl Town {
                         let halfway = midway(here, *at);
                         [halfway, *at].iter().all(|at| !is_on_road(stretches, *at))
                             && !is_in_building(ground, *at)
+                            && !is_by_a_car(&self.parked, *at)
                     });
                     if let Some((place, spot)) = spot {
                         taken.push((stage.id, place));

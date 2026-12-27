@@ -657,6 +657,16 @@ impl Craft {
         }
     }
 
+    /// How wide and how long the hull of a boat is, in metres. Nothing for what is none.
+    pub(super) fn hull_size_m(&self, gear: &GearRules) -> Option<(f64, f64)> {
+        match self {
+            Self::Boat(_) => Some((gear.boat.width_m, gear.boat.length_m)),
+            Self::Dinghy(_) => Some((gear.dinghy.width_m, gear.dinghy.length_m)),
+            Self::JetSki(_) => Some((gear.jet_ski.width_m, gear.jet_ski.length_m)),
+            _ => None,
+        }
+    }
+
     /// How high its place is above the ground it stands on, in metres.
     pub(super) fn stands_m(&self, gear: &GearRules) -> f64 {
         match self {

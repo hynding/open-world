@@ -8,7 +8,8 @@ use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road};
 use super::film::SET_M;
 use super::market::{LEVEL_WITHIN_M, is_by_tree, solid_of};
 use super::{
-    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, offset, on_the_street,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, is_by_a_car, offset,
+    on_the_street,
 };
 use crate::film_set_mesh::film_set_solids;
 use crate::play::GroundTiles;
@@ -270,6 +271,7 @@ impl Town {
                 || !is_taken
                 || is_on_road(&self.stretches, spot.0)
                 || is_in_building(ground, spot.0)
+                || is_by_a_car(&self.parked, spot.0)
                 || self.people.iter().any(|person| person.id == id)
             {
                 continue;
