@@ -17,6 +17,7 @@ struct Listener {
     noises: Vec<Noise>,
     rides: Vec<Ride>,
     fixed: Vec<FixedSound>,
+    airliners: Vec<(u64, DVec3)>,
     sun_rad: f64,
     seconds: f64,
 }
@@ -50,6 +51,7 @@ impl Listener {
             noises: Vec::new(),
             rides: Vec::new(),
             fixed: Vec::new(),
+            airliners: Vec::new(),
             sun_rad: 1.0,
             seconds: 1_000.0,
         }
@@ -85,6 +87,7 @@ impl Listener {
             rides: &self.rides,
             fixed: &self.fixed,
             fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
+            airliners: &self.airliners,
             sun_rad: self.sun_rad,
             hour: 12.0,
         };
@@ -303,6 +306,20 @@ fn fireworks_are_heard_while_they_are_let_off() {
     listener.run(60.0);
     let times = listener.times(Recipe::Firework);
     assert!((30..90).contains(&times), "{times} in a minute");
+}
+
+#[test]
+fn an_airliner_is_heard_as_it_passes_over() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::Airliner));
+    let up = here().normalize_or(DVec3::Y);
+    listener.airliners = vec![(7, here() + up * 2_500.0)];
+    listener.run(2.0);
+    assert!(listener.goes_on(Recipe::Airliner));
+    listener.airliners.clear();
+    listener.run(2.0);
+    assert!(!listener.goes_on(Recipe::Airliner));
 }
 
 #[test]

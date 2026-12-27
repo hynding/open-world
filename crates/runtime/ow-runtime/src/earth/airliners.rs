@@ -13,6 +13,10 @@ use std::collections::BTreeMap;
 
 /// How far off they are drawn, in metres.
 const SEEN_WITHIN_M: f64 = 45_000.0;
+/// How far off they are heard, in metres, and how fast sound comes down, in metres per
+/// second.
+const HEARD_WITHIN_M: f64 = 9_000.0;
+const SOUND_M_S: f64 = ow_sound::SPEED_OF_SOUND_M_S;
 /// They have their lights on with the sun lower than this, in radians.
 const LIT_BELOW_RAD: f64 = 0.03;
 /// How often the white lights flash, in seconds, for how long, and how often the red one.
@@ -81,6 +85,8 @@ pub(super) struct AirlinerLayer {
     /// The lights and the trails, in one piece made anew for each frame.
     glows: Option<(MeshHandle, InstanceHandle)>,
     made: Option<Made>,
+    /// Those that are heard: their numbers, and where the sound that arrives now was made.
+    heard: Vec<(u64, DVec3)>,
 }
 
 fn is_lit(lit: Lit, id: u64, seconds: f64) -> bool {
@@ -140,6 +146,12 @@ fn push_trail(mesh: &mut MeshData, places: &[Vec3], eye: Vec3, light: [f32; 3]) 
 }
 
 impl AirlinerLayer {
+    /// Those that are heard: their numbers, and where the sound that arrives now was made,
+    /// which is behind where they are seen.
+    pub(super) fn heard(&self) -> &[(u64, DVec3)] {
+        &self.heard
+    }
+
     /// How many are drawn.
     pub(super) fn count(&self) -> usize {
         self.drawn.len()
@@ -177,6 +189,14 @@ impl AirlinerLayer {
             }
             stays
         });
+        self.heard = near
+            .iter()
+            .filter_map(|(route, flight)| {
+                let away_m = flight.at.distance(eye);
+                let from = earlier(route, flight, away_m / SOUND_M_S)?;
+                (away_m < HEARD_WITHIN_M).then_some((flight.id, from))
+            })
+            .collect();
         if near.is_empty() {
             return;
         }

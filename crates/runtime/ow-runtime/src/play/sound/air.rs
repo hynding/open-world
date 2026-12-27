@@ -95,6 +95,7 @@ impl Air {
         } else {
             weather(scene, mixer);
             town(scene, mixer);
+            airliners(scene, mixer);
         }
         near_things(scene, mixer);
         if let Some(before_s) = before_s.filter(|before_s| *before_s <= scene.seconds) {
@@ -205,6 +206,19 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         && !scene.around.trees.is_empty()
     {
         around("frogs", Recipe::Frogs, inside_db);
+    }
+}
+
+/// Airliners high over.
+fn airliners(scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    for (id, from) in scene.airliners {
+        mixer.hold(
+            ("airliner", *id),
+            Sounding {
+                bus: AudioBus::Ambience,
+                ..Sounding::at(Recipe::Airliner, *from)
+            },
+        );
     }
 }
 

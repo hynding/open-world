@@ -223,6 +223,9 @@ pub struct SoundScene<'a> {
     pub fixed: &'a [FixedSound],
     /// Where fireworks are let off from.
     pub fireworks_from: Option<Geodetic>,
+    /// The airliners that are heard: the number of each, and where the sound that arrives
+    /// now was made, in Earth-centred metres.
+    pub airliners: &'a [(u64, DVec3)],
     /// How high the sun is, in radians.
     pub sun_rad: f64,
     /// The hour of the day by the sun, 0 to 24.

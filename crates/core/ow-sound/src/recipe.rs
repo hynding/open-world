@@ -42,6 +42,8 @@ pub enum Recipe {
     Rotor,
     /// A jetpack.
     Jet,
+    /// The engines of an airliner that passes high over.
+    Airliner,
     /// A submersible's electric motor, heard from inside.
     Thrusters,
     /// The freewheel of a bicycle and its chain.
@@ -206,7 +208,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 80] = [
+        const PLAIN: [Recipe; 81] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -224,6 +226,7 @@ impl Recipe {
             Propeller,
             Rotor,
             Jet,
+            Airliner,
             Thrusters,
             Freewheel,
             Tyres,
@@ -308,6 +311,7 @@ impl Recipe {
                 | Propeller
                 | Rotor
                 | Jet
+                | Airliner
                 | Thrusters
                 | Freewheel
                 | Tyres
@@ -360,6 +364,7 @@ impl Recipe {
             Propeller => 112.0,
             Rotor => 110.0,
             Jet => 118.0,
+            Airliner => 134.0,
             Thrusters => 60.0,
             Freewheel => 54.0,
             Tyres => 86.0,
@@ -519,6 +524,7 @@ impl Recipe {
             Propeller => engine((80.0, 700.0)),
             Rotor => engine((40.0, 700.0)),
             Jet => like((1.5, 6.0), (250.0, 3_000.0), (0.1, 1.0)),
+            Airliner => like((6.0, 12.0), (60.0, 900.0), (0.0, 0.5)),
             Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
             Freewheel => like((1.0, 4.0), (1_500.0, 7_000.0), (0.02, 1.0)),
             Tyres => like((1.5, 6.0), (500.0, 1_300.0), (0.02, 0.9)),
@@ -683,6 +689,7 @@ impl Recipe {
             Fire => "fire crackling",
             Quake => "the ground rumbling",
             Jet => "a jetpack",
+            Airliner => "an airliner",
             Propeller => "an aeroplane",
             Rotor => "a helicopter",
             _ => return None,
@@ -799,6 +806,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 77 + 25);
+        assert_eq!(Recipe::all().count(), 78 + 25);
     }
 }

@@ -17,9 +17,11 @@ for birds and what players fly.
 - The client draws those within 45 kilometres: a hull with wings, engines and a tail in one
   of five made-up colours, red, green and white lights by night, and a trail that widens and
   goes in under two minutes behind six in ten of those high up.
+- Those within nine kilometres are heard from where they were when the sound set out, which
+  is behind where they are seen.
 
 ## Consequences
 
-- They are looks alone, and silent. They cannot be run into or flown, and they keep to
+- They are looks and sound alone. They cannot be run into or flown, and they keep to
   their ways whatever the weather. Players' aircraft are far below most of them.
 - Flights are not those of any real airline or timetable.

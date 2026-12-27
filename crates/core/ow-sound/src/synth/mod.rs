@@ -30,6 +30,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Propeller => machines::propeller(recipe.made_at()),
         Rotor => machines::rotor(recipe.made_at()),
         Jet => machines::jet(),
+        Airliner => machines::airliner(),
         ElectricMotor => machines::electric_motor(),
         Thrusters => machines::thrusters(),
         Freewheel => machines::freewheel(),

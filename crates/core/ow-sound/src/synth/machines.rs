@@ -231,6 +231,18 @@ pub(super) fn jet() -> Tape {
     roar.with(&whine, 0.06)
 }
 
+pub(super) fn airliner() -> Tape {
+    // From far below the air behind the engines is heard, which rumbles and tears, and
+    // hardly the engines themselves. It comes and goes with the air between.
+    let seconds = 9.0;
+    Tape::noise(seconds + 1.0, 155)
+        .low(420.0)
+        .with(&Tape::noise(seconds + 1.0, 156).low(130.0), 1.6)
+        .with(&Tape::noise(seconds + 1.0, 157).band(900.0, 0.7), 0.25)
+        .seamless(1.0)
+        .shaped(|t| 1.0 + 0.3 * (TAU * t / 4.5).sin() + 0.2 * (TAU * t / 3.0 + 1.0).sin())
+}
+
 pub(super) fn electric_motor() -> Tape {
     // The low notes warn who walks by; the high one is the motor's own whine.
     let seconds = 3.0;
