@@ -7,6 +7,7 @@
 //! through the network port, so single player, a dedicated server and a remote
 //! client are the same code with different adapters.
 
+mod airliners;
 mod bike_mesh;
 mod body;
 mod breaker_mesh;
@@ -57,6 +58,7 @@ mod voice_relay;
 mod wild;
 mod works_mesh;
 
+pub use airliners::AirRoute;
 pub use client::{Client, ClientContext, ClientModule, SessionNews};
 pub use devices::{Device, Devices, Spelling, Steering};
 pub use fairground::PlacedWheel;

@@ -1,6 +1,8 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::airliners::AirRoute;
 use crate::earth::aim::{Aim, Around, Thrower};
+use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
@@ -116,6 +118,10 @@ const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
 const FULL_LABEL_REACH_HEIGHT_M: f64 = 150.0;
 /// The share of their full distance names are shown from at eye height.
 const GROUND_LABEL_REACH: f64 = 0.12;
+/// How far below the level the sun is when the trails of airliners are dark, in radians, and how
+/// much light is left on them then.
+const TRAILS_DARK_RAD: f64 = 0.12;
+const TRAILS_BY_NIGHT: f64 = 0.06;
 /// The height the wind over the sea is measured at, in metres.
 const WIND_AT_M: f64 = 10.0;
 /// How full creeks are while the ground is wet from rain, against when all the soil is,
@@ -199,6 +205,8 @@ pub struct EarthViewerConfig {
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
     /// Where fireworks are let off from on the nights that have them, such as a barge.
     pub fireworks_from: Option<Geodetic>,
+    /// The ways airliners take over the world.
+    pub air_routes: Vec<AirRoute>,
 }
 
 impl EarthViewerConfig {
@@ -226,6 +234,7 @@ impl EarthViewerConfig {
             landmarks: Vec::new(),
             beach_kept_clear: Vec::new(),
             fireworks_from: None,
+            air_routes: Vec::new(),
         }
     }
 }
@@ -292,6 +301,7 @@ pub struct EarthViewer {
     bathers: Bathers,
     sparks: SparkLayer,
     rainbow: Rainbow,
+    airliners: AirlinerLayer,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -608,6 +618,7 @@ impl EarthViewer {
             seabed: SeabedLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
+            airliners: AirlinerLayer::default(),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -1699,6 +1710,36 @@ impl EarthViewer {
             .update(context.ports, self.sky.time(), light, looks);
     }
 
+    /// Shows the airliners that pass over.
+    fn show_airliners(&mut self, context: &mut ClientContext<'_>, light: &ow_sky::SkyLight) {
+        let eye = self.camera.eye();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+        let world_hours = self.sky.time().unix_seconds / 3_600.0 + longitude_deg / 15.0;
+        let sun_rad = light.sun_elevation_rad;
+        // High up the sun is still seen after it has set below.
+        let day = ((sun_rad + TRAILS_DARK_RAD) / TRAILS_DARK_RAD).clamp(TRAILS_BY_NIGHT, 1.0);
+        let trails = light
+            .sun_color
+            .map(|part| (0.35 + 0.65 * part) * day as f32);
+        let routes: &[AirRoute] = if self.under_sea_m.is_none() {
+            &self.config.air_routes
+        } else {
+            &[]
+        };
+        self.airliners.update(
+            context.ports,
+            routes,
+            eye,
+            (seconds, world_hours.rem_euclid(24.0)),
+            (sun_rad, trails),
+        );
+        context
+            .ports
+            .telemetry
+            .gauge("sky.airliners", self.airliners.count() as f64);
+    }
+
     /// How the wind blows some way up, in metres per second east and north: the sea breeze
     /// where no weather is known.
     fn wind_m_s(&self) -> (f64, f64) {
@@ -2254,6 +2295,7 @@ impl ClientModule for EarthViewer {
         let by_light_rad = light.sun_by_light_rad();
         self.by_light_rad = by_light_rad;
         self.draw_heavens(context, &light);
+        self.show_airliners(context, &light);
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
         self.show_small_life(context, self.camera.eye(), by_light_rad);
