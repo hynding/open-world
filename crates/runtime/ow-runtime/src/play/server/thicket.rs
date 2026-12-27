@@ -226,6 +226,7 @@ impl PlayServer {
             let touching = |tile: &&BuiltTile| tile.id.bounds().intersects(&area);
             for tile in ground.built_tiles().filter(touching) {
                 bars.add(id, &tile.buildings, &tile.roads);
+                bars.add_paved(id, &tile.areas);
             }
             let under = |tile: &&TerrainTile| tile.id().bounds().intersects(&area);
             for tile in ground.terrain_tiles().filter(under) {

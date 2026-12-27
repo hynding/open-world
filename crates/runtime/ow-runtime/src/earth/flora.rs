@@ -10,7 +10,7 @@ use crate::ClientPorts;
 use crate::earth::built::{LEAF_CLEAR_M, LEAF_CUTOFF};
 use crate::earth::small::{Home, bees_at_plant, home_at_plant};
 use crate::wild::{Bars, LandSurvey, around};
-use ow_built::{Building, Road, leaf_picture};
+use ow_built::{Building, PavedArea, Road, leaf_picture};
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_ecology::{
     CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
@@ -68,6 +68,8 @@ pub(crate) trait Land {
     /// Gives `take` the buildings and roads of every tile that touches an
     /// area.
     fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road]));
+    /// Gives `take` the car parks and aprons of the tiles that touch an area.
+    fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea]));
     /// Gives `take` every tile of ground that touches an area.
     fn ground_in(&self, area: &GeoRect, take: &mut dyn FnMut(&TerrainTile));
 }
@@ -405,6 +407,7 @@ impl FloraLayer {
                 land.built_in(&around(cell), &mut |buildings, roads| {
                     bars.add(cell, buildings, roads);
                 });
+                land.paved_in(&around(cell), &mut |areas| bars.add_paved(cell, areas));
                 land.ground_in(&around(cell), &mut |tile| bars.add_waters(cell, tile));
                 let height = |latitude: f64, longitude: f64| land.height_m(latitude, longitude);
                 survey = Some((cell, LandSurvey::of(cell, &bars, &height)));
@@ -611,6 +614,7 @@ mod tests {
         }
 
         fn built_in(&self, _: &GeoRect, _: &mut dyn FnMut(&[Building], &[Road])) {}
+        fn paved_in(&self, _: &GeoRect, _: &mut dyn FnMut(&[PavedArea])) {}
 
         fn ground_in(&self, _: &GeoRect, _: &mut dyn FnMut(&TerrainTile)) {}
     }

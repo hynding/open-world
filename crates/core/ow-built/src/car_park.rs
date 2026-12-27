@@ -33,8 +33,12 @@ const PAINT_OVER_M: f64 = 0.07;
 const PIECE_M: (f64, f64) = (24.0, 12.0);
 /// The shortest lane that says which way the aisles run, in metres.
 const LANE_M: f64 = 12.0;
-/// The most aisles and the most bays in a row to either side of the middle.
-const MOST_AISLES: i32 = 40;
+/// How much a lane may turn from the longest and still be an aisle, as the sine of the angle,
+/// and how near two lanes are that are one aisle, in metres.
+const ALIKE: f64 = 0.12;
+const SAME_AISLE_M: f64 = 4.0;
+/// The most aisles, and the most bays in a row.
+const MOST_AISLES: usize = 80;
 const MOST_BAYS: i32 = 200;
 /// The numbers of the bays of a tile begin here, with this many for each car park.
 const FIRST_NUMBER: u32 = 1 << 20;
@@ -61,9 +65,9 @@ struct Laid<'a> {
     outline: Footing,
     corners: Vec<Plan>,
     /// The way its aisles run, one metre long, and how far to the left of the middle of the
-    /// tile the line of one of them is, in metres.
+    /// tile the lines of those are that are known, in metres and in order.
     along: Plan,
-    aisle_m: f64,
+    aisles_m: Vec<f64>,
 }
 
 fn dot(a: Plan, b: Plan) -> f64 {
@@ -95,21 +99,33 @@ impl<'a> Laid<'a> {
                 .filter_map(|(a, b)| way(a, b).map(|(way, long_m)| (a, b, way, long_m)))
                 .max_by(|a, b| a.3.total_cmp(&b.3))
         };
-        let lane = longest(&mut lanes.iter().copied().filter(|(a, b)| {
-            let middle = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-            outline.holds(middle)
-        }))
-        .filter(|lane| lane.3 >= LANE_M);
-        let (along, aisle_m) = match lane {
-            Some((a, _, along, _)) => (along, dot(a, left_of(along))),
+        let inside: Vec<(Plan, Plan)> = lanes
+            .iter()
+            .copied()
+            .filter(|(a, b)| outline.holds(((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)))
+            .collect();
+        let lane = longest(&mut inside.iter().copied()).filter(|lane| lane.3 >= LANE_M);
+        let (along, aisles_m) = match lane {
+            Some((.., along, _)) => {
+                let left = left_of(along);
+                let alike = inside.iter().filter_map(|(a, b)| {
+                    let (way, long_m) = way(*a, *b)?;
+                    let is_alike = long_m >= LANE_M && dot(way, left).abs() < ALIKE;
+                    is_alike.then(|| (dot(*a, left) + dot(*b, left)) * 0.5)
+                });
+                let mut aisles_m: Vec<f64> = alike.collect();
+                aisles_m.sort_by(f64::total_cmp);
+                aisles_m.dedup_by(|a, b| *a - *b < SAME_AISLE_M);
+                (along, aisles_m)
+            }
             None => {
                 let (a, b, along, _) = longest(&mut sides(&corners))?;
                 let left = left_of(along);
                 let middle = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-                let inside = outline.holds((middle.0 + left.0, middle.1 + left.1));
-                let side = if inside { 1.0 } else { -1.0 };
+                let is_left = outline.holds((middle.0 + left.0, middle.1 + left.1));
+                let side = if is_left { 1.0 } else { -1.0 };
                 let in_m = FROM_SIDE_M + BAY_M.1 + AISLE_M * 0.5;
-                (along, dot(a, left) + in_m * side)
+                (along, vec![dot(a, left) + in_m * side])
             }
         };
         Some(Self {
@@ -117,8 +133,47 @@ impl<'a> Laid<'a> {
             outline,
             corners,
             along,
-            aisle_m,
+            aisles_m,
         })
+    }
+
+    /// The lines of all its aisles, and for each whether there is a row to its left and to
+    /// its right. Where the known ones leave room for more there are more.
+    fn aisles(&self) -> Vec<(f64, [bool; 2])> {
+        let (low_m, high_m) = self.reach(left_of(self.along));
+        let (Some(first), Some(last)) = (self.aisles_m.first(), self.aisles_m.last()) else {
+            return Vec::new();
+        };
+        let beyond = |from_m: f64, by_m: f64| {
+            (1..MOST_AISLES)
+                .map(move |step| from_m + by_m * step as f64)
+                .take_while(move |at_m| (low_m..=high_m).contains(at_m))
+        };
+        let mut lines: Vec<f64> = beyond(*first, -PERIOD_M).collect();
+        lines.extend(beyond(*last, PERIOD_M));
+        for (from_m, next_m) in self.aisles_m.iter().zip(self.aisles_m.iter().skip(1)) {
+            let gap_m = next_m - from_m;
+            let parts = (gap_m / PERIOD_M).floor().max(1.0) as usize;
+            lines.extend((1..parts).map(|part| from_m + gap_m * part as f64 / parts as f64));
+        }
+        lines.extend(&self.aisles_m);
+        lines.sort_by(f64::total_cmp);
+        lines.truncate(MOST_AISLES);
+        let gap_m = |a: Option<&f64>, b: Option<&f64>| match (a, b) {
+            (Some(a), Some(b)) => b - a,
+            _ => f64::MAX,
+        };
+        let row = |index: usize, line_m: f64| {
+            let before = index.checked_sub(1).and_then(|index| lines.get(index));
+            // Where there is room for one row between two aisles, it is the first one's.
+            let left = gap_m(Some(&line_m), lines.get(index + 1)) >= AISLE_M + BAY_M.1;
+            let right = gap_m(before, Some(&line_m)) >= PERIOD_M - 0.01;
+            (line_m, [left, right])
+        };
+        let numbered = lines.iter().enumerate();
+        numbered
+            .map(|(index, line_m)| row(index, *line_m))
+            .collect()
     }
 
     /// A place so far along the aisles and to the left of them, on the plan.
@@ -143,17 +198,15 @@ impl<'a> Laid<'a> {
     /// the first.
     fn bays(&self, first: u32, is_clear: &dyn Fn(Plan) -> bool) -> Vec<Bay> {
         let (from_m, to_m) = self.reach(self.along);
-        let (low_m, high_m) = self.reach(left_of(self.along));
-        let aisles = |at_m: f64| (at_m - self.aisle_m) / PERIOD_M;
-        let least = aisles(low_m).floor().max(-f64::from(MOST_AISLES)) as i32;
-        let most = aisles(high_m).ceil().min(f64::from(MOST_AISLES)) as i32;
         let in_row = (((to_m - from_m) / BAY_M.0).floor() as i32).min(MOST_BAYS);
         let start_m = (from_m + to_m - f64::from(in_row) * BAY_M.0) * 0.5;
         let mut found: Vec<Bay> = Vec::new();
         let mut number = first;
-        for aisle in least..=most {
-            let line_m = self.aisle_m + f64::from(aisle) * PERIOD_M;
-            for side in [1.0, -1.0] {
+        for (line_m, rows) in self.aisles() {
+            for (side, has_row) in [1.0, -1.0].into_iter().zip(rows) {
+                if !has_row {
+                    continue;
+                }
                 let left_m = line_m + side * (AISLE_M + BAY_M.1) * 0.5;
                 let mut had_last = false;
                 for index in 0..in_row {

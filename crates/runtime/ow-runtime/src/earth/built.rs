@@ -14,13 +14,13 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedWay, Place,
-    ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook, add_buildings_part,
-    add_displays, add_entrances, add_fittings, add_porches, add_stock, barriers_mesh_as,
-    begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
-    facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture, paved_areas,
-    paved_ways, shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as,
-    trees_mesh_as,
+    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea, PavedWay,
+    Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook,
+    add_buildings_part, add_displays, add_entrances, add_fittings, add_porches, add_stock,
+    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
+    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
+    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, streets_mesh,
+    trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -188,7 +188,7 @@ pub(crate) struct DrawnBuilt {
     /// What stands along the tile's streets and on its roofs, kept for the
     /// landing places among it.
     standing: Arc<Vec<ow_built::Standing>>,
-    areas: Arc<Vec<ow_built::PavedArea>>,
+    areas: Arc<Vec<PavedArea>>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -1692,6 +1692,15 @@ impl BuiltLayer {
         for (id, drawn, shown) in self.tiles.held() {
             if shown && id.bounds().intersects(area) {
                 take(&drawn.buildings, &drawn.roads);
+            }
+        }
+    }
+
+    /// Gives `take` the car parks and aprons of the tiles held that touch an area.
+    pub(crate) fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {
+        for (id, drawn, _) in self.tiles.held() {
+            if id.bounds().intersects(area) {
+                take(&drawn.areas);
             }
         }
     }

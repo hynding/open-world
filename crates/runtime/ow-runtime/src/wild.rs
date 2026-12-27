@@ -4,7 +4,7 @@
 //! the same tiles through the same [`LandSurvey`], so both have the same
 //! tree in the same place without a word between them.
 
-use ow_built::{Building, GeoPoint, Road};
+use ow_built::{Building, GeoPoint, PavedArea, Road};
 use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
 use ow_math::polygon::holds_point;
@@ -60,8 +60,8 @@ type Bar = (GeoPoint, GeoPoint, f64);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Bars {
     kept_clear: Vec<Bar>,
-    /// The outlines of pools and ponds.
-    under_water: Vec<Vec<GeoPoint>>,
+    /// The outlines of pools and ponds, and of car parks.
+    covered: Vec<Vec<GeoPoint>>,
     buildings: usize,
 }
 
@@ -86,6 +86,32 @@ fn touches(area: &GeoRect, a: GeoPoint, b: GeoPoint) -> bool {
 }
 
 impl Bars {
+    /// Takes in the car parks and aprons of a tile that reach near `cell`.
+    pub(crate) fn add_paved(&mut self, cell: TileId, areas: &[PavedArea]) {
+        let near = around(cell);
+        for paved in areas {
+            let outline: Vec<GeoPoint> = paved.outline.iter().map(|at| at.point).collect();
+            let Some(first) = outline.first() else {
+                continue;
+            };
+            let bounds = outline.iter().fold((*first, *first), |(low, high), at| {
+                (
+                    GeoPoint::new(
+                        low.longitude_deg.min(at.longitude_deg),
+                        low.latitude_deg.min(at.latitude_deg),
+                    ),
+                    GeoPoint::new(
+                        high.longitude_deg.max(at.longitude_deg),
+                        high.latitude_deg.max(at.latitude_deg),
+                    ),
+                )
+            });
+            if touches(&near, bounds.0, bounds.1) {
+                self.covered.push(outline);
+            }
+        }
+    }
+
     /// Takes in the buildings and roads of a tile that reach near `cell`.
     pub(crate) fn add(&mut self, cell: TileId, buildings: &[Building], roads: &[Road]) {
         let area = around(cell);
@@ -146,7 +172,7 @@ impl Bars {
                     self.kept_clear.push((*a, *b, RIM_M));
                 }
             }
-            self.under_water.push(outline);
+            self.covered.push(outline);
         }
         // Where the end of a tunnel is open above there is no ground.
         for pair in tile
@@ -304,7 +330,7 @@ impl LandSurvey {
                 }
             }
         }
-        for outline in &bars.under_water {
+        for outline in &bars.covered {
             let corners: Vec<(f64, f64)> = outline.iter().map(|corner| local(*corner)).collect();
             let reach = |of: &dyn Fn(&(f64, f64)) -> f64, count: usize| {
                 let (least, most) = corners.iter().map(of).fold(
@@ -449,6 +475,31 @@ mod tests {
             let height = canyon(plant.latitude_rad, plant.longitude_rad).unwrap();
             assert!((plant.base_m - height).abs() < 1.6);
         }
+    }
+
+    #[test]
+    fn nothing_wild_grows_through_an_apron() {
+        let bounds = cell().bounds();
+        let (west, east) = (bounds.west_rad.to_degrees(), bounds.east_rad.to_degrees());
+        let (south, north) = (bounds.south_rad.to_degrees(), bounds.north_rad.to_degrees());
+        let corners = [(west, south), (east, south), (east, north), (west, north)];
+        let outline = corners.map(|(longitude, latitude)| ow_built::RoadPoint {
+            point: GeoPoint::new(longitude, latitude),
+            height_m: 200.0,
+        });
+        let apron = PavedArea {
+            kind: ow_built::PavedKind::Apron,
+            outline: outline.to_vec(),
+        };
+        let mut bars = Bars::default();
+        bars.add_paved(cell(), &[apron]);
+        let grown = |bars: &Bars| {
+            LandSurvey::of(cell(), bars, &canyon)
+                .unwrap()
+                .plants(cell(), Detail::Near, 1.0)
+        };
+        assert!(!grown(&Bars::default()).is_empty());
+        assert!(grown(&bars).is_empty());
     }
 
     #[test]

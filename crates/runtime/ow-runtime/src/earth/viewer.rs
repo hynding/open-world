@@ -49,7 +49,7 @@ use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
 };
 use ow_assembly::{BigWheel, WheelRules, WheelState};
-use ow_built::{Building, Road};
+use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
@@ -380,6 +380,12 @@ impl Land for DrawnLand<'_> {
             .built
             .and_then(|built| built.level_at(latitude_rad, longitude_rad));
         (ground.unwrap_or(0), built.unwrap_or(0))
+    }
+
+    fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {
+        if let Some(built) = self.built {
+            built.paved_in(area, take);
+        }
     }
 
     fn built_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[Building], &[Road])) {
