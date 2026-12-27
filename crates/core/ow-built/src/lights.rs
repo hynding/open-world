@@ -6,8 +6,8 @@
 //! same tile works out the same lights, each with the same number.
 
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
-use crate::paint::{Footing, Plan, square, squares};
-use crate::tile::{BuiltTile, GeoPoint, RoadKind};
+use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
+use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, shorter_2d};
 use std::collections::BTreeMap;
@@ -68,6 +68,13 @@ const GLASS_COLOR: [u8; 3] = [186, 190, 188];
 const LOOK_WITHIN_M: f64 = 30.0;
 /// The most room anything that stands along a street may ask for, in metres.
 const MOST_ROOM_M: f64 = 8.0;
+
+/// How far apart the lights of a street for people on foot are, and how high the lamps, in
+/// metres.
+const ON_FOOT_LIGHTS_M: (f64, f64) = (20.0, 4.6);
+/// How far from the middle of such a street its posts stand, in metres: behind the stalls
+/// of a market and before the trees.
+const ON_FOOT_OUT_M: f64 = 5.4;
 
 /// How a kind of road is lit: how far apart the lights are and how high
 /// the lamps, in metres. `None` for a road with no lights.
@@ -289,11 +296,25 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
     let clear = Clear::new(tile, &local);
     let mut lights = Vec::new();
     let mut number = 0;
-    for road in &tile.roads {
-        let Some((every_m, height_m)) = lighting(road.kind) else {
+    // Those in streets for people on foot come last, so that the rest keep the numbers they
+    // had without.
+    let (on_foot, others): (Vec<&Road>, Vec<&Road>) =
+        tile.roads.iter().partition(|road| is_street_on_foot(road));
+    for road in others.into_iter().chain(on_foot) {
+        let is_on_foot = is_street_on_foot(road);
+        let lit = if is_on_foot {
+            Some(ON_FOOT_LIGHTS_M)
+        } else {
+            lighting(road.kind)
+        };
+        let Some((every_m, height_m)) = lit else {
             continue;
         };
-        let out_m = f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M;
+        let out_m = if is_on_foot {
+            ON_FOOT_OUT_M
+        } else {
+            f64::from(road.width_m) * 0.5 + BESIDE_ROAD_M
+        };
         // Half a space in from the road's start, then one to each space.
         let mut to_next_m = every_m * 0.5;
         let mut left = false;
@@ -330,7 +351,7 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
                         heading_rad: (-aside.0).atan2(-aside.1),
                         climb: f64::from(to.height_m - from.height_m) / length_m
                             * if left { -1.0 } else { 1.0 },
-                        charges: has_charger(tile, number),
+                        charges: !is_on_foot && has_charger(tile, number),
                     });
                 }
                 number += 1;
@@ -577,6 +598,22 @@ pub(crate) mod tests {
         let mut coarse = tile.clone();
         coarse.id = coarse.id.parent().unwrap();
         assert!(street_lights(&coarse).is_empty());
+    }
+
+    #[test]
+    fn a_street_on_foot_has_low_lights_near_one_another_and_a_path_has_none() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Path;
+        tile.roads[0].width_m = 2.0;
+        assert!(street_lights(&tile).is_empty());
+        tile.roads[0].width_m = 3.3;
+        let lights = street_lights(&tile);
+        assert_eq!(lights.len(), 15);
+        for light in &lights {
+            let north_m = (light.point.latitude_deg - 34.0086) * 110_900.0;
+            assert!((north_m.abs() - 5.4).abs() < 0.1, "{light:?}");
+            assert!(light.height_m < 5.0 && !light.charges, "{light:?}");
+        }
     }
 
     #[test]
