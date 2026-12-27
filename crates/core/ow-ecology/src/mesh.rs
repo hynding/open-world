@@ -28,7 +28,7 @@ const SOLID_UV: [f32; 2] = [0.0, 0.0];
 const LEAF_LIFT: f32 = 1.6;
 /// How large the dark inside of a mass of leaf is, as a share of its outside, and how
 /// bright.
-const INSIDE_SHARE: f64 = 0.86;
+const INSIDE_SHARE: f64 = 0.78;
 const INSIDE_TONE: f32 = 0.55;
 
 /// Texture coordinates a share of the way across the leaves and so many times down them.
@@ -107,7 +107,7 @@ impl PlantMesh {
         let inside = Blob {
             radius_m: blob.radius_m * INSIDE_SHARE,
             half_m: blob.half_m * INSIDE_SHARE,
-            rough: blob.rough * 0.5,
+            rough: blob.rough * 0.25,
             ..*blob
         };
         let dark = Paint {
