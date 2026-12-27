@@ -120,6 +120,9 @@ const STREET_COLORS: [[f32; 4]; 6] = [
 const WALKER_EVERY_M: f64 = 30.0;
 /// The same in a street for people on foot, which is as wide as several pavements.
 const WALKER_ON_FOOT_STREET_EVERY_M: f64 = 8.0;
+/// How readily people there stay in when few are about, as a share of what others do: such a
+/// street is where a town goes out in the evening.
+const ON_FOOT_STREET_STAYS_IN: f64 = 0.4;
 /// How near a player someone's place on a road must be for them to be
 /// put out, in metres.
 const APPEAR_WITHIN_M: f64 = 150.0;
@@ -769,10 +772,10 @@ impl Town {
                 .map(|point| f64::from(point.height_m))
                 .collect();
             let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);
-            let walker_every_m = if ow_built::is_street_on_foot(road) {
-                WALKER_ON_FOOT_STREET_EVERY_M
+            let (walker_every_m, stays_in) = if ow_built::is_street_on_foot(road) {
+                (WALKER_ON_FOOT_STREET_EVERY_M, ON_FOOT_STREET_STAYS_IN)
             } else {
-                WALKER_EVERY_M
+                (WALKER_EVERY_M, 1.0)
             };
             let places = (length / walker_every_m).floor() as usize;
             let is_wide_path = road.kind == RoadKind::Path && side_m >= race::WIDE_SIDE_M;
@@ -792,7 +795,7 @@ impl Town {
                     };
                     let id = rng.next_u64();
                     let along_m = (place as f64 + rng.next_f64()) * every_m;
-                    let stays_in_below = rng.next_f64();
+                    let stays_in_below = rng.next_f64() * stays_in;
                     let walker = Walker {
                         along_m,
                         forward: true,
