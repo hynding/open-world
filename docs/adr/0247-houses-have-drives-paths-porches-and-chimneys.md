@@ -15,8 +15,9 @@ houses were a box with a roof.
 - The client lays them along the ground it draws, in patches of 76 m within 130 m of the
   camera. A built tile does not know the ground, and a flat sheet from door to road was
   under the lawn wherever that bulges.
-- `ow_built::add_porches` puts a small roof on two posts over 45 in 100 front doors, and a chimney against the
-  longest wall without a door on 35 in 100 houses whose roof slopes.
+- `ow_built::add_porches` puts a small roof on two posts over 45 in 100 front
+  doors, and a chimney against the longest wall without a door on 35 in 100 houses whose roof
+  slopes.
 - A building somebody trades in has none of these. One whose walls are broken keeps only its
   drive and its path.
 - They are drawn from near only and are not solid.

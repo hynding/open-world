@@ -301,9 +301,22 @@ mod tests {
         assert!(ways.iter().any(|way| way.wide_m > 2.5));
         let wall = tile.buildings[0].footprint[0].latitude_deg;
         for way in ways {
-            // The road's middle is 10 m off at first and comes nearer. Half of it, the parked
-            // cars and the pavement take 4.5, 2.1 and 1.6 m of that.
-            assert!((1.0..1.9).contains(&way.long_m), "{} m long", way.long_m);
+            // The road's middle is 10 m off, and from 10 m east on comes nearer by an eighth.
+            // Half of it, the parked cars and the pavement take 8.2 m of that, straight across.
+            let from = tile.buildings[0].footprint[0].longitude_deg;
+            let middle = (way.corners[0].longitude_deg + way.corners[1].longitude_deg) / 2.0;
+            let bends_m = ((middle - from) * 92_300.0 - 10.0).max(0.0) / 8.0;
+            let across = if bends_m > 0.0 {
+                8.0_f64.hypot(1.0) / 8.0
+            } else {
+                1.0
+            };
+            let long_m = 10.0 - bends_m - 8.2 * across;
+            assert!(
+                (way.long_m - long_m).abs() < 0.05,
+                "{} m long, not {long_m}",
+                way.long_m
+            );
             let north_m = |at: GeoPoint| (at.latitude_deg - wall) * 110_900.0;
             let [a, b, c, d] = way.corners.map(north_m);
             assert!(a.abs() < 0.1 && b.abs() < 0.1, "it begins at the wall");
