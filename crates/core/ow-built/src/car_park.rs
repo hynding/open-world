@@ -28,7 +28,7 @@ const FROM_TREES_M: f64 = 1.0;
 const LINE_M: f64 = 0.1;
 /// How high over the ground the paving and the paint on it lie, in metres: under any road.
 const PAVING_OVER_M: f64 = 0.025;
-const PAINT_OVER_M: f64 = 0.055;
+const PAINT_OVER_M: f64 = 0.07;
 /// The most a piece of paving is long and wide, in metres.
 const PIECE_M: (f64, f64) = (24.0, 12.0);
 /// The shortest lane that says which way the aisles run, in metres.

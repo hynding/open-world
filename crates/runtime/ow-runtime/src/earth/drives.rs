@@ -108,21 +108,48 @@ fn lay(
     let piece_m = if way.has_sides { PIECE_M } else { AREA_PIECE_M };
     let count = |long_m: f64| (long_m / piece_m).ceil().max(1.0) as usize;
     let (pieces, across) = (count(way.long_m), count(way.wide_m));
+    // The heights at twice as many places each way as there are corners.
+    let place = |on: usize, step: usize| {
+        let on = on as f64 / (pieces * 2) as f64;
+        let (left, right) = (mix(a, d, on), mix(b, c, on));
+        mix(left, right, step as f64 / (across * 2) as f64)
+    };
+    let known: Option<Vec<Vec<f64>>> = (0..=pieces * 2)
+        .map(|on| {
+            (0..=across * 2)
+                .map(|step| ground(place(on, step)))
+                .collect()
+        })
+        .collect();
+    let Some(known) = known else { return };
+    let height = |on: Option<usize>, step: Option<usize>| -> Option<f64> {
+        known.get(on?)?.get(step?).copied()
+    };
+    // Where the ground bulges between two corners both are lifted, so that it stays under.
+    let lifted_m = |on: usize, step: usize| {
+        let here = height(Some(on), Some(step)).unwrap_or(0.0);
+        let toward = |by: (isize, isize)| {
+            let at = |times: isize| {
+                height(
+                    on.checked_add_signed(by.0 * times),
+                    step.checked_add_signed(by.1 * times),
+                )
+            };
+            Some(at(1)? - (here + at(2)?) * 0.5)
+        };
+        let ways = (-1..=1).flat_map(|on| (-1..=1).map(move |step| (on, step)));
+        here + ways.filter_map(toward).fold(0.0, f64::max)
+    };
     // Rows from the house to the road, each from side to side.
     let mut rows: Vec<Vec<DVec3>> = Vec::new();
     for piece in 0..=pieces {
-        let on = piece as f64 / pieces as f64;
-        let (left, right) = (mix(a, d, on), mix(b, c, on));
-        let row: Option<Vec<DVec3>> = (0..=across)
-            .map(|step| {
-                let at = mix(left, right, step as f64 / across as f64);
-                let height_m = ground(at)? + way.over_m;
-                let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, height_m);
-                Some(frame.to_local(at.to_ecef()))
-            })
-            .collect();
-        let Some(row) = row else { return };
-        rows.push(row);
+        let row = (0..=across).map(|step| {
+            let (on, step) = (piece * 2, step * 2);
+            let (at, height_m) = (place(on, step), lifted_m(on, step) + way.over_m);
+            let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, height_m);
+            frame.to_local(at.to_ecef())
+        });
+        rows.push(row.collect());
     }
     let color = linear(way.color);
     let mut face = |corners: [DVec3; 4]| {
