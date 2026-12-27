@@ -5,7 +5,7 @@
 //! cornice and the band only show; balconies can be stood on.
 
 use crate::facade::{Front, WallWindows, is_house};
-use crate::mesh::{BuiltMesh, Hole, Site, linear, local_corners, tone_of, variation};
+use crate::mesh::{BuiltMesh, Hole, OPEN_DOOR, Site, linear, local_corners, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, Roof};
 use ow_math::polygon::{holds_origin, signed_area_m2};
@@ -122,7 +122,8 @@ pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn
         return;
     }
     for (index, building) in tile.buildings.iter().enumerate() {
-        add_trim(mesh, building, lost_walls(index as u32) != 0);
+        let holes = lost_walls(index as u32) & ((1 << OPEN_DOOR) - 1);
+        add_trim(mesh, building, holes != 0);
     }
     mesh.bare_from_here();
 }

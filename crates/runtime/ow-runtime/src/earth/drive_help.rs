@@ -2,8 +2,9 @@
 //!
 //! While the player does not steer, the car is kept in its lane and taken along the way
 //! that is shown to a place that was asked for. It is braked before a bend it would not
-//! hold, before the end of a road, at a red light, and before whoever is in its lane. All of it is done
-//! with the player's own controls: the server sees somebody who drives with care.
+//! hold, before the end of a road, at a red light, at a stop sign, where it stands a moment,
+//! and before whoever is in its lane. Who may go first there is for the player to see. All of
+//! it is done with the player's own controls: the server sees somebody who drives with care.
 
 use super::guide::flat_distance_m;
 use ow_built::{Road, RoadKind};
@@ -44,6 +45,12 @@ const STOPS_BEFORE_LIGHT_M: f64 = 4.0;
 const OVER_LINE_M: f64 = 2.5;
 /// How far right of the way the light for it stands at the most, in metres.
 const LIGHT_BESIDE_M: f64 = 14.0;
+/// How near the place to stop at a sign the car stands to have stopped for it, in metres, and
+/// how long it stands there, in seconds.
+const AT_SIGN_M: f64 = 5.0;
+const STANDS_S: f64 = 1.0;
+/// A sign further away than this is behind the car, or yet to come, in metres.
+const SIGN_PASSED_M: f64 = 30.0;
 /// How squarely a light faces who it is for, as a cosine.
 const LIGHT_FACES_LEAST: f64 = 0.7;
 /// How far beside a road the car may be to be put back on it, in metres.
@@ -184,11 +191,17 @@ pub(super) struct DriveHelp {
     is_moving: bool,
     /// How long ago the player steered, in seconds.
     let_go_s: f64,
+    /// The stop sign the car is before, and how long it has stood there, in seconds.
+    at_sign: Option<Geodetic>,
+    stood_s: f64,
+    /// The stop sign it has stopped for and may pass.
+    stopped_for: Option<Geodetic>,
 }
 
 impl DriveHelp {
     /// Looks at the road ahead. `way` is the line to a place that was asked for and
-    /// `others` are whoever else is about, and `signals` the traffic lights.
+    /// `others` are whoever else is about, `signals` the traffic lights, and `signs` the stop
+    /// signs, each of which shows red.
     pub fn look<'a>(
         &mut self,
         now: &Now,
@@ -196,6 +209,7 @@ impl DriveHelp {
         way: &[Geodetic],
         others: &[Geodetic],
         signals: &[Signal],
+        signs: &[Signal],
     ) {
         let frame = LocalFrame::at(now.place);
         let flat = |at: Geodetic| {
@@ -263,7 +277,25 @@ impl DriveHelp {
             .filter(|signal| flat_distance_m(signal.place, now.place) < LOOKS_M)
             .map(|signal| (flat(signal.place), *signal))
             .collect();
-        let stop_m = stop_at_m(&path, &signals, now.speed_m_s);
+        self.stopped_for = self
+            .stopped_for
+            .filter(|sign| flat_distance_m(*sign, now.place) < SIGN_PASSED_M);
+        let sign = signs
+            .iter()
+            .filter(|sign| {
+                flat_distance_m(sign.place, now.place) < LOOKS_M
+                    && Some(sign.place) != self.stopped_for
+            })
+            .filter_map(|sign| {
+                let stop_m = stop_at_m(&path, &[(flat(sign.place), *sign)], now.speed_m_s)?;
+                Some((stop_m, sign.place))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        self.at_sign = sign.filter(|(stop_m, _)| *stop_m < AT_SIGN_M).map(|s| s.1);
+        let stop_m = stop_at_m(&path, &signals, now.speed_m_s)
+            .into_iter()
+            .chain(sign.map(|(stop_m, _)| stop_m))
+            .min_by(f64::total_cmp);
         self.brake = brake(&path, ends, &others, stop_m, now.speed_m_s);
     }
 
@@ -274,6 +306,13 @@ impl DriveHelp {
 
     /// Drives with the player: takes the wheel while they leave it alone, and brakes.
     pub fn drive(&mut self, input: &mut PlayerInput, elapsed_s: f64) {
+        self.stood_s = match self.at_sign {
+            Some(_) if !self.is_moving => self.stood_s + elapsed_s.max(0.0),
+            _ => 0.0,
+        };
+        if self.stood_s >= STANDS_S {
+            self.stopped_for = self.at_sign.take();
+        }
         if input.right.abs() > STEERS_FROM {
             self.let_go_s = 0.0;
         } else {
@@ -591,6 +630,17 @@ mod tests {
         seconds: f64,
         signals: impl Fn(f64) -> Vec<Signal>,
     ) -> Vec<(Flat, f64)> {
+        drives_past(roads, way, others, seconds, (signals, &[]))
+    }
+
+    /// The same with stop signs too.
+    fn drives_past(
+        roads: &[Road],
+        way: &[Geodetic],
+        others: &[Geodetic],
+        seconds: f64,
+        (signals, signs): (impl Fn(f64) -> Vec<Signal>, &[Signal]),
+    ) -> Vec<(Flat, f64)> {
         const DT: f64 = 1.0 / 30.0;
         let rules = CarRules::default();
         let (mut at, mut heading_rad, mut speed_m_s) = ((1.0, 0.0), 0.0_f64, 0.0_f64);
@@ -608,6 +658,7 @@ mod tests {
                 way,
                 others,
                 &signals(went.len() as f64 * DT),
+                signs,
             );
             let mut input = PlayerInput {
                 forward: if speed_m_s < 14.0 { 0.6 } else { 0.0 },
@@ -704,6 +755,32 @@ mod tests {
         let yellow = [((4.3, 30.0), light(4.3, 30.0, south, Lamp::Yellow))];
         assert!(stop_at_m(&path, &yellow, 10.0).is_some_and(|stop_m| (stop_m - 26.0).abs() < 0.1));
         assert_eq!(stop_at_m(&path, &yellow, 20.0), None);
+    }
+
+    #[test]
+    fn it_stands_a_moment_at_a_stop_sign_and_goes_on() {
+        let roads = [
+            road(&[(0.0, -20.0), (0.0, 80.0), (0.0, 400.0)]),
+            road(&[(-200.0, 80.0), (0.0, 80.0), (200.0, 80.0)]),
+        ];
+        let sign = |east_m: f64, north_m: f64, faces_rad: f64| Signal {
+            place: place(east_m, north_m),
+            faces_rad,
+            lamp: Lamp::Red,
+        };
+        // Ours, and that of those who come the other way.
+        let signs = [sign(4.8, 72.0, std::f64::consts::PI), sign(-4.8, 88.0, 0.0)];
+        let went = drives_past(&roads, &[], &[], 40.0, (|_| Vec::new(), &signs));
+        let stood: Vec<f64> = went
+            .iter()
+            .filter(|(_, speed_m_s)| *speed_m_s < 0.1)
+            .map(|(at, _)| at.1)
+            .filter(|north_m| *north_m > 10.0)
+            .collect();
+        let seconds = stood.len() as f64 / 30.0;
+        assert!((0.9..2.5).contains(&seconds), "stood for {seconds} s");
+        assert!(stood.iter().all(|m| (62.0..69.0).contains(m)), "{stood:?}");
+        assert!(went.last().unwrap().0.1 > 200.0, "it goes on");
     }
 
     #[test]

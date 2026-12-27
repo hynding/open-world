@@ -54,6 +54,7 @@ use ow_session::{Appearance, Dents, NetId, PlayerActivity, PlayerStatus, Snapsho
 use ow_sky::WorldTime;
 use ow_sound::NoiseKind;
 use ow_terrain::TerrainTile;
+use ow_traffic::Lamp;
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualityTier};
 use std::collections::BTreeMap;
@@ -1182,7 +1183,18 @@ impl EarthViewer {
             let area = GeoRect::around(place, LOOKS_M);
             let roads = self.built.iter().flat_map(|built| built.roads_around(area));
             let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
-            play.drive_help.look(&now, roads, way, &others, &signals);
+            let signs: Vec<Signal> = self
+                .built
+                .iter()
+                .flat_map(|built| built.stop_signs_near(place, LOOKS_M))
+                .map(|(place, faces_rad)| Signal {
+                    place,
+                    faces_rad,
+                    lamp: Lamp::Red,
+                })
+                .collect();
+            play.drive_help
+                .look(&now, roads, way, &others, &signals, &signs);
         } else {
             play.drive_help.rest();
         }

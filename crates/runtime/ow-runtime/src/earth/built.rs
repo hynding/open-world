@@ -3,7 +3,7 @@
 use crate::Cleared;
 use crate::ClientPorts;
 use crate::earth::flames::{Burns, Fire};
-use crate::earth::guide::ShopSign;
+use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
@@ -14,11 +14,11 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, StreetLight,
-    Tree, TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as, begin_sites,
-    buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators, facade_pictures,
-    fittings, house_doors, is_of_a_line, shop_awnings, street_lights, street_lights_meshes,
-    streets_mesh, trees_look_as, trees_mesh_as,
+    Escalator, Fitting, FittingKind, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
+    StreetLight, Tree, TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as,
+    begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
+    facade_pictures, fittings, house_doors, is_of_a_line, shop_awnings, street_lights,
+    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1748,6 +1748,31 @@ impl BuiltLayer {
                         .is_some_and(|extent| extent.intersects(&area))
             })
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
+    }
+
+    /// The stop signs that stand near a place, as far as they are drawn: where each is and the
+    /// compass direction it faces, in radians.
+    pub fn stop_signs_near(
+        &self,
+        near: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = (Geodetic, f64)> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| {
+                let stands = |sign: &&Fitting| {
+                    sign.kind == FittingKind::StopSign && !drawn.lights_down.contains(&sign.number)
+                };
+                drawn.fittings.iter().filter(stands)
+            })
+            .map(|sign| {
+                let (latitude, longitude) = (sign.point.latitude_deg, sign.point.longitude_deg);
+                let height_m = f64::from(sign.base_m);
+                let place = Geodetic::from_degrees(latitude, longitude, height_m);
+                (place, sign.heading_rad)
+            })
+            .filter(move |(place, _)| flat_distance_m(*place, near) < within_m)
     }
 
     /// Runs one frame of streaming for `view`, taking this layer's answers

@@ -11,7 +11,7 @@ use crate::roof::Wings;
 use crate::room::Behind;
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
-use crate::trim::{add_balconies, add_trims};
+use crate::trim::add_balconies;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
@@ -1237,12 +1237,11 @@ fn add_buildings(
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
-/// [`buildings_mesh_as`] makes them, with the doors and garages that nobody
+/// [`buildings_mesh_as`] makes them, with the cornices, and the doors and garages that nobody
 /// can go in by, which are too flat to run into.
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
     add_entrances(&mut mesh, tile, lost_walls);
-    add_trims(&mut mesh, tile, lost_walls);
     mesh
 }
 

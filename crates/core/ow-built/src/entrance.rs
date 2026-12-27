@@ -15,6 +15,7 @@ use crate::mesh::{
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
+use crate::trim::add_trims;
 use ow_geo::Geodetic;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 use ow_math::{DVec3, SeededRng};
@@ -246,8 +247,9 @@ fn wall_on(
         .max_by(|a, b| a.length_m.total_cmp(&b.length_m))
 }
 
-/// Adds the doors and garages of all buildings of a tile that have no place
-/// of business in them and all their walls. `lost_walls` names the wall
+/// Adds what lies on the walls of a tile's buildings and is not run into: the
+/// cornices, and the doors and garages of all that have no place of business in
+/// them and all their walls. `lost_walls` names the wall
 /// sections knocked out of a building, one bit each. With the buildings
 /// themselves already in `mesh` it gives what
 /// [`buildings_look_as`](crate::buildings_look_as) does.
@@ -255,6 +257,7 @@ pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
+    add_trims(mesh, tile, lost_walls);
     let Some(streets) = Streets::of(tile) else {
         return;
     };
