@@ -215,6 +215,11 @@ impl PlantMesh {
     }
 }
 
+/// How much of the way out a mat's thick middle goes seen from near, and how many leaves
+/// each of the rings of shoots round it has.
+const MAT_CORE: f64 = 0.55;
+const MAT_LEAVES: usize = 44;
+
 /// A rounded mass of leaf.
 struct Blob {
     middle: DVec3,
@@ -345,15 +350,24 @@ fn add_plant(
         PlantForm::Mat => {
             let blob = Blob {
                 middle: foot - DVec3::Y * 0.02,
-                radius_m: radius,
+                radius_m: if near { radius * MAT_CORE } else { radius },
                 half_m: height,
-                rough: 0.25,
+                rough: if near { 0.45 } else { 0.25 },
                 foot_m: foot.y - height,
                 top_m: foot.y + height,
                 sway: 0.0,
             };
             mesh.blob(&blob, Detail::Far, &paint, rng);
             if near {
+                // Shoots creep out over the ground past the thick of it.
+                for reach in [MAT_CORE, 0.8, 0.95] {
+                    let shoots = Blob {
+                        radius_m: radius * reach,
+                        half_m: height * (1.25 - reach * 0.7),
+                        ..blob
+                    };
+                    mesh.sprinkle(&shoots, MAT_LEAVES, 0.075, &paint, rng);
+                }
                 let blooms = (16.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.08, &flowers, rng);
             }
