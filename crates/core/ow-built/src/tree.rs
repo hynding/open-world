@@ -21,13 +21,13 @@ const TRUNK_PIECES: usize = 2;
 /// How far the top of a trunk is from over its foot, of its height, at most.
 const LEAN: f64 = 0.03;
 /// How many clumps of leaves a crown has.
-const CLUMPS: usize = 4;
+const CLUMPS: usize = 7;
 /// How many sides a clump has, and how many rings of them between its poles.
 const CLUMP_SIDES: usize = 6;
 const CLUMP_RINGS: usize = 2;
 /// How much a clump is lumpy: the most a corner is moved in or out, as a share
 /// of the clump's radius.
-const LUMPY: f64 = 0.2;
+const LUMPY: f64 = 0.26;
 /// How many tiers a conifer has, and sides each.
 const TIERS: usize = 4;
 const TIER_SIDES: usize = 8;
@@ -35,6 +35,10 @@ const TIER_SIDES: usize = 8;
 const FRONDS: usize = 12;
 /// How much darker the underside and the heart of a crown are.
 const SHADED: f64 = 0.5;
+
+/// How much brighter leaves are than their colour, for the picture of leaves
+/// takes away as much again.
+const LEAF_LIFT: f64 = 1.75;
 
 /// Colours of leaves and needles, as sRGB: every tree takes one of its kind's.
 const LEAVES: [[u8; 3]; 5] = [
@@ -96,7 +100,7 @@ impl Growing<'_> {
             let [r, g, b, a] = linear(FLAME_COLOR, tone.clamp(0.7, 1.2) as f32);
             return [r * FLAME_GLOW, g * FLAME_GLOW, b * FLAME_GLOW, a];
         }
-        linear(color, tone as f32)
+        linear(color, (tone * LEAF_LIFT) as f32)
     }
 
     fn one_of<const N: usize>(&mut self, colors: &[[u8; 3]; N]) -> [u8; 3] {
@@ -251,9 +255,11 @@ impl Growing<'_> {
         );
         for clump in 1..CLUMPS {
             let angle = turn + TAU * clump as f64 / (CLUMPS - 1) as f64;
-            let share = self.rng.range(0.5, 0.64);
+            let share = self.rng.range(0.42, 0.58);
             let out = radius * (1.0 - share);
-            let up = crown.0 + thick * self.rng.range(0.6, 1.0);
+            // By turns lower and higher round the one in the middle.
+            let level = if clump % 2 == 0 { 0.85 } else { 0.5 };
+            let up = crown.0 + thick * (level + self.rng.range(0.0, 0.3));
             self.clump(
                 (top.0 + angle.cos() * out, top.1 + angle.sin() * out, up),
                 (radius * share, thick * share),

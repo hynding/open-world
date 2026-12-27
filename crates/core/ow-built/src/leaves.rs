@@ -20,7 +20,7 @@ pub(crate) const SOLID_UV: [f32; 2] = [0.0, 0.0];
 /// How far from that place the picture is whole, in pixels.
 const SOLID_PX: u32 = 3;
 /// How many leaves there are, and how long and wide each is, in pixels.
-const LEAVES: usize = 640;
+const LEAVES: usize = 500;
 const LEAF_PX: (f64, f64) = (17.0, 7.5);
 /// How far apart the leaflets of a frond are along it, how much of that each
 /// takes, and how far they reach to each side, in pixels.
