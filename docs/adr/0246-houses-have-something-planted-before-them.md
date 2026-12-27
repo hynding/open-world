@@ -10,7 +10,7 @@ The walls of houses met bare ground. The map has a hedge only where somebody has
 
 - `ow_built::hedges_mesh` plants a clipped hedge before three in ten buildings that nobody
   trades in, and shrubs, some in flower, before four or five in ten. They stand along the wall
-  that looks on the street, clear of doors and garages, where the street is at least 9 m off
+  that looks on the street, clear of doors and garages, where the street is at least 8 m off
   and about as high as the house.
 - They are drawn from near only, with the picture of leaves that trees have, and are not
   solid.

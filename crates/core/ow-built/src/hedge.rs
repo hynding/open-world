@@ -25,13 +25,13 @@ const THICK_M: f64 = 0.55;
 /// How far from the wall anything stands, how far the street has to be from the wall, and the
 /// most the ground may rise or fall to there, in metres.
 const FROM_WALL_M: f64 = 0.25;
-const STREET_BEYOND_M: f64 = 9.0;
-const LEVEL_WITHIN_M: f64 = 1.0;
+const STREET_BEYOND_M: f64 = 8.0;
+const LEVEL_WITHIN_M: f64 = 1.6;
 /// The least and the most a hedge and a shrub are high, in metres, and how deep each goes
 /// into the ground for where that falls away.
 const HEDGE_HIGH_M: (f64, f64) = (0.6, 1.2);
 const SHRUB_HIGH_M: (f64, f64) = (0.45, 1.1);
-const SUNK_M: f64 = 0.4;
+const SUNK_M: f64 = 0.8;
 /// The most plants before one building.
 const MOST: usize = 14;
 /// How many sides a shrub has, and how much a corner is moved in or out at most, as a share.
@@ -40,7 +40,7 @@ const LUMPY: f64 = 0.2;
 /// How much brighter leaves are than their colour, for their picture takes as much away, and
 /// how dark they are at the foot.
 const LEAF_LIFT: f64 = 1.7;
-const FOOT_TONE: f64 = 0.45;
+const FOOT_TONE: f64 = 0.6;
 /// Colours of leaves, and of shrubs in flower, as sRGB.
 const LEAVES: [[u8; 3]; 4] = [[58, 92, 44], [76, 104, 50], [48, 80, 46], [92, 106, 66]];
 const FLOWERS: [[u8; 3]; 4] = [
