@@ -48,6 +48,12 @@ const FOUNTAIN_SHARE: f32 = 1.1;
 const FOUNTAIN_M: (f32, f32) = (0.5, 5.0);
 const FOUNTAIN_STRAYS: f32 = 0.12;
 const FOUNTAIN_DROP_M: (f32, f32) = (0.05, 0.07);
+/// The same for the water out of a bucket under a helicopter, and how fast it leaves, in
+/// metres per second.
+const BUCKET_DROPS: usize = 520;
+const BUCKET_STRAYS: f32 = 0.9;
+const BUCKET_DROP_M: (f32, f32) = (0.45, 1.5);
+const BUCKET_M_S: f32 = 1.6;
 /// How many sides the spray of a drop has.
 const SIDES: usize = 6;
 /// How much of what is behind it the water hides, as it leaves and at the end.
@@ -113,6 +119,19 @@ impl Jet {
             lasts_s: 2.0 * up / f64::from(GRAVITY_M_S2),
             drops: HYDRANT_DROPS,
             drop_m: HYDRANT_DROP_M,
+            is_turning: false,
+        }
+    }
+
+    /// Down out of a bucket, `high_m` metres high.
+    fn of_bucket(high_m: f32) -> Self {
+        Self {
+            from: Vec3::Y * high_m,
+            leaves_m_s: (0.0, BUCKET_M_S),
+            strays: BUCKET_STRAYS,
+            lasts_s: f64::from((2.0 * high_m.max(0.1) / GRAVITY_M_S2).sqrt() * 1.1),
+            drops: BUCKET_DROPS,
+            drop_m: BUCKET_DROP_M,
             is_turning: false,
         }
     }
@@ -234,6 +253,11 @@ impl HoseLayer {
                     size,
                     ..
                 } => Jet::of_hydrant(size.y),
+                Appearance::Figure {
+                    kind: StandIn::FallingWater,
+                    size,
+                    ..
+                } => Jet::of_bucket(size.y),
                 _ => return None,
             };
             Some((jet, entity.transform))
@@ -298,6 +322,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bucket_wets_the_ground_under_it() {
+        let mesh = Jet::of_bucket(25.0).mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
+        let heights = || mesh.positions.iter().map(|at| at[1]);
+        let (high, low) = (
+            heights().fold(0.0, f32::max),
+            heights().fold(99.0, f32::min),
+        );
+        assert!(high < 27.0 && low < 1.5, "from {high} m to {low} m");
+        let wide = mesh.positions.iter().map(|at| at[0].hypot(at[2]));
+        let wide = wide.fold(0.0, f32::max);
+        assert!((2.0..8.0).contains(&wide), "{wide} m from the middle");
+    }
+
+    #[test]
     fn a_fountain_falls_back_into_its_basin() {
         for room_m in [0.8, 2.5, 9.0] {
             let mesh = Jet::of_fountain(room_m).mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
@@ -329,6 +367,7 @@ mod tests {
         for (kind, jets) in [
             (StandIn::Hosing, 1),
             (StandIn::BrokenHydrant, 1),
+            (StandIn::FallingWater, 1),
             (StandIn::Person, 0),
         ] {
             let snapshot = Snapshot {

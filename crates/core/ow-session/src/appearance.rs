@@ -234,11 +234,16 @@ pub enum StandIn {
     Bobcat,
     /// A horse with a saddle on, measured as a deer is.
     Horse,
+    /// A bucket on a line under a helicopter. The origin is at its bottom.
+    Bucket,
+    /// Water that falls out of one. The origin is where it comes down, and its height is
+    /// how far it falls.
+    FallingWater,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 75] = [
+    pub const ALL: [Self; 77] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -314,6 +319,8 @@ impl StandIn {
         Self::Raccoon,
         Self::Bobcat,
         Self::Horse,
+        Self::Bucket,
+        Self::FallingWater,
     ];
 }
 

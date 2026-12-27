@@ -890,6 +890,10 @@ impl PlayServer {
                 {
                     if unit.is_dry(&self.garage.fuel) {
                         "The tank is empty: come down. Press E to jump out".to_owned()
+                    } else if let Craft::Helicopter { .. } = unit.craft
+                        && let Some(words) = self.buckets.prompt(unit.entity)
+                    {
+                        words.to_owned()
                     } else {
                         "Press E to jump out".to_owned()
                     }

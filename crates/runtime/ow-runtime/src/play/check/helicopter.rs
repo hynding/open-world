@@ -7,6 +7,7 @@
 
 use super::traversal::{drawn_as, walk_to};
 use super::{Coast, HOUSE_HALF_DEPTH_M, Session, expect};
+use crate::play::PlayConfig;
 use ow_flight::HelicopterRules;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
@@ -36,9 +37,13 @@ pub struct HelicopterReport {
     pub pilot_hurt: Option<f32>,
 }
 
-/// Starts a session and gets its player into the helicopter.
-fn aboard(physics: Box<dyn PhysicsPort>, coast: Coast) -> Result<Session, String> {
-    let mut session = Session::start(physics, coast, |_| {})?;
+/// Starts a session, which `adjust` may change, and gets its player into the helicopter.
+pub(super) fn aboard(
+    physics: Box<dyn PhysicsPort>,
+    coast: Coast,
+    adjust: impl FnOnce(&mut PlayConfig),
+) -> Result<Session, String> {
+    let mut session = Session::start(physics, coast, adjust)?;
     session.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
     })?;
@@ -74,7 +79,7 @@ pub fn check_helicopter(
     let has_walls = engine.capabilities().shape_casts;
     let mut coast = Coast::new()?;
     coast.helipads = HELIPADS;
-    let mut session = aboard(engine, coast)?;
+    let mut session = aboard(engine, coast, |_| {})?;
     let on_pads = session.helicopters().saturating_sub(1);
     expect((1..HELIPADS as usize).contains(&on_pads), || {
         format!("{on_pads} of {HELIPADS} helipads have a helicopter")
@@ -132,7 +137,7 @@ pub fn check_helicopter(
     if has_walls {
         let mut coast = Coast::new()?;
         coast.hangar_north_m = Some(HANGAR_NORTH_M);
-        let mut session = aboard(physics(), coast)?;
+        let mut session = aboard(physics(), coast, |_| {})?;
         session.until("leaving the ground", 15.0, |m| m.above_m > 1.5)?;
         session.set(|input| {
             input.jump = false;

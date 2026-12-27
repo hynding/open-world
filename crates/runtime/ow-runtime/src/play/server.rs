@@ -29,6 +29,7 @@ mod bench;
 mod blast;
 mod breach;
 mod brigade;
+mod bucket;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -93,6 +94,7 @@ mod wildlife;
 pub use bench::BenchWatch;
 pub use blast::BlastWatch;
 pub use brigade::BrigadeWatch;
+pub use bucket::BucketWatch;
 pub use charging::ChargingWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
@@ -847,6 +849,8 @@ pub struct PlayServer {
     works: traffic::Works,
     brigade: brigade::Brigade,
     hydrants: hydrants::Hydrants,
+    /// The buckets that hang under helicopters.
+    buckets: bucket::Buckets,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
@@ -1020,6 +1024,7 @@ impl PlayServer {
         let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
+        let mut bucket_rules = ow_flight::BucketRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
@@ -1092,6 +1097,7 @@ impl PlayServer {
             .and_then(|()| lift_rules.apply(&rules))
             .and_then(|()| escalator_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
+            .and_then(|()| bucket_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
@@ -1165,6 +1171,7 @@ impl PlayServer {
             traffic: traffic::Traffic::new(traffic_rules, emergency_rules),
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
+            buckets: bucket::Buckets::new(bucket_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
@@ -1272,6 +1279,7 @@ impl PlayServer {
             self.lift_rules.rule_set(),
             self.escalator_rules.rule_set(),
             self.hydrants.rules.rule_set(),
+            self.buckets.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
             self.holes.rules.rule_set(),
@@ -3145,7 +3153,9 @@ impl ServerModule for PlayServer {
             };
             if input.gear_presses != player.gear_presses {
                 player.gear_presses = input.gear_presses;
-                self.gear_pressed(peer, &input);
+                if !self.bucket_pressed(peer, context) {
+                    self.gear_pressed(peer, &input);
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -3188,7 +3198,8 @@ impl ServerModule for PlayServer {
             if input.strike_presses != player.strike_presses {
                 player.strike_presses = input.strike_presses;
                 let heading_rad = f64::from(input.heading_rad);
-                if !self.throw_load(peer, &input, context)
+                if !self.pour(peer, context)
+                    && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
                     && !self.dig(peer, heading_rad, context)
                 {
@@ -3250,6 +3261,7 @@ impl ServerModule for PlayServer {
             self.step_gas(dt, context);
             self.step_blasts(context);
             self.step_hydrants(dt, context);
+            self.step_buckets(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
             self.step_snakes(dt, context);

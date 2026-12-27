@@ -32,7 +32,7 @@ pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, Ti
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
-    BenchWatch, Blackout, BlastWatch, BrigadeWatch, BurstMain, CabStop, ChargingWatch,
+    BenchWatch, Blackout, BlastWatch, BrigadeWatch, BucketWatch, BurstMain, CabStop, ChargingWatch,
     CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, DigWatch, EquipmentWatch,
     FishingWatch, Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS, HaulWatch, HauloutWatch,
     HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LawWatch, LeakGas, LiftWatch,

@@ -184,3 +184,4 @@ core crate, and any exception to the engineering standards.
 | [0227](0227-creeks-lie-along-the-ground.md) | Creeks lie along the ground, and run with the rain |
 | [0228](0228-gathered-gas-goes-off.md) | Gas that has gathered goes off, and leaves a crater |
 | [0229](0229-horses-wait-at-stables.md) | Horses wait at stables, and carry a rider as a bike does |
+| [0230](0230-a-bucket-under-the-helicopter.md) | A bucket under the helicopter swings on the server and weighs nothing |

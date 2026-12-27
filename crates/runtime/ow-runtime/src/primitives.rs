@@ -242,6 +242,9 @@ pub(crate) fn shade(color: [f32; 4], by: f32) -> [f32; 4] {
     [color[0] * by, color[1] * by, color[2] * by, color[3]]
 }
 
+/// How many staves the bucket under a helicopter is drawn with.
+const BUCKET_STAVES: usize = 8;
+
 /// How thick the panels, the floor and the roof of a bus are, in metres.
 const BUS_PANEL_M: f32 = 0.06;
 /// How high the floor of a bus is above the road, the sills of its windows
@@ -922,6 +925,42 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
+        StandIn::Bucket => {
+            // Eight staves, wider at the top, with a dark rim and the inside dark.
+            for stave in 0..BUCKET_STAVES {
+                let turned = stave as f32 / BUCKET_STAVES as f32 * std::f32::consts::TAU;
+                let (sin, cos) = turned.sin_cos();
+                for (from, high, out, paint) in [
+                    (0.0, 0.5, 0.36, color),
+                    (0.45, 0.47, 0.42, shade(color, 0.92)),
+                    (0.92, 0.08, 0.45, shade(color, 0.25)),
+                ] {
+                    push_box(
+                        &mut mesh,
+                        Vec3::new(
+                            cos * w * out,
+                            floor + h * (from + high * 0.5),
+                            sin * l * out,
+                        ),
+                        Vec3::new(w * 0.2, h * high, l * 0.2),
+                        paint,
+                    );
+                }
+            }
+            push_box(
+                &mut mesh,
+                Vec3::new(0.0, floor + h * 0.4, 0.0),
+                Vec3::new(w * 0.62, h * 0.8, l * 0.62),
+                shade(color, 0.15),
+            );
+        }
+        // The water is drawn apart: this is where it wets the ground.
+        StandIn::FallingWater => push_box(
+            &mut mesh,
+            Vec3::new(0.0, floor + 0.01, 0.0),
+            Vec3::new(w, 0.02, l),
+            shade(color, 0.3),
+        ),
         StandIn::GasLeak | StandIn::GasFlame => {
             // Broken edges of asphalt about a dark crack.
             push_box(
@@ -1282,6 +1321,8 @@ mod figure_tests {
                 0.0,
                 0.0111,
             ),
+            (StandIn::Bucket, Vec3::new(1.2, 1.2, 1.2), 0.0, 1.0),
+            (StandIn::FallingWater, Vec3::new(0.5, 20.0, 0.5), 0.0, 0.001),
             (StandIn::GasLeak, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
