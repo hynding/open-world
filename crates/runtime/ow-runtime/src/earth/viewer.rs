@@ -1220,7 +1220,7 @@ impl EarthViewer {
             ground_m: &ground_m,
             wall_m: &|from, to| built.and_then(|built| built.wall_between(from, to)),
             elapsed_s: context.elapsed_seconds,
-            aims: status.throws.is_some(),
+            looks_past: status.throws.is_some() || !status.panel.is_empty(),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,

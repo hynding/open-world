@@ -47,9 +47,9 @@ const NEAREST_M: f64 = 0.1;
 /// How much of its distance the camera takes back in a second once no wall
 /// is in its way. It comes in at once.
 const BACK_OUT_PER_S: f64 = 1.5;
-/// How far right of the player the camera looks past them while they have something to
-/// throw in the hand, in metres, how quickly it goes there and back, in metres per second,
-/// and which share of its distance it keeps.
+/// How far right of the player the camera looks past them while they talk to somebody or have
+/// something to throw in the hand, in metres, how quickly it goes there and back, in metres
+/// per second, and which share of its distance it keeps.
 const SHOULDER_M: f64 = 0.62;
 const SHOULDER_M_S: f64 = 2.5;
 const SHOULDER_DISTANCE: f64 = 0.72;
@@ -219,8 +219,9 @@ pub struct CameraRoom<'a> {
     pub wall_m: &'a dyn Fn(Geodetic, Geodetic) -> Option<f64>,
     /// The time since the camera was last placed, in seconds.
     pub elapsed_s: f64,
-    /// Whether the player has something in the hand to throw or fire.
-    pub aims: bool,
+    /// Whether the camera looks past the player: they have something in the hand to throw or
+    /// fire, or a list open before somebody they talk to.
+    pub looks_past: bool,
 }
 
 impl PlayControls {
@@ -580,7 +581,7 @@ impl PlayControls {
             Geodetic::new(on_map.latitude_rad, on_map.longitude_rad, local.y)
         };
         // Over the shoulder, or their own back hides what they aim at.
-        let wanted_m = if room.aims && rig.kind == CameraKind::ThirdPerson {
+        let wanted_m = if room.looks_past && rig.kind == CameraKind::ThirdPerson {
             SHOULDER_M
         } else {
             0.0
@@ -657,7 +658,7 @@ mod tests {
             ground_m,
             wall_m: &|_, _| None,
             elapsed_s: 1.0,
-            aims: false,
+            looks_past: false,
         }
     }
 
@@ -672,7 +673,7 @@ mod tests {
                 ground_m: &ground,
                 wall_m: &|_, _| wall,
                 elapsed_s: 0.1,
-                aims: false,
+                looks_past: false,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -703,7 +704,7 @@ mod tests {
                 ground_m: &|_, _| Some(30.0),
                 wall_m: &|_, _| wall,
                 elapsed_s: 0.2,
-                aims,
+                looks_past: aims,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
