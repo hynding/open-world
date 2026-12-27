@@ -10,8 +10,8 @@ use crate::play::KerbWatch;
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientContext, ClientModule, ClientPorts, ServerPorts, Simulation};
 use ow_built::{
-    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, Place, Pole, PoleKind, Road,
-    RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    Barrier, BarrierKind, Building, BuiltTile, FittingKind, GeoPoint, PavedArea, PavedKind, Place,
+    Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 use ow_destruction::DamageBook;
 use ow_economy::ShopKind;
@@ -288,6 +288,8 @@ const HOUSE_HEIGHT_M: f32 = 6.0;
 const MOLE_HEIGHT_M: f32 = 9.0;
 /// How far north of the start the row of helipads is, in metres.
 const HELIPADS_NORTH_M: f64 = 15.0;
+/// Where the apron begins and ends to the east and to the north of the start, in metres.
+const APRON_M: ((f64, f64), (f64, f64)) = ((70.0, 145.0), (40.0, 90.0));
 /// The height of the top of the made-up deck, in metres.
 const DECK_M: f64 = 16.0;
 /// Half the length of each side of the made-up deck, in metres.
@@ -480,7 +482,8 @@ pub(super) struct Coast {
     tram_tracks: bool,
     /// Where a bicycle stand is, in metres east and north of the start.
     bicycle_stand_at_m: Option<(f64, f64)>,
-    /// How many helipads lie in a row east of the start.
+    /// How many helipads lie in a row east of the start, with an apron north of them if there
+    /// are any.
     helipads: u32,
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
@@ -846,6 +849,23 @@ impl Coast {
             kind: FittingKind::Helipad,
             point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
             base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+        }
+    }
+
+    /// An apron with room for ten aeroplanes.
+    fn apron(&self) -> PavedArea {
+        let ((west, east), (south, north)) = APRON_M;
+        let corners = [(west, south), (east, south), (east, north), (west, north)];
+        let outline = corners.map(|(east_m, north_m)| {
+            let at = self.place(east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(north_m) as f32,
+            }
+        });
+        PavedArea {
+            kind: PavedKind::Apron,
+            outline: outline.to_vec(),
         }
     }
 
@@ -1240,6 +1260,9 @@ impl Coast {
                 things
                     .standing
                     .extend((1..=self.helipads).map(|number| self.helipad(number)));
+                things
+                    .areas
+                    .extend((self.helipads > 0).then(|| self.apron()));
             }
             if self.tram_tracks
                 && id
@@ -1355,6 +1378,8 @@ struct Shared {
     animals: (usize, usize),
     /// How many helicopters with a still rotor are drawn.
     helicopters: usize,
+    /// How many aeroplanes on wheels are drawn.
+    planes: usize,
     /// How many people are drawn at the bars, the helm or the tiller.
     riders: usize,
     /// Where every dog drawn is.
@@ -1482,6 +1507,7 @@ impl ClientModule for Scripted {
                 .count()
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.planes = drawn_as(StandIn::Plane);
         shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
         shared.dogs = context
@@ -1768,6 +1794,11 @@ impl Session {
     /// How many helicopters with a still rotor the client drew last.
     fn helicopters(&self) -> usize {
         lock(&self.shared).helicopters
+    }
+
+    /// How many aeroplanes on wheels the client drew last.
+    fn planes(&self) -> usize {
+        lock(&self.shared).planes
     }
 
     /// How many birds and how many dolphins the client is shown.

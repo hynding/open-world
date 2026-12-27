@@ -1721,10 +1721,7 @@ impl BuiltLayer {
         let Some((id, drawn, _)) = held else {
             return Vec::new();
         };
-        let is_laid =
-            |area: &&PavedArea| (kind == WayKind::Airfield) == area.kind.is_of_an_airfield();
-        let areas: Vec<PavedArea> = drawn.areas.iter().filter(is_laid).cloned().collect();
-        if kind != WayKind::ToADoor && areas.is_empty() {
+        if kind != WayKind::ToADoor && drawn.areas.is_empty() {
             return Vec::new();
         }
         let (buildings, places) = (&drawn.buildings, &drawn.places);
@@ -1732,9 +1729,9 @@ impl BuiltLayer {
         if kind == WayKind::ToADoor {
             return paved_ways(&tile);
         }
-        tile.areas = areas;
+        tile.areas = drawn.areas.to_vec();
         tile.trees = drawn.trees.to_vec();
-        paved_areas(&tile)
+        paved_areas(&tile, kind)
     }
 
     /// The feet of the trees that stand within some metres of an eye.

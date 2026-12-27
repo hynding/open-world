@@ -43,7 +43,7 @@ pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
-pub use car_park::paved_areas;
+pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use display::{Goods, add_displays};
 pub use entrance::{HouseDoor, Lift, add_entrances, door_steps, house_doors, lifts};
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};

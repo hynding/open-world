@@ -7,7 +7,7 @@
 //! bays, each with the same number.
 
 use crate::approach::{PavedWay, WayKind};
-use crate::lights::Clear;
+use crate::lights::{Clear, within_of_stretch};
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
 use crate::parking::ParkingPlace;
 use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind};
@@ -67,6 +67,28 @@ const TAXI_YELLOW: [u8; 3] = [214, 170, 44];
 const PAINT: [u8; 3] = [206, 206, 200];
 const ASPHALTS: [[u8; 3]; 3] = [[92, 92, 95], [106, 106, 107], [120, 118, 115]];
 const CONCRETE: [u8; 3] = [170, 167, 158];
+
+/// How far apart aircraft stand on an apron, along a row and from row to row, in metres, how
+/// far round the middle of each has to be clear, and how far that is from any taxiway.
+const STANDS_M: (f64, f64) = (14.0, 24.0);
+const STAND_ROOM_M: f64 = 6.5;
+const OFF_TAXIWAYS_M: f64 = 10.0;
+/// At how many places round a stand it is looked whether that is clear.
+const LOOKS_ROUND: u32 = 8;
+/// The mark on the ground at each: how long it is, how wide its bar is and how wide its lines
+/// are, in metres.
+const STAND_MARK_M: [f64; 3] = [7.0, 3.0, 0.15];
+
+/// A place on an apron where an aircraft stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AircraftStand {
+    /// Where its middle is.
+    pub point: GeoPoint,
+    /// How high the ground is there, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// The compass direction the aircraft faces, in radians.
+    pub heading_rad: f64,
+}
 
 /// A bay, by the middle of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -282,6 +304,37 @@ impl<'a> Laid<'a> {
                     }
                     had_last = has;
                     number = number.saturating_add(1).min(first + NUMBERS_EACH - 1);
+                }
+            }
+        }
+        found
+    }
+
+    /// The middles of the places where aircraft stand on it, with the way each faces, one
+    /// metre long. `is_clear` says of a place whether nothing is there.
+    fn stands(&self, is_clear: &dyn Fn(Plan) -> bool) -> Vec<(Plan, Plan)> {
+        let left = left_of(self.along);
+        let ((from_m, to_m), (low_m, high_m)) = (self.reach(self.along), self.reach(left));
+        let across = ((high_m - low_m) / STANDS_M.1).floor().max(1.0);
+        let row_m = (high_m - low_m) / across;
+        let in_row = ((to_m - from_m) / STANDS_M.0).floor();
+        let mut found = Vec::new();
+        for row in 0..across as u32 {
+            // Two rows at a time face each other over the way between them.
+            let faces = if row.is_multiple_of(2) { 1.0 } else { -1.0 };
+            for index in 0..in_row as u32 {
+                let at = self.plan(
+                    from_m + (f64::from(index) + 0.5) * STANDS_M.0,
+                    low_m + (f64::from(row) + 0.5) * row_m,
+                );
+                let has_room = (0..LOOKS_ROUND).all(|look| {
+                    let turn = f64::from(look) / f64::from(LOOKS_ROUND) * std::f64::consts::TAU;
+                    let (sin, cos) = turn.sin_cos();
+                    let there = (at.0 + sin * STAND_ROOM_M, at.1 + cos * STAND_ROOM_M);
+                    self.outline.holds(there) && is_clear(there)
+                });
+                if has_room {
+                    found.push((at, (left.0 * faces, left.1 * faces)));
                 }
             }
         }
@@ -517,8 +570,78 @@ pub(crate) fn bays_to_park_in(
     places
 }
 
-/// The paving of a tile's car parks and aprons, and the lines painted on it.
-pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
+/// Whether a place is clear for an aircraft to stand: outdoors, and off the roads, the trees,
+/// the taxiways and the helipads of its tile.
+fn is_free_to_stand<'a>(
+    tile: &'a BuiltTile,
+    clear: &'a Clear,
+    frame: &'a LocalFrame,
+) -> impl Fn(Plan) -> bool + 'a {
+    let local = |point: GeoPoint| {
+        let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+        let at = frame.to_local(at.to_ecef());
+        (at.x, -at.z)
+    };
+    let airfield = tile.areas.iter().filter(|a| a.kind.is_of_an_airfield());
+    let edges: Vec<(Plan, Plan)> = airfield
+        .flat_map(|area| {
+            let corners: Vec<Plan> = area.outline.iter().map(|c| local(c.point)).collect();
+            sides(&corners).collect::<Vec<_>>()
+        })
+        .collect();
+    let pads = tile.standing.iter();
+    let pads: Vec<Plan> = pads
+        .filter(|thing| thing.kind == crate::fittings::FittingKind::Helipad)
+        .map(|pad| local(pad.point))
+        .collect();
+    move |at: Plan| {
+        let near = |place: &Plan| {
+            (place.0 - at.0).hypot(place.1 - at.1) < crate::pads::PAD_RADIUS_M + STAND_ROOM_M
+        };
+        clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M)
+            && !pads.iter().any(near)
+            && !edges
+                .iter()
+                .any(|(a, b)| within_of_stretch(at, *a, *b, OFF_TAXIWAYS_M - STAND_ROOM_M))
+    }
+}
+
+/// The places on a tile's aprons where aircraft stand. Everybody who holds the tile comes to
+/// the same ones, in the same order.
+pub fn aircraft_stands(tile: &BuiltTile) -> Vec<AircraftStand> {
+    let mut found = Vec::new();
+    if !tile.areas.iter().any(|area| area.kind == PavedKind::Apron) {
+        return found;
+    }
+    each_area(tile, &mut |_, laid, frame| {
+        if laid.area.kind != PavedKind::Apron {
+            return;
+        }
+        let clear = clear_of(tile, frame);
+        let (height_m, rise) = laid.plane();
+        for (at, faces) in laid.stands(&is_free_to_stand(tile, &clear, frame)) {
+            found.push(AircraftStand {
+                point: point_at(frame, at),
+                base_m: (height_m + dot(rise, at)) as f32,
+                heading_rad: faces.0.atan2(faces.1),
+            });
+        }
+    });
+    found
+}
+
+/// What a tile leaves clear, in the plan of its frame.
+fn clear_of(tile: &BuiltTile, frame: &LocalFrame) -> Clear {
+    Clear::new(tile, &|point: GeoPoint| {
+        let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+        let at = frame.to_local(at.to_ecef());
+        (at.x, -at.z)
+    })
+}
+
+/// The paving of what a tile has of one kind, its car parks and aprons or its runways and
+/// taxiways, and what is painted on it.
+pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
@@ -527,6 +650,9 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
         } else {
             WayKind::CarPark
         };
+        if kind != of {
+            return;
+        }
         let mut lay = |corners: [Plan; 4], color: [u8; 3], over_m: f64| {
             // Going round the way that a drive does, with the clock.
             let [d, c, b, a] = corners;
@@ -560,16 +686,35 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
                 lay(mark, PAINT, RUNWAY_OVER_M.1);
             }
         }
-        if laid.area.kind != PavedKind::CarPark {
+        if kind == WayKind::Airfield {
             return;
         }
-        let clear = clear.get_or_insert_with(|| {
-            Clear::new(tile, &|point: GeoPoint| {
-                let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
-                let at = frame.to_local(at.to_ecef());
-                (at.x, -at.z)
-            })
-        });
+        let clear = clear.get_or_insert_with(|| clear_of(tile, frame));
+        if laid.area.kind == PavedKind::Apron {
+            let [long_m, bar_m, line_m] = STAND_MARK_M;
+            for (at, faces) in laid.stands(&is_free_to_stand(tile, clear, frame)) {
+                let right = (faces.1, -faces.0);
+                let mut mark = |ahead_m: (f64, f64), half_m: f64| {
+                    let corner = |aside_m: f64, ahead_m: f64| {
+                        (
+                            at.0 + right.0 * aside_m + faces.0 * ahead_m,
+                            at.1 + right.1 * aside_m + faces.1 * ahead_m,
+                        )
+                    };
+                    let corners = [
+                        corner(-half_m, ahead_m.0),
+                        corner(half_m, ahead_m.0),
+                        corner(half_m, ahead_m.1),
+                        corner(-half_m, ahead_m.1),
+                    ];
+                    lay(corners, TAXI_YELLOW, PAINT_OVER_M);
+                };
+                let front_m = long_m * 0.5;
+                mark((-front_m, front_m), line_m * 0.5);
+                mark((front_m, front_m + line_m), bar_m * 0.5);
+            }
+            return;
+        }
         for bay in laid.bays(first_number(index), &|at| has_room(clear, at)) {
             let right = (bay.inward.1, -bay.inward.0);
             let mut line = |aside_m: f64| {
@@ -617,6 +762,12 @@ mod tests {
             outline: outline.map(corner).to_vec(),
         }];
         tile
+    }
+
+    fn all_paved(tile: &BuiltTile) -> Vec<PavedWay> {
+        let mut paved = paved_areas(tile, WayKind::CarPark);
+        paved.extend(paved_areas(tile, WayKind::Airfield));
+        paved
     }
 
     fn metres(point: GeoPoint) -> Plan {
@@ -685,24 +836,24 @@ mod tests {
     fn the_paving_covers_it_once_and_an_apron_has_no_bays() {
         let tile = with_car_park(PavedKind::Apron);
         assert!(places(&tile).is_empty());
-        let paved = paved_areas(&tile);
+        let paved = all_paved(&tile);
         // With the clock, as drives go.
         let area_m2: f64 = paved
             .iter()
             .map(|way| ow_math::polygon::signed_area_m2(&way.corners.map(metres)))
             .sum();
         assert!((-2_700.0..-2_400.0).contains(&area_m2), "{area_m2}");
-        let painted = paved_areas(&with_car_park(PavedKind::CarPark));
+        let painted = all_paved(&with_car_park(PavedKind::CarPark));
         let lines = painted.iter().filter(|way| way.color == PAINT).count();
         // One line more than there are bays in each row.
         assert_eq!(lines, 4 * 24);
         assert!(lines > paved.len());
         let mut coarse = tile;
         coarse.id = coarse.id.parent().unwrap();
-        assert!(paved_areas(&coarse).is_empty());
+        assert!(all_paved(&coarse).is_empty());
         // A runway shows from afar.
         coarse.areas[0].kind = PavedKind::Runway;
-        assert!(!paved_areas(&coarse).is_empty());
+        assert!(!all_paved(&coarse).is_empty());
     }
 
     #[test]
@@ -711,12 +862,32 @@ mod tests {
         let painted = |kind, paint: [u8; 3]| {
             let mut tile = with_car_park(kind);
             tile.areas[0].outline.rotate_left(1);
-            let paved = paved_areas(&tile);
+            let paved = all_paved(&tile);
             paved.into_iter().filter(|way| way.color == paint).count()
         };
         assert_eq!(painted(PavedKind::Runway, PAINT), 1);
         assert_eq!(painted(PavedKind::RunwayEnd, PAINT), 12);
         assert_eq!(painted(PavedKind::Taxiway, TAXI_YELLOW), 1);
         assert_eq!(painted(PavedKind::Apron, PAINT), 0);
+    }
+
+    #[test]
+    fn aircraft_stand_in_rows_on_an_apron_clear_of_its_taxiway() {
+        let mut tile = with_car_park(PavedKind::Apron);
+        let stands = aircraft_stands(&tile);
+        assert_eq!(stands.len(), 4, "{stands:?}");
+        for stand in &stands {
+            let (east_m, north_m) = metres(stand.point);
+            assert!((106.0..154.0).contains(&east_m) && (26.0..54.0).contains(&north_m));
+            assert!(stand.heading_rad.cos().abs() > 0.99);
+        }
+        assert_eq!(aircraft_stands(&with_car_park(PavedKind::CarPark)), []);
+        // A taxiway along its east side takes the last one away.
+        let mut taxiway = with_car_park(PavedKind::Taxiway).areas.remove(0);
+        for corner in &mut taxiway.outline {
+            corner.point.longitude_deg += 55.0 / 92_300.0;
+        }
+        tile.areas.push(taxiway);
+        assert_eq!(aircraft_stands(&tile).len(), 3);
     }
 }

@@ -1,6 +1,6 @@
-//! Helicopters that stand on the map's helipads.
+//! Helicopters that stand on the map's helipads, and aeroplanes on its aprons.
 //!
-//! Which pads have one is worked out from where they are, so everybody finds
+//! Which places have one is worked out from where they are, so everybody finds
 //! the same ones. One is put out when a player comes near its pad, and taken
 //! back once everybody has gone and it still stands there.
 
@@ -8,19 +8,31 @@ use super::PlayServer;
 use super::craft::{Craft, CraftUnit};
 use super::traffic::tile_seed;
 use crate::ServerContext;
-use ow_built::FittingKind;
+use ow_built::{FittingKind, aircraft_stands};
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng};
+use ow_session::Appearance;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The share of the pads that have a helicopter on them.
 const TAKEN_SHARE: f64 = 0.4;
+/// The share of the stands on aprons that have an aeroplane on them.
+const STANDS_TAKEN_SHARE: f64 = 0.55;
+/// The colours of those, linear.
+const PLANE_COLORS: [[f32; 3]; 5] = [
+    [0.86, 0.86, 0.82],
+    [0.72, 0.1, 0.08],
+    [0.1, 0.22, 0.5],
+    [0.82, 0.68, 0.3],
+    [0.3, 0.42, 0.36],
+];
 /// How near a player comes before one is put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 450.0;
 /// How far everybody has gone before it is taken back, in metres.
 const TAKEN_BACK_BEYOND_M: f64 = 650.0;
-/// The most that stand on pads at once.
+/// The most that stand on pads at once, and on aprons.
 const MOST: usize = 8;
+const MOST_ON_APRONS: usize = 12;
 /// How often pads are looked at, in ticks.
 const LOOKED_AT_EVERY_TICKS: u64 = 30;
 /// How far from its pad a helicopter counts as gone, in metres.
@@ -29,35 +41,38 @@ const LEFT_PAD_M: f64 = 1.0;
 /// put out there, in metres.
 const PAD_CLEAR_M: f64 = 11.0;
 
-/// A pad by its tile and its place in the tile's list.
-type PadId = (TileId, usize);
+/// A pad or a stand on an apron, by its tile, whether it is a stand, and its place in the
+/// tile's list of those.
+type PadId = (TileId, bool, usize);
 
-/// A pad with a helicopter of its own.
+/// A pad with a helicopter of its own, or a stand with an aeroplane.
 #[derive(Debug, Clone, Copy)]
 struct Pad {
     /// Where it is, in Earth-centred metres.
     at: DVec3,
     place: Geodetic,
     heading_rad: f64,
+    /// The colour of the aeroplane on it. A helicopter has its own.
+    plane_rgb: Option<[f32; 3]>,
 }
 
 /// The pads near the players.
 #[derive(Default)]
 pub(super) struct Pads {
     settled: BTreeSet<TileId>,
-    /// The pads that have a helicopter.
+    /// The pads that have a helicopter and the stands that have an aeroplane.
     known: BTreeMap<PadId, Pad>,
     /// Where every pad is, in Earth-centred metres.
     places: BTreeMap<PadId, DVec3>,
-    /// Where the helicopters that were put out stood. Those that players
+    /// Where those that were put out stood. Those that players
     /// took are not put out again.
     out: BTreeMap<PadId, DVec3>,
     ticks: u64,
 }
 
 impl Pads {
-    /// Whether a helicopter at `at`, in Earth-centred metres, is one that
-    /// was put out on a pad and still stands there.
+    /// Whether an aircraft at `at`, in Earth-centred metres, is one that
+    /// was put out on a pad or an apron and still stands there.
     pub(super) fn put_out_at(&self, at: DVec3) -> bool {
         self.out
             .values()
@@ -78,8 +93,8 @@ impl PlayServer {
         if here == self.pads.settled {
             return;
         }
-        self.pads.known.retain(|(tile, _), _| here.contains(tile));
-        self.pads.places.retain(|(tile, _), _| here.contains(tile));
+        self.pads.known.retain(|(tile, ..), _| here.contains(tile));
+        self.pads.places.retain(|(tile, ..), _| here.contains(tile));
         for tile in self.ground.built_tiles() {
             if self.pads.settled.contains(&tile.id) {
                 continue;
@@ -93,17 +108,41 @@ impl PlayServer {
                     thing.point.longitude_deg,
                     f64::from(thing.base_m),
                 );
-                self.pads.places.insert((tile.id, index), place.to_ecef());
+                self.pads
+                    .places
+                    .insert((tile.id, false, index), place.to_ecef());
                 let mut rng = SeededRng::new(tile_seed(tile.id) ^ (index as u64 + 1));
                 if rng.next_f64() >= TAKEN_SHARE {
                     continue;
                 }
                 self.pads.known.insert(
-                    (tile.id, index),
+                    (tile.id, false, index),
                     Pad {
                         at: place.to_ecef(),
                         place,
                         heading_rad: rng.range(0.0, std::f64::consts::TAU),
+                        plane_rgb: None,
+                    },
+                );
+            }
+            for (index, stand) in aircraft_stands(tile).into_iter().enumerate() {
+                let mut rng = SeededRng::new(tile_seed(tile.id) ^ ((index as u64 + 1) << 20));
+                if rng.next_f64() >= STANDS_TAKEN_SHARE {
+                    continue;
+                }
+                let place = Geodetic::from_degrees(
+                    stand.point.latitude_deg,
+                    stand.point.longitude_deg,
+                    f64::from(stand.base_m),
+                );
+                let plane_rgb = PLANE_COLORS.get(rng.index(PLANE_COLORS.len())).copied();
+                self.pads.known.insert(
+                    (tile.id, true, index),
+                    Pad {
+                        at: place.to_ecef(),
+                        place,
+                        heading_rad: stand.heading_rad,
+                        plane_rgb,
                     },
                 );
             }
@@ -111,13 +150,11 @@ impl PlayServer {
         self.pads.settled = here;
     }
 
-    /// Puts helicopters on the pads the players come near, and takes back
-    /// those that everybody has left.
+    /// Puts helicopters on the pads and aeroplanes on the aprons that the players come near,
+    /// and takes back those that everybody has left.
     pub(super) fn step_pads(&mut self, context: &mut ServerContext<'_>) {
         self.pads.ticks += 1;
-        if !self.pads.ticks.is_multiple_of(LOOKED_AT_EVERY_TICKS)
-            || self.gear.helicopter.present < 0.5
-            || self.scenario_brings_its_own()
+        if !self.pads.ticks.is_multiple_of(LOOKED_AT_EVERY_TICKS) || self.scenario_brings_its_own()
         {
             return;
         }
@@ -139,7 +176,11 @@ impl PlayServer {
         for (id, at) in gone {
             let stands = |unit: &CraftUnit| {
                 unit.rider.is_none()
-                    && matches!(unit.craft, Craft::Helicopter { wrecked: false, .. })
+                    && matches!(
+                        unit.craft,
+                        Craft::Helicopter { wrecked: false, .. }
+                            | Craft::Plane { wrecked: false, .. }
+                    )
                     && unit.place.to_ecef().distance(at) < LEFT_PAD_M
             };
             if let Some(index) = self.crafts.iter().position(stands) {
@@ -147,12 +188,13 @@ impl PlayServer {
                 self.pads.out.remove(&id);
             }
         }
-        let stands_m = self.gear.helicopter.gear_height_m;
+        let has_helicopters = self.gear.helicopter.present >= 0.5;
         let mut wanted: Vec<(f64, PadId, Pad)> = self
             .pads
             .known
             .iter()
             .filter(|(id, _)| !self.pads.out.contains_key(id))
+            .filter(|(id, _)| id.1 || has_helicopters)
             .map(|(id, pad)| (nearest_m(pad.at), *id, *pad))
             .filter(|(away_m, ..)| *away_m < PUT_OUT_WITHIN_M)
             .collect();
@@ -164,14 +206,48 @@ impl PlayServer {
                 .all(|unit| unit.place.to_ecef().distance(at) > PAD_CLEAR_M)
         };
         wanted.retain(|(_, _, pad)| is_free(pad.at));
-        let room = MOST.saturating_sub(self.pads.out.len());
-        for (_, id, pad) in wanted.into_iter().take(room) {
+        let stand = |on_aprons: bool| {
+            let out = self.pads.out.keys();
+            out.filter(|id| id.1 == on_aprons).count()
+        };
+        let mut room = [
+            MOST.saturating_sub(stand(false)),
+            MOST_ON_APRONS.saturating_sub(stand(true)),
+        ];
+        wanted.retain(|(_, id, _)| {
+            let room = &mut room[usize::from(id.1)];
+            let has_room = *room > 0;
+            *room = room.saturating_sub(1);
+            has_room
+        });
+        for (_, id, pad) in wanted {
+            let (latitude, longitude) = (pad.place.latitude_rad, pad.place.longitude_rad);
+            let (craft, stands_m, ground_m) = if pad.plane_rgb.is_some() {
+                let stands_m = self.gear.plane_on(false).gear_height_m;
+                let Some(ground_m) = self.ground.height_m(latitude, longitude) else {
+                    continue;
+                };
+                let height_m = ground_m + stands_m;
+                let craft = Craft::parked_plane(height_m, pad.heading_rad);
+                (craft, stands_m, ground_m)
+            } else {
+                let stands_m = self.gear.helicopter.gear_height_m;
+                let height_m = pad.place.height_m + stands_m;
+                let craft = Craft::parked_helicopter(height_m, pad.heading_rad);
+                (craft, stands_m, pad.place.height_m)
+            };
             let place = Geodetic {
-                height_m: pad.place.height_m + stands_m,
+                height_m: ground_m + stands_m,
                 ..pad.place
             };
-            let craft = Craft::parked_helicopter(place.height_m, pad.heading_rad);
-            self.add_craft(context, craft, place, pad.heading_rad);
+            let index = self.add_craft(context, craft, place, pad.heading_rad);
+            let entity = self.crafts.get(index).map(|unit| unit.entity);
+            if let (Some(rgb), Some(entity)) = (pad.plane_rgb, entity)
+                && let Some(Appearance::Figure { color, .. }) =
+                    context.world.get_mut::<Appearance>(entity)
+            {
+                *color = super::opaque(rgb);
+            }
             self.pads.out.insert(id, place.to_ecef());
         }
     }

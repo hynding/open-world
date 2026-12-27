@@ -26,6 +26,8 @@ const HANGAR_NORTH_M: f64 = 60.0;
 pub struct HelicopterReport {
     /// How many of the helipads near by had a helicopter.
     pub on_pads: usize,
+    /// How many aeroplanes stood on the apron near by, which has room for ten.
+    pub on_apron: usize,
     /// How long it took from getting in to being off the ground, in seconds.
     pub lifted_after_s: f64,
     /// How far it drifted in five seconds with hands off, in metres.
@@ -83,6 +85,11 @@ pub fn check_helicopter(
     let on_pads = session.helicopters().saturating_sub(1);
     expect((1..HELIPADS as usize).contains(&on_pads), || {
         format!("{on_pads} of {HELIPADS} helipads have a helicopter")
+    })?;
+    // One more stands by the start.
+    let on_apron = session.planes().saturating_sub(1);
+    expect((2..10).contains(&on_apron), || {
+        format!("{on_apron} aeroplanes stand on the apron")
     })?;
     let mut lifted_after_s = 0.0;
     while session.run("running the rotor up", 0.25)?.above_m < 0.2 {
@@ -152,6 +159,7 @@ pub fn check_helicopter(
     }
     Ok(HelicopterReport {
         on_pads,
+        on_apron,
         lifted_after_s,
         drifted_m,
         speed_m_s: fast.speed_m_s,

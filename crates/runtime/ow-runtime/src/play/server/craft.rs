@@ -617,6 +617,23 @@ impl Craft {
 }
 
 impl Craft {
+    /// An aeroplane standing on its wheels with its balance point `height_m` metres up.
+    pub(super) fn parked_plane(height_m: f64, heading_rad: f64) -> Self {
+        Self::Plane {
+            flyer: Flyer {
+                position: DVec3::new(0.0, height_m, 0.0),
+                velocity: DVec3::ZERO,
+                heading_rad,
+                pitch_rad: 0.0,
+                bank_rad: 0.0,
+            },
+            floats: false,
+            throttle: 0.0,
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
     /// A helicopter standing with its rotor still and its balance point
     /// `height_m` metres up.
     pub(super) fn parked_helicopter(height_m: f64, heading_rad: f64) -> Self {
@@ -1059,22 +1076,9 @@ impl PlayServer {
                         at.longitude_rad,
                         height + rules.gear_height_m,
                     );
-                    let flyer = Flyer {
-                        position: DVec3::new(0.0, place.height_m, 0.0),
-                        velocity: DVec3::ZERO,
-                        heading_rad: heading,
-                        pitch_rad: 0.0,
-                        bank_rad: 0.0,
-                    };
                     self.add_craft(
                         context,
-                        Craft::Plane {
-                            flyer,
-                            floats: false,
-                            throttle: 0.0,
-                            on_ground: true,
-                            wrecked: false,
-                        },
+                        Craft::parked_plane(place.height_m, heading),
                         place,
                         heading,
                     );
