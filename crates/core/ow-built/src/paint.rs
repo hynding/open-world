@@ -217,6 +217,7 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
         // does not lie across a road.
         RoadKind::Path => strips.push(Strip {
             off_pavements: true,
+            slabs: (PAVED_PATH_M.0..PAVED_PATH_M.1).contains(&(half_m * 2.0)),
             ..Strip::slab(-half_m, half_m, 0.0, PATH_COLOR)
         }),
         // The bed and the sleepers stop at a road that crosses and the rails
@@ -620,6 +621,9 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
 /// Where the first texture coordinate of a pavement starts from, far beyond
 /// where that of anything else in a tile's streets can be.
 pub const PAVED_FROM_U: f32 = 20_000.0;
+/// From how wide to how wide a footpath is laid of slabs, in metres: the strips that streets
+/// for people on foot are made of. Other paths are narrower and cycleways wider.
+const PAVED_PATH_M: (f64, f64) = (2.05, 4.0);
 /// How long a slab of a pavement is, in metres.
 pub const SLAB_M: f32 = 1.5;
 
@@ -913,6 +917,18 @@ mod tests {
             longest = longest.max(uv[0] - PAVED_FROM_U);
         }
         assert!(longest > SLAB_M * 10.0, "{longest}");
+    }
+
+    #[test]
+    fn a_strip_of_a_street_for_people_on_foot_is_laid_of_slabs_and_a_footpath_is_not() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Path;
+        for (width_m, has_slabs) in [(2.0, false), (2.8, true), (4.3, false)] {
+            tile.roads[0].width_m = width_m;
+            let mesh = streets_mesh(&tile, &[]);
+            let is_paved = mesh.uvs.iter().any(|uv| uv[0] >= PAVED_FROM_U);
+            assert_eq!(is_paved, has_slabs, "{width_m}");
+        }
     }
 
     #[test]
