@@ -150,6 +150,11 @@ impl LandmarkLayer {
         }
     }
 
+    /// The landmarks there are.
+    pub(crate) fn placed(&self) -> impl Iterator<Item = &PlacedLandmark> {
+        self.landmarks.iter()
+    }
+
     /// Where the middle of each train that runs was last drawn, in
     /// Earth-centred metres.
     pub(crate) fn trains(&self) -> impl Iterator<Item = DVec3> {
@@ -506,6 +511,7 @@ mod tests {
                 door: Vec3::ZERO,
             })],
             rooms: Vec::new(),
+            flags: Vec::new(),
         })
     }
 

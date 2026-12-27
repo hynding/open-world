@@ -17,6 +17,7 @@ mod drive_help;
 mod dust;
 mod escalators;
 mod fireball;
+mod flags;
 mod flames;
 mod flora;
 mod glow;

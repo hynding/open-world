@@ -89,6 +89,30 @@ pub struct LandmarkModel {
     pub rides: Vec<Ride>,
     /// The rooms people can walk into.
     pub rooms: Vec<Room>,
+    /// The flags that fly from its poles.
+    pub flags: Vec<Flag>,
+}
+
+/// What a flag looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagKind {
+    /// The lifeguards': green, yellow or red by how high the surf is, by day.
+    Surf,
+    /// The country's.
+    Country,
+}
+
+/// A flag on a pole of a landmark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flag {
+    /// Where its upper corner is held, by the landmark's own axes, in metres.
+    pub at: Vec3,
+    /// How long it is from the pole to its free end, in metres.
+    pub long_m: f32,
+    /// How high it is along the pole, in metres.
+    pub high_m: f32,
+    /// What it looks like.
+    pub kind: FlagKind,
 }
 
 impl LandmarkModel {
@@ -225,6 +249,7 @@ mod tests {
                 .unwrap(),
             rides: Vec::new(),
             rooms: Vec::new(),
+            flags: Vec::new(),
         };
         let pieces = model.pieces();
         assert_eq!(pieces[1].center, Vec3::new(3.0, 1.0, 0.0));

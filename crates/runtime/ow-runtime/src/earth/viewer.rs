@@ -6,6 +6,7 @@ use crate::earth::deep;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now};
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
+use crate::earth::flags::{Air, FlagLayer};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
@@ -268,6 +269,7 @@ pub struct EarthViewer {
     marks: MarkLayer,
     puddles: PuddleLayer,
     kelp: KelpLayer,
+    flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
     hoses: HoseLayer,
@@ -573,6 +575,7 @@ impl EarthViewer {
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
+            flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
@@ -1588,17 +1591,23 @@ impl EarthViewer {
             .update(context.ports, self.sky.time(), light, looks);
     }
 
-    /// How the sea is at the moment drawn: the server's when playing, and
-    /// that of a light breeze, on the viewer's own clock, when not.
-    fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
-        self.sea_seconds += context.elapsed_seconds;
-        let (east_m_s, north_m_s) = self.sky.weather().map_or(
+    /// How the wind blows some way up, in metres per second east and north: the sea breeze
+    /// where no weather is known.
+    fn wind_m_s(&self) -> (f64, f64) {
+        self.sky.weather().map_or(
             (
                 SEA_BREEZE_TOWARD_RAD.sin() * SEA_BREEZE_M_S,
                 SEA_BREEZE_TOWARD_RAD.cos() * SEA_BREEZE_M_S,
             ),
             |weather| weather.wind_at_height_m_s(WIND_AT_M),
-        );
+        )
+    }
+
+    /// How the sea is at the moment drawn: the server's when playing, and
+    /// that of a light breeze, on the viewer's own clock, when not.
+    fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
+        self.sea_seconds += context.elapsed_seconds;
+        let (east_m_s, north_m_s) = self.wind_m_s();
         let wind_m_s = east_m_s.hypot(north_m_s);
         let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
@@ -2343,6 +2352,16 @@ impl ClientModule for EarthViewer {
                 powered: power,
             },
         );
+        let air = Air {
+            wind_m_s: self.wind_m_s(),
+            waves_m: context.status.map_or(0.0, |status| status.wave_height_m),
+            sun_rad: by_light_rad as f32,
+            seconds: self.viewed_seconds,
+        };
+        self.flags
+            .update(context.ports, eye, self.landmarks.placed(), &air);
+        let flying = self.flags.count() as f64;
+        context.ports.telemetry.gauge("flags", flying);
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
