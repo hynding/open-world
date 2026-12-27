@@ -14,6 +14,7 @@ use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
 use crate::plane_mesh::push_plane;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::sky_mesh::{push_canopy, push_suit};
 use crate::slide_mesh::{push_heap, push_hole, push_stone};
 use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
@@ -869,10 +870,16 @@ pub(crate) fn figure_mesh_of(
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
-        StandIn::Flier => {
+        StandIn::Flier | StandIn::Wingsuit => {
             // Lying flat, head toward -Z: `l` is head to toe, `h` the depth
             // of the body, `w` the arm span. The origin is under the belly.
-            body_mesh(&mut mesh, l, -l * 0.5, color, looks, &Pose::of(kind));
+            let (pose, foot) = (Pose::of(kind), -l * 0.5);
+            if kind == StandIn::Wingsuit {
+                let lift = body_mesh(&mut mesh, l, foot, color, looks.in_suit(), &pose);
+                push_suit(&mut mesh, l, foot + lift, color, &pose);
+            } else {
+                body_mesh(&mut mesh, l, foot, color, looks, &pose);
+            }
             // Tipped forward onto the belly.
             let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
             for part in mesh.positions.iter_mut().chain(&mut mesh.normals) {
@@ -1239,23 +1246,15 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::Parachutist => {
-            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
-            // The canopy, three and a bit body heights up, and two risers.
-            const CANOPY: [f32; 4] = [0.95, 0.42, 0.08, 1.0];
-            push_box(
+            body_mesh(
                 &mut mesh,
-                Vec3::new(0.0, floor + h * 3.2, 0.0),
-                Vec3::new(h * 3.0, h * 0.14, h * 1.3),
-                CANOPY,
+                h,
+                floor,
+                color,
+                looks.in_helmet(true),
+                &Pose::of(kind),
             );
-            for side in [-1.0, 1.0] {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(side * w * 0.5, floor + h * 2.0, 0.0),
-                    Vec3::new(0.03, h * 2.3, 0.03),
-                    DARK,
-                );
-            }
+            push_canopy(&mut mesh, h, floor);
         }
         StandIn::Jetpacker => {
             body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
@@ -1309,6 +1308,7 @@ mod figure_tests {
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
             (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
+            (StandIn::Wingsuit, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),
             (StandIn::Parachutist, Vec3::new(0.5, 1.8, 0.3), 0.0, 3.27),
             (StandIn::Jetpacker, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Bird, Vec3::new(1.4, 0.2, 0.62), 0.0, 1.0),

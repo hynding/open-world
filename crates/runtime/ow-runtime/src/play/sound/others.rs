@@ -556,7 +556,9 @@ fn vehicle(
         }
         StandIn::Jetpacker => hold("engine", Sounding::here(Recipe::Jet)),
         StandIn::Submersible if runs => hold("engine", Sounding::here(Recipe::Thrusters)),
-        StandIn::Flier => hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0)),
+        StandIn::Flier | StandIn::Wingsuit => {
+            hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0))
+        }
         StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
         StandIn::Surfer | StandIn::Dinghy => hold("wash", wash(speed)),
         _ => {}

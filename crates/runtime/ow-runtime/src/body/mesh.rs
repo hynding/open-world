@@ -111,6 +111,7 @@ pub(crate) struct Looks {
     cap: bool,
     shades: bool,
     beard: bool,
+    suit: bool,
 }
 
 impl Looks {
@@ -150,6 +151,7 @@ impl Looks {
             cap: pick(CAP_ONE_IN) == 0,
             shades: pick(SHADES_ONE_IN) == 0,
             beard: pick(BEARD_ONE_IN) == 0 && !long_hair,
+            suit: false,
         }
     }
 
@@ -169,6 +171,17 @@ impl Looks {
     /// The same person with a helmet on, or without.
     pub(crate) fn in_helmet(self, helmet: bool) -> Self {
         Self { helmet, ..self }
+    }
+
+    /// The same person in a helmet and a suit for the air, which covers arms and legs.
+    pub(crate) fn in_suit(self) -> Self {
+        Self {
+            helmet: true,
+            shorts: false,
+            long_sleeves: true,
+            suit: true,
+            ..self
+        }
     }
 
     /// The same person with a guitar, or without.
@@ -208,7 +221,7 @@ impl Looks {
             Cloth::Hair => of(&HAIRS, self.hair),
             Cloth::Helmet => of(&HELMETS, (self.hair + self.trousers) % HELMETS.len() as u8),
             Cloth::Umbrella => of(&UMBRELLAS, self.umbrella / GOES_WITHOUT_ONE_IN),
-            Cloth::Trousers if luminance(shirt) < UNIFORM_BELOW => {
+            Cloth::Trousers if self.suit || luminance(shirt) < UNIFORM_BELOW => {
                 [shirt[0] * 0.7, shirt[1] * 0.7, shirt[2] * 0.7, shirt[3]]
             }
             Cloth::Trousers => of(&TROUSERS, self.trousers),
@@ -953,7 +966,8 @@ fn add(mesh: &mut MeshData, part: &MeshData, at: (Vec3, Quat), scale: Vec3, colo
 }
 
 /// Adds someone `height_m` tall in a pose to a mesh, with their feet at
-/// `floor` metres up.
+/// `floor` metres up. Gives how much higher than the pose says they had to be put for that, in
+/// metres.
 pub(crate) fn body_mesh(
     mesh: &mut MeshData,
     height_m: f32,
@@ -961,7 +975,7 @@ pub(crate) fn body_mesh(
     shirt: [f32; 4],
     looks: Looks,
     pose: &Pose,
-) {
+) -> f32 {
     let begins = mesh.positions.len();
     let looks = looks.dressed_in(shirt);
     let scale = height_m / MADE_FOR_M;
@@ -981,9 +995,11 @@ pub(crate) fn body_mesh(
     // Toes that hang are the lowest there is of someone in the air.
     let own = &mut mesh.positions[begins..];
     let low = own.iter().map(|at| at[1]).fold(f32::MAX, f32::min);
+    let lift = (floor - low).max(0.0);
     for position in own {
-        position[1] += (floor - low).max(0.0);
+        position[1] += lift;
     }
+    lift
 }
 
 /// A trunk by itself, `size` metres large round the origin.

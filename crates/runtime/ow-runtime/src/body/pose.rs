@@ -12,6 +12,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 const HIPS_UP_M: f32 = THIGH_M + SHIN_M + ANKLE_M;
 /// How far from the middle the legs hang, and the arms.
 const HIP_OUT_M: f32 = 0.09;
+/// How far under the elbow a long sleeve ends, in metres.
+const SLEEVE_M: f32 = 0.24;
 const SHOULDER_OUT_M: f32 = 0.182;
 /// How high above the hips the shoulders and the neck are.
 const SHOULDERS_UP_M: f32 = 0.5;
@@ -202,6 +204,12 @@ fn two_bones(ahead_m: f32, down_m: f32, (upper_m, lower_m): (f32, f32), folds: f
 }
 
 impl Pose {
+    /// Where a joint of somebody `height_m` tall is, in metres from the middle between their
+    /// feet.
+    pub(crate) fn place_of(&self, joint: Joint, height_m: f32) -> Vec3 {
+        Frames::of(self).at(joint).0 * (height_m / MADE_FOR_M)
+    }
+
     /// Someone on a motorcycle, on a scooter, or on a bicycle whose pedals have
     /// turned `turns_rad`.
     pub(crate) fn on(mount: Mount, turns_rad: f32) -> Self {
@@ -425,6 +433,19 @@ impl Pose {
                     };
                 }
                 pose.leans_rad = 0.25;
+                pose
+            }
+            StandIn::Wingsuit => {
+                // Arms out and down a little, which spreads the wings under them.
+                let mut pose = stands;
+                for side in &mut pose.sides {
+                    side.hip_rad = -0.03;
+                    side.knee_rad = 0.04;
+                    side.foot_rad = -1.4;
+                    side.shoulder_rad = -0.05;
+                    side.out_rad = 1.05;
+                    side.elbow_rad = 0.04;
+                }
                 pose
             }
             StandIn::Flier => {
@@ -808,6 +829,17 @@ pub(crate) enum Joint {
     Hip(usize),
     Knee(usize),
     Ankle(usize),
+}
+
+/// Where the sleeves of somebody `height_m` tall end, the left one first, in metres from the
+/// middle between their feet.
+pub(crate) fn sleeve_ends(pose: &Pose, height_m: f32) -> [Vec3; 2] {
+    let frames = Frames::of(pose);
+    [0, 1].map(|side| {
+        let (elbow, turned) = frames.at(Joint::Elbow(side));
+        let wrist = elbow + turned.rotate(Vec3::new(0.0, -SLEEVE_M, 0.0));
+        wrist * (height_m / MADE_FOR_M)
+    })
 }
 
 /// Where every joint of a pose is and how what hangs on it is turned.

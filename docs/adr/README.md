@@ -198,3 +198,5 @@ core crate, and any exception to the engineering standards.
 | [0241](0241-blocks-have-cornices-bands-and-balconies.md) | Blocks have cornices, bands and balconies, and balconies can be stood on |
 | [0242](0242-leaves-have-gaps-between-them.md) | A surface may leave out what has little alpha, and crowns of trees have gaps between their leaves |
 | [0243](0243-people-dress-differently.md) | People wear short or long clothes, caps, glasses and beards, by who they are |
+| [0244](0244-shops-show-what-they-sell.md) | Shop windows show goods by the kind of shop, drawn from near only |
+| [0245](0245-a-wingsuit-has-wings.md) | A wingsuit is a figure of its own with wings; play messages are version 56 |

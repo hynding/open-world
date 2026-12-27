@@ -731,6 +731,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Swimming
         | StandIn::Surfer
         | StandIn::Flier
+        | StandIn::Wingsuit
         | StandIn::Parachutist
         | StandIn::Jetpacker => entity.id,
         StandIn::Head

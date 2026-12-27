@@ -241,11 +241,14 @@ pub enum StandIn {
     FallingWater,
     /// A mountain lion, measured as a deer is, with its tail in its length.
     MountainLion,
+    /// Someone who flies in a wingsuit with their arms and legs spread, measured as a flier
+    /// is.
+    Wingsuit,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 78] = [
+    pub const ALL: [Self; 79] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -324,6 +327,7 @@ impl StandIn {
         Self::Bucket,
         Self::FallingWater,
         Self::MountainLion,
+        Self::Wingsuit,
     ];
 }
 

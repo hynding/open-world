@@ -133,7 +133,7 @@ pub fn check_jump(physics: Box<dyn PhysicsPort>) -> Result<JumpReport, String> {
     let low = session.until("gliding down to opening height", 120.0, |m| {
         m.above_m < OPEN_AT_M
     })?;
-    drawn_as(&settled, StandIn::Flier)?;
+    drawn_as(&settled, StandIn::Wingsuit)?;
     let spent_m =
         (settled.speed_m_s.powi(2) - low.speed_m_s.powi(2)) / (2.0 * STANDARD_GRAVITY_M_S2);
     let down = settled.height_m - low.height_m + spent_m;

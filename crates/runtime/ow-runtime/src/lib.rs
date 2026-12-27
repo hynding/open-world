@@ -42,6 +42,7 @@ mod server;
 mod server_board;
 mod settings;
 mod simulation;
+mod sky_mesh;
 mod slide_mesh;
 mod snake_mesh;
 mod stage_mesh;

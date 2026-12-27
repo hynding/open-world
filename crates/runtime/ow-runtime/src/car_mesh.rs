@@ -310,10 +310,20 @@ fn push_sheet(mesh: &mut MeshData, rows: &[Vec<Vec3>], color: [f32; 4]) {
 
 /// Adds a straight post of a few centimetres between two places.
 pub(crate) fn push_post(mesh: &mut MeshData, from: Vec3, to: Vec3, color: [f32; 4]) {
+    push_line(mesh, POST_M, (from, to), color);
+}
+
+/// The same `wide_m` metres thick, from the first place to the second.
+pub(crate) fn push_line(
+    mesh: &mut MeshData,
+    wide_m: f32,
+    (from, to): (Vec3, Vec3),
+    color: [f32; 4],
+) {
     let way = (to - from).normalize_or(Vec3::ZERO);
     let side = if way.x.abs() > 0.7 { Vec3::Z } else { Vec3::X };
-    let across = way.cross(side).normalize_or(Vec3::ZERO) * (POST_M * 0.5);
-    let over = across.cross(way).normalize_or(Vec3::ZERO) * (POST_M * 0.5);
+    let across = way.cross(side).normalize_or(Vec3::ZERO) * (wide_m * 0.5);
+    let over = across.cross(way).normalize_or(Vec3::ZERO) * (wide_m * 0.5);
     let ring = |end: Vec3| {
         [
             end + across + over,

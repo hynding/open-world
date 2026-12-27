@@ -2464,7 +2464,7 @@ impl PlayServer {
                     suit.step(dt, &wing, &wingsuit_controls(&input), wind, density, None);
                     (
                         suit.position,
-                        StandIn::Flier,
+                        StandIn::Wingsuit,
                         (suit.heading_rad, suit.pitch_rad, suit.bank_rad),
                     )
                 }
@@ -2599,8 +2599,8 @@ impl PlayServer {
             let look = Appearance::Figure {
                 kind: figure,
                 size: match figure {
-                    StandIn::Flier => Vec3::new(
-                        if matches!(player.air, Some(Air::Wingsuit(_))) {
+                    StandIn::Flier | StandIn::Wingsuit => Vec3::new(
+                        if figure == StandIn::Wingsuit {
                             1.9
                         } else {
                             1.5
