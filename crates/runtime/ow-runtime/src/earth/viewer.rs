@@ -24,6 +24,7 @@ use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
+use crate::earth::seabed::SeabedLife;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
@@ -276,6 +277,7 @@ pub struct EarthViewer {
     marks: MarkLayer,
     puddles: PuddleLayer,
     kelp: KelpLayer,
+    seabed: SeabedLife,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -587,6 +589,7 @@ impl EarthViewer {
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
+            seabed: SeabedLife::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
             hoses: HoseLayer::default(),
@@ -2257,8 +2260,11 @@ impl ClientModule for EarthViewer {
             );
             self.kelp
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
+            let now = (sea.seconds, self.sea_level_m);
+            self.seabed.update(context.ports, eye, now, &ground_m);
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
+            telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
         self.beacons

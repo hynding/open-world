@@ -68,7 +68,7 @@ const SALT: u64 = 0x6B65_6C70;
 
 /// The height of the ground at a latitude and longitude in radians, in metres above the
 /// ellipsoid, where it is known.
-type GroundM<'a> = &'a dyn Fn(f64, f64) -> Option<f64>;
+pub(super) type GroundM<'a> = &'a dyn Fn(f64, f64) -> Option<f64>;
 
 /// One plant.
 #[derive(Debug, Clone, Copy)]
@@ -78,7 +78,7 @@ struct Plant {
     seed: u64,
 }
 
-type Drawn = (MeshHandle, InstanceHandle);
+pub(super) type Drawn = (MeshHandle, InstanceHandle);
 
 /// The kelp there is around the eye.
 #[derive(Debug, Default)]
@@ -93,7 +93,7 @@ pub(crate) struct KelpLayer {
 }
 
 /// A generator for a square of a grid.
-fn square_rng(row: i64, column: i64, salt: u64) -> SeededRng {
+pub(super) fn square_rng(row: i64, column: i64, salt: u64) -> SeededRng {
     SeededRng::new(salt ^ (row as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).fork(column as u64)
 }
 
@@ -156,7 +156,12 @@ fn growing(eye: Geodetic, level_m: f64, ground_m: GroundM<'_>) -> Vec<Plant> {
 }
 
 /// Adds a flat four-sided piece, seen from both sides, that faces `normal`.
-fn push_piece(mesh: &mut MeshData, corners: [Vec3; 4], normal: Vec3, colors: [[f32; 4]; 4]) {
+pub(super) fn push_piece(
+    mesh: &mut MeshData,
+    corners: [Vec3; 4],
+    normal: Vec3,
+    colors: [[f32; 4]; 4],
+) {
     let base = mesh.positions.len() as u32;
     for (corner, color) in corners.into_iter().zip(colors) {
         mesh.positions.push(corner.to_array());
@@ -311,7 +316,7 @@ fn push_mat(
     }
 }
 
-fn erase(render: &mut dyn RenderPort, drawn: &mut Option<Drawn>) {
+pub(super) fn erase(render: &mut dyn RenderPort, drawn: &mut Option<Drawn>) {
     if let Some((mesh, instance)) = drawn.take() {
         let _ = render.despawn_instance(instance);
         let _ = render.destroy_mesh(mesh);
@@ -319,7 +324,7 @@ fn erase(render: &mut dyn RenderPort, drawn: &mut Option<Drawn>) {
 }
 
 /// Draws a mesh made in `frame`, if there is anything in it.
-fn show(
+pub(super) fn show(
     render: &mut dyn RenderPort,
     mesh: MeshData,
     material: MaterialHandle,

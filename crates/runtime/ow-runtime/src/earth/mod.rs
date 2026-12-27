@@ -40,6 +40,7 @@ mod pins;
 mod puddles;
 mod rain;
 mod rim;
+mod seabed;
 mod shade;
 mod sky;
 mod small;
