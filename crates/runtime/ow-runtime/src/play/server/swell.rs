@@ -67,7 +67,7 @@ impl PlayServer {
     }
 
     /// One tick of the waves: they follow the wind.
-    pub(super) fn step_swell(&mut self, dt: f64) {
+    pub(super) fn step_swell(&mut self, dt: f64, simulated_seconds: f64) {
         let wind = self.wind_at(WIND_AT_M).length();
         let rules = self.swell.rules;
         let height_m = match self.swell.height_m {
@@ -75,6 +75,8 @@ impl PlayServer {
             None => rules.height_m(wind),
         };
         self.swell.height_m = Some(height_m);
+        self.surges.inflow.waves_m = height_m;
+        self.surges.inflow.seconds = simulated_seconds;
         self.config.ocean.waves = if height_m > 0.0 {
             crate::sea::waves(&self.swell.trains, height_m)
         } else {

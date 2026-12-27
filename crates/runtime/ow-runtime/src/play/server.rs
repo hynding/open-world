@@ -1071,6 +1071,7 @@ impl PlayServer {
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
         let mut current_rules = ow_ocean::CurrentRules::default();
+        let mut rip_rules = ow_ocean::RipRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
@@ -1137,6 +1138,7 @@ impl PlayServer {
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
+            .and_then(|()| rip_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
@@ -1224,7 +1226,13 @@ impl PlayServer {
             trains,
             courts,
             power: power::Power::new(power_rules),
-            surges: surge::Surges::new(surge_rules, tsunami_rules, current_rules),
+            surges: surge::Surges::new(
+                surge_rules,
+                tsunami_rules,
+                current_rules,
+                rip_rules,
+                surf_rules,
+            ),
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
@@ -1318,6 +1326,8 @@ impl PlayServer {
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
             self.surges.inflow.rules.rule_set(),
+            self.surges.inflow.rips.rule_set(),
+            self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
@@ -2414,6 +2424,17 @@ impl PlayServer {
         }
     }
 
+    /// Whether a player swims in a rip current.
+    fn is_pulled_out(&self, player: &Player) -> bool {
+        let level_m = self.config.ocean.level_m();
+        player.character.mode == Mode::Swimming
+            && player.riding.is_none()
+            && self
+                .surges
+                .inflow
+                .pulls_out(player.place, &self.ground, level_m)
+    }
+
     fn prompt(
         &self,
         physics: &dyn PhysicsPort,
@@ -2959,6 +2980,10 @@ impl PlayServer {
                         Some((said, until)) if context.clock.simulated_seconds() < *until => {
                             said.clone()
                         }
+                        _ if self.is_pulled_out(player) => {
+                            "A rip current pulls you out. Swim along the shore to leave it"
+                                .to_owned()
+                        }
                         _ => prompt,
                     }
                 },
@@ -3080,7 +3105,7 @@ impl ServerModule for PlayServer {
         self.step_tide(context.clock.simulated_seconds());
         self.step_grunion(context);
         self.step_eclipses(context);
-        self.step_swell(dt);
+        self.step_swell(dt, context.clock.simulated_seconds());
         self.step_script(context);
         self.step_power(context);
 

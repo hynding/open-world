@@ -13,11 +13,14 @@
 
 use super::PlayServer;
 use crate::play::ground::GroundTiles;
+use crate::sea::sea_map;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
-use ow_ocean::{CurrentRules, Surge, SurgeRules, Tsunami, TsunamiRules};
+use ow_ocean::{
+    CurrentRules, Drift, RipRules, SurfRules, Surge, SurgeRules, Tsunami, TsunamiRules,
+};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape};
 
@@ -101,6 +104,8 @@ impl Surges {
         rules: SurgeRules,
         tsunami_rules: TsunamiRules,
         current_rules: CurrentRules,
+        rips: RipRules,
+        surf: SurfRules,
     ) -> Self {
         Self {
             rules,
@@ -108,6 +113,10 @@ impl Surges {
             inflow: Inflow {
                 rules: current_rules,
                 rises_m_s: 0.0,
+                rips,
+                surf,
+                waves_m: 0.0,
+                seconds: 0.0,
             },
             now: None,
             tsunami_due: None,
@@ -153,12 +162,20 @@ impl Surges {
     }
 }
 
-/// How the water runs over the shore while the sea rises or falls.
+/// How the water runs by the shore: with a sea that rises or falls, and because of the
+/// waves that break there.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Inflow {
     pub(super) rules: CurrentRules,
     /// How fast the sea rises, in metres per second: less than 0 while it falls.
     rises_m_s: f64,
+    pub(super) rips: RipRules,
+    /// Which way the breakers run, and with them how the shore lies.
+    surf: SurfRules,
+    /// How high the waves are, trough to crest, in metres.
+    pub(super) waves_m: f64,
+    /// The time, in seconds of play.
+    pub(super) seconds: f64,
 }
 
 /// How far each way the ground is looked at to tell where the land is, in
@@ -172,7 +189,8 @@ impl Inflow {
     /// How the water at a place runs, in metres per second east and south, with
     /// the sea at `level_m`.
     pub(super) fn at(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> DVec3 {
-        if self.rises_m_s == 0.0 {
+        let drift = self.drift(place, ground, level_m);
+        if self.rises_m_s == 0.0 && drift == Drift::default() {
             return DVec3::ZERO;
         }
         let frame = LocalFrame::at(place);
@@ -196,7 +214,32 @@ impl Inflow {
         let runs_m_s = self
             .rules
             .inflow_m_s(self.rises_m_s, climb, level_m - floor_m);
-        uphill * (runs_m_s / climb)
+        let ashore = uphill * (1.0 / climb);
+        let right = DVec3::new(-ashore.z, 0.0, ashore.x);
+        ashore * (runs_m_s - drift.out_m_s) + right * drift.along_m_s
+    }
+
+    /// What the breaking waves make of the water at a place, with the sea at `level_m`.
+    fn drift(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> Drift {
+        if self.waves_m <= 0.0 || self.rips.enabled < 0.5 {
+            return Drift::default();
+        }
+        let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+        let floor_m = match ground.height_m(latitude_rad, longitude_rad) {
+            // Nor in a pool or a pond.
+            Some(floor_m) if ground.basin_at(latitude_rad, longitude_rad).is_none() => floor_m,
+            _ => return Drift::default(),
+        };
+        let (east_m, north_m) = sea_map(place);
+        let (_, across_m) = self.surf.along_across_m(east_m, north_m);
+        self.rips
+            .drift(across_m, level_m - floor_m, self.waves_m, self.seconds)
+    }
+
+    /// Whether a rip current carries a swimmer at a place out fast enough for them to be
+    /// told, with the sea at `level_m`.
+    pub(super) fn pulls_out(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
+        self.drift(place, ground, level_m).out_m_s >= self.rips.tells_from_m_s
     }
 }
 
