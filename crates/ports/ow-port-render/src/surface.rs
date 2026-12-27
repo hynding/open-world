@@ -185,6 +185,11 @@ pub struct MaterialDesc {
     pub metallic: f32,
     /// 0 for a mirror, 1 for fully rough.
     pub roughness: f32,
+    /// An image whose green channel is multiplied into the roughness, at the
+    /// same texture coordinates as the base colour's: windows are smoother
+    /// than the wall they are in. Its values are linear. A renderer that
+    /// cannot do this gives the whole surface its one roughness.
+    pub roughness_texture: Option<TextureHandle>,
     /// Light the surface gives off, as linear red, green and blue.
     pub emissive: [f32; 3],
     /// An image multiplied into the light given off, at the same texture
@@ -243,6 +248,7 @@ impl Default for MaterialDesc {
             base_color_texture: None,
             metallic: 0.0,
             roughness: 0.8,
+            roughness_texture: None,
             emissive: [0.0, 0.0, 0.0],
             emissive_texture: None,
             unlit: false,

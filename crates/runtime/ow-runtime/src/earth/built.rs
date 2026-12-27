@@ -218,7 +218,7 @@ pub(crate) struct BuiltContent {
     buildings: Option<MaterialHandle>,
     /// The same with the windows lit, and the pictures of both.
     lit_buildings: Option<MaterialHandle>,
-    facade: Option<(TextureHandle, TextureHandle)>,
+    facade: Option<[TextureHandle; 3]>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
     posts: Option<MaterialHandle>,
@@ -616,25 +616,27 @@ fn trees_of(id: TileId, trees: &[Tree], felled: &[(u32, TreeLook)], near: bool) 
 }
 
 impl BuiltContent {
-    /// The pictures of walls: their colour, and the light of their windows.
-    fn facade(
-        &mut self,
-        render: &mut dyn RenderPort,
-    ) -> Result<(TextureHandle, TextureHandle), RenderError> {
+    /// The pictures of walls: their colour, the light of their windows, and how rough
+    /// each place is.
+    fn facade(&mut self, render: &mut dyn RenderPort) -> Result<[TextureHandle; 3], RenderError> {
         if let Some(handles) = self.facade {
             return Ok(handles);
         }
         let pictures = facade_pictures();
-        let mut upload = |pixels: Vec<u8>| {
+        let mut upload = |pixels: Vec<u8>, format: TextureFormat| {
             render.create_texture(TextureData {
                 width: pictures.side_px,
                 height: pictures.side_px,
-                format: TextureFormat::Rgba8Srgb,
+                format,
                 pixels,
                 repeat: true,
             })
         };
-        let handles = (upload(pictures.color)?, upload(pictures.light)?);
+        let handles = [
+            upload(pictures.color, TextureFormat::Rgba8Srgb)?,
+            upload(pictures.light, TextureFormat::Rgba8Srgb)?,
+            upload(pictures.rough, TextureFormat::Rgba8Linear)?,
+        ];
         self.facade = Some(handles);
         Ok(handles)
     }
@@ -644,10 +646,11 @@ impl BuiltContent {
         if let Some(handle) = self.lit_buildings {
             return Ok(handle);
         }
-        let (color, light) = self.facade(render)?;
+        let [color, light, rough] = self.facade(render)?;
         let handle = render.create_material(MaterialDesc {
             base_color_texture: Some(color),
             roughness: BUILDING_ROUGHNESS,
+            roughness_texture: Some(rough),
             emissive: WINDOW_CD_M2,
             emissive_texture: Some(light),
             ..MaterialDesc::default()
@@ -662,16 +665,18 @@ impl BuiltContent {
         part: Part,
     ) -> Result<MaterialHandle, RenderError> {
         let walls = match part {
-            Part::Buildings => Some(self.facade(render)?.0),
+            Part::Buildings => Some(self.facade(render)?),
             _ => None,
         };
+        let picture = |number: usize| walls.and_then(|walls| walls.get(number).copied());
         let road = road_look(self.wet);
         let (slot, desc) = match part {
             Part::Buildings => (
                 &mut self.buildings,
                 MaterialDesc {
-                    base_color_texture: walls,
+                    base_color_texture: picture(0),
                     roughness: BUILDING_ROUGHNESS,
+                    roughness_texture: picture(2),
                     ..MaterialDesc::default()
                 },
             ),

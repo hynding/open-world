@@ -41,6 +41,9 @@ const SILL_KEEPS: u8 = 205;
 const GLASS: [u8; 3] = [58, 70, 84];
 /// How much brighter a pane is at its top, where it shows more of the sky.
 const SKY_IN_GLASS: f64 = 46.0;
+/// How rough glass is beside a wall, from 0 to 1, and a blind behind glass.
+const GLASS_KEEPS: f64 = 0.12;
+const BLIND_KEEPS: f64 = 0.3;
 /// The colour of a blind, as sRGB.
 const BLIND: [u8; 3] = [186, 180, 166];
 /// The share of windows with a blind, and with a bar down the middle.
@@ -168,6 +171,9 @@ pub struct FacadePictures {
     pub color: Vec<u8>,
     /// What the windows give off at night, as sRGB; black elsewhere.
     pub light: Vec<u8>,
+    /// How rough each place is beside the wall, in its green channel and
+    /// linear: glass is smooth.
+    pub rough: Vec<u8>,
 }
 
 /// One window of the picture.
@@ -212,6 +218,7 @@ pub fn facade_pictures() -> FacadePictures {
     let side_px = ALL_CELLS * CELL_PX;
     let mut color = Vec::with_capacity((side_px * side_px * 4) as usize);
     let mut light = Vec::with_capacity((side_px * side_px * 4) as usize);
+    let mut rough = Vec::with_capacity((side_px * side_px * 4) as usize);
     for y in 0..side_px {
         for x in 0..side_px {
             let (across, down) = (x / CELL_PX, y / CELL_PX);
@@ -219,29 +226,41 @@ pub fn facade_pictures() -> FacadePictures {
             let number = down / FACADE_CELLS * KINDS_ABREAST + across / FACADE_CELLS;
             let front = Front::ALL.get(number as usize).copied();
             let (x, y) = (x % CELL_PX, y % CELL_PX);
-            let (own, given) = windows
-                .get(cell as usize)
-                .map_or(([255; 3], [0; 3]), |window| match front {
-                    Some(Front::Boards) => boards(window, x, y),
-                    Some(Front::Glass) => glass(window, x, y),
-                    Some(Front::Brick) => brick(window, x, y),
-                    _ => pixel(window, x, y),
-                });
+            let (own, given, keeps) =
+                windows
+                    .get(cell as usize)
+                    .map_or(matt([255; 3]), |window| match front {
+                        Some(Front::Boards) => boards(window, x, y),
+                        Some(Front::Glass) => glass(window, x, y),
+                        Some(Front::Brick) => brick(window, x, y),
+                        _ => pixel(window, x, y),
+                    });
             color.extend(own);
             color.push(255);
             light.extend(given);
             light.push(255);
+            rough.extend([255, keeps, 0, 255]);
         }
     }
     FacadePictures {
         side_px,
         color,
         light,
+        rough,
     }
 }
 
+/// One pixel of the pictures: its colour, the light it gives off, and how
+/// rough it is beside a wall, of 255.
+type Dot = ([u8; 3], [u8; 3], u8);
+
+/// A pixel that is neither glass nor lit.
+fn matt(own: [u8; 3]) -> Dot {
+    (own, [0; 3], 255)
+}
+
 /// What a pane shows a share of the way down it, and the light it gives off.
-fn pane(window: &Window, down: f64) -> ([u8; 3], [u8; 3]) {
+fn pane(window: &Window, down: f64) -> Dot {
     let covered = down < window.blind;
     let own = if covered {
         BLIND
@@ -250,7 +269,12 @@ fn pane(window: &Window, down: f64) -> ([u8; 3], [u8; 3]) {
     };
     // A blind lets through some of the light behind it.
     let shines = window.lit * if covered { 0.55 } else { 1.0 };
-    (own, ROOM_LIGHT.map(|channel| (channel * shines) as u8))
+    let rough = if covered { BLIND_KEEPS } else { GLASS_KEEPS };
+    (
+        own,
+        ROOM_LIGHT.map(|channel| (channel * shines) as u8),
+        (255.0 * rough) as u8,
+    )
 }
 
 /// How far a pixel is from the middle of a bay, and down from the top of a
@@ -264,17 +288,17 @@ fn in_window(x: u32, y: u32, half: u32, (top, foot): (u32, u32)) -> Option<(u32,
 
 /// A pixel of a front of boards: the lines between them, and a small window
 /// with a white frame in some bays.
-fn boards(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
+fn boards(window: &Window, x: u32, y: u32) -> Dot {
     if !window.is_blank {
         if let Some((aside, down)) = in_window(x, y, 12, (18, 44)) {
             // A cross in the middle.
             if aside < 1 || (down - 0.5).abs() < 0.03 {
-                return ([255; 3], [0; 3]);
+                return matt([255; 3]);
             }
             return pane(window, down);
         }
         if in_window(x, y, 15, (15, 47)).is_some() {
-            return ([255; 3], [0; 3]);
+            return matt([255; 3]);
         }
     }
     // The foot of each board stands out and shades the top of the next.
@@ -283,44 +307,43 @@ fn boards(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
         1 => 222,
         _ => 230,
     };
-    ([keeps; 3], [0; 3])
+    matt([keeps; 3])
 }
 
 /// A pixel of a front of glass: a band of it with bars between the panes, and
 /// a dark band under it that hides the floor.
-fn glass(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
+fn glass(window: &Window, x: u32, y: u32) -> Dot {
     if !(6..52).contains(&y) {
-        return ([196; 3], [0; 3]);
+        return matt([196; 3]);
     }
     if !(2..CELL_PX - 2).contains(&x) || x.abs_diff(CELL_PX / 2) < 1 || y == 6 || y == 51 {
-        return ([120; 3], [0; 3]);
+        return matt([120; 3]);
     }
     pane(window, f64::from(y - 6) / 46.0)
 }
 
 /// A pixel of a front of brick: courses of it, and a tall window of many
 /// panes with a stone over it.
-fn brick(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
+fn brick(window: &Window, x: u32, y: u32) -> Dot {
     if let Some((aside, down)) = in_window(x, y, 15, (12, 50)) {
         let bar = aside == 0 || aside == 8 || ((down * 4.0).fract() < 0.1 && down > 0.05);
         return if bar {
-            ([70; 3], [0; 3])
+            matt([70; 3])
         } else {
             pane(window, down)
         };
     }
     if in_window(x, y, 18, (6, 12)).is_some() || in_window(x, y, 18, (50, 53)).is_some() {
-        return ([232, 226, 214], [0; 3]);
+        return matt([232, 226, 214]);
     }
     let (across, course) = BRICK_PX;
     let shifted = x + (y / course % 2) * (across / 2);
     let is_joint = y.is_multiple_of(course) || shifted.is_multiple_of(across);
-    (if is_joint { MORTAR } else { BRICK }, [0; 3])
+    matt(if is_joint { MORTAR } else { BRICK })
 }
 
 /// The colour of one pixel of a bay of stucco, and the light it gives off.
-fn pixel(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
-    const NONE: [u8; 3] = [0; 3];
+fn pixel(window: &Window, x: u32, y: u32) -> Dot {
     let (left, right) = PANE_ACROSS_PX;
     let (top, foot) = PANE_DOWN_PX;
     let within = |x: u32, y: u32, by: u32| {
@@ -330,18 +353,18 @@ fn pixel(window: &Window, x: u32, y: u32) -> ([u8; 3], [u8; 3]) {
         let down = f64::from(y - top) / f64::from(foot - top);
         let middle = (left + right) / 2;
         if window.bar && x.abs_diff(middle) < FRAME_PX / 2 + 1 {
-            return ([FRAME_KEEPS; 3], NONE);
+            return matt([FRAME_KEEPS; 3]);
         }
         return pane(window, down);
     }
     if within(x, y, FRAME_PX) {
-        return ([FRAME_KEEPS; 3], NONE);
+        return matt([FRAME_KEEPS; 3]);
     }
     let sill = foot + FRAME_PX..foot + FRAME_PX + SILL_PX;
     if sill.contains(&y) && (left - SILL_PX..right + SILL_PX).contains(&x) {
-        return ([SILL_KEEPS; 3], NONE);
+        return matt([SILL_KEEPS; 3]);
     }
-    ([255; 3], NONE)
+    matt([255; 3])
 }
 
 /// How the picture lies on one wall.
@@ -473,12 +496,14 @@ mod tests {
             let y = (uv[1] * side as f32) as usize;
             picture[(y * side + x) * 4]
         };
+        let rough_at = |uv: [f32; 2]| at(&pictures.rough[1..], uv);
         // Bare wall keeps its colour and gives no light, also next to where
         // it is looked up.
         for step in [-0.002, 0.0, 0.002] {
             let uv = [BARE_WALL_UV[0] + step, BARE_WALL_UV[1]];
             assert_eq!(at(&pictures.color, uv), 255);
             assert_eq!(at(&pictures.light, uv), 0);
+            assert_eq!(rough_at(uv), 255);
         }
         // Every window is darker than the wall, and some are lit.
         let cells = FACADE_CELLS as usize;
@@ -491,6 +516,7 @@ mod tests {
         let lit = (0..cells * cells)
             .filter(|cell| {
                 assert!(at(&pictures.color, middle(*cell)) < 200);
+                assert!(rough_at(middle(*cell)) < 100);
                 at(&pictures.light, middle(*cell)) > 0
             })
             .count();

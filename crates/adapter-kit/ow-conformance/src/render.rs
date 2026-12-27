@@ -192,6 +192,13 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             }),
             "a material whose light names an unknown texture",
         )?;
+        ensure_err(
+            port.create_material(MaterialDesc {
+                roughness_texture: Some(TextureHandle(ghost)),
+                ..MaterialDesc::default()
+            }),
+            "a material whose roughness names an unknown texture",
+        )?;
         let biased = must(
             port.create_material(MaterialDesc {
                 depth_bias_fraction: 0.002,
