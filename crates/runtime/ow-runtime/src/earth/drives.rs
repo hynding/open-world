@@ -1,8 +1,9 @@
 //! The drives to the garages of houses, the paths to their doors, and car parks.
 //!
 //! Where they are comes from the built tiles, and how high from the ground that is drawn, for
-//! they lie along it. The land near the camera is cut into patches about 76 m across, each one
-//! mesh. They are drawn only here and are nothing to anybody else.
+//! they lie along it. The land near the camera is cut into patches, each one mesh: small ones
+//! for the drives and paths, and larger ones that reach farther for car parks. They are drawn
+//! only here and are nothing to anybody else.
 
 use crate::earth::built::BuiltLayer;
 use crate::earth::terrain::TerrainLayer;
@@ -14,11 +15,10 @@ use ow_port_render::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The level of the tiles that are patches.
-const PATCH_LEVEL: u8 = 18;
-/// How far from the camera patches are drawn, in metres, and how many times farther one is
-/// kept.
-const REACH_M: f64 = 130.0;
+/// The level of the tiles that are patches, 76 m and 153 m across, and how far from the camera
+/// they are drawn, in metres: for drives and paths, and for car parks.
+const PATCHES: [(u8, f64); 2] = [(18, 130.0), (17, 420.0)];
+/// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
 /// The coarsest ground they are laid on.
 const GROUND_FROM_LEVEL: u8 = 15;
@@ -35,12 +35,34 @@ struct Patch {
     fineness: (u8, u8),
 }
 
+/// A patch by which of [`PATCHES`] it is one of and its tile.
+type PatchId = (usize, TileId);
+
+/// What lies on the land of a built tile.
+struct Known {
+    ways: Vec<PavedWay>,
+    /// The patches that have some of it.
+    patches: BTreeSet<PatchId>,
+}
+
+/// The patch that a way is in.
+fn patch_of(way: &PavedWay) -> PatchId {
+    let which = usize::from(!way.has_sides);
+    let [first, ..] = way.corners;
+    let (latitude, longitude) = (
+        first.latitude_deg.to_radians(),
+        first.longitude_deg.to_radians(),
+    );
+    let (level, _) = PATCHES[which];
+    (which, TileId::containing(level, latitude, longitude))
+}
+
 /// The drives and paths round the camera.
 #[derive(Default)]
 pub(crate) struct DriveLayer {
     /// Those of each built tile near the camera.
-    known: BTreeMap<TileId, Vec<PavedWay>>,
-    patches: BTreeMap<TileId, Patch>,
+    known: BTreeMap<TileId, Known>,
+    patches: BTreeMap<PatchId, Patch>,
     material: Option<MaterialHandle>,
     waiting: usize,
 }
@@ -143,7 +165,7 @@ impl DriveLayer {
 
     /// The ways of the built tiles near the camera.
     pub(crate) fn ways(&self) -> impl Iterator<Item = &PavedWay> {
-        self.known.values().flatten()
+        self.known.values().flat_map(|known| &known.ways)
     }
 
     /// Runs one frame for an eye at `eye`, in Earth-centred metres.
@@ -158,8 +180,11 @@ impl DriveLayer {
         let above_m = terrain
             .ground_height_m(eye.latitude_rad, eye.longitude_rad)
             .map_or(f64::INFINITY, |ground| (eye.height_m - ground).max(0.0));
-        let near = within(eye, REACH_M * KEEPS);
-        let shown = if above_m < REACH_M {
+        let farthest_m = PATCHES
+            .iter()
+            .fold(0.0, |most: f64, (_, reach_m)| most.max(*reach_m));
+        let near = within(eye, farthest_m * KEEPS);
+        let shown = if above_m < farthest_m {
             built.shown_in(&near)
         } else {
             Vec::new()
@@ -168,25 +193,36 @@ impl DriveLayer {
         // One tile a frame, for a tile has hundreds of houses.
         let unknown = shown.iter().find(|id| !self.known.contains_key(id));
         if let Some(id) = unknown {
-            self.known.insert(*id, built.ways_in(*id));
+            let ways = built.ways_in(*id);
+            let patches = ways.iter().map(patch_of).collect();
+            self.known.insert(*id, Known { ways, patches });
         }
         self.waiting = shown.len() - self.known.len();
 
         let mut kept = BTreeSet::new();
-        let mut next: Option<(f64, TileId, (u8, u8))> = None;
-        let (x0, y0, x1, y1) = TileId::range_covering(PATCH_LEVEL, &near);
-        let patches = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y)));
-        for id in patches.filter_map(|(x, y)| TileId::new(PATCH_LEVEL, x, y)) {
-            let (latitude, longitude) = id.bounds().clamp(eye.latitude_rad, eye.longitude_rad);
+        let mut next: Option<(f64, PatchId, (u8, u8))> = None;
+        let around = PATCHES
+            .iter()
+            .enumerate()
+            .flat_map(|(which, (level, reach_m))| {
+                let (x0, y0, x1, y1) =
+                    TileId::range_covering(*level, &within(eye, reach_m * KEEPS));
+                (y0..=y1)
+                    .flat_map(move |y| (x0..=x1).map(move |x| (x, y)))
+                    .filter_map(move |(x, y)| Some((which, TileId::new(*level, x, y)?, *reach_m)))
+            });
+        for (which, tile, reach_m) in around {
+            let id = (which, tile);
+            let (latitude, longitude) = tile.bounds().clamp(eye.latitude_rad, eye.longitude_rad);
             let east = (longitude - eye.longitude_rad) * eye.latitude_rad.cos();
             let away_m = (latitude - eye.latitude_rad).hypot(east) * MEAN_RADIUS_M;
             let patch = self.patches.get(&id);
-            let reach_m = REACH_M * if patch.is_some() { KEEPS } else { 1.0 };
+            let reach_m = reach_m * if patch.is_some() { KEEPS } else { 1.0 };
             if away_m.hypot(above_m) >= reach_m {
                 continue;
             }
             kept.insert(id);
-            let middle = id.bounds().center();
+            let middle = tile.bounds().center();
             let level = |of: Option<u8>| of.unwrap_or(0);
             let fineness = (
                 level(terrain.level_at(middle.latitude_rad, middle.longitude_rad)),
@@ -196,16 +232,27 @@ impl DriveLayer {
             if fineness.0 < GROUND_FROM_LEVEL || is_made {
                 continue;
             }
-            self.waiting += 1;
             // The ways of all the tiles that touch it have to be known.
-            let is_known = shown.iter().all(|tile| {
-                self.known.contains_key(tile) || !tile.bounds().intersects(&id.bounds())
-            });
+            let is_known = shown
+                .iter()
+                .all(|on| self.known.contains_key(on) || !on.bounds().intersects(&tile.bounds()));
+            let is_bare = self
+                .known
+                .values()
+                .all(|known| !known.patches.contains(&id));
+            if is_known && is_bare {
+                let held = None;
+                if let Some(old) = self.patches.insert(id, Patch { held, fineness }) {
+                    release(render, &old);
+                }
+                continue;
+            }
+            self.waiting += 1;
             if is_known && next.is_none_or(|(nearest_m, ..)| away_m < nearest_m) {
                 next = Some((away_m, id, fineness));
             }
         }
-        let gone: Vec<TileId> = self.patches.keys().copied().collect();
+        let gone: Vec<PatchId> = self.patches.keys().copied().collect();
         for id in gone.into_iter().filter(|id| !kept.contains(id)) {
             if let Some(patch) = self.patches.remove(&id) {
                 release(render, &patch);
@@ -223,13 +270,13 @@ impl DriveLayer {
     fn make(
         &mut self,
         render: &mut dyn RenderPort,
-        id: TileId,
+        id: PatchId,
         terrain: &TerrainLayer,
     ) -> Option<(MeshHandle, InstanceHandle)> {
         let ground = |at: GeoPoint| {
             terrain.ground_height_m(at.latitude_deg.to_radians(), at.longitude_deg.to_radians())
         };
-        let middle = id.bounds().center();
+        let middle = id.1.bounds().center();
         let frame = LocalFrame::at(Geodetic::new(
             middle.latitude_rad,
             middle.longitude_rad,
@@ -238,15 +285,8 @@ impl DriveLayer {
                 .unwrap_or(0.0),
         ));
         let mut mesh = MeshData::default();
-        for way in self.ways() {
-            let [first, ..] = way.corners;
-            let (latitude, longitude) = (
-                first.latitude_deg.to_radians(),
-                first.longitude_deg.to_radians(),
-            );
-            if TileId::containing(PATCH_LEVEL, latitude, longitude) == id {
-                lay(&mut mesh, &frame, way, &ground);
-            }
+        for way in self.ways().filter(|way| patch_of(way) == id) {
+            lay(&mut mesh, &frame, way, &ground);
         }
         if mesh.indices.is_empty() {
             return None;

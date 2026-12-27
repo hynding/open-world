@@ -360,10 +360,11 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
         let mut lay = |corners: [Plan; 4], color: [u8; 3], over_m: f64| {
-            let [a, b, c, d] = corners;
+            // Going round the way that a drive does, with the clock.
+            let [d, c, b, a] = corners;
             let long_m = |a: Plan, b: Plan| (b.0 - a.0).hypot(b.1 - a.1);
             paved.push(PavedWay {
-                corners: corners.map(|corner| point_at(frame, corner)),
+                corners: [a, b, c, d].map(|corner| point_at(frame, corner)),
                 long_m: long_m(b, c).max(long_m(a, d)),
                 wide_m: long_m(a, b).max(long_m(d, c)),
                 color,
@@ -507,11 +508,12 @@ mod tests {
         let tile = with_car_park(PavedKind::Apron);
         assert!(places(&tile).is_empty());
         let paved = paved_areas(&tile);
+        // With the clock, as drives go.
         let area_m2: f64 = paved
             .iter()
             .map(|way| ow_math::polygon::signed_area_m2(&way.corners.map(metres)))
             .sum();
-        assert!((area_m2 - 2_400.0).abs() < 10.0, "{area_m2}");
+        assert!((area_m2 + 2_400.0).abs() < 10.0, "{area_m2}");
         let painted = paved_areas(&with_car_park(PavedKind::CarPark));
         let lines = painted.iter().filter(|way| way.color == PAINT).count();
         // One line more than there are bays in each row.
