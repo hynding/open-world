@@ -30,6 +30,9 @@ const WEATHER_CEILING_M: f64 = 3_000.0;
 /// 0 to 1: an eye opens under cloud, but an overcast day still looks
 /// duller than a clear one.
 const EYE_ADAPTS: f64 = 0.5;
+/// The share of what lights a sunny place that comes from the sky and not
+/// from the sun, which a cloud before the sun leaves.
+const SKY_IN_SHADE: f64 = 0.2;
 /// The dimmest sunlight that is drawn casting shadows, in lux.
 const SHADOWS_FROM_LUX: f32 = 400.0;
 /// The dimmest moonlight that is drawn casting shadows, in lux.
@@ -221,14 +224,17 @@ impl SkyLayer {
             // The weather took the clouds' share of the light everywhere alike.
             let taken = CLOUD_STOPS_SUN * self.cloud_over(eye).clamp(0.0, 1.0);
             let bare = f64::from(lux) / (1.0 - taken);
-            *illuminance_lux = match shade {
-                CloudShade::Whole(share) => (bare * share) as f32,
-                CloudShade::Picture { mask, at } => {
+            *illuminance_lux = match shade.picture {
+                None => (bare * shade.at_eye) as f32,
+                Some((mask, at)) => {
                     desc.mask = Some(mask);
                     desc.transform = at;
                     bare as f32
                 }
             };
+            // The eye opens in the shade of a cloud.
+            let seen = SKY_IN_SHADE + (1.0 - SKY_IN_SHADE) * shade.at_eye;
+            light.exposure_ev100 += (EYE_ADAPTS * seen.max(0.01).log2()) as f32;
         }
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),

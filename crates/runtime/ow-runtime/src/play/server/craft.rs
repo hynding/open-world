@@ -11,8 +11,8 @@ use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
     Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls, freefall_controls,
-    freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of, plane_controls, run_dry,
-    stand_on_jets, sub_controls, wingsuit_controls,
+    freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of, plane_controls, reins,
+    run_dry, stand_on_jets, sub_controls, wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{Blocked, Character, GrappleRules, Mode, Rope, Surroundings, heading_vector};
@@ -34,8 +34,8 @@ use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideK
 use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, FuelRules, HorseRules, JetSki, JetSkiRules, Pace, ScooterRules,
-    SkateboardRules, Sub, SubControls, SubRules,
+    DinghyControls, DinghyRules, FuelRules, HorseRules, JetSki, JetSkiRules, Leap, Pace,
+    ScooterRules, SkateboardRules, Sub, SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -529,6 +529,8 @@ pub(super) enum Craft {
         horse: Bike,
         /// Which coat it has, by its number.
         coat: u8,
+        /// How it is off the ground, when it jumps.
+        leap: Leap,
     },
     Sub(Sub),
 }
@@ -1794,6 +1796,11 @@ impl PlayServer {
                 Craft::Horse { .. } => Wheels::Hooves,
                 _ => Wheels::Motorcycle,
             };
+            let mut rose_m = 0.0;
+            if let Craft::Horse { horse, leap, .. } = &mut unit.craft {
+                let asked = input.is_some_and(|input| input.jump);
+                rose_m = leap.step(dt, asked, horse.speed_m_s, &gear.horse);
+            }
             let (position, rotation) = match &mut unit.craft {
                 Craft::Plane {
                     flyer,
@@ -2007,6 +2014,32 @@ impl PlayServer {
                         attitude(&frame, flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad),
                     )
                 }
+                // In the air it goes on as it left the ground.
+                Craft::Horse { horse, leap, .. } if leap.is_up() => {
+                    let Some((under, _)) = surface(&around, 0.0, 0.0, height + 1.0) else {
+                        continue;
+                    };
+                    let mut motion = heading_vector(horse.heading_rad) * (horse.speed_m_s * dt);
+                    let feet = DVec3::new(0.0, height, 0.0);
+                    let blocked = around
+                        .sweep(feet, motion)
+                        .filter(|blocked| blocked.distance_m < motion.length());
+                    if let Some(blocked) = blocked {
+                        horse.speed_m_s = 0.0;
+                        motion =
+                            motion.normalize_or(DVec3::ZERO) * (blocked.distance_m - 0.05).max(0.0);
+                    }
+                    let up_m = height + rose_m;
+                    let next = surface(&around, motion.x, motion.z, up_m.max(under) + 0.5)
+                        .map_or(under, |(next, _)| next);
+                    if up_m <= next {
+                        leap.land(&gear.horse);
+                    }
+                    (
+                        DVec3::new(motion.x, up_m.max(next), motion.z),
+                        attitude(&frame, horse.heading_rad, 0.0, 0.0),
+                    )
+                }
                 craft @ (Craft::Boat(_) | Craft::Dinghy(_) | Craft::JetSki(_)) => {
                     let at = unit.place;
                     let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
@@ -2192,18 +2225,18 @@ impl PlayServer {
                     let ahead = heading_vector(bike.heading_rad);
                     let slope = surface(&around, ahead.x, ahead.z, height + 1.5)
                         .map_or(0.0, |(next, _)| next - here);
+                    let is_horse = wheels == Wheels::Hooves;
                     let controls = input.as_ref().map_or(
                         BikeControls {
                             brake: 1.0,
                             ..BikeControls::default()
                         },
-                        bike_controls,
+                        if is_horse { reins } else { bike_controls },
                     );
                     let moving = moving.over(footing);
                     if wheels == Wheels::Motorcycle {
                         power_w = bike.power_w(&controls, &moving);
                     }
-                    let is_horse = wheels == Wheels::Hooves;
                     let (east, south) = if is_horse {
                         let pace = input.as_ref().map_or(Pace::Walk, pace_of);
                         gear.horse.step(bike, dt, &controls, pace, slope)

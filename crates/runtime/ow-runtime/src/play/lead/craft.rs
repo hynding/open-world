@@ -218,6 +218,15 @@ pub(crate) fn bike_controls(input: &PlayerInput) -> BikeControls {
     }
 }
 
+/// What a rider's keys ask of a horse: as of a motorcycle, but that the key for jumping
+/// has it jump instead of holding it back.
+pub(crate) fn reins(input: &PlayerInput) -> BikeControls {
+    BikeControls {
+        brake: f64::from((-input.forward).max(0.0)),
+        ..bike_controls(input)
+    }
+}
+
 /// A shadow of what the server moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Shadow {
@@ -592,11 +601,12 @@ impl Shadow {
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
                     Wheels::Skateboard => rules.skateboard.moving(bike.speed_m_s),
                 };
-                let controls = bike_controls(input);
                 let (east, south) = if *wheels == Wheels::Hooves {
+                    let controls = reins(input);
                     let pace = pace_of(input);
                     rules.horse.step(bike, dt, &controls, pace, around.slope)
                 } else {
+                    let controls = bike_controls(input);
                     bike.step(dt, &moving.over(around.footing), &controls, around.slope)
                 };
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);

@@ -28,4 +28,6 @@ neighbouring server, running into things and into people.
   a horse that is handed over.
 - A horse belongs to its stable: it is not saved with a game, and nobody can sit behind
   its rider.
-- Horses stand still while nobody rides them, and do not jump.
+- Horses stand still while nobody rides them.
+- Since 2026-12-27 a horse at a trot or faster jumps with the key for jumping, some 1.25 m
+  high: over low walls and guard rails, not over a garden fence. In the air it cannot turn.

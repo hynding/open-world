@@ -21,7 +21,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Sub};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -978,7 +978,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             speed_m_s: bike.speed_m_s.max(0.0) as f32,
             ..still
         },
-        Craft::Horse { horse, coat } => HandedRide {
+        Craft::Horse { horse, coat, .. } => HandedRide {
             kind: RideKind::Horse,
             heading_rad: horse.heading_rad,
             speed_m_s: horse.speed_m_s.max(0.0) as f32,
@@ -1072,6 +1072,7 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
         RideKind::Horse => Craft::Horse {
             horse: bike,
             coat: ride.look,
+            leap: Leap::default(),
         },
         RideKind::Boat => {
             let mut boat = Boat::new(at, ride.heading_rad);
@@ -1154,6 +1155,7 @@ mod tests {
             Craft::Horse {
                 horse: bike,
                 coat: 3,
+                leap: Leap::default(),
             },
             Craft::Plane {
                 flyer,

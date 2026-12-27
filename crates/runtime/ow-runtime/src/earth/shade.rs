@@ -25,8 +25,8 @@ const MAKES_ANEW_M: f64 = 2_500.0;
 const TURNS_ANEW_COS: f64 = 0.999_39;
 /// The sine of the lowest sun that throws shadows of clouds on the land.
 const LOWEST_SUN: f64 = 0.12;
-/// How long the light takes to go most of the way to another brightness when all of it
-/// dims at once, in seconds.
+/// How long the eye, or the light where all of it dims at once, takes to go most of the
+/// way to another brightness, in seconds.
 const DIMS_IN_S: f64 = 1.2;
 /// How far along its rays the light looks, in metres: only the direction counts.
 const AIM_M: f64 = 1_000.0;
@@ -52,16 +52,13 @@ pub(super) struct Overhead<'a> {
 
 /// What the sun has to shine through.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CloudShade {
-    /// Every bit of its light is dimmed to this share.
-    Whole(f64),
-    /// A picture, with where the light must stand and how it is turned.
-    Picture {
-        /// The picture, whose red is the share of the light that comes through.
-        mask: LightMask,
-        /// Where the light stands, in Earth-centred metres.
-        at: Transform,
-    },
+pub struct CloudShade {
+    /// The share of its light that reaches the eye.
+    pub at_eye: f64,
+    /// A picture whose red is the share of the light that comes through, with where the
+    /// light must stand, in Earth-centred metres, and how it is turned. `None` where all
+    /// of the light is dimmed to what reaches the eye.
+    pub picture: Option<(LightMask, Transform)>,
 }
 
 /// A picture that has been made.
@@ -80,7 +77,7 @@ struct Made {
 #[derive(Debug, Default)]
 pub(super) struct Shades {
     made: Option<Made>,
-    /// The share of the light that comes through, when all of it dims at once.
+    /// The share of the light that reaches the eye.
     share: Option<f64>,
 }
 
@@ -149,13 +146,16 @@ impl Shades {
         };
         let here = crosses(overhead.frame.to_local(eye), toward, overhead.height_m);
         let on_pattern = (here.x - overhead.moved_m.0, here.z - overhead.moved_m.1);
+        let through = 1.0 - (overhead.stops)(on_pattern.0, on_pattern.1);
+        let step = 1.0 - (-elapsed_seconds.max(0.0) / DIMS_IN_S).exp();
+        let was = self.share.unwrap_or(through);
+        let at_eye = was + (through - was) * step;
+        self.share = Some(at_eye);
         if !render.capabilities().light_masks {
-            let through = 1.0 - (overhead.stops)(on_pattern.0, on_pattern.1);
-            let step = 1.0 - (-elapsed_seconds.max(0.0) / DIMS_IN_S).exp();
-            let share = self.share.unwrap_or(through);
-            let share = share + (through - share) * step;
-            self.share = Some(share);
-            return Ok(Some(CloudShade::Whole(share)));
+            return Ok(Some(CloudShade {
+                at_eye,
+                picture: None,
+            }));
         }
         // The pattern starts over after a whole repeat, and so may the picture's middle.
         let nearest = |middle: f64, here: f64| {
@@ -200,15 +200,17 @@ impl Shades {
         let (_, lean) = across(toward);
         let place = frame.to_world(at);
         let rays = frame.direction_to_world(toward) * -1.0;
-        Ok(Some(CloudShade::Picture {
-            mask: LightMask {
-                picture: made.texture,
-                across_m: [ACROSS_M as f32, (ACROSS_M * toward.y) as f32],
-            },
-            at: Transform::from_translation(place).looking_at(
-                place + rays * AIM_M,
-                frame.direction_to_world(lean).as_vec3(),
-            ),
+        let mask = LightMask {
+            picture: made.texture,
+            across_m: [ACROSS_M as f32, (ACROSS_M * toward.y) as f32],
+        };
+        let at = Transform::from_translation(place).looking_at(
+            place + rays * AIM_M,
+            frame.direction_to_world(lean).as_vec3(),
+        );
+        Ok(Some(CloudShade {
+            at_eye,
+            picture: Some((mask, at)),
         }))
     }
 }
@@ -267,7 +269,7 @@ mod tests {
         let mut share = |east_m: f64, seconds: f64| {
             let eye = clouds.frame.to_world(DVec3::new(east_m, 0.0, 0.0));
             match shades.update(&mut render, Some(&clouds), eye, up, seconds) {
-                Ok(Some(CloudShade::Whole(share))) => share,
+                Ok(Some(shade)) if shade.picture.is_none() => shade.at_eye,
                 other => panic!("{other:?}"),
             }
         };

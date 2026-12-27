@@ -45,6 +45,12 @@ rule_struct! {
         turns_rad_s: 1.4,
         /// The deepest water it goes into, in metres.
         wades_m: 1.1,
+        /// How high it jumps, in metres.
+        jumps_m: 1.25,
+        /// The slowest it goes and still jumps, in metres per second.
+        jumps_from_m_s: 3.0,
+        /// How long it needs between two jumps, in seconds.
+        gathers_itself_s: 0.6,
     }
 }
 
@@ -58,6 +64,58 @@ pub enum Pace {
     Trot,
     /// At a gallop.
     Gallop,
+}
+
+/// A horse off the ground, or on it since a while.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Leap {
+    /// How fast it rises, in metres per second, or falls when below 0. `None`
+    /// on the ground.
+    pub rises_m_s: Option<f64>,
+    /// How long until it can jump again, in seconds.
+    pub rests_s: f64,
+}
+
+impl Leap {
+    /// Whether all four hooves are off the ground.
+    pub fn is_up(&self) -> bool {
+        self.rises_m_s.is_some()
+    }
+
+    /// Moves on by `dt_seconds`, with a horse at `speed_m_s` that is asked to jump or not,
+    /// and returns how much higher it is, in metres.
+    pub fn step(
+        &mut self,
+        dt_seconds: f64,
+        asked: bool,
+        speed_m_s: f64,
+        rules: &HorseRules,
+    ) -> f64 {
+        let dt = if dt_seconds.is_finite() {
+            dt_seconds.max(0.0)
+        } else {
+            0.0
+        };
+        if self.rises_m_s.is_none() {
+            self.rests_s = (self.rests_s - dt).max(0.0);
+            let can = self.rests_s <= 0.0 && speed_m_s >= rules.jumps_from_m_s;
+            if asked && can && rules.jumps_m > 0.0 {
+                self.rises_m_s = Some((2.0 * GRAVITY_M_S2 * rules.jumps_m).sqrt());
+            }
+        }
+        let Some(rises) = &mut self.rises_m_s else {
+            return 0.0;
+        };
+        let was = *rises;
+        *rises -= GRAVITY_M_S2 * dt;
+        (was + *rises) * 0.5 * dt
+    }
+
+    /// Sets it down.
+    pub fn land(&mut self, rules: &HorseRules) {
+        self.rises_m_s = None;
+        self.rests_s = rules.gathers_itself_s;
+    }
 }
 
 impl HorseRules {
@@ -171,6 +229,32 @@ mod tests {
             (50.0..80.0).contains(&eased_m) && reined_m < 20.0,
             "{eased_m} and {reined_m}"
         );
+    }
+
+    #[test]
+    fn a_horse_jumps_as_high_as_the_rules_say_and_only_at_a_trot_or_faster() {
+        let rules = HorseRules::default();
+        let mut leap = Leap::default();
+        assert_eq!(leap.step(DT, true, rules.walk_m_s, &rules), 0.0);
+        let (mut height_m, mut top_m, mut up_s) = (0.0_f64, 0.0_f64, 0.0);
+        while up_s < 5.0 {
+            height_m += leap.step(DT, true, rules.gallop_m_s, &rules);
+            top_m = top_m.max(height_m);
+            up_s += DT;
+            if height_m <= 0.0 {
+                leap.land(&rules);
+                break;
+            }
+        }
+        assert!((top_m - rules.jumps_m).abs() < 0.02, "{top_m}");
+        assert!((0.9..1.1).contains(&up_s), "{up_s}");
+        // It has to gather itself first.
+        assert_eq!(leap.step(DT, true, rules.gallop_m_s, &rules), 0.0);
+        assert!(!leap.is_up());
+        for _ in 0..60 {
+            leap.step(DT, true, rules.gallop_m_s, &rules);
+        }
+        assert!(leap.is_up());
     }
 
     #[test]

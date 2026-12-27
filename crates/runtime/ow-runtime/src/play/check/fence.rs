@@ -52,7 +52,7 @@ pub(super) fn set_off(session: &mut Session) -> Result<(), String> {
     Ok(())
 }
 
-fn panels_down(session: &Session) -> u32 {
+pub(super) fn panels_down(session: &Session) -> u32 {
     session
         .simulation
         .server()

@@ -2,12 +2,15 @@
 //!
 //! Two horses wait side by side in a made-up yard. The player mounts one, turns it where
 //! it stands, and has it walk, trot and gallop. It stops by itself when it is no longer
-//! asked to go on, and gets its rider off where they want to.
+//! asked to go on, and gets its rider off where they want to. Another gallops at a low
+//! wall and at a guard rail, and jumps over both.
 
+use super::fence::{FENCE_NORTH_M, panels_down};
 use super::strike::resource;
 use super::traversal::{drawn_as, walk_to};
-use super::{Coast, Session, expect};
+use super::{Coast, HEDGE_BEYOND_M, SAPLINGS_EAST_M, Session, expect};
 use crate::play::{HorseWatch, Stable};
+use ow_built::BarrierKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 use ow_vehicles::HorseRules;
@@ -16,6 +19,10 @@ use ow_vehicles::HorseRules;
 const YARD_AT_M: (f64, f64) = (20.0, 20.0);
 /// How many horses wait there.
 const HORSES: u32 = 2;
+/// How far before a wall the horse starts to run, and how far before it it takes off, in
+/// metres.
+const RUN_UP_M: f64 = 60.0;
+const JUMPS_FROM_M: f64 = 6.0;
 
 /// What the check of the horses measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,8 +31,57 @@ pub struct HorseReport {
     pub paces_m_s: [f64; 3],
     /// How long it took to stop from a gallop, in seconds.
     pub stops_s: f64,
-    /// How many frames the session took.
+    /// How high it jumped over a low wall, in metres.
+    pub jumped_m: f64,
+    /// How many frames the sessions took.
     pub frames: u32,
+}
+
+/// Gallops at a low wall and at a guard rail behind it on what `physics` makes, and has
+/// the horse jump over both. Returns how high it went, in metres, and how many frames it
+/// took.
+fn jumps_two_walls(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    use PlayerActivity::{OnFoot, Riding};
+    let mut coast = Coast::new()?;
+    coast.fence_north_m = Some(FENCE_NORTH_M);
+    coast.barrier_kinds = (BarrierKind::RetainingWall, BarrierKind::GuardRail);
+    let start = coast.place(SAPLINGS_EAST_M + 1.5, FENCE_NORTH_M - RUN_UP_M);
+    let yard = coast.place(SAPLINGS_EAST_M, FENCE_NORTH_M - RUN_UP_M);
+    let mut session = Session::start(physics, coast, |config| {
+        config.start = start;
+        config.stables = vec![Stable {
+            name: "The yard".to_owned(),
+            place: yard,
+            heading_rad: 0.0,
+            horses: 1,
+        }];
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
+    session.run("the horse being put out", 1.5)?;
+    session.set(|input| input.use_presses += 1);
+    session.until("getting on", 3.0, |m| m.activity == Riding)?;
+    session.set(|input| (input.forward, input.sprint) = (1.0, true));
+    let mut top_m = 0.0_f64;
+    for wall_north_m in [FENCE_NORTH_M, FENCE_NORTH_M + HEDGE_BEYOND_M] {
+        session.until("galloping at the wall", 20.0, |m| {
+            m.north_m >= wall_north_m - JUMPS_FROM_M
+        })?;
+        session.set(|input| input.jump = true);
+        session.run("taking off", 0.1)?;
+        session.set(|input| input.jump = false);
+        session.until("jumping over the wall", 3.0, |m| {
+            top_m = top_m.max(m.clearance_m);
+            m.north_m >= wall_north_m + JUMPS_FROM_M + 4.0
+        })?;
+    }
+    let over = session.run("galloping on", 1.0)?;
+    let down = panels_down(&session);
+    expect(
+        over.speed_m_s > 10.0 && over.clearance_m < 0.2 && down == 0,
+        || format!("it did not get over the walls cleanly, {down} down: {over:?}"),
+    )?;
+    Ok((top_m, session.frames))
 }
 
 /// Rides a horse on what `physics` makes and reports how it went, or says what went
@@ -108,10 +164,15 @@ pub fn check_horse(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HorseRe
         watch.mounted == 1 && watch.places.len() == HORSES as usize,
         || format!("the horses were counted wrongly: {watch:?}"),
     )?;
+    let (jumped_m, jumping) = jumps_two_walls(physics())?;
+    expect((jumped_m - rules.jumps_m).abs() < 0.3, || {
+        format!("it jumped {jumped_m:.2} m high")
+    })?;
     Ok(HorseReport {
         paces_m_s,
         stops_s,
-        frames: session.frames,
+        jumped_m,
+        frames: session.frames + jumping,
     })
 }
 

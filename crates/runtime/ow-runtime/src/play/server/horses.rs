@@ -11,7 +11,7 @@ use ow_character::heading_vector;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_telemetry::Severity;
-use ow_vehicles::Bike;
+use ow_vehicles::{Bike, Leap};
 
 /// How near a player comes before the horses of a stable are put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 250.0;
@@ -146,6 +146,7 @@ impl PlayServer {
                 let craft = Craft::Horse {
                     horse: Bike::new(stable.heading_rad),
                     coat: number as u8,
+                    leap: Leap::default(),
                 };
                 self.add_craft(
                     context,

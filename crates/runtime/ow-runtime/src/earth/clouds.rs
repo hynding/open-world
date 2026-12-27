@@ -55,6 +55,8 @@ const SOLID: f32 = 0.94;
 const EDGE: f32 = 0.16;
 /// How much faster the wind is at the clouds than near the ground.
 const WIND_ALOFT: f64 = 1.8;
+/// The share of the sunlight a cloud in an almost clear sky stops.
+const LONE_CLOUD_STOPS: f64 = 0.65;
 /// How much brighter a cloud in sun is than the haze at the horizon.
 const BRIGHTER: f32 = 1.35;
 /// The height of the eye above which the layer is not drawn, in metres:
@@ -250,8 +252,13 @@ impl CloudLayer {
             return None;
         }
         let (noise, level) = (&self.noise, self.level);
+        let cover = self.surface.as_ref().map_or(0.0, |((step, _), ..)| {
+            (f64::from(*step) / COVER_STEPS).clamp(0.0, 1.0)
+        });
+        // Single clouds are thinner than a sky full of them.
+        let most = LONE_CLOUD_STOPS + (CLOUD_STOPS_SUN - LONE_CLOUD_STOPS) * cover;
         let stops = |east_m: f64, south_m: f64| {
-            CLOUD_STOPS_SUN * f64::from(solid_at(noise_at(noise, east_m, south_m), level))
+            most * f64::from(solid_at(noise_at(noise, east_m, south_m), level))
         };
         let drawn = self
             .surface
@@ -259,7 +266,7 @@ impl CloudLayer {
             .zip(self.frame)
             .map(|(((step, _), ..), frame)| Overhead {
                 stops: &stops,
-                average: 1.0 - CLOUD_STOPS_SUN * f64::from(*step) / COVER_STEPS,
+                average: 1.0 - most * cover,
                 key: *step,
                 frame,
                 moved_m: self.moved_m,
