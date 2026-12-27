@@ -21,6 +21,8 @@ const LONG_M: (f64, f64) = (0.8, 26.0);
 const STEEPEST: f64 = 0.14;
 /// How deep what stands on the ground goes into it, in metres.
 const DEEP_M: f64 = 0.45;
+/// How far over the ground a drive or a path lies, in metres.
+const OVER_M: f64 = 0.05;
 /// How much wider than its garage a drive is and how wide a path is, in metres.
 const DRIVE_WIDER_M: f64 = 0.5;
 const PATH_WIDE_M: f64 = 1.2;
@@ -60,6 +62,10 @@ pub struct PavedWay {
     pub wide_m: f64,
     /// What it is paved with, as red, green and blue.
     pub color: [u8; 3],
+    /// How far over the ground it lies, in metres.
+    pub over_m: f64,
+    /// Whether its sides are seen where the ground falls away.
+    pub has_sides: bool,
 }
 
 /// Adds the porches and chimneys of the houses of a tile that nobody trades in.
@@ -184,6 +190,8 @@ impl Lot<'_> {
             long_m,
             wide_m,
             color,
+            over_m: OVER_M,
+            has_sides: true,
         })
     }
 

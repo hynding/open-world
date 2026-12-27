@@ -5,6 +5,7 @@
 //! street, clear of its corners, side roads, shop doors, trees and lights. Everybody who
 //! holds the same tile works out the same places, each with the same number.
 
+use crate::car_park::bays_to_park_in;
 use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights, within_of_stretch};
 use crate::mesh::door_of;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -132,7 +133,7 @@ impl ParkingRoom {
     }
 }
 
-/// The places to park at the kerbs of a tile's residential streets, given
+/// The places to park at the kerbs of a tile's residential streets and in its car parks, given
 /// the room the tile leaves. What stands just over the edge in the next
 /// tile is not looked at: ask that tile's [`ParkingRoom`] too. Only the
 /// places whose numbers are `wanted` are worked out, which saves most of the
@@ -207,6 +208,7 @@ pub fn parking_places(
             passed_m += this_m;
         }
     }
+    places.extend(bays_to_park_in(tile, &room.clear, &wanted));
     places
 }
 

@@ -18,8 +18,9 @@ use ow_built::{
     ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook, add_buildings_part,
     add_displays, add_entrances, add_fittings, add_porches, add_stock, barriers_mesh_as,
     begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
-    facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture, paved_ways,
-    shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture, paved_areas,
+    paved_ways, shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as,
+    trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -187,6 +188,7 @@ pub(crate) struct DrawnBuilt {
     /// What stands along the tile's streets and on its roofs, kept for the
     /// landing places among it.
     standing: Arc<Vec<ow_built::Standing>>,
+    areas: Arc<Vec<ow_built::PavedArea>>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -1235,6 +1237,7 @@ fn made_of(making: Making) -> MadeBuilt {
             buildings: Arc::new(tile.buildings),
             places: Arc::new(tile.places),
             standing: Arc::new(tile.standing),
+            areas: Arc::new(tile.areas),
             breached,
             lights,
             fittings: things,
@@ -1702,13 +1705,20 @@ impl BuiltLayer {
             .collect()
     }
 
-    /// The drives and paths of the houses in a tile that is held.
+    /// The drives and paths of the houses in a tile that is held, and its car parks.
     pub(crate) fn ways_in(&self, tile: TileId) -> Vec<PavedWay> {
         let held = self.tiles.held().find(|(id, _, _)| *id == tile);
         held.map_or_else(Vec::new, |(id, drawn, _)| {
             let (buildings, places) = (&drawn.buildings, &drawn.places);
             let roads = &drawn.roads;
-            paved_ways(&tile_of(id, buildings, places, roads, &drawn.standing))
+            let mut tile = tile_of(id, buildings, places, roads, &drawn.standing);
+            let mut ways = paved_ways(&tile);
+            if !drawn.areas.is_empty() {
+                tile.areas = drawn.areas.to_vec();
+                tile.trees = drawn.trees.to_vec();
+                ways.extend(paved_areas(&tile));
+            }
+            ways
         })
     }
 

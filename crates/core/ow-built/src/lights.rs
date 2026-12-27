@@ -564,6 +564,7 @@ pub(crate) mod tests {
             point: GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086),
             height_m: 12.0 + east_m as f32 * 0.01,
         };
+        tile.areas.clear();
         tile.buildings.clear();
         tile.places.clear();
         tile.trees.clear();

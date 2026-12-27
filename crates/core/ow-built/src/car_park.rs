@@ -1,0 +1,524 @@
+//! Car parks and aprons: what they are paved with, the bays painted on them and who parks
+//! there.
+//!
+//! The map has the outline of a car park and seldom more. Its bays are laid out as they would
+//! be painted: in rows to both sides of aisles, along the lanes that lead through it if it has
+//! any and along its longest side if not. Everybody who holds the same tile works out the same
+//! bays, each with the same number.
+
+use crate::approach::PavedWay;
+use crate::lights::Clear;
+use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
+use crate::parking::ParkingPlace;
+use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind};
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::{DVec3, SeededRng};
+
+/// How wide a bay is, how long, and how wide the aisle between two rows of them, in metres.
+const BAY_M: (f64, f64) = (2.6, 5.2);
+const AISLE_M: f64 = 6.8;
+/// From one aisle to the next, in metres.
+const PERIOD_M: f64 = AISLE_M + 2.0 * BAY_M.1;
+/// How far the first row is from the side of the car park, in metres.
+const FROM_SIDE_M: f64 = 0.4;
+/// How far the ends and the middle of a bay are from roads and from trees, in metres.
+const FROM_ROADS_M: f64 = 0.3;
+const FROM_TREES_M: f64 = 1.0;
+/// How wide a painted line is, in metres.
+const LINE_M: f64 = 0.1;
+/// How high over the ground the paving and the paint on it lie, in metres: under any road.
+const PAVING_OVER_M: f64 = 0.025;
+const PAINT_OVER_M: f64 = 0.055;
+/// The most a piece of paving is long and wide, in metres.
+const PIECE_M: (f64, f64) = (24.0, 12.0);
+/// The shortest lane that says which way the aisles run, in metres.
+const LANE_M: f64 = 12.0;
+/// The most aisles and the most bays in a row to either side of the middle.
+const MOST_AISLES: i32 = 40;
+const MOST_BAYS: i32 = 200;
+/// The numbers of the bays of a tile begin here, with this many for each car park.
+const FIRST_NUMBER: u32 = 1 << 20;
+const NUMBERS_EACH: u32 = 1 << 14;
+/// The paint, new and old asphalt, and concrete, as sRGB.
+const PAINT: [u8; 3] = [206, 206, 200];
+const ASPHALTS: [[u8; 3]; 3] = [[92, 92, 95], [106, 106, 107], [120, 118, 115]];
+const CONCRETE: [u8; 3] = [170, 167, 158];
+
+/// A bay, by the middle of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bay {
+    number: u32,
+    at: Plan,
+    /// The way from its aisle into it, one metre long.
+    inward: Plan,
+    /// Whether the bay to its right, seen from the aisle, is there too.
+    has_right: bool,
+}
+
+/// A paved area on the plan of its tile.
+struct Laid<'a> {
+    area: &'a PavedArea,
+    outline: Footing,
+    corners: Vec<Plan>,
+    /// The way its aisles run, one metre long, and how far to the left of the middle of the
+    /// tile the line of one of them is, in metres.
+    along: Plan,
+    aisle_m: f64,
+}
+
+fn dot(a: Plan, b: Plan) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+/// To the left of a way.
+fn left_of(way: Plan) -> Plan {
+    (-way.1, way.0)
+}
+
+fn sides(corners: &[Plan]) -> impl Iterator<Item = (Plan, Plan)> {
+    let next = corners.iter().cycle().skip(1);
+    corners.iter().zip(next).map(|(a, b)| (*a, *b))
+}
+
+/// The way from one place to another, one metre long, and how far it is in metres.
+fn way(a: Plan, b: Plan) -> Option<(Plan, f64)> {
+    let (east, north) = (b.0 - a.0, b.1 - a.1);
+    let long_m = east.hypot(north);
+    (long_m > 1e-6).then(|| ((east / long_m, north / long_m), long_m))
+}
+
+impl<'a> Laid<'a> {
+    fn new(area: &'a PavedArea, corners: Vec<Plan>, lanes: &[(Plan, Plan)]) -> Option<Self> {
+        let outline = Footing::new(corners.clone());
+        let longest = |lines: &mut dyn Iterator<Item = (Plan, Plan)>| {
+            lines
+                .filter_map(|(a, b)| way(a, b).map(|(way, long_m)| (a, b, way, long_m)))
+                .max_by(|a, b| a.3.total_cmp(&b.3))
+        };
+        let lane = longest(&mut lanes.iter().copied().filter(|(a, b)| {
+            let middle = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+            outline.holds(middle)
+        }))
+        .filter(|lane| lane.3 >= LANE_M);
+        let (along, aisle_m) = match lane {
+            Some((a, _, along, _)) => (along, dot(a, left_of(along))),
+            None => {
+                let (a, b, along, _) = longest(&mut sides(&corners))?;
+                let left = left_of(along);
+                let middle = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+                let inside = outline.holds((middle.0 + left.0, middle.1 + left.1));
+                let side = if inside { 1.0 } else { -1.0 };
+                let in_m = FROM_SIDE_M + BAY_M.1 + AISLE_M * 0.5;
+                (along, dot(a, left) + in_m * side)
+            }
+        };
+        Some(Self {
+            area,
+            outline,
+            corners,
+            along,
+            aisle_m,
+        })
+    }
+
+    /// A place so far along the aisles and to the left of them, on the plan.
+    fn plan(&self, along_m: f64, left_m: f64) -> Plan {
+        let left = left_of(self.along);
+        (
+            self.along.0 * along_m + left.0 * left_m,
+            self.along.1 * along_m + left.1 * left_m,
+        )
+    }
+
+    /// The least and the most of the corners along a way, in metres.
+    fn reach(&self, way: Plan) -> (f64, f64) {
+        let start = (f64::MAX, f64::MIN);
+        self.corners.iter().fold(start, |(least, most), corner| {
+            let at = dot(*corner, way);
+            (least.min(at), most.max(at))
+        })
+    }
+
+    /// Its bays, but for those that `is_clear` does not have there. `first` is the number of
+    /// the first.
+    fn bays(&self, first: u32, is_clear: &dyn Fn(Plan) -> bool) -> Vec<Bay> {
+        let (from_m, to_m) = self.reach(self.along);
+        let (low_m, high_m) = self.reach(left_of(self.along));
+        let aisles = |at_m: f64| (at_m - self.aisle_m) / PERIOD_M;
+        let least = aisles(low_m).floor().max(-f64::from(MOST_AISLES)) as i32;
+        let most = aisles(high_m).ceil().min(f64::from(MOST_AISLES)) as i32;
+        let in_row = (((to_m - from_m) / BAY_M.0).floor() as i32).min(MOST_BAYS);
+        let start_m = (from_m + to_m - f64::from(in_row) * BAY_M.0) * 0.5;
+        let mut found: Vec<Bay> = Vec::new();
+        let mut number = first;
+        for aisle in least..=most {
+            let line_m = self.aisle_m + f64::from(aisle) * PERIOD_M;
+            for side in [1.0, -1.0] {
+                let left_m = line_m + side * (AISLE_M + BAY_M.1) * 0.5;
+                let mut had_last = false;
+                for index in 0..in_row {
+                    let along_m = start_m + (f64::from(index) + 0.5) * BAY_M.0;
+                    let place = |along: f64, left: f64| {
+                        self.plan(along_m + along * BAY_M.0, left_m + left * BAY_M.1)
+                    };
+                    let inside = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+                        .iter()
+                        .all(|(along, left)| self.outline.holds(place(*along, *left)));
+                    // The aisle that leads to it has to be there as well.
+                    let has = inside
+                        && self.outline.holds(self.plan(along_m, line_m))
+                        && [-0.45, 0.0, 0.45]
+                            .iter()
+                            .all(|left| is_clear(place(0.0, *left)));
+                    // Seen from the aisle, the row runs to the right on its left side.
+                    if has
+                        && had_last
+                        && side < 0.0
+                        && let Some(last) = found.last_mut()
+                    {
+                        last.has_right = true;
+                    }
+                    if has {
+                        let left = left_of(self.along);
+                        found.push(Bay {
+                            number,
+                            at: place(0.0, 0.0),
+                            inward: (left.0 * side, left.1 * side),
+                            has_right: had_last && side > 0.0,
+                        });
+                    }
+                    had_last = has;
+                    number = number.saturating_add(1).min(first + NUMBERS_EACH - 1);
+                }
+            }
+        }
+        found
+    }
+
+    /// The paving of it, in pieces with a pair of sides that run along the aisles.
+    fn pieces(&self) -> Vec<[Plan; 4]> {
+        let left = left_of(self.along);
+        let turned: Vec<Plan> = self
+            .corners
+            .iter()
+            .map(|corner| (dot(*corner, self.along), dot(*corner, left)))
+            .collect();
+        let mut levels: Vec<f64> = turned.iter().map(|corner| corner.1).collect();
+        levels.sort_by(f64::total_cmp);
+        levels.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+        let mut found = Vec::new();
+        for pair in levels.windows(2) {
+            let [low_m, high_m] = pair else { continue };
+            let bands = ((high_m - low_m) / PIECE_M.1).ceil().max(1.0);
+            for band in 0..bands as u32 {
+                let level = |step: u32| low_m + (high_m - low_m) * f64::from(step) / bands;
+                let (from_m, to_m) = (level(band), level(band + 1));
+                let middle_m = (from_m + to_m) * 0.5;
+                let at = |(a, b): (Plan, Plan), left_m: f64| {
+                    a.0 + (b.0 - a.0) * ((left_m - a.1) / (b.1 - a.1)).clamp(0.0, 1.0)
+                };
+                let mut crossed: Vec<(Plan, Plan)> = sides(&turned)
+                    .filter(|(a, b)| (a.1 > middle_m) != (b.1 > middle_m))
+                    .collect();
+                crossed.sort_by(|a, b| at(*a, middle_m).total_cmp(&at(*b, middle_m)));
+                for two in crossed.as_chunks::<2>().0 {
+                    let [first, second] = two;
+                    let long_m = (at(*second, middle_m) - at(*first, middle_m)).abs();
+                    let count = (long_m / PIECE_M.0).ceil().max(1.0);
+                    let corner = |step: u32, left_m: f64| {
+                        let (a, b) = (at(*first, left_m), at(*second, left_m));
+                        self.plan(a + (b - a) * f64::from(step) / count, left_m)
+                    };
+                    for step in 0..count as u32 {
+                        found.push([
+                            corner(step, from_m),
+                            corner(step + 1, from_m),
+                            corner(step + 1, to_m),
+                            corner(step, to_m),
+                        ]);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// How the ground lies: its height at the middle of the tile, and how much it rises for
+    /// each metre east and north, from its corners.
+    fn plane(&self) -> (f64, Plan) {
+        let count = self.corners.len().max(1) as f64;
+        let heights = || {
+            let outline = self.area.outline.iter();
+            outline.map(|corner| f64::from(corner.height_m))
+        };
+        let middle_m = heights().sum::<f64>() / count;
+        let sum = |of: &dyn Fn(Plan) -> f64| self.corners.iter().map(|c| of(*c)).sum::<f64>();
+        let (east, north) = (sum(&|c| c.0) / count, sum(&|c| c.1) / count);
+        let (mut ee, mut en, mut nn, mut eh, mut nh) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (corner, height_m) in self.corners.iter().zip(heights()) {
+            let (e, n, h) = (corner.0 - east, corner.1 - north, height_m - middle_m);
+            ee += e * e;
+            en += e * n;
+            nn += n * n;
+            eh += e * h;
+            nh += n * h;
+        }
+        let square = ee * nn - en * en;
+        let rise = if square > 1.0 {
+            ((eh * nn - nh * en) / square, (nh * ee - eh * en) / square)
+        } else {
+            (0.0, 0.0)
+        };
+        (middle_m - rise.0 * east - rise.1 * north, rise)
+    }
+}
+
+/// Calls `take` with each paved area of a tile, its number and a frame at the middle of the
+/// tile.
+fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)) {
+    if tile.id.level < PAINT_FROM_LEVEL || tile.areas.is_empty() {
+        return;
+    }
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let local = |point: GeoPoint| {
+        let at = frame.to_local(
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
+        );
+        (at.x, -at.z)
+    };
+    let mut lanes: Vec<(Plan, Plan)> = Vec::new();
+    for road in tile.roads.iter().filter(|r| r.kind == RoadKind::Service) {
+        lanes.extend(road.points.windows(2).filter_map(|pair| match pair {
+            [a, b] => Some((local(a.point), local(b.point))),
+            _ => None,
+        }));
+    }
+    for (number, area) in (0_u32..).zip(&tile.areas) {
+        let corners: Vec<Plan> = area.outline.iter().map(|c| local(c.point)).collect();
+        if corners.len() < 3 {
+            continue;
+        }
+        if let Some(laid) = Laid::new(area, corners, &lanes) {
+            take(number, &laid, &frame);
+        }
+    }
+}
+
+fn first_number(area: u32) -> u32 {
+    FIRST_NUMBER.saturating_add(area.saturating_mul(NUMBERS_EACH))
+}
+
+fn point_at(frame: &LocalFrame, at: Plan) -> GeoPoint {
+    let place = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
+    GeoPoint::new(
+        place.longitude_rad.to_degrees(),
+        place.latitude_rad.to_degrees(),
+    )
+}
+
+/// Whether a bay may be at a place: outdoors and clear of the roads and trees of its tile.
+fn has_room(clear: &Clear, at: Plan) -> bool {
+    clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M)
+}
+
+/// The bays of a tile's car parks as places to park. Only those whose numbers are `wanted`
+/// are given.
+pub(crate) fn bays_to_park_in(
+    tile: &BuiltTile,
+    clear: &Clear,
+    wanted: &dyn Fn(u32) -> bool,
+) -> Vec<ParkingPlace> {
+    let mut places = Vec::new();
+    each_area(tile, &mut |index, laid, frame| {
+        if laid.area.kind != PavedKind::CarPark {
+            return;
+        }
+        let (height_m, rise) = laid.plane();
+        for bay in laid.bays(first_number(index), &|at| has_room(clear, at)) {
+            if !wanted(bay.number) {
+                continue;
+            }
+            // Most drive in forward, and some back in.
+            let backs_in = SeededRng::new(u64::from(bay.number)).next_f64() < 0.2;
+            let turn = if backs_in { -1.0 } else { 1.0 };
+            let faces = (bay.inward.0 * turn, bay.inward.1 * turn);
+            places.push(ParkingPlace {
+                number: bay.number,
+                point: point_at(frame, bay.at),
+                base_m: (height_m + dot(rise, bay.at)) as f32,
+                heading_rad: faces.0.atan2(faces.1),
+                climb: dot(rise, faces),
+            });
+        }
+    });
+    places
+}
+
+/// The paving of a tile's car parks and aprons, and the lines painted on it.
+pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
+    let mut paved = Vec::new();
+    let mut clear: Option<Clear> = None;
+    each_area(tile, &mut |index, laid, frame| {
+        let mut lay = |corners: [Plan; 4], color: [u8; 3], over_m: f64| {
+            let [a, b, c, d] = corners;
+            let long_m = |a: Plan, b: Plan| (b.0 - a.0).hypot(b.1 - a.1);
+            paved.push(PavedWay {
+                corners: corners.map(|corner| point_at(frame, corner)),
+                long_m: long_m(b, c).max(long_m(a, d)),
+                wide_m: long_m(a, b).max(long_m(d, c)),
+                color,
+                over_m,
+                has_sides: false,
+            });
+        };
+        let is_car_park = laid.area.kind == PavedKind::CarPark;
+        let color = if is_car_park {
+            let seed = laid.corners.first().map_or(0.0, |c| c.0 * 7.0 + c.1 * 13.0);
+            ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())]
+        } else {
+            CONCRETE
+        };
+        for piece in laid.pieces() {
+            lay(piece, color, PAVING_OVER_M);
+        }
+        if !is_car_park {
+            return;
+        }
+        let clear = clear.get_or_insert_with(|| {
+            Clear::new(tile, &|point: GeoPoint| {
+                let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+                let at = frame.to_local(at.to_ecef());
+                (at.x, -at.z)
+            })
+        });
+        for bay in laid.bays(first_number(index), &|at| has_room(clear, at)) {
+            let right = (bay.inward.1, -bay.inward.0);
+            let mut line = |aside_m: f64| {
+                let corner = |aside: f64, inward: f64| {
+                    let (aside, inward) = (aside_m + aside * LINE_M, inward * BAY_M.1);
+                    (
+                        bay.at.0 + right.0 * aside + bay.inward.0 * inward,
+                        bay.at.1 + right.1 * aside + bay.inward.1 * inward,
+                    )
+                };
+                let corners = [
+                    corner(-0.5, -0.5),
+                    corner(0.5, -0.5),
+                    corner(0.5, 0.5),
+                    corner(-0.5, 0.5),
+                ];
+                lay(corners, PAINT, PAINT_OVER_M);
+            };
+            line(-BAY_M.0 * 0.5);
+            if !bay.has_right {
+                line(BAY_M.0 * 0.5);
+            }
+        }
+    });
+    paved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lights::tests::street;
+    use crate::tile::RoadPoint;
+
+    /// The street of the tests with a car park 60 m by 40 m north of it, on ground that
+    /// rises a metre in fifty to the north.
+    fn with_car_park(kind: PavedKind) -> BuiltTile {
+        let mut tile = street();
+        let corner = |(east_m, north_m): Plan| RoadPoint {
+            point: GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0),
+            height_m: (13.0 + north_m * 0.02) as f32,
+        };
+        let outline = [(100.0, 20.0), (160.0, 20.0), (160.0, 60.0), (100.0, 60.0)];
+        tile.areas = vec![PavedArea {
+            kind,
+            outline: outline.map(corner).to_vec(),
+        }];
+        tile
+    }
+
+    fn metres(point: GeoPoint) -> Plan {
+        (
+            (point.longitude_deg + 118.4986) * 92_300.0,
+            (point.latitude_deg - 34.0086) * 110_900.0,
+        )
+    }
+
+    fn places(tile: &BuiltTile) -> Vec<ParkingPlace> {
+        let frame = LocalFrame::at(tile.id.bounds().center());
+        let clear = Clear::new(tile, &|point: GeoPoint| {
+            let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+            let at = frame.to_local(at.to_ecef());
+            (at.x, -at.z)
+        });
+        bays_to_park_in(tile, &clear, &|_| true)
+    }
+
+    #[test]
+    fn a_car_park_has_rows_of_bays_at_right_angles_to_its_aisles() {
+        let found = places(&with_car_park(PavedKind::CarPark));
+        // Two aisles of 60 m with a row to each side, and 23 bays to a row.
+        assert_eq!(found.len(), 4 * 23, "{found:?}");
+        for place in &found {
+            let (east_m, north_m) = metres(place.point);
+            assert!((101.0..159.0).contains(&east_m) && (22.5..57.5).contains(&north_m));
+            assert!(place.heading_rad.cos().abs() > 0.99, "{place:?}");
+            let expected_m = 13.0 + north_m * 0.02;
+            assert!((f64::from(place.base_m) - expected_m).abs() < 0.05);
+            assert!((place.climb - 0.02 * place.heading_rad.cos().signum()).abs() < 2e-3);
+        }
+        let mut numbers: Vec<u32> = found.iter().map(|place| place.number).collect();
+        numbers.dedup();
+        assert_eq!(numbers.len(), found.len());
+        assert!(numbers[0] >= FIRST_NUMBER);
+    }
+
+    #[test]
+    fn a_lane_through_it_has_its_bays_beside_it_and_a_tree_takes_one_away() {
+        let mut tile = with_car_park(PavedKind::CarPark);
+        let whole = places(&tile).len();
+        let mut lane = tile.roads[0].clone();
+        lane.kind = RoadKind::Service;
+        lane.width_m = 4.0;
+        lane.points.truncate(2);
+        for (point, north_m) in lane.points.iter_mut().zip([10.0, 58.0]) {
+            point.point =
+                GeoPoint::new(-118.4986 + 130.0 / 92_300.0, 34.0086 + north_m / 110_900.0);
+        }
+        tile.roads.push(lane);
+        let found = places(&tile);
+        // The rows now run north, and nobody stands on the lane.
+        assert!(found.len() > whole / 2, "{}", found.len());
+        for place in &found {
+            assert!(place.heading_rad.sin().abs() > 0.99, "{place:?}");
+            assert!((metres(place.point).0 - 130.0).abs() > 5.0, "{place:?}");
+        }
+        let mut tree = crate::tile::tests::sample().trees[0];
+        tree.point = found[3].point;
+        tile.trees.push(tree);
+        assert!(places(&tile).len() < found.len());
+    }
+
+    #[test]
+    fn the_paving_covers_it_once_and_an_apron_has_no_bays() {
+        let tile = with_car_park(PavedKind::Apron);
+        assert!(places(&tile).is_empty());
+        let paved = paved_areas(&tile);
+        let area_m2: f64 = paved
+            .iter()
+            .map(|way| ow_math::polygon::signed_area_m2(&way.corners.map(metres)))
+            .sum();
+        assert!((area_m2 - 2_400.0).abs() < 10.0, "{area_m2}");
+        let painted = paved_areas(&with_car_park(PavedKind::CarPark));
+        let lines = painted.iter().filter(|way| way.color == PAINT).count();
+        // One line more than there are bays in each row.
+        assert_eq!(lines, 4 * 24);
+        assert!(lines > paved.len());
+        let mut coarse = tile;
+        coarse.id = coarse.id.parent().unwrap();
+        assert!(paved_areas(&coarse).is_empty());
+    }
+}

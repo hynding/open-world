@@ -1,4 +1,4 @@
-//! The drives to the garages of houses and the paths to their doors.
+//! The drives to the garages of houses, the paths to their doors, and car parks.
 //!
 //! Where they are comes from the built tiles, and how high from the ground that is drawn, for
 //! they lie along it. The land near the camera is cut into patches about 76 m across, each one
@@ -22,11 +22,12 @@ const REACH_M: f64 = 130.0;
 const KEEPS: f64 = 1.2;
 /// The coarsest ground they are laid on.
 const GROUND_FROM_LEVEL: u8 = 15;
-/// How far over the ground they lie and how far down their sides go, in metres.
-const OVER_M: f64 = 0.05;
+/// How far down their sides go, in metres.
 const DEEP_M: f64 = 0.35;
-/// How long the pieces are they are laid in at most, in metres.
+/// How long the pieces are they are laid in at most, in metres: drives and paths, and the
+/// large paved areas, which lie on smoother ground.
 const PIECE_M: f64 = 1.6;
+const AREA_PIECE_M: f64 = 2.5;
 
 /// A patch that is drawn, and how fine the ground and the buildings were under it.
 struct Patch {
@@ -82,7 +83,8 @@ fn lay(
             from.latitude_deg + (to.latitude_deg - from.latitude_deg) * share,
         )
     };
-    let count = |long_m: f64| (long_m / PIECE_M).ceil().max(1.0) as usize;
+    let piece_m = if way.has_sides { PIECE_M } else { AREA_PIECE_M };
+    let count = |long_m: f64| (long_m / piece_m).ceil().max(1.0) as usize;
     let (pieces, across) = (count(way.long_m), count(way.wide_m));
     // Rows from the house to the road, each from side to side.
     let mut rows: Vec<Vec<DVec3>> = Vec::new();
@@ -92,7 +94,7 @@ fn lay(
         let row: Option<Vec<DVec3>> = (0..=across)
             .map(|step| {
                 let at = mix(left, right, step as f64 / across as f64);
-                let height_m = ground(at)? + OVER_M;
+                let height_m = ground(at)? + way.over_m;
                 let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, height_m);
                 Some(frame.to_local(at.to_ecef()))
             })
@@ -120,6 +122,9 @@ fn lay(
             if let ([p, q], [s, r]) = (house, road) {
                 face([*s, *r, *q, *p]);
             }
+        }
+        if !way.has_sides {
+            continue;
         }
         if let (Some(p), Some(s)) = (near.first(), far.first()) {
             face([*p + down, *s + down, *s, *p]);
@@ -298,6 +303,8 @@ mod tests {
             long_m: 12.0,
             wide_m: 3.0,
             color: [178, 173, 163],
+            over_m: 0.05,
+            has_sides: true,
         };
         // A metre higher halfway than at either end.
         let bulge = |at: GeoPoint| {
