@@ -29,6 +29,8 @@ const WHITE: [f32; 4] = [1.0; 4];
 /// What a sole, an eye and a nose are of the colour round them.
 const SHOE: [f32; 4] = [0.22, 0.2, 0.2, 1.0];
 const EYE: [f32; 4] = [0.08, 0.07, 0.07, 1.0];
+const EYE_WHITE: [f32; 4] = [1.6, 1.7, 1.8, 1.0];
+const BROW: [f32; 4] = [0.3, 0.26, 0.24, 1.0];
 const LIPS: [f32; 4] = [0.8, 0.55, 0.52, 1.0];
 
 /// The colours of skin, hair and trousers there are, as linear red, green and
@@ -84,6 +86,14 @@ const GOES_WITHOUT_ONE_IN: u8 = 3;
 /// of the same cloth.
 const UNIFORM_BELOW: f32 = 0.13;
 
+/// Of so many people one wears each of these: short trousers, long sleeves, a cap and dark
+/// glasses. Of so many with short hair one has a beard.
+const SHORTS_ONE_IN: u64 = 3;
+const LONG_SLEEVES_ONE_IN: u64 = 4;
+const CAP_ONE_IN: u64 = 6;
+const SHADES_ONE_IN: u64 = 5;
+const BEARD_ONE_IN: u64 = 4;
+
 /// What tells one person from another besides their clothes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Looks {
@@ -96,6 +106,11 @@ pub(crate) struct Looks {
     /// Which umbrella they own, and whether it is up.
     umbrella: u8,
     is_under_umbrella: bool,
+    shorts: bool,
+    long_sleeves: bool,
+    cap: bool,
+    shades: bool,
+    beard: bool,
 }
 
 impl Looks {
@@ -118,15 +133,36 @@ impl Looks {
         } else {
             HAIRS.len() as u64
         };
+        let hair = pick(hairs) as u8;
+        let trousers = pick(TROUSERS.len() as u64) as u8;
+        let long_hair = pick(5) < 2;
         Self {
             skin: skin as u8,
-            hair: pick(hairs) as u8,
-            trousers: pick(TROUSERS.len() as u64) as u8,
-            long_hair: pick(5) < 2,
+            hair,
+            trousers,
+            long_hair,
             helmet: false,
             guitar: false,
             umbrella: pick(UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN)) as u8,
             is_under_umbrella: false,
+            shorts: pick(SHORTS_ONE_IN) == 0,
+            long_sleeves: pick(LONG_SLEEVES_ONE_IN) == 0,
+            cap: pick(CAP_ONE_IN) == 0,
+            shades: pick(SHADES_ONE_IN) == 0,
+            beard: pick(BEARD_ONE_IN) == 0 && !long_hair,
+        }
+    }
+
+    /// The same person in a shirt of a colour: whoever wears a uniform has all of it on.
+    pub(crate) fn dressed_in(self, shirt: [f32; 4]) -> Self {
+        if luminance(shirt) >= UNIFORM_BELOW {
+            return self;
+        }
+        Self {
+            shorts: false,
+            long_sleeves: false,
+            cap: false,
+            ..self
         }
     }
 
@@ -209,9 +245,19 @@ pub(crate) enum Part {
     Helmet,
     UpperArm,
     Forearm,
+    /// The lower half of a long sleeve, and the hand that comes out of it.
+    Sleeve,
+    Hand,
     Thigh,
     Shin,
+    /// The leg of short trousers, the knee under it and the bare shin.
+    ShortLeg,
+    Knee,
+    BareShin,
     Shoe,
+    Cap,
+    Shades,
+    Beard,
     Guitar,
     Umbrella,
 }
@@ -220,12 +266,12 @@ impl Part {
     /// What it is of.
     pub(crate) fn cloth(self) -> Cloth {
         match self {
-            Self::Chest | Self::UpperArm => Cloth::Shirt,
-            Self::Hips | Self::Thigh | Self::Shin | Self::Shoe => Cloth::Trousers,
-            Self::Head | Self::Forearm => Cloth::Skin,
-            Self::Hair | Self::LongHair => Cloth::Hair,
-            Self::Helmet => Cloth::Helmet,
-            Self::Guitar => Cloth::Own,
+            Self::Chest | Self::UpperArm | Self::Sleeve => Cloth::Shirt,
+            Self::Hips | Self::Thigh | Self::ShortLeg | Self::Shin | Self::Shoe => Cloth::Trousers,
+            Self::Head | Self::Forearm | Self::Hand | Self::Knee | Self::BareShin => Cloth::Skin,
+            Self::Hair | Self::LongHair | Self::Beard => Cloth::Hair,
+            Self::Helmet | Self::Cap => Cloth::Helmet,
+            Self::Guitar | Self::Shades => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
         }
     }
@@ -239,29 +285,44 @@ impl Part {
         } else {
             Self::Hair
         };
+        let limbs = [0, 1].into_iter().flat_map(move |side| {
+            let hung =
+                |part: Self, joint: Joint| Self::worn_as(part, looks).map(move |p| (p, joint));
+            hung(Self::UpperArm, Joint::Shoulder(side))
+                .chain(hung(Self::Forearm, Joint::Elbow(side)))
+                .chain(hung(Self::Thigh, Joint::Hip(side)))
+                .chain(hung(Self::Shin, Joint::Knee(side)))
+                .chain(hung(Self::Shoe, Joint::Ankle(side)))
+        });
+        let on_head = !looks.helmet;
         [
             (Self::Hips, Joint::Hips),
             (Self::Chest, Joint::Chest),
             (Self::Head, Joint::Neck),
             (hair, Joint::Neck),
-            (Self::UpperArm, Joint::Shoulder(0)),
-            (Self::UpperArm, Joint::Shoulder(1)),
-            (Self::Forearm, Joint::Elbow(0)),
-            (Self::Forearm, Joint::Elbow(1)),
-            (Self::Thigh, Joint::Hip(0)),
-            (Self::Thigh, Joint::Hip(1)),
-            (Self::Shin, Joint::Knee(0)),
-            (Self::Shin, Joint::Knee(1)),
-            (Self::Shoe, Joint::Ankle(0)),
-            (Self::Shoe, Joint::Ankle(1)),
         ]
         .into_iter()
+        .chain(limbs)
+        .chain((looks.cap && on_head).then_some((Self::Cap, Joint::Neck)))
+        .chain((looks.shades && on_head).then_some((Self::Shades, Joint::Neck)))
+        .chain((looks.beard && on_head).then_some((Self::Beard, Joint::Neck)))
         .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
         .chain(
             looks
                 .is_under_umbrella
                 .then_some((Self::Umbrella, Joint::Chest)),
         )
+    }
+
+    /// What a limb is made of in somebody's clothes.
+    fn worn_as(self, looks: Looks) -> impl Iterator<Item = Self> {
+        let (first, second) = match self {
+            Self::Forearm if looks.long_sleeves => (Self::Sleeve, Some(Self::Hand)),
+            Self::Thigh if looks.shorts => (Self::ShortLeg, Some(Self::Knee)),
+            Self::Shin if looks.shorts => (Self::BareShin, None),
+            other => (other, None),
+        };
+        std::iter::once(first).chain(second)
     }
 
     /// The part itself, white where the material colours it.
@@ -301,21 +362,21 @@ impl Part {
                     &[(0.13, 0.0, 0.05, 0.055), (0.0, 0.01, 0.056, 0.06)],
                     [0.9, 0.9, 0.9, 1.0],
                 );
-                push_blob(&mut mesh, SKULL, SKULL_M, WHITE, |_| 1.0);
-                // The jaw, the nose, the ears, the eyes and the mouth.
-                let jaw = Vec3::new(0.0, 0.112, -0.022);
-                push_blob(&mut mesh, jaw, Vec3::new(0.054, 0.05, 0.066), WHITE, |_| {
+                push_tube_of(&mut mesh, HEAD_SIDES, &FACE, WHITE);
+                // The nose and its tip, the mouth, the eyes, the brows and the ears.
+                let nose = Vec3::new(0.0, 0.162, -0.092);
+                push_blob(&mut mesh, nose, Vec3::new(0.01, 0.03, 0.017), WHITE, |_| {
                     1.0
                 });
-                let nose = Vec3::new(0.0, 0.153, -0.098);
+                let tip = Vec3::new(0.0, 0.144, -0.099);
                 push_blob(
                     &mut mesh,
-                    nose,
-                    Vec3::new(0.013, 0.021, 0.017),
+                    tip,
+                    Vec3::new(0.0155, 0.01, 0.014),
                     [0.94, 0.9, 0.9, 1.0],
                     |_| 1.0,
                 );
-                let lips = Vec3::new(0.0, 0.112, -0.082);
+                let lips = Vec3::new(0.0, 0.113, -0.086);
                 push_blob(
                     &mut mesh,
                     lips,
@@ -325,9 +386,29 @@ impl Part {
                 );
                 for side in [-1.0, 1.0] {
                     let eye = Vec3::new(side * 0.031, 0.177, -0.083);
-                    push_blob(&mut mesh, eye, Vec3::new(0.0125, 0.008, 0.008), EYE, |_| {
-                        1.0
-                    });
+                    push_blob(
+                        &mut mesh,
+                        eye,
+                        Vec3::new(0.0135, 0.0085, 0.008),
+                        EYE_WHITE,
+                        |_| 1.0,
+                    );
+                    let pupil = eye + Vec3::new(-side * 0.001, 0.0, -0.0045);
+                    push_blob(
+                        &mut mesh,
+                        pupil,
+                        Vec3::new(0.006, 0.007, 0.0045),
+                        EYE,
+                        |_| 1.0,
+                    );
+                    let brow = Vec3::new(side * 0.033, 0.197, -0.085);
+                    push_blob(
+                        &mut mesh,
+                        brow,
+                        Vec3::new(0.019, 0.0035, 0.008),
+                        BROW,
+                        |_| 1.0,
+                    );
                     let ear = Vec3::new(side * 0.076, 0.155, 0.006);
                     push_blob(
                         &mut mesh,
@@ -356,15 +437,67 @@ impl Part {
             Self::UpperArm => push_tube(
                 &mut mesh,
                 &[
-                    (0.042, 0.0, 0.018, 0.022),
-                    (0.028, 0.0, 0.04, 0.046),
-                    (-0.005, 0.0, 0.053, 0.058),
-                    (-0.07, 0.0, 0.051, 0.057),
-                    (-0.2, 0.0, 0.043, 0.047),
-                    (-0.25, 0.0, 0.041, 0.045),
+                    (0.044, 0.0, 0.012, 0.016),
+                    (0.036, 0.0, 0.029, 0.035),
+                    (0.016, 0.0, 0.043, 0.05),
+                    (-0.015, 0.0, 0.05, 0.057),
+                    (-0.07, 0.0, 0.049, 0.054),
+                    (-0.2, 0.0, 0.044, 0.048),
+                    (-0.25, 0.0, 0.045, 0.049),
                 ],
                 WHITE,
             ),
+            Self::Sleeve => push_tube(
+                &mut mesh,
+                &[
+                    (0.05, 0.0, 0.042, 0.045),
+                    (0.0, 0.0, 0.043, 0.046),
+                    (-0.08, 0.0, 0.041, 0.044),
+                    (-0.21, 0.0, 0.032, 0.035),
+                    (-0.24, 0.0, 0.034, 0.037),
+                ],
+                WHITE,
+            ),
+            Self::Hand => {
+                let wrist = [(-0.2, 0.0, 0.024, 0.027), (-0.26, 0.0, 0.021, 0.026)];
+                push_tube(&mut mesh, &wrist, WHITE);
+                push_hand(&mut mesh);
+            }
+            Self::ShortLeg => push_tube(
+                &mut mesh,
+                &[
+                    (0.04, 0.0, 0.05, 0.06),
+                    (-0.03, 0.0, 0.08, 0.096),
+                    (-0.15, 0.0, 0.084, 0.097),
+                    (-0.36, 0.0, 0.08, 0.09),
+                ],
+                WHITE,
+            ),
+            Self::Knee => push_tube(
+                &mut mesh,
+                &[
+                    (-0.3, 0.0, 0.058, 0.066),
+                    (-0.38, 0.0, 0.054, 0.06),
+                    (-THIGH_M, -0.004, 0.051, 0.057),
+                    (-THIGH_M - 0.05, -0.004, 0.032, 0.036),
+                ],
+                WHITE,
+            ),
+            Self::BareShin => push_tube(
+                &mut mesh,
+                &[
+                    (0.03, -0.004, 0.04, 0.045),
+                    (0.0, -0.002, 0.05, 0.055),
+                    (-0.06, 0.006, 0.047, 0.054),
+                    (-0.13, 0.014, 0.05, 0.06),
+                    (-0.3, 0.004, 0.034, 0.039),
+                    (-SHIN_M - 0.01, 0.0, 0.034, 0.042),
+                ],
+                WHITE,
+            ),
+            Self::Cap => push_cap(&mut mesh),
+            Self::Shades => push_shades(&mut mesh),
+            Self::Beard => push_beard(&mut mesh),
             Self::Forearm => {
                 push_tube(
                     &mut mesh,
@@ -376,14 +509,7 @@ impl Part {
                     ],
                     WHITE,
                 );
-                let hand = Vec3::new(0.0, -0.31, -0.006);
-                push_blob(
-                    &mut mesh,
-                    hand,
-                    Vec3::new(0.02, 0.088, 0.041),
-                    WHITE,
-                    |_| 1.0,
-                );
+                push_hand(&mut mesh);
             }
             Self::Thigh => push_tube(
                 &mut mesh,
@@ -417,6 +543,10 @@ impl Part {
         mesh
     }
 }
+
+/// The middle of a hand and half its size, from the elbow, in metres.
+const HAND: Vec3 = Vec3::new(0.0, -0.31, -0.006);
+const HAND_M: Vec3 = Vec3::new(0.02, 0.088, 0.041);
 
 /// The middle of the skull and half its size, from the neck, in metres.
 const SKULL: Vec3 = Vec3::new(0.0, 0.18, 0.0);
@@ -560,24 +690,110 @@ fn push_umbrella(mesh: &mut MeshData) {
 const HELMET_OUT: f32 = 1.3;
 
 fn push_helmet(mesh: &mut MeshData) {
-    push_blob(mesh, SKULL, SKULL_M, WHITE, |way| {
-        let face = way.z < -0.3 && way.y < 0.5;
-        let neck = way.y < -0.75;
-        if face || neck { HAIR_UNDER } else { HELMET_OUT }
-    });
+    push_blob_of(
+        mesh,
+        (HEAD_SIDES, HEAD_LAYERS),
+        (SKULL, SKULL_M),
+        WHITE,
+        |way| {
+            let face = way.z < -0.3 && way.y < 0.5;
+            let neck = way.y < -0.75;
+            if face || neck { HAIR_UNDER } else { HELMET_OUT }
+        },
+    );
+}
+
+/// A palm with its fingers, and the thumb ahead of it.
+fn push_hand(mesh: &mut MeshData) {
+    push_blob(mesh, HAND, HAND_M, WHITE, |_| 1.0);
+    let thumb = HAND + Vec3::new(0.0, 0.022, -0.04);
+    push_blob(mesh, thumb, Vec3::new(0.011, 0.042, 0.015), WHITE, |_| 1.0);
+}
+
+/// The skull and the jaw from the crown to the chin, as the rings of a tube: height, how far
+/// behind the neck, half the width and half the depth, in metres.
+const FACE: [(f32, f32, f32, f32); 11] = [
+    (0.283, 0.0, 0.012, 0.014),
+    (0.272, 0.0, 0.037, 0.047),
+    (0.25, 0.0, 0.056, 0.071),
+    (0.222, 0.0, 0.069, 0.088),
+    (0.19, 0.0, 0.074, 0.095),
+    (0.16, -0.001, 0.073, 0.093),
+    (0.135, -0.004, 0.067, 0.088),
+    (0.112, -0.01, 0.059, 0.08),
+    (0.09, -0.022, 0.049, 0.063),
+    (0.073, -0.035, 0.034, 0.043),
+    (0.064, -0.041, 0.016, 0.02),
+];
+
+/// How much a cap stands out from the skull: over the hair.
+const CAP_OUT: f32 = 1.15;
+/// The glass and the frame of dark glasses.
+const SHADE: [f32; 4] = [0.012, 0.012, 0.016, 1.0];
+
+/// A cap with its peak ahead.
+fn push_cap(mesh: &mut MeshData) {
+    push_blob_of(
+        mesh,
+        (HEAD_SIDES, HEAD_LAYERS),
+        (SKULL, SKULL_M),
+        WHITE,
+        |way| {
+            if way.y > 0.42 { CAP_OUT } else { HAIR_UNDER }
+        },
+    );
+    let peak = SKULL + Vec3::new(0.0, 0.05, -0.122);
+    push_blob(mesh, peak, Vec3::new(0.068, 0.007, 0.075), WHITE, |_| 1.0);
+}
+
+fn push_shades(mesh: &mut MeshData) {
+    for side in [-1.0, 1.0] {
+        let glass = Vec3::new(side * 0.031, 0.175, -0.08);
+        push_blob(mesh, glass, Vec3::new(0.028, 0.02, 0.024), SHADE, |_| 1.0);
+        let arm = Vec3::new(side * 0.068, 0.182, -0.035);
+        push_blob(mesh, arm, Vec3::new(0.008, 0.004, 0.055), SHADE, |_| 1.0);
+    }
+    let bridge = Vec3::new(0.0, 0.181, -0.098);
+    push_blob(mesh, bridge, Vec3::new(0.013, 0.004, 0.005), SHADE, |_| 1.0);
+}
+
+/// A beard round the jaw that leaves the mouth free.
+fn push_beard(mesh: &mut MeshData) {
+    let jaw = Vec3::new(0.0, 0.108, -0.022);
+    push_blob_of(
+        mesh,
+        (HEAD_SIDES, HEAD_LAYERS),
+        (jaw, Vec3::new(0.062, 0.055, 0.072)),
+        WHITE,
+        |way| {
+            let mouth = way.z < -0.6 && way.y > -0.35 && way.x.abs() < 0.5;
+            let cheek = way.y > 0.45;
+            if mouth || cheek {
+                HAIR_UNDER * 0.9
+            } else {
+                1.06
+            }
+        },
+    );
 }
 
 fn push_hair(mesh: &mut MeshData) {
-    push_blob(mesh, SKULL, SKULL_M, WHITE, |way| {
-        let face = way.z < -0.15 && way.y < 0.55;
-        let neck = way.y < -0.45;
-        let side = way.y < -0.05 && way.z < 0.1;
-        if face || neck || side {
-            HAIR_UNDER
-        } else {
-            HAIR_OUT
-        }
-    });
+    push_blob_of(
+        mesh,
+        (HEAD_SIDES, HEAD_LAYERS),
+        (SKULL, SKULL_M),
+        WHITE,
+        |way| {
+            let face = way.z < -0.15 && way.y < 0.55;
+            let neck = way.y < -0.45;
+            let side = way.y < -0.05 && way.z < 0.1;
+            if face || neck || side {
+                HAIR_UNDER
+            } else {
+                HAIR_OUT
+            }
+        },
+    );
 }
 
 /// A shoe under an ankle, flat at the bottom.
@@ -594,11 +810,24 @@ fn push_shoe(mesh: &mut MeshData) {
 /// from top to bottom.
 const SIDES: usize = 10;
 const LAYERS: usize = 7;
+/// The same of a head and what is worn close round it, which is looked at most.
+const HEAD_SIDES: usize = 16;
+const HEAD_LAYERS: usize = 12;
 
 /// Adds a tube round the Y axis through rings from the top down, each its
 /// height, how far behind the axis its middle is, and half its width and its
 /// depth, in metres. Both ends are closed and all of it is smooth.
 fn push_tube(mesh: &mut MeshData, rings: &[(f32, f32, f32, f32)], color: [f32; 4]) {
+    push_tube_of(mesh, SIDES, rings, color);
+}
+
+/// The same with as many corners to a ring as `around`.
+fn push_tube_of(
+    mesh: &mut MeshData,
+    around: usize,
+    rings: &[(f32, f32, f32, f32)],
+    color: [f32; 4],
+) {
     let base = mesh.positions.len() as u32;
     let mut push = |at: Vec3, normal: Vec3| {
         mesh.positions.push([at.x, at.y, at.z]);
@@ -612,8 +841,8 @@ fn push_tube(mesh: &mut MeshData, rings: &[(f32, f32, f32, f32)], color: [f32; 4
         // How much wider it gets on the way down.
         let falls = (above.0 - below.0).max(1e-4);
         let widens = ((below.2 + below.3) - (above.2 + above.3)) * 0.5 / falls;
-        for corner in 0..SIDES {
-            let (sin, cos) = (corner as f32 / SIDES as f32 * TAU).sin_cos();
+        for corner in 0..around {
+            let (sin, cos) = (corner as f32 / around as f32 * TAU).sin_cos();
             let at = Vec3::new(cos * wide, *y, back + sin * deep);
             let out = Vec3::new(cos * deep, widens * wide.min(*deep), sin * wide);
             push(at, out.normalize_or(Vec3::Y));
@@ -626,7 +855,7 @@ fn push_tube(mesh: &mut MeshData, rings: &[(f32, f32, f32, f32)], color: [f32; 4
             push(Vec3::new(0.0, *y + normal.y * bulge, *back), normal);
         }
     }
-    let sides = SIDES as u32;
+    let sides = around as u32;
     let last = rings.len() as u32 - 1;
     for ring in 0..last {
         for corner in 0..sides {
@@ -654,11 +883,24 @@ fn push_blob(
     color: [f32; 4],
     swell: impl Fn(Vec3) -> f32,
 ) {
+    push_blob_of(mesh, (SIDES, LAYERS), (middle, half), color, swell);
+}
+
+/// The same with as many corners to a ring and as many rings as `fine`, round a middle and with
+/// half a size.
+fn push_blob_of(
+    mesh: &mut MeshData,
+    fine: (usize, usize),
+    (middle, half): (Vec3, Vec3),
+    color: [f32; 4],
+    swell: impl Fn(Vec3) -> f32,
+) {
+    let (around, layers) = fine;
     let base = mesh.positions.len() as u32;
-    for layer in 0..=LAYERS {
-        let (ring, up) = (layer as f32 / LAYERS as f32 * PI).sin_cos();
-        for corner in 0..SIDES {
-            let (sin, cos) = (corner as f32 / SIDES as f32 * TAU).sin_cos();
+    for layer in 0..=layers {
+        let (ring, up) = (layer as f32 / layers as f32 * PI).sin_cos();
+        for corner in 0..around {
+            let (sin, cos) = (corner as f32 / around as f32 * TAU).sin_cos();
             let way = Vec3::new(cos * ring, up, sin * ring);
             let at = middle + way.mul_elements(half) * swell(way);
             let normal = Vec3::new(way.x / half.x, way.y / half.y, way.z / half.z);
@@ -669,8 +911,8 @@ fn push_blob(
             mesh.colors.push(color);
         }
     }
-    let sides = SIDES as u32;
-    for layer in 0..LAYERS as u32 {
+    let sides = around as u32;
+    for layer in 0..layers as u32 {
         for corner in 0..sides {
             let next = (corner + 1) % sides;
             let (a, b) = (base + layer * sides + corner, base + layer * sides + next);
@@ -678,7 +920,7 @@ fn push_blob(
             if layer > 0 {
                 mesh.indices.extend([a, b, c]);
             }
-            if layer + 1 < LAYERS as u32 {
+            if layer + 1 < layers as u32 {
                 mesh.indices.extend([b, d, c]);
             }
         }
@@ -721,6 +963,7 @@ pub(crate) fn body_mesh(
     pose: &Pose,
 ) {
     let begins = mesh.positions.len();
+    let looks = looks.dressed_in(shirt);
     let scale = height_m / MADE_FOR_M;
     let frames = Frames::of(pose);
     for (part, joint) in Part::all(looks) {
@@ -774,7 +1017,9 @@ pub(crate) fn limb_mesh(part: Part, length_m: f32, looks: Looks, shirt: [f32; 4]
         let at = (at, Quat::IDENTITY);
         add(&mut mesh, &part.mesh(), at, Vec3::splat(scale), color);
     };
-    hang(part, from);
+    for part in part.worn_as(looks.dressed_in(shirt)) {
+        hang(part, from);
+    }
     if part == Part::Shin {
         hang(Part::Shoe, from - Vec3::new(0.0, SHIN_M * scale, 0.0));
     }
@@ -830,9 +1075,24 @@ mod tests {
 
     #[test]
     fn every_part_is_whole_and_faces_outwards() {
-        for (part, _) in Part::all(Looks::of(1).with_guitar(true).under_umbrella(true))
-            .chain([(Part::Hair, Joint::Neck), (Part::LongHair, Joint::Neck)])
-        {
+        for (part, _) in Part::all(Looks::of(1).with_guitar(true).under_umbrella(true)).chain(
+            [
+                Part::Hair,
+                Part::LongHair,
+                Part::Forearm,
+                Part::Sleeve,
+                Part::Hand,
+                Part::Thigh,
+                Part::Shin,
+                Part::ShortLeg,
+                Part::Knee,
+                Part::BareShin,
+                Part::Cap,
+                Part::Shades,
+                Part::Beard,
+            ]
+            .map(|part| (part, Joint::Neck)),
+        ) {
             let mesh = part.mesh();
             mesh.validate().unwrap();
             // What it encloses is positive where its faces look out.
@@ -862,5 +1122,14 @@ mod tests {
         let blue = [0.05, 0.07, 0.15, 1.0];
         let trousers = Looks::of(3).color(Cloth::Trousers, blue);
         assert!(trousers[2] > trousers[0] && trousers[2] < 0.15);
+        let wears = |shirt, part| {
+            let who = (0..60).map(|id| Looks::of(id).dressed_in(shirt));
+            who.filter(|looks| Part::all(*looks).any(|(worn, _)| worn == part))
+                .count()
+        };
+        for part in [Part::ShortLeg, Part::Sleeve, Part::Cap] {
+            assert!((3..40).contains(&wears([0.7, 0.2, 0.2, 1.0], part)));
+            assert_eq!(wears(blue, part), 0, "{part:?} with a uniform");
+        }
     }
 }

@@ -155,7 +155,8 @@ impl People {
         let looks = Looks::of(id.0)
             .in_helmet(body.mount.is_some())
             .with_guitar(plays(&body))
-            .under_umbrella(body.umbrella);
+            .under_umbrella(body.umbrella)
+            .dressed_in(body.shirt);
         let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body), body.umbrella);
         let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
         if dressed.is_some_and(|dressed| dressed != wears(&body)) {
@@ -359,6 +360,11 @@ mod tests {
         }
     }
 
+    /// How many parts somebody is drawn with: what they wear decides it.
+    fn parts_of(id: NetId) -> usize {
+        Part::all(Looks::of(id.0)).count()
+    }
+
     #[test]
     fn someone_who_walks_swings_their_legs_and_stops_when_they_stop() {
         let mut render = NullRender::new();
@@ -385,8 +391,12 @@ mod tests {
         };
         assert!(swing(&turned[20..60]) > 0.4, "{}", swing(&turned[20..60]));
         assert!(swing(&turned[110..]) < 1e-3);
-        assert_eq!(render.stats().instances, 14);
-        assert!(render.stats().meshes < 14, "both sides share a mesh");
+        let parts = parts_of(id);
+        assert_eq!(render.stats().instances, parts);
+        assert!(
+            render.stats().meshes <= parts - 5,
+            "both sides share a mesh"
+        );
         people.look(Some(DVec3::new(80.0, 0.0, 0.0)), 1.0);
         assert!(!people.is_near(id, DVec3::ZERO));
         people.remove(id, &mut render).unwrap();
@@ -453,16 +463,17 @@ mod tests {
             let least = arms.iter().copied().fold(f32::MAX, f32::min);
             (render.stats().instances, most - least)
         };
-        assert_eq!(show(StandIn::Person, 2).0, 14);
+        let alone = parts_of(id);
+        assert_eq!(show(StandIn::Person, 2).0, alone);
         show(StandIn::Strumming, 30);
         let (parts, swings) = show(StandIn::Strumming, 60);
-        assert_eq!(parts, 15);
+        assert_eq!(parts, alone + 1);
         assert!(swings > 0.15, "{swings}");
         show(StandIn::Person, 30);
-        assert_eq!(show(StandIn::Person, 10), (14, 0.0));
+        assert_eq!(show(StandIn::Person, 10), (alone, 0.0));
         show(StandIn::Dancing, 30);
         let (parts, swings) = show(StandIn::Dancing, 90);
-        assert!(parts == 14 && swings > 0.15, "{parts} {swings}");
+        assert!(parts == alone && swings > 0.15, "{parts} {swings}");
     }
 
     #[test]
