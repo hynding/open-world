@@ -35,7 +35,7 @@ mod tree;
 mod trim;
 mod works;
 
-pub use approach::{add_approaches, paved_ways};
+pub use approach::{PavedWay, add_porches, paved_ways};
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };

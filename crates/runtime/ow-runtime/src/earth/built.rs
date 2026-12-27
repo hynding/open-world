@@ -14,12 +14,12 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, Place, ROOM_HEIGHT_M, Road, RoadMark,
-    Roof, StreetLight, Tree, TreeLook, add_approaches, add_buildings_part, add_displays,
-    add_entrances, add_fittings, barriers_mesh_as, begin_sites, buildings_look_as,
-    buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
-    house_doors, is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PavedWay, Place, ROOM_HEIGHT_M, Road,
+    RoadMark, Roof, StreetLight, Tree, TreeLook, add_buildings_part, add_displays, add_entrances,
+    add_fittings, add_porches, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
+    door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors,
+    is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights, street_lights_meshes,
+    streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -31,7 +31,6 @@ use ow_port_render::{
 };
 use ow_port_task::TaskId;
 use ow_world::{QualitySettings, View};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
@@ -552,7 +551,7 @@ fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltM
     if near {
         let mut mesh = buildings_look_as(tile, &lost);
         add_displays(&mut mesh, tile, &lost, &goods_of);
-        add_approaches(&mut mesh, tile, &lost);
+        add_porches(&mut mesh, tile, &lost);
         mesh
     } else {
         buildings_mesh_as(tile, &lost)
@@ -1009,7 +1008,7 @@ impl MadeLook {
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
                 add_displays(&mut self.buildings, &tile, &lost, &goods_of);
-                add_approaches(&mut self.buildings, &tile, &lost);
+                add_porches(&mut self.buildings, &tile, &lost);
                 self.hedges = hedges_mesh(&tile);
             }
             self.build(tile, part + 1)
@@ -1677,30 +1676,23 @@ impl BuiltLayer {
         }
     }
 
-    /// Gives `take` the drives and paths of the houses in the tiles being drawn that touch an
-    /// area. `known` keeps those of each tile, and forgets the tiles that are drawn no more.
-    pub(crate) fn paved_in(
-        &self,
-        area: &GeoRect,
-        known: &mut BTreeMap<TileId, Vec<[GeoPoint; 4]>>,
-        take: &mut dyn FnMut(&[GeoPoint; 4]),
-    ) {
-        let shown = |id: &TileId| {
-            self.tiles
-                .held()
-                .any(|(held, _, shown)| shown && held == *id)
-        };
-        known.retain(|id, _| shown(id));
-        for (id, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
-            if id.bounds().intersects(area) {
-                let ways = known.entry(id).or_insert_with(|| {
-                    let (buildings, places) = (&drawn.buildings, &drawn.places);
-                    let tile = tile_of(id, buildings, places, &drawn.roads, &drawn.standing);
-                    paved_ways(&tile)
-                });
-                ways.iter().for_each(&mut *take);
-            }
-        }
+    /// The tiles being drawn that touch an area.
+    pub(crate) fn shown_in(&self, area: &GeoRect) -> Vec<TileId> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .map(|(id, _, _)| id)
+            .filter(|id| id.bounds().intersects(area))
+            .collect()
+    }
+
+    /// The drives and paths of the houses in a tile that is held.
+    pub(crate) fn ways_in(&self, tile: TileId) -> Vec<PavedWay> {
+        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
+        held.map_or_else(Vec::new, |(id, drawn, _)| {
+            let (buildings, places) = (&drawn.buildings, &drawn.places);
+            let roads = &drawn.roads;
+            paved_ways(&tile_of(id, buildings, places, roads, &drawn.standing))
+        })
     }
 
     /// The feet of the trees that stand within some metres of an eye.

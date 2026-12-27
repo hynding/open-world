@@ -5,6 +5,7 @@ use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
+use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::flags::{Air, FlagLayer};
@@ -265,6 +266,7 @@ pub struct EarthViewer {
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
     flora: FloraLayer,
+    drives: DriveLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
     rain: RainLayer,
@@ -574,6 +576,7 @@ impl EarthViewer {
             sea_level_m: 0.0,
             wet: 0.0,
             flora: FloraLayer::new(),
+            drives: DriveLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
@@ -668,6 +671,7 @@ impl EarthViewer {
 
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
+            && self.drives.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
                 self.flora.is_settled_on(&DrawnLand {
                     terrain,
@@ -1580,9 +1584,11 @@ impl EarthViewer {
         self.flora.show_damage(context.damage);
         self.flora.update(context.ports, self.camera.eye(), &land);
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
-            let layers = (terrain, built);
-            self.lawn
-                .update(context.ports, self.camera.eye(), growth, layers);
+            let eye = self.camera.eye();
+            self.drives
+                .update(context.ports.render.as_mut(), eye, terrain, built);
+            let layers = (terrain, built, &self.drives);
+            self.lawn.update(context.ports, eye, growth, layers);
         }
         let stats = self.flora.stats();
         let telemetry = &mut context.ports.telemetry;

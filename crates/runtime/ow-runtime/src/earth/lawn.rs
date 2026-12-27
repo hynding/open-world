@@ -7,6 +7,7 @@
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
+use crate::earth::drives::DriveLayer;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::play::inside_footprint;
 use ow_built::{Building, GeoPoint, Road};
@@ -33,14 +34,14 @@ const BELOW_M: f64 = 12.0;
 /// How many patches are made in a frame.
 const PER_FRAME: usize = 2;
 /// How many tufts there are to a square metre, and how many blades to a tuft.
-const TUFTS_PER_M2: f64 = 5.0;
+const TUFTS_PER_M2: f64 = 7.0;
 const BLADES: usize = 3;
 /// The least and the most a blade is long, how wide its foot is, how far from the middle of
 /// its tuft it stands, how much it leans out as a share of its length, and how deep its foot
 /// is in the ground, in metres.
-const LONG_M: (f64, f64) = (0.05, 0.11);
-const WIDE_M: f64 = 0.02;
-const APART_M: f64 = 0.035;
+const LONG_M: (f64, f64) = (0.07, 0.17);
+const WIDE_M: f64 = 0.035;
+const APART_M: f64 = 0.04;
 const LEANS: f64 = 0.45;
 const SUNK_M: f64 = 0.015;
 /// How far the wind moves a tip at most, in metres.
@@ -48,8 +49,8 @@ const SWAY_M: f32 = 0.03;
 /// How much of a green picture's red and of its blue the green has to be.
 const GREENER: (f32, f32) = (1.03, 1.18);
 /// The colours of the foot and of the tip against the ground's, and how much two tufts differ.
-const TONES: (f32, f32) = (0.62, 1.22);
-const UNEVEN: f64 = 0.16;
+const TONES: (f32, f32) = (0.55, 1.6);
+const UNEVEN: f64 = 0.25;
 /// How far off a road and a wall none stands, in metres.
 const CLEAR_M: f64 = 0.12;
 /// By how much the grass of the season has to change for the patches to be made anew.
@@ -241,13 +242,14 @@ struct Patch {
     triangles: usize,
 }
 
+/// What the grass goes by: the ground, what is built on it and the ways to the houses.
+pub(crate) type Layers<'a> = (&'a TerrainLayer, &'a BuiltLayer, &'a DriveLayer);
+
 /// The grass round the camera.
 pub(crate) struct LawnLayer {
     patches: BTreeMap<TileId, Patch>,
     /// The pictures of the ground near the camera, or nothing for one that cannot be read.
     pictures: BTreeMap<TileId, Option<TextureData>>,
-    /// The ways to the doors of the houses in the built tiles near the camera.
-    paved: BTreeMap<TileId, Vec<[GeoPoint; 4]>>,
     material: Option<MaterialHandle>,
     reach_m: f64,
     growth: Option<Growth>,
@@ -259,7 +261,6 @@ impl Default for LawnLayer {
         Self {
             patches: BTreeMap::new(),
             pictures: BTreeMap::new(),
-            paved: BTreeMap::new(),
             material: None,
             reach_m: REACH_M[QualityTier::High as usize],
             growth: None,
@@ -290,7 +291,6 @@ impl LawnLayer {
             release(render, &patch);
         }
         self.pictures.clear();
-        self.paved.clear();
         self.waiting = 0;
     }
 
@@ -334,8 +334,9 @@ impl LawnLayer {
         ports: &mut ClientPorts,
         eye: DVec3,
         growth: Growth,
-        (terrain, built): (&TerrainLayer, &BuiltLayer),
+        layers: Layers<'_>,
     ) {
+        let (terrain, built, _) = layers;
         let eye = Geodetic::from_ecef(eye);
         let is_faded = |drawn: Growth| (drawn.grass - growth.grass).abs() >= GRASS_SEEN;
         if self.growth.is_none_or(is_faded) {
@@ -360,7 +361,6 @@ impl LawnLayer {
         }
         if wanted.is_empty() {
             self.pictures.clear();
-            self.paved.clear();
         }
         let mut made = 0;
         self.waiting = 0;
@@ -384,7 +384,7 @@ impl LawnLayer {
                 continue;
             }
             made += 1;
-            let patch = self.make(ports, id, fineness, (terrain, built));
+            let patch = self.make(ports, id, fineness, layers);
             if let Some(old) = self.patches.insert(id, patch) {
                 release(ports.render.as_mut(), &old);
             }
@@ -396,7 +396,7 @@ impl LawnLayer {
         ports: &mut ClientPorts,
         id: TileId,
         fineness: (u8, u8),
-        (terrain, built): (&TerrainLayer, &BuiltLayer),
+        (terrain, built, drives): Layers<'_>,
     ) -> Patch {
         let area = id.bounds();
         let growth = self.growth.unwrap_or(Growth::SPRING);
@@ -405,11 +405,11 @@ impl LawnLayer {
         built.built_in(&area.expanded(area.height_rad() * 4.0), &mut |of, roads| {
             covers.add(&area, of, roads);
         });
-        built.paved_in(&area, &mut self.paved, &mut |way| {
-            if touches(&area, way.iter().copied()) {
-                covers.outline(way);
+        for way in drives.ways() {
+            if touches(&area, way.corners.into_iter()) {
+                covers.outline(&way.corners);
             }
-        });
+        }
         let mut tiles = Vec::new();
         terrain.ground_in(&area, &mut |tile| {
             if tile.id().level == fineness.0 {
@@ -531,9 +531,9 @@ mod tests {
         let all = tufts_of(id, &frame, &|_| Some((30.0, color)));
         assert_eq!(all.validate(), Ok(()));
         assert_eq!(all, tufts_of(id, &frame, &|_| Some((30.0, color))));
-        assert!((500..3_500).contains(&all.triangle_count()));
+        assert!((500..4_500).contains(&all.triangle_count()));
         for at in &all.positions {
-            assert!((-0.05..0.15).contains(&at[1]), "{at:?}");
+            assert!((-0.05..0.2).contains(&at[1]), "{at:?}");
         }
         // A road along the patch's middle takes some of it.
         let bounds = id.bounds();

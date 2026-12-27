@@ -1,8 +1,9 @@
 //! What leads up to a house and stands out from it: the drive to its garage, the path to its
 //! door, the porch over that and a chimney.
 //!
-//! The map knows none of these. They are drawn from near only and are not solid; the drives
-//! and paths lie a few centimetres over the ground.
+//! The map knows none of these. They are drawn from near only and are not solid. The porch and
+//! the chimney are part of the house's mesh. Of the drives and the paths this says only where
+//! they are, for they lie along ground that a built tile does not know.
 
 use crate::entrance::{
     DoorIn, Doors, Streets, Wall, add_block, corners_of, door_ground_m, doors_of,
@@ -18,10 +19,7 @@ use std::collections::BTreeSet;
 /// falls to the road for each metre.
 const LONG_M: (f64, f64) = (0.8, 26.0);
 const STEEPEST: f64 = 0.14;
-/// How far it lies over the ground at the house, how far under the road's surface it ends,
-/// which is level with the pavement, and how far down its sides go, in metres.
-const OVER_M: f64 = 0.05;
-const UNDER_ROAD_M: f64 = 0.02;
+/// How deep what stands on the ground goes into it, in metres.
 const DEEP_M: f64 = 0.45;
 /// How much wider than its garage a drive is and how wide a path is, in metres.
 const DRIVE_WIDER_M: f64 = 0.5;
@@ -51,18 +49,24 @@ const OVER_ROOF_M: f64 = 0.5;
 const CHIMNEY_WALL_M: f64 = 4.0;
 const CHIMNEYS: [[u8; 3]; 3] = [[142, 84, 66], [168, 152, 132], [206, 198, 184]];
 
-/// Adds what leads up to the houses of a tile that nobody trades in, and their porches and
-/// chimneys. `lost_walls` names the wall sections knocked out of a building, one bit each: a
-/// broken house keeps only its drive and its path.
-pub fn add_approaches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+/// A drive or a path that leads from a door to its road.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PavedWay {
+    /// Its corners: two at the house, and then the two at the road, going round.
+    pub corners: [GeoPoint; 4],
+    /// How far it is from the house to the road, in metres.
+    pub long_m: f64,
+    /// How wide it is, in metres.
+    pub wide_m: f64,
+    /// What it is paved with, as red, green and blue.
+    pub color: [u8; 3],
+}
+
+/// Adds the porches and chimneys of the houses of a tile that nobody trades in.
+/// `lost_walls` names the wall sections knocked out of a building, one bit each: a broken
+/// house has neither.
+pub fn add_porches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     each_house(tile, &mut |index, lot, doors, corners| {
-        let paving = linear(
-            DRIVES[lot.rng.index(DRIVES.len())],
-            lot.rng.range(0.92, 1.05) as f32,
-        );
-        for way in lot.ways(doors) {
-            way.pave(mesh, &lot.site, paving);
-        }
         let lost = lost_walls(index);
         if lost & ((1 << OPEN_DOOR) - 1) == 0 {
             lot.porch(mesh, doors);
@@ -72,21 +76,18 @@ pub fn add_approaches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn F
     mesh.bare_from_here();
 }
 
-/// The drives and the paths of a tile's houses, each by the corners of the ground it covers.
-pub fn paved_ways(tile: &BuiltTile) -> Vec<[GeoPoint; 4]> {
+/// The drives and the paths of the houses of a tile that nobody trades in.
+pub fn paved_ways(tile: &BuiltTile) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     each_house(tile, &mut |_, lot, doors, _| {
-        for way in lot.ways(doors) {
-            let corner = |along: f64, out: f64| {
-                let at = Geodetic::from_ecef(by_wall(&lot.site, way.wall, along, 0.0, out));
-                GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
-            };
-            paved.push([
-                corner(way.left_m, 0.0),
-                corner(way.right_m, 0.0),
-                corner(way.right_m, way.long_m),
-                corner(way.left_m, way.long_m),
-            ]);
+        let color = DRIVES[lot.rng.index(DRIVES.len())];
+        for (door, wide_m, alley) in [
+            (&doors.garage, None, false),
+            (&doors.alley, None, true),
+            (&doors.front, Some(PATH_WIDE_M), false),
+        ] {
+            let way = door.as_ref();
+            paved.extend(way.and_then(|door| lot.way(door, wide_m, alley, color)));
         }
     });
     paved
@@ -146,86 +147,43 @@ fn by_wall(site: &Site, wall: &Wall, along: f64, up: f64, out: f64) -> DVec3 {
     )
 }
 
-/// The way from a door to its road, along the wall from one place to another and so far out
-/// from it, with its height over the house's base at each end, all in metres.
-struct Way<'a> {
-    wall: &'a Wall,
-    left_m: f64,
-    right_m: f64,
-    long_m: f64,
-    begin_m: f64,
-    end_m: f64,
-}
-
-impl Way<'_> {
-    fn pave(&self, mesh: &mut BuiltMesh, site: &Site, color: [f32; 4]) {
-        let (left, right, long_m) = (self.left_m, self.right_m, self.long_m);
-        let at = |along: f64, down: f64, out: f64| {
-            let up = self.begin_m + (self.end_m - self.begin_m) * out / long_m;
-            by_wall(site, self.wall, along, up - down, out)
-        };
-        let faces = [
-            [
-                at(left, 0.0, long_m),
-                at(right, 0.0, long_m),
-                at(right, 0.0, 0.0),
-                at(left, 0.0, 0.0),
-            ],
-            [
-                at(left, DEEP_M, 0.0),
-                at(left, DEEP_M, long_m),
-                at(left, 0.0, long_m),
-                at(left, 0.0, 0.0),
-            ],
-            [
-                at(right, DEEP_M, long_m),
-                at(right, DEEP_M, 0.0),
-                at(right, 0.0, 0.0),
-                at(right, 0.0, long_m),
-            ],
-        ];
-        for face in faces {
-            mesh.quad(face, color);
-        }
-    }
-}
-
 impl Lot<'_> {
-    /// The drives and the path of a house.
-    fn ways<'d>(&self, doors: &'d Doors) -> Vec<Way<'d>> {
-        [
-            (&doors.garage, None, false),
-            (&doors.alley, None, true),
-            (&doors.front, Some(PATH_WIDE_M), false),
-        ]
-        .into_iter()
-        .filter_map(|(door, wide_m, alley)| self.way(door.as_ref()?, wide_m, alley))
-        .collect()
-    }
-
     /// The way from a door to its road, as wide as a drive to the door if nothing else is
     /// said.
-    fn way<'d>(&self, door: &'d DoorIn, wide_m: Option<f64>, alley: bool) -> Option<Way<'d>> {
-        let (wall, middle_m, size_m) = door;
+    fn way(
+        &self,
+        (wall, middle_m, size_m): &DoorIn,
+        wide_m: Option<f64>,
+        alley: bool,
+        color: [u8; 3],
+    ) -> Option<PavedWay> {
         let from = (
             self.offset.0 + wall.from.0 + wall.along.0 * middle_m,
             self.offset.1 + wall.from.1 + wall.along.1 * middle_m,
         );
         let (long_m, road_m) = self.streets.ahead(from, wall.out, alley)?;
-        let begin_m = door_ground_m(self.building, wall, size_m.1)? + OVER_M;
-        let end_m = road_m - f64::from(self.building.base_m) - UNDER_ROAD_M;
-        let is_easy = (end_m - begin_m).abs() <= STEEPEST * long_m;
+        let rises_m = road_m - f64::from(self.building.base_m);
+        let foot_m = door_ground_m(self.building, wall, size_m.1)?;
+        let is_easy = (rises_m - foot_m).abs() <= STEEPEST * long_m;
         if !(LONG_M.0..LONG_M.1).contains(&long_m) || !is_easy {
             return None;
         }
-        let half_m = wide_m.unwrap_or(size_m.0 + DRIVE_WIDER_M) * 0.5;
-        Some(Way {
-            wall,
-            left_m: middle_m - half_m,
-            right_m: middle_m + half_m,
+        let wide_m = wide_m.unwrap_or(size_m.0 + DRIVE_WIDER_M);
+        let corner = |aside: f64, out: f64| {
+            let at = by_wall(&self.site, wall, middle_m + aside * wide_m, 0.0, out);
+            let at = Geodetic::from_ecef(at);
+            GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        Some(PavedWay {
+            corners: [
+                corner(-0.5, 0.0),
+                corner(0.5, 0.0),
+                corner(0.5, long_m),
+                corner(-0.5, long_m),
+            ],
             long_m,
-            begin_m,
-            end_m,
+            wide_m,
+            color,
         })
     }
 
@@ -314,7 +272,6 @@ impl Lot<'_> {
 mod tests {
     use super::*;
     use crate::tile::tests::sample;
-    use ow_math::Vec3;
 
     /// A house 10 m north of a street, so many millionths of a degree east of the first.
     fn house(east: u32) -> BuiltTile {
@@ -328,9 +285,9 @@ mod tests {
         tile
     }
 
-    fn approaches(tile: &BuiltTile, lost: u64) -> BuiltMesh {
+    fn porches(tile: &BuiltTile, lost: u64) -> BuiltMesh {
         let mut mesh = BuiltMesh::new(tile);
-        add_approaches(&mut mesh, tile, &|_| lost);
+        add_porches(&mut mesh, tile, &|_| lost);
         assert_eq!(mesh.uvs.len(), mesh.positions.len());
         mesh
     }
@@ -338,42 +295,33 @@ mod tests {
     #[test]
     fn a_house_has_a_drive_and_a_path_as_far_as_the_pavement() {
         let tile = house(0);
-        let mesh = approaches(&tile, 1);
-        // Two slabs of a top and two sides.
-        assert_eq!(mesh.triangle_count(), 2 * 3 * 2);
-        let site = Site::at(tile.buildings[0].footprint[0], 0.0);
-        let origin = site.world(0.0, 0.0, 0.0);
-        let north = site.world(0.0, 1.0, 0.0) - origin;
-        let from_wall = mesh.positions.iter().map(|at| {
-            let at = mesh.center + Vec3::from_array(*at).as_dvec3();
-            (at - origin).dot(north)
-        });
-        let (far, near) = from_wall.fold((0.0_f64, -9.0_f64), |(far, near), at| {
-            (far.min(at), near.max(at))
-        });
-        // The road's middle is 10 m off. Half of it, the parked cars and the pavement take
-        // 4.5, 2.1 and 1.6 m of that.
-        assert!((far + 1.8).abs() < 0.1, "the drives end {far} m off");
-        assert!(near.abs() < 0.2, "they begin {near} m off");
-        assert_eq!(paved_ways(&tile).len(), 2);
-        for at in &mesh.positions {
-            let at = Geodetic::from_ecef(mesh.center + Vec3::from_array(*at).as_dvec3());
-            assert!((11.0..13.5).contains(&at.height_m), "{}", at.height_m);
+        let ways = paved_ways(&tile);
+        assert_eq!(ways.len(), 2);
+        assert!(ways.iter().any(|way| way.wide_m < 1.5));
+        assert!(ways.iter().any(|way| way.wide_m > 2.5));
+        let wall = tile.buildings[0].footprint[0].latitude_deg;
+        for way in ways {
+            // The road's middle is 10 m off at first and comes nearer. Half of it, the parked
+            // cars and the pavement take 4.5, 2.1 and 1.6 m of that.
+            assert!((1.0..1.9).contains(&way.long_m), "{} m long", way.long_m);
+            let north_m = |at: GeoPoint| (at.latitude_deg - wall) * 110_900.0;
+            let [a, b, c, d] = way.corners.map(north_m);
+            assert!(a.abs() < 0.1 && b.abs() < 0.1, "it begins at the wall");
+            assert!((c + way.long_m).abs() < 0.1 && (d + way.long_m).abs() < 0.1);
         }
+        assert!(paved_ways(&sample()).is_empty());
     }
 
     #[test]
-    fn some_houses_have_porches_and_chimneys_and_a_shop_has_nothing() {
-        let count = |lost: u64| -> Vec<usize> {
-            (0..40)
-                .map(|east| approaches(&house(east), lost).triangle_count())
-                .collect()
-        };
-        let (whole, broken) = (count(0), count(1));
-        let more = whole.iter().zip(&broken).filter(|(a, b)| a > b).count();
-        assert!((8..38).contains(&more), "{more} of 40 have either");
+    fn some_houses_have_porches_and_chimneys_and_a_shop_has_neither() {
+        let whole: Vec<usize> = (0..40)
+            .map(|east| porches(&house(east), 0).triangle_count())
+            .collect();
+        let have = whole.iter().filter(|count| **count > 0).count();
+        assert!((8..38).contains(&have), "{have} of 40 have either");
         assert!(whole.iter().all(|count| *count < 120));
-        assert_eq!(whole, count(0));
-        assert_eq!(approaches(&sample(), 0).triangle_count(), 0);
+        assert_eq!(porches(&house(0), 0).triangle_count(), whole[0]);
+        assert!((0..40).all(|east| porches(&house(east), 1).triangle_count() == 0));
+        assert_eq!(porches(&sample(), 0).triangle_count(), 0);
     }
 }

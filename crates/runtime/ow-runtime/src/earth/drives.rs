@@ -1,0 +1,326 @@
+//! The drives to the garages of houses and the paths to their doors.
+//!
+//! Where they are comes from the built tiles, and how high from the ground that is drawn, for
+//! they lie along it. The land near the camera is cut into patches about 76 m across, each one
+//! mesh. They are drawn only here and are nothing to anybody else.
+
+use crate::earth::built::BuiltLayer;
+use crate::earth::terrain::TerrainLayer;
+use ow_built::{GeoPoint, PavedWay};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_math::{DVec3, Transform};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The level of the tiles that are patches.
+const PATCH_LEVEL: u8 = 18;
+/// How far from the camera patches are drawn, in metres, and how many times farther one is
+/// kept.
+const REACH_M: f64 = 130.0;
+const KEEPS: f64 = 1.2;
+/// The coarsest ground they are laid on.
+const GROUND_FROM_LEVEL: u8 = 15;
+/// How far over the ground they lie and how far down their sides go, in metres.
+const OVER_M: f64 = 0.05;
+const DEEP_M: f64 = 0.35;
+/// How long the pieces are they are laid in at most, in metres.
+const PIECE_M: f64 = 1.6;
+
+/// A patch that is drawn, and how fine the ground and the buildings were under it.
+struct Patch {
+    held: Option<(MeshHandle, InstanceHandle)>,
+    fineness: (u8, u8),
+}
+
+/// The drives and paths round the camera.
+#[derive(Default)]
+pub(crate) struct DriveLayer {
+    /// Those of each built tile near the camera.
+    known: BTreeMap<TileId, Vec<PavedWay>>,
+    patches: BTreeMap<TileId, Patch>,
+    material: Option<MaterialHandle>,
+    waiting: usize,
+}
+
+/// The area within some metres of a place.
+fn within(at: Geodetic, reach_m: f64) -> GeoRect {
+    GeoRect {
+        west_rad: at.longitude_rad,
+        south_rad: at.latitude_rad,
+        east_rad: at.longitude_rad,
+        north_rad: at.latitude_rad,
+    }
+    .expanded(reach_m / MEAN_RADIUS_M / at.latitude_rad.cos().max(0.1))
+}
+
+fn linear([red, green, blue]: [u8; 3]) -> [f32; 4] {
+    let channel = |value: u8| {
+        let share = f32::from(value) / 255.0;
+        if share <= 0.040_45 {
+            share / 12.92
+        } else {
+            ((share + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [channel(red), channel(green), channel(blue), 1.0]
+}
+
+/// Lays a way along the ground. `ground` gives the height at a place, in metres above the
+/// ellipsoid. A way whose ground is not all known is left out.
+fn lay(
+    mesh: &mut MeshData,
+    frame: &LocalFrame,
+    way: &PavedWay,
+    ground: &dyn Fn(GeoPoint) -> Option<f64>,
+) {
+    let [a, b, c, d] = way.corners;
+    let mix = |from: GeoPoint, to: GeoPoint, share: f64| {
+        GeoPoint::new(
+            from.longitude_deg + (to.longitude_deg - from.longitude_deg) * share,
+            from.latitude_deg + (to.latitude_deg - from.latitude_deg) * share,
+        )
+    };
+    let count = |long_m: f64| (long_m / PIECE_M).ceil().max(1.0) as usize;
+    let (pieces, across) = (count(way.long_m), count(way.wide_m));
+    // Rows from the house to the road, each from side to side.
+    let mut rows: Vec<Vec<DVec3>> = Vec::new();
+    for piece in 0..=pieces {
+        let on = piece as f64 / pieces as f64;
+        let (left, right) = (mix(a, d, on), mix(b, c, on));
+        let row: Option<Vec<DVec3>> = (0..=across)
+            .map(|step| {
+                let at = mix(left, right, step as f64 / across as f64);
+                let height_m = ground(at)? + OVER_M;
+                let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, height_m);
+                Some(frame.to_local(at.to_ecef()))
+            })
+            .collect();
+        let Some(row) = row else { return };
+        rows.push(row);
+    }
+    let color = linear(way.color);
+    let mut face = |corners: [DVec3; 4]| {
+        let [p, q, r, s] = corners;
+        let normal = (r - p).cross(s - q).normalize_or(DVec3::Y).as_vec3();
+        let first = mesh.positions.len() as u32;
+        for corner in corners {
+            mesh.positions.push(corner.as_vec3().to_array());
+            mesh.normals.push(normal.to_array());
+            mesh.colors.push(color);
+        }
+        let turns = [0, 1, 2, 0, 2, 3];
+        mesh.indices.extend(turns.map(|corner| first + corner));
+    };
+    let down = DVec3::Y * -DEEP_M;
+    for pair in rows.windows(2) {
+        let [near, far] = pair else { continue };
+        for (house, road) in near.windows(2).zip(far.windows(2)) {
+            if let ([p, q], [s, r]) = (house, road) {
+                face([*s, *r, *q, *p]);
+            }
+        }
+        if let (Some(p), Some(s)) = (near.first(), far.first()) {
+            face([*p + down, *s + down, *s, *p]);
+        }
+        if let (Some(q), Some(r)) = (near.last(), far.last()) {
+            face([*r + down, *q + down, *q, *r]);
+        }
+    }
+}
+
+impl DriveLayer {
+    /// Whether every patch in reach is drawn.
+    pub(crate) fn is_settled(&self) -> bool {
+        self.waiting == 0
+    }
+
+    /// The ways of the built tiles near the camera.
+    pub(crate) fn ways(&self) -> impl Iterator<Item = &PavedWay> {
+        self.known.values().flatten()
+    }
+
+    /// Runs one frame for an eye at `eye`, in Earth-centred metres.
+    pub(crate) fn update(
+        &mut self,
+        render: &mut dyn RenderPort,
+        eye: DVec3,
+        terrain: &TerrainLayer,
+        built: &BuiltLayer,
+    ) {
+        let eye = Geodetic::from_ecef(eye);
+        let above_m = terrain
+            .ground_height_m(eye.latitude_rad, eye.longitude_rad)
+            .map_or(f64::INFINITY, |ground| (eye.height_m - ground).max(0.0));
+        let near = within(eye, REACH_M * KEEPS);
+        let shown = if above_m < REACH_M {
+            built.shown_in(&near)
+        } else {
+            Vec::new()
+        };
+        self.known.retain(|id, _| shown.contains(id));
+        // One tile a frame, for a tile has hundreds of houses.
+        let unknown = shown.iter().find(|id| !self.known.contains_key(id));
+        if let Some(id) = unknown {
+            self.known.insert(*id, built.ways_in(*id));
+        }
+        self.waiting = shown.len() - self.known.len();
+
+        let mut kept = BTreeSet::new();
+        let mut next: Option<(f64, TileId, (u8, u8))> = None;
+        let (x0, y0, x1, y1) = TileId::range_covering(PATCH_LEVEL, &near);
+        let patches = (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y)));
+        for id in patches.filter_map(|(x, y)| TileId::new(PATCH_LEVEL, x, y)) {
+            let (latitude, longitude) = id.bounds().clamp(eye.latitude_rad, eye.longitude_rad);
+            let east = (longitude - eye.longitude_rad) * eye.latitude_rad.cos();
+            let away_m = (latitude - eye.latitude_rad).hypot(east) * MEAN_RADIUS_M;
+            let patch = self.patches.get(&id);
+            let reach_m = REACH_M * if patch.is_some() { KEEPS } else { 1.0 };
+            if away_m.hypot(above_m) >= reach_m {
+                continue;
+            }
+            kept.insert(id);
+            let middle = id.bounds().center();
+            let level = |of: Option<u8>| of.unwrap_or(0);
+            let fineness = (
+                level(terrain.level_at(middle.latitude_rad, middle.longitude_rad)),
+                level(built.level_at(middle.latitude_rad, middle.longitude_rad)),
+            );
+            let is_made = patch.is_some_and(|patch| patch.fineness == fineness);
+            if fineness.0 < GROUND_FROM_LEVEL || is_made {
+                continue;
+            }
+            self.waiting += 1;
+            // The ways of all the tiles that touch it have to be known.
+            let is_known = shown.iter().all(|tile| {
+                self.known.contains_key(tile) || !tile.bounds().intersects(&id.bounds())
+            });
+            if is_known && next.is_none_or(|(nearest_m, ..)| away_m < nearest_m) {
+                next = Some((away_m, id, fineness));
+            }
+        }
+        let gone: Vec<TileId> = self.patches.keys().copied().collect();
+        for id in gone.into_iter().filter(|id| !kept.contains(id)) {
+            if let Some(patch) = self.patches.remove(&id) {
+                release(render, &patch);
+            }
+        }
+        if let Some((_, id, fineness)) = next {
+            self.waiting -= 1;
+            let held = self.make(render, id, terrain);
+            if let Some(old) = self.patches.insert(id, Patch { held, fineness }) {
+                release(render, &old);
+            }
+        }
+    }
+
+    fn make(
+        &mut self,
+        render: &mut dyn RenderPort,
+        id: TileId,
+        terrain: &TerrainLayer,
+    ) -> Option<(MeshHandle, InstanceHandle)> {
+        let ground = |at: GeoPoint| {
+            terrain.ground_height_m(at.latitude_deg.to_radians(), at.longitude_deg.to_radians())
+        };
+        let middle = id.bounds().center();
+        let frame = LocalFrame::at(Geodetic::new(
+            middle.latitude_rad,
+            middle.longitude_rad,
+            terrain
+                .ground_height_m(middle.latitude_rad, middle.longitude_rad)
+                .unwrap_or(0.0),
+        ));
+        let mut mesh = MeshData::default();
+        for way in self.ways() {
+            let [first, ..] = way.corners;
+            let (latitude, longitude) = (
+                first.latitude_deg.to_radians(),
+                first.longitude_deg.to_radians(),
+            );
+            if TileId::containing(PATCH_LEVEL, latitude, longitude) == id {
+                lay(&mut mesh, &frame, way, &ground);
+            }
+        }
+        if mesh.indices.is_empty() {
+            return None;
+        }
+        if self.material.is_none() {
+            let paving = MaterialDesc {
+                roughness: 0.95,
+                ..MaterialDesc::default()
+            };
+            self.material = render.create_material(paving).ok();
+        }
+        let material = self.material?;
+        let mesh = render.create_mesh(mesh).ok()?;
+        let instance = render.spawn_instance(InstanceDesc {
+            mesh,
+            material,
+            transform: Transform {
+                translation: frame.origin,
+                rotation: frame.orientation().as_quat(),
+                ..Transform::default()
+            },
+            casts_shadows: false,
+            visible: true,
+        });
+        if instance.is_err() {
+            let _ = render.destroy_mesh(mesh);
+        }
+        Some((mesh, instance.ok()?))
+    }
+}
+
+fn release(render: &mut dyn RenderPort, patch: &Patch) {
+    if let Some((mesh, instance)) = patch.held {
+        let _ = render.despawn_instance(instance);
+        let _ = render.destroy_mesh(mesh);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drive_lies_along_the_ground_over_a_bulge() {
+        let north = |metres: f64| 34.04 + (metres / MEAN_RADIUS_M).to_degrees();
+        let east = |metres: f64| -118.51 + (metres / MEAN_RADIUS_M).to_degrees() * 1.207;
+        let way = PavedWay {
+            corners: [
+                GeoPoint::new(east(3.0), north(0.0)),
+                GeoPoint::new(east(0.0), north(0.0)),
+                GeoPoint::new(east(0.0), north(12.0)),
+                GeoPoint::new(east(3.0), north(12.0)),
+            ],
+            long_m: 12.0,
+            wide_m: 3.0,
+            color: [178, 173, 163],
+        };
+        // A metre higher halfway than at either end.
+        let bulge = |at: GeoPoint| {
+            let share = (at.latitude_deg - north(0.0)) / (north(12.0) - north(0.0));
+            50.0 + (share * std::f64::consts::PI).sin()
+        };
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.04, -118.51, 50.0));
+        let mut mesh = MeshData::default();
+        lay(&mut mesh, &frame, &way, &|at| Some(bulge(at)));
+        assert_eq!(mesh.validate(), Ok(()));
+        // Two pieces wide and eight long, each with two triangles, and as many for each side.
+        assert_eq!(mesh.triangle_count(), 8 * (2 + 2) * 2);
+        let tops = mesh.normals.iter().zip(&mesh.positions);
+        let tops: Vec<_> = tops.filter(|(normal, _)| normal[1].abs() > 0.5).collect();
+        assert_eq!(tops.len(), 8 * 2 * 4);
+        for (normal, at) in tops {
+            assert!(normal[1] > 0.9, "it looks up");
+            let share = f64::from(-at[2]) / 12.0;
+            let over = f64::from(at[1]) - (share * std::f64::consts::PI).sin();
+            assert!((0.03..0.07).contains(&over), "{over} m over the ground");
+        }
+        let mut unknown = MeshData::default();
+        lay(&mut unknown, &frame, &way, &|_| None);
+        assert!(unknown.indices.is_empty());
+    }
+}
