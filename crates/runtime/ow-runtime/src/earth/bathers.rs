@@ -32,6 +32,10 @@ const SETTLED_WITHIN_M: f64 = 70.0;
 /// How many squares are looked over and how many groups are drawn in a frame.
 const LOOKED_OVER: usize = 12;
 const PER_FRAME: usize = 2;
+/// One square in so many is asked in a frame whether what is built on it has changed.
+const ASKED_ONE_IN: i64 = 16;
+/// The coarsest ground they settle on.
+pub(crate) const GROUND_FROM_LEVEL: u8 = 15;
 /// Dry sand by the sea is as high as this, in metres above the ellipsoid, and has the sea
 /// within this many metres of it.
 const DRY_SAND_M: (f64, f64) = (2.3, 5.5);
@@ -126,6 +130,8 @@ struct Pitch {
 struct Square {
     /// The place in it, if it has one.
     pitch: Option<Pitch>,
+    /// How fine what is built there was when it was looked over.
+    built_level: Option<u8>,
     is_taken: bool,
     /// What is drawn, and whether with its people.
     drawn: Option<(Drawn, bool)>,
@@ -138,6 +144,7 @@ pub(crate) struct Bathers {
     material: Option<MaterialHandle>,
     /// Places to keep clear, each with how far round it, in metres.
     clear: Vec<(Geodetic, f64)>,
+    frame: i64,
 }
 
 /// The way to the nearest sea from a place and how far it is, in radians and metres.
@@ -222,6 +229,10 @@ fn pitch_in(
 }
 
 const SALT: u64 = 0x6265_6163_6865;
+
+fn level_of(built: Option<&BuiltLayer>, (latitude, longitude): (f64, f64)) -> Option<u8> {
+    built.and_then(|built| built.level_at(latitude, longitude))
+}
 
 /// Adds a flat piece that is seen from both sides.
 fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]) {
@@ -400,7 +411,8 @@ impl Bathers {
             .count()
     }
 
-    /// Shows those round `eye`, in Earth-centred metres, on such a day.
+    /// Shows those round `eye`, in Earth-centred metres, on such a day. `ground_m` knows only
+    /// ground that is as fine as it gets.
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
@@ -419,13 +431,25 @@ impl Bathers {
             square_of(place.latitude_rad),
             square_of(place.longitude_rad * narrow),
         );
+        let middle_of = |(row, column): (i64, i64)| {
+            (
+                (row as f64 + 0.5) * SQUARE_M / MEAN_RADIUS_M,
+                (column as f64 + 0.5) * SQUARE_M / (MEAN_RADIUS_M * narrow),
+            )
+        };
         let away_m = |(its_row, its_column): (i64, i64)| {
             let north = (its_row as f64 + 0.5 - row) * SQUARE_M;
             let east = (its_column as f64 + 0.5 - column) * SQUARE_M;
             north.hypot(east)
         };
+        // A few squares a frame are asked whether what is built on them has arrived since.
+        self.frame += 1;
+        let frame = self.frame;
         self.squares.retain(|id, square| {
-            let is_near = away_m(*id) < SEEN_WITHIN_M * KEEPS;
+            let middle = middle_of(*id);
+            let is_asked = (id.0 + id.1 + frame).rem_euclid(ASKED_ONE_IN) == 0;
+            let is_near = away_m(*id) < SEEN_WITHIN_M * KEEPS
+                && (!is_asked || level_of(built, middle) == square.built_level);
             if !is_near {
                 erase_square(render, square);
             }
@@ -446,9 +470,16 @@ impl Bathers {
             .collect();
         unknown.sort_by(|a, b| away_m(*a).total_cmp(&away_m(*b)));
         for id in unknown.into_iter().take(LOOKED_OVER) {
-            let latitude = (id.0 as f64 + 0.5) * SQUARE_M / MEAN_RADIUS_M;
-            let longitude = (id.1 as f64 + 0.5) * SQUARE_M / (MEAN_RADIUS_M * narrow);
-            if ground_m(latitude, longitude).is_none() {
+            let (latitude, longitude) = middle_of(id);
+            // The sand and the sea within reach of it have to be known.
+            let is_known = (-1..=1).all(|north| {
+                (-1..=1).all(|east| {
+                    let latitude = latitude + f64::from(north) * SEA_WITHIN_M / MEAN_RADIUS_M;
+                    let aside_rad = SEA_WITHIN_M / (MEAN_RADIUS_M * narrow);
+                    ground_m(latitude, longitude + f64::from(east) * aside_rad).is_some()
+                })
+            });
+            if !is_known {
                 continue;
             }
             let mut covers = Covers::default();
@@ -479,6 +510,7 @@ impl Bathers {
             let pitch = pitch_in(id, narrow, ground_m, &is_clear);
             let square = Square {
                 pitch,
+                built_level: level_of(built, (latitude, longitude)),
                 is_taken: pitch.is_some_and(|pitch| pitch.from_share < share),
                 drawn: None,
             };

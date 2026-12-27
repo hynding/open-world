@@ -1,7 +1,7 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::aim::{Aim, Around, Thrower};
-use crate::earth::bathers::{Bathers, BeachDay};
+use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
@@ -2279,8 +2279,13 @@ impl ClientModule for EarthViewer {
                     rain_mm_h: weather.rain_mm_h,
                     wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
                 };
-                self.bathers
-                    .update(context.ports, eye, day, self.built.as_ref(), &ground_m);
+                let built = self.built.as_ref();
+                let fine_m = |latitude, longitude| {
+                    let is_fine =
+                        terrain.level_at(latitude, longitude) >= Some(bathers::GROUND_FROM_LEVEL);
+                    is_fine.then(|| ground_m(latitude, longitude)).flatten()
+                };
+                self.bathers.update(context.ports, eye, day, built, &fine_m);
             }
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
