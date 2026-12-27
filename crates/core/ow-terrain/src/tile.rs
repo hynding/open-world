@@ -305,16 +305,36 @@ impl TerrainTile {
     /// nearest samples. `u` runs from 0 at the west edge to 1 at the east,
     /// and `v` from 0 at the south edge to 1 at the north.
     pub fn sample_height_m(&self, u: f64, v: f64) -> f64 {
+        let ([a, b, c, d], (fx, fy)) = self.square_at(u, v);
+        let south = a * (1.0 - fx) + b * fx;
+        let north = d * (1.0 - fx) + c * fx;
+        south * (1.0 - fy) + north * fy
+    }
+
+    /// The height in metres of the mesh of the tile at a point inside it, given as for
+    /// [`TerrainTile::sample_height_m`]. Between samples the two differ by a little, for the
+    /// mesh has two flat triangles where the other has a curved square.
+    pub fn mesh_height_m(&self, u: f64, v: f64) -> f64 {
+        let ([a, b, c, d], (fx, fy)) = self.square_at(u, v);
+        if fx > fy {
+            a + (b - a) * fx + (c - b) * fy
+        } else {
+            a + (d - a) * fy + (c - d) * fx
+        }
+    }
+
+    /// The heights in metres of the samples round a point, against the clock from the
+    /// south-west, and how far from the first the point is to the east and north, as shares.
+    fn square_at(&self, u: f64, v: f64) -> ([f64; 4], (f64, f64)) {
         let last = f64::from(self.samples - 1);
         let x = u.clamp(0.0, 1.0) * last;
         let y = v.clamp(0.0, 1.0) * last;
         let (column, row) = (x.floor().min(last - 1.0), y.floor().min(last - 1.0));
-        let (fx, fy) = (x - column, y - row);
+        let shares = (x - column, y - row);
         let (column, row) = (column as i32, row as i32);
-        let at = |c: i32, r: i32| f64::from(self.height_m(c, r));
-        let south = at(column, row) * (1.0 - fx) + at(column + 1, row) * fx;
-        let north = at(column, row + 1) * (1.0 - fx) + at(column + 1, row + 1) * fx;
-        south * (1.0 - fy) + north * fy
+        let corners = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            .map(|(c, r)| f64::from(self.height_m(column + c, row + r)));
+        (corners, shares)
     }
 
     /// The lowest and highest heights inside the tile, in metres.

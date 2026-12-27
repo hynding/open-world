@@ -230,6 +230,25 @@ mod tests {
     }
 
     #[test]
+    fn the_height_of_the_mesh_is_that_of_its_triangles() {
+        let tile = bumpy(TileId::new(15, 11_200, 22_500).unwrap(), 9);
+        let mesh = build_mesh(&tile, 0.0, 1.0);
+        let bounds = tile.id().bounds();
+        for triangle in mesh.indices.chunks(3) {
+            let corners = [triangle[0], triangle[1], triangle[2]].map(|index| vertex(&mesh, index));
+            let middle = Geodetic::from_ecef((corners[0] + corners[1] + corners[2]) / 3.0);
+            let height_m = tile.mesh_height_m(
+                (middle.longitude_rad - bounds.west_rad) / bounds.width_rad(),
+                (middle.latitude_rad - bounds.south_rad) / bounds.height_rad(),
+            );
+            assert!(
+                (height_m - middle.height_m).abs() < 0.02,
+                "{height_m} {middle:?}"
+            );
+        }
+    }
+
+    #[test]
     fn triangles_face_away_from_the_earth() {
         let tile = bumpy(TileId::new(9, 175, 352).unwrap(), 9);
         let mesh = build_mesh(&tile, 0.0, 1.0);

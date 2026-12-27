@@ -1263,7 +1263,14 @@ impl TerrainLayer {
         self.ground_under_m(latitude_rad, longitude_rad, f64::INFINITY)
     }
 
-    /// The same height, but in a tunnel that of its roadway, for whoever is `near_m`
+    /// The height of the ground as it is drawn, in metres above the ellipsoid, for what is
+    /// laid on it.
+    pub(crate) fn drawn_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.finest_at(latitude_rad, longitude_rad)?;
+        Some(tile.mesh_height_m(u, v))
+    }
+
+    /// The height of the ground, but in a tunnel that of its roadway, for whoever is `near_m`
     /// metres high.
     pub(crate) fn ground_under_m(
         &self,
