@@ -21,7 +21,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape};
+use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
 use ow_sound::NoiseKind;
 use ow_vehicles::{has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
@@ -295,6 +295,16 @@ impl Equipment {
     }
 }
 
+/// What goes off when something in the hand is thrown or fired: its identifier, how fast,
+/// in metres per second, and how long it is to the next, in seconds.
+fn sent_by<'a>(held: &'a Item, rules: &ShotRules) -> Option<(&'a str, f64, f64)> {
+    match (&held.launcher, &held.flight) {
+        (Some(launcher), _) => Some((&launcher.shot, launcher.speed_m_s, launcher.every_s)),
+        (None, Some(_)) => Some((&held.id, rules.throw_m_s.max(0.0), rules.throw_every_s)),
+        (None, None) => None,
+    }
+}
+
 /// What a shot met first.
 enum Met {
     Someone(Target, f64),
@@ -325,6 +335,29 @@ impl PlayServer {
             .map_or(PERSON_COLOR, color_of_look)
     }
 
+    /// What the strike control would throw or fire for a player now, if anything.
+    pub(super) fn throws(&self, player: &Player) -> Option<Throws> {
+        let rules = self.equipment.rules;
+        let catalogue = &self.town.catalogue;
+        let (sent, speed_m_s, _) = sent_by(player.inventory.held(catalogue)?, &rules)?;
+        let item = catalogue.get(sent)?;
+        let flight = item.flight.as_ref()?;
+        let can = rules.enabled >= 0.5
+            && Self::has_hands_free(player)
+            && player.holds.is_none()
+            && !player.fighter.bout.is_guarding()
+            && player.inventory.count(&item.id) > 0;
+        can.then(|| {
+            let still = DVec3::ZERO;
+            let shot = Shot::new(still, still, item.mass_kg, flight.radius_m, flight.drag);
+            Throws {
+                speed_m_s: speed_m_s as f32,
+                holds_m2_kg: shot.holds_m2_kg() as f32,
+                from_m: GRIP_HEIGHT_M as f32,
+            }
+        })
+    }
+
     /// The strike control with something to throw or to fire in the hand:
     /// sends it off to where the player looks. Returns false when there is
     /// nothing of the kind in the hand and a blow is meant.
@@ -343,14 +376,8 @@ impl PlayServer {
         let Some(held) = player.inventory.held(catalogue) else {
             return false;
         };
-        let (sent, speed_m_s, every_s) = match (&held.launcher, &held.flight) {
-            (Some(launcher), _) => (launcher.shot.as_str(), launcher.speed_m_s, launcher.every_s),
-            (None, Some(_)) => (
-                held.id.as_str(),
-                rules.throw_m_s.max(0.0),
-                rules.throw_every_s,
-            ),
-            (None, None) => return false,
+        let Some((sent, speed_m_s, every_s)) = sent_by(held, &rules) else {
+            return false;
         };
         let by_hand = held.launcher.is_none();
         let Some(item) = catalogue.get(sent).cloned() else {

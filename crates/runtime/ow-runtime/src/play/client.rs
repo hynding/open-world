@@ -47,6 +47,12 @@ const NEAREST_M: f64 = 0.1;
 /// How much of its distance the camera takes back in a second once no wall
 /// is in its way. It comes in at once.
 const BACK_OUT_PER_S: f64 = 1.5;
+/// How far right of the player the camera looks past them while they have something to
+/// throw in the hand, in metres, how quickly it goes there and back, in metres per second,
+/// and which share of its distance it keeps.
+const SHOULDER_M: f64 = 0.62;
+const SHOULDER_M_S: f64 = 2.5;
+const SHOULDER_DISTANCE: f64 = 0.72;
 /// The longest name that can be typed into the search, in characters.
 const MAX_SEARCH_CHARS: usize = 40;
 
@@ -171,6 +177,8 @@ pub struct PlayControls {
     in_vehicle: bool,
     /// How much of its distance walls leave the camera, 0 to 1.
     drawn_out: f64,
+    /// How far right of the player it looks past them now, in metres.
+    aside_m: f64,
     /// The heading of what carried the player when last told, in radians.
     carried_rad: Option<f64>,
     held: Held,
@@ -211,6 +219,8 @@ pub struct CameraRoom<'a> {
     pub wall_m: &'a dyn Fn(Geodetic, Geodetic) -> Option<f64>,
     /// The time since the camera was last placed, in seconds.
     pub elapsed_s: f64,
+    /// Whether the player has something in the hand to throw or fire.
+    pub aims: bool,
 }
 
 impl PlayControls {
@@ -221,6 +231,7 @@ impl PlayControls {
             film: Film::default(),
             in_vehicle: false,
             drawn_out: 1.0,
+            aside_m: 0.0,
             carried_rad: None,
             held: Held::default(),
             use_presses: 0,
@@ -563,11 +574,28 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
-        let focus = DVec3::new(0.0, at.height_m, 0.0);
+        let feet = DVec3::new(0.0, at.height_m, 0.0);
         let place = |local: DVec3| {
             let on_map = Geodetic::from_ecef(frame.to_world(local));
             Geodetic::new(on_map.latitude_rad, on_map.longitude_rad, local.y)
         };
+        // Over the shoulder, or their own back hides what they aim at.
+        let wanted_m = if room.aims && rig.kind == CameraKind::ThirdPerson {
+            SHOULDER_M
+        } else {
+            0.0
+        };
+        let step_m = SHOULDER_M_S * room.elapsed_s.max(0.0);
+        self.aside_m += (wanted_m - self.aside_m).clamp(-step_m, step_m);
+        let (sin, cos) = rig.heading_rad.sin_cos();
+        let aside = |far_m: f64| feet + DVec3::new(cos, 0.0, sin) * far_m;
+        if self.aside_m > 0.0 {
+            let wall_m = (room.wall_m)(place(feet), place(aside(SHOULDER_M + WALL_CLEARANCE_M)));
+            let free_m = wall_m.map_or(SHOULDER_M, |wall_m| (wall_m - WALL_CLEARANCE_M).max(0.0));
+            self.aside_m = self.aside_m.min(free_m);
+        }
+        let focus = aside(self.aside_m);
+        rig.distance_m *= 1.0 - (1.0 - SHOULDER_DISTANCE) * (self.aside_m / SHOULDER_M);
         // A lift and a carousel are inside what would stop the camera.
         let within = matches!(
             activity,
@@ -629,6 +657,7 @@ mod tests {
             ground_m,
             wall_m: &|_, _| None,
             elapsed_s: 1.0,
+            aims: false,
         }
     }
 
@@ -643,6 +672,7 @@ mod tests {
                 ground_m: &ground,
                 wall_m: &|_, _| wall,
                 elapsed_s: 0.1,
+                aims: false,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -660,6 +690,30 @@ mod tests {
         assert!((behind_m(None, PlayerActivity::OnFoot) - far).abs() < 0.01);
         // Far walls change nothing.
         assert!((behind_m(Some(30.0), PlayerActivity::OnFoot) - far).abs() < 0.01);
+    }
+
+    #[test]
+    fn whoever_aims_is_looked_past_and_not_through_a_wall() {
+        let mut controls = PlayControls::new(0.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 30.0);
+        let followed = Transform::from_translation(place.to_ecef());
+        let frame = LocalFrame::at(place);
+        let mut beside_m = |aims: bool, wall: Option<f64>| {
+            let room = CameraRoom {
+                ground_m: &|_, _| Some(30.0),
+                wall_m: &|_, _| wall,
+                elapsed_s: 0.2,
+                aims,
+            };
+            let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
+            frame.to_local(eye.to_ecef()).x
+        };
+        assert!(beside_m(false, None).abs() < 0.01);
+        assert!((0.4..0.6).contains(&beside_m(true, None)), "it moves over");
+        assert!((beside_m(true, None) - SHOULDER_M).abs() < 0.01);
+        assert!(beside_m(true, Some(0.1)) < 0.01, "there is a wall");
+        beside_m(false, None);
+        assert!(beside_m(false, None).abs() < 0.01, "and it goes back");
     }
 
     #[test]

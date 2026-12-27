@@ -82,6 +82,8 @@ pub struct Settings {
     pub sides_turn: bool,
     /// A car keeps its lane and brakes in time by itself.
     pub drive_help: bool,
+    /// Whether a throw that would pass close by somebody goes to them.
+    pub aim_help: bool,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
     /// A gamepad shakes with what happens to the player.
@@ -109,6 +111,7 @@ impl Default for Settings {
             holds_toggle: false,
             sides_turn: false,
             drive_help: false,
+            aim_help: false,
             climbs: false,
             rumble: true,
             narration_percent: 0,
@@ -188,6 +191,7 @@ impl Settings {
             ("holds_toggle", bit(self.holds_toggle)),
             ("sides_turn", bit(self.sides_turn)),
             ("drive_help", bit(self.drive_help)),
+            ("aim_help", bit(self.aim_help)),
             ("climbs", bit(self.climbs)),
             ("rumble", bit(self.rumble)),
             ("narration_percent", self.narration_percent),
@@ -247,6 +251,7 @@ impl Settings {
                 "holds_toggle" => self.holds_toggle = on,
                 "sides_turn" => self.sides_turn = on,
                 "drive_help" => self.drive_help = on,
+                "aim_help" => self.aim_help = on,
                 "climbs" => self.climbs = on,
                 "rumble" => self.rumble = on,
                 "narration_percent" => {

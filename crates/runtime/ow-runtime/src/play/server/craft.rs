@@ -536,6 +536,18 @@ pub(super) enum Craft {
 }
 
 impl Craft {
+    /// What it is called to leave it: whoever sits astride gets off.
+    fn left_by(&self) -> &'static str {
+        match self {
+            Self::JetSki(_)
+            | Self::Bike(_)
+            | Self::Cycle(_)
+            | Self::Scooter(_)
+            | Self::Horse { .. } => "get off",
+            _ => "get out",
+        }
+    }
+
     fn activity(&self) -> PlayerActivity {
         match self {
             Self::Plane { .. } => PlayerActivity::Flying,
@@ -915,16 +927,16 @@ impl PlayServer {
                         ""
                     };
                     format!(
-                        "Press 3 to fill it up for {}{cannot}, E to get out",
-                        ow_inventory::money_text(price)
+                        "Press 3 to fill it up for {}{cannot}, E to {}",
+                        ow_inventory::money_text(price),
+                        unit.craft.left_by()
                     )
                 }
                 _ if slow && unit.is_dry(&self.garage.fuel) => {
-                    "The tank is empty. Press E to get out".to_owned()
+                    format!("The tank is empty. Press E to {}", unit.craft.left_by())
                 }
                 Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
-                Craft::Horse { .. } if slow => "Press E to get off".to_owned(),
-                _ if slow => "Press E to get out".to_owned(),
+                _ if slow => format!("Press E to {}", unit.craft.left_by()),
                 _ => String::new(),
             });
         }

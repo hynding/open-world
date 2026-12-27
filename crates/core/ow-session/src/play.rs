@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 54;
+pub const PLAY_FORMAT_VERSION: u32 = 55;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -25,6 +25,18 @@ pub const MAX_WHEELS: usize = 8;
 
 /// The most turn signals a status tells of.
 pub const MAX_SIGNALS: usize = 16;
+
+/// What is in a player's hand to be thrown or fired, as it goes off.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Throws {
+    /// How fast it goes off, in metres per second.
+    pub speed_m_s: f32,
+    /// How strongly the air holds it back: half its drag coefficient times its area over
+    /// its mass, in square metres per kilogram.
+    pub holds_m2_kg: f32,
+    /// How far above the player's feet it goes off, in metres.
+    pub from_m: f32,
+}
 
 /// A vehicle that signals that it is about to turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -505,6 +517,8 @@ pub struct PlayerStatus {
     pub plants: f32,
     /// The vehicles near the player that signal a turn, at most [`MAX_SIGNALS`].
     pub signals: Vec<Signal>,
+    /// What the strike control would throw or fire now, if anything.
+    pub throws: Option<Throws>,
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -645,6 +659,12 @@ impl PlayerStatus {
             w.varint(signal.id.0);
             w.u8(u8::from(signal.to_right));
         }
+        w.u8(u8::from(self.throws.is_some()));
+        if let Some(throws) = self.throws {
+            w.f32(throws.speed_m_s);
+            w.f32(throws.holds_m2_kg);
+            w.f32(throws.from_m);
+        }
         w.into_bytes()
     }
 
@@ -711,6 +731,7 @@ impl PlayerStatus {
             growth: Growth::SPRING,
             plants: 1.0,
             signals: Vec::new(),
+            throws: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -819,6 +840,13 @@ impl PlayerStatus {
             status.signals.push(Signal {
                 id: NetId(r.varint()?),
                 to_right: r.u8()? != 0,
+            });
+        }
+        if r.u8()? != 0 {
+            status.throws = Some(Throws {
+                speed_m_s: r.f32()?,
+                holds_m2_kg: r.f32()?,
+                from_m: r.f32()?,
             });
         }
         Ok(status)
@@ -945,6 +973,11 @@ mod tests {
                 id: NetId(70_000),
                 to_right: true,
             }],
+            throws: Some(Throws {
+                speed_m_s: 17.0,
+                holds_m2_kg: 0.015,
+                from_m: 1.4,
+            }),
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

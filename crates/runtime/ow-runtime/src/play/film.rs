@@ -163,6 +163,7 @@ mod tests {
             ground_m: &|_, _| Some(30.0),
             wall_m,
             elapsed_s,
+            aims: false,
         }
     }
 

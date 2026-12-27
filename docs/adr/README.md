@@ -193,3 +193,4 @@ core crate, and any exception to the engineering standards.
 | [0236](0236-a-camera-beside-the-way.md) | A camera beside the way films vehicles |
 | [0237](0237-roofs-carry-whoever-stands-on-them.md) | Roofs carry whoever stands on them |
 | [0238](0238-help-uses-the-players-own-controls.md) | Help with driving and climbing uses the player's own controls |
+| [0239](0239-the-client-works-out-where-a-throw-lands.md) | The client works out where a throw lands |

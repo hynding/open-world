@@ -3061,6 +3061,7 @@ impl PlayServer {
                     .map_or([0; ow_vehicles::TUNED_PARTS], |unit| unit.stages),
                 growth: self.year.growth(),
                 signals: self.traffic.signals_near(player.place, context.world),
+                throws: self.throws(player),
                 plants: self.year.rules().plants.clamp(0.0, 1.0) as f32,
                 input_sequence: heard
                     .iter()

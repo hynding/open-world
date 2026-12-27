@@ -19,6 +19,8 @@ enum Page {
     Screen,
     Sound,
     Controls,
+    /// What is done for the player.
+    Help,
     /// The keys, from a number on.
     Keys(usize),
     /// What the player was told, from a line on, the last first.
@@ -165,11 +167,19 @@ impl Menu {
                             Hands::Own => "your own choice",
                         }
                     ),
+                    "Help with driving, climbing and aiming".to_owned(),
+                ],
+            ),
+            Page::Help => (
+                "Settings: help",
+                "Choose a line again for its next value",
+                vec![
                     format!(
                         "Cars keep their lane and brake in time: {}",
                         on(settings.drive_help)
                     ),
                     format!("Walls are climbed without jumping: {}", on(settings.climbs)),
+                    format!("Throws go to who is close by: {}", on(settings.aim_help)),
                 ],
             ),
             Page::Keys(from) => (
@@ -324,8 +334,10 @@ impl Menu {
             (Page::Controls, 4) => settings.rumble = !settings.rumble,
             (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
             (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
-            (Page::Controls, 8) => settings.drive_help = !settings.drive_help,
-            (Page::Controls, 9) => settings.climbs = !settings.climbs,
+            (Page::Controls, 8) => self.page = Page::Help,
+            (Page::Help, 1) => settings.drive_help = !settings.drive_help,
+            (Page::Help, 2) => settings.climbs = !settings.climbs,
+            (Page::Help, 3) => settings.aim_help = !settings.aim_help,
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,

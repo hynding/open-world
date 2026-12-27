@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
@@ -394,6 +395,7 @@ struct Play {
     drive_help: DriveHelp,
     /// What climbs for them, if they want it.
     climb_help: ClimbHelp,
+    aim: Aim,
     /// Frames since the way was last worked out.
     guide_age: u32,
     /// The line drawn along the way.
@@ -535,6 +537,7 @@ impl EarthViewer {
                 guide: None,
                 drive_help: DriveHelp::default(),
                 climb_help: ClimbHelp::default(),
+                aim: Aim::default(),
                 guide_age: 0,
                 guide_drawn: None,
                 guide_material: None,
@@ -941,6 +944,7 @@ impl EarthViewer {
     /// server says to follow, and keeps the small map and the sounds up to
     /// date. Returns false until there is something to follow.
     fn advance_play(&mut self, context: &mut ClientContext<'_>) -> bool {
+        let wind_m_s = self.wind_m_s();
         let Some(play) = &mut self.play else {
             return false;
         };
@@ -968,6 +972,7 @@ impl EarthViewer {
                     context.elapsed_seconds,
                 );
             }
+            play.aim.send(&mut input, context.elapsed_seconds);
             input
         };
         context.send_input(&input);
@@ -1186,7 +1191,32 @@ impl EarthViewer {
             ground_m: &ground_m,
             wall_m: &|from, to| built.and_then(|built| built.wall_between(from, to)),
             elapsed_s: context.elapsed_seconds,
+            aims: status.throws.is_some(),
         };
+        let thrower = status.throws.map(|throws| Thrower {
+            id: followed.id,
+            place,
+            throws,
+            is_helped: context.settings.aim_help,
+        });
+        let around = Around {
+            // Decks and flat roofs are ground to what falls on them.
+            ground_m: &|at| {
+                let top_m = built.and_then(|built| {
+                    built.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m)
+                });
+                let ground_m = ground_m(at.latitude_rad, at.longitude_rad)?;
+                Some(top_m.map_or(ground_m, |top_m| top_m.max(ground_m)))
+            },
+            wall_m: room.wall_m,
+            wind_m_s,
+        };
+        play.aim.look(
+            thrower.as_ref(),
+            &context.snapshot.entities,
+            &around,
+            context.elapsed_seconds,
+        );
         let (mut eye, mut heading_rad, pitch_rad) =
             play.controls
                 .view(&followed.transform, status.activity, &room);
@@ -2386,6 +2416,11 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, self.landmarks.placed(), &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
+        let is_hidden = self.menu.is_some();
+        if let Some(play) = &mut self.play {
+            play.aim
+                .draw(context.ports, eye, is_hidden || play.photo.is_some());
+        }
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);

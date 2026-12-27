@@ -62,6 +62,22 @@ impl Shot {
         }
     }
 
+    /// Something sent off from `position` at `velocity` that the air holds back by
+    /// `holds_m2_kg`, as [`Self::holds_m2_kg`] says it.
+    pub fn held_back(position: DVec3, velocity: DVec3, holds_m2_kg: f64) -> Self {
+        Self {
+            position,
+            velocity,
+            holds_m2_kg: holds_m2_kg.max(0.0),
+        }
+    }
+
+    /// How strongly the air holds it back: half its drag coefficient times its area over
+    /// its mass, in square metres per kilogram.
+    pub fn holds_m2_kg(&self) -> f64 {
+        self.holds_m2_kg
+    }
+
     /// Lets `dt` seconds pass in air that moves at `wind`, in metres per
     /// second, `height_m` metres above the sea.
     pub fn step(&mut self, dt: f64, wind: DVec3, height_m: f64) {
