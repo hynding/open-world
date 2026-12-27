@@ -21,6 +21,8 @@ const FIRST_NUMBER: u32 = 1 << 20;
 const FIRST_MAPPED_NUMBER: u32 = 1 << 21;
 /// How near a road something on the map stands to face it, in metres.
 const FACES_ROAD_M: f64 = 12.0;
+/// How near a footpath's edge a thing with no road near faces it, in metres.
+const FACES_PATH_M: f64 = 3.0;
 /// How far from one on the map another of its kind may be made up, in
 /// metres.
 const NONE_MADE_UP_M: f64 = 120.0;
@@ -367,7 +369,12 @@ fn mapped(
         let at = local(thing.point);
         let turn = SeededRng::new(u64::from(number)).range(0.0, 2.0 * PI);
         let (mut at, mut base_m, mut heading_rad) = (at, thing.base_m, turn);
-        let near = nearest_road(tile, at, local);
+        let near = nearest(tile, at, local, FACES_ROAD_M, |kind| along(kind).is_some());
+        if near.is_none()
+            && let Some(path) = nearest(tile, at, local, FACES_PATH_M, |k| k == RoadKind::Path)
+        {
+            heading_rad = path.side.0.atan2(path.side.1) + PI;
+        }
         if let Some(near) = &near {
             heading_rad = near.side.0.atan2(near.side.1) + PI;
             if let Some((wide_m, begins_m)) = near.pavement
@@ -417,16 +424,18 @@ struct NearRoad {
     pavement: Option<(f64, f64)>,
 }
 
-/// The road for cars nearest to a place, by its edge, if one is within
-/// [`FACES_ROAD_M`] of it.
-fn nearest_road(
+/// The road of a kind that `is_meant` nearest to a place, by its edge, if one is within so
+/// many metres of it.
+fn nearest(
     tile: &BuiltTile,
     at: (f64, f64),
     local: &dyn Fn(GeoPoint) -> (f64, f64),
+    within_m: f64,
+    is_meant: impl Fn(RoadKind) -> bool,
 ) -> Option<NearRoad> {
     let mut best: Option<NearRoad> = None;
     let roads = tile.roads.iter().enumerate();
-    for (number, road) in roads.filter(|(_, road)| along(road.kind).is_some()) {
+    for (number, road) in roads.filter(|(_, road)| is_meant(road.kind)) {
         let half_m = f64::from(road.width_m) * 0.5;
         for pair in road.points.windows(2) {
             let [from, to] = pair else { continue };
@@ -442,8 +451,7 @@ fn nearest_road(
             let out = (at.0 - foot.0, at.1 - foot.1);
             let away_m = out.0.hypot(out.1);
             let edge_m = away_m - half_m;
-            if edge_m > FACES_ROAD_M || best.as_ref().is_some_and(|b| b.away_m - b.half_m <= edge_m)
-            {
+            if edge_m > within_m || best.as_ref().is_some_and(|b| b.away_m - b.half_m <= edge_m) {
                 continue;
             }
             // On the line itself, the right of the way it runs.
@@ -744,6 +752,26 @@ mod tests {
         // What is still made up keeps its number and its place.
         let kept = found[3..].iter().filter(|f| made_up.contains(f)).count();
         assert!(kept > 5 && kept + 3 >= found.len() - 3, "{kept}");
+    }
+
+    #[test]
+    fn a_bench_by_a_path_looks_across_it() {
+        let mut tile = main_road();
+        let path_north_m = 60.0;
+        for point in &mut tile.roads[0].points {
+            point.point.latitude_deg += path_north_m / 110_900.0;
+        }
+        tile.roads[0].kind = RoadKind::Path;
+        tile.roads[0].width_m = 3.0;
+        tile.standing = vec![Standing {
+            kind: FittingKind::Bench,
+            point: GeoPoint::new(-118.4970, 34.0086 + (path_north_m + 1.5) / 110_900.0),
+            base_m: 12.0,
+        }];
+        let found = fittings(&tile, &[]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].heading_rad.cos() < -0.99, "{found:?}");
+        assert!((north_m(&found[0]) - path_north_m - 1.5).abs() < 0.2);
     }
 
     #[test]
