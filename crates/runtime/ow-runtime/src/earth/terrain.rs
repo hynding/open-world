@@ -78,9 +78,11 @@ const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
 /// sky. What is brighter than the first of these and as yellow as the second is that sand,
 /// as shares of the brightest there is and of the pixel's own brightness.
 const BRIGHT_SAND: [f64; 2] = [0.72, 0.84];
-const YELLOW_SAND: [f64; 2] = [0.1, 0.2];
+const YELLOW_SAND: [f64; 2] = [0.06, 0.14];
+/// What is less red than this share of its green is grass and not sand.
+const REDDER_THAN_LEAVES: f64 = 0.96;
 /// The colour of dry sand where the picture is at its brightest, as a picture has it.
-const DRY_SAND: [f64; 3] = [222.0, 192.0, 156.0];
+const DRY_SAND: [f64; 3] = [243.0, 214.0, 178.0];
 /// It lies no farther than this from ground as low as the open sea's, both in
 /// metres.
 const SEA_WITHIN_M: f64 = 60.0;
@@ -482,10 +484,10 @@ fn color_dry_sand(picture: &mut TextureData) {
     for pixel in picture.pixels.as_chunks_mut::<4>().0 {
         let [red, green, blue, _] = pixel;
         let was = [*red, *green, *blue].map(f64::from);
-        if was[0] < was[1] || was[1] < was[2] {
+        let bright = was[0].max(was[1]) / 255.0;
+        if was[0] < was[1] * REDDER_THAN_LEAVES || was[1] < was[2] {
             continue;
         }
-        let bright = was[0] / 255.0;
         let yellow = (was[0] - was[2]) / was[0].max(1.0);
         let share = ramp(bright, BRIGHT_SAND) * ramp(yellow, YELLOW_SAND);
         for ((channel, was), sand) in [red, green, blue].into_iter().zip(was).zip(DRY_SAND) {
@@ -1449,7 +1451,9 @@ mod tests {
             [picture.pixels[0], picture.pixels[1], picture.pixels[2]]
         };
         let [red, green, blue] = after([252, 238, 186]);
-        assert!(f64::from(red) > f64::from(green) * 1.14 && green > blue + 25);
+        assert!(f64::from(red) > f64::from(green) * 1.12 && green > blue + 25);
+        let [red, green, _] = after([246, 250, 205]);
+        assert!(red > green + 20, "{red} {green}");
         for stays in [
             [250, 246, 240],
             [170, 150, 110],
