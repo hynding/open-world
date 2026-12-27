@@ -14,11 +14,10 @@ have had to be placed again, as often as the street dries a little.
   a material that is in use. Everything drawn with it changes with it.
 - Only these two can change. Pictures, ripples, sway and grain decide in the adapters how
   a material is drawn at all, and stay as they were made.
-- Streets follow the wetness of the ground in 24 steps, so that nothing is sent to the
-  renderer while nothing can be seen to change.
+- Streets and the ground of every tile follow how wet it is in a few steps, so that
+  nothing is sent to the renderer while nothing can be seen to change.
 
 ## Consequences
 
 - Every render adapter has one more call, and the conformance checks cover it.
-- Grass, sand and roofs still look the same wet and dry: each tile of terrain has its own
-  material.
+- Roofs, walls and trees still look the same wet and dry.

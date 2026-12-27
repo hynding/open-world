@@ -32,6 +32,10 @@ const MAX_PICTURE_SIZE_PX: u32 = 2_048;
 const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
 /// Ground is rough: it has no mirror-like shine.
 const GROUND_ROUGHNESS: f32 = 1.0;
+/// How much of its colour ground keeps when it is as damp as it gets, and in how many
+/// steps it gets there.
+const DAMP_GROUND_SHARE: f32 = 0.68;
+const DAMP_STEPS: f64 = 12.0;
 /// The coarsest level of tiles with a fine pattern on the ground. Coarser
 /// ones are not drawn as near as it is seen.
 const GRAIN_FROM_LEVEL: u8 = 14;
@@ -601,6 +605,8 @@ pub(crate) struct TerrainContent {
     stream_materials: Option<[MaterialHandle; 2]>,
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
+    /// How damp the top of the ground looks, 0 to 1.
+    damp: f32,
     /// How the land stands, for the colour of the ground.
     growth: Growth,
     /// Where the tide has the sea, in metres above the ellipsoid.
@@ -614,6 +620,7 @@ impl Default for TerrainContent {
             basin_materials: None,
             stream_materials: None,
             wet: 0.0,
+            damp: 0.0,
             growth: Growth::default(),
             tide_level_m: MEAN_TIDE_M,
         }
@@ -804,14 +811,22 @@ fn grain_of(id: TileId) -> Option<Grain> {
     })
 }
 
-/// The material of the ground of a tile with a picture, or without.
-fn ground_material(id: TileId, texture: Option<TextureHandle>) -> MaterialDesc {
+/// The colour over the picture of a tile, or instead of one, where the ground is so damp,
+/// 0 to 1.
+fn ground_color(has_picture: bool, damp: f32) -> [f32; 4] {
+    let [red, green, blue, hides] = if has_picture {
+        [1.0; 4]
+    } else {
+        BARE_GROUND_COLOR
+    };
+    let left = 1.0 + (DAMP_GROUND_SHARE - 1.0) * damp;
+    [red * left, green * left, blue * left, hides]
+}
+
+/// The material of the ground of a tile with a picture, or without, so damp, 0 to 1.
+fn ground_material(id: TileId, texture: Option<TextureHandle>, damp: f32) -> MaterialDesc {
     MaterialDesc {
-        base_color: if texture.is_some() {
-            [1.0, 1.0, 1.0, 1.0]
-        } else {
-            BARE_GROUND_COLOR
-        },
+        base_color: ground_color(texture.is_some(), damp),
         base_color_texture: texture,
         roughness: GROUND_ROUGHNESS,
         grain: grain_of(id),
@@ -826,12 +841,12 @@ fn repaint(
     id: TileId,
     drawn: &mut DrawnTile,
     is_shown: bool,
-    picture: TextureData,
+    (picture, damp): (TextureData, f32),
 ) {
     let Ok(texture) = render.create_texture(picture) else {
         return;
     };
-    let Ok(material) = render.create_material(ground_material(id, Some(texture))) else {
+    let Ok(material) = render.create_material(ground_material(id, Some(texture), damp)) else {
         let _ = render.destroy_texture(texture);
         return;
     };
@@ -920,7 +935,7 @@ impl TileContent for TerrainContent {
             }
             let _ = render.destroy_mesh(mesh_handle);
         };
-        let material = match render.create_material(ground_material(id, texture)) {
+        let material = match render.create_material(ground_material(id, texture, self.damp)) {
             Ok(handle) => handle,
             Err(error) => {
                 release(render);
@@ -1050,6 +1065,23 @@ impl TerrainLayer {
         }
     }
 
+    /// Has the ground look as damp as `wetness` says, 0 to 1: the wetter, the darker.
+    pub(crate) fn dampen(&mut self, render: &mut dyn RenderPort, wetness: f64) {
+        let damp = ((wetness.clamp(0.0, 1.0) * DAMP_STEPS).round() / DAMP_STEPS) as f32;
+        let mut has_changed = false;
+        self.tiles.rework_content(|content| {
+            has_changed = content.damp != damp;
+            content.damp = damp;
+        });
+        if !has_changed {
+            return;
+        }
+        self.tiles.rework(|_, _, drawn, _| {
+            let color = ground_color(drawn.texture.is_some(), damp);
+            let _ = render.set_material_look(drawn.material, color, GROUND_ROUGHNESS);
+        });
+    }
+
     /// Says how wet the land is, 0 to 1, for the water in the creeks.
     pub(crate) fn set_wet(&mut self, render: &mut dyn RenderPort, wet: f64) {
         let has_changed = |from: f64| {
@@ -1130,12 +1162,13 @@ impl TerrainLayer {
             self.repainting = None;
             let picture = output.downcast::<Result<TextureData, String>>();
             let mut picture = picture.ok().and_then(|picture| picture.ok());
-            self.tiles.rework(|_, id, drawn, is_shown| {
+            self.tiles.rework(|content, id, drawn, is_shown| {
                 if id == painted {
                     // One that failed is not tried again for this growth.
                     drawn.grass = grass;
                     if let Some(picture) = picture.take() {
-                        repaint(ports.render.as_mut(), id, drawn, is_shown, picture);
+                        let render = ports.render.as_mut();
+                        repaint(render, id, drawn, is_shown, (picture, content.damp));
                     }
                 }
             });
