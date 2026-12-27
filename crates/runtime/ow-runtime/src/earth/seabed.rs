@@ -55,7 +55,7 @@ const EDGE: [(f64, f64); 6] = [
     (0.04, -0.3),
 ];
 /// The colours, linear: two rays' and three stars'.
-const RAY: [[f32; 3]; 2] = [[0.04, 0.032, 0.026], [0.09, 0.065, 0.04]];
+const RAY: [[f32; 3]; 2] = [[0.022, 0.018, 0.016], [0.05, 0.035, 0.022]];
 const STAR: [[f32; 3]; 3] = [[0.52, 0.16, 0.03], [0.24, 0.05, 0.16], [0.42, 0.27, 0.12]];
 const RAY_SALT: u64 = 0x7261_7973;
 const STAR_SALT: u64 = 0x7374_6172;
@@ -134,6 +134,18 @@ fn glide(seed: u64, seconds: f64) -> Result<(f64, f64, f64), f64> {
     ))
 }
 
+/// Adds a piece whose front is the side that looks up, for the light falls on that.
+fn push_upward(mesh: &mut MeshData, corners: [Vec3; 4], colors: [[f32; 4]; 4]) {
+    let [a, b, c, d] = corners;
+    let looks_up = (c - a).cross(d - b).y > 0.0;
+    let [first, second, third, fourth] = colors;
+    if looks_up {
+        push_piece(mesh, corners, Vec3::Y, colors);
+    } else {
+        push_piece(mesh, [a, d, c, b], Vec3::Y, [first, fourth, third, second]);
+    }
+}
+
 /// How a ray holds itself.
 #[derive(Debug, Clone, Copy)]
 enum Lies {
@@ -178,7 +190,7 @@ fn push_ray(
                 place(side * next_out, next_ahead),
                 place(0.0, next_ahead),
             ];
-            push_piece(mesh, corners, Vec3::Y, [back, rim, rim, back]);
+            push_upward(mesh, corners, [back, rim, rim, back]);
         }
     }
     let root = EDGE.last().map_or(0.0, |(_, ahead)| *ahead);
@@ -188,7 +200,7 @@ fn push_ray(
         place(0.002, root - 0.6),
         place(-0.002, root - 0.6),
     ];
-    push_piece(mesh, tail, Vec3::Y, [back; 4]);
+    push_upward(mesh, tail, [back; 4]);
 }
 
 /// Adds a sea star that lies at `at`, with Y up, on sand that rises so much a metre to the
@@ -213,7 +225,7 @@ fn push_star(mesh: &mut MeshData, at: Vec3, (up_east, up_north): (f64, f64), see
             place(turn, 1.0, 0.03),
             place(turn + 0.1, 0.36, 0.03),
         ];
-        push_piece(mesh, corners, Vec3::Y, [middle, edge, middle, edge]);
+        push_upward(mesh, corners, [middle, edge, middle, edge]);
     }
 }
 
@@ -396,6 +408,10 @@ mod tests {
     fn each_is_drawn_whole_and_no_larger_than_it_is() {
         let far = |mesh: &MeshData| {
             assert_eq!(mesh.validate(), Ok(()));
+            for corners in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = corners.map(|at| Vec3::from_array(mesh.positions[at as usize]));
+                assert!((b - a).cross(c - a).y > -1e-6, "its front looks up");
+            }
             let away = |at: &[f32; 3]| Vec3::from_array(*at).length();
             mesh.positions.iter().map(away).fold(0.0, f32::max)
         };
