@@ -1,8 +1,10 @@
 //! The marks the player leaves on the ground: the tracks of tyres on earth and sand,
-//! black lines where they slid on a road, and footprints on the beach. They wear away
+//! black lines where they slid on a road, footprints on the beach, and the prints of a
+//! ridden horse's hooves. They wear away
 //! after a few minutes. Fires and blasts scorch the ground under them for longer.
 
 use crate::ClientPorts;
+use crate::horse_mesh::horse_stride_m;
 use crate::play::sound::Underfoot;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform};
@@ -45,6 +47,13 @@ const SLIDES_ABOVE_M_S: f64 = 3.0;
 /// body a foot is put, all in metres.
 const FOOT_M: [(f64, f64, f64); 2] = [(-0.14, 0.03, 0.11), (0.055, 0.14, 0.075)];
 const FOOT_ASIDE_M: f64 = 0.11;
+/// The front and the back of a hoof's print: where each begins and ends along the hoof,
+/// from the middle toward the heel, and how wide it is at either end, in metres.
+const HOOF_M: [(f64, f64, f64, f64); 2] = [(-0.075, -0.02, 0.06, 0.13), (-0.02, 0.06, 0.13, 0.1)];
+/// How far beside the middle of a horse its hooves come down, as a share of its width, and
+/// how far behind the middle the fore and the hind ones do, as shares of its length.
+const HOOF_ASIDE: f64 = 0.24;
+const HOOVES_BEHIND: [f64; 2] = [-0.2, 0.24];
 /// The colour of each mark, as linear red, green and blue, and how much of what is
 /// under it it hides.
 const ON_EARTH: [f32; 4] = [0.17, 0.12, 0.07, 0.6];
@@ -120,6 +129,8 @@ pub(crate) struct MarkLayer {
     was: Option<DVec3>,
     sliding_s: f64,
     footsteps: Option<u32>,
+    /// How many half strides the ridden horse has gone, and where it was.
+    ridden: Option<(f64, DVec3)>,
     /// Where something burns or burnt, in Earth-centred metres, when that was first seen,
     /// and whether the ground there is scorched.
     burnt: Vec<(DVec3, f64, bool)>,
@@ -269,6 +280,57 @@ impl MarkLayer {
         }
     }
 
+    /// Leaves the prints of a fore and a hind hoof for every half stride of the horse the
+    /// player rides, on either side in turn.
+    fn step(&mut self, status: &PlayerStatus, snapshot: &Snapshot, ground_m: GroundM<'_>) {
+        let ridden = snapshot.entities.iter().find_map(|entity| {
+            let Appearance::Figure { kind, size, .. } = entity.appearance else {
+                return None;
+            };
+            let is_it = Some(entity.id) == status.follow && kind == StandIn::Horse;
+            is_it.then_some((entity.transform, size))
+        });
+        let Some((transform, size)) = ridden else {
+            self.ridden = None;
+            return;
+        };
+        let now = transform.translation;
+        let (halves, was) = self.ridden.unwrap_or((0.0, now));
+        let went_m = was.distance(now);
+        let half_m = f64::from(horse_stride_m(status.speed_m_s.abs())) * 0.5;
+        let gone = halves + went_m / half_m.max(0.1);
+        self.ridden = Some((gone, now));
+        if gone.floor() == halves.floor() || went_m > PUT_ELSEWHERE_M {
+            return;
+        }
+        let color = match status.ground {
+            Ground::Paved => return,
+            Ground::Earth => ON_EARTH,
+            Ground::Sand => ON_SAND,
+        };
+        let is_left = (gone.floor() * 0.5).fract() == 0.0;
+        let side = if is_left { -1.0 } else { 1.0 };
+        let aside = f64::from(size.x) * HOOF_ASIDE * side;
+        for behind in HOOVES_BEHIND.map(|share| f64::from(size.z) * share) {
+            for (front, back, wide_front, wide_back) in HOOF_M {
+                let corners = [
+                    (aside - wide_back * 0.5, behind + back),
+                    (aside + wide_back * 0.5, behind + back),
+                    (aside + wide_front * 0.5, behind + front),
+                    (aside - wide_front * 0.5, behind + front),
+                ]
+                .map(|(x, z)| {
+                    let own = DVec3::new(x, 0.0, z).as_vec3();
+                    let at = now + transform.rotation.rotate(own).as_dvec3();
+                    on_ground(at, f64::from(size.y) * 0.5 + TOUCHES_WITHIN_M, ground_m)
+                });
+                if let [Some(a), Some(b), Some(c), Some(d)] = corners {
+                    self.lay(([a, b, c, d], [color; 4]), LASTS_S);
+                }
+            }
+        }
+    }
+
     /// Leaves a footprint for each step taken on sand.
     fn walk(
         &mut self,
@@ -408,6 +470,7 @@ impl MarkLayer {
         }
         if let Some(status) = status {
             self.walk(status, snapshot, underfoot, ground_m);
+            self.step(status, snapshot, ground_m);
         }
         self.draw(ports.render.as_mut());
     }
@@ -630,6 +693,25 @@ mod tests {
         scene.layer.seconds += SCORCHED_S;
         scene.layer.draw(scene.ports.render.as_mut());
         assert_eq!(scene.marks(), 0);
+    }
+
+    #[test]
+    fn a_ridden_horse_leaves_the_prints_of_its_hooves_except_on_a_road() {
+        for (ground, leaves) in [
+            (Ground::Earth, true),
+            (Ground::Sand, true),
+            (Ground::Paved, false),
+        ] {
+            let mut scene = Scene::new(ground, PlayerActivity::Driving);
+            for step in 0..=240 {
+                scene.at(f64::from(step) * 0.1, 6.0, StandIn::Horse);
+            }
+            // Two hooves, each of two parts, for every half stride.
+            let halves = (24.0 / (f64::from(horse_stride_m(6.0)) * 0.5)).floor() as usize;
+            let expected = if leaves { halves * 4 } else { 0 };
+            assert!(halves > 8);
+            assert!(scene.marks().abs_diff(expected) <= 4 * usize::from(leaves));
+        }
     }
 
     #[test]
