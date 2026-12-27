@@ -49,6 +49,8 @@ const PATCHES: [Patches; 3] = [
         piece_m: 5.0,
     },
 ];
+/// What is laid with each of them.
+const KINDS: [WayKind; 3] = [WayKind::ToADoor, WayKind::CarPark, WayKind::Airfield];
 /// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
 /// How far down their sides go, in metres.
@@ -60,7 +62,7 @@ struct Patch {
     made_of: (u8, usize),
 }
 
-/// A patch by which of [`PATCHES`] it is one of and its tile.
+/// A tile, and which of [`PATCHES`] it is asked about for.
 type PatchId = (usize, TileId);
 
 /// What lies on the land of a built tile.
@@ -72,11 +74,7 @@ struct Known {
 
 /// Which of [`PATCHES`] a way is laid with.
 fn size_of(way: &PavedWay) -> usize {
-    match way.kind {
-        WayKind::ToADoor => 0,
-        WayKind::CarPark => 1,
-        WayKind::Airfield => 2,
-    }
+    KINDS.iter().position(|kind| *kind == way.kind).unwrap_or(0)
 }
 
 /// The patch that a way is in.
@@ -94,8 +92,8 @@ fn patch_of(way: &PavedWay) -> PatchId {
 /// The drives and paths round the camera.
 #[derive(Default)]
 pub(crate) struct DriveLayer {
-    /// Those of each built tile near the camera.
-    known: BTreeMap<TileId, Known>,
+    /// Those of each built tile near the camera, by which of [`PATCHES`] they are laid with.
+    known: BTreeMap<PatchId, Known>,
     patches: BTreeMap<PatchId, Patch>,
     material: Option<MaterialHandle>,
     waiting: usize,
@@ -241,20 +239,20 @@ impl DriveLayer {
         let above_m = terrain
             .ground_height_m(eye.latitude_rad, eye.longitude_rad)
             .map_or(f64::INFINITY, |ground| (eye.height_m - ground).max(0.0));
-        let farthest_m = PATCHES
-            .iter()
-            .fold(0.0, |most: f64, patches| most.max(patches.reach_m));
-        let shown = if above_m < farthest_m {
-            built.shown_in(&within(eye, farthest_m * KEEPS))
-        } else {
-            Vec::new()
-        };
+        // The built tiles in reach of each size of patches.
+        let mut shown: Vec<PatchId> = Vec::new();
+        for (which, patches) in PATCHES.iter().enumerate() {
+            if above_m < patches.reach_m {
+                let near = built.shown_in(&within(eye, patches.reach_m * KEEPS));
+                shown.extend(near.into_iter().map(|id| (which, id)));
+            }
+        }
         self.known.retain(|id, _| shown.contains(id));
         for id in &shown {
             if self.known.contains_key(id) {
                 continue;
             }
-            let ways = built.ways_in(*id);
+            let ways = built.ways_in(id.1, KINDS[id.0]);
             let mut patches = BTreeMap::new();
             for way in &ways {
                 *patches.entry(patch_of(way)).or_insert(0) += 1;
@@ -288,7 +286,8 @@ impl DriveLayer {
             // The ways of all the tiles that touch it have to be known. Until then it stays.
             let is_known = shown
                 .iter()
-                .all(|on| self.known.contains_key(on) || !on.bounds().intersects(&bounds));
+                .filter(|on| on.0 == which && on.1.bounds().intersects(&bounds))
+                .all(|on| self.known.contains_key(on));
             if count > 0 || !is_known {
                 kept.insert(id);
             }

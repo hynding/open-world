@@ -15,7 +15,7 @@ use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
     Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea, PavedWay,
-    Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook,
+    Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook, WayKind,
     add_buildings_part, add_displays, add_entrances, add_fittings, add_porches, add_stock,
     barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
     escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
@@ -1714,21 +1714,27 @@ impl BuiltLayer {
             .collect()
     }
 
-    /// The drives and paths of the houses in a tile that is held, and its car parks.
-    pub(crate) fn ways_in(&self, tile: TileId) -> Vec<PavedWay> {
+    /// What is laid along the ground of a tile that is held: the drives and paths of its
+    /// houses, or its car parks, or its runways.
+    pub(crate) fn ways_in(&self, tile: TileId, kind: WayKind) -> Vec<PavedWay> {
         let held = self.tiles.held().find(|(id, _, _)| *id == tile);
-        held.map_or_else(Vec::new, |(id, drawn, _)| {
-            let (buildings, places) = (&drawn.buildings, &drawn.places);
-            let roads = &drawn.roads;
-            let mut tile = tile_of(id, buildings, places, roads, &drawn.standing);
-            let mut ways = paved_ways(&tile);
-            if !drawn.areas.is_empty() {
-                tile.areas = drawn.areas.to_vec();
-                tile.trees = drawn.trees.to_vec();
-                ways.extend(paved_areas(&tile));
-            }
-            ways
-        })
+        let Some((id, drawn, _)) = held else {
+            return Vec::new();
+        };
+        let is_laid =
+            |area: &&PavedArea| (kind == WayKind::Airfield) == area.kind.is_of_an_airfield();
+        let areas: Vec<PavedArea> = drawn.areas.iter().filter(is_laid).cloned().collect();
+        if kind != WayKind::ToADoor && areas.is_empty() {
+            return Vec::new();
+        }
+        let (buildings, places) = (&drawn.buildings, &drawn.places);
+        let mut tile = tile_of(id, buildings, places, &drawn.roads, &drawn.standing);
+        if kind == WayKind::ToADoor {
+            return paved_ways(&tile);
+        }
+        tile.areas = areas;
+        tile.trees = drawn.trees.to_vec();
+        paved_areas(&tile)
     }
 
     /// The feet of the trees that stand within some metres of an eye.
