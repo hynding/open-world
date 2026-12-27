@@ -213,3 +213,4 @@ core crate, and any exception to the engineering standards.
 | [0256](0256-pavements-are-laid-of-slabs.md) | Pavements have joints between their slabs, drawn by the grain of the street |
 | [0257](0257-people-run-and-races-are-held.md) | Some people run, and on Sunday mornings races are held on wide paths, which players can join |
 | [0258](0258-fireworks-on-two-nights-of-the-year.md) | Fireworks on 4 July and at new year, which follow from the time players share |
+| [0259](0259-rainbows-while-the-sun-gets-through.md) | A rainbow opposite the sun while it rains and part of the sky is clear |

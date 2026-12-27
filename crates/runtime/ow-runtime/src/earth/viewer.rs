@@ -26,6 +26,7 @@ use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
+use crate::earth::rainbow::Rainbow;
 use crate::earth::seabed::SeabedLife;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
@@ -290,6 +291,7 @@ pub struct EarthViewer {
     seabed: SeabedLife,
     bathers: Bathers,
     sparks: SparkLayer,
+    rainbow: Rainbow,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -605,6 +607,7 @@ impl EarthViewer {
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
             sparks: SparkLayer::default(),
+            rainbow: Rainbow::default(),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -2260,6 +2263,11 @@ impl ClientModule for EarthViewer {
             .update(context.ports, eye, elapsed, weather, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
+        self.rainbow.update(context.ports, eye, &light, weather);
+        context
+            .ports
+            .telemetry
+            .gauge("sky.rainbow", f64::from(self.rainbow.shows()));
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.wakes.update(
             context.ports,
