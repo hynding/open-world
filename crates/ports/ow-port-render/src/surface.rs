@@ -241,6 +241,11 @@ pub struct MaterialDesc {
     /// that cannot do this, or that has a material with waves as well, leaves
     /// the surface where it is made.
     pub sway_m: f32,
+    /// How near the camera the surface may come and still be seen, in metres:
+    /// what is nearer is left out, and thinned out from twice as far, so that
+    /// a leaf before the lens does not fill the view. 0 leaves out nothing. A
+    /// renderer that cannot do this draws all of it.
+    pub clear_within_m: f32,
     /// Drawn as if there were no fog, however far off it is: for the sun, the
     /// moon and the stars.
     pub beyond_fog: bool,
@@ -267,6 +272,7 @@ impl Default for MaterialDesc {
             swell_fades_m: [1_000.0, 2_000.0],
             grain: None,
             sway_m: 0.0,
+            clear_within_m: 0.0,
             beyond_fog: false,
         }
     }
@@ -348,6 +354,11 @@ impl MaterialDesc {
         if !self.sway_m.is_finite() || self.sway_m < 0.0 {
             return Err(RenderError::InvalidData(
                 "a material sways by a distance that cannot be".to_owned(),
+            ));
+        }
+        if !self.clear_within_m.is_finite() || self.clear_within_m < 0.0 {
+            return Err(RenderError::InvalidData(
+                "a material is clear within a distance that cannot be".to_owned(),
             ));
         }
         Ok(())

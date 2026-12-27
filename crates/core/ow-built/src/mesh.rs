@@ -16,7 +16,7 @@ use crate::trim::add_balconies;
 use crate::{Building, BuiltTile, GeoPoint, Place, Road, RoadKind, Roof, Tree, TreeKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
-use ow_math::{DVec3, length_2d};
+use ow_math::{DVec3, Vec3, length_2d};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -104,6 +104,8 @@ pub(crate) const TRUNK_RADIUS_SHARE: f64 = 0.025;
 pub(crate) const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
 /// How much of a felled tree's trunk is left standing, in metres.
 const STUMP_HEIGHT_M: f64 = 0.4;
+/// How high a tree is whose top moves in the wind as far as anything does, in metres.
+const SWAYS_MOST_FROM_M: f64 = 18.0;
 /// The colour of burnt wood.
 pub(crate) const CHARRED_COLOR: [u8; 3] = [24, 22, 20];
 /// The colour of flame.
@@ -128,7 +130,8 @@ pub struct BuiltMesh {
     pub positions: Vec<[f32; 3]>,
     /// Unit normals, one per vertex.
     pub normals: Vec<[f32; 3]>,
-    /// Linear colours, one per vertex.
+    /// Linear colours, one per vertex. Of trees and hedges the alpha says how freely it
+    /// moves in the wind, 0 to 1; of everything else it is 1.
     pub colors: Vec<[f32; 4]>,
     /// Texture coordinates in the pictures of
     /// [`facade_pictures`](crate::facade_pictures), one per vertex, or none
@@ -1529,14 +1532,47 @@ fn trees_grown_as(
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
-        match look(index as u32) {
+        let first = mesh.positions.len();
+        let look = look(index as u32);
+        match look {
             TreeLook::Standing => grow(&mut mesh, tree, false),
             TreeLook::Burning => grow(&mut mesh, tree, true),
             TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
             TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
+        let height_m = match look {
+            TreeLook::Standing | TreeLook::Burning => f64::from(tree.height_m),
+            TreeLook::Charred | TreeLook::Stump => 0.0,
+        };
+        mesh.sway_from(
+            first,
+            &Site::at(tree.point, f64::from(tree.base_m)),
+            height_m,
+        );
     }
     mesh
+}
+
+impl BuiltMesh {
+    /// Says how freely each vertex from the number `first` on moves in the wind, as its
+    /// colour's alpha: not at all at the foot of a tree `height_m` high, and the more the
+    /// higher up it is. The tallest trees move the most.
+    pub(crate) fn sway_from(&mut self, first: usize, site: &Site, height_m: f64) {
+        let foot = site.world(0.0, 0.0, 0.0);
+        let up = site.world(0.0, 0.0, 1.0) - foot;
+        let foot = foot - self.center;
+        let most = (height_m / SWAYS_MOST_FROM_M).clamp(0.0, 1.0);
+        let vertices = self.positions.iter().zip(&mut self.colors).skip(first);
+        for (position, color) in vertices {
+            let at = Vec3::from_array(*position).as_dvec3() - foot;
+            let share = if height_m > 0.0 {
+                (at.dot(up) / height_m).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            color[3] = (most * share * share) as f32;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1573,6 +1609,24 @@ mod tests {
             assert!((Vec3::from_array(*normal).length() - 1.0).abs() < 1e-4);
         }
         assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_tree_sways_at_its_top_and_a_stump_does_not() {
+        let tile = sample();
+        for mesh in [
+            trees_mesh(&tile),
+            trees_look_as(&tile, &|_| TreeLook::Standing),
+        ] {
+            let sways = |color: &&[f32; 4]| color[3] > 0.05;
+            assert!(mesh.colors.iter().all(|color| color[3] <= 1.0));
+            assert!(mesh.colors.iter().filter(sways).count() > 0);
+            assert!(mesh.colors.iter().any(|color| color[3] < 1e-3), "a foot");
+        }
+        let stumps = trees_mesh_as(&tile, &|_| TreeLook::Stump);
+        assert!(stumps.colors.iter().all(|color| color[3] == 0.0));
+        let hedges = crate::hedges_mesh(&tile);
+        assert!(hedges.colors.iter().all(|color| color[3] == 0.0));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! see, the meshes are made again a few at a time.
 
 use crate::ClientPorts;
-use crate::earth::built::LEAF_CUTOFF;
+use crate::earth::built::{LEAF_CLEAR_M, LEAF_CUTOFF};
 use crate::earth::small::{Home, bees_at_plant, home_at_plant};
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{Building, Road, leaf_picture};
@@ -534,6 +534,7 @@ fn make(
                     alpha_cutoff: LEAF_CUTOFF,
                     roughness: ROUGHNESS,
                     sway_m: SWAY_M,
+                    clear_within_m: LEAF_CLEAR_M,
                     ..MaterialDesc::default()
                 })
                 .ok();

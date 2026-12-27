@@ -69,6 +69,10 @@ pub fn hedges_mesh(tile: &BuiltTile) -> BuiltMesh {
         }
     }
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
+    // They are clipped and stiff: the wind that bends trees leaves them be.
+    for color in &mut mesh.colors {
+        color[3] = 0.0;
+    }
     mesh
 }
 

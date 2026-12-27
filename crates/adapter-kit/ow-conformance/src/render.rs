@@ -328,6 +328,19 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.create_material(swaying(f32::NAN)),
             "a material that sways by no distance that can be",
         )?;
+        let clear = |clear_within_m: f32| MaterialDesc {
+            clear_within_m,
+            ..MaterialDesc::default()
+        };
+        let thinned = must(
+            port.create_material(clear(1.2)),
+            "a material left out right before the camera",
+        )?;
+        must(port.destroy_material(thinned), "destroy_material")?;
+        ensure_err(
+            port.create_material(clear(-1.0)),
+            "a material left out within less than nothing",
+        )?;
         let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
         let material = must(
             port.create_material(MaterialDesc::default()),

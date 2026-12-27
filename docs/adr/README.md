@@ -209,3 +209,4 @@ core crate, and any exception to the engineering standards.
 | [0252](0252-rays-and-sea-stars-live-on-the-sea-floor.md) | Rays and sea stars live on the sea floor near the shore, on the client alone |
 | [0253](0253-streets-have-gutters-drains-and-covers.md) | Streets have gutters, drains, iron covers and filled trenches, made with the street mesh |
 | [0254](0254-people-go-to-the-beach-on-fine-days.md) | People with umbrellas, chairs and towels are on the beach on fine days, on the client alone |
+| [0255](0255-trees-sway-and-near-leaves-are-left-out.md) | Town trees sway in the wind, and leaves right before the camera are left out |
