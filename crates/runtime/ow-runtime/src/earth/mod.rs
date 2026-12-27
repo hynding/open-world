@@ -8,6 +8,7 @@
 //! with null adapters.
 
 mod aim;
+mod bathers;
 mod beacons;
 mod built;
 mod camera;

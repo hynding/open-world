@@ -56,9 +56,9 @@ const CLEAR_M: f64 = 0.12;
 /// By how much the grass of the season has to change for the patches to be made anew.
 const GRASS_SEEN: f64 = 0.12;
 
-/// What grass does not grow on.
+/// What grass does not grow on and nobody sits on.
 #[derive(Default)]
-struct Covers {
+pub(crate) struct Covers {
     /// The outlines of buildings and of what is paved, as longitudes and latitudes in degrees.
     outlines: Vec<Vec<(f64, f64)>>,
     /// The middles of roads, each with how far the road reaches to each side, in metres.
@@ -85,7 +85,7 @@ fn touches(area: &GeoRect, points: impl Iterator<Item = GeoPoint> + Clone) -> bo
 }
 
 impl Covers {
-    fn add(&mut self, area: &GeoRect, buildings: &[Building], roads: &[Road]) {
+    pub(crate) fn add(&mut self, area: &GeoRect, buildings: &[Building], roads: &[Road]) {
         for building in buildings {
             if touches(area, building.footprint.iter().copied()) {
                 self.outline(&building.footprint);
@@ -113,7 +113,7 @@ impl Covers {
         );
     }
 
-    fn hides(&self, at: GeoPoint) -> bool {
+    pub(crate) fn hides(&self, at: GeoPoint) -> bool {
         let east = MEAN_RADIUS_M.to_radians() * at.latitude_deg.to_radians().cos();
         let north = MEAN_RADIUS_M.to_radians();
         let from = |place: GeoPoint| {

@@ -1,6 +1,7 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::aim::{Aim, Around, Thrower};
+use crate::earth::bathers::{Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
@@ -190,6 +191,9 @@ pub struct EarthViewerConfig {
     /// The landmarks of the world. When playing, the server must be given
     /// the same ones.
     pub landmarks: Vec<PlacedLandmark>,
+    /// Where nobody on the beach settles down, such as the courts there, each with how far
+    /// round it, in metres.
+    pub beach_kept_clear: Vec<(Geodetic, f64)>,
 }
 
 impl EarthViewerConfig {
@@ -215,6 +219,7 @@ impl EarthViewerConfig {
             fixed_sounds: Vec::new(),
             wheels: Vec::new(),
             landmarks: Vec::new(),
+            beach_kept_clear: Vec::new(),
         }
     }
 }
@@ -278,6 +283,7 @@ pub struct EarthViewer {
     puddles: PuddleLayer,
     kelp: KelpLayer,
     seabed: SeabedLife,
+    bathers: Bathers,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -590,6 +596,7 @@ impl EarthViewer {
             puddles: PuddleLayer::default(),
             kelp: KelpLayer::default(),
             seabed: SeabedLife::default(),
+            bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
             hoses: HoseLayer::default(),
@@ -2262,7 +2269,21 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            if let (Some(weather), Some(status)) = (self.sky.weather(), context.status) {
+                let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+                let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+                let day = BeachDay {
+                    hour: local_hours.rem_euclid(24.0),
+                    day: (local_hours / 24.0).floor() as i64,
+                    air_c: weather.temperature_c,
+                    rain_mm_h: weather.rain_mm_h,
+                    wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+                };
+                self.bathers
+                    .update(context.ports, eye, day, self.built.as_ref(), &ground_m);
+            }
             let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("beach.groups", self.bathers.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);

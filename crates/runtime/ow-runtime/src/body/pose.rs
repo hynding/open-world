@@ -20,6 +20,8 @@ const SHOULDERS_UP_M: f32 = 0.5;
 const NECK_UP_M: f32 = 0.59;
 /// How high the hips are of someone who sits.
 const SITS_UP_M: f32 = 0.52;
+/// The same in a low chair on the beach.
+const LOUNGES_UP_M: f32 = 0.36;
 
 /// The speeds between which a walk becomes a run, in metres per second.
 const RUNS_FROM_M_S: (f32, f32) = (1.9, 3.2);
@@ -301,6 +303,26 @@ impl Pose {
         Self {
             sides: [side; 2],
             ..Self::default()
+        }
+    }
+
+    /// Someone lying back in a low chair on the beach.
+    pub(crate) fn lounging() -> Self {
+        let side = Side {
+            hip_rad: 1.15,
+            knee_rad: 0.75,
+            spread_rad: 0.06,
+            foot_rad: 0.35,
+            shoulder_rad: 0.15,
+            out_rad: 0.18,
+            elbow_rad: 0.8,
+            in_rad: 0.2,
+        };
+        Self {
+            sides: [side; 2],
+            leans_rad: -0.5,
+            twists_rad: 0.0,
+            hips_up_m: Some(LOUNGES_UP_M),
         }
     }
 

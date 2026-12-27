@@ -168,6 +168,16 @@ impl Looks {
         }
     }
 
+    /// The same person dressed for the beach.
+    pub(crate) fn for_the_beach(self) -> Self {
+        Self {
+            shorts: true,
+            long_sleeves: false,
+            suit: false,
+            ..self
+        }
+    }
+
     /// The same person with a helmet on, or without.
     pub(crate) fn in_helmet(self, helmet: bool) -> Self {
         Self { helmet, ..self }
