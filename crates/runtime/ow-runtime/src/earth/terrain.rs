@@ -74,6 +74,13 @@ const WET_SAND_M: (f64, f64) = (-20.0, 1.7);
 const WET_FADES_M: (f64, f64) = (17.0, 0.7);
 /// The colour of that sand, as a picture has it: red, green, blue, and nothing.
 const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
+/// Dry sand is so bright a yellow in the picture from above that it looks green under a blue
+/// sky. What is brighter than the first of these and as yellow as the second is that sand,
+/// as shares of the brightest there is and of the pixel's own brightness.
+const BRIGHT_SAND: [f64; 2] = [0.72, 0.84];
+const YELLOW_SAND: [f64; 2] = [0.1, 0.2];
+/// The colour of dry sand where the picture is at its brightest, as a picture has it.
+const DRY_SAND: [f64; 3] = [222.0, 192.0, 156.0];
 /// It lies no farther than this from ground as low as the open sea's, both in
 /// metres.
 const SEA_WITHIN_M: f64 = 60.0;
@@ -469,6 +476,24 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     }
 }
 
+/// Gives dry sand its own colour in a picture from above, its light and shade kept.
+fn color_dry_sand(picture: &mut TextureData) {
+    let ramp = |value: f64, [from, to]: [f64; 2]| ((value - from) / (to - from)).clamp(0.0, 1.0);
+    for pixel in picture.pixels.as_chunks_mut::<4>().0 {
+        let [red, green, blue, _] = pixel;
+        let was = [*red, *green, *blue].map(f64::from);
+        if was[0] < was[1] || was[1] < was[2] {
+            continue;
+        }
+        let bright = was[0] / 255.0;
+        let yellow = (was[0] - was[2]) / was[0].max(1.0);
+        let share = ramp(bright, BRIGHT_SAND) * ramp(yellow, YELLOW_SAND);
+        for ((channel, was), sand) in [red, green, blue].into_iter().zip(was).zip(DRY_SAND) {
+            *channel = (was + (sand * bright - was) * share).round() as u8;
+        }
+    }
+}
+
 /// The picture of a tile as the land looks with this growth, or why it could
 /// not be read.
 pub(crate) fn picture_of(
@@ -480,6 +505,7 @@ pub(crate) fn picture_of(
         .decode_image(tile.imagery(), MAX_PICTURE_SIZE_PX)
         .map_err(|error| error.to_string())?;
     color_ground(&mut picture.pixels, growth);
+    color_dry_sand(&mut picture);
     color_strand(&mut picture, tile);
     Ok(picture)
 }
@@ -1407,6 +1433,31 @@ mod tests {
         color_strand(&mut picture, &tile);
         let middle = (PIXELS * PIXELS / 2 * 4) as usize;
         [0, 1, 2, 3].map(|channel| picture.pixels[middle + channel])
+    }
+
+    #[test]
+    fn dry_sand_is_no_longer_yellow_and_roofs_and_straw_stay_as_they_are() {
+        let after = |color: [u8; 3]| {
+            let mut picture = TextureData {
+                width: 1,
+                height: 1,
+                pixels: vec![color[0], color[1], color[2], 255],
+                format: ow_port_render::TextureFormat::Rgba8Srgb,
+                repeat: false,
+            };
+            color_dry_sand(&mut picture);
+            [picture.pixels[0], picture.pixels[1], picture.pixels[2]]
+        };
+        let [red, green, blue] = after([252, 238, 186]);
+        assert!(f64::from(red) > f64::from(green) * 1.14 && green > blue + 25);
+        for stays in [
+            [250, 246, 240],
+            [170, 150, 110],
+            [90, 120, 60],
+            [210, 220, 235],
+        ] {
+            assert_eq!(after(stays), stays);
+        }
     }
 
     #[test]
