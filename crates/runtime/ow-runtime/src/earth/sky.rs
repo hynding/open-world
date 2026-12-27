@@ -19,6 +19,10 @@ pub(super) const CLOUD_STOPS_SUN: f64 = 0.95;
 const CLOUD_STOPS_SKY: f64 = 0.55;
 /// How bright a cloud deck looks next to the clear sky it hides.
 const CLOUD_BRIGHTNESS: f32 = 0.8;
+/// The share of what light comes through a deck of cloud that is lost when it is thick
+/// enough to rain, and the rain at which nearly all of that is, in millimetres an hour.
+const RAIN_DARKENS: f64 = 0.35;
+const DARK_FROM_MM_H: f64 = 2.0;
 /// The distance at which haze hides half of a thing, as a share of the
 /// distance at which it hides the thing altogether.
 const HALF_OF_VISIBILITY: f64 = 0.18;
@@ -47,8 +51,10 @@ const SHADOWS_BELOW_M: f64 = 1_500.0;
 /// as an eye does.
 pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     let cloud = weather.cloud_cover.clamp(0.0, 1.0);
+    let rain = 1.0 - (-weather.rain_mm_h.max(0.0) / DARK_FROM_MM_H).exp();
+    let through = 1.0 - RAIN_DARKENS * rain * cloud;
     let grey = |color: [f32; 3]| {
-        let level = color[0].max(color[1]).max(color[2]) * CLOUD_BRIGHTNESS;
+        let level = color[0].max(color[1]).max(color[2]) * CLOUD_BRIGHTNESS * through as f32;
         let t = cloud as f32;
         [
             color[0] + (level - color[0]) * t,
@@ -60,7 +66,7 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     SkyLight {
         sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
         moon_lux: light.moon_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
-        ambient_lux: light.ambient_lux * (1.0 - CLOUD_STOPS_SKY * cloud) as f32,
+        ambient_lux: light.ambient_lux * ((1.0 - CLOUD_STOPS_SKY * cloud) * through) as f32,
         sky_color: grey(light.sky_color),
         haze_color: grey(light.haze_color),
         haze_half_distance_m: Some(
@@ -316,6 +322,16 @@ mod tests {
         assert!(drawn(&dull) < 0.8 * drawn(&clear));
         assert!(drawn(&dull) > 0.4 * drawn(&clear));
         assert!(dull.haze_half_distance_m.is_some_and(|half| half < 60.0));
+        // Cloud thick enough to rain is darker than fog as bright as it.
+        let wet = under_weather(
+            clear,
+            &Weather {
+                rain_mm_h: 6.0,
+                ..fog
+            },
+        );
+        assert!(drawn(&wet) < 0.8 * drawn(&dull));
+        assert!(wet.sky_color[1] < 0.8 * dull.sky_color[1]);
         // A grey sky: the blue no longer stands far above the red.
         let blueness = |c: [f32; 3]| c[2] - c[0];
         assert!(blueness(dull.sky_color) < 0.2 * blueness(clear.sky_color));
