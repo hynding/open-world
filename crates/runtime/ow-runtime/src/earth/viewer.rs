@@ -375,6 +375,8 @@ impl Land for DrawnLand<'_> {
     }
 }
 
+/// The shade behind text for everybody else: enough to read white by over a pale sky.
+const TEXT_SHADE: [f32; 4] = [0.005, 0.005, 0.01, 0.34];
 /// The ground behind text for whoever asked for one: nearly black.
 const TEXT_BACKING: [f32; 4] = [0.005, 0.005, 0.01, 0.82];
 
@@ -2207,11 +2209,12 @@ impl ClientModule for EarthViewer {
             let mut interface = UiFrame {
                 widgets,
                 enlarged: text_scale - 1.0,
-                ..UiFrame::default()
+                backing: if context.settings.contrast {
+                    TEXT_BACKING
+                } else {
+                    TEXT_SHADE
+                },
             };
-            if context.settings.contrast {
-                interface.backing = TEXT_BACKING;
-            }
             interface.widgets.extend_from_slice(context.on_screen);
             interface
         };
