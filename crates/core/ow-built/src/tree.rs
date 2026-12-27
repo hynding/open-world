@@ -8,7 +8,7 @@ use crate::mesh::{
     TRUNK_RADIUS_SHARE, linear, variation,
 };
 use crate::tile::{Tree, TreeKind};
-use ow_math::SeededRng;
+use ow_math::{SeededRng, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The share of the leaves of a burning tree that glow, and what tells one leaf from
@@ -28,6 +28,10 @@ const CLUMP_RINGS: usize = 2;
 /// How much a clump is lumpy: the most a corner is moved in or out, as a share
 /// of the clump's radius.
 const LUMPY: f64 = 0.26;
+/// How far the twigs round a clump stand out from it, as a share of its radius, and how
+/// far from the trunk they may be, as a share of the crown's.
+const TWIG_SHARE: f64 = 0.55;
+const TWIGS_WITHIN: f64 = 1.18;
 /// How many tiers a conifer has, and sides each.
 const TIERS: usize = 4;
 const TIER_SIDES: usize = 8;
@@ -237,6 +241,59 @@ impl Growing<'_> {
             self.mesh
                 .join([pick(rings.last(), side), pick(rings.last(), next), top]);
         }
+        // Twigs stand out from it all round, by turns from low and from high, so that
+        // its edge against the sky is not that of a ball with flat sides.
+        for side in 0..CLUMP_SIDES {
+            let ring = side % CLUMP_RINGS;
+            let tilt = FRAC_PI_2 * (2.0 * (ring + 1) as f64 / (CLUMP_RINGS + 1) as f64 - 1.0);
+            let angle =
+                turn + TAU * (side as f64 + 0.5 + (ring + 1) as f64 * 0.5) / CLUMP_SIDES as f64;
+            let (sin, cos) = angle.sin_cos();
+            let out = tilt.cos() * wide * (1.0 + self.rng.range(0.6, 1.0) * TWIG_SHARE);
+            let up = tilt.sin() + self.rng.range(-0.1, 0.6);
+            let mut foot = (at.0 + cos * out, at.1 + sin * out);
+            let far = foot.0.hypot(foot.1) / (self.radius * TWIGS_WITHIN);
+            if far > 1.0 {
+                foot = (foot.0 / far, foot.1 / far);
+            }
+            let height = (at.2 + up * high).min(top_m);
+            let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
+            let color = self.leaf(color, tone * (SHADED + (1.15 - SHADED) * lit));
+            let tip = self.vertex(
+                (foot.0, foot.1, height),
+                (cos * tilt.cos(), sin * tilt.cos(), tilt.sin()),
+                color,
+                leaf_uv(0.5, 0.9),
+            );
+            let pick = |index: usize| {
+                rings
+                    .get(ring)
+                    .and_then(|ring| ring.get(index % CLUMP_SIDES))
+                    .copied()
+                    .flatten()
+            };
+            self.outward([pick(side), pick(side + 1), tip]);
+        }
+    }
+
+    /// Joins three vertices the way round that faces as they do.
+    fn outward(&mut self, corners: [Option<u32>; 3]) {
+        let [Some(a), Some(b), Some(c)] = corners else {
+            return;
+        };
+        let read = |of: &[[f32; 3]], index: u32| {
+            of.get(index as usize)
+                .copied()
+                .map_or(Vec3::ZERO, Vec3::from_array)
+        };
+        let [at, normals] = [&self.mesh.positions, &self.mesh.normals];
+        let face = (read(at, b) - read(at, a)).cross(read(at, c) - read(at, a));
+        let faces = read(normals, a) + read(normals, b) + read(normals, c);
+        if face.dot(faces) >= 0.0 {
+            self.mesh.join(corners);
+        } else {
+            self.mesh.join([Some(a), Some(c), Some(b)]);
+        }
     }
 
     fn broadleaf(&mut self) {
@@ -416,7 +473,7 @@ mod tests {
     use crate::tile::tests::sample;
     use crate::{TreeLook, trees_look_as};
     use ow_geo::Geodetic;
-    use ow_math::{DVec3, Vec3};
+    use ow_math::DVec3;
 
     #[test]
     fn each_kind_stands_on_its_base_and_ends_at_its_height_within_its_crown() {
