@@ -5,7 +5,9 @@
 //! cornice and the band only show; balconies can be stood on.
 
 use crate::facade::{Front, WallWindows, is_house};
-use crate::mesh::{BuiltMesh, Hole, OPEN_DOOR, Site, linear, local_corners, tone_of, variation};
+use crate::mesh::{
+    BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
+};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, Roof};
 use ow_math::polygon::{holds_origin, signed_area_m2};
@@ -178,19 +180,35 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
     add_strip(mesh, &site, (&outer, high_m), (&corners, high_m), color);
 }
 
-/// Adds the balconies of a building, if it is a block that has any. `corners`
-/// run counter-clockwise, `holes` are those knocked in its walls, each with
-/// its wall, and `tile` tells what stands before them.
+/// Adds the balconies of a tile's buildings. `lost_walls` names the wall
+/// sections knocked out of a building, one bit each: none hangs over a hole.
 pub(crate) fn add_balconies(
     mesh: &mut BuiltMesh,
-    (site, corners): (&Site, &[Plan]),
-    building: &Building,
     tile: &BuiltTile,
-    holes: &[(usize, Hole)],
+    lost_walls: &dyn Fn(u32) -> u64,
 ) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    for (index, building) in tile.buildings.iter().enumerate() {
+        add_balconies_of(mesh, building, tile, lost_walls(index as u32));
+    }
+    mesh.bare_from_here();
+}
+
+/// Adds the balconies of a building, if it is a block that has any. `tile`
+/// tells what stands before them.
+fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile, lost: u64) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
+    let site = &Site::at(first, f64::from(building.base_m));
+    let stored = local_corners(building, site);
+    let mut corners = stored.clone();
+    if signed_area_m2(&corners) < 0.0 {
+        corners.reverse();
+    }
+    let corners = &corners;
     let height_m = f64::from(building.height_m);
     let area_m2 = signed_area_m2(corners).abs();
     let draw = f64::from(variation(first));
@@ -203,6 +221,7 @@ pub(crate) fn add_balconies(
     if !is_block {
         return;
     }
+    let holes = breaches_of(&stored, height_m, lost);
     let tone = tone_of(first);
     let color = match RAILS.get((draw * 4.0) as usize) {
         Some(rail) => linear(*rail, tone),
@@ -311,7 +330,7 @@ fn add_balcony(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::{buildings_mesh, buildings_solid};
+    use crate::mesh::buildings_solid;
     use crate::tile::GeoPoint;
     use ow_geo::TileId;
 
@@ -383,10 +402,6 @@ mod tests {
         let mut damaged = BuiltMesh::new(&tile);
         add_trims(&mut damaged, &tile, &|_| 1);
         assert!(damaged.triangle_count() < whole, "it has no band any more");
-        assert_eq!(
-            buildings_mesh(&tile).triangle_count(),
-            buildings_solid(&tile, &|_| 0).triangle_count()
-        );
     }
 
     #[test]

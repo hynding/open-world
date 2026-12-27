@@ -23,5 +23,5 @@ the client foresees it from the controls it sends.
 ## Consequences
 
 - It sees only the roads and the figures the client has loaded.
-- It stops at red lights, which it knows by the lamp the figure shows. It does not know stop
-  signs: at those it stops only for who crosses.
+- It stops at red lights, which it knows by the lamp the figure shows. At a stop sign it
+  stands a second and then lets the player go on: who may go first is for them to see.

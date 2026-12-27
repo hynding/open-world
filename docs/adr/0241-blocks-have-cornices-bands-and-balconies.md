@@ -16,7 +16,8 @@ boxes. The map knows only the outline and the height of a building.
 - Half of the blocks of flats with stucco fronts have balconies, before every bay or every
   second one, from the first floor up. None is where another building stands within 2.5 m,
   or where the wall is knocked out.
-- Balconies are part of what can be stood on, on the server and on every client alike. Like
+- Balconies are part of what can be stood on, on the server and on every client alike. They
+  are drawn close by only, so that they take no room from the detail of what is far. Like
   the windows they are drawn from the building's place, so tiles do not change.
 
 ## Consequences

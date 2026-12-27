@@ -532,6 +532,41 @@ pub fn breach_of(building: &Building, section: u32) -> Option<Breach> {
 
 /// The building's corners in metres east and north of its first corner,
 /// in the order stored.
+/// The holes of the wall sections `lost_walls` names, each with the number of
+/// its wall once the corners run counter-clockwise. `stored` are the corners
+/// as the building has them.
+pub(crate) fn breaches_of(
+    stored: &[(f64, f64)],
+    wall_height: f64,
+    lost_walls: u64,
+) -> Vec<(usize, Hole)> {
+    let reversed = signed_area_m2(stored) < 0.0;
+    (0..WALL_SECTIONS)
+        .filter(|section| lost_walls & (1 << section) != 0)
+        .filter_map(|section| {
+            let hole = breach_in_wall(stored, wall_height, section)?;
+            let (wall, middle) = if reversed {
+                let count = stored.len();
+                (
+                    (2 * count - 2 - hole.wall) % count,
+                    hole.length - hole.middle,
+                )
+            } else {
+                (hole.wall, hole.middle)
+            };
+            Some((
+                wall,
+                (
+                    middle - hole.width / 2.0,
+                    middle + hole.width / 2.0,
+                    0.0,
+                    hole.height,
+                ),
+            ))
+        })
+        .collect()
+}
+
 pub(crate) fn local_corners(building: &Building, site: &Site) -> Vec<(f64, f64)> {
     let base = f64::from(building.base_m);
     building
@@ -792,32 +827,7 @@ fn add_building(
         })
         .chain(open)
         .collect();
-    // The holes of knocked-out wall sections, each with its wall as the
-    // doorways have theirs.
-    let breaches: Vec<(usize, (f64, f64, f64, f64))> = (0..WALL_SECTIONS)
-        .filter(|section| lost_walls & (1 << section) != 0)
-        .filter_map(|section| {
-            let hole = breach_in_wall(&stored, wall_height, section)?;
-            let (wall, middle) = if reversed {
-                let count = stored.len();
-                (
-                    (2 * count - 2 - hole.wall) % count,
-                    hole.length - hole.middle,
-                )
-            } else {
-                (hole.wall, hole.middle)
-            };
-            Some((
-                wall,
-                (
-                    middle - hole.width / 2.0,
-                    middle + hole.width / 2.0,
-                    0.0,
-                    hole.height,
-                ),
-            ))
-        })
-        .collect();
+    let breaches = breaches_of(&stored, wall_height, lost_walls);
     let tone = tone_of(first);
     let wall = linear(building.wall_color, tone);
     let roof = linear(building.roof_color, tone);
@@ -1036,10 +1046,6 @@ fn add_building(
         }
     }
 
-    if let Some(tile) = near {
-        add_balconies(mesh, (&site, &corners), building, tile, &breaches);
-    }
-
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
     let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
@@ -1129,6 +1135,7 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
     let mut mesh = BuiltMesh::new(tile);
     let all = 0..tile.buildings.len();
     add_buildings(&mut mesh, tile, all, lost_walls, &BTreeSet::new());
+    add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
@@ -1237,7 +1244,7 @@ fn add_buildings(
 }
 
 /// The mesh of the buildings in a tile as they look to someone among them: as
-/// [`buildings_mesh_as`] makes them, with the cornices, and the doors and garages that nobody
+/// [`buildings_mesh_as`] makes them, with the balconies and cornices, and the doors and garages that nobody
 /// can go in by, which are too flat to run into.
 pub fn buildings_look_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> BuiltMesh {
     let mut mesh = buildings_mesh_as(tile, lost_walls);
