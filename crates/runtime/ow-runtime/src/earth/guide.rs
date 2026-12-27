@@ -127,7 +127,7 @@ pub fn plan<'a>(
     let middle = (end.0 * 0.5, end.1 * 0.5);
     let reach = end.0.hypot(end.1) * 0.5 + ROADS_BEYOND_M;
     let mut graph = RoadGraph::new();
-    for road in roads {
+    for road in roads.filter(|road| !ow_built::is_paving_beside(road)) {
         let Some(class) = class_of(road.kind) else {
             continue;
         };

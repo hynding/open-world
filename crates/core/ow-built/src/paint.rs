@@ -624,6 +624,16 @@ pub const PAVED_FROM_U: f32 = 20_000.0;
 /// From how wide to how wide a footpath is laid of slabs, in metres: the strips that streets
 /// for people on foot are made of. Other paths are narrower and cycleways wider.
 const PAVED_PATH_M: (f64, f64) = (2.05, 4.0);
+/// The widest strip that lies beside the one in the middle of such a street, in metres.
+const WIDEST_BESIDE_M: f64 = 3.15;
+
+/// Whether a road is paving beside the middle of a street for people on foot. The street is
+/// laid in strips from wall to wall, of which the one in the middle is the way along it.
+pub fn is_paving_beside(road: &Road) -> bool {
+    road.kind == RoadKind::Path
+        && (PAVED_PATH_M.0..WIDEST_BESIDE_M).contains(&f64::from(road.width_m))
+}
+
 /// How long a slab of a pavement is, in metres.
 pub const SLAB_M: f32 = 1.5;
 
@@ -923,11 +933,15 @@ mod tests {
     fn a_strip_of_a_street_for_people_on_foot_is_laid_of_slabs_and_a_footpath_is_not() {
         let mut tile = street();
         tile.roads[0].kind = RoadKind::Path;
-        for (width_m, has_slabs) in [(2.0, false), (2.8, true), (4.3, false)] {
+        for (width_m, has_slabs) in [(2.0, false), (2.8, true), (3.3, true), (4.3, false)] {
             tile.roads[0].width_m = width_m;
             let mesh = streets_mesh(&tile, &[]);
             let is_paved = mesh.uvs.iter().any(|uv| uv[0] >= PAVED_FROM_U);
             assert_eq!(is_paved, has_slabs, "{width_m}");
+        }
+        for (width_m, is_beside) in [(2.0, false), (2.12, true), (3.1, true), (3.3, false)] {
+            tile.roads[0].width_m = width_m;
+            assert_eq!(is_paving_beside(&tile.roads[0]), is_beside, "{width_m}");
         }
     }
 

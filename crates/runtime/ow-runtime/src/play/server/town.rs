@@ -724,7 +724,7 @@ impl Town {
                     | RoadKind::Residential
                     | RoadKind::Service
                     | RoadKind::Path
-            );
+            ) && !ow_built::is_paving_beside(road);
             let Some(first) = road.points.first().filter(|_| walked) else {
                 continue;
             };
