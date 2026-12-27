@@ -30,6 +30,7 @@ mod parking;
 mod roof;
 mod room;
 mod shopfront;
+mod stock;
 mod tile;
 mod tree;
 mod trim;
@@ -65,6 +66,7 @@ pub use paint::{RoadMark, streets_mesh};
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use room::room_places;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
+pub use stock::add_stock;
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
     Label, LabelKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof, Standing, Tree,

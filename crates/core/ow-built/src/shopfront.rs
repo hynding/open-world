@@ -59,13 +59,31 @@ const CLOTHS: [[u8; 3]; 6] = [
 /// door's middle, metres above the floor and metres out from the wall.
 pub(crate) struct Front<'a> {
     site: &'a Site,
-    middle: (f64, f64),
+    pub(crate) middle: (f64, f64),
     right: (f64, f64),
-    out: (f64, f64),
-    floor_m: f64,
+    pub(crate) out: (f64, f64),
+    pub(crate) floor_m: f64,
 }
 
-impl Front<'_> {
+impl<'a> Front<'a> {
+    /// A wall of a room as whoever is in it sees it: the middle of a stretch
+    /// of it, one metre to the right along it and one metre into the room, in
+    /// metres east and north, with its floor's height.
+    pub(crate) fn within(
+        site: &'a Site,
+        middle: (f64, f64),
+        (right, out): ((f64, f64), (f64, f64)),
+        floor_m: f64,
+    ) -> Self {
+        Self {
+            site,
+            middle,
+            right,
+            out,
+            floor_m,
+        }
+    }
+
     pub(crate) fn at(&self, right_m: f64, up_m: f64, out_m: f64) -> DVec3 {
         self.site.world(
             self.middle.0 + self.right.0 * right_m + self.out.0 * out_m,

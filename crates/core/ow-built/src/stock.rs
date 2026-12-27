@@ -1,0 +1,183 @@
+//! What stands along the walls of shops inside, for whoever comes in.
+//!
+//! The goods are of the kind in the shop's windows, on stands of the same make, with a
+//! cupboard under each. They only show: nobody runs into them.
+
+use crate::display::{Block, FRAME_OUT_M, Goods, WOOD, add_frame, add_goods, side_by_side};
+use crate::mesh::{BuiltMesh, SHOP_GLASS, WALL_THICKNESS_M, linear, local_corners};
+use crate::paint::PAINT_FROM_LEVEL;
+use crate::room::Behind;
+use crate::shopfront::{FRAME_M, Front, HEIGHT_M, each_front};
+use crate::tile::BuiltTile;
+use ow_math::SeededRng;
+use ow_math::polygon::signed_area_m2;
+
+/// How wide a stand is with the room beside it, and how much of that is room, in metres.
+const STAND_M: f64 = 2.6;
+const BETWEEN_M: f64 = 0.3;
+/// How far the stands keep from the corners of the room, in metres.
+const FROM_CORNER_M: f64 = 0.4;
+/// How far the middle of a stand is from the middle of the door, in metres.
+const FROM_DOOR_M: f64 = 2.6;
+/// The most stands in a shop. Those farthest in come first: they are seen through the
+/// door, behind whoever keeps the shop.
+const MOST: usize = 7;
+/// How dark the back of a stand is, as a share of its wood.
+const BACK_SHADE: f32 = 0.55;
+
+/// Sets the goods inside apart from those in the windows, which have the shop's own seed.
+const STOCK_SEED: u64 = 0x0570_CC5E;
+
+/// A place, or a way, in metres east and north.
+type Plan = (f64, f64);
+
+fn apart(a: Plan, b: Plan) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// Where stands have room in a room with these corners, counter-clockwise from above: the
+/// middle of each at the wall, the way along the wall and how wide it may be, in metres.
+fn stands(room: &[Plan], behind: Behind) -> Vec<(Plan, Plan, f64)> {
+    let mut found = Vec::new();
+    for (from, to) in room.iter().zip(room.iter().cycle().skip(1)) {
+        let length_m = apart(*from, *to);
+        let stretch = (FROM_CORNER_M, length_m - FROM_CORNER_M);
+        if stretch.1 - stretch.0 < STAND_M {
+            continue;
+        }
+        let along = ((to.0 - from.0) / length_m, (to.1 - from.1) / length_m);
+        // The wall with the door in it is for the windows.
+        let to_door = (behind.door.0 - from.0, behind.door.1 - from.1);
+        if (to_door.0 * along.1 - to_door.1 * along.0).abs() < FROM_CORNER_M {
+            continue;
+        }
+        for (at, wide) in side_by_side(stretch, STAND_M) {
+            let middle = (from.0 + along.0 * at, from.1 + along.1 * at);
+            if apart(middle, behind.door) >= FROM_DOOR_M {
+                found.push((middle, along, wide - BETWEEN_M));
+            }
+        }
+    }
+    let far = |at: &Plan| {
+        (at.0 - behind.door.0) * behind.inward.0 + (at.1 - behind.door.1) * behind.inward.1
+    };
+    found.sort_by(|a, b| far(&b.0).total_cmp(&far(&a.0)));
+    found.truncate(MOST);
+    found
+}
+
+/// Adds the stands with goods along the walls of the shops in a tile that have a room of
+/// their own. `goods` says what a place of a kind sells; a shop with a wall knocked in has
+/// none left.
+pub fn add_stock(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    goods: &dyn Fn(u8) -> Goods,
+) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    each_front(tile, lost_walls, |number, site, places, fronts| {
+        let ([place], [(_, layout)]) = (places, fronts) else {
+            return;
+        };
+        let walls_lost = lost_walls(number) & ((1 << SHOP_GLASS) - 1);
+        let Some(building) = tile
+            .buildings
+            .get(number as usize)
+            .filter(|_| walls_lost == 0)
+        else {
+            return;
+        };
+        let mut corners = local_corners(building, site);
+        if signed_area_m2(&corners) < 0.0 {
+            corners.reverse();
+        }
+        let street = layout.front(site);
+        let behind = Behind {
+            door: street.middle,
+            inward: (-street.out.0, -street.out.1),
+        };
+        let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
+        for (at, along, wide) in stands(&behind.outline(&corners), behind) {
+            let inward = (-along.1, along.0);
+            let middle = (
+                at.0 + inward.0 * WALL_THICKNESS_M,
+                at.1 + inward.1 * WALL_THICKNESS_M,
+            );
+            // Seen from the room, right is against the way the corners run.
+            let ways = ((-along.0, -along.1), inward);
+            let wall = Front::within(site, middle, ways, street.floor_m);
+            let across = (-wide * 0.5, wide * 0.5);
+            let wood = linear(WOOD, 1.0);
+            let back = [
+                wood[0] * BACK_SHADE,
+                wood[1] * BACK_SHADE,
+                wood[2] * BACK_SHADE,
+                wood[3],
+            ];
+            // Partitions are thinner than walls: the back reaches to either.
+            let deep = -WALL_THICKNESS_M;
+            for (up, out, color) in [
+                ((0.0, HEIGHT_M.0), (deep, FRAME_OUT_M * 1.25), wood),
+                (HEIGHT_M, (deep, 0.02), back),
+            ] {
+                Block { across, up, out }.add(mesh, &wall, 1.0, color);
+            }
+            add_frame(mesh, &wall, across);
+            let inside = (across.0 + FRAME_M * 0.5, across.1 - FRAME_M * 0.5);
+            add_goods(mesh, &wall, inside, goods(place.kind), &mut rng);
+        }
+    });
+    mesh.bare_from_here();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOOR: Behind = Behind {
+        door: (6.0, 0.0),
+        inward: (0.0, 1.0),
+    };
+
+    #[test]
+    fn stands_keep_to_the_walls_and_the_way_in_is_clear() {
+        let room = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)];
+        let found = stands(&room, DOOR);
+        assert_eq!(found.len(), MOST, "{found:?}");
+        for (at, along, wide) in &found {
+            assert!(apart(*at, DOOR.door) >= FROM_DOOR_M, "{at:?}");
+            assert!(at.1 > 0.5, "{at:?} is on the wall with the door");
+            assert!(*wide > 1.5 && *wide < STAND_M);
+            let half = wide * 0.5;
+            for end in [-half, half] {
+                let (x, y) = (at.0 + along.0 * end, at.1 + along.1 * end);
+                assert!((0.0..=12.0).contains(&x) && (0.0..=8.0).contains(&y));
+            }
+        }
+        // Behind the counter first.
+        assert!((found[0].0.1 - 8.0).abs() < 1e-9);
+        let cupboard = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+        assert!(stands(&cupboard, DOOR).is_empty());
+    }
+
+    #[test]
+    fn the_shop_of_a_tile_has_stock_until_a_wall_is_knocked_in() {
+        use crate::tile::tests::sample;
+        let mut tile = sample();
+        tile.id.level = PAINT_FROM_LEVEL;
+        let count = |tile: &BuiltTile, lost: u64| {
+            let mut mesh = BuiltMesh::new(tile);
+            add_stock(&mut mesh, tile, &|_| lost, &|_| Goods::Shelves);
+            assert_eq!(mesh.uvs.len(), mesh.positions.len());
+            mesh.triangle_count()
+        };
+        let whole = count(&tile, 0);
+        assert!((200..12_000).contains(&whole), "{whole}");
+        assert_eq!(count(&tile, 1), 0);
+        tile.id.level = PAINT_FROM_LEVEL - 1;
+        assert_eq!(count(&tile, 0), 0);
+    }
+}

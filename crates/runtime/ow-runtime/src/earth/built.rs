@@ -16,10 +16,10 @@ use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
     Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PavedWay, Place, ROOM_HEIGHT_M, Road,
     RoadMark, Roof, StreetLight, Tree, TreeLook, add_buildings_part, add_displays, add_entrances,
-    add_fittings, add_porches, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
-    door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors,
-    is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights, street_lights_meshes,
-    streets_mesh, trees_look_as, trees_mesh_as,
+    add_fittings, add_porches, add_stock, barriers_mesh_as, begin_sites, buildings_look_as,
+    buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
+    house_doors, is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -551,6 +551,7 @@ fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltM
     if near {
         let mut mesh = buildings_look_as(tile, &lost);
         add_displays(&mut mesh, tile, &lost, &goods_of);
+        add_stock(&mut mesh, tile, &lost, &goods_of);
         add_porches(&mut mesh, tile, &lost);
         mesh
     } else {
@@ -1008,6 +1009,7 @@ impl MadeLook {
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
                 add_displays(&mut self.buildings, &tile, &lost, &goods_of);
+                add_stock(&mut self.buildings, &tile, &lost, &goods_of);
                 add_porches(&mut self.buildings, &tile, &lost);
                 self.hedges = hedges_mesh(&tile);
             }

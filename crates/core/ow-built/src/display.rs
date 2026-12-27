@@ -27,7 +27,7 @@ pub enum Goods {
 
 /// How far the frame of a window comes out from the wall, and how thick its boards are, in
 /// metres.
-const FRAME_OUT_M: f64 = 0.24;
+pub(crate) const FRAME_OUT_M: f64 = 0.24;
 const BOARD_M: f64 = 0.05;
 /// How far out goods begin and end, in metres: before the pane and behind the front of the
 /// frame.
@@ -67,22 +67,28 @@ const FRUIT: [[u8; 3]; 6] = [
     [92, 52, 104],
     [74, 122, 50],
 ];
-const WOOD: [u8; 3] = [146, 108, 70];
+pub(crate) const WOOD: [u8; 3] = [146, 108, 70];
 const STAND: [u8; 3] = [206, 202, 194];
 const LAMP: [u8; 3] = [30, 30, 32];
 
 /// A box before a wall: from left to right, from low to high, and from the wall outwards, in
 /// metres.
 #[derive(Clone, Copy)]
-struct Block {
-    across: (f64, f64),
-    up: (f64, f64),
-    out: (f64, f64),
+pub(crate) struct Block {
+    pub(crate) across: (f64, f64),
+    pub(crate) up: (f64, f64),
+    pub(crate) out: (f64, f64),
 }
 
 impl Block {
     /// Adds the box without its back, narrowed at the top to `narrows` of its width.
-    fn add(self, mesh: &mut BuiltMesh, front: &Front<'_>, narrows: f64, color: [f32; 4]) {
+    pub(crate) fn add(
+        self,
+        mesh: &mut BuiltMesh,
+        front: &Front<'_>,
+        narrows: f64,
+        color: [f32; 4],
+    ) {
         let ((left, right), (low, high), (near, far)) = (self.across, self.up, self.out);
         let middle = f64::midpoint(left, right);
         let (from, to) = (
@@ -161,7 +167,7 @@ pub fn add_displays(
 }
 
 /// Adds the four boards of a window's frame.
-fn add_frame(mesh: &mut BuiltMesh, front: &Front<'_>, (left, right): (f64, f64)) {
+pub(crate) fn add_frame(mesh: &mut BuiltMesh, front: &Front<'_>, (left, right): (f64, f64)) {
     let (low, high) = HEIGHT_M;
     let out = (0.0, FRAME_OUT_M);
     let boards = [
@@ -182,13 +188,16 @@ fn one_of(colors: &[[u8; 3]], rng: &mut SeededRng) -> [f32; 4] {
 }
 
 /// The middles of as many places `each_m` wide as fit side by side.
-fn side_by_side((left, right): (f64, f64), each_m: f64) -> impl Iterator<Item = (f64, f64)> {
+pub(crate) fn side_by_side(
+    (left, right): (f64, f64),
+    each_m: f64,
+) -> impl Iterator<Item = (f64, f64)> {
     let count = ((right - left) / each_m).floor().max(1.0);
     let room = (right - left) / count;
     (0..count as u32).map(move |at| (left + room * (f64::from(at) + 0.5), room.min(each_m)))
 }
 
-fn add_goods(
+pub(crate) fn add_goods(
     mesh: &mut BuiltMesh,
     front: &Front<'_>,
     window: (f64, f64),
