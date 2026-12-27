@@ -26,6 +26,8 @@ const GOES_OVER_AT: f64 = 0.45;
 const OUT_OF_WATER_M: f64 = 1.0;
 /// The gap kept over the edge while looking whether there is room, in metres.
 const OVER_M: f64 = 0.03;
+/// The farthest that what is climbed goes up or down from one look to the next, in metres.
+const FOLLOWS_M: f64 = 0.15;
 
 /// Someone on the way up or over something.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +45,8 @@ pub(crate) struct Climb {
     /// Whether there is nothing to stand on beyond the edge, as behind a
     /// fence.
     pub(crate) is_over: bool,
+    /// How high what they climb onto was when last looked at, in metres.
+    top_m: Option<f64>,
 }
 
 impl Climb {
@@ -105,6 +109,7 @@ impl Climb {
             for_s: 0.0,
             is_vault,
             is_over,
+            top_m: None,
         })
     }
 
@@ -118,6 +123,7 @@ impl Climb {
             for_s: 0.0,
             is_vault: false,
             is_over: false,
+            top_m: None,
         }
     }
 
@@ -132,6 +138,19 @@ impl Climb {
         let before = self.gone();
         self.for_s = (self.for_s + dt).min(self.lasts_s);
         self.gone() - before
+    }
+
+    /// How far what someone at `from` climbs onto has gone up since it was last looked at,
+    /// in metres, as the side of a boat does on the swell.
+    pub(crate) fn follows(&mut self, from: DVec3, step_m: f64, world: &dyn Surroundings) -> f64 {
+        let end = from + self.go - self.gone();
+        let Some(top) = world.ground(end.x, end.z, end.y + step_m) else {
+            return 0.0;
+        };
+        let was = self.top_m.replace(top.height_m).unwrap_or(top.height_m);
+        let up_m = top.height_m - was;
+        // What goes farther at once is something else.
+        if up_m.abs() < FOLLOWS_M { up_m } else { 0.0 }
     }
 
     /// How far someone has come since it began, in metres.
@@ -174,6 +193,8 @@ mod tests {
         high_m: f64,
         low_ceiling: bool,
         water_m: Option<f64>,
+        /// How high the ground beside it is, in metres.
+        ground_m: f64,
     }
 
     impl Block {
@@ -184,6 +205,7 @@ mod tests {
                 high_m,
                 low_ceiling: false,
                 water_m: None,
+                ground_m: 0.0,
             }
         }
     }
@@ -192,7 +214,11 @@ mod tests {
         fn ground(&self, _east_m: f64, south_m: f64, below_m: f64) -> Option<Ground> {
             let on_it = (self.face_m - self.deep_m..=self.face_m).contains(&south_m);
             Some(Ground {
-                height_m: if on_it { self.high_m.min(below_m) } else { 0.0 },
+                height_m: if on_it {
+                    self.high_m.min(below_m)
+                } else {
+                    self.ground_m
+                },
                 normal: Vec3::Y,
             })
         }
@@ -265,6 +291,33 @@ mod tests {
         let (who, gaits) = goes(&low, 2.0);
         assert!(!gaits.contains(&Gait::Climb));
         assert!(who.position.z > -5.0);
+    }
+
+    #[test]
+    fn a_swimmer_climbs_onto_what_the_swell_lifts_and_drops() {
+        let rules = CharacterRules::realistic();
+        for lifts_m in [-0.6, 0.6] {
+            let mut boat = Block {
+                water_m: Some(0.0),
+                ground_m: -9.0,
+                ..Block::of(20.0, 0.4)
+            };
+            let mut who = Character::new(DVec3::new(0.0, 0.0, -4.5), 0.0, &rules);
+            who.mode = Mode::Swimming;
+            who.position.y = -who.float_depth(&rules);
+            for step in 0..120 {
+                boat.high_m = 0.4 + lifts_m * f64::from(step) / 120.0;
+                boat.water_m = Some(boat.high_m - 0.4);
+                let intent = Intent {
+                    forward: 1.0,
+                    jump: step == 0,
+                    ..Intent::default()
+                };
+                who.step(DT, &intent, &rules, &boat);
+            }
+            assert_eq!(who.mode, Mode::OnFoot, "{lifts_m}");
+            assert!((who.position.y - boat.high_m).abs() < 0.05, "{who:?}");
+        }
     }
 
     #[test]

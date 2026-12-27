@@ -369,7 +369,7 @@ impl Character {
     }
 
     /// Goes on with what is being climbed for one step.
-    fn climb_on(&mut self, dt: f64, wish: DVec3, rules: &CharacterRules) {
+    fn climb_on(&mut self, dt: f64, wish: DVec3, rules: &CharacterRules, world: &dyn Surroundings) {
         let Some(mut climb) = self.climb.take() else {
             self.mode = Mode::Falling;
             return;
@@ -378,6 +378,9 @@ impl Character {
             self.mode = Mode::Falling;
             self.on_ladder = false;
             return;
+        }
+        if !self.on_ladder {
+            self.position.y += climb.follows(self.position, rules.step_height_m, world);
         }
         let went = climb.step(dt);
         self.position += went;
@@ -493,8 +496,8 @@ impl Character {
         // Deep enough in the water, the character floats whatever it was doing.
         if let Some(surface) = water {
             let float_depth = self.float_depth(rules);
-            if self.mode != Mode::Swimming
-                && !self.on_ladder
+            // Whoever climbs out of it is on the way up.
+            if !matches!(self.mode, Mode::Swimming | Mode::Climbing)
                 && surface - ground.height_m > rules.swim_depth_m
                 && surface - self.position.y >= float_depth * 0.8
             {
@@ -537,7 +540,7 @@ impl Character {
             Mode::Climbing if self.is_on_ladder() => {
                 self.go_on_ladder(dt_seconds, (intent, wish), rules, world, was_held);
             }
-            Mode::Climbing => self.climb_on(dt_seconds, wish, rules),
+            Mode::Climbing => self.climb_on(dt_seconds, wish, rules, world),
             Mode::OnFoot => self.walk(
                 dt_seconds, intent, wish, sprinting, rules, world, ground, water,
             ),
