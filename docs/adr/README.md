@@ -218,3 +218,4 @@ core crate, and any exception to the engineering standards.
 | [0261](0261-people-stop-to-look.md) | People stop some way off what has happened, and some film it with their phones |
 | [0262](0262-boats-have-decks.md) | Boats have a deck to climb onto, stand on and be carried by |
 | [0263](0263-streets-on-foot-are-told-by-the-width-of-their-strips.md) | A street for people on foot is laid in strips; the one in the middle is walked, and its width says which it is |
+| [0264](0264-car-parks-and-runways-are-areas.md) | Car parks, aprons and runways are outlines in a built tile; everybody lays out the same bays from them |
