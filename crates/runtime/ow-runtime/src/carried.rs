@@ -109,6 +109,7 @@ pub(crate) fn torch_light(placed: &Transform, reach_m: f32) -> LightDesc {
             scale: Vec3::ONE,
         },
         shadows_to_m: 0.0,
+        mask: None,
     }
 }
 

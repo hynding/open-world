@@ -296,6 +296,7 @@ impl Shining {
                 scale: Vec3::ONE,
             },
             shadows_to_m: 0.0,
+            mask: None,
         }
     }
 }

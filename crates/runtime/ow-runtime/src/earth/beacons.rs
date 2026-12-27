@@ -150,6 +150,7 @@ impl BeaconLayer {
             color: [*red, *green, *blue],
             transform: Transform::from_translation(entity.transform.transform_point(above)),
             shadows_to_m: 0.0,
+            mask: None,
         };
         if let Some((_, instance)) = beacon.lit.filter(|(lit, _)| *lit == side) {
             render.set_instance_transform(instance, place)?;

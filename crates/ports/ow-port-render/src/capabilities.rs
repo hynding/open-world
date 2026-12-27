@@ -13,6 +13,8 @@ pub struct RenderCapabilities {
     pub mesh_shaders: bool,
     /// Compute shaders are available.
     pub compute_shaders: bool,
+    /// A directional light can shine through a picture ([`crate::LightMask`]).
+    pub light_masks: bool,
     /// The largest texture side, in pixels.
     pub max_texture_size: u32,
     /// Graphics memory the renderer may use, in bytes, when it can tell.
@@ -30,6 +32,7 @@ impl RenderCapabilities {
             ray_tracing: false,
             mesh_shaders: false,
             compute_shaders: false,
+            light_masks: false,
             max_texture_size: 0,
             graphics_memory_bytes: None,
             low_power_device: true,

@@ -34,6 +34,7 @@ mod pins;
 mod puddles;
 mod rain;
 mod rim;
+mod shade;
 mod sky;
 mod small;
 mod spouts;

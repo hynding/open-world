@@ -4,8 +4,8 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, Grain, InstanceDesc, InstanceHandle, LightDesc, LightKind,
-    MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort, Ripple, SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
+    LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
+    RenderError, RenderPort, Ripple, SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -17,6 +17,16 @@ fn triangle() -> MeshData {
     }
 }
 
+fn white() -> TextureData {
+    TextureData {
+        width: 2,
+        height: 2,
+        format: TextureFormat::Rgba8Srgb,
+        pixels: vec![255; 16],
+        repeat: true,
+    }
+}
+
 fn sun() -> LightDesc {
     LightDesc {
         kind: LightKind::Directional {
@@ -25,6 +35,7 @@ fn sun() -> LightDesc {
         color: [1.0, 1.0, 1.0],
         transform: Transform::IDENTITY,
         shadows_to_m: 100.0,
+        mask: None,
     }
 }
 
@@ -73,14 +84,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         "resources are counted and usable as soon as they are created",
         || {
             let mesh = must(port.create_mesh(triangle()), "create_mesh")?;
-            let pixels = TextureData {
-                width: 2,
-                height: 2,
-                format: TextureFormat::Rgba8Srgb,
-                pixels: vec![255; 16],
-                repeat: true,
-            };
-            let texture = must(port.create_texture(pixels), "create_texture")?;
+            let texture = must(port.create_texture(white()), "create_texture")?;
             let material = must(
                 port.create_material(MaterialDesc {
                     base_color_texture: Some(texture),
@@ -337,6 +341,25 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             };
             must(port.update_light(light, changed), "changing the shadows")?;
         }
+        let picture = must(port.create_texture(white()), "a picture for the light")?;
+        let through = |picture: TextureHandle, across_m: [f32; 2]| LightDesc {
+            mask: Some(LightMask { picture, across_m }),
+            ..sun()
+        };
+        must(
+            port.update_light(light, through(picture, [800.0, 300.0])),
+            "shining through a picture",
+        )?;
+        ensure_err(
+            port.update_light(light, through(picture, [800.0, 0.0])),
+            "a picture without a height",
+        )?;
+        ensure_err(
+            port.update_light(light, through(TextureHandle(u64::MAX), [1.0, 1.0])),
+            "shining through an unknown picture",
+        )?;
+        must(port.update_light(light, sun()), "a bare sun again")?;
+        must(port.destroy_texture(picture), "destroying the picture")?;
         must(port.despawn_light(light), "despawn_light")?;
         ensure_err(port.despawn_light(light), "despawning the same light twice")?;
         ensure_eq(port.stats().lights, 0, "lights after removal")

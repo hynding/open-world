@@ -2,6 +2,7 @@
 
 use crate::ClientPorts;
 use crate::earth::deep::under_water;
+use crate::earth::shade::CloudShade;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind};
 use ow_port_telemetry::Severity;
@@ -13,7 +14,7 @@ use ow_weather::Weather;
 const AIM_DISTANCE_M: f64 = 1_000.0;
 
 /// The share of direct sunlight a full cover of cloud stops.
-const CLOUD_STOPS_SUN: f64 = 0.95;
+pub(super) const CLOUD_STOPS_SUN: f64 = 0.95;
 /// The share of the sky's own light a full cover of cloud stops.
 const CLOUD_STOPS_SKY: f64 = 0.55;
 /// How bright a cloud deck looks next to the clear sky it hides.
@@ -78,6 +79,8 @@ pub struct SkyLayer {
     seconds_per_second: f64,
     weather: Option<Weather>,
     under_sea_m: Option<f64>,
+    shade: Option<CloudShade>,
+    toward: Option<DVec3>,
     sun: Option<LightHandle>,
     shadows_to_m: f64,
     reported_failure: bool,
@@ -97,6 +100,8 @@ impl SkyLayer {
             },
             weather: None,
             under_sea_m: None,
+            shade: None,
+            toward: None,
             sun: None,
             shadows_to_m: 0.0,
             reported_failure: false,
@@ -113,6 +118,18 @@ impl SkyLayer {
     /// none when it is in the air.
     pub fn set_under_sea(&mut self, depth_m: Option<f64>) {
         self.under_sea_m = depth_m;
+    }
+
+    /// Sets what the clouds before the sun do to its light, or nothing for the
+    /// even dimming of the weather.
+    pub fn set_shade(&mut self, shade: Option<CloudShade>) {
+        self.shade = shade;
+    }
+
+    /// The unit vector towards the light of the last update, the sun or the
+    /// moon.
+    pub fn toward(&self) -> Option<DVec3> {
+        self.toward
     }
 
     /// The weather the sky is seen through, if any.
@@ -182,9 +199,10 @@ impl SkyLayer {
         // One light is the sun by day and the moon by night. It shines along its
         // local -Z, so it looks away from them.
         let (toward, lux, color) = light.brightest();
+        self.toward = Some(toward);
         let rays = toward * -1.0;
         let up = rays.any_orthonormal().as_vec3();
-        let desc = LightDesc {
+        let mut desc = LightDesc {
             kind: LightKind::Directional {
                 illuminance_lux: lux,
             },
@@ -194,7 +212,24 @@ impl SkyLayer {
                 if up.is_finite() { up } else { Vec3::Y },
             ),
             shadows_to_m: self.shadows_to_m(eye, &light),
+            mask: None,
         };
+        if let Some(shade) = self.shade
+            && self.cloud_over(eye) > 0.0
+            && let LightKind::Directional { illuminance_lux } = &mut desc.kind
+        {
+            // The weather took the clouds' share of the light everywhere alike.
+            let taken = CLOUD_STOPS_SUN * self.cloud_over(eye).clamp(0.0, 1.0);
+            let bare = f64::from(lux) / (1.0 - taken);
+            *illuminance_lux = match shade {
+                CloudShade::Whole(share) => (bare * share) as f32,
+                CloudShade::Picture { mask, at } => {
+                    desc.mask = Some(mask);
+                    desc.transform = at;
+                    bare as f32
+                }
+            };
+        }
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),
             None => ports.render.spawn_light(desc).map(|handle| {

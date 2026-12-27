@@ -2074,6 +2074,15 @@ impl ClientModule for EarthViewer {
         context.ports.render.set_sea(sea);
         self.under_sea_m = self.depth_of_eye_m(&sea);
         self.sky.set_under_sea(self.under_sea_m);
+        let shade = self
+            .sky
+            .toward()
+            .filter(|_| self.under_sea_m.is_none())
+            .and_then(|toward| {
+                let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
+                self.clouds.shade(context.ports, eye, toward, elapsed)
+            });
+        self.sky.set_shade(shade);
         let light = self
             .sky
             .update(context.ports, self.camera.eye(), context.elapsed_seconds);

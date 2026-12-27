@@ -1,6 +1,6 @@
 //! Instances, lights, the camera and the environment.
 
-use crate::{MaterialHandle, MeshHandle};
+use crate::{MaterialHandle, MeshHandle, RenderError, TextureHandle};
 use ow_math::{Transform, Vec3};
 
 /// One placed copy of a mesh.
@@ -71,6 +71,36 @@ pub struct LightDesc {
     /// metres. Zero, or anything that is not a positive number, is a light
     /// without shadows.
     pub shadows_to_m: f32,
+    /// The picture the light shines through, if any. Only a renderer whose
+    /// [`crate::RenderCapabilities::light_masks`] is true shows it, and only on
+    /// a [`LightKind::Directional`] light.
+    pub mask: Option<LightMask>,
+}
+
+/// A picture a directional light shines through, such as the clouds before the
+/// sun. It lies across the light, its middle at the light's position, and
+/// repeats without end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightMask {
+    /// The picture. Its red is the share of the light that comes through. Its
+    /// first column lies toward the light's local +X and its first row toward
+    /// its local -Y.
+    pub picture: TextureHandle,
+    /// How far one picture reaches along the light's local X and Y, in metres.
+    pub across_m: [f32; 2],
+}
+
+impl LightMask {
+    /// Checks that the picture has a size.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        if self.across_m.iter().all(|m| m.is_finite() && *m > 0.0) {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidData(
+                "a light mask without a size".to_owned(),
+            ))
+        }
+    }
 }
 
 /// How the camera maps the scene onto the screen.

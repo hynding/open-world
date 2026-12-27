@@ -36,6 +36,19 @@ impl NullRender {
         self.next_handle
     }
 
+    /// Checks the picture a light shines through, if it has one.
+    fn check_mask(&self, light: &LightDesc) -> Result<(), RenderError> {
+        let Some(mask) = light.mask else {
+            return Ok(());
+        };
+        mask.validate()?;
+        if self.textures.contains_key(&mask.picture) {
+            Ok(())
+        } else {
+            Err(RenderError::UnknownHandle(mask.picture.0))
+        }
+    }
+
     /// The description of a live instance, for tests.
     pub fn instance(&self, handle: InstanceHandle) -> Option<&InstanceDesc> {
         self.instances.get(&handle)
@@ -186,12 +199,14 @@ impl RenderPort for NullRender {
     }
 
     fn spawn_light(&mut self, light: LightDesc) -> Result<LightHandle, RenderError> {
+        self.check_mask(&light)?;
         let handle = LightHandle(self.allocate());
         self.lights.insert(handle, light);
         Ok(handle)
     }
 
     fn update_light(&mut self, light: LightHandle, desc: LightDesc) -> Result<(), RenderError> {
+        self.check_mask(&desc)?;
         let slot = self
             .lights
             .get_mut(&light)

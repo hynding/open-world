@@ -5,6 +5,8 @@
 //! curve of the Earth and fades out toward the horizon. The pattern
 //! repeats and moves with the wind.
 
+use super::shade::{CloudShade, Overhead, Shades};
+use super::sky::CLOUD_STOPS_SUN;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform};
@@ -73,6 +75,10 @@ pub struct CloudLayer {
     /// How far the pattern has moved, in metres east and south, kept
     /// within one repeat.
     moved_m: (f64, f64),
+    shades: Shades,
+    /// The level of the noise above which there is cloud, for the step of
+    /// cover drawn.
+    level: f32,
     failed: bool,
 }
 
@@ -108,21 +114,45 @@ fn noise() -> Vec<f32> {
     sum.iter().map(|v| (v - least) / range).collect()
 }
 
-/// The pattern with this share of it cloud, 0 to 1.
-fn pattern(noise: &[f32], cover: f64) -> TextureData {
-    // The level that so much of the noise is above.
+/// The level that so much of the noise is above, for a share of 0 to 1.
+fn level_of(noise: &[f32], cover: f64) -> f32 {
     let mut sorted = noise.to_vec();
     sorted.sort_by(f32::total_cmp);
     let clear = ((1.0 - cover.clamp(0.0, 1.0)) * (sorted.len() - 1) as f64) as usize;
-    let level = if cover >= 0.99 {
+    if cover >= 0.99 {
         -EDGE * 2.0
     } else {
         sorted.get(clear).copied().unwrap_or(1.0)
+    }
+}
+
+/// How solid the cloud is where the noise has this value, 0 to 1.
+fn solid_at(value: f32, level: f32) -> f32 {
+    let t = ((value - level + EDGE * 0.5) / EDGE).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The noise at a point of the pattern, in metres east and south.
+fn noise_at(noise: &[f32], east_m: f64, south_m: f64) -> f32 {
+    let side = PIXELS as f64;
+    let pixel = |m: f64| (m / REPEAT_M).rem_euclid(1.0) * side - 0.5;
+    let (x, y) = (pixel(east_m), pixel(south_m));
+    let at = |dx: f64, dy: f64| {
+        let column = (x + dx).floor().rem_euclid(side) as usize;
+        let row = (y + dy).floor().rem_euclid(side) as usize;
+        noise.get(row * PIXELS + column).copied().unwrap_or(0.0)
     };
+    let (s, t) = ((x - x.floor()) as f32, (y - y.floor()) as f32);
+    let near = at(0.0, 0.0) + (at(1.0, 0.0) - at(0.0, 0.0)) * s;
+    let far = at(0.0, 1.0) + (at(1.0, 1.0) - at(0.0, 1.0)) * s;
+    near + (far - near) * t
+}
+
+/// The pattern whose clouds are where the noise is above `level`.
+fn pattern(noise: &[f32], level: f32) -> TextureData {
     let mut pixels = Vec::with_capacity(noise.len() * 4);
     for value in noise {
-        let t = ((value - level + EDGE * 0.5) / EDGE).clamp(0.0, 1.0);
-        let solid = t * t * (3.0 - 2.0 * t) * SOLID;
+        let solid = solid_at(*value, level) * SOLID;
         // The thick of a cloud lets less light through.
         let thick = ((value - level) / (1.0 - level).max(0.2)).clamp(0.0, 1.0);
         let shade = ((1.0 - 0.28 * thick) * 255.0) as u8;
@@ -206,6 +236,54 @@ impl CloudLayer {
         }
     }
 
+    /// What the clouds drawn last do to a light in the direction `toward` for an
+    /// eye at `eye`, in Earth-centred metres, `elapsed_seconds` after the last
+    /// time. `None` where they do nothing of their own.
+    pub fn shade(
+        &mut self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+        toward: DVec3,
+        elapsed_seconds: f64,
+    ) -> Option<CloudShade> {
+        if self.failed {
+            return None;
+        }
+        let (noise, level) = (&self.noise, self.level);
+        let stops = |east_m: f64, south_m: f64| {
+            CLOUD_STOPS_SUN * f64::from(solid_at(noise_at(noise, east_m, south_m), level))
+        };
+        let drawn = self
+            .surface
+            .as_ref()
+            .zip(self.frame)
+            .map(|(((step, _), ..), frame)| Overhead {
+                stops: &stops,
+                average: 1.0 - CLOUD_STOPS_SUN * f64::from(*step) / COVER_STEPS,
+                key: *step,
+                frame,
+                moved_m: self.moved_m,
+                repeat_m: REPEAT_M,
+                height_m: HEIGHT_M,
+            });
+        let render = ports.render.as_mut();
+        match self
+            .shades
+            .update(render, drawn.as_ref(), eye, toward, elapsed_seconds)
+        {
+            Ok(shade) => shade,
+            Err(error) => {
+                self.failed = true;
+                ports.telemetry.log(
+                    Severity::Error,
+                    "sky",
+                    &format!("shadows of clouds not drawn: {error}"),
+                );
+                None
+            }
+        }
+    }
+
     fn clear(&mut self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
         if let Some((_, material, instance)) = self.surface.take() {
             render.despawn_instance(instance)?;
@@ -245,7 +323,8 @@ impl CloudLayer {
                     render.destroy_texture(texture)?;
                 }
                 let cover = f64::from(step) / COVER_STEPS;
-                let texture = render.create_texture(pattern(&self.noise, cover))?;
+                self.level = level_of(&self.noise, cover);
+                let texture = render.create_texture(pattern(&self.noise, self.level))?;
                 self.pattern = Some((step, texture));
                 texture
             }
@@ -310,7 +389,7 @@ mod tests {
     fn as_much_of_the_pattern_is_cloud_as_the_weather_says() {
         let noise = noise();
         for cover in [0.1, 0.5, 0.9] {
-            let pattern = pattern(&noise, cover);
+            let pattern = pattern(&noise, level_of(&noise, cover));
             assert!(pattern.validate().is_ok());
             let solid = pattern
                 .pixels
@@ -320,7 +399,7 @@ mod tests {
             let share = solid as f64 / noise.len() as f64;
             assert!((share - cover).abs() < 0.03, "{share} for {cover}");
         }
-        let full = pattern(&noise, 1.0);
+        let full = pattern(&noise, level_of(&noise, 1.0));
         assert!(full.pixels.chunks(4).all(|pixel| pixel[3] > 230));
     }
 

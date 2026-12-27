@@ -139,6 +139,7 @@ fn stage_lights(stages: &[Transform], eye: DVec3) -> impl Iterator<Item = LightD
             color,
             transform: Transform::from_translation(stage.transform_point(from)),
             shadows_to_m: 0.0,
+            mask: None,
         })
     })
 }
@@ -157,6 +158,7 @@ fn room_light_at(lamp: DVec3) -> LightDesc {
         color: ROOM_COLOR,
         transform: Transform::from_translation(lamp),
         shadows_to_m: 0.0,
+        mask: None,
     }
 }
 
@@ -170,6 +172,7 @@ fn light_at(lamp: DVec3) -> LightDesc {
         color: COLOR,
         transform: Transform::from_translation(lamp + down),
         shadows_to_m: 0.0,
+        mask: None,
     }
 }
 
@@ -241,6 +244,7 @@ impl StreetLamps {
                     lamp - lamp.normalize_or(DVec3::Y) * UNDER_CEILING_M,
                 ),
                 shadows_to_m: 0.0,
+                mask: None,
             });
         // The rooms come first, so that one whose light the renderer has no
         // room for is that of a street lamp.

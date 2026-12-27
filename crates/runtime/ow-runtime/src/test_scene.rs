@@ -159,6 +159,7 @@ impl ClientModule for TestSceneClient {
             transform: Transform::from_translation(SCENE_CENTER + DVec3::new(30.0, 60.0, 20.0))
                 .looking_at(SCENE_CENTER, Vec3::Y),
             shadows_to_m: SHADOWS_TO_M,
+            mask: None,
         };
         self.sun = context.ports.render.spawn_light(sun).ok();
     }

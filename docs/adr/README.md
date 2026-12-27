@@ -188,3 +188,4 @@ core crate, and any exception to the engineering standards.
 | [0231](0231-a-live-material-can-change-its-look.md) | A live material can change its colour and its roughness |
 | [0232](0232-tunnels-are-in-the-terrain-tile.md) | A tunnel is part of the terrain tile |
 | [0233](0233-the-body-takes-heat-and-cold.md) | The body takes heat and cold, and it costs only breath |
+| [0234](0234-clouds-shade-the-land-through-the-sun.md) | Clouds shade the land through a picture the sun shines through |
