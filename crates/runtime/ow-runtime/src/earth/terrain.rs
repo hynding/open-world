@@ -23,6 +23,7 @@ use ow_terrain::{
     skirt_height_m,
 };
 use ow_world::{QualitySettings, View};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -1263,11 +1264,28 @@ impl TerrainLayer {
         self.ground_under_m(latitude_rad, longitude_rad, f64::INFINITY)
     }
 
-    /// The height of the ground as it is drawn, in metres above the ellipsoid, for what is
-    /// laid on it.
-    pub(crate) fn drawn_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
-        let (tile, u, v) = self.finest_at(latitude_rad, longitude_rad)?;
-        Some(tile.mesh_height_m(u, v))
+    /// Gives the height of the ground as it is drawn, in metres above the ellipsoid, for what
+    /// is laid on it, by latitude and longitude in radians. It is made for many places that
+    /// lie close together.
+    pub(crate) fn drawn_height_m(&self) -> impl Fn(f64, f64) -> Option<f64> {
+        let finest = self.tiles.finest_level_held();
+        let last: Cell<Option<(&TerrainTile, GeoRect)>> = Cell::new(None);
+        move |latitude_rad: f64, longitude_rad: f64| {
+            if let Some((tile, bounds)) = last.get()
+                && (bounds.south_rad..bounds.north_rad).contains(&latitude_rad)
+                && (bounds.west_rad..bounds.east_rad).contains(&longitude_rad)
+            {
+                let u = (longitude_rad - bounds.west_rad) / bounds.width_rad();
+                let v = (latitude_rad - bounds.south_rad) / bounds.height_rad();
+                return Some(tile.mesh_height_m(u, v));
+            }
+            let (tile, u, v) = self.finest_at(latitude_rad, longitude_rad)?;
+            // There may be a finer one next to one that is not of the finest.
+            if Some(tile.id().level) == finest {
+                last.set(Some((tile, tile.id().bounds())));
+            }
+            Some(tile.mesh_height_m(u, v))
+        }
     }
 
     /// The height of the ground, but in a tunnel that of its roadway, for whoever is `near_m`

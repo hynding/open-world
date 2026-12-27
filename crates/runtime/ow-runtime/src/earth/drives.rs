@@ -325,9 +325,9 @@ impl DriveLayer {
         id: PatchId,
         terrain: &TerrainLayer,
     ) -> Option<(MeshHandle, InstanceHandle)> {
-        let ground = |at: GeoPoint| {
-            terrain.drawn_height_m(at.latitude_deg.to_radians(), at.longitude_deg.to_radians())
-        };
+        let drawn_m = terrain.drawn_height_m();
+        let ground =
+            |at: GeoPoint| drawn_m(at.latitude_deg.to_radians(), at.longitude_deg.to_radians());
         let middle = id.1.bounds().center();
         let frame = LocalFrame::at(Geodetic::new(
             middle.latitude_rad,
