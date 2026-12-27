@@ -80,6 +80,10 @@ pub struct Settings {
     pub holds_toggle: bool,
     /// The keys for left and right turn someone on foot, who then needs no mouse.
     pub sides_turn: bool,
+    /// A car keeps its lane and brakes in time by itself.
+    pub drive_help: bool,
+    /// Someone who walks against a wall climbs it without being told to.
+    pub climbs: bool,
     /// A gamepad shakes with what happens to the player.
     pub rumble: bool,
     /// How fast lists and what the player is told are read aloud, in percent of the
@@ -104,6 +108,8 @@ impl Default for Settings {
             run_toggles: false,
             holds_toggle: false,
             sides_turn: false,
+            drive_help: false,
+            climbs: false,
             rumble: true,
             narration_percent: 0,
             keys: KeyMap::default(),
@@ -181,6 +187,8 @@ impl Settings {
             ("run_toggles", bit(self.run_toggles)),
             ("holds_toggle", bit(self.holds_toggle)),
             ("sides_turn", bit(self.sides_turn)),
+            ("drive_help", bit(self.drive_help)),
+            ("climbs", bit(self.climbs)),
             ("rumble", bit(self.rumble)),
             ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
@@ -238,6 +246,8 @@ impl Settings {
                 "run_toggles" => self.run_toggles = on,
                 "holds_toggle" => self.holds_toggle = on,
                 "sides_turn" => self.sides_turn = on,
+                "drive_help" => self.drive_help = on,
+                "climbs" => self.climbs = on,
                 "rumble" => self.rumble = on,
                 "narration_percent" => {
                     let (_, fastest) = NARRATION_PERCENT;

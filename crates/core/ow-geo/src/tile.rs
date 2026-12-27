@@ -27,6 +27,18 @@ impl GeoRect {
         }
     }
 
+    /// The rectangle that reaches so many metres from a place to each side.
+    pub fn around(center: Geodetic, reach_m: f64) -> Self {
+        let north_rad = reach_m.max(0.0) / crate::MEAN_RADIUS_M;
+        let east_rad = north_rad / center.latitude_rad.cos().max(0.01);
+        Self {
+            west_rad: center.longitude_rad - east_rad,
+            south_rad: center.latitude_rad - north_rad,
+            east_rad: center.longitude_rad + east_rad,
+            north_rad: center.latitude_rad + north_rad,
+        }
+    }
+
     /// The width in radians of longitude.
     pub fn width_rad(&self) -> f64 {
         self.east_rad - self.west_rad

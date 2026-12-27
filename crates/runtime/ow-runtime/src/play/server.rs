@@ -155,6 +155,8 @@ const EARTH_RADIUS_M: f64 = 6_378_137.0;
 const GRAVITY_M_S2: f64 = 9.806_65;
 /// How near a player must be to a car to get in, in metres.
 const CAR_REACH_M: f64 = 3.5;
+/// How deep under water the middle of a car is when nobody can drive it, in metres.
+const SUNK_M: f64 = 0.7;
 /// The fastest a car may be moving for its driver to get out, in metres per second.
 const EXIT_SPEED_M_S: f32 = 2.5;
 /// Where the driver stands after getting out, to the left of the balance point, in metres.
@@ -693,6 +695,19 @@ fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f
     let reach_m = (from_m - terrain_m).min(2.0 * FOOTING_STEP_M);
     let hit = physics.raycast(from.to_ecef(), down.as_vec3(), reach_m, None)?;
     Some(from_m - hit.distance_m)
+}
+
+/// Whether a car at a place lies so deep in the water that nobody drives it, with the sea
+/// at `sea_m`.
+fn is_sunk(ground: &GroundTiles, sea_m: f64, place: Geodetic) -> bool {
+    let (latitude, longitude) = (place.latitude_rad, place.longitude_rad);
+    let is_under = |level_m: f64| level_m - place.height_m > SUNK_M;
+    let basin_m = ground
+        .basin_at(latitude, longitude)
+        .and_then(|footing| footing.water_m);
+    let floor_m = ground.floor_m(latitude, longitude, place.height_m);
+    basin_m.is_some_and(is_under)
+        || (floor_m.is_some_and(|floor_m| floor_m < sea_m) && is_under(sea_m))
 }
 
 /// The terrain's height and unit normal (east, up, south) at a place, or those of the
@@ -2362,11 +2377,14 @@ impl PlayServer {
             return;
         }
         let here = player.place.to_ecef();
+        let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
         let nearest_car = self
             .cars
             .iter()
             .enumerate()
-            .filter(|(_, unit)| !unit.gone && unit.driver.is_none())
+            .filter(|(_, unit)| {
+                !unit.gone && unit.driver.is_none() && !is_sunk(ground, sea_m, unit.place)
+            })
             .map(|(index, unit)| (index, unit.place.to_ecef().distance(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((index, distance)) = nearest_car
@@ -2504,10 +2522,12 @@ impl PlayServer {
             return prompt;
         }
         let here = player.place.to_ecef();
+        let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
         if self.cars.iter().any(|unit| {
             !unit.gone
                 && unit.driver.is_none()
                 && unit.place.to_ecef().distance(here) <= CAR_REACH_M
+                && !is_sunk(ground, sea_m, unit.place)
         }) {
             if self.car_tow_near(player).is_some() {
                 "Press E to drive, or C with E to untie the rope".to_owned()

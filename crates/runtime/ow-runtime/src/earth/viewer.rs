@@ -1,7 +1,9 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
 use crate::earth::beacons::BeaconLayer;
+use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
+use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now};
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
@@ -385,6 +387,10 @@ struct Play {
     height_logged: bool,
     /// The way to a place the player asked for.
     guide: Option<Guide>,
+    /// What helps the player drive, if they want it.
+    drive_help: DriveHelp,
+    /// What climbs for them, if they want it.
+    climb_help: ClimbHelp,
     /// Frames since the way was last worked out.
     guide_age: u32,
     /// The line drawn along the way.
@@ -524,6 +530,8 @@ impl EarthViewer {
                 activity: None,
                 height_logged: false,
                 guide: None,
+                drive_help: DriveHelp::default(),
+                climb_help: ClimbHelp::default(),
                 guide_age: 0,
                 guide_drawn: None,
                 guide_material: None,
@@ -945,7 +953,18 @@ impl EarthViewer {
             play.controls.handle(&[], 0.0)
         } else {
             play.controls.steer(context.steering);
-            play.controls.handle(context.input, context.elapsed_seconds)
+            let mut input = play.controls.handle(context.input, context.elapsed_seconds);
+            play.drive_help.drive(&mut input, context.elapsed_seconds);
+            if let Some(status) = context.status.filter(|_| context.settings.climbs) {
+                let on_foot = status.activity == PlayerActivity::OnFoot;
+                play.climb_help.climb(
+                    &mut input,
+                    on_foot,
+                    status.speed_m_s,
+                    context.elapsed_seconds,
+                );
+            }
+            input
         };
         context.send_input(&input);
         if let Some(text) = play.controls.take_said() {
@@ -1110,6 +1129,31 @@ impl EarthViewer {
             ahead.x.atan2(-ahead.z)
         });
         play.controls.turn_with(carried);
+        if context.settings.drive_help && status.activity == PlayerActivity::Driving {
+            let ahead = followed.transform.rotation.rotate(-Vec3::Z).as_dvec3();
+            let ahead = LocalFrame::at(place).direction_to_local(ahead);
+            let now = Now {
+                place,
+                heading_rad: ahead.x.atan2(-ahead.z),
+                speed_m_s: f64::from(status.speed_m_s),
+            };
+            let others: Vec<Geodetic> = context
+                .snapshot
+                .entities
+                .iter()
+                .filter(|entity| {
+                    entity.id != followed.id
+                        && matches!(entity.appearance, Appearance::Figure { .. })
+                })
+                .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+                .collect();
+            let area = GeoRect::around(place, LOOKS_M);
+            let roads = self.built.iter().flat_map(|built| built.roads_around(area));
+            let way = play.guide.as_ref().map_or(&[][..], |guide| &guide.line);
+            play.drive_help.look(&now, roads, way, &others);
+        } else {
+            play.drive_help.rest();
+        }
         let built = self.built.as_ref();
         let room = CameraRoom {
             ground_m: &ground_m,

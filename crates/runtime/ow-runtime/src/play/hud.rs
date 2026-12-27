@@ -184,19 +184,7 @@ impl Minimap {
     /// whichever way it is turned. Roads that lie wholly outside it need not
     /// be given to [`Minimap::draw`].
     pub fn reach(&self, center: Geodetic) -> GeoRect {
-        let north_rad = self.reach_rad();
-        let east_rad = north_rad / center.latitude_rad.cos().max(0.01);
-        GeoRect {
-            west_rad: center.longitude_rad - east_rad,
-            south_rad: center.latitude_rad - north_rad,
-            east_rad: center.longitude_rad + east_rad,
-            north_rad: center.latitude_rad + north_rad,
-        }
-    }
-
-    /// How far from its middle the map looks for roads, in radians.
-    fn reach_rad(&self) -> f64 {
-        self.range_m * 1.5 / EARTH_RADIUS_M
+        GeoRect::around(center, self.range_m * 1.5)
     }
 
     /// Redraws the map around `center` with `heading_rad` at the top.

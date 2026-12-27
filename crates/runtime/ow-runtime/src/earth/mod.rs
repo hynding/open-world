@@ -10,8 +10,10 @@
 mod beacons;
 mod built;
 mod camera;
+mod climb_help;
 mod clouds;
 mod deep;
+mod drive_help;
 mod dust;
 mod escalators;
 mod fireball;

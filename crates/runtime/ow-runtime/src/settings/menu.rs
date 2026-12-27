@@ -165,6 +165,11 @@ impl Menu {
                             Hands::Own => "your own choice",
                         }
                     ),
+                    format!(
+                        "Cars keep their lane and brake in time: {}",
+                        on(settings.drive_help)
+                    ),
+                    format!("Walls are climbed without jumping: {}", on(settings.climbs)),
                 ],
             ),
             Page::Keys(from) => (
@@ -319,6 +324,8 @@ impl Menu {
             (Page::Controls, 4) => settings.rumble = !settings.rumble,
             (Page::Controls, 5) => settings.holds_toggle = !settings.holds_toggle,
             (Page::Controls, 6) => settings.sides_turn = !settings.sides_turn,
+            (Page::Controls, 8) => settings.drive_help = !settings.drive_help,
+            (Page::Controls, 9) => settings.climbs = !settings.climbs,
             (Page::Controls, 7) => settings.set_hands(match settings.hands() {
                 Hands::Both => Hands::Left,
                 Hands::Left => Hands::Right,
