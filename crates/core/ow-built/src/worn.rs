@@ -30,7 +30,7 @@ const COVERS_EVERY_M: (f64, f64) = (35.0, 90.0);
 const TRENCHES_EVERY_M: (f64, f64) = (30.0, 110.0);
 /// How far a cover reaches from its middle, and how many strips it is drawn as.
 const COVER_M: f64 = 0.35;
-const COVER_STRIPS: usize = 5;
+const COVER_STRIPS: usize = 9;
 /// How far the asphalt that was laid round a cover reaches, in metres.
 const ROUND_COVER_M: f64 = 0.55;
 /// How long and how wide a filled trench is, in metres.
@@ -40,8 +40,8 @@ const TRENCH_WIDE_M: (f64, f64) = (0.6, 1.7);
 /// newer than what is round it.
 pub(crate) const GUTTER_COLOR: [u8; 3] = [160, 156, 148];
 pub(crate) const MOUTH_COLOR: [u8; 3] = [22, 21, 20];
-pub(crate) const IRON_COLOR: [u8; 3] = [66, 62, 58];
-const FILLED_COLOR: [u8; 3] = [80, 80, 83];
+pub(crate) const IRON_COLOR: [u8; 3] = [58, 53, 49];
+const FILLED_COLOR: [u8; 3] = [93, 93, 95];
 
 /// Whether a street of a kind has any of it.
 fn is_town_street(kind: RoadKind) -> bool {

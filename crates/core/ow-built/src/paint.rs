@@ -92,7 +92,7 @@ const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
 /// The edge of the concrete, as sRGB.
 const KERB_COLOR: [u8; 3] = [188, 186, 180];
 /// The strip to park on, as sRGB.
-const PARKING_COLOR: [u8; 3] = [102, 102, 104];
+const PARKING_COLOR: [u8; 3] = [111, 111, 112];
 /// Paint between lanes that go the same way, as sRGB.
 const WHITE: [u8; 3] = [226, 226, 220];
 /// Paint between lanes that go opposite ways, as sRGB.
@@ -1024,7 +1024,7 @@ mod tests {
                 assert!((-0.1..0.2).contains(&(at.1.abs() - kerb_m)), "{at:?}");
             }
             let covers = of(IRON_COLOR, &painted);
-            assert!((30..=130).contains(&covers.len()), "{}", covers.len());
+            assert!((54..=234).contains(&covers.len()), "{}", covers.len());
             assert!(covers.iter().all(|at| at.1.abs() < kerb_m - 1.0));
             assert_eq!(painted, self::painted(&tile, &[]), "the same each time");
         }
