@@ -94,7 +94,7 @@ const NEAR_M: f64 = 180.0;
 const NOT_NEAR_M: f64 = 260.0;
 /// What the tiles drawn so take more, at most, in bytes. The layer keeps this
 /// much of its share free.
-const NEAR_BYTES: u64 = 12 << 20;
+const NEAR_BYTES: u64 = 20 << 20;
 /// How far in from its door the lamp of a shop's room hangs, and how far
 /// under the ceiling, in metres.
 const ROOM_LAMP_IN_M: f64 = 2.4;
