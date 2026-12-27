@@ -14,12 +14,12 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PavedWay, Place, ROOM_HEIGHT_M, Road,
-    RoadMark, Roof, StreetLight, Tree, TreeLook, add_buildings_part, add_displays, add_entrances,
-    add_fittings, add_porches, add_stock, barriers_mesh_as, begin_sites, buildings_look_as,
-    buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
-    house_doors, is_of_a_line, leaf_picture, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedWay, Place,
+    ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook, add_buildings_part,
+    add_displays, add_entrances, add_fittings, add_porches, add_stock, barriers_mesh_as,
+    begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
+    facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture, paved_ways,
+    shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -27,7 +27,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, TextureData, TextureFormat, TextureHandle,
+    RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_world::{QualitySettings, View};
@@ -63,6 +63,10 @@ const ROAD_GRAIN: Grain = Grain {
     metres_per_uv: [1.0, 1.0],
     depth: 0.2,
     fades_m: [15.0, 60.0],
+    slabs: Some(Slabs {
+        from_u: PAVED_FROM_U,
+        long_m: SLAB_M,
+    }),
 };
 /// The lit ground under street lamps is on top of the roads.
 const POOL_DEPTH_BIAS_FRACTION: f32 = 0.0045;
@@ -437,7 +441,8 @@ fn lost_walls_of(breached: &[(u32, u64)], index: u32) -> u64 {
 }
 
 /// Gives a mesh of streets texture coordinates in metres east and north of
-/// its middle, for the grain of the surface.
+/// its middle, for the grain of the surface. Pavements keep their own, which
+/// go along them.
 fn laid_flat(mut mesh: BuiltMesh) -> BuiltMesh {
     let frame = LocalFrame::at_ecef(mesh.center);
     let east = frame.direction_to_world(DVec3::X).as_vec3();
@@ -445,7 +450,11 @@ fn laid_flat(mut mesh: BuiltMesh) -> BuiltMesh {
     mesh.uvs = mesh
         .positions
         .iter()
-        .map(|position| {
+        .enumerate()
+        .map(|(vertex, position)| {
+            if let Some(own) = mesh.uvs.get(vertex).filter(|own| own[0] >= PAVED_FROM_U) {
+                return *own;
+            }
             let position = Vec3::from_array(*position);
             [position.dot(east), position.dot(north)]
         })

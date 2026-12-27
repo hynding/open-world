@@ -172,6 +172,19 @@ pub struct Grain {
     /// How far from the camera the pattern starts to be left out, and where
     /// it is gone, in metres.
     pub fades_m: [f32; 2],
+    /// Where the surface is laid of slabs, if any of it is.
+    pub slabs: Option<Slabs>,
+}
+
+/// The part of a surface with [`Grain`] that is laid of slabs, with a dark
+/// joint between one and the next: a pavement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slabs {
+    /// Slabs lie where u is at least this. There u goes along the pavement,
+    /// and a joint is where what it is over this is a whole number of slabs.
+    pub from_u: f32,
+    /// How long a slab is along u, in metres, above 0.
+    pub long_m: f32,
 }
 
 /// A physically based surface, following the glTF material model.
@@ -333,10 +346,14 @@ impl MaterialDesc {
         }
         let is_sound = self.grain.is_none_or(|grain| {
             let [from, to] = grain.fades_m;
-            grain
-                .metres_per_uv
-                .iter()
-                .all(|metres| metres.is_finite() && *metres > 0.0)
+            let are_laid = grain.slabs.is_none_or(|slabs| {
+                slabs.from_u.is_finite() && slabs.long_m.is_finite() && slabs.long_m > 0.0
+            });
+            are_laid
+                && grain
+                    .metres_per_uv
+                    .iter()
+                    .all(|metres| metres.is_finite() && *metres > 0.0)
                 && (0.0..=1.0).contains(&grain.depth)
                 && (from.is_finite() && to.is_finite() && 0.0 <= from && from < to)
         });

@@ -836,6 +836,7 @@ fn grain_of(id: TileId) -> Option<Grain> {
         metres_per_uv: [east_m as f32, north_m as f32],
         depth: GRAIN_DEPTH,
         fades_m: GRAIN_FADES_M,
+        slabs: None,
     })
 }
 

@@ -129,6 +129,8 @@ pub(crate) struct Strip {
     off_pavements: bool,
     /// Whether its outer side is drawn down to the ground.
     skirt: bool,
+    /// Whether it is laid of slabs, one after another along it.
+    slabs: bool,
 }
 
 impl Strip {
@@ -142,6 +144,7 @@ impl Strip {
             clear_m: LINE_STOPS_M,
             off_pavements: false,
             skirt: false,
+            slabs: false,
         }
     }
 
@@ -155,6 +158,7 @@ impl Strip {
             clear_m: 0.0,
             off_pavements: false,
             skirt: false,
+            slabs: false,
         }
     }
 
@@ -250,6 +254,7 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
             Strip::slab(inner_m, inner_m + KERB_M, PAVEMENT_DROP_M, KERB_COLOR),
             Strip {
                 skirt: true,
+                slabs: true,
                 ..Strip::slab(
                     inner_m + KERB_M,
                     inner_m + wide_m,
@@ -612,9 +617,19 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
     dashes
 }
 
+/// Where the first texture coordinate of a pavement starts from, far beyond
+/// where that of anything else in a tile's streets can be.
+pub const PAVED_FROM_U: f32 = 20_000.0;
+/// How long a slab of a pavement is, in metres.
+pub const SLAB_M: f32 = 1.5;
+
 /// The mesh of every street in a tile: the roads, the lines painted on them,
 /// and the parking strips and pavements beside them. A tile coarser than
 /// level 15 has its roads alone.
+///
+/// The texture coordinates of a pavement are how far along and across it a
+/// place is, in metres, the first over [`PAVED_FROM_U`]; all others are 0.
+/// Without a pavement there are none.
 ///
 /// `marks` are the ends of roads where cars stop. The tile does not say
 /// which those are: whoever runs the traffic does.
@@ -622,6 +637,9 @@ pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     let mut mesh = roads_mesh(tile);
     add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
+    if !mesh.uvs.is_empty() {
+        mesh.uvs.resize(mesh.positions.len(), [0.0; 2]);
+    }
     mesh
 }
 
@@ -798,10 +816,20 @@ fn lay_strip(
             let north = point.at.1 + point.left.1 * out_m;
             world((east, north), height_m)
         };
-        let inner = mesh.vertex(edge(strip.from_m, height_m), up, color);
-        let outer = mesh.vertex(edge(strip.to_m, height_m), up, color);
+        let mut corner = |out_m: f64, height_m: f64| {
+            let vertex = mesh.vertex(edge(out_m, height_m), up, color)?;
+            if strip.slabs {
+                mesh.uvs.resize(vertex as usize, [0.0; 2]);
+                let along = f64::from(PAVED_FROM_U) + point.along_m;
+                mesh.uvs
+                    .push([along as f32, (out_m - strip.from_m).abs() as f32]);
+            }
+            Some(vertex)
+        };
+        let inner = corner(strip.from_m, height_m);
+        let outer = corner(strip.to_m, height_m);
         let foot = if strip.skirt {
-            mesh.vertex(edge(strip.to_m, height_m - SKIRT_M), up, color)
+            corner(strip.to_m, height_m - SKIRT_M)
         } else {
             None
         };
@@ -872,6 +900,19 @@ mod tests {
             .filter(|(_, c)| *c == color)
             .map(|(at, _)| *at)
             .collect()
+    }
+
+    #[test]
+    fn only_pavements_are_laid_of_slabs_that_go_on_along_them() {
+        let mesh = streets_mesh(&street(), &[]);
+        assert_eq!(mesh.uvs.len(), mesh.positions.len());
+        let paved = linear(PAVEMENT_COLOR, 1.0);
+        let mut longest = 0.0_f32;
+        for (uv, color) in mesh.uvs.iter().zip(&mesh.colors) {
+            assert_eq!(uv[0] >= PAVED_FROM_U, *color == paved, "{uv:?}");
+            longest = longest.max(uv[0] - PAVED_FROM_U);
+        }
+        assert!(longest > SLAB_M * 10.0, "{longest}");
     }
 
     #[test]

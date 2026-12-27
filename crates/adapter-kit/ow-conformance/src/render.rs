@@ -5,7 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, Grain, InstanceDesc, InstanceHandle, LightDesc, LightKind,
     LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort, Ripple, SeaDesc, Swell, TextureData, TextureFormat, TextureHandle,
+    RenderError, RenderPort, Ripple, SeaDesc, Slabs, Swell, TextureData, TextureFormat,
+    TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -294,6 +295,10 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             metres_per_uv: [500.0, 600.0],
             depth: 0.4,
             fades_m: [30.0, 60.0],
+            slabs: Some(Slabs {
+                from_u: 100.0,
+                long_m: 1.5,
+            }),
         };
         let grained = |grain: Grain| MaterialDesc {
             grain: Some(grain),
@@ -317,6 +322,16 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 ..grain
             })),
             "grain on a surface of no size",
+        )?;
+        ensure_err(
+            port.create_material(grained(Grain {
+                slabs: Some(Slabs {
+                    from_u: 100.0,
+                    long_m: 0.0,
+                }),
+                ..grain
+            })),
+            "slabs of no length",
         )?;
         let swaying = |sway_m: f32| MaterialDesc {
             sway_m,
