@@ -6,10 +6,23 @@ use ow_math::Vec3;
 use ow_port_render::MeshData;
 
 pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
+/// The top of a window, where the sky is seen in it.
+const GLASS_HIGH: [f32; 4] = [0.15, 0.2, 0.25, 1.0];
+
+/// Whether a colour is that of a car's windows.
+pub(crate) fn is_glass(color: [f32; 4]) -> bool {
+    color == GLASS || color == GLASS_HIGH
+}
+
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const RIM: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
 pub(crate) const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
 pub(crate) const TAIL: [f32; 4] = [0.6, 0.03, 0.03, 1.0];
+/// The lamps that blink, and those that shine when a car goes back.
+const BLINKER: [f32; 4] = [0.8, 0.32, 0.03, 1.0];
+const REVERSING: [f32; 4] = [0.7, 0.7, 0.7, 1.0];
+/// How far out the parts of a lamp are from its end of the car, in metres.
+const BEFORE_LAMP_M: f32 = 0.018;
 const PLATE: [f32; 4] = [0.85, 0.85, 0.82, 1.0];
 
 /// The side of a body from the sill to the middle of its top: how far out it is, as a
@@ -588,31 +601,21 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             );
         }
     } else {
-        push_box(
-            mesh,
-            Vec3::new(0.0, floor + h * 0.33, at_z(0.0) + 0.01),
-            Vec3::new(w * 0.42, h * 0.08, 0.05),
-            DARK,
-        );
+        let grille = Vec3::new(0.0, floor + h * 0.33, at_z(0.0) - 0.015);
+        push_panel(mesh, grille, (w * 0.42, h * 0.08), DARK);
     }
     for (end, out) in [(0.0, 1.0), (1.0, -1.0)] {
         push_box(
             mesh,
-            Vec3::new(0.0, floor + h * 0.225, at_z(end) + out * 0.05),
+            Vec3::new(0.0, floor + h * 0.225, at_z(end) + out * 0.038),
             Vec3::new(w * 0.8, h * 0.07, 0.1),
             DARK,
         );
-        push_box(
-            mesh,
-            Vec3::new(
-                0.0,
-                floor + h * if end > 0.5 { 0.38 } else { 0.225 },
-                at_z(end) + out * 0.02,
-            ),
-            Vec3::new(0.3, 0.13, 0.06),
-            PLATE,
-        );
+        let high = if end > 0.5 { 0.38 } else { 0.225 };
+        let plate = Vec3::new(0.0, floor + h * high, at_z(end) - out * 0.02);
+        push_panel(mesh, plate, (0.3, 0.13), PLATE);
     }
+    add_trim(mesh, body, (size, floor, low), &top_at, &at_z);
     if body == Body::Pickup {
         // A dark cover lies over the bed, clear of the body's rounded back.
         let (from, to) = (0.60, 0.975);
@@ -624,6 +627,85 @@ pub(crate) fn push_car(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32;
             DARK,
         );
     }
+}
+
+/// Adds the small parts of a car's outside: the blinkers and the reversing lamps, the line
+/// under the lid of its boot, sills between the wheels, wipers and an exhaust. `low` is where
+/// its body begins.
+fn add_trim(
+    mesh: &mut MeshData,
+    body: Body,
+    (size, floor, low): (Vec3, f32, f32),
+    top_at: &dyn Fn(f32) -> f32,
+    at_z: &dyn Fn(f32) -> f32,
+) {
+    let (w, h, l) = (size.x, size.y, size.z);
+    let half = w * 0.5;
+    let up = |share: f32| floor + h * share;
+    let (tail, nose) = (at_z(1.0), at_z(0.0));
+    let lamp = if body == Body::Saloon { 0.445 } else { 0.475 };
+    for side in [-1.0_f32, 1.0] {
+        for (across, wide, color) in [(0.68, 0.075, BLINKER), (0.77, 0.055, REVERSING)] {
+            let middle = Vec3::new(side * half * across, up(lamp), tail + BEFORE_LAMP_M);
+            push_panel(mesh, middle, (w * wide, h * 0.03), color);
+        }
+        let middle = Vec3::new(side * half * 0.8, up(0.345), nose - BEFORE_LAMP_M);
+        push_panel(mesh, middle, (w * 0.09, h * 0.025), BLINKER);
+        // The sill between the arches, a little under the doors.
+        let sill = |along: f32, up: f32| Vec3::new(side * (half + 0.004), low + up, l * along);
+        let (front, back) = if side > 0.0 {
+            (0.19, -0.21)
+        } else {
+            (-0.21, 0.19)
+        };
+        push_face(
+            mesh,
+            [
+                sill(front, -0.01),
+                sill(back, -0.01),
+                sill(back, 0.06),
+                sill(front, 0.06),
+            ],
+            DARK,
+        );
+    }
+    // The gap under the lid of the boot, or of the door at the back.
+    let gap = Vec3::new(0.0, up(0.315), tail + 0.006);
+    push_panel(mesh, gap, (w * 0.74, GAP_M), DARK);
+    let cabin = body.cabin();
+    let foot = Vec3::new(
+        0.0,
+        top_at(cabin.foot.0) + 0.012,
+        at_z(cabin.foot.0) - BULGE_M,
+    );
+    for start in [-0.42_f32, 0.12] {
+        let from = foot + Vec3::new(half * start, 0.0, 0.03);
+        let to = foot + Vec3::new(half * (start + 0.58), 0.02, -0.005);
+        let thick = Vec3::new(0.0, 0.012, -0.018);
+        push_face(mesh, [to, from, from + thick, to + thick], DARK);
+    }
+    if body != Body::Electric {
+        push_box(
+            mesh,
+            Vec3::new(half * 0.55, low + 0.01, tail - 0.03),
+            Vec3::new(0.07, 0.05, 0.12),
+            RIM,
+        );
+    }
+}
+
+/// Adds a flat panel so wide and high that looks ahead where it is before the middle of the
+/// car, and back where it is behind it.
+fn push_panel(mesh: &mut MeshData, middle: Vec3, (wide, high): (f32, f32), color: [f32; 4]) {
+    let out = if middle.z < 0.0 { -0.5 } else { 0.5 };
+    let corner = |x: f32, y: f32| middle + Vec3::new(x * wide * out, y * high * 0.5, 0.0);
+    let corners = [
+        corner(-1.0, -1.0),
+        corner(1.0, -1.0),
+        corner(1.0, 1.0),
+        corner(-1.0, 1.0),
+    ];
+    push_face(mesh, corners, color);
 }
 
 /// Where the light bar of a police car of a size is, from its origin
@@ -689,6 +771,7 @@ fn add_cabin(
     let roof = |along: f32, side: f32| Vec3::new(side * narrow, roof_y, at_z(along));
     let (a, b) = cabin.foot;
     let (c, d) = cabin.roof;
+    let first = mesh.positions.len();
     // Windscreen and back window, which bulge a little, and the two sides.
     for (below, above, way) in [(a, c, -1.0), (b, d, 1.0)] {
         let row = |place: &dyn Fn(f32, f32) -> Vec3, along: f32, out_m: f32| -> Vec<Vec3> {
@@ -713,6 +796,11 @@ fn add_cabin(
         [foot(a, -1.0), foot(b, -1.0), roof(d, -1.0), roof(c, -1.0)],
         GLASS,
     );
+    let middle_y = (roof_y + top_at((a + b) * 0.5)) * 0.5;
+    let glass = mesh.positions.iter().zip(&mut mesh.colors).skip(first);
+    for (_, color) in glass.filter(|(at, _)| at[1] > middle_y) {
+        *color = GLASS_HIGH;
+    }
     // The roof: a sheet that is highest in the middle and turned down at its edges.
     let (front, back) = (c - 0.012, d + 0.012);
     let rows: Vec<Vec<Vec3>> = [

@@ -1,7 +1,7 @@
 //! What blows make of the car that is drawn: its metal pushed in, its glass cracked and
 //! its lamps out.
 
-use crate::car_mesh::{GLASS, LAMP, TAIL};
+use crate::car_mesh::{LAMP, TAIL, is_glass};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_session::Dents;
@@ -83,7 +83,7 @@ pub(crate) fn knock_in(mesh: &mut MeshData, size: Vec3, floor: f32, dents: Dents
             at.x += towards * deep * share * (1.0 + CRUMPLES * rough(was, 5.7) * gives);
             scrape = scrape.max(share * level as f32 / f32::from(Dents::WORST));
         }
-        if *color != GLASS && *color != CRACK {
+        if !is_glass(*color) && *color != CRACK {
             let keeps = 1.0 - (1.0 - SCRAPED) * scrape * (0.6 + 0.4 * rough(was, 7.9));
             for channel in color.iter_mut().take(3) {
                 *channel *= keeps;
@@ -103,9 +103,12 @@ fn panes_of(mesh: &MeshData) -> Vec<Vec<[Vec3; 4]>> {
         let [[a, b, c], [again, across, d]] = *piece else {
             continue;
         };
-        let is_glass = |index: &u32| mesh.colors.get(*index as usize) == Some(&GLASS);
+        let of_glass = |index: &u32| {
+            let color = mesh.colors.get(*index as usize);
+            color.copied().is_some_and(is_glass)
+        };
         // Two triangles that share the line between two corners.
-        if a != again || c != across || ![a, b, c, d].iter().all(is_glass) {
+        if a != again || c != across || ![a, b, c, d].iter().all(of_glass) {
             continue;
         }
         let corner = |index: u32| {
