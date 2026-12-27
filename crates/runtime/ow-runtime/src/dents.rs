@@ -94,31 +94,53 @@ pub(crate) fn knock_in(mesh: &mut MeshData, size: Vec3, floor: f32, dents: Dents
     face_anew(mesh);
 }
 
+/// The panes of glass, each as the flat pieces it is made of from side to side, and those
+/// as their corners.
+fn panes_of(mesh: &MeshData) -> Vec<Vec<[Vec3; 4]>> {
+    let mut panes: Vec<Vec<[Vec3; 4]>> = Vec::new();
+    let mut last: Option<[u32; 4]> = None;
+    for piece in mesh.indices.as_chunks::<3>().0.windows(2) {
+        let [[a, b, c], [again, across, d]] = *piece else {
+            continue;
+        };
+        let is_glass = |index: &u32| mesh.colors.get(*index as usize) == Some(&GLASS);
+        // Two triangles that share the line between two corners.
+        if a != again || c != across || ![a, b, c, d].iter().all(is_glass) {
+            continue;
+        }
+        let corner = |index: u32| {
+            let at = mesh.positions.get(index as usize);
+            at.map_or(Vec3::ZERO, |at| Vec3::from_array(*at))
+        };
+        let corners = [a, b, c, d].map(corner);
+        let touches = last.is_some_and(|last| last.contains(&a) || last.contains(&b));
+        match panes.last_mut().filter(|_| touches) {
+            Some(pane) => pane.push(corners),
+            None => panes.push(vec![corners]),
+        }
+        last = Some([a, b, c, d]);
+    }
+    panes
+}
+
 /// Draws cracks over the panes of the sides that were struck hard enough.
 fn crack(mesh: &mut MeshData, dents: Dents) {
     let [front, back, left, right] = dents.sides().map(|level| level >= CRACKS_FROM);
     let mut panes = Vec::new();
-    let mut first = 0;
-    while let Some(color) = mesh.colors.get(first) {
-        if *color != GLASS {
-            first += 1;
+    for facets in panes_of(mesh) {
+        // A curved pane is cracked in the middle.
+        let Some([a, b, c, d]) = facets.get(facets.len() / 2).copied() else {
             continue;
+        };
+        let normal = (c - a).cross(d - b).normalize_or(Vec3::ZERO);
+        let struck = if normal.z.abs() > normal.x.abs() {
+            (normal.z < 0.0 && front) || (normal.z > 0.0 && back)
+        } else {
+            (normal.x < 0.0 && left) || (normal.x > 0.0 && right)
+        };
+        if struck {
+            panes.push(([a, b, c, d], normal));
         }
-        if let (Some([a, b, c, d]), Some(normal)) = (
-            mesh.positions.get(first..first + 4),
-            mesh.normals.get(first),
-        ) {
-            let normal = Vec3::from_array(*normal);
-            let struck = if normal.z.abs() > normal.x.abs() {
-                (normal.z < 0.0 && front) || (normal.z > 0.0 && back)
-            } else {
-                (normal.x < 0.0 && left) || (normal.x > 0.0 && right)
-            };
-            if struck {
-                panes.push(([*a, *b, *c, *d].map(Vec3::from_array), normal));
-            }
-        }
-        first += 4;
     }
     for ([a, b, c, d], normal) in panes {
         let at = |u: f32, v: f32| a.lerp(b, u).lerp(d.lerp(c, u), v) + normal * OFF_GLASS_M;
