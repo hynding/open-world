@@ -766,6 +766,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body::Part;
     use ow_null::NullRender;
 
     fn entity(id: u64, x: f64, appearance: Appearance) -> ReplicatedEntity {
@@ -1030,13 +1031,19 @@ mod tests {
             presenter.rain_on(rain_mm_h, Some(NetId(own)));
             presenter.look_from(eye, 0.1);
             presenter.sync(&snapshot, &mut render).unwrap();
-            let near = presenter.people.ids().len();
+            // What each of them wears decides how many parts they have.
+            let near: usize = presenter
+                .people
+                .ids()
+                .iter()
+                .map(|id| Part::all(Looks::of(id.0)).count())
+                .sum();
             let instances = render.stats().instances;
             let far = presenter
                 .drawn
                 .values()
                 .filter(|drawn| drawn.is_under_umbrella);
-            (far.count(), instances - near * 14)
+            (far.count(), instances - near)
         };
         assert_eq!(ups(0.0, 0.0, None), (0, 3));
         assert_eq!(ups(2.0, 0.0, None), (0, 3), "nobody has walked yet");
