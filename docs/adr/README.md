@@ -220,3 +220,4 @@ core crate, and any exception to the engineering standards.
 | [0263](0263-streets-on-foot-are-told-by-the-width-of-their-strips.md) | A street for people on foot is laid in strips; the one in the middle is walked, and its width says which it is |
 | [0264](0264-car-parks-and-runways-are-areas.md) | Car parks, aprons and runways are outlines in a built tile; everybody lays out the same bays from them |
 | [0265](0265-aeroplanes-stand-on-aprons.md) | Aeroplanes stand in rows on aprons, put out as helicopters are on helipads |
+| [0266](0266-piers-have-boards.md) | The render port has boards beside slabs; piers are decked with them and low fences are open railings |

@@ -298,6 +298,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             slabs: Some(Slabs {
                 from_u: 100.0,
                 long_m: 1.5,
+                boards_m: 0.25,
             }),
         };
         let grained = |grain: Grain| MaterialDesc {
@@ -328,6 +329,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 slabs: Some(Slabs {
                     from_u: 100.0,
                     long_m: 0.0,
+                    boards_m: 0.25,
                 }),
                 ..grain
             })),

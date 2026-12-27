@@ -185,6 +185,9 @@ pub struct Slabs {
     pub from_u: f32,
     /// How long a slab is along u, in metres, above 0.
     pub long_m: f32,
+    /// Boards lie where u is at least twice `from_u`, one after another from there: how wide
+    /// one is along u, in metres, above 0. They differ more in tone than slabs do.
+    pub boards_m: f32,
 }
 
 /// A physically based surface, following the glTF material model.
@@ -347,7 +350,10 @@ impl MaterialDesc {
         let is_sound = self.grain.is_none_or(|grain| {
             let [from, to] = grain.fades_m;
             let are_laid = grain.slabs.is_none_or(|slabs| {
-                slabs.from_u.is_finite() && slabs.long_m.is_finite() && slabs.long_m > 0.0
+                slabs.from_u.is_finite()
+                    && [slabs.long_m, slabs.boards_m]
+                        .iter()
+                        .all(|metres| metres.is_finite() && *metres > 0.0)
             });
             are_laid
                 && grain

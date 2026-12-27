@@ -29,6 +29,13 @@ const POSTS_M: f64 = 3.8;
 const POST_M: f64 = 0.1;
 /// How far a post stands above the boards, in metres.
 const POST_ABOVE_M: f64 = 0.06;
+/// The highest fence that is an open railing, as along a pier, in metres: how thick and how
+/// deep its rails are and at what shares of its height, and how wide and deep the board on
+/// top is, in metres.
+const RAILING_M: f64 = 1.25;
+const RAILS_M: (f64, f64) = (0.05, 0.09);
+const RAILS_AT: [f64; 3] = [0.2, 0.45, 0.7];
+const CAP_M: (f64, f64) = (0.16, 0.05);
 /// How far above the ground the boards of a fence begin, in metres.
 const BOARDS_FROM_M: f64 = 0.06;
 /// How deep the rail of a guard rail is, in metres.
@@ -311,6 +318,20 @@ fn made_of(kind: BarrierKind, high_m: f64) -> Made {
         }
         BarrierKind::RetainingWall => one(-SUNK_M, CONCRETE, None),
         BarrierKind::Hedge => one(-SUNK_M, LEAVES, None),
+        BarrierKind::Fence if high_m <= RAILING_M => {
+            let thick_m = RAILS_M.0;
+            let rails = RAILS_AT.map(|share| {
+                let middle_m = high_m * share;
+                let half_m = RAILS_M.1 * 0.5;
+                let rail = middle_bar(thick_m, middle_m - half_m, middle_m + half_m);
+                (rail, BOARDS)
+            });
+            let cap = middle_bar(CAP_M.0, high_m - CAP_M.1, high_m);
+            Made {
+                bars: rails.into_iter().chain([(cap, BOARDS)]).collect(),
+                posts: Some((high_m - CAP_M.1, POSTS)),
+            }
+        }
         BarrierKind::Fence => one(BOARDS_FROM_M, BOARDS, Some((high_m + POST_ABOVE_M, POSTS))),
         BarrierKind::GuardRail => one(high_m - RAIL_DEEP_M, ZINC, Some((high_m, ZINC))),
     }

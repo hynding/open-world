@@ -65,7 +65,8 @@ pub use mesh::{
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use pads::PAD_RADIUS_M;
 pub use paint::{
-    PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot, streets_mesh,
+    BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
+    streets_mesh,
 };
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use room::room_places;

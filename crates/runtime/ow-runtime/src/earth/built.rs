@@ -13,10 +13,10 @@ use crate::paving::{Flat, is_road_at};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
-    Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea, PavedWay,
-    Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook, WayKind,
-    add_buildings_part, add_displays, add_entrances, add_fittings, add_porches, add_stock,
+    Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M,
+    Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea,
+    PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook,
+    WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches, add_stock,
     barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
     escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
     paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, streets_mesh,
@@ -67,6 +67,7 @@ const ROAD_GRAIN: Grain = Grain {
     slabs: Some(Slabs {
         from_u: PAVED_FROM_U,
         long_m: SLAB_M,
+        boards_m: BOARD_M,
     }),
 };
 /// The lit ground under street lamps is on top of the roads.

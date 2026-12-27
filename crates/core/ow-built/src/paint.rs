@@ -9,11 +9,11 @@ use crate::lights::within_of_stretch;
 use crate::mesh::{
     BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
 };
-use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
+use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind, Roof};
 use crate::worn::{gutters, worn};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
-use ow_math::polygon::holds_point;
+use ow_math::polygon::{holds_point, triangulate};
+use ow_math::{DVec3, length_2d};
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose streets are painted. In coarser tiles the
@@ -683,8 +683,9 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
 }
 
 /// Where the first texture coordinate of a pavement starts from, far beyond
-/// where that of anything else in a tile's streets can be.
-pub const PAVED_FROM_U: f32 = 20_000.0;
+/// where that of anything else in a tile's streets can be, and near enough that a 32-bit
+/// number still tells millimetres apart at twice it.
+pub const PAVED_FROM_U: f32 = 4_000.0;
 /// From how wide to how wide a footpath is laid of slabs, in metres: the strips that streets
 /// for people on foot are made of. Other paths are narrower and cycleways wider.
 const PAVED_PATH_M: (f64, f64) = (2.05, 4.0);
@@ -708,14 +709,21 @@ pub fn is_street_on_foot(road: &Road) -> bool {
 
 /// How long a slab of a pavement is, in metres.
 pub const SLAB_M: f32 = 1.5;
+/// How wide a board of a pier's deck is, in metres.
+pub const BOARD_M: f32 = 0.24;
+/// The colour of a deck of boards, as sRGB. Other decks are of concrete.
+pub const BOARDED_DECK: [u8; 3] = [150, 132, 110];
+/// How far the boards are drawn over the top of the deck, in metres.
+const BOARDS_LIFT_M: f64 = 0.012;
 
 /// The mesh of every street in a tile: the roads, the lines painted on them,
 /// and the parking strips and pavements beside them. A tile coarser than
 /// level 15 has its roads alone.
 ///
 /// The texture coordinates of a pavement are how far along and across it a
-/// place is, in metres, the first over [`PAVED_FROM_U`]; all others are 0.
-/// Without a pavement there are none.
+/// place is, in metres, the first over [`PAVED_FROM_U`]. Those of a deck of boards
+/// are the same along the pier, over twice that; all others are 0. Without either there are
+/// none.
 ///
 /// `marks` are the ends of roads where cars stop. The tile does not say
 /// which those are: whoever runs the traffic does.
@@ -728,10 +736,69 @@ pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     };
     add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
+    add_boards(&mut mesh, tile);
     if !mesh.uvs.is_empty() {
         mesh.uvs.resize(mesh.positions.len(), [0.0; 2]);
     }
     mesh
+}
+
+/// Lays boards on the decks of the piers of a tile, across the longest side of each.
+fn add_boards(mesh: &mut BuiltMesh, tile: &BuiltTile) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let up = tile.id.bounds().center().up();
+    let decks = tile
+        .buildings
+        .iter()
+        .filter(|building| building.roof == Roof::Deck && building.roof_color == BOARDED_DECK);
+    for deck in decks {
+        let height_m = f64::from(deck.base_m + deck.height_m) + BOARDS_LIFT_M;
+        let places: Vec<DVec3> = deck
+            .footprint
+            .iter()
+            .map(|corner| {
+                Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, height_m)
+                    .to_ecef()
+            })
+            .collect();
+        let flat: Vec<Plan> = places
+            .iter()
+            .map(|place| {
+                let at = frame.to_local(*place);
+                (at.x, -at.z)
+            })
+            .collect();
+        let sides = flat.iter().zip(flat.iter().cycle().skip(1));
+        let longest = sides
+            .map(|(a, b)| (b.0 - a.0, b.1 - a.1))
+            .max_by(|a, b| length_2d(a.0, a.1).total_cmp(&length_2d(b.0, b.1)));
+        let Some((east, north)) = longest.filter(|side| length_2d(side.0, side.1) > 0.0) else {
+            continue;
+        };
+        let long_m = length_2d(east, north);
+        let along = |at: &Plan| (at.0 * east + at.1 * north) / long_m;
+        let aside = |at: &Plan| (at.1 * east - at.0 * north) / long_m;
+        let first_m = flat.iter().map(along).fold(f64::INFINITY, f64::min);
+        let color = linear(BOARDED_DECK, 1.0);
+        let ring: Vec<Option<u32>> = places
+            .iter()
+            .zip(&flat)
+            .map(|(place, at)| {
+                let vertex = mesh.vertex(*place, up, color)?;
+                mesh.uvs.resize(vertex as usize, [0.0; 2]);
+                let u = f64::from(PAVED_FROM_U) * 2.0 + along(at) - first_m;
+                mesh.uvs.push([u as f32, aside(at) as f32]);
+                Some(vertex)
+            })
+            .collect();
+        let pick = |index: usize| ring.get(index).copied().flatten();
+        for [a, b, c] in triangulate(&flat) {
+            mesh.join([pick(a), pick(b), pick(c)]);
+        }
+    }
 }
 
 /// Adds the lines, parking strips and pavements of every road in a tile.
@@ -1263,5 +1330,25 @@ mod tests {
         tile.roads.push(road);
         assert_eq!(of(&tile, RAIL_COLOR).len(), rails.len());
         assert!(of(&tile, SLEEPER_COLOR).len() < sleepers.len());
+    }
+
+    #[test]
+    fn a_pier_has_boards_across_it_and_a_platform_has_none() {
+        let mut tile = crate::tile::tests::sample();
+        tile.roads.clear();
+        tile.buildings[0].roof = Roof::Deck;
+        assert!(streets_mesh(&tile, &[]).positions.is_empty());
+        tile.buildings[0].roof_color = BOARDED_DECK;
+        let mesh = streets_mesh(&tile, &[]);
+        assert_eq!(mesh.positions.len(), tile.buildings[0].footprint.len());
+        let along = mesh.uvs.iter().map(|uv| uv[0] - PAVED_FROM_U * 2.0);
+        let (least, most) = along.fold((f32::MAX, f32::MIN), |(l, m), u| (l.min(u), m.max(u)));
+        assert!(least >= 0.0 && most > 1.0, "{least} {most}");
+        let up = tile.id.bounds().center().up().as_vec3();
+        for corners in mesh.indices.chunks(3) {
+            let at =
+                |index: usize| ow_math::Vec3::from_array(mesh.positions[corners[index] as usize]);
+            assert!((at(1) - at(0)).cross(at(2) - at(0)).dot(up) > 0.0);
+        }
     }
 }
