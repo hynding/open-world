@@ -1,7 +1,7 @@
 //! Fireworks as they are seen: the shells going up, the sparks they burst into, and the
 //! light those throw on everything round about.
 
-use super::flames::{Piece, across, as_one};
+use super::flames::{Piece, across, as_one, puff};
 use crate::ClientPorts;
 use crate::fireworks::{Display, Shape, Shell, spark_at, ways};
 use ow_geo::{Geodetic, LocalFrame};
@@ -15,19 +15,23 @@ use ow_port_render::{
 const SEEN_WITHIN_M: f64 = 9_000.0;
 /// How long the streak behind a spark is, in seconds of its way, and behind a willow's and
 /// a shell's.
-const STREAK_S: f32 = 0.09;
-const LONG_STREAK_S: f32 = 0.45;
+const STREAK_S: f32 = 0.16;
+const LONG_STREAK_S: f32 = 0.6;
 const SHELL_STREAK_S: f32 = 0.16;
 /// How wide a spark is at least, in metres, and as a share of how far off it is, so that it
 /// does not get lost from a mile away.
 const SPARK_M: f32 = 0.35;
-const SPARK_SHARE: f32 = 0.0011;
+const SPARK_SHARE: f32 = 0.0026;
 /// How bright a spark is at first, as a multiple of its colour. Brighter than 1 glows.
 const BRIGHT: f32 = 5.0;
+/// The glow of the smoke in the middle of a burst: how large, as a share of how far its
+/// sparks have flown, and how much of the sky it covers at first.
+const GLOW_SHARE: f32 = 1.15;
+const GLOW_COVERS: f32 = 0.3;
 /// The light of a burst: its power in lumens, how far it reaches, in metres, and how long
 /// until it is down to a third, in seconds.
-const POWER_LUMENS: f32 = 6.0e6;
-const LIGHTS_M: f32 = 900.0;
+const POWER_LUMENS: f32 = 2.4e7;
+const LIGHTS_M: f32 = 1_400.0;
 const DIMS_S: f32 = 0.55;
 
 /// The fireworks over one place.
@@ -102,11 +106,22 @@ fn pieces(shell: &Shell, eye: Vec3, seconds: f64) -> Vec<Piece> {
         let to = shell.at + spark_at(shell, way, gone_s);
         Some(streak(from, to, eye, color))
     };
-    ways(shell)
+    let mut all: Vec<Piece> = ways(shell)
         .into_iter()
         .enumerate()
         .filter_map(one)
-        .collect()
+        .collect();
+    let far_m = spark_at(shell, Vec3::X, gone_s).x;
+    let covers = GLOW_COVERS * (-gone_s / DIMS_S).exp();
+    if covers > 0.01 {
+        let [red, green, blue] = shell.colors[0];
+        let color = [red, green, blue, covers];
+        // Round, whatever is asked for its edge.
+        let mut even = || 0.5;
+        let middle = shell.at + spark_at(shell, Vec3::ZERO, gone_s);
+        all.push(puff(middle, eye, far_m * GLOW_SHARE, color, &mut even));
+    }
+    all
 }
 
 /// The light that shells throw at a moment: where from, its colour, and its power as a share

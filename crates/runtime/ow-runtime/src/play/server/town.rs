@@ -126,6 +126,10 @@ const INDOORS_BEYOND_M: f64 = 60.0;
 /// How often the streets are looked over for people to put out and take
 /// away, in ticks.
 const POPULATE_EVERY_TICKS: u64 = 30;
+/// How far from people somebody who runs keeps as they pass, in metres, and how many times as
+/// fast as those who walk they step aside.
+const PASSES_M: f64 = 0.95;
+const RUNS_ASIDE_TIMES: f64 = 2.5;
 /// The least path each runner in a race has, in metres.
 const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
 /// The shortest road people are put on, in metres.
@@ -1144,7 +1148,7 @@ impl Town {
             let fleeing = person.composure.is_fleeing();
             let others: Vec<(f64, f64)> = in_the_way
                 .iter()
-                .filter(|_| !fleeing)
+                .filter(|_| !fleeing && !person.runs)
                 .filter(|other| {
                     let (away_m, up_m) = apart(person.place, **other);
                     away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
@@ -1203,8 +1207,24 @@ impl Town {
                     (local.x, -local.z)
                 })
                 .collect();
-            let wanted_m = going_round(position, heading_rad, &wet, WET_M);
-            let most_m = ASIDE_M_S * dt;
+            let mut wanted_m = going_round(position, heading_rad, &wet, WET_M);
+            let mut most_m = ASIDE_M_S * dt;
+            if person.runs {
+                // Whoever runs goes round people and does not stop for them.
+                let people: Vec<(f64, f64)> = in_the_way
+                    .iter()
+                    .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                    .map(|at| {
+                        let local = person.frame.to_local(at.to_ecef());
+                        (local.x, -local.z)
+                    })
+                    .collect();
+                let round_m = going_round(position, heading_rad, &people, PASSES_M);
+                if round_m.abs() > wanted_m.abs() {
+                    wanted_m = round_m;
+                }
+                most_m *= RUNS_ASIDE_TIMES;
+            }
             person.aside_m += (wanted_m - person.aside_m).clamp(-most_m, most_m);
             watch.most_aside_m = watch.most_aside_m.max(person.aside_m.abs());
             let position = (

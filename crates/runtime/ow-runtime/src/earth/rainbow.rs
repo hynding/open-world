@@ -48,6 +48,9 @@ const RAIN_MM_H: f64 = 0.3;
 const CLOUDS: (f64, f64) = (0.93, 0.6);
 /// The sun has to be this high, in radians.
 const SUN_RAD: (f64, f64) = (0.01, 0.06);
+/// What sees to it that it is drawn after the clouds: the drops that make it are nearer than
+/// they are. As a fraction of how far off it is.
+const BEFORE_CLOUDS: f32 = 0.005;
 /// How much its place and its brightness change before it is drawn anew.
 const TURNS_RAD: f64 = 0.002;
 const STEP: f32 = 0.02;
@@ -184,6 +187,7 @@ impl Rainbow {
                     unlit: true,
                     double_sided: true,
                     alpha_blend: true,
+                    depth_bias_fraction: BEFORE_CLOUDS,
                     ..MaterialDesc::default()
                 })
                 .ok();

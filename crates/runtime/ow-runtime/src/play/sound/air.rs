@@ -51,7 +51,7 @@ const FROGS_UP_TO_MM_H: f64 = 4.0;
 /// metres per second.
 const QUAKE_M_S: f32 = 0.3;
 /// How far the sparks fly of a firework that its sound was made for, in metres.
-const FIREWORK_M: f32 = 42.0;
+const FIREWORK_M: f32 = 62.0;
 /// The most fires that are heard one by one.
 const MOST_FIRES: usize = 4;
 /// How much louder a creek is with each stage its water rises by, in decibels.

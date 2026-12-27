@@ -15,7 +15,7 @@ const SHARE: f64 = 0.62;
 const SALVO_EVERY: u64 = 9;
 /// How high shells burst, in metres, and how fast they go up on the way there, in metres
 /// per second.
-const BURSTS_M: (f64, f64) = (95.0, 215.0);
+const BURSTS_M: (f64, f64) = (120.0, 260.0);
 const RISES_M_S: f64 = 78.0;
 /// How far from the middle they are let off, in metres.
 const ASIDE_M: f64 = 60.0;
@@ -108,10 +108,10 @@ fn shells_of(turn: u64) -> impl Iterator<Item = Shell> {
         };
         let mut color = || COLORS[rng.index(COLORS.len())];
         let (colors, reach_m, glows_s) = match shape {
-            Shape::Willow => ([GOLD, GOLD], 42.0, GLOWS_S.1),
-            Shape::Ring => ([color(), color()], 40.0, GLOWS_S.0),
-            Shape::Glitter => ([GOLD, color()], 44.0, 2.7),
-            Shape::Ball => ([color(), color()], 48.0, 2.2),
+            Shape::Willow => ([GOLD, GOLD], 62.0, GLOWS_S.1),
+            Shape::Ring => ([color(), color()], 58.0, GLOWS_S.0),
+            Shape::Glitter => ([GOLD, color()], 64.0, 2.7),
+            Shape::Ball => ([color(), color()], 72.0, 2.2),
         };
         Some(Shell {
             bursts_s: turn as f64 * TURN_S + let_off_s + rises_for_s,
@@ -186,7 +186,7 @@ fn longest_s() -> f64 {
 pub(crate) fn spark_at(shell: &Shell, way: Vec3, gone_s: f32) -> Vec3 {
     let (slows, falls_m_s2) = match shell.shape {
         Shape::Willow => (1.6, 4.6),
-        _ => (2.3, 2.6),
+        _ => (2.3, 4.5),
     };
     way * (shell.reach_m * (1.0 - (-slows * gone_s).exp()))
         - Vec3::Y * (0.5 * falls_m_s2 * gone_s * gone_s)
@@ -204,9 +204,9 @@ pub(crate) fn ways(shell: &Shell) -> Vec<(Vec3, usize)> {
         Vec3::new(round.cos() * level, up, round.sin() * level)
     };
     match shell.shape {
-        Shape::Ring => (0..44)
+        Shape::Ring => (0..56)
             .map(|spark| {
-                let (sin, cos) = (spark as f32 / 44.0 * TAU).sin_cos();
+                let (sin, cos) = (spark as f32 / 56.0 * TAU).sin_cos();
                 // A level ring, leant over.
                 let way = Vec3::new(cos, sin * lean.sin(), sin * lean.cos());
                 let (s, c) = turn.sin_cos();
@@ -214,7 +214,7 @@ pub(crate) fn ways(shell: &Shell) -> Vec<(Vec3, usize)> {
                 (way, spark % 2)
             })
             .collect(),
-        shape => (0..if shape == Shape::Willow { 70 } else { 120 })
+        shape => (0..if shape == Shape::Willow { 90 } else { 170 })
             .map(|spark| {
                 let inside = spark % 3 == 0;
                 let far = if inside { 0.55 } else { 1.0 };

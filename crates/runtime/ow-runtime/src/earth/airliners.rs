@@ -20,7 +20,7 @@ const FLASHES_EVERY_S: f64 = 1.2;
 const FLASHES_FOR_S: f64 = 0.09;
 const BLINKS_EVERY_S: f64 = 1.5;
 /// How large a light is drawn from its middle, as a share of how far off it is.
-const LIGHT_SHARE: f32 = 0.0009;
+const LIGHT_SHARE: f32 = 0.0032;
 /// How old a trail is where it ends, in seconds, and in how many parts it is drawn.
 const TRAIL_S: f64 = 110.0;
 const TRAIL_PARTS: usize = 22;
