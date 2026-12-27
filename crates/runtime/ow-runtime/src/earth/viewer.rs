@@ -917,14 +917,10 @@ impl EarthViewer {
 
     /// Whom the map is owed to, which every picture of it shows.
     fn credits(&self) -> Option<PlacedWidget> {
-        let credits: Vec<&str> = [
+        let credits = credits_once([
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|credit| !credit.is_empty())
-        .collect();
+        ]);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
@@ -2486,5 +2482,33 @@ impl ClientModule for EarthViewer {
             .map_or(0.0, |photo| photo.stops);
         let exposure_ev100 = light.exposure_ev100 - opened - stops as f32;
         context.set_camera(self.camera.camera_desc(ground, exposure_ev100));
+    }
+}
+
+/// The credits that are not empty, without one that an earlier one already holds: the ground
+/// is painted from the buildings as well, and names whom they are owed to.
+fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&'a str> {
+    let mut kept: Vec<&str> = Vec::new();
+    for credit in credits.into_iter().flatten() {
+        if !kept.iter().any(|earlier| earlier.contains(credit)) && !credit.is_empty() {
+            kept.push(credit);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everybody_the_map_is_owed_to_is_named_once() {
+        let (ground, built) = ("Elevation: A. Buildings: B", "Buildings: B");
+        assert_eq!(credits_once([Some(ground), Some(built)]), [ground]);
+        assert_eq!(
+            credits_once([Some("A"), Some(""), Some(built)]),
+            ["A", built]
+        );
+        assert!(credits_once([None, Some("")]).is_empty());
     }
 }
