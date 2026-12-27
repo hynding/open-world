@@ -118,6 +118,8 @@ const STREET_COLORS: [[f32; 4]; 6] = [
 /// How far apart along a road the places are where someone may be out
 /// walking, in metres. With everyone out there is one person to each.
 const WALKER_EVERY_M: f64 = 30.0;
+/// The same in a street for people on foot, which is as wide as several pavements.
+const WALKER_ON_FOOT_STREET_EVERY_M: f64 = 8.0;
 /// How near a player someone's place on a road must be for them to be
 /// put out, in metres.
 const APPEAR_WITHIN_M: f64 = 150.0;
@@ -767,7 +769,12 @@ impl Town {
                 .map(|point| f64::from(point.height_m))
                 .collect();
             let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);
-            let places = (length / WALKER_EVERY_M).floor() as usize;
+            let walker_every_m = if ow_built::is_street_on_foot(road) {
+                WALKER_ON_FOOT_STREET_EVERY_M
+            } else {
+                WALKER_EVERY_M
+            };
+            let places = (length / walker_every_m).floor() as usize;
             let is_wide_path = road.kind == RoadKind::Path && side_m >= race::WIDE_SIDE_M;
             let race_every_m = self.running.race_every_m.max(LEAST_BETWEEN_RUNNERS_M);
             let racers = if is_wide_path {
@@ -781,7 +788,7 @@ impl Town {
                     let (place, every_m) = if races {
                         (place - places, race_every_m)
                     } else {
-                        (place, WALKER_EVERY_M)
+                        (place, walker_every_m)
                     };
                     let id = rng.next_u64();
                     let along_m = (place as f64 + rng.next_f64()) * every_m;

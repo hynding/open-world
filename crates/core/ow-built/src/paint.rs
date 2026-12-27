@@ -634,6 +634,12 @@ pub fn is_paving_beside(road: &Road) -> bool {
         && (PAVED_PATH_M.0..WIDEST_BESIDE_M).contains(&f64::from(road.width_m))
 }
 
+/// Whether a road is the middle strip of a street for people on foot, on which they walk.
+pub fn is_street_on_foot(road: &Road) -> bool {
+    road.kind == RoadKind::Path
+        && (WIDEST_BESIDE_M..PAVED_PATH_M.1).contains(&f64::from(road.width_m))
+}
+
 /// How long a slab of a pavement is, in metres.
 pub const SLAB_M: f32 = 1.5;
 
@@ -942,6 +948,11 @@ mod tests {
         for (width_m, is_beside) in [(2.0, false), (2.12, true), (3.1, true), (3.3, false)] {
             tile.roads[0].width_m = width_m;
             assert_eq!(is_paving_beside(&tile.roads[0]), is_beside, "{width_m}");
+            assert_eq!(
+                is_street_on_foot(&tile.roads[0]),
+                width_m == 3.3,
+                "{width_m}"
+            );
         }
     }
 
