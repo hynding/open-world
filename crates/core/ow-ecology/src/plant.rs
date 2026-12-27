@@ -315,6 +315,17 @@ impl PlantKind {
         }
     }
 
+    /// How much it is in flower for bees at a time of year, 0 to 1: berries and dried heads,
+    /// which [`Look::blooming`] counts as well, are nothing to them.
+    pub fn nectar(self, season: &Season) -> f64 {
+        let blooming = self.look(season).blooming;
+        match self {
+            PlantKind::Toyon => 0.0,
+            PlantKind::Buckwheat => blooming.min(season.during(120.0, 260.0)),
+            _ => blooming,
+        }
+    }
+
     /// How it looks at a time of year, with the land as it stands.
     pub fn look(self, season: &Season) -> Look {
         let growth = &season.growth;

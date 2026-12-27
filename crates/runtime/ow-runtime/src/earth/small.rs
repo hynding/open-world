@@ -1,10 +1,10 @@
-//! Butterflies, dragonflies, moths and lizards near the eye.
+//! Butterflies, bees, dragonflies, moths and lizards near the eye.
 //!
 //! None of them is sent. Which plants, trees and lamps have one follows from their
 //! numbers, and where it is from the clock, so that players side by side see the same.
 
 use crate::ClientPorts;
-use ow_ecology::{Plant, PlantForm, PlantKind};
+use ow_ecology::{Plant, PlantForm, PlantKind, Season};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
@@ -32,6 +32,11 @@ const DRAGONFLY_SHARE: f64 = 0.06;
 const TREE_SHARE: f64 = 0.35;
 const MONARCHS_AT_TREE: u64 = 5;
 const TREE_HEIGHT_M: (f64, f64) = (0.8, 2.4);
+/// How much a plant has to be in flower for bees, 0 to 1, the share of those plants that have
+/// some, and how many come to each.
+const BEES_FROM_BLOOMING: f64 = 0.3;
+const BEE_SHARE: f64 = 0.25;
+const BEES_AT_PLANT: u64 = 4;
 /// How many moths a lamp has, and how far under it they are, in metres.
 pub(crate) const LAMPS: usize = 5;
 const MOTHS_AT_LAMP: u64 = 6;
@@ -57,6 +62,7 @@ const MONARCH: [f32; 3] = [0.90, 0.30, 0.02];
 const DARK: [f32; 3] = [0.02, 0.018, 0.016];
 const GLASSY: [f32; 3] = [0.55, 0.62, 0.66];
 const DRAGONFLY: [f32; 3] = [0.04, 0.22, 0.42];
+const BEE: [f32; 3] = [0.40, 0.19, 0.03];
 const MOTH: [f32; 3] = [0.52, 0.45, 0.34];
 const LIZARD: [f32; 3] = [0.20, 0.16, 0.11];
 
@@ -119,6 +125,41 @@ pub(crate) fn home_at_plant(plant: &Plant, number: u64) -> Option<Home> {
         seed,
         rises: (0.0, 0.0),
     })
+}
+
+/// The bees at a wild plant with the lot `number` in this season, each at a
+/// flower of its own.
+pub(crate) fn bees_at_plant(plant: &Plant, number: u64, season: &Season) -> Vec<Home> {
+    let (lot, seed) = lot_of(number.rotate_left(17));
+    let (is_low, is_open) = (
+        plant.kind.form() != PlantForm::Tree,
+        plant.kind.nectar(season) >= BEES_FROM_BLOOMING,
+    );
+    if plant.felled || !is_low || !is_open || lot >= BEE_SHARE {
+        return Vec::new();
+    }
+    let bee = |which: u64| {
+        let (share, seed) = lot_of(seed.wrapping_add(which));
+        let mut rng = SeededRng::new(seed).fork(3);
+        let out_m = plant.radius_m * share.sqrt();
+        let turned = rng.range(0.0, std::f64::consts::TAU);
+        // The flowers are on a rounded top.
+        let up_m = plant.height_m * (1.0 - 0.35 * share) + OVER_PLANT_M;
+        let north_rad = turned.cos() * out_m / ow_geo::MEAN_RADIUS_M;
+        let east_rad = turned.sin() * out_m / (ow_geo::MEAN_RADIUS_M * plant.latitude_rad.cos());
+        let at = Geodetic::new(
+            plant.latitude_rad + north_rad,
+            plant.longitude_rad + east_rad,
+            plant.base_m + up_m,
+        );
+        Home {
+            kind: Small::Bee,
+            at: at.to_ecef(),
+            seed,
+            rises: (0.0, 0.0),
+        }
+    };
+    (0..BEES_AT_PLANT).map(bee).collect()
 }
 
 /// What keeps to a tree of a town whose foot is at `foot`.
@@ -334,6 +375,7 @@ fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_r
             (MOTH, MOTH.map(|c| c * 0.7)),
             (-0.3, 0.2, 0.6, MOTH),
         ),
+        Small::Bee => (&[&FORE], (GLASSY, GLASSY), (-0.42, 0.24, 0.55, BEE)),
         Small::Monarch => (&[&FORE, &HIND], (MONARCH, DARK), (-0.25, 0.2, 0.6, DARK)),
         _ => {
             let paint = BUTTERFLIES[(seed % BUTTERFLIES.len() as u64) as usize];
@@ -347,7 +389,7 @@ fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_r
         }
     }
     let (from, to, thick_at, color) = body;
-    let thick_m = span_m * 0.035;
+    let thick_m = span_m * if kind == Small::Bee { 0.13 } else { 0.035 };
     push_body(
         mesh,
         axes,
@@ -611,12 +653,44 @@ mod tests {
     }
 
     #[test]
+    fn bees_come_to_what_is_in_flower_and_not_to_berries() {
+        let season = |day_of_year: f64| Season {
+            day_of_year,
+            ..Season::SPRING
+        };
+        let bees = |kind: PlantKind, day_of_year: f64| -> usize {
+            let plant = Plant {
+                kind,
+                number: 1,
+                latitude_rad: 0.594,
+                longitude_rad: -2.069,
+                base_m: 100.0,
+                height_m: 0.8,
+                radius_m: 0.6,
+                own: 0.5,
+                felled: false,
+            };
+            let homes =
+                (0..200).flat_map(|number| bees_at_plant(&plant, number, &season(day_of_year)));
+            let at = Geodetic::new(0.594, -2.069, 100.5).to_ecef();
+            homes.filter(|home| home.at.distance(at) < 1.2).count()
+        };
+        let plants = bees(PlantKind::SandVerbena, 170.0) / BEES_AT_PLANT as usize;
+        assert!((30..75).contains(&plants), "{plants} of 200 have bees");
+        assert_eq!(bees(PlantKind::SandVerbena, 340.0), 0);
+        assert_eq!(bees(PlantKind::Toyon, 350.0), 0);
+        assert!(bees(PlantKind::Buckwheat, 190.0) > 0);
+        assert_eq!(bees(PlantKind::Buckwheat, 330.0), 0);
+    }
+
+    #[test]
     fn each_is_drawn_whole_and_no_larger_than_it_is() {
         for kind in [
             Small::Butterfly,
             Small::Monarch,
             Small::Dragonfly,
             Small::Moth,
+            Small::Bee,
             Small::Lizard,
         ] {
             let mut mesh = MeshData::default();

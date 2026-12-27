@@ -17,6 +17,8 @@ pub enum Small {
     Dragonfly,
     /// A moth round a lamp.
     Moth,
+    /// A honey bee, on plants in flower.
+    Bee,
     /// A fence lizard, which lies in the sun.
     Lizard,
 }
@@ -47,14 +49,19 @@ const BUTTERFLY_BEATS_HZ: f64 = 8.0;
 const MONARCH_BEATS_HZ: f64 = 5.0;
 const MOTH_BEATS_HZ: f64 = 17.0;
 const DRAGONFLY_BEATS_HZ: f64 = 31.0;
+const BEE_BEATS_HZ: f64 = 43.0;
 /// How far from its middle place each flies, and how high over it, in metres.
 const BUTTERFLY_ROAMS_M: (f64, f64) = (2.6, 0.9);
 const DRAGONFLY_ROAMS_M: (f64, f64) = (4.0, 0.7);
 const MOTH_ROAMS_M: (f64, f64) = (0.55, 0.3);
+const BEE_ROAMS_M: (f64, f64) = (0.6, 0.25);
 /// How long a butterfly's round of flying and sitting takes, in seconds, and the
 /// share of it that it sits.
 const ROUND_S: f64 = 23.0;
 const SITS_SHARE: f64 = 0.3;
+/// The same for a bee, which goes from flower to flower.
+const BEE_ROUND_S: f64 = 7.0;
+const BEE_SITS_SHARE: f64 = 0.55;
 /// How long it takes to come down to where it sits, as a share of the round.
 const SETTLES_SHARE: f64 = 0.06;
 
@@ -79,6 +86,10 @@ impl Small {
                 f64::from(u8::from(is_winter)) * calm * sunny * ramp(day.air_c, 12.0, 16.0)
             }
             Small::Dragonfly => calm * sunny * ramp(day.air_c, 17.0, 23.0),
+            // Bees stay in when it is cool or blows, and give up in great heat.
+            Small::Bee => {
+                calm * sunny * ramp(day.air_c, 12.0, 17.0) * (1.0 - ramp(day.air_c, 37.0, 41.0))
+            }
             Small::Moth => {
                 calm * (1.0 - ramp(day.sun_rad, -0.12, -0.04)) * ramp(day.air_c, 7.0, 14.0)
             }
@@ -96,6 +107,7 @@ impl Small {
             Small::Monarch => 0.1,
             Small::Dragonfly => 0.085,
             Small::Moth => 0.036,
+            Small::Bee => 0.024,
             Small::Lizard => 0.17,
         }
     }
@@ -129,6 +141,7 @@ pub fn flight(kind: Small, seed: u64, seconds: f64) -> Flight {
         Small::Monarch => (BUTTERFLY_ROAMS_M, MONARCH_BEATS_HZ, 0.055),
         Small::Dragonfly => (DRAGONFLY_ROAMS_M, DRAGONFLY_BEATS_HZ, 0.12),
         Small::Moth => (MOTH_ROAMS_M, MOTH_BEATS_HZ, 0.45),
+        Small::Bee => (BEE_ROAMS_M, BEE_BEATS_HZ, 0.3),
         Small::Lizard => return Flight::at_rest(seed),
     };
     let place = |seconds: f64| {
@@ -143,15 +156,22 @@ pub fn flight(kind: Small, seed: u64, seconds: f64) -> Flight {
     let beat = ((seconds * beats_hz * rng.range(0.9, 1.1) + from) * TAU).sin();
     let mut wings_rad = 0.25 + beat * 0.95;
     // A butterfly comes down now and then and sits with its wings going slowly.
-    let sits = if matches!(kind, Small::Butterfly | Small::Monarch) {
-        let round = (seconds / ROUND_S + from).rem_euclid(1.0);
-        ramp(round, 0.0, SETTLES_SHARE)
-            * (1.0 - ramp(round, SITS_SHARE - SETTLES_SHARE, SITS_SHARE))
-    } else {
-        0.0
+    let rests = match kind {
+        Small::Butterfly | Small::Monarch => Some((ROUND_S, SITS_SHARE)),
+        Small::Bee => Some((BEE_ROUND_S, BEE_SITS_SHARE)),
+        _ => None,
     };
+    let sits = rests.map_or(0.0, |(round_s, share)| {
+        let round = (seconds / round_s + from).rem_euclid(1.0);
+        ramp(round, 0.0, SETTLES_SHARE) * (1.0 - ramp(round, share - SETTLES_SHARE, share))
+    });
     if sits >= 1.0 {
-        wings_rad = 0.75 + (seconds * 0.4 * TAU + from * TAU).sin() * 0.6;
+        wings_rad = if kind == Small::Bee {
+            // Folded over its back.
+            0.35
+        } else {
+            0.75 + (seconds * 0.4 * TAU + from * TAU).sin() * 0.6
+        };
     }
     let (east, up, north) = place(seconds);
     let (ahead_east, _, ahead_north) = place(seconds + 0.15);
@@ -227,6 +247,7 @@ mod tests {
     fn each_is_about_in_its_own_weather() {
         assert_eq!(Small::Butterfly.about(&WARM), 1.0);
         assert_eq!(Small::Lizard.about(&WARM), 1.0);
+        assert_eq!(Small::Bee.about(&WARM), 1.0);
         assert_eq!(Small::Moth.about(&WARM), 0.0);
         assert_eq!(Small::Monarch.about(&WARM), 0.0);
         let winter = Outdoors {
@@ -242,6 +263,7 @@ mod tests {
         };
         assert_eq!(Small::Moth.about(&night), 1.0);
         assert_eq!(Small::Butterfly.about(&night), 0.0);
+        assert_eq!(Small::Bee.about(&night), 0.0);
         let storm = Outdoors {
             rain_mm_h: 4.0,
             ..night
@@ -256,6 +278,7 @@ mod tests {
             (Small::Monarch, 3.2, 6.0),
             (Small::Dragonfly, 6.0, 9.0),
             (Small::Moth, 0.9, 5.0),
+            (Small::Bee, 0.9, 7.0),
         ] {
             for seed in 0..12 {
                 let mut before: Option<(f64, f64, f64)> = None;

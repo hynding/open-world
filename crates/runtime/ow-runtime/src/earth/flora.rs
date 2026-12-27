@@ -7,7 +7,7 @@
 //! see, the meshes are made again a few at a time.
 
 use crate::ClientPorts;
-use crate::earth::small::{Home, home_at_plant};
+use crate::earth::small::{Home, bees_at_plant, home_at_plant};
 use crate::wild::{Bars, LandSurvey, around};
 use ow_built::{Building, Road};
 use ow_destruction::{DamageBook, ObjectKind};
@@ -488,9 +488,11 @@ fn make(
         let cell = SALT ^ u64::from(id.x) ^ u64::from(id.y).rotate_left(32);
         plants
             .iter()
-            .filter_map(|plant| {
+            .flat_map(|plant| {
                 let number = u64::from(plant.number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                home_at_plant(plant, cell ^ number)
+                let mut homes = bees_at_plant(plant, cell ^ number, season);
+                homes.extend(home_at_plant(plant, cell ^ number));
+                homes
             })
             .collect()
     } else {

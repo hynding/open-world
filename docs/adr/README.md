@@ -205,3 +205,4 @@ core crate, and any exception to the engineering standards.
 | [0248](0248-bicycles-are-hired-from-docks.md) | Bicycles are hired from docks by the half hour, and cost more to leave elsewhere |
 | [0249](0249-cars-have-the-small-parts-that-are-seen.md) | Cars have blinkers, sills, wipers and lighter glass, within the same count of triangles |
 | [0250](0250-grass-grows-where-the-picture-is-green.md) | Tufts of grass stand near the camera where the picture of the ground is green |
+| [0251](0251-bees-come-to-what-is-in-flower.md) | Bees come to wild plants in flower, on the client alone |
