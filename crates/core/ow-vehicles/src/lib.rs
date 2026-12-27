@@ -26,7 +26,9 @@ mod sail;
 mod sub;
 mod tune;
 
-pub use bike::{BicycleRules, Bike, BikeControls, BikeRules, ScooterRules, SkateboardRules};
+pub use bike::{
+    BicycleRules, Bike, BikeControls, BikeRules, DockRules, ScooterRules, SkateboardRules,
+};
 pub use boat::{Boat, BoatControls, BoatRules};
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
 pub use electric::ElectricRules;

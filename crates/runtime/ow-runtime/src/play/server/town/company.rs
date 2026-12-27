@@ -589,6 +589,7 @@ impl PlayServer {
                     // One sits behind whoever rides a motorcycle or jet ski.
                     Craft::Bike(_) | Craft::JetSki(_) => (GETS_IN_WITHIN_M, 1),
                     Craft::Cycle(_)
+                    | Craft::DockCycle(_)
                     | Craft::Scooter(_)
                     | Craft::Skateboard(_)
                     | Craft::Horse { .. }

@@ -7,6 +7,7 @@
 //! water are, so it behaves the same on every adapter.
 
 use super::open_ground::Room;
+use super::scooters::OnHire;
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
@@ -34,7 +35,7 @@ use ow_session::{Appearance, HeldLine, NetId, PlayerActivity, PlayerInput, RideK
 use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
-    DinghyControls, DinghyRules, FuelRules, HorseRules, JetSki, JetSkiRules, Leap, Pace,
+    DinghyControls, DinghyRules, DockRules, FuelRules, HorseRules, JetSki, JetSkiRules, Leap, Pace,
     ScooterRules, SkateboardRules, Sub, SubControls, SubRules,
 };
 
@@ -130,6 +131,8 @@ const BOAT_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 pub(super) const BIKE_COLOR: [f32; 4] = [0.05, 0.25, 0.5, 1.0];
 /// The colour of the bicycle.
 pub(super) const BICYCLE_COLOR: [f32; 4] = [0.75, 0.12, 0.1, 1.0];
+/// The colour of the bicycles on hire.
+const DOCK_CYCLE_COLOR: [f32; 4] = [0.02, 0.42, 0.62, 1.0];
 /// The coats horses have: bay, chestnut, grey, black and palomino.
 const COATS: [[f32; 4]; 5] = [
     [0.13, 0.055, 0.027, 1.0],
@@ -338,6 +341,7 @@ pub(crate) struct GearRules {
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
+    pub(crate) dock: DockRules,
     pub(crate) skateboard: SkateboardRules,
     pub(crate) horse: HorseRules,
     pub(crate) sub: SubRules,
@@ -362,6 +366,7 @@ impl GearRules {
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
+                dock: DockRules::default(),
                 skateboard: SkateboardRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::arcade(),
@@ -382,6 +387,7 @@ impl GearRules {
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
+                dock: DockRules::default(),
                 skateboard: SkateboardRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::realistic(),
@@ -414,6 +420,7 @@ impl GearRules {
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
+        self.dock.apply(rules)?;
         self.skateboard.apply(rules)?;
         self.horse.apply(rules)?;
         self.bike.apply(rules)
@@ -436,6 +443,7 @@ impl GearRules {
             self.bike.rule_set(),
             self.bicycle.rule_set(),
             self.scooter.rule_set(),
+            self.dock.rule_set(),
             self.skateboard.rule_set(),
             self.sub.rule_set(),
         ] {
@@ -520,6 +528,8 @@ pub(super) enum Craft {
     Bike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
+    /// A bicycle on hire from a dock.
+    DockCycle(Bike),
     /// An electric scooter on hire.
     Scooter(Bike),
     /// A skateboard, for as long as somebody is on it.
@@ -542,6 +552,7 @@ impl Craft {
             Self::JetSki(_)
             | Self::Bike(_)
             | Self::Cycle(_)
+            | Self::DockCycle(_)
             | Self::Scooter(_)
             | Self::Horse { .. } => "get off",
             _ => "get out",
@@ -557,6 +568,7 @@ impl Craft {
             Self::JetSki(_) => PlayerActivity::JetSkiing,
             Self::Bike(_)
             | Self::Cycle(_)
+            | Self::DockCycle(_)
             | Self::Scooter(_)
             | Self::Skateboard(_)
             | Self::Horse { .. } => PlayerActivity::Riding,
@@ -573,6 +585,7 @@ impl Craft {
             Self::JetSki(ski) => ski.hull.velocity(),
             Self::Bike(bike)
             | Self::Cycle(bike)
+            | Self::DockCycle(bike)
             | Self::Scooter(bike)
             | Self::Skateboard(bike)
             | Self::Horse { horse: bike, .. } => bike.velocity(),
@@ -589,7 +602,7 @@ impl Craft {
             Self::Dinghy(_) => "sail the dinghy",
             Self::JetSki(_) => "ride the jet ski",
             Self::Bike(_) => "ride",
-            Self::Cycle(_) => "ride the bicycle",
+            Self::Cycle(_) | Self::DockCycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
             Self::Skateboard(_) => "ride the skateboard",
             Self::Horse { .. } => "mount the horse",
@@ -636,6 +649,7 @@ impl Craft {
             | Self::JetSki(JetSki { hull: boat, .. }) => boat.heading_rad,
             Self::Bike(bike)
             | Self::Cycle(bike)
+            | Self::DockCycle(bike)
             | Self::Scooter(bike)
             | Self::Skateboard(bike)
             | Self::Horse { horse: bike, .. } => bike.heading_rad,
@@ -714,6 +728,7 @@ impl CraftUnit {
             Craft::Helicopter { .. } => rules.helicopter_tank_l,
             Craft::Dinghy(_)
             | Craft::Cycle(_)
+            | Craft::DockCycle(_)
             | Craft::Scooter(_)
             | Craft::Skateboard(_)
             | Craft::Horse { .. }
@@ -722,10 +737,10 @@ impl CraftUnit {
         rules.is_burnt().then_some(holds_l.max(1.0))
     }
 
-    /// Whether it has a tank with nothing in it, or is a scooter that nobody
-    /// pays for any more.
+    /// Whether it has a tank with nothing in it, or is on hire and nobody pays
+    /// for it any more.
     pub(super) fn is_dry(&self, rules: &FuelRules) -> bool {
-        let is_hired = matches!(self.craft, Craft::Scooter(_));
+        let is_hired = matches!(self.craft, Craft::Scooter(_) | Craft::DockCycle(_));
         self.fuel <= 0.0 && (is_hired || self.tank_l(rules).is_some())
     }
 
@@ -916,7 +931,7 @@ impl PlayServer {
                 Craft::Boat(_) | Craft::JetSki(_) if unit.is_dry(&self.garage.fuel) => {
                     "The tank is empty, so you paddle".to_owned()
                 }
-                Craft::Scooter(_) if unit.is_dry(&self.garage.fuel) => {
+                Craft::Scooter(_) | Craft::DockCycle(_) if unit.is_dry(&self.garage.fuel) => {
                     "You cannot pay for more, and it has stopped. Press E to get off".to_owned()
                 }
                 _ if slow && self.can_fill_craft_up(unit) => {
@@ -935,6 +950,7 @@ impl PlayServer {
                 _ if slow && unit.is_dry(&self.garage.fuel) => {
                     format!("The tank is empty. Press E to {}", unit.craft.left_by())
                 }
+                Craft::DockCycle(_) if slow => self.dock_prompt(unit.place),
                 Craft::Skateboard(_) if slow => "Press E to step off".to_owned(),
                 _ if slow => format!("Press E to {}", unit.craft.left_by()),
                 _ => String::new(),
@@ -955,8 +971,8 @@ impl PlayServer {
             None => {}
         }
         let (index, _) = self.craft_in_reach(player)?;
-        if matches!(self.crafts[index].craft, Craft::Scooter(_)) {
-            return Some(self.scooter_prompt(player));
+        if let Some(kind) = OnHire::of(&self.crafts[index].craft) {
+            return Some(self.hire_prompt(kind, player));
         }
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
@@ -1336,14 +1352,18 @@ impl PlayServer {
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             },
-            Craft::Cycle(_) => Appearance::Figure {
+            Craft::Cycle(_) | Craft::DockCycle(_) => Appearance::Figure {
                 kind: StandIn::Bike,
                 size: Vec3::new(
                     self.gear.bicycle.width_m as f32,
                     self.gear.bicycle.height_m as f32,
                     self.gear.bicycle.length_m as f32,
                 ),
-                color: BICYCLE_COLOR,
+                color: if matches!(craft, Craft::DockCycle(_)) {
+                    DOCK_CYCLE_COLOR
+                } else {
+                    BICYCLE_COLOR
+                },
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             },
@@ -1464,8 +1484,8 @@ impl PlayServer {
         let Some((index, _)) = self.craft_in_reach(player) else {
             return false;
         };
-        if matches!(self.crafts[index].craft, Craft::Scooter(_))
-            && !self.hires_scooter(peer, index, context)
+        if let Some(kind) = OnHire::of(&self.crafts[index].craft)
+            && !self.hires(kind, peer, index, context)
         {
             return true;
         }
@@ -1564,6 +1584,7 @@ impl PlayServer {
             | Craft::JetSki(_)
             | Craft::Bike(_)
             | Craft::Cycle(_)
+            | Craft::DockCycle(_)
             | Craft::Scooter(_)
             | Craft::Skateboard(_)
             | Craft::Horse { .. } => {
@@ -1805,7 +1826,7 @@ impl PlayServer {
                     .footing(unit.ground, self.weather.wetness, self.weather.grip());
             let height = unit.place.height_m;
             let wheels = match unit.craft {
-                Craft::Cycle(_) => Wheels::Bicycle,
+                Craft::Cycle(_) | Craft::DockCycle(_) => Wheels::Bicycle,
                 Craft::Scooter(_) => Wheels::Scooter,
                 Craft::Skateboard(_) => Wheels::Skateboard,
                 Craft::Horse { .. } => Wheels::Hooves,
@@ -2212,6 +2233,7 @@ impl PlayServer {
                 }
                 Craft::Bike(bike)
                 | Craft::Cycle(bike)
+                | Craft::DockCycle(bike)
                 | Craft::Scooter(bike)
                 | Craft::Skateboard(bike)
                 | Craft::Horse { horse: bike, .. } => {

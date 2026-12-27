@@ -227,6 +227,27 @@ impl ScooterRules {
 }
 
 rule_struct! {
+    /// Bicycles on hire that wait by bicycle stands, which are their docks. They ride as
+    /// any bicycle does. The defaults are what hire bicycles in Los Angeles cost.
+    pub struct DockRules under "dock" {
+        /// 1 puts bicycles on hire out; 0 leaves them out.
+        present: 1.0,
+        /// The share of the bicycle stands without scooters that are docks, from 0 to 1.
+        stands_share: 0.8,
+        /// The most bicycles that wait at one dock.
+        at_a_stand: 4.0,
+        /// What each stretch of a ride costs, in dollars, paid as it begins.
+        ride_price: 1.75,
+        /// How long one stretch of a ride is, in minutes.
+        ride_minutes: 30.0,
+        /// What it costs to leave one away from a dock, in dollars.
+        away_price: 2.0,
+        /// How near a dock one has to be left, in metres.
+        within_m: 8.0,
+    }
+}
+
+rule_struct! {
     /// A skateboard with its rider, who pushes with a foot. The defaults are a common
     /// street board.
     pub struct SkateboardRules under "skateboard" {

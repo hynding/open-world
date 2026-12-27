@@ -122,6 +122,7 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         Craft::JetSki(ski) => (ski.hull.heading_rad, 0.0, ski.lean_rad, 0.0, false),
         Craft::Bike(bike)
         | Craft::Cycle(bike)
+        | Craft::DockCycle(bike)
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
         | Craft::Horse { horse: bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false),
@@ -171,6 +172,7 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         }
         Craft::Bike(bike)
         | Craft::Cycle(bike)
+        | Craft::DockCycle(bike)
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
         | Craft::Horse { horse: bike, .. } => {

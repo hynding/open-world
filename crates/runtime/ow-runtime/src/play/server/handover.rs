@@ -876,6 +876,7 @@ impl PlayServer {
                             Some(
                                 RideKind::Motorcycle
                                 | RideKind::Bicycle
+                                | RideKind::DockBicycle
                                 | RideKind::Scooter
                                 | RideKind::JetSki
                                 | RideKind::Horse,
@@ -968,16 +969,19 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     Some(match craft {
         // It goes in its rider's bag.
         Craft::Skateboard(_) => return None,
-        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::Scooter(bike) => HandedRide {
-            kind: match craft {
-                Craft::Cycle(_) => RideKind::Bicycle,
-                Craft::Scooter(_) => RideKind::Scooter,
-                _ => RideKind::Motorcycle,
-            },
-            heading_rad: bike.heading_rad,
-            speed_m_s: bike.speed_m_s.max(0.0) as f32,
-            ..still
-        },
+        Craft::Bike(bike) | Craft::Cycle(bike) | Craft::DockCycle(bike) | Craft::Scooter(bike) => {
+            HandedRide {
+                kind: match craft {
+                    Craft::Cycle(_) => RideKind::Bicycle,
+                    Craft::DockCycle(_) => RideKind::DockBicycle,
+                    Craft::Scooter(_) => RideKind::Scooter,
+                    _ => RideKind::Motorcycle,
+                },
+                heading_rad: bike.heading_rad,
+                speed_m_s: bike.speed_m_s.max(0.0) as f32,
+                ..still
+            }
+        }
         Craft::Horse { horse, coat, .. } => HandedRide {
             kind: RideKind::Horse,
             heading_rad: horse.heading_rad,
@@ -1068,6 +1072,7 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     match ride.kind {
         RideKind::Motorcycle => Craft::Bike(bike),
         RideKind::Bicycle => Craft::Cycle(bike),
+        RideKind::DockBicycle => Craft::DockCycle(bike),
         RideKind::Scooter => Craft::Scooter(bike),
         RideKind::Horse => Craft::Horse {
             horse: bike,
@@ -1151,6 +1156,7 @@ mod tests {
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),
+            Craft::DockCycle(bike),
             Craft::Scooter(bike),
             Craft::Horse {
                 horse: bike,
