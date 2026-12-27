@@ -931,9 +931,9 @@ pub(crate) fn figure_mesh_of(
                 let turned = stave as f32 / BUCKET_STAVES as f32 * std::f32::consts::TAU;
                 let (sin, cos) = turned.sin_cos();
                 for (from, high, out, paint) in [
-                    (0.0, 0.5, 0.36, color),
-                    (0.45, 0.47, 0.42, shade(color, 0.92)),
-                    (0.92, 0.08, 0.45, shade(color, 0.25)),
+                    (0.0, 0.5, 0.3, color),
+                    (0.45, 0.47, 0.33, shade(color, 0.92)),
+                    (0.92, 0.08, 0.35, shade(color, 0.25)),
                 ] {
                     push_box(
                         &mut mesh,
@@ -942,7 +942,7 @@ pub(crate) fn figure_mesh_of(
                             floor + h * (from + high * 0.5),
                             sin * l * out,
                         ),
-                        Vec3::new(w * 0.2, h * high, l * 0.2),
+                        Vec3::new(w * 0.3, h * high, l * 0.3),
                         paint,
                     );
                 }

@@ -168,6 +168,11 @@ impl PlayServer {
         };
         let (pail, _) = spawn_replicated(context.world, stands(load.at), pail);
         let (line, _) = spawn_replicated(context.world, stretched(hook, load.at), line);
+        let line_of_log = "a helicopter lets its water bucket down";
+        context
+            .ports
+            .telemetry
+            .log(Severity::Info, "play", line_of_log);
         self.buckets.hanging.push(Bucket {
             under: helicopter,
             load,
