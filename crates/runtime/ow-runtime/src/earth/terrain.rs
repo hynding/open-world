@@ -69,9 +69,9 @@ const MEAN_TIDE_M: f64 = 0.79;
 const TIDE_REACH_M: f64 = 1.7;
 /// The ground between so low and so high is drawn as sand the sea has wetted, in
 /// metres above the ellipsoid, and it takes so many metres to fade in from below, where
-/// the water over it deepens, and from above.
-const WET_SAND_M: (f64, f64) = (-4.0, 1.7);
-const WET_FADES_M: (f64, f64) = (3.0, 0.7);
+/// the water over it deepens and less light comes down, and from above.
+const WET_SAND_M: (f64, f64) = (-20.0, 1.7);
+const WET_FADES_M: (f64, f64) = (17.0, 0.7);
 /// The colour of that sand, as a picture has it: red, green, blue, and nothing.
 const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
 /// It lies no farther than this from ground as low as the open sea's, both in
@@ -1413,8 +1413,11 @@ mod tests {
     fn the_strand_is_sand_where_the_picture_shows_the_sea() {
         let [red, _, blue, _] = middle_of_strand(-6.0, 0.4);
         assert!(red > 130 && blue < 110, "{red} {blue}");
+        // Less so the deeper it is, for divers.
+        let [deeper, _, _, _] = middle_of_strand(-20.0, -12.0);
+        assert!((60..100).contains(&deeper), "{deeper}");
         // The land behind the beach, the deep sea and a marsh stay as they are.
-        for (west_m, middle_m) in [(-6.0, 3.0), (-20.0, -12.0), (0.2, 0.6)] {
+        for (west_m, middle_m) in [(-6.0, 3.0), (-40.0, -24.0), (0.2, 0.6)] {
             let kept = middle_of_strand(west_m, middle_m);
             assert_eq!(kept, [20, 40, 90, 255], "{west_m} {middle_m}");
         }

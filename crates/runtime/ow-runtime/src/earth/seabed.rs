@@ -24,7 +24,7 @@ const RAY_DEPTH_M: (f64, f64) = (1.6, 16.0);
 const STAR_DEPTH_M: (f64, f64) = (2.5, 24.0);
 /// The sides of the squares that have at most one of each, in metres, and the share that has.
 const RAY_SQUARE_M: f64 = 17.0;
-const RAYS: f64 = 0.4;
+const RAYS: f64 = 0.25;
 const STAR_SQUARE_M: f64 = 4.5;
 const STARS: f64 = 0.22;
 /// The share of the rays that lie on the sand.
@@ -36,6 +36,8 @@ const RAY_M_S: f64 = 0.75;
 const RAY_ROUND_M: (f64, f64) = (3.0, 7.0);
 const RAY_OVER_M: f64 = 0.55;
 const RAY_RISES_M: f64 = 0.25;
+/// How far over the sand one lies, in metres.
+const LIES_OVER_M: f64 = 0.05;
 /// How often its wings beat, in beats a second, and how far their tips go up and down, as a
 /// share of its width.
 const BEATS_HZ: f64 = 0.55;
@@ -132,23 +134,35 @@ fn glide(seed: u64, seconds: f64) -> Result<(f64, f64, f64), f64> {
     ))
 }
 
-/// Adds a ray so wide whose middle is at `at`, with Y up, its wings beating at `beat` of a
-/// turn, or lying flat.
+/// How a ray holds itself.
+#[derive(Debug, Clone, Copy)]
+enum Lies {
+    /// Its wings beat, and are so many beats on.
+    Beating(f64),
+    /// It lies on sand that rises so much a metre to the east and to the north.
+    OnSand((f64, f64)),
+}
+
+/// Adds a ray so wide whose middle is at `at`, with Y up, holding itself
+/// as `lies` says.
 fn push_ray(
     mesh: &mut MeshData,
     at: Vec3,
     (wide_m, heading_rad): (f64, f64),
-    beat: Option<f64>,
+    lies: Lies,
     color: [f32; 3],
 ) {
     let (sin, cos) = heading_rad.sin_cos();
     let place = |out: f64, ahead: f64| {
-        let swing = beat.map_or(-0.02, |beat| {
-            // The beat runs from the front to the back of the wing.
-            ((beat - ahead * 0.5) * TAU).sin() * BEAT_SHARE * (out.abs() * 2.0).powi(2)
-        });
         let thick = 0.055 * (1.0 - out.abs() * 1.9).max(0.0) * (1.0 - ahead.abs());
         let (east, north) = (sin * ahead + cos * out, cos * ahead - sin * out);
+        let swing = match lies {
+            // The beat runs from the front to the back of the wing.
+            Lies::Beating(beat) => {
+                ((beat - ahead * 0.5) * TAU).sin() * BEAT_SHARE * (out.abs() * 2.0).powi(2)
+            }
+            Lies::OnSand((up_east, up_north)) => up_east * east + up_north * north,
+        };
         at + (DVec3::new(east, swing + thick, -north) * wide_m).as_vec3()
     };
     let [r, g, b] = color;
@@ -271,6 +285,23 @@ impl SeabedLife {
     }
 }
 
+/// How much the sea floor rises a metre to the east and to the north of a place, or nothing
+/// where that is not known.
+fn rises(at: Geodetic, ground_m: GroundM<'_>) -> (f64, f64) {
+    let step_rad = RAY_WIDE_M.0 / MEAN_RADIUS_M;
+    let narrow = at.latitude_rad.cos().max(0.01);
+    let rise = |north: f64, east: f64| {
+        let place = |way: f64| {
+            ground_m(
+                at.latitude_rad + north * way * step_rad,
+                at.longitude_rad + east * way * step_rad / narrow,
+            )
+        };
+        Some((place(1.0)? - place(-1.0)?) / (RAY_WIDE_M.0 * 2.0))
+    };
+    (rise(0.0, 1.0).unwrap_or(0.0), rise(1.0, 0.0).unwrap_or(0.0))
+}
+
 /// Adds a ray where it is by now. Returns whether the sea floor is known there.
 fn push_glider(
     mesh: &mut MeshData,
@@ -283,14 +314,14 @@ fn push_glider(
     let wide_m = rng.range(RAY_WIDE_M.0, RAY_WIDE_M.1);
     let color = RAY[rng.index(RAY.len())];
     let phase = rng.next_f64();
-    let (at, heading_rad, beat) = match glide(ray.seed, seconds) {
+    let (at, heading_rad, lies) = match glide(ray.seed, seconds) {
         Err(heading_rad) => (
             Geodetic {
-                height_m: ray.at.height_m + wide_m * 0.04,
+                height_m: ray.at.height_m + LIES_OVER_M,
                 ..ray.at
             },
             heading_rad,
-            None,
+            Lies::OnSand(rises(ray.at, ground_m)),
         ),
         Ok((east_m, north_m, heading_rad)) => {
             let latitude = ray.at.latitude_rad + north_m / MEAN_RADIUS_M;
@@ -305,12 +336,12 @@ fn push_glider(
             (
                 Geodetic::new(latitude, longitude, height_m),
                 heading_rad,
-                Some(beat),
+                Lies::Beating(beat),
             )
         }
     };
     let at = frame.to_local(at.to_ecef());
-    push_ray(mesh, at.as_vec3(), (wide_m, heading_rad), beat, color);
+    push_ray(mesh, at.as_vec3(), (wide_m, heading_rad), lies, color);
     true
 }
 
@@ -365,7 +396,7 @@ mod tests {
             mesh.positions.iter().map(away).fold(0.0, f32::max)
         };
         let mut ray = MeshData::default();
-        push_ray(&mut ray, Vec3::ZERO, (1.0, 0.6), Some(0.3), RAY[0]);
+        push_ray(&mut ray, Vec3::ZERO, (1.0, 0.6), Lies::Beating(0.3), RAY[0]);
         // Its tail is as long again as its body.
         assert!((0.85..0.95).contains(&far(&ray)), "{}", far(&ray));
         let mut star = MeshData::default();
