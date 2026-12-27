@@ -1,5 +1,5 @@
-//! Car parks and aprons: what they are paved with, the bays painted on them and who parks
-//! there.
+//! Car parks, aprons, runways and taxiways: what they are paved with, what is painted on them
+//! and who parks there.
 //!
 //! The map has the outline of a car park and seldom more. Its bays are laid out as they would
 //! be painted: in rows to both sides of aisles, along the lanes that lead through it if it has
@@ -49,6 +49,20 @@ const MOST_BAYS: i32 = 200;
 /// The numbers of the bays of a tile begin here, with this many for each car park.
 const FIRST_NUMBER: u32 = 1 << 20;
 const NUMBERS_EACH: u32 = 1 << 14;
+/// How high over the ground a taxiway and a runway lie and the paint on them, in metres.
+const TAXIWAY_OVER_M: (f64, f64) = (0.035, 0.065);
+const RUNWAY_OVER_M: (f64, f64) = (0.05, 0.075);
+/// How long the marks down the middle of a runway are, how far it is from one to the next, and
+/// how wide they are, in metres.
+const DASH_M: (f64, f64, f64) = (36.0, 60.0, 0.9);
+/// The bars across the end of a runway: how many to each side of its middle, how far the first
+/// is from there and one from the next, how wide and how long they are and how far from the
+/// end, in metres.
+const BARS: u32 = 6;
+const BARS_M: [f64; 5] = [2.6, 3.3, 1.75, 45.0, 6.0];
+/// How wide the line down the middle of a taxiway is, in metres.
+const TAXI_LINE_M: f64 = 0.3;
+const TAXI_YELLOW: [u8; 3] = [214, 170, 44];
 /// The paint, new and old asphalt, and concrete, as sRGB.
 const PAINT: [u8; 3] = [206, 206, 200];
 const ASPHALTS: [[u8; 3]; 3] = [[92, 92, 95], [106, 106, 107], [120, 118, 115]];
@@ -325,6 +339,67 @@ impl<'a> Laid<'a> {
         found
     }
 
+    /// What is painted on a runway or a taxiway.
+    fn marks(&self) -> Vec<[Plan; 4]> {
+        // Its middle line, from both sides.
+        let back = self.corners.iter().rev();
+        let sides = self.corners.iter().zip(back).take(self.corners.len() / 2);
+        let line: Vec<Plan> = sides
+            .map(|(a, b)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5))
+            .collect();
+        // A bar from so far along a way to so far, and so far to its left.
+        let bar = |from: Plan, along: Plan, reach_m: (f64, f64), left_m: f64, wide_m: f64| {
+            let left = left_of(along);
+            let corner = |along_m: f64, left_m: f64| {
+                (
+                    from.0 + along.0 * along_m + left.0 * left_m,
+                    from.1 + along.1 * along_m + left.1 * left_m,
+                )
+            };
+            let (low_m, high_m) = (left_m - wide_m * 0.5, left_m + wide_m * 0.5);
+            [
+                corner(reach_m.0, low_m),
+                corner(reach_m.1, low_m),
+                corner(reach_m.1, high_m),
+                corner(reach_m.0, high_m),
+            ]
+        };
+        let ways = line
+            .windows(2)
+            .filter_map(|pair| way(*pair.first()?, *pair.get(1)?).map(|on| (pair, on)))
+            .filter_map(|(pair, (along, long_m))| Some((*pair.first()?, along, long_m)));
+        match self.area.kind {
+            PavedKind::CarPark | PavedKind::Apron => Vec::new(),
+            PavedKind::Taxiway => ways
+                .map(|(from, along, long_m)| bar(from, along, (0.0, long_m), 0.0, TAXI_LINE_M))
+                .collect(),
+            PavedKind::Runway | PavedKind::RunwayEnd => {
+                let is_end = self.area.kind == PavedKind::RunwayEnd;
+                let [first_m, apart_m, wide_m, bar_m, in_m] = BARS_M;
+                let mut marks = Vec::new();
+                for (from, along, long_m) in ways {
+                    let (dash_m, next_m, dash_wide_m) = DASH_M;
+                    for dash in 0..(long_m / next_m).ceil() as u32 {
+                        // The bars are where the first mark would be.
+                        let start_m = f64::from(dash) * next_m;
+                        let reach_m = (start_m, (start_m + dash_m).min(long_m));
+                        if !is_end || dash > 0 {
+                            marks.push(bar(from, along, reach_m, 0.0, dash_wide_m));
+                        }
+                    }
+                    let reach_m = (in_m, in_m + bar_m);
+                    for number in 0..if is_end { BARS } else { 0 } {
+                        let left_m = first_m + f64::from(number) * apart_m;
+                        for left_m in [left_m, -left_m] {
+                            marks.push(bar(from, along, reach_m, left_m, wide_m));
+                        }
+                    }
+                }
+                marks
+            }
+        }
+    }
+
     /// How the ground lies: its height at the middle of the tile, and how much it rises for
     /// each metre east and north, from its corners.
     fn plane(&self) -> (f64, Plan) {
@@ -380,7 +455,9 @@ fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)
         if corners.len() < 3 {
             continue;
         }
-        if let Some(laid) = Laid::new(area, corners, &lanes) {
+        let is_car_park = area.kind == PavedKind::CarPark;
+        let lanes = if is_car_park { lanes.as_slice() } else { &[] };
+        if let Some(laid) = Laid::new(area, corners, lanes) {
             take(number, &laid, &frame);
         }
     }
@@ -454,17 +531,27 @@ pub fn paved_areas(tile: &BuiltTile) -> Vec<PavedWay> {
                 has_sides: false,
             });
         };
-        let is_car_park = laid.area.kind == PavedKind::CarPark;
-        let color = if is_car_park {
-            let seed = laid.corners.first().map_or(0.0, |c| c.0 * 7.0 + c.1 * 13.0);
-            ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())]
-        } else {
-            CONCRETE
+        let (color, over_m) = match laid.area.kind {
+            PavedKind::CarPark => {
+                let seed = laid.corners.first().map_or(0.0, |c| c.0 * 7.0 + c.1 * 13.0);
+                let color = ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())];
+                (color, PAVING_OVER_M)
+            }
+            PavedKind::Apron => (CONCRETE, PAVING_OVER_M),
+            PavedKind::Taxiway => (ASPHALTS[2], TAXIWAY_OVER_M.0),
+            PavedKind::Runway | PavedKind::RunwayEnd => (ASPHALTS[1], RUNWAY_OVER_M.0),
         };
         for piece in laid.pieces() {
-            lay(piece, color, PAVING_OVER_M);
+            lay(piece, color, over_m);
         }
-        if !is_car_park {
+        for mark in laid.marks() {
+            if laid.area.kind == PavedKind::Taxiway {
+                lay(mark, TAXI_YELLOW, TAXIWAY_OVER_M.1);
+            } else {
+                lay(mark, PAINT, RUNWAY_OVER_M.1);
+            }
+        }
+        if laid.area.kind != PavedKind::CarPark {
             return;
         }
         let clear = clear.get_or_insert_with(|| {
@@ -604,5 +691,20 @@ mod tests {
         let mut coarse = tile;
         coarse.id = coarse.id.parent().unwrap();
         assert!(paved_areas(&coarse).is_empty());
+    }
+
+    #[test]
+    fn a_runway_has_bars_at_its_end_and_a_taxiway_a_yellow_line() {
+        // 60 m long from its first side to its last.
+        let painted = |kind, paint: [u8; 3]| {
+            let mut tile = with_car_park(kind);
+            tile.areas[0].outline.rotate_left(1);
+            let paved = paved_areas(&tile);
+            paved.into_iter().filter(|way| way.color == paint).count()
+        };
+        assert_eq!(painted(PavedKind::Runway, PAINT), 1);
+        assert_eq!(painted(PavedKind::RunwayEnd, PAINT), 12);
+        assert_eq!(painted(PavedKind::Taxiway, TAXI_YELLOW), 1);
+        assert_eq!(painted(PavedKind::Apron, PAINT), 0);
     }
 }

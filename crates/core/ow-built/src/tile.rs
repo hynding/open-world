@@ -301,6 +301,13 @@ pub enum PavedKind {
     CarPark,
     /// Where aircraft stand.
     Apron,
+    /// A part of a runway. The first half of its corners is one side of it and the second half
+    /// the other, back again.
+    Runway,
+    /// The part of a runway that begins with one of its ends, with corners like that.
+    RunwayEnd,
+    /// A part of a taxiway, with corners like that.
+    Taxiway,
 }
 
 /// Paved ground that is not a road.
@@ -418,7 +425,13 @@ macro_rules! coded {
     };
 }
 
-coded!(PavedKind { CarPark = 0, Apron = 1 });
+coded!(PavedKind {
+    CarPark = 0,
+    Apron = 1,
+    Runway = 2,
+    RunwayEnd = 3,
+    Taxiway = 4,
+});
 coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3, Deck = 4 });
 coded!(RoadKind {
     Motorway = 0, Major = 1, Minor = 2, Residential = 3, Service = 4, Path = 5, Rail = 6,
