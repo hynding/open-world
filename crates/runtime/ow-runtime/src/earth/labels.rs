@@ -1,6 +1,7 @@
 //! Choosing which place names to show and where on the screen.
 
 use crate::earth::guide::ShopSign;
+use crate::earth::pins::covers;
 use ow_built::{Label, LabelKind};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
@@ -173,6 +174,23 @@ pub fn place_signs<'a>(
     widgets
 }
 
+/// Adds names that go before those already placed: whatever they would be
+/// written over is left out.
+pub(super) fn put_before(placed: &mut Vec<PlacedWidget>, first: Vec<PlacedWidget>) {
+    let taken: Vec<[f32; 4]> = first.iter().filter_map(covers).collect();
+    placed.retain(|name| {
+        covers(name).is_none_or(|[left, top, right, bottom]| {
+            !taken.iter().any(|t| {
+                left - PADDING_PX < t[2]
+                    && t[0] < right + PADDING_PX
+                    && top - PADDING_PX < t[3]
+                    && t[1] < bottom + PADDING_PX
+            })
+        })
+    });
+    placed.extend(first);
+}
+
 /// Picks the names to show for a view and places them as text widgets.
 ///
 /// Names are taken most important first and nearest first among equals; a
@@ -308,6 +326,26 @@ mod tests {
         assert!(*size_px > NAME_TEXT_FAR_PX && *size_px < NAME_TEXT_PX);
         let width = 3.0 * size_px * LETTER_WIDTH;
         assert!((widgets[0].offset_px[0] + width / 2.0 - 450.0).abs() < 12.0);
+    }
+
+    #[test]
+    fn a_districts_name_gives_way_to_a_shops_sign() {
+        let text = |text: &str, left: f32, top: f32| PlacedWidget {
+            anchor: Anchor::TopLeft,
+            offset_px: [left, top],
+            widget: Widget::Text {
+                text: text.to_owned(),
+                size_px: 20.0,
+                color: SIGN_COLOR,
+            },
+        };
+        let mut placed = vec![
+            text("Under the sign", 110.0, 105.0),
+            text("Well away", 100.0, 200.0),
+        ];
+        put_before(&mut placed, vec![text("Books", 120.0, 100.0)]);
+        let left: Vec<f32> = placed.iter().map(|name| name.offset_px[1]).collect();
+        assert_eq!(left, [200.0, 100.0], "{placed:?}");
     }
 
     #[test]

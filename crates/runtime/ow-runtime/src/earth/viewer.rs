@@ -19,6 +19,7 @@ use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
 use crate::earth::hoses::{HoseLayer, Spray};
 use crate::earth::kelp::KelpLayer;
+use crate::earth::labels::put_before;
 use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
 use crate::earth::marks::MarkLayer;
@@ -833,7 +834,7 @@ impl EarthViewer {
             };
             placed.extend(place_labels(built.labels(), view, viewport, reach));
             if self.play.is_some() && !self.map_on {
-                placed.extend(place_signs(built.signs(), view, viewport));
+                put_before(&mut placed, place_signs(built.signs(), view, viewport));
             }
         }
         if self.play.is_some() && self.labels_on && !list_open && !self.map_on {
@@ -865,7 +866,10 @@ impl EarthViewer {
                         .find(|entity| entity.id == *figure)?;
                     Some((name.as_str(), drawn.transform.translation))
                 });
-            placed.extend(place_names(others.chain(across), view, viewport));
+            put_before(
+                &mut placed,
+                place_names(others.chain(across), view, viewport),
+            );
         }
         if self.play.is_some() {
             // The top of the screen says what the player is told, has and what time
