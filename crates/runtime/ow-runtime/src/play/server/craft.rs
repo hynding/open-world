@@ -9,6 +9,7 @@
 use super::decks::{beside_the_helm, bumps_up_to_m, craft_body, is_solid};
 use super::open_ground::Room;
 use super::scooters::OnHire;
+use super::surf::thick_m;
 use super::weather::wind_of;
 use super::{Around, PlayServer, Player};
 use crate::play::lead::{
@@ -1840,6 +1841,7 @@ impl PlayServer {
         // Loose things a motorcycle or bicycle ran into, and the push
         // each is given, in kilogram metres per second in the world.
         let mut shoved: Vec<(BodyId, DVec3)> = Vec::new();
+        let (surf, surf_map) = (self.surf.rules, self.surf_map());
         // Where the boats with decks are now.
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
         for (index, unit) in self.crafts.iter_mut().enumerate() {
@@ -2137,9 +2139,16 @@ impl PlayServer {
                     else {
                         continue;
                     };
-                    let level = around
-                        .water_m(0.0, 0.0)
-                        .unwrap_or_else(|| self.config.ocean.level_m());
+                    // A breaker that comes in lifts it and lets it down.
+                    let (surf_east, surf_north) = surf_map.of(at);
+                    let (along_m, _) = surf.along_across_m(surf_east, surf_north);
+                    let deep_m = self.config.ocean.level_m() - bottom;
+                    let half_m = f64::from(thick_m(surf.face_m(deep_m))) * 0.5;
+                    let (lifted_m, rises) = surf.lifts(along_m, deep_m, half_m, seconds);
+                    let level = lifted_m
+                        + around
+                            .water_m(0.0, 0.0)
+                            .unwrap_or_else(|| self.config.ocean.level_m());
                     let from = DVec3::new(0.0, height, 0.0);
                     let faced_rad = craft.heading_rad();
                     let (boat, heel_rad, hull, draught_m) = match craft {
@@ -2233,6 +2242,8 @@ impl PlayServer {
                         seconds,
                         self.config.ocean.level_m() - bottom,
                     );
+                    let (toward_east, toward_north) = surf.toward();
+                    let (east, north) = (east + toward_east * rises, north + toward_north * rises);
                     let (sin, cos) = boat.heading_rad.sin_cos();
                     let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan();
                     let bank = -(HULL_FOLLOWS * (east * cos - north * sin)).atan();

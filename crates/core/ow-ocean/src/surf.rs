@@ -110,6 +110,23 @@ impl SurfRules {
         }
     }
 
+    /// How far a breaker lifts what floats over it, in metres, and how steeply the water
+    /// rises there, in metres a metre along the way the breakers go. The place is so far
+    /// along that way, in metres, over water of a depth in metres, and the crest reaches
+    /// `half_thick_m` metres to either side.
+    pub fn lifts(&self, along_m: f64, depth_m: f64, half_thick_m: f64, seconds: f64) -> (f64, f64) {
+        let crest_m = self.crest_along_m(self.nearest_crest(along_m, seconds), seconds);
+        let off = (along_m - crest_m) / half_thick_m.max(0.1);
+        if off.abs() >= 1.0 {
+            return (0.0, 0.0);
+        }
+        let (face_m, turn) = (self.face_m(depth_m), off * std::f64::consts::PI);
+        (
+            face_m * (0.5 + 0.5 * turn.cos()),
+            -face_m * 0.5 * turn.sin() * std::f64::consts::PI / half_thick_m.max(0.1),
+        )
+    }
+
     /// How much of a breaker over water of a depth in metres has turned to
     /// white water: none until it breaks, and all of it in half the depth it
     /// broke in.
@@ -194,6 +211,19 @@ impl Ride {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_breaker_lifts_what_floats_and_lets_it_down_again() {
+        let rules = SurfRules::default();
+        let at = |along_m: f64| rules.lifts(along_m, 1.5, 5.0, 0.0);
+        let (top_m, level) = at(0.0);
+        assert!((top_m - rules.face_m(1.5)).abs() < 1e-9 && level.abs() < 1e-9);
+        // Down ahead of the crest, up behind it, and level water beyond.
+        assert!(at(2.5).0 < top_m && at(2.5).1 < 0.0 && at(-2.5).1 > 0.0);
+        assert_eq!(at(6.0), (0.0, 0.0));
+        let steep = (at(2.501).0 - at(2.499).0) / 0.002;
+        assert!((steep - at(2.5).1).abs() < 1e-3);
+    }
 
     #[test]
     fn breakers_arrive_one_a_period_and_travel_at_their_speed() {

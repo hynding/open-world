@@ -73,7 +73,7 @@ const RIDER_UP_SHARE: f64 = 0.24;
 const BOARD_OVER_M: f64 = 0.06;
 
 /// How thick a ridge with a face of so many metres is drawn, in metres.
-fn thick_m(face_m: f64) -> f32 {
+pub(super) fn thick_m(face_m: f64) -> f32 {
     RIDGE_THICK_M + RIDGE_THICKER * face_m as f32
 }
 
