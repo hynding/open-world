@@ -2227,6 +2227,10 @@ impl ClientModule for EarthViewer {
                     &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
                 ),
             );
+            if let Some(built) = &mut self.built {
+                let wetness = weather.map_or(0.0, |now| now.wetness);
+                built.wet_streets(context.ports.render.as_mut(), wetness);
+            }
             let puddles = self.puddles.count() as f64;
             context.ports.telemetry.gauge("puddles", puddles);
         }

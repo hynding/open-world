@@ -123,6 +123,15 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 port.set_instance_transform(instance, Transform::IDENTITY),
                 "moving a despawned instance",
             )?;
+            must(
+                port.set_material_look(material, [0.2, 0.2, 0.2, 1.0], 0.3),
+                "set_material_look",
+            )?;
+            ensure_err(
+                port.set_material_look(material, [0.2, 0.2, 0.2, 1.0], f32::NAN),
+                "a roughness that is no number",
+            )?;
+            ensure_eq(port.stats().materials, 1, "materials after a new look")?;
             must(port.destroy_material(material), "destroy_material")?;
             must(port.destroy_texture(texture), "destroy_texture")?;
             must(port.destroy_mesh(mesh), "destroy_mesh")?;
@@ -151,6 +160,10 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         ensure_err(
             port.destroy_material(MaterialHandle(ghost)),
             "destroy_material",
+        )?;
+        ensure_err(
+            port.set_material_look(MaterialHandle(ghost), [1.0; 4], 1.0),
+            "set_material_look",
         )?;
         ensure_err(
             port.despawn_instance(InstanceHandle(ghost)),

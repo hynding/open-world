@@ -92,6 +92,7 @@ impl RenderPort for SharedRender {
         create_texture(&mut self, t: ow_port_render::TextureData) -> Result<ow_port_render::TextureHandle, ow_port_render::RenderError>;
         destroy_texture(&mut self, t: ow_port_render::TextureHandle) -> Result<(), ow_port_render::RenderError>;
         create_material(&mut self, m: ow_port_render::MaterialDesc) -> Result<ow_port_render::MaterialHandle, ow_port_render::RenderError>;
+        set_material_look(&mut self, m: ow_port_render::MaterialHandle, c: [f32; 4], r: f32) -> Result<(), ow_port_render::RenderError>;
         destroy_material(&mut self, m: ow_port_render::MaterialHandle) -> Result<(), ow_port_render::RenderError>;
         spawn_instance(&mut self, i: ow_port_render::InstanceDesc) -> Result<ow_port_render::InstanceHandle, ow_port_render::RenderError>;
         set_instance_transform(&mut self, i: ow_port_render::InstanceHandle, t: ow_math::Transform) -> Result<(), ow_port_render::RenderError>;

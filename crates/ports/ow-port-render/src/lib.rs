@@ -16,7 +16,7 @@ pub use scene::{
 };
 pub use surface::{
     Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Ripple, Swell, TextureData,
-    TextureFormat,
+    TextureFormat, validate_look,
 };
 
 use ow_math::{DVec3, Transform};
@@ -82,6 +82,14 @@ pub trait RenderPort: Send {
 
     /// Creates a material.
     fn create_material(&mut self, material: MaterialDesc) -> Result<MaterialHandle, RenderError>;
+    /// Gives a live material another base colour, linear red, green, blue and alpha, and
+    /// another roughness, both from 0 to 1. All that is drawn with it changes with it.
+    fn set_material_look(
+        &mut self,
+        material: MaterialHandle,
+        base_color: [f32; 4],
+        roughness: f32,
+    ) -> Result<(), RenderError>;
     /// Releases a material.
     fn destroy_material(&mut self, material: MaterialHandle) -> Result<(), RenderError>;
 

@@ -336,6 +336,19 @@ impl MaterialDesc {
     }
 }
 
+/// Fails unless a material can have this base colour, linear red, green, blue and alpha,
+/// and this roughness: each a number from 0 to 1. For adapters, before they change one.
+pub fn validate_look(base_color: [f32; 4], roughness: f32) -> Result<(), RenderError> {
+    let is_share = |number: &f32| (0.0..=1.0).contains(number);
+    if base_color.iter().all(is_share) && is_share(&roughness) {
+        Ok(())
+    } else {
+        Err(RenderError::InvalidData(
+            "the look of a material has a number that cannot be".to_owned(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

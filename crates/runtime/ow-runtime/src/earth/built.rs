@@ -38,6 +38,11 @@ pub const BUILT_LAYER: &str = "built";
 const BUILDING_ROUGHNESS: f32 = 0.9;
 /// Road surfaces are a little smoother than walls.
 const ROAD_ROUGHNESS: f32 = 0.85;
+/// The same when they are as wet as they get, how much of their colour is left then, and
+/// in how many steps they get there.
+const WET_ROAD_ROUGHNESS: f32 = 0.4;
+const WET_ROAD_SHARE: f32 = 0.6;
+const WET_STEPS: f64 = 24.0;
 /// Leaves are matt.
 const TREE_ROUGHNESS: f32 = 1.0;
 /// Roads are treated as this fraction of their distance nearer than they
@@ -221,10 +226,19 @@ pub(crate) struct BuiltContent {
     pools: Option<MaterialHandle>,
     /// Whether the street lights are on.
     lit: bool,
+    /// How wet the streets look, 0 to 1.
+    wet: f32,
     /// What the server has said is not as built; tiles are built to it.
     damage: DamageBook,
     /// The blocks that something drawn on its own stands in place of.
     cleared: Vec<Cleared>,
+}
+
+/// The base colour and the roughness of streets that are so wet, 0 to 1.
+fn road_look(wet: f32) -> ([f32; 4], f32) {
+    let bright = 1.0 + (WET_ROAD_SHARE - 1.0) * wet;
+    let roughness = ROAD_ROUGHNESS + (WET_ROAD_ROUGHNESS - ROAD_ROUGHNESS) * wet;
+    ([bright, bright, bright, 1.0], roughness)
 }
 
 /// How far into a flat top someone's feet may be and still stand on it, in
@@ -651,6 +665,7 @@ impl BuiltContent {
             Part::Buildings => Some(self.facade(render)?.0),
             _ => None,
         };
+        let road = road_look(self.wet);
         let (slot, desc) = match part {
             Part::Buildings => (
                 &mut self.buildings,
@@ -663,7 +678,8 @@ impl BuiltContent {
             Part::Roads => (
                 &mut self.roads,
                 MaterialDesc {
-                    roughness: ROAD_ROUGHNESS,
+                    base_color: road.0,
+                    roughness: road.1,
                     grain: Some(ROAD_GRAIN),
                     depth_bias_fraction: ROAD_DEPTH_BIAS_FRACTION,
                     ..MaterialDesc::default()
@@ -1421,6 +1437,22 @@ impl BuiltLayer {
         Some((id, job))
     }
 
+    /// Has the streets look as wet as `wetness` says, 0 to 1: the wetter, the darker they
+    /// are and the more they shine.
+    pub fn wet_streets(&mut self, render: &mut dyn RenderPort, wetness: f64) {
+        let wet = ((wetness.clamp(0.0, 1.0) * WET_STEPS).round() / WET_STEPS) as f32;
+        self.tiles.rework_content(|content| {
+            if content.wet == wet {
+                return;
+            }
+            content.wet = wet;
+            if let Some(roads) = content.roads {
+                let (color, roughness) = road_look(wet);
+                let _ = render.set_material_look(roads, color, roughness);
+            }
+        });
+    }
+
     /// Turns the street lights and the windows on or off, in the tiles held now and in
     /// those built later.
     pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
@@ -1733,6 +1765,13 @@ mod tests {
     use super::*;
     use ow_built::{GeoPoint, TreeKind};
     use ow_destruction::{Condition, ObjectKey};
+
+    #[test]
+    fn wet_streets_are_darker_and_shine_more() {
+        let ((dry, dry_rough), (wet, wet_rough)) = (road_look(0.0), road_look(1.0));
+        assert_eq!((dry, dry_rough), ([1.0; 4], ROAD_ROUGHNESS));
+        assert!(wet[0] < 0.7 && wet[3] >= 1.0 && wet_rough < dry_rough * 0.6);
+    }
 
     #[test]
     fn the_first_wall_or_roof_on_a_line_is_found() {

@@ -4,7 +4,7 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc, LightHandle,
     MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderCapabilities, RenderError,
-    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle,
+    RenderPort, RenderStats, SeaDesc, TextureData, TextureHandle, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -116,6 +116,21 @@ impl RenderPort for NullRender {
         let handle = MaterialHandle(self.allocate());
         self.materials.insert(handle, material);
         Ok(handle)
+    }
+
+    fn set_material_look(
+        &mut self,
+        material: MaterialHandle,
+        base_color: [f32; 4],
+        roughness: f32,
+    ) -> Result<(), RenderError> {
+        validate_look(base_color, roughness)?;
+        let desc = self
+            .materials
+            .get_mut(&material)
+            .ok_or(RenderError::UnknownHandle(material.0))?;
+        (desc.base_color, desc.roughness) = (base_color, roughness);
+        Ok(())
     }
 
     fn destroy_material(&mut self, material: MaterialHandle) -> Result<(), RenderError> {
