@@ -215,3 +215,4 @@ core crate, and any exception to the engineering standards.
 | [0258](0258-fireworks-on-two-nights-of-the-year.md) | Fireworks on 4 July and at new year, which follow from the time players share |
 | [0259](0259-rainbows-while-the-sun-gets-through.md) | A rainbow opposite the sun while it rains and part of the sky is clear |
 | [0260](0260-airliners-pass-over.md) | Airliners on ways the application gives, with lights by night and trails high up |
+| [0261](0261-people-stop-to-look.md) | People stop some way off what has happened, and some film it with their phones |

@@ -155,9 +155,11 @@ impl People {
         let looks = Looks::of(id.0)
             .in_helmet(body.mount.is_some())
             .with_guitar(plays(&body))
+            .with_phone(body.kind == StandIn::Filming)
             .under_umbrella(body.umbrella)
             .dressed_in(body.shirt);
-        let wears = |body: &Body| (body.shirt, body.mount.is_some(), plays(body), body.umbrella);
+        let holds = |body: &Body| (plays(body), body.kind == StandIn::Filming, body.umbrella);
+        let wears = |body: &Body| (body.shirt, body.mount.is_some(), holds(body));
         let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
         if dressed.is_some_and(|dressed| dressed != wears(&body)) {
             // Another shirt is another material, and a helmet, a guitar or an umbrella another part: they are
@@ -471,6 +473,8 @@ mod tests {
         assert!(swings > 0.15, "{swings}");
         show(StandIn::Person, 30);
         assert_eq!(show(StandIn::Person, 10), (alone, 0.0));
+        show(StandIn::Filming, 30);
+        assert_eq!(show(StandIn::Filming, 10), (alone + 1, 0.0));
         show(StandIn::Dancing, 30);
         let (parts, swings) = show(StandIn::Dancing, 90);
         assert!(parts == alone && swings > 0.15, "{parts} {swings}");

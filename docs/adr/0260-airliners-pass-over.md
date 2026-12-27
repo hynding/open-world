@@ -10,7 +10,8 @@ for birds and what players fly.
 ## Decision
 
 - An application gives the ways airliners take through the air: places with heights, a
-  speed, how often one comes, and whether they are so high that they leave trails.
+  speed, how often one comes, and whether they are so high that they leave trails. Without
+  any ground there are none.
 - Which times have one, and when it comes, follows from the time all players share, so that
   everybody sees the same ones. Fewer fly at night.
 - The client draws those within 45 kilometres: a hull with wings, engines and a tail in one

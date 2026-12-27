@@ -84,6 +84,9 @@ type Arm = (f32, f32, f32, f32);
 const ON_THE_FRETS: Arm = (-0.127, 0.474, 1.801, -0.37);
 const OVER_THE_STRINGS: (Arm, Arm) = ((0.286, 0.827, 1.978, 0.836), (0.072, 0.581, 1.549, 0.844));
 
+/// Each arm of someone who holds a phone up.
+const AT_A_PHONE: Arm = (1.345, 0.79, 1.259, -0.204);
+
 /// How a whole body is held: the left side first, then the right.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Pose {
@@ -431,6 +434,7 @@ impl Pose {
             StandIn::Guarding => Self::guarding(stands),
             StandIn::Strumming => stands.strumming(0.0),
             StandIn::Dancing => Self::dancing(0.0),
+            StandIn::Filming => Self::filming(),
             StandIn::Climbing => Self::climbing(0.0),
             StandIn::Struggling => Self::struggling(0.0),
             StandIn::Floating => Self::floating(),
@@ -743,6 +747,15 @@ impl Pose {
         self
     }
 
+    /// Someone who holds a phone up before their face with both hands.
+    pub(crate) fn filming() -> Self {
+        let mut pose = Self::standing();
+        for side in &mut pose.sides {
+            (side.shoulder_rad, side.out_rad, side.elbow_rad, side.in_rad) = AT_A_PHONE;
+        }
+        pose
+    }
+
     /// Someone who moves to music with their feet where they are, `turns_rad`
     /// through a sway to the right and back: the knees give twice in it, and
     /// the arms swing before them.
@@ -964,7 +977,7 @@ pub(crate) fn sits_lower_m(height_m: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mesh::STICK;
+    use super::super::mesh::{PHONE_AT, STICK};
     use super::*;
 
     #[test]
@@ -1011,6 +1024,19 @@ mod tests {
         assert!((up.y - down.y - 0.14).abs() < 0.02, "{up:?} {down:?}");
         for hand in [up, down] {
             assert!((0.05..0.2).contains(&hand.x) && (-0.27..-0.2).contains(&hand.z));
+        }
+    }
+
+    #[test]
+    fn who_films_has_a_hand_at_each_end_of_the_phone() {
+        let frames = Frames::of(&Pose::filming());
+        let (hips, trunk) = frames.at(Joint::Chest);
+        for (side, way) in [(0, -1.0), (1, 1.0)] {
+            let (elbow, turned) = frames.at(Joint::Elbow(side));
+            let hand = elbow + turned.rotate(Vec3::new(0.0, -0.31, 0.0));
+            let hand = trunk.inverse().rotate(hand - hips);
+            let end = PHONE_AT + Vec3::new(way * 0.085, -0.02, 0.0);
+            assert!((hand - end).length() < 0.03, "{hand:?} {end:?}");
         }
     }
 

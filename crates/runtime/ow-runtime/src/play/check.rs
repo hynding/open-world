@@ -84,6 +84,7 @@ mod lift;
 mod market;
 mod medics;
 mod off_road;
+mod onlookers;
 mod pass;
 mod pet;
 mod phone;
@@ -195,6 +196,7 @@ pub use lift::{LiftReport, check_lift};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
+pub use onlookers::{OnlookersReport, check_onlookers};
 pub use pass::{PassReport, check_pass};
 pub use pet::{PetReport, check_pet};
 pub use phone::{PhoneReport, check_phone};
@@ -1443,6 +1445,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Riding
                                 | StandIn::Strumming
                                 | StandIn::Dancing
+                                | StandIn::Filming
                                 | StandIn::Swimming
                                 | StandIn::Torso,
                             ..

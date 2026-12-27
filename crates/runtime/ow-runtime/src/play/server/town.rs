@@ -18,6 +18,7 @@ mod grip;
 mod knock;
 mod law;
 mod market;
+mod onlook;
 mod onward;
 mod property;
 mod race;
@@ -396,6 +397,8 @@ pub(super) struct Town {
     street: StreetRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
+    /// What has happened that people stop to look at.
+    sights: Vec<buskers::Stage>,
     /// How people run.
     running: RunRules,
     run_watch: RunWatch,
@@ -571,6 +574,7 @@ impl Town {
             regard,
             street,
             street_watch: StreetWatch::default(),
+            sights: Vec::new(),
             running,
             run_watch: RunWatch::default(),
             race_is_on: false,
@@ -876,7 +880,10 @@ impl Town {
                     let runs = if slot.races {
                         Some(self.running.race_pace_m_s(slot.id))
                     } else {
-                        self.running.runs(slot.id, who.age, on_wide_path)
+                        // Whoever is on their way to a bus is not out for a run.
+                        let is_out_for_it = on_wide_path || !riders::takes_buses(slot.id);
+                        let runs = self.running.runs(slot.id, who.age, on_wide_path);
+                        runs.filter(|_| is_out_for_it)
                     };
                     let side_m = if slot.races {
                         race::keeps_aside_m(slot.id, stretch.side_m)
@@ -1446,6 +1453,7 @@ impl PlayServer {
             // More are out at the hours when more people are, and in
             // weather that keeps fewer of them in.
             let share = share_outdoors(hour) * self.weather.outdoor_share().clamp(0.0, 1.0);
+            self.town.sights = self.sights(&players);
             self.town.set_race(turn.has_race);
             self.town.populate(
                 &players,

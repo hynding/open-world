@@ -226,6 +226,8 @@ pub enum StandIn {
     /// The arch at the start and finish of a race, over a path along Z. The size is width,
     /// height and depth; the origin is on the ground under its middle.
     RaceArch,
+    /// Someone who holds a phone up before their face to film what they look at.
+    Filming,
     /// A crack in the road that gas comes out of. Its height is what the flame's would
     /// be.
     GasLeak,
@@ -251,7 +253,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 80] = [
+    pub const ALL: [Self; 81] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -332,6 +334,7 @@ impl StandIn {
         Self::MountainLion,
         Self::Wingsuit,
         Self::RaceArch,
+        Self::Filming,
     ];
 }
 

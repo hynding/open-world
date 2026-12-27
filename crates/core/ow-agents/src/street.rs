@@ -93,6 +93,21 @@ rule_struct! {
         film_take_s: 20.0,
         /// What a player gets for it, in dollars.
         film_pays_dollars: 60.0,
+        /// 1 has people stop and watch where something has happened: a fire, water that
+        /// shoots up, somebody who is helped; 0 has nobody.
+        onlookers: 1.0,
+        /// How far off they notice it, in metres.
+        onlooks_within_m: 40.0,
+        /// The share of those who pass near that stop, from 0 to 1.
+        onlooker_share: 0.55,
+        /// The most who stand there at once.
+        onlookers_most: 9.0,
+        /// The shortest that someone looks on, in seconds.
+        onlooks_least_s: 20.0,
+        /// The longest that someone looks on, in seconds.
+        onlooks_most_s: 100.0,
+        /// The share of them who film it with their phone, from 0 to 1.
+        films_share: 0.45,
         /// The shortest that someone stays, in seconds.
         stays_least_s: 60.0,
         /// The longest that someone stays, in seconds.
@@ -200,6 +215,18 @@ impl StreetRules {
             .then(|| rng.range(least_s, self.browses_most_s.max(least_s + 1.0)))
     }
 
+    /// Whether someone with a number stops to look on at what has happened, which has
+    /// another, and if so for how long, in seconds, and whether they film it.
+    pub fn looks_on(&self, who: u64, at: u64) -> Option<(f64, bool)> {
+        let mut rng = SeededRng::new(who).fork(at);
+        if self.onlookers < 0.5 || rng.next_f64() >= self.onlooker_share {
+            return None;
+        }
+        let least_s = self.onlooks_least_s.max(0.0);
+        let for_s = rng.range(least_s, self.onlooks_most_s.max(least_s + 1.0));
+        Some((for_s, rng.next_f64() < self.films_share))
+    }
+
     /// What one coin is worth, in cents.
     pub fn tip_cents(&self) -> i64 {
         (self.tip_dollars.max(0.0) * 100.0).round() as i64
@@ -269,6 +296,23 @@ mod tests {
         assert!(!rules.film_is_shot(20_080.0 * 24.0 + 20.0, 1.0));
         assert!(!rules.film_is_shot(20_080.0 * 24.0 + 10.0, 0.1));
         assert_eq!(rules.film_pay_cents(), 6_000);
+    }
+
+    #[test]
+    fn some_look_on_and_some_of_those_film() {
+        let rules = StreetRules::default();
+        let on: Vec<(f64, bool)> = (0..4_000)
+            .filter_map(|who| rules.looks_on(who, 11))
+            .collect();
+        let share = on.len() as f64 / 4_000.0;
+        assert!((share - rules.onlooker_share).abs() < 0.04, "{share}");
+        let films = on.iter().filter(|(_, films)| *films).count() as f64 / on.len() as f64;
+        assert!((films - rules.films_share).abs() < 0.05, "{films}");
+        let none = StreetRules {
+            onlookers: 0.0,
+            ..rules
+        };
+        assert!((0..100).all(|who| none.looks_on(who, 11).is_none()));
     }
 
     #[test]

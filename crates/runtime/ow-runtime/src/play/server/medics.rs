@@ -131,6 +131,13 @@ impl Medics {
     }
 }
 
+impl Medics {
+    /// Whoever lies there and waits for help: their number, and where.
+    pub(super) fn lies(&self) -> impl Iterator<Item = (u64, Geodetic)> {
+        self.call.iter().map(|call| (call.who, call.place))
+    }
+}
+
 impl Medic {
     /// Goes towards a place over the ground for `dt` seconds. Returns whether
     /// they are there.

@@ -462,6 +462,15 @@ impl Traffic {
         })
     }
 
+    /// Those who have come to help and stand where they are wanted: the number of each and
+    /// its place.
+    pub(in crate::play::server) fn at_errands(&self) -> impl Iterator<Item = (u64, Geodetic)> {
+        self.cars
+            .iter()
+            .filter(|car| car.is_at_errand() && car.wreck_s.is_none())
+            .map(|car| (car.id, car.place))
+    }
+
     /// Has the responder of a number stay where it is, as near as it can get.
     pub(in crate::play::server) fn halt_responder(&mut self, id: u64) {
         let of_id = self.cars.iter_mut().find(|car| car.id == id);

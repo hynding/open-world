@@ -103,6 +103,7 @@ pub(crate) struct Looks {
     long_hair: bool,
     helmet: bool,
     guitar: bool,
+    phone: bool,
     /// Which umbrella they own, and whether it is up.
     umbrella: u8,
     is_under_umbrella: bool,
@@ -144,6 +145,7 @@ impl Looks {
             long_hair,
             helmet: false,
             guitar: false,
+            phone: false,
             umbrella: pick(UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN)) as u8,
             is_under_umbrella: false,
             shorts: pick(SHORTS_ONE_IN) == 0,
@@ -197,6 +199,11 @@ impl Looks {
     /// The same person with a guitar, or without.
     pub(crate) fn with_guitar(self, guitar: bool) -> Self {
         Self { guitar, ..self }
+    }
+
+    /// The same person with a phone held up, or without.
+    pub(crate) fn with_phone(self, phone: bool) -> Self {
+        Self { phone, ..self }
     }
 
     /// Whether they have an umbrella with them.
@@ -282,6 +289,7 @@ pub(crate) enum Part {
     Shades,
     Beard,
     Guitar,
+    Phone,
     Umbrella,
 }
 
@@ -294,7 +302,7 @@ impl Part {
             Self::Head | Self::Forearm | Self::Hand | Self::Knee | Self::BareShin => Cloth::Skin,
             Self::Hair | Self::LongHair | Self::Beard => Cloth::Hair,
             Self::Helmet | Self::Cap => Cloth::Helmet,
-            Self::Guitar | Self::Shades => Cloth::Own,
+            Self::Guitar | Self::Phone | Self::Shades => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
         }
     }
@@ -330,6 +338,7 @@ impl Part {
         .chain((looks.shades && on_head).then_some((Self::Shades, Joint::Neck)))
         .chain((looks.beard && on_head).then_some((Self::Beard, Joint::Neck)))
         .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
+        .chain(looks.phone.then_some((Self::Phone, Joint::Chest)))
         .chain(
             looks
                 .is_under_umbrella
@@ -548,6 +557,7 @@ impl Part {
             ),
             Self::Shoe => push_shoe(&mut mesh),
             Self::Guitar => push_guitar(&mut mesh),
+            Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
             Self::Shin => {
                 push_tube(
@@ -624,6 +634,24 @@ fn push_disc(mesh: &mut MeshData, middle: Vec3, half: Vec3, rim: [f32; 4], face:
 }
 
 /// A guitar with its neck to the left and its strings ahead.
+/// Where the middle of a phone is that is held up, from between the hips, in metres, how
+/// large it is on its side, and what it and its picture look like.
+pub(crate) const PHONE_AT: Vec3 = Vec3::new(0.0, 0.7, -0.44);
+const PHONE_M: Vec3 = Vec3::new(0.155, 0.075, 0.009);
+const PHONE: [f32; 4] = [0.015, 0.015, 0.018, 1.0];
+const PICTURE: [f32; 4] = [0.5, 0.66, 0.85, 1.0];
+
+fn push_phone(mesh: &mut MeshData) {
+    let mut own = MeshData::default();
+    push_box(&mut own, PHONE_AT, PHONE_M, PHONE);
+    // The side with the picture is towards the face.
+    let picture = Vec3::new(PHONE_M.x * 0.92, PHONE_M.y * 0.88, 0.002);
+    let ahead = Vec3::new(0.0, 0.0, PHONE_M.z * 0.5);
+    push_box(&mut own, PHONE_AT + ahead, picture, PICTURE);
+    own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    add(mesh, &own, (Vec3::ZERO, Quat::IDENTITY), Vec3::ONE, WHITE);
+}
+
 fn push_guitar(mesh: &mut MeshData) {
     let mut own = MeshData::default();
     // The larger and the smaller half of its box, and the hole.
@@ -1101,7 +1129,13 @@ mod tests {
 
     #[test]
     fn every_part_is_whole_and_faces_outwards() {
-        for (part, _) in Part::all(Looks::of(1).with_guitar(true).under_umbrella(true)).chain(
+        for (part, _) in Part::all(
+            Looks::of(1)
+                .with_guitar(true)
+                .with_phone(true)
+                .under_umbrella(true),
+        )
+        .chain(
             [
                 Part::Hair,
                 Part::LongHair,

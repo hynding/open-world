@@ -255,6 +255,8 @@ impl Person {
             StandIn::Strumming
         } else if self.dances() {
             StandIn::Dancing
+        } else if self.films() {
+            StandIn::Filming
         } else if self.sits() {
             StandIn::Sitting
         } else {

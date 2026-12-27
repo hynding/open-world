@@ -1722,7 +1722,12 @@ impl EarthViewer {
         let trails = light
             .sun_color
             .map(|part| (0.35 + 0.65 * part) * day as f32);
-        let routes: &[AirRoute] = if self.under_sea_m.is_none() {
+        // Without any ground there is no city for them to fly to.
+        let has_ground = self
+            .terrain
+            .as_ref()
+            .is_some_and(|terrain| terrain.stats().shown > 0);
+        let routes: &[AirRoute] = if has_ground && self.under_sea_m.is_none() {
             &self.config.air_routes
         } else {
             &[]

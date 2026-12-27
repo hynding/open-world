@@ -7,6 +7,7 @@
 //! and stand before them for a while, and some of these leave a coin.
 
 use super::super::traffic::PATH_WITHIN_M;
+use super::onlook;
 use super::riders::nearest_path;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M, ShopUnit, Stretch, Town, apart,
@@ -98,6 +99,8 @@ pub(super) enum Music {
         /// What they leave as they go, in cents.
         leaves_cents: i64,
         kind: StageKind,
+        /// Whether they film it with their phone.
+        films: bool,
     },
     /// Going back to the path they walk along.
     Leaves,
@@ -114,6 +117,8 @@ pub(super) enum StageKind {
     Concert,
     /// A film crew at work.
     Film,
+    /// Something that has happened, and how far off people stay, in metres.
+    Sight(u8),
 }
 
 /// Someone who plays, a stall or a band: what people stop for.
@@ -133,6 +138,7 @@ impl Stage {
             StageKind::Guitar => LISTENS_AT.len(),
             StageKind::Stall => STANDS_AT.len(),
             StageKind::Concert | StageKind::Film => CROWD_ROWS * CROWD_ACROSS,
+            StageKind::Sight(_) => onlook::ROUND * onlook::ROWS,
         }
     }
 
@@ -143,6 +149,7 @@ impl Stage {
             StageKind::Guitar => &LISTENS_AT,
             StageKind::Stall => &STANDS_AT,
             StageKind::Concert | StageKind::Film => return in_the_crowd(place),
+            StageKind::Sight(off_m) => return onlook::round_it(place, off_m),
         };
         known.get(place).copied().unwrap_or((0.0, 2.0))
     }
@@ -190,6 +197,7 @@ impl Music {
             left_s,
             leaves_cents,
             kind: stage.kind,
+            films: false,
         }
     }
 }
@@ -230,6 +238,12 @@ pub struct StreetWatch {
     pub watching: usize,
     /// How many times a player was in the scene to its end.
     pub extras: u32,
+    /// How many people look on now where something has happened, or are on their way.
+    pub onlookers: usize,
+    /// How many of them hold a phone up to film it.
+    pub filming: usize,
+    /// How many times someone has stopped to look on.
+    pub looked_on: u32,
 }
 
 /// A moment on the streets, as it matters to whoever plays there.
@@ -280,6 +294,14 @@ impl Person {
             self.music,
             Some(Music::Stops { kind: StageKind::Concert, at, .. })
                 if apart(self.place, at).0 < THERE_M
+        )
+    }
+
+    /// Whether they stand there and film something with their phone.
+    pub(super) fn films(&self) -> bool {
+        matches!(
+            self.music,
+            Some(Music::Stops { films: true, at, .. }) if apart(self.place, at).0 < THERE_M
         )
     }
 
@@ -448,6 +470,7 @@ impl Town {
         let mut stages: Vec<Stage> = self.stalls_out().collect();
         self.street_watch.stalls = stages.len();
         stages.extend(self.concerts_on());
+        stages.extend(self.sights.iter().copied());
         let playing = self.people.iter().filter(|person| person.plays());
         stages.extend(playing.map(|person| Stage {
             id: person.id,
@@ -525,6 +548,7 @@ impl Town {
                             StageKind::Guitar => rules.gathers_within_m,
                             StageKind::Stall => SEES_WITHIN_M,
                             StageKind::Concert | StageKind::Film => HEARS_WITHIN_M,
+                            StageKind::Sight(_) => rules.onlooks_within_m,
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
@@ -534,7 +558,13 @@ impl Town {
                         continue;
                     };
                     person.heard = Some(stage.id);
+                    let mut films = false;
                     let stops = match stage.kind {
+                        StageKind::Sight(_) => {
+                            let looks_on = rules.looks_on(person.id, stage.id);
+                            films = looks_on.is_some_and(|(_, films)| films);
+                            looks_on.map(|(for_s, _)| (for_s, 0))
+                        }
                         StageKind::Guitar => rules.listens(person.id, stage.id),
                         StageKind::Stall => {
                             rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
@@ -547,23 +577,40 @@ impl Town {
                         continue;
                     };
                     let there = taken.iter().filter(|(to, _)| *to == stage.id).count();
-                    if stage.kind == StageKind::Guitar && there as f64 >= rules.listeners_most {
+                    let most = match stage.kind {
+                        StageKind::Guitar => rules.listeners_most,
+                        StageKind::Sight(_) => rules.onlookers_most,
+                        _ => f64::INFINITY,
+                    };
+                    if there as f64 >= most {
                         continue;
                     }
-                    let spot = (0..stage.places())
+                    let mut spots: Vec<(usize, (Geodetic, f64))> = (0..stage.places())
                         .filter(|place| !taken.contains(&(stage.id, *place)))
                         .map(|place| (place, stage.spot(place)))
-                        .find(|(_, (at, _))| {
-                            // Nobody crosses a road for it.
-                            let halfway = midway(here, *at);
-                            [halfway, *at].iter().all(|at| !is_on_road(stretches, *at))
-                                && !is_in_building(ground, *at)
+                        .collect();
+                    if matches!(stage.kind, StageKind::Sight(_)) {
+                        // They stay on the side they come from.
+                        spots.sort_by(|(_, (a, _)), (_, (b, _))| {
+                            apart(here, *a).0.total_cmp(&apart(here, *b).0)
                         });
+                    }
+                    let spot = spots.into_iter().find(|(_, (at, _))| {
+                        // Nobody crosses a road for it.
+                        let halfway = midway(here, *at);
+                        [halfway, *at].iter().all(|at| !is_on_road(stretches, *at))
+                            && !is_in_building(ground, *at)
+                    });
                     if let Some((place, spot)) = spot {
                         taken.push((stage.id, place));
                         self.street_watch.browsed += u32::from(stage.kind == StageKind::Stall);
                         self.street_watch.joined += u32::from(stage.kind == StageKind::Concert);
+                        self.street_watch.looked_on +=
+                            u32::from(matches!(stage.kind, StageKind::Sight(_)));
                         person.music = Some(Music::stops(stage, place, spot, for_s, leaves_cents));
+                        if let Some(Music::Stops { films: held_up, .. }) = &mut person.music {
+                            *held_up = films;
+                        }
                     }
                 }
             }
@@ -578,6 +625,18 @@ impl Town {
         self.street_watch.browsing = stops_at(StageKind::Stall);
         self.street_watch.crowd = stops_at(StageKind::Concert);
         self.street_watch.watching = stops_at(StageKind::Film);
+        let looks_on = |person: &&Person| {
+            matches!(
+                person.music,
+                Some(Music::Stops {
+                    kind: StageKind::Sight(_),
+                    ..
+                })
+            )
+        };
+        self.street_watch.onlookers = self.people.iter().filter(looks_on).count();
+        let films = self.people.iter().filter(|person| person.films()).count();
+        self.street_watch.filming = films;
         let plays = self.people.iter().filter(|person| person.plays()).count();
         self.street_watch.playing = plays;
     }

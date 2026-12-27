@@ -124,6 +124,7 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::Sitting
         | StandIn::Kneeling
         | StandIn::Dancing
+        | StandIn::Filming
         | StandIn::Strumming
         | StandIn::Hosing
         | StandIn::Jetpacker

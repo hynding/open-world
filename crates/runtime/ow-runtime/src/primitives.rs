@@ -774,6 +774,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Riding
         | StandIn::Strumming
         | StandIn::Dancing
+        | StandIn::Filming
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::OnLadder
@@ -782,7 +783,9 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Kneeling
         | StandIn::Hosing
         | StandIn::Swimming => {
-            let looks = looks.with_guitar(kind == StandIn::Strumming);
+            let looks = looks
+                .with_guitar(kind == StandIn::Strumming)
+                .with_phone(kind == StandIn::Filming);
             let mut pose = Pose::of(kind);
             if looks.is_under_umbrella() {
                 pose = pose.under_umbrella();
@@ -1347,6 +1350,7 @@ mod figure_tests {
             (StandIn::RaceArch, Vec3::new(7.2, 4.4, 1.0), 0.0, 1.0),
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Filming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stone, Vec3::new(1.2, 0.9, 1.0), 0.45, 1.0),
             (StandIn::Cone, Vec3::new(0.38, 0.74, 0.38), 0.37, 1.0),
             (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),

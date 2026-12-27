@@ -85,10 +85,15 @@ pub struct RiderWatch {
     pub got_off: u32,
 }
 
+/// Whether the person of a number is somebody who takes the bus.
+pub(super) fn takes_buses(id: u64) -> bool {
+    (id >> 8).is_multiple_of(RIDERS_ONE_IN)
+}
+
 impl Person {
     /// Whether they are somebody who takes the bus.
     fn takes_buses(&self) -> bool {
-        (self.id >> 8).is_multiple_of(RIDERS_ONE_IN)
+        takes_buses(self.id)
     }
 
     /// Goes straight toward a place for `dt` seconds. Returns whether they
