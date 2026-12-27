@@ -190,3 +190,4 @@ core crate, and any exception to the engineering standards.
 | [0233](0233-the-body-takes-heat-and-cold.md) | The body takes heat and cold, and it costs only breath |
 | [0234](0234-clouds-shade-the-land-through-the-sun.md) | Clouds shade the land through a picture the sun shines through |
 | [0235](0235-breaking-waves-make-rip-currents.md) | Breaking waves make currents along and out from the beach |
+| [0236](0236-a-camera-beside-the-way.md) | A camera beside the way films vehicles |

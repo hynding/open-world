@@ -19,6 +19,9 @@ pub enum CameraKind {
     ThirdPerson,
     /// At the eyes.
     FirstPerson,
+    /// Beside the way of a vehicle, filming it as it goes by. The rig sits
+    /// behind it, for when there is nowhere to stand.
+    Film,
 }
 
 /// A camera that follows a point and is turned by the player.
@@ -72,11 +75,12 @@ impl CameraRig {
         }
     }
 
-    /// Switches between the two kinds.
-    pub fn toggle(&mut self) {
+    /// Goes on to the next kind. Only a vehicle is filmed.
+    pub fn toggle(&mut self, in_vehicle: bool) {
         self.kind = match self.kind {
             CameraKind::ThirdPerson => CameraKind::FirstPerson,
-            CameraKind::FirstPerson => CameraKind::ThirdPerson,
+            CameraKind::FirstPerson if in_vehicle => CameraKind::Film,
+            CameraKind::FirstPerson | CameraKind::Film => CameraKind::ThirdPerson,
         };
     }
 
@@ -96,11 +100,11 @@ impl CameraRig {
         let forward = self.forward();
         let mut eye = match self.kind {
             CameraKind::FirstPerson => focus,
-            CameraKind::ThirdPerson => {
+            CameraKind::ThirdPerson | CameraKind::Film => {
                 focus + DVec3::new(0.0, SHOULDER_LIFT_M, 0.0) - forward * self.distance_m
             }
         };
-        if self.kind == CameraKind::ThirdPerson
+        if self.kind != CameraKind::FirstPerson
             && let Some(ground) = world.ground(eye.x, eye.z, focus.y + self.distance_m)
         {
             eye.y = eye.y.max(ground.height_m + GROUND_CLEARANCE_M);
@@ -158,7 +162,7 @@ mod tests {
     #[test]
     fn first_person_is_at_the_eyes_and_looking_is_limited() {
         let mut rig = CameraRig::new(1.0);
-        rig.toggle();
+        rig.toggle(false);
         let focus = DVec3::new(3.0, 1.7, 4.0);
         assert_eq!(rig.view(focus, &Hill).eye, focus);
         rig.look(0.0, 10.0);
@@ -167,7 +171,14 @@ mod tests {
         assert_eq!(rig.heading_rad, 1.0);
         rig.zoom(0.0001);
         assert_eq!(rig.distance_m, DISTANCE_RANGE_M.0);
-        rig.toggle();
+        rig.toggle(false);
+        assert_eq!(rig.kind, CameraKind::ThirdPerson);
+        // In a vehicle it is filmed from outside as well.
+        rig.toggle(true);
+        rig.toggle(true);
+        assert_eq!(rig.kind, CameraKind::Film);
+        assert!(rig.view(focus, &Hill).eye.y > focus.y);
+        rig.toggle(true);
         assert_eq!(rig.kind, CameraKind::ThirdPerson);
     }
 }

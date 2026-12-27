@@ -11,6 +11,7 @@ pub mod check;
 mod client;
 mod course;
 mod echo;
+mod film;
 mod ground;
 mod hud;
 pub(crate) mod lead;

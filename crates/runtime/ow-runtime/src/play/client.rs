@@ -1,6 +1,7 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
+use super::film::Film;
 use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
@@ -164,6 +165,10 @@ struct Held {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayControls {
     rig: CameraRig,
+    /// The camera beside the way of a vehicle.
+    film: Film,
+    /// Whether the player was in a vehicle when the camera was last placed.
+    in_vehicle: bool,
     /// How much of its distance walls leave the camera, 0 to 1.
     drawn_out: f64,
     /// The heading of what carried the player when last told, in radians.
@@ -213,6 +218,8 @@ impl PlayControls {
     pub fn new(heading_rad: f64) -> Self {
         Self {
             rig: CameraRig::new(heading_rad),
+            film: Film::default(),
+            in_vehicle: false,
             drawn_out: 1.0,
             carried_rad: None,
             held: Held::default(),
@@ -414,7 +421,7 @@ impl PlayControls {
                         Key::B => self.held.talk = pressed,
                         Key::E if pressed => self.use_presses = self.use_presses.wrapping_add(1),
                         Key::F9 if pressed => self.save_asked = true,
-                        Key::V if pressed => self.rig.toggle(),
+                        Key::V if pressed => self.rig.toggle(self.in_vehicle),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
                         Key::N if pressed => {
                             self.phone_presses = self.phone_presses.wrapping_add(1);
@@ -524,6 +531,20 @@ impl PlayControls {
         } else {
             PERSON_FOCUS_M
         };
+        // There is no way to stand beside in a shaft or in a hall.
+        self.in_vehicle = driving
+            && !matches!(
+                activity,
+                PlayerActivity::OnLift | PlayerActivity::OnCarousel
+            );
+        if self.rig.kind == CameraKind::Film && self.in_vehicle {
+            let ahead = (followed.rotation * -Vec3::Z).as_dvec3();
+            if let Some(view) = self.film.view(at, ahead, room) {
+                return view;
+            }
+        } else {
+            self.film.stop();
+        }
         let frame = LocalFrame::at(Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0));
         let world = FollowGround {
             frame,
