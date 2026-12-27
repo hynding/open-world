@@ -66,9 +66,16 @@ const BEFORE_SUN_ROUND: usize = 64;
 /// How many corners each ring has.
 const ROUND: usize = 32;
 /// The faintest stars that are seen on a clear night over the lights of a city,
-/// as a magnitude, and from above the air.
-const CITY_LIMIT: f64 = 4.7;
-const SPACE_LIMIT: f64 = 5.6;
+/// as a magnitude, where there are no lights, and from above the air.
+const CITY_LIMIT: f64 = 4.5;
+const DARK_LIMIT: f64 = 6.0;
+const SPACE_LIMIT: f64 = 6.1;
+/// The light of a city's lamps on the air over it, along the horizon, as linear
+/// red, green and blue on screen; how fast it fades with the sine of the height;
+/// and how many times as bright a full cover of cloud makes it.
+const TOWN_GLOW: [f32; 3] = [0.050, 0.032, 0.015];
+const TOWN_GLOW_FADES: f64 = 4.0;
+const TOWN_GLOW_ON_CLOUD: f64 = 2.5;
 /// The faintest seen by day, which no star is brighter than.
 const DAY_LIMIT: f64 = -7.0;
 /// How far above the horizon the sun is when the sky begins to darken for the
@@ -136,6 +143,8 @@ struct SkyFor {
     up: DVec3,
     cloud: f64,
     air: f64,
+    /// How brightly a town lights the air, 0 to 1.
+    town: f64,
 }
 
 impl SkyFor {
@@ -151,6 +160,7 @@ impl SkyFor {
             && self.up.distance(other.up) < SKY_TURNS_RAD
             && (self.cloud - other.cloud).abs() < 0.02
             && (self.air - other.air).abs() < 0.01
+            && (self.town - other.town).abs() < 0.04
     }
 }
 
@@ -175,6 +185,8 @@ pub(crate) struct Looks {
     pub pixel_rad: f64,
     /// The share of the sky that is under cloud, from the ground.
     pub cloud: f64,
+    /// How much light the lamps of a town give around the eye, 0 to 1.
+    pub town: f64,
     /// Whether the eye is under the sea, from where nothing of it is seen.
     pub is_under_sea: bool,
 }
@@ -215,15 +227,15 @@ fn in_air(height_m: f64) -> f64 {
 }
 
 /// The faintest star that is seen, as a magnitude.
-fn faintest(light: &SkyLight, lit_moon: f64, height_m: f64, cloud: f64) -> f64 {
+fn faintest(light: &SkyLight, lit_moon: f64, height_m: f64, (cloud, town): (f64, f64)) -> f64 {
     let day = smoothstep(
         STARS_BETWEEN_RAD.0,
         STARS_BETWEEN_RAD.1,
         light.sun_elevation_rad,
     ) * light.day_kept();
-    let below = CITY_LIMIT + (DAY_LIMIT - CITY_LIMIT) * day
-        - MOON_TAKES * lit_moon.powi(2)
-        - CLOUD_TAKES * cloud;
+    let night = DARK_LIMIT + (CITY_LIMIT - DARK_LIMIT) * town.clamp(0.0, 1.0);
+    let below =
+        night + (DAY_LIMIT - night) * day - MOON_TAKES * lit_moon.powi(2) - CLOUD_TAKES * cloud;
     let air = in_air(height_m);
     SPACE_LIMIT + (below - SPACE_LIMIT) * air
 }
@@ -280,6 +292,19 @@ fn push_rings(
     }
 }
 
+/// What the lamps of a town add to the sky at a height, given as its sine, as linear
+/// red, green and blue on screen.
+fn town_glow(sky: &SkyFor, height: f64) -> [f32; 3] {
+    let day = smoothstep(
+        STARS_BETWEEN_RAD.0,
+        STARS_BETWEEN_RAD.1,
+        sky.light.sun_elevation_rad,
+    );
+    let cloud = 1.0 + (TOWN_GLOW_ON_CLOUD - 1.0) * sky.cloud;
+    let share = sky.town * (1.0 - day) * cloud * (-height.max(0.0) * TOWN_GLOW_FADES).exp();
+    TOWN_GLOW.map(|channel| channel * share as f32)
+}
+
 /// The sky itself, on a sphere of 1 m round the eye.
 fn sky_mesh(sky: &SkyFor) -> MeshData {
     let mut mesh = MeshData::default();
@@ -296,10 +321,12 @@ fn sky_mesh(sky: &SkyFor) -> MeshData {
             _ => SKY_FROM + (1.0 - SKY_FROM) * share.powf(1.6),
         };
         let out = (1.0 - height * height).max(0.0).sqrt();
+        let glow = town_glow(sky, height);
         for corner in 0..SKY_ROUND {
             let turn = corner as f64 / SKY_ROUND as f64 * std::f64::consts::TAU;
             let toward = east * (turn.sin() * out) + north * (turn.cos() * out) + sky.up * height;
-            let [red, green, blue] = sky.light.sky_toward(toward, sky.up, 1.0 - sky.cloud);
+            let clear = sky.light.sky_toward(toward, sky.up, 1.0 - sky.cloud);
+            let [red, green, blue] = std::array::from_fn(|at| clear[at] + glow[at]);
             let toward = toward.as_vec3();
             push_vertex(
                 &mut mesh,
@@ -579,6 +606,7 @@ impl HeavensLayer {
             up: place.up(),
             cloud,
             air,
+            town: looks.town,
         };
         let behind = Transform {
             scale: Vec3::ONE * (looks.far_m * SKY_AT_SHARE) as f32,
@@ -670,7 +698,7 @@ impl HeavensLayer {
         let lit_moon = moon.lit_share * (1.0 - earth_shade(moon.position, time));
         let now = For {
             turned_rad: greenwich_rad(time),
-            limit: faintest(light, lit_moon, place.height_m, cloud),
+            limit: faintest(light, lit_moon, place.height_m, (cloud, looks.town)),
             pixel_rad: looks.pixel_rad,
             eye: looks.eye,
         };
@@ -748,6 +776,7 @@ mod tests {
             far_m: 100_000.0,
             pixel_rad: 0.0015,
             cloud: 0.0,
+            town: 1.0,
             is_under_sea: false,
         }
     }
@@ -798,7 +827,7 @@ mod tests {
         assert_eq!(glows, CORONA.len() * BEFORE_SUN_ROUND);
         assert!(mesh.colors.last().is_some_and(|c| c[2] < 0.3 && c[3] > 0.9));
         // The stars come out.
-        assert!(faintest(&light, 0.0, 150.0, 0.0) > 0.0);
+        assert!(faintest(&light, 0.0, 150.0, (0.0, 1.0)) > 0.0);
 
         let time = WorldTime::from_utc(2025, 3, 14, 6, 59, 0.0);
         let eye = looks(30.0).eye;
@@ -809,6 +838,33 @@ mod tests {
         };
         assert!(red(time) > 4.0);
         assert!(red(time.plus_seconds(4.0 * 3_600.0)) < 1.3);
+    }
+
+    #[test]
+    fn the_stars_come_out_and_the_sky_darkens_where_no_lamps_burn() {
+        let time = WorldTime::from_utc(2024, 9, 3, 8, 0, 0.0);
+        let light = sky_light(time, looks(30.0).eye);
+        let seen = |town: f64| {
+            let limit = faintest(&light, 0.0, 30.0, (0.0, town));
+            ow_sky::stars()
+                .iter()
+                .filter(|star| star.magnitude < limit)
+                .count()
+        };
+        assert!(seen(0.0) > 3 * seen(1.0), "{} {}", seen(0.0), seen(1.0));
+        let horizon = |town: f64, cloud: f64| {
+            let place = Geodetic::from_ecef(looks(30.0).eye);
+            let sky = SkyFor {
+                light,
+                up: place.up(),
+                cloud,
+                air: 1.0,
+                town,
+            };
+            town_glow(&sky, 0.05)[0]
+        };
+        assert_eq!(horizon(0.0, 1.0), 0.0);
+        assert!(horizon(1.0, 0.0) > 0.03 && horizon(1.0, 1.0) > 2.0 * horizon(1.0, 0.0));
     }
 
     #[test]

@@ -76,6 +76,12 @@ const STAGE_REACH_M: f32 = 18.0;
 /// How far the eye moves before the nearest lamps are looked for again,
 /// in metres.
 const LOOK_AGAIN_M: f64 = 2.0;
+/// How far around the eye the lamps are counted that light the sky, in metres, and how
+/// many there are in the middle of a town.
+const LIGHT_SKY_WITHIN_M: f64 = 900.0;
+const TOWN_LAMPS: usize = 160;
+/// How long the eye takes to see most of a change of them in the sky, in seconds.
+const SKY_DARKENS_S: f64 = 4.0;
 /// How often they are looked for when the eye stays, in frames: tiles
 /// arrive and lamps come down meanwhile.
 const LOOK_EVERY_FRAMES: u32 = 30;
@@ -96,6 +102,10 @@ pub(crate) struct StreetLamps {
     frames: u32,
     on: bool,
     power: bool,
+    /// How many lamps of the streets burn around the eye, as a share of what there are
+    /// in the middle of a town, and the same as the sky shows it.
+    burning: f64,
+    town: f64,
     /// How far the eye has opened indoors, in stops, once it has looked.
     opened: Option<f32>,
     /// How long it takes most of the way there and back, in seconds.
@@ -218,6 +228,12 @@ impl StreetLamps {
             let both = ROOM_COLOR[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
             both / times.max(f32::MIN_POSITIVE)
         });
+        let burning = if on {
+            built.lamps_near(eye, LIGHT_SKY_WITHIN_M, TOWN_LAMPS).len()
+        } else {
+            0
+        };
+        self.burning = burning as f64 / TOWN_LAMPS as f64;
         let halls = landmarks
             .room_lights_near(eye, HALLS_WITHIN_M, HALL_LIGHTS)
             .into_iter()
@@ -266,6 +282,14 @@ impl StreetLamps {
             .chain(lamps.into_iter().map(light_at))
             .collect();
         self.place(render, &lights);
+    }
+
+    /// How much light the lamps of the streets give the sky, 0 to 1, `seconds` after the
+    /// last time.
+    pub(crate) fn lights_the_sky(&mut self, seconds: f64) -> f64 {
+        let step = 1.0 - (-seconds.max(0.0) / SKY_DARKENS_S).exp();
+        self.town += (self.burning - self.town) * step;
+        self.town
     }
 
     /// How far an eye with that over it has opened after `seconds` more, in

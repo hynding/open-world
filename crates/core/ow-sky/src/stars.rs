@@ -22,10 +22,10 @@ pub struct Star {
 
 /// The magnitude from which on the stars are made up, and the faintest made.
 const MADE_UP_FROM: f64 = 3.4;
-const FAINTEST: f64 = 5.6;
+const FAINTEST: f64 = 6.1;
 /// How many made-up stars there are. The whole sky has about this many between
 /// those magnitudes.
-const MADE_UP: usize = 2_600;
+const MADE_UP: usize = 4_500;
 /// How many times more there are for each magnitude fainter.
 const MORE_PER_MAGNITUDE: f64 = 3.0;
 /// The north pole of the Milky Way: its right ascension and declination, in
