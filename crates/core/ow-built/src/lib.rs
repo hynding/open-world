@@ -34,6 +34,7 @@ mod tile;
 mod tree;
 mod trim;
 mod works;
+mod worn;
 
 pub use approach::{PavedWay, add_porches, paved_ways};
 pub use barrier::{
