@@ -9,7 +9,7 @@ use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
 };
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
-use crate::tile::{Building, BuiltTile, Roof};
+use crate::tile::{Building, BuiltTile, Road, RoadKind, RoadPoint, Roof};
 use ow_math::polygon::{holds_origin, signed_area_m2};
 
 /// How far a trim stands out from the wall and how high it is, in metres.
@@ -58,6 +58,9 @@ const BALCONY_CLEAR_M: f64 = 2.5;
 /// Buildings whose first corner is further than this are not in the way, in
 /// metres.
 const NEIGHBOUR_M: f64 = 90.0;
+/// How near a street comes to a block of flats, in metres. A block with none
+/// about, such as one in the sea, is no place where anybody lives.
+const STREET_WITHIN_M: f64 = 60.0;
 /// What rails are made of when they are not of the wall's own stucco, as
 /// sRGB.
 const RAILS: [[u8; 3]; 2] = [[226, 222, 212], METAL];
@@ -68,6 +71,14 @@ fn outward(from: Plan, to: Plan) -> Option<(Plan, f64)> {
     let way = (to.0 - from.0, to.1 - from.1);
     let length_m = way.0.hypot(way.1);
     (length_m > 1e-3).then(|| ((way.1 / length_m, -way.0 / length_m), length_m))
+}
+
+/// How far the origin is from the line between two places, in metres.
+fn from_origin_m(a: Plan, b: Plan) -> f64 {
+    let way = (b.0 - a.0, b.1 - a.1);
+    let share = -(a.0 * way.0 + a.1 * way.1) / (way.0 * way.0 + way.1 * way.1).max(1e-9);
+    let share = share.clamp(0.0, 1.0);
+    (a.0 + way.0 * share).hypot(a.1 + way.1 * share)
 }
 
 /// An outline that runs counter-clockwise, `out_m` metres further out.
@@ -221,6 +232,25 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
     if !is_block {
         return;
     }
+    let is_street = |road: &&Road| {
+        !matches!(
+            road.kind,
+            RoadKind::Path | RoadKind::Rail | RoadKind::Runway
+        )
+    };
+    let local = |point: &RoadPoint| {
+        let (east, north, _) = site.local(point.point, f64::from(building.base_m));
+        (east, north)
+    };
+    let has_street = tile.roads.iter().filter(is_street).any(|road| {
+        road.points.windows(2).any(|pair| match pair {
+            [a, b] => from_origin_m(local(a), local(b)) < STREET_WITHIN_M,
+            _ => false,
+        })
+    });
+    if !has_street {
+        return;
+    }
     let holes = breaches_of(&stored, height_m, lost);
     let tone = tone_of(first);
     let color = match RAILS.get((draw * 4.0) as usize) {
@@ -342,6 +372,16 @@ mod tests {
         let first: (f64, f64) = (-118.49, 34.02);
         let id = TileId::containing(15, first.1.to_radians(), first.0.to_radians());
         let mut tile = BuiltTile::empty(id);
+        let on_street = |east: f64| RoadPoint {
+            point: GeoPoint::new(first.0 + east * EAST, first.1 - 12.0 * NORTH),
+            height_m: 20.0,
+        };
+        tile.roads.push(Road {
+            points: vec![on_street(-50.0), on_street(150.0)],
+            width_m: 8.0,
+            kind: RoadKind::Residential,
+            ..Road::default()
+        });
         for off_m in east_m {
             let at = |east: f64, north: f64| {
                 GeoPoint::new(first.0 + (east + off_m) * EAST, first.1 + north * NORTH)
@@ -387,7 +427,10 @@ mod tests {
         let other_alone = count(&beside);
         beside.buildings.insert(0, tile.buildings[0].clone());
         assert!(count(&beside) < alone + other_alone);
-        // A house has none.
+        // One that no street leads to has none, and a house has none.
+        let mut far = tile.clone();
+        far.roads.clear();
+        assert!(count(&far) < alone);
         assert!(count(&blocks(5.0, &[0.0])) < 60);
     }
 
