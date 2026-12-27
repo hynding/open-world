@@ -14,11 +14,11 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M, Door,
-    Escalator, Fitting, FittingKind, GeoPoint, Label, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
-    StreetLight, Tree, TreeLook, add_buildings_part, add_entrances, add_fittings, barriers_mesh_as,
-    begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps, escalators,
-    facade_pictures, fittings, house_doors, is_of_a_line, leaf_picture, shop_awnings,
-    street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, Place, ROOM_HEIGHT_M, Road, RoadMark,
+    Roof, StreetLight, Tree, TreeLook, add_buildings_part, add_displays, add_entrances,
+    add_fittings, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of,
+    door_steps, escalators, facade_pictures, fittings, house_doors, is_of_a_line, leaf_picture,
+    shop_awnings, street_lights, street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -973,6 +973,17 @@ impl DrawnBuilt {
     }
 }
 
+/// What the windows of a shop show, by the number tiles store for its kind.
+fn goods_of(kind: u8) -> Goods {
+    match ShopKind::from_index(kind) {
+        Some(ShopKind::Food | ShopKind::Cafe) => Goods::Food,
+        Some(ShopKind::Grocery) => Goods::Fruit,
+        Some(ShopKind::Clothing) => Goods::Clothes,
+        Some(ShopKind::Sport) => Goods::Boards,
+        Some(ShopKind::Hardware | ShopKind::Fuel | ShopKind::General) | None => Goods::Shelves,
+    }
+}
+
 impl MadeLook {
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
@@ -987,6 +998,7 @@ impl MadeLook {
                 add_buildings_part(&mut self.buildings, &tile, part, &lost);
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
+                add_displays(&mut self.buildings, &tile, &lost, &goods_of);
             }
             self.build(tile, part + 1)
         })

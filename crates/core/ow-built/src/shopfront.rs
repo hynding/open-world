@@ -18,14 +18,14 @@ const WIDTH_M: (f64, f64) = (2.6, 0.7);
 const FROM_DOOR_M: f64 = 0.25;
 const FROM_CORNER_M: f64 = 0.3;
 /// How high above the floor a window begins and ends, in metres.
-const HEIGHT_M: (f64, f64) = (0.45, 2.35);
+pub(crate) const HEIGHT_M: (f64, f64) = (0.45, 2.35);
 /// How wide the frame round a window is, in metres.
-const FRAME_M: f64 = 0.08;
+pub(crate) const FRAME_M: f64 = 0.08;
 /// How far the plain wall around a front stands out from the wall behind
 /// it, which has windows, in metres.
 const PLAIN_OUT_M: f64 = 0.02;
 /// How far the frame and the glass stand out from the wall, in metres.
-const OUT_M: (f64, f64) = (0.04, 0.06);
+pub(crate) const OUT_M: (f64, f64) = (0.04, 0.06);
 /// How high above the floor an awning hangs from the wall and how high its
 /// outer edge is, how far out that is, and how deep the cloth along it
 /// hangs, in metres.
@@ -44,7 +44,7 @@ const SPLINTERS: [[(f64, f64); 3]; 7] = [
     [(0.0, 1.0), (0.0, 0.68), (0.14, 1.0)],
 ];
 /// The frames, as sRGB.
-const FRAME_COLOR: [u8; 3] = [52, 50, 48];
+pub(crate) const FRAME_COLOR: [u8; 3] = [52, 50, 48];
 /// The cloths of awnings, as sRGB.
 const CLOTHS: [[u8; 3]; 6] = [
     [150, 44, 40],
@@ -57,7 +57,7 @@ const CLOTHS: [[u8; 3]; 6] = [
 
 /// A wall seen from outside: places on it are metres to the right of the
 /// door's middle, metres above the floor and metres out from the wall.
-struct Front<'a> {
+pub(crate) struct Front<'a> {
     site: &'a Site,
     middle: (f64, f64),
     right: (f64, f64),
@@ -66,7 +66,7 @@ struct Front<'a> {
 }
 
 impl Front<'_> {
-    fn at(&self, right_m: f64, up_m: f64, out_m: f64) -> DVec3 {
+    pub(crate) fn at(&self, right_m: f64, up_m: f64, out_m: f64) -> DVec3 {
         self.site.world(
             self.middle.0 + self.right.0 * right_m + self.out.0 * out_m,
             self.middle.1 + self.right.1 * right_m + self.out.1 * out_m,
@@ -87,7 +87,7 @@ impl Front<'_> {
 
 /// How a shop's front is laid out on its wall, in metres to the right of the
 /// door's middle as seen from outside.
-struct Layout {
+pub(crate) struct Layout {
     door: DoorInWall,
     edge: u16,
     /// One metre to the right, along the wall: 1 as its corners run, -1
@@ -99,7 +99,7 @@ struct Layout {
     ends_m: [f64; 2],
     next_m: f64,
     /// Where the windows to the left and to the right begin and end.
-    windows: [Option<(f64, f64)>; 2],
+    pub(crate) windows: [Option<(f64, f64)>; 2],
 }
 
 impl Layout {
@@ -183,7 +183,7 @@ fn layouts(building: &Building, places: &[&Place], lost_walls: u64) -> Vec<(usiz
 }
 
 impl Layout {
-    fn front<'a>(&self, site: &'a Site) -> Front<'a> {
+    pub(crate) fn front<'a>(&self, site: &'a Site) -> Front<'a> {
         let (door, sign) = (&self.door, self.sign);
         Front {
             site,
@@ -200,7 +200,7 @@ impl Layout {
 
 /// Whether the glass of a window of a building's shop is broken: the first is
 /// to the left of the door as seen from outside, the second to the right.
-fn is_broken(lost_walls: u64, window: usize) -> bool {
+pub(crate) fn is_broken(lost_walls: u64, window: usize) -> bool {
     lost_walls >> (SHOP_GLASS + window as u32) & 1 != 0
 }
 
@@ -255,8 +255,13 @@ pub struct ShopWindow {
 }
 
 /// Gives `take` each building of a tile that has shops, with its site and how
-/// the fronts of its shops are laid out while nothing of them is broken.
-fn each_front(tile: &BuiltTile, mut take: impl FnMut(u32, &Site, &[(usize, Layout)])) {
+/// the fronts of its shops, by the numbers of their places among the building's,
+/// are laid out with what `lost_walls` names knocked in.
+pub(crate) fn each_front(
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    mut take: impl FnMut(u32, &Site, &[&Place], &[(usize, Layout)]),
+) {
     let mut seen = BTreeSet::new();
     for place in &tile.places {
         let Some(building) = tile.buildings.get(place.building as usize) else {
@@ -274,7 +279,13 @@ fn each_front(tile: &BuiltTile, mut take: impl FnMut(u32, &Site, &[(usize, Layou
             .filter(|other| other.building == place.building)
             .collect();
         let site = Site::at(first, f64::from(building.base_m));
-        take(place.building, &site, &layouts(building, &places, 0));
+        let lost = lost_walls(place.building);
+        take(
+            place.building,
+            &site,
+            &places,
+            &layouts(building, &places, lost),
+        );
     }
 }
 
@@ -282,7 +293,7 @@ fn each_front(tile: &BuiltTile, mut take: impl FnMut(u32, &Site, &[(usize, Layou
 /// break.
 pub fn shop_windows(tile: &BuiltTile) -> Vec<ShopWindow> {
     let mut found = Vec::new();
-    each_front(tile, |building, site, fronts| {
+    each_front(tile, &|_| 0, |building, site, _, fronts| {
         for (_, layout) in fronts.iter().filter(|(index, _)| *index == 0) {
             let front = layout.front(site);
             for (section, window) in (SHOP_GLASS..).zip(layout.windows) {
@@ -346,7 +357,7 @@ impl Awning {
 /// The awnings over the shops of a tile.
 pub fn shop_awnings(tile: &BuiltTile) -> Vec<Awning> {
     let mut found = Vec::new();
-    each_front(tile, |_, site, fronts| {
+    each_front(tile, &|_| 0, |_, site, _, fronts| {
         for (_, layout) in fronts {
             let front = layout.front(site);
             let (high, low, out, hangs) = AWNING_M;

@@ -102,20 +102,26 @@ fn widened(corners: &[Plan], out_m: f64) -> Vec<Plan> {
         .collect()
 }
 
-/// Adds a strip round a building between two outlines, each at its height.
+/// Adds a strip round a building between two outlines, each at its height, but not
+/// on the walls that `less` names.
 fn add_strip(
     mesh: &mut BuiltMesh,
     site: &Site,
     (low, low_m): (&[Plan], f64),
     (high, high_m): (&[Plan], f64),
     color: [f32; 4],
+    less: &[usize],
 ) {
     let pairs = low.iter().zip(high);
-    for ((a, d), (b, c)) in pairs
+    for (wall, ((a, d), (b, c))) in pairs
         .clone()
         .zip(pairs.cycle().skip(1))
         .take(low.len().min(high.len()))
+        .enumerate()
     {
+        if less.contains(&wall) {
+            continue;
+        }
         mesh.quad(
             [
                 site.world(a.0, a.1, low_m),
@@ -136,12 +142,19 @@ pub(crate) fn add_trims(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn
     }
     for (index, building) in tile.buildings.iter().enumerate() {
         let holes = lost_walls(index as u32) & ((1 << OPEN_DOOR) - 1);
-        add_trim(mesh, building, holes != 0);
+        // The front of a shop takes up its wall as high as the band is.
+        let shops: Vec<usize> = tile
+            .places
+            .iter()
+            .filter(|place| place.building as usize == index)
+            .map(|place| usize::from(place.edge))
+            .collect();
+        add_trim(mesh, building, holes != 0, &shops);
     }
     mesh.bare_from_here();
 }
 
-fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
+fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: &[usize]) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -149,8 +162,13 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
     let site = Site::at(first, f64::from(building.base_m));
     let mut corners = local_corners(building, &site);
     let area_m2 = signed_area_m2(&corners);
+    let mut fronts = shops.to_vec();
     if area_m2 < 0.0 {
         corners.reverse();
+        let count = corners.len();
+        for wall in &mut fronts {
+            *wall = (2 * count).saturating_sub(2 + *wall) % count.max(1);
+        }
     }
     let area_m2 = area_m2.abs();
     let is_plain = building.roof == Roof::Flat && height_m.is_finite() && area_m2.is_finite();
@@ -171,10 +189,17 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
     let lip_m = height_m + LIP_M.0 + LIP_DRAW_M * (draw * 509.0).fract();
     let (outer, inner) = (widened(&corners, out_m), widened(&corners, -LIP_M.1));
     let under_m = height_m - tall_m;
-    add_strip(mesh, &site, (&corners, under_m), (&outer, under_m), color);
-    add_strip(mesh, &site, (&outer, under_m), (&outer, lip_m), color);
-    add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color);
-    add_strip(mesh, &site, (&inner, lip_m), (&inner, height_m), color);
+    add_strip(
+        mesh,
+        &site,
+        (&corners, under_m),
+        (&outer, under_m),
+        color,
+        &[],
+    );
+    add_strip(mesh, &site, (&outer, under_m), (&outer, lip_m), color, &[]);
+    add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color, &[]);
+    add_strip(mesh, &site, (&inner, lip_m), (&inner, height_m), color, &[]);
 
     let Some(windows) = WallWindows::on(front, area_m2.sqrt(), height_m, draw, 0) else {
         return;
@@ -186,9 +211,30 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool) {
     let (out_m, tall_m) = BAND_M;
     let outer = widened(&corners, out_m);
     let (low_m, high_m) = (storey_m - tall_m / 2.0, storey_m + tall_m / 2.0);
-    add_strip(mesh, &site, (&corners, low_m), (&outer, low_m), color);
-    add_strip(mesh, &site, (&outer, low_m), (&outer, high_m), color);
-    add_strip(mesh, &site, (&outer, high_m), (&corners, high_m), color);
+    add_strip(
+        mesh,
+        &site,
+        (&corners, low_m),
+        (&outer, low_m),
+        color,
+        &fronts,
+    );
+    add_strip(
+        mesh,
+        &site,
+        (&outer, low_m),
+        (&outer, high_m),
+        color,
+        &fronts,
+    );
+    add_strip(
+        mesh,
+        &site,
+        (&outer, high_m),
+        (&corners, high_m),
+        color,
+        &fronts,
+    );
 }
 
 /// Adds the balconies of a tile's buildings. `lost_walls` names the wall
