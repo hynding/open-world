@@ -1644,7 +1644,8 @@ impl PlayServer {
             Some(other) => Some(other),
             None => match player.character.mode {
                 Mode::OnFoot if has_jetpack && player.tank_kg > EMPTY_TANK_KG => {
-                    let mut pack = Jetpack::new(here, player.character.velocity, &gear.jetpack);
+                    let mut pack =
+                        Jetpack::new(here, player.character.velocity_over_ground(), &gear.jetpack);
                     pack.fuel_kg = player.tank_kg.min(pack.fuel_kg);
                     Some(Air::Jetpack(pack))
                 }
@@ -1706,6 +1707,7 @@ impl PlayServer {
             people: &[],
             ladders: &[],
             escalators: (&[], 0.0),
+            carried_m_s: DVec3::ZERO,
         };
         let hand = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
         let pitch = f64::from(input.pitch_rad);
@@ -1769,6 +1771,7 @@ impl PlayServer {
                 people: &[],
                 ladders: &[],
                 escalators: (&[], 0.0),
+                carried_m_s: DVec3::ZERO,
             };
             let input = unit.rider.and_then(|peer| inputs.of(peer)).copied();
             let dry = unit.is_dry(&self.garage.fuel);
@@ -2424,6 +2427,7 @@ impl PlayServer {
                 people: &[],
                 ladders: &[],
                 escalators: (&[], 0.0),
+                carried_m_s: DVec3::ZERO,
             };
             let here = DVec3::new(0.0, player.place.height_m, 0.0);
             let density = air_density_kg_m3(here.y);

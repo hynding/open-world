@@ -20,6 +20,10 @@ rule_struct! {
         sprint_speed_m_s: 7.0,
         /// How quickly speed changes on the ground, in metres per second squared.
         ground_acceleration_m_s2: 14.0,
+        /// How hard what someone stands on, such as the roof of a car, may speed
+        /// up, slow down or turn before their feet slip, in metres per second
+        /// squared.
+        grip_m_s2: 5.0,
         /// How quickly speed changes in the air, in metres per second squared.
         air_acceleration_m_s2: 1.5,
         /// How high a standing jump lifts the feet, in metres.

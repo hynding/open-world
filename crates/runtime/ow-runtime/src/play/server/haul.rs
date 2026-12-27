@@ -260,7 +260,8 @@ impl PlayServer {
         let pitch = f64::from(input.pitch_rad);
         let aim =
             heading_vector(f64::from(input.heading_rad)) * pitch.cos() + DVec3::Y * pitch.sin();
-        let velocity = aim * self.haul.rules.throws_m_s(load.mass_kg) + player.character.velocity;
+        let velocity = aim * self.haul.rules.throws_m_s(load.mass_kg)
+            + player.character.velocity_over_ground();
         let velocity = LocalFrame::at(player.place)
             .direction_to_world(velocity)
             .as_vec3();
@@ -569,7 +570,7 @@ impl PlayServer {
                 continue;
             }
             player.character.facing_rad = facing_rad;
-            let own = frame.direction_to_world(player.character.velocity);
+            let own = frame.direction_to_world(player.character.velocity_over_ground());
             let force = rules.carries(
                 load.mass_kg,
                 off,

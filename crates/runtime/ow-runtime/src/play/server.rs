@@ -63,6 +63,7 @@ mod rescue;
 mod rides;
 mod script;
 mod stage;
+mod stands;
 mod struck;
 mod surf;
 mod surge;
@@ -479,6 +480,8 @@ struct Player {
     sprinting: bool,
     /// How warm and how wet they are.
     warmth: ow_character::Warmth,
+    /// What they stand on that is not the ground.
+    stands: stands::Stands,
     /// Whether the player is on their feet or knocked down.
     composure: ow_agents::Composure,
     /// A fall that has not begun yet.
@@ -599,6 +602,8 @@ struct Around<'a> {
     /// The escalators that are about, and how fast they go along the slope, in metres
     /// per second.
     escalators: (&'a [ow_built::Escalator], f64),
+    /// How what they stand on has moved, in metres per second in the frame.
+    carried_m_s: DVec3,
 }
 
 impl Around<'_> {
@@ -764,7 +769,7 @@ impl Surroundings for Around<'_> {
     fn floor_m_s(&self, feet: DVec3) -> DVec3 {
         escalators::under(self, feet)
             .filter(|(_, over_m)| over_m.abs() < escalators::STEP_M)
-            .map_or(DVec3::ZERO, |(escalator, _)| {
+            .map_or(self.carried_m_s, |(escalator, _)| {
                 self.frame
                     .direction_to_local(escalator.moves_m_s(self.escalators.1))
             })
@@ -1662,6 +1667,7 @@ impl PlayServer {
                 ragdoll: None,
                 sprinting: false,
                 warmth: ow_character::Warmth::default(),
+                stands: stands::Stands::default(),
             },
         );
         // Someone who left at the wheel is back at it, if nobody has
@@ -2529,6 +2535,7 @@ impl PlayServer {
 
     fn walk(&mut self, inputs: &PlayerInputs, dt: f64, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
+        let tick = context.clock.tick().0;
         let physics = context.ports.physics.as_mut();
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         let conflict = self.town.conflict;
@@ -2607,6 +2614,10 @@ impl PlayServer {
                 if player.holds.is_some() || player.lifts.is_some() || is_by_someone {
                     rules.climb_reach_m = 0.0;
                 }
+                if player.stands.is_new_at(tick) {
+                    player.character.forget_floor();
+                }
+                let carried = player.stands.moved(player.place.to_ecef(), &*physics) / dt.max(1e-6);
                 let escalators_m_s = self.escalator_rules.goes_m_s(self.power.is_on());
                 let around = Around {
                     frame,
@@ -2620,6 +2631,7 @@ impl PlayServer {
                     people: &people_in_the_way,
                     ladders: self.ladders.all(),
                     escalators: (self.ladders.escalators(), escalators_m_s),
+                    carried_m_s: frame.direction_to_local(carried),
                 };
                 // Nobody moves until everything solid around them is there.
                 let mut ready = self
@@ -2764,6 +2776,8 @@ impl PlayServer {
                         moved.longitude_rad,
                         player.character.position.y,
                     );
+                    let on_foot = player.character.mode == Mode::OnFoot;
+                    player.stands = around.stands_on(player.character.position, on_foot, tick);
                     let v = player.character.velocity;
                     speed = (v.x * v.x + v.z * v.z).sqrt();
                     let floor = around.ground(0.0, 0.0, player.place.height_m + 1.0).map_or(

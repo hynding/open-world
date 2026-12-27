@@ -196,10 +196,15 @@ impl PlayServer {
                 continue;
             }
             let feet = player.place.to_ecef();
-            let Some(vehicle) = vehicles
-                .iter()
-                .find(|vehicle| vehicle.by != Some(*peer) && vehicle.strikes(feet, dt))
-            else {
+            let Some(vehicle) = vehicles.iter().find(|vehicle| {
+                let over = LocalFrame::at(player.place)
+                    .direction_to_world(player.character.velocity_over_ground());
+                // Whoever goes along with it, on its roof, is not run over.
+                let nearing_m_s = vehicle.velocity.as_dvec3().distance(over);
+                vehicle.by != Some(*peer)
+                    && nearing_m_s >= rules.knock_least_m_s
+                    && vehicle.strikes(feet, dt)
+            }) else {
                 continue;
             };
             if !player.composure.knock(vehicle.speed_m_s(), &rules) {

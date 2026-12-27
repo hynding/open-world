@@ -233,6 +233,9 @@ pub struct Character {
     pub(crate) climb: Option<Climb>,
     /// Whether they are on a ladder, or will be once that is done.
     pub(crate) on_ladder: bool,
+    /// How what they stand on carried them at the last step, in metres per
+    /// second. On foot, `velocity` is over that.
+    carried: DVec3,
 }
 
 /// The unit vector for a compass heading: north is -Z, east is +X.
@@ -297,7 +300,36 @@ impl Character {
             winded: false,
             climb: None,
             on_ladder: false,
+            carried: DVec3::ZERO,
         }
+    }
+
+    /// How they move over the world, in metres per second: by their own feet
+    /// and with whatever they stand on.
+    pub fn velocity_over_ground(&self) -> DVec3 {
+        self.velocity + self.carried
+    }
+
+    /// Forgets what carried them, for whoever is put on their feet somewhere
+    /// new.
+    pub fn forget_floor(&mut self) {
+        self.carried = DVec3::ZERO;
+    }
+
+    /// Lets go of what carried them: from here their velocity is their own.
+    fn leave_floor(&mut self) {
+        self.velocity += self.carried;
+        self.carried = DVec3::ZERO;
+    }
+
+    /// Takes up how the floor moves now, in metres per second. Feet hold on
+    /// to a floor that speeds up, slows down or turns gently; what is more
+    /// than they can hold becomes a slide over it.
+    fn take_floor(&mut self, dt: f64, floor: DVec3, rules: &CharacterRules) {
+        let jerk = self.carried - floor;
+        let slip = approach(jerk, DVec3::ZERO, rules.grip_m_s2.max(0.0) * dt);
+        self.velocity += slip;
+        self.carried = floor;
     }
 
     /// Whether they hang on a ladder, going up or down it or holding on.
@@ -498,6 +530,9 @@ impl Character {
             }
         }
 
+        if self.mode != Mode::OnFoot {
+            self.leave_floor();
+        }
         match self.mode {
             Mode::Climbing if self.is_on_ladder() => {
                 self.go_on_ladder(dt_seconds, (intent, wish), rules, world, was_held);
@@ -578,8 +613,11 @@ impl Character {
         // The ground may have dropped away since the last step.
         if ground.height_m < self.position.y - rules.ground_snap_m {
             self.mode = Mode::Falling;
+            self.leave_floor();
             return;
         }
+        let floor = flat(world.floor_m_s(self.position));
+        self.take_floor(dt, floor, rules);
         self.position.y = self.position.y.max(ground.height_m);
 
         let stick = wish.length();
@@ -607,7 +645,6 @@ impl Character {
         self.slide(dt, world);
         self.turn_toward(self.velocity, dt);
         // What carries them is no speed of their own.
-        let floor = flat(world.floor_m_s(before));
         if floor != DVec3::ZERO {
             let own = self.velocity;
             self.velocity = floor;
@@ -636,6 +673,7 @@ impl Character {
                     self.velocity = DVec3::ZERO;
                 } else if next.height_m < before.y - rules.ground_snap_m {
                     self.mode = Mode::Falling;
+                    self.leave_floor();
                 } else {
                     self.position.y = next.height_m;
                 }
@@ -645,6 +683,7 @@ impl Character {
         if intent.jump && !self.jump_held && self.mode == Mode::OnFoot && self.is_alive() {
             self.velocity.y = rules.jump_speed_m_s();
             self.mode = Mode::Falling;
+            self.leave_floor();
         }
         self.jump_held = intent.jump;
     }

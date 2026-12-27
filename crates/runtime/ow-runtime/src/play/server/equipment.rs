@@ -392,7 +392,7 @@ impl PlayServer {
         let aim = ow_character::heading_vector(heading_rad) * pitch.cos() + DVec3::Y * pitch.sin();
         let shot = Shot::new(
             hand,
-            aim * speed_m_s + player.character.velocity,
+            aim * speed_m_s + player.character.velocity_over_ground(),
             item.mass_kg,
             flight.radius_m,
             flight.drag,

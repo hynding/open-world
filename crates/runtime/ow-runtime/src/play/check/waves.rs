@@ -90,6 +90,14 @@ pub fn check_waves(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WavesRe
         format!("the swell moved a swimmer {swimmer_rose_m:.2} m up and down")
     })?;
 
+    // The water has drifted them along the shore meanwhile.
+    walk_to(
+        &mut session,
+        "swimming back to the boat",
+        (0.0, BOAT_NORTH_M),
+        2.0,
+        60.0,
+    )?;
     session.set(|input| input.use_presses += 1);
     session.until("getting into the boat", 3.0, |m| m.activity == Boating)?;
     session.set(|input| {
