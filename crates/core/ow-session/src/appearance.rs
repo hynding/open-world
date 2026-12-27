@@ -223,6 +223,9 @@ pub enum StandIn {
     /// camera on rails, lamps and a screen. The size is width, height and depth; the
     /// origin is on the ground under its middle.
     FilmSet,
+    /// The arch at the start and finish of a race, over a path along Z. The size is width,
+    /// height and depth; the origin is on the ground under its middle.
+    RaceArch,
     /// A crack in the road that gas comes out of. Its height is what the flame's would
     /// be.
     GasLeak,
@@ -248,7 +251,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 80] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -328,6 +331,7 @@ impl StandIn {
         Self::FallingWater,
         Self::MountainLion,
         Self::Wingsuit,
+        Self::RaceArch,
     ];
 }
 

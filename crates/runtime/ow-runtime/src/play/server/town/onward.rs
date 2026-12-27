@@ -36,6 +36,7 @@ pub(super) struct Onward {
     line: Vec<(f64, f64)>,
     walker: Walker,
     stops: (Option<Stop>, Option<Stop>),
+    on_wide_path: bool,
     /// How cars come to the junction by the road that is crossed on the
     /// way, if one is.
     pub(super) crosses: Option<Stop>,
@@ -125,8 +126,15 @@ impl Person {
         let end = self.frame.to_world(DVec3::new(*east, 0.0, -north));
         let mut ways = Vec::new();
         for stretch in stretches.values().flatten() {
-            // Paths are laid to the middle of the road they come to.
-            if stretch.kind == RoadKind::Path {
+            let is_way = if stretch.kind == RoadKind::Path {
+                // Paths are laid to the middle of the road they come to, but wide ones
+                // lead on into each other.
+                self.on_wide_path && stretch.is_wide_path()
+            } else {
+                // A race keeps off the roads.
+                !self.races
+            };
+            if !is_way {
                 continue;
             }
             for forward in [true, false] {
@@ -156,11 +164,16 @@ impl Person {
     /// cars come by to `crosses`.
     fn along(&self, way: &Way<'_>, crosses: Option<Stop>) -> Onward {
         let side = 1.0_f64.copysign(self.walker.side_m);
+        let mut walker = way.stretch.walker(way.forward, side, self.walker.speed_m_s);
+        if self.races {
+            walker.side_m = self.walker.side_m;
+        }
         Onward {
             frame: way.stretch.frame,
             line: way.stretch.line.clone(),
-            walker: way.stretch.walker(way.forward, side, self.walker.speed_m_s),
+            walker,
             stops: way.stretch.stops,
+            on_wide_path: way.stretch.is_wide_path(),
             crosses,
         }
     }
@@ -197,6 +210,7 @@ impl Person {
                 self.line = onward.line;
                 self.walker = onward.walker;
                 self.stops = onward.stops;
+                self.on_wide_path = onward.on_wide_path;
             }
             None => self.walker.cross_over(),
         }

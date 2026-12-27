@@ -20,6 +20,7 @@ mod law;
 mod market;
 mod onward;
 mod property;
+mod race;
 mod riders;
 mod shelves;
 mod sitters;
@@ -37,6 +38,8 @@ pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, Seek};
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
+pub(super) use race::Entrant;
+pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub(super) use work::Errand;
 
@@ -54,8 +57,8 @@ use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use market::Market;
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, Stance, StreetRules,
-    Thrown, Topic, Walker, going_round, identity, say, share_outdoors,
+    Composure, ConflictRules, Crossing, Deed, Identity, LawRules, RegardRules, RunRules, Stance,
+    StreetRules, Thrown, Topic, Walker, going_round, identity, say, share_outdoors,
 };
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, door_of};
@@ -123,6 +126,8 @@ const INDOORS_BEYOND_M: f64 = 60.0;
 /// How often the streets are looked over for people to put out and take
 /// away, in ticks.
 const POPULATE_EVERY_TICKS: u64 = 30;
+/// The least path each runner in a race has, in metres.
+const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
 /// The shortest road people are put on, in metres.
 const SHORTEST_WALK_M: f64 = 30.0;
 /// How far past the edge of a road people walk, in metres.
@@ -219,6 +224,8 @@ struct Slot {
     /// Whether whoever was out from here has gone. The next is not put out
     /// in front of a player.
     has_left: bool,
+    /// Whether it is the place of somebody who runs in a race.
+    races: bool,
 }
 
 /// A road people walk beside.
@@ -332,6 +339,11 @@ struct Person {
     rested_at: Option<Geodetic>,
     /// What they have to do with music on the street.
     music: Option<Music>,
+    /// Whether they run, and whether that is in a race.
+    runs: bool,
+    races: bool,
+    /// Whether what they walk along is a wide path without cars.
+    on_wide_path: bool,
     /// Whoever they last heard play, or the stall they last looked at.
     heard: Option<u64>,
     /// Whether they came for a market.
@@ -380,6 +392,14 @@ pub(super) struct Town {
     street: StreetRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
+    /// How people run.
+    running: RunRules,
+    run_watch: RunWatch,
+    /// Whether there is a race now, and whether that has been asked before.
+    race_is_on: bool,
+    has_looked_for_races: bool,
+    /// Where races can start.
+    arches: Vec<race::Arch>,
     /// The markets that can be held.
     markets: Vec<Market>,
     /// The stages that can be put up.
@@ -533,7 +553,8 @@ impl Town {
 
     pub(super) fn new(
         economy: EconomyRules,
-        (work, hire, regard, street): (WorkRules, HireRules, RegardRules, StreetRules),
+        (work, hire, regard): (WorkRules, HireRules, RegardRules),
+        (street, running): (StreetRules, RunRules),
         conflict: ConflictRules,
         law: LawRules,
         strike: StrikeRules,
@@ -546,6 +567,11 @@ impl Town {
             regard,
             street,
             street_watch: StreetWatch::default(),
+            running,
+            run_watch: RunWatch::default(),
+            race_is_on: false,
+            has_looked_for_races: false,
+            arches: Vec::new(),
             markets: Vec::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
@@ -718,10 +744,23 @@ impl Town {
                 .collect();
             let mut rng = SeededRng::new(tile_seed).fork(number as u64 + 1);
             let places = (length / WALKER_EVERY_M).floor() as usize;
-            let slots = (0..places)
+            let is_wide_path = road.kind == RoadKind::Path && side_m >= race::WIDE_SIDE_M;
+            let race_every_m = self.running.race_every_m.max(LEAST_BETWEEN_RUNNERS_M);
+            let racers = if is_wide_path {
+                (length / race_every_m).floor() as usize
+            } else {
+                0
+            };
+            let slots = (0..places + racers)
                 .filter_map(|place| {
+                    let races = place >= places;
+                    let (place, every_m) = if races {
+                        (place - places, race_every_m)
+                    } else {
+                        (place, WALKER_EVERY_M)
+                    };
                     let id = rng.next_u64();
-                    let along_m = (place as f64 + rng.next_f64()) * WALKER_EVERY_M;
+                    let along_m = (place as f64 + rng.next_f64()) * every_m;
                     let stays_in_below = rng.next_f64();
                     let walker = Walker {
                         along_m,
@@ -740,6 +779,7 @@ impl Town {
                         stays_in_below,
                         out: false,
                         has_left: false,
+                        races,
                     })
                 })
                 .collect();
@@ -777,6 +817,14 @@ impl Town {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min)
         };
+        let race_is_on = self.race_is_on;
+        let is_wanted = |slot: &Slot| {
+            if slot.races {
+                race_is_on
+            } else {
+                slot.stays_in_below < share
+            }
+        };
         let stretches = &mut self.stretches;
         self.people.retain_mut(|person| {
             if person.hired.is_some() {
@@ -787,9 +835,7 @@ impl Town {
                 .get_mut(&person.tile)
                 .and_then(|list| list.get_mut(person.stretch))
                 .and_then(|stretch| stretch.slots.get_mut(person.slot));
-            let wanted_out = slot
-                .as_ref()
-                .is_some_and(|slot| slot.stays_in_below < share);
+            let wanted_out = slot.as_ref().is_some_and(|slot| is_wanted(slot));
             // Whoever came by bus from out of sight has no place here to go
             // back to, and is judged by where they are.
             let home = slot
@@ -810,9 +856,10 @@ impl Town {
         for (tile, list) in stretches.iter_mut() {
             for (number, stretch) in list.iter_mut().enumerate() {
                 let short_m = stretch.short_m();
+                let on_wide_path = stretch.is_wide_path();
                 for (place, slot) in stretch.slots.iter_mut().enumerate() {
                     if slot.out
-                        || slot.stays_in_below >= share
+                        || !is_wanted(slot)
                         || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
                         || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
@@ -822,22 +869,35 @@ impl Town {
                         continue;
                     }
                     let who = identity(slot.id);
+                    let runs = if slot.races {
+                        Some(self.running.race_pace_m_s(slot.id))
+                    } else {
+                        self.running.runs(slot.id, who.age, on_wide_path)
+                    };
+                    let side_m = if slot.races {
+                        race::keeps_aside_m(slot.id, stretch.side_m)
+                    } else {
+                        stretch.side_m
+                    };
                     let walker = Walker {
                         along_m: slot.along_m,
                         forward: slot.id.is_multiple_of(2),
-                        side_m: stretch.side_m,
+                        side_m,
                         short_m,
-                        speed_m_s: who.walking_m_s,
+                        speed_m_s: runs.unwrap_or(who.walking_m_s),
                     };
                     let Some(((east, north), heading)) = walker.place(&stretch.line) else {
                         continue;
                     };
                     let at = offset(&stretch.frame, east, north, slot.height_m);
-                    let (entity, _) = spawn_replicated(
-                        world,
-                        PlayServer::person_transform(at, heading),
-                        on_the_street(slot.id, size),
-                    );
+                    let mut look = on_the_street(slot.id, size);
+                    if let Appearance::Figure { color, .. } = &mut look
+                        && slot.races
+                    {
+                        *color = race::SHIRT;
+                    }
+                    let (entity, _) =
+                        spawn_replicated(world, PlayServer::person_transform(at, heading), look);
                     slot.out = true;
                     self.people.push(Person {
                         id: slot.id,
@@ -857,6 +917,9 @@ impl Town {
                         rest: None,
                         rested_at: None,
                         music: None,
+                        runs: runs.is_some(),
+                        races: slot.races,
+                        on_wide_path,
                         heard: None,
                         at_market: false,
                         done_with: None,
@@ -909,6 +972,12 @@ impl Town {
         for concert in &mut self.concerts {
             if gone.contains(&concert.tile) {
                 concert.clear(physics, world);
+            }
+        }
+        for arch in &mut self.arches {
+            if gone.contains(&arch.tile) {
+                arch.clear(physics, world);
+                arch.seen = None;
             }
         }
         self.people.retain_mut(|person| {
@@ -1357,6 +1426,7 @@ impl PlayServer {
             // More are out at the hours when more people are, and in
             // weather that keeps fewer of them in.
             let share = share_outdoors(hour) * self.weather.outdoor_share().clamp(0.0, 1.0);
+            self.town.set_race(turn.has_race);
             self.town.populate(
                 &players,
                 &self.ceded,
@@ -1365,6 +1435,24 @@ impl PlayServer {
                 size,
                 context.ports.physics.as_mut(),
             );
+            let arch = self.town.set_arches_up(
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some(at) = arch {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a race starts at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
             let on_stage = turn.on_stage();
             if turn.has_market || on_stage.is_some() {
                 self.town

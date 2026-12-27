@@ -12,6 +12,7 @@ use crate::horse_mesh::push_horse;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
 use crate::plane_mesh::push_plane;
+use crate::race_arch_mesh::push_race_arch;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
 use crate::sky_mesh::{push_canopy, push_suit};
@@ -864,6 +865,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
+        StandIn::RaceArch => push_race_arch(&mut mesh, size, floor, color),
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
         StandIn::Cone => push_cone(&mut mesh, size, floor, color),
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
@@ -1342,6 +1344,7 @@ mod figure_tests {
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
+            (StandIn::RaceArch, Vec3::new(7.2, 4.4, 1.0), 0.0, 1.0),
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stone, Vec3::new(1.2, 0.9, 1.0), 0.45, 1.0),

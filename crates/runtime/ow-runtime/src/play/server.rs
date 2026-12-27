@@ -132,7 +132,7 @@ pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use thicket::ThicketWatch;
 pub use town::{
-    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, Seek,
+    CompanyWatch, ConflictWatch, CrossingWatch, HouseWatch, LawWatch, RiderWatch, RunWatch, Seek,
     StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
@@ -476,6 +476,8 @@ struct Player {
     hoist: Option<lifts::LiftRide>,
     /// The film they are or were in last.
     extra: Option<town::Extra>,
+    /// The race they are in, or the last they were in.
+    race: Option<town::Entrant>,
     /// The number of the last wave they caught: nobody catches the same
     /// wave twice.
     surfed: Option<i64>,
@@ -1048,6 +1050,7 @@ impl PlayServer {
         let mut hire_rules = ow_economy::HireRules::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
+        let mut run_rules = ow_agents::RunRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut tram_rules = ow_traffic::TramRules::default();
@@ -1113,6 +1116,7 @@ impl PlayServer {
             .and_then(|()| hire_rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
+            .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| tram_rules.apply(&rules))
@@ -1195,7 +1199,8 @@ impl PlayServer {
             gear,
             town: Town::new(
                 economy,
-                (work_rules, hire_rules, regard_rules, street_rules),
+                (work_rules, hire_rules, regard_rules),
+                (street_rules, run_rules),
                 conflict_rules,
                 law_rules,
                 // With conflict off nobody strikes anyone either.
@@ -1676,6 +1681,7 @@ impl PlayServer {
                 bus: None,
                 hoist: None,
                 extra: None,
+                race: None,
                 surfed: None,
                 composure: ow_agents::Composure::Calm,
                 fall: None,
@@ -2264,6 +2270,9 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
             return;
         }
+        if !in_a_car && !panel_open && self.use_race(peer, seconds) {
+            return;
+        }
         if self.use_bus(peer, context) {
             return;
         }
@@ -2501,6 +2510,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.film_prompt(player, seconds) {
+            return prompt;
+        }
+        if let Some(prompt) = self.race_prompt(player, seconds) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player) {
@@ -3316,6 +3328,7 @@ impl ServerModule for PlayServer {
             self.step_bus_riders(&inputs, context);
             self.step_lifts(dt, &inputs, context);
             self.step_extras(dt, context);
+            self.step_races(dt, context);
         });
         context.timed("play.walk", |context| {
             self.settle_ladders();

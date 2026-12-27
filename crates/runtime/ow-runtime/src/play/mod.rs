@@ -39,8 +39,8 @@ pub use server::{
     FishingWatch, Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS, HaulWatch, HauloutWatch,
     HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LawWatch, LeakGas, LiftWatch,
     MedicsWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
-    RescueWatch, RiderWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, Stable,
-    StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, ThicketWatch, TimeRules,
+    RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch,
+    Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, ThicketWatch, TimeRules,
     TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, WheelWatch, WildlifeWatch,
     WorksWatch,
 };

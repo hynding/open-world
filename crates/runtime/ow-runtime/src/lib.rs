@@ -34,6 +34,7 @@ pub mod play;
 mod ports;
 mod presentation;
 mod primitives;
+mod race_arch_mesh;
 mod sail_mesh;
 mod saves;
 mod sea;

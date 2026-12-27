@@ -243,6 +243,8 @@ pub(super) struct Turn {
     pub(super) has_concert: bool,
     /// Whether films are shot.
     pub(super) has_film: bool,
+    /// Whether there is a race.
+    pub(super) has_race: bool,
 }
 
 impl Turn {
@@ -509,6 +511,7 @@ impl Town {
                 }
                 None => {
                     let free = calm
+                        && !person.runs
                         && person.crossing.is_none()
                         && person.at_stop.is_none()
                         && person.rest.is_none();
@@ -663,6 +666,7 @@ impl PlayServer {
             has_market: self.town.street.market_is_held(local_hours, outdoors),
             has_concert: self.town.street.concert_is_held(local_hours, outdoors),
             has_film: self.town.street.film_is_shot(local_hours, outdoors),
+            has_race: self.town.running.race_is_held(local_hours, outdoors),
         }
     }
 

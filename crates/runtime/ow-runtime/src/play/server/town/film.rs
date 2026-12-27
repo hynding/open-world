@@ -108,7 +108,7 @@ impl PlayServer {
     }
 
     /// The day it is, counted in days of the world.
-    fn film_day(&self, seconds: f64) -> i64 {
+    pub(super) fn film_day(&self, seconds: f64) -> i64 {
         self.weather_model.local_day(self.world_time(seconds))
     }
 

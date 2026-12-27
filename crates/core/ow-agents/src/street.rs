@@ -109,7 +109,7 @@ const CONCERT_DAYS: [f64; 7] = [0.0, 1.0, 2.0, 3.0, 6.0, 5.0, 4.0];
 const FILM_DAYS: [f64; 7] = [4.0, 2.0, 6.0, 5.0, 1.0, 0.0, 3.0];
 
 /// Whether the day of a moment is among so many a week, by their order.
-fn is_one_of_the_days(local_hours: f64, order: &[f64; 7], days_a_week: f64) -> bool {
+pub(crate) fn is_one_of_the_days(local_hours: f64, order: &[f64; 7], days_a_week: f64) -> bool {
     // The days are counted from a Thursday.
     let weekday = (local_hours / 24.0).floor().rem_euclid(7.0) as usize;
     order.get(weekday).is_some_and(|place| *place < days_a_week)

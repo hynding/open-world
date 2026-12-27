@@ -90,6 +90,7 @@ mod phone;
 mod pool;
 mod pursuit;
 mod quake;
+mod race;
 mod ragdoll;
 mod replay;
 mod rescue;
@@ -200,6 +201,7 @@ pub use phone::{PhoneReport, check_phone};
 pub use pool::{PoolReport, check_pool};
 pub use pursuit::{PursuitReport, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
+pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rescue::{RescueReport, check_rescue};
@@ -437,6 +439,8 @@ pub(super) struct Coast {
     /// How far north of the start a footpath runs along the street, in
     /// metres.
     footpath_north_m: Option<f64>,
+    /// How wide it is, in metres.
+    footpath_width_m: f32,
     /// A row of trees across the way north: how many metres north of the
     /// start it stands, how tall its trees are in metres, and how far
     /// apart they stand in metres.
@@ -564,6 +568,7 @@ impl Coast {
             tiles,
             town: false,
             footpath_north_m: None,
+            footpath_width_m: FOOTPATH_WIDTH_M,
             saplings: None,
             grove_north_m: None,
             cabin_north_m: None,
@@ -1274,7 +1279,7 @@ impl Coast {
                 things.roads.extend(
                     middles
                         .into_iter()
-                        .map(|at| self.street_like(at, FOOTPATH_WIDTH_M, RoadKind::Path)),
+                        .map(|at| self.street_like(at, self.footpath_width_m, RoadKind::Path)),
                 );
             }
             geodata.insert_tile(
