@@ -18,10 +18,10 @@ use ow_built::{
     PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_porches, add_shop_names, add_stock, add_street_signs,
-    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
-    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line,
-    leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
-    street_signs, streets_mesh, trees_look_as, trees_mesh_as,
+    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, cladding_picture, door_of,
+    door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_a_boat,
+    is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -261,6 +261,9 @@ pub(crate) struct BuiltContent {
     facade: Option<[TextureHandle; 3]>,
     /// The picture of leaves.
     leaves: Option<TextureHandle>,
+    /// The picture of what covers fences and walls, and the material with it.
+    cladding: Option<TextureHandle>,
+    barriers: Option<MaterialHandle>,
     roads: Option<MaterialHandle>,
     trees: Option<MaterialHandle>,
     posts: Option<MaterialHandle>,
@@ -717,6 +720,23 @@ impl BuiltContent {
         Ok(handle)
     }
 
+    /// The picture of boards, plaster and clipped leaves.
+    fn cladding(&mut self, render: &mut dyn RenderPort) -> Result<TextureHandle, RenderError> {
+        if let Some(handle) = self.cladding {
+            return Ok(handle);
+        }
+        let picture = cladding_picture();
+        let handle = render.create_texture(TextureData {
+            width: picture.width_px,
+            height: picture.height_px,
+            format: TextureFormat::Rgba8Srgb,
+            pixels: picture.pixels,
+            repeat: true,
+        })?;
+        self.cladding = Some(handle);
+        Ok(handle)
+    }
+
     /// The material of buildings whose windows are lit.
     fn lit_material(&mut self, render: &mut dyn RenderPort) -> Result<MaterialHandle, RenderError> {
         if let Some(handle) = self.lit_buildings {
@@ -746,6 +766,10 @@ impl BuiltContent {
         };
         let leaves = match part {
             Part::Trees | Part::Hedges => Some(self.leaf_picture(render)?),
+            _ => None,
+        };
+        let cladding = match part {
+            Part::Barriers => Some(self.cladding(render)?),
             _ => None,
         };
         let picture = |number: usize| walls.and_then(|walls| walls.get(number).copied());
@@ -783,7 +807,15 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
-            Part::Posts | Part::Barriers => (
+            Part::Barriers => (
+                &mut self.barriers,
+                MaterialDesc {
+                    base_color_texture: cladding,
+                    roughness: POST_ROUGHNESS,
+                    ..MaterialDesc::default()
+                },
+            ),
+            Part::Posts => (
                 &mut self.posts,
                 MaterialDesc {
                     roughness: POST_ROUGHNESS,

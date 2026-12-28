@@ -4,6 +4,7 @@
 //! put as one of its kind would have it.
 
 use crate::bridge::{Bar, add_bar, between};
+use crate::cladding::{Cladding, add_clad_bar, plain_from_here};
 use crate::docks::FIRST_BOAT;
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::{Laid, LaidPoint, PAINT_FROM_LEVEL, Plan};
@@ -289,13 +290,14 @@ fn add_barrier(mesh: &mut BuiltMesh, ground: &Ground, barrier: &Barrier) {
     }
     let world = |at: Plan, height_m: f64| ground.world(at, height_m);
     let bar = middle_bar(barrier.kind.thick_m(), -SUNK_M, f64::from(barrier.height_m));
-    add_bar(mesh, &world, &laid.points, &bar, linear(CONCRETE, 1.0));
+    let look = (linear(CONCRETE, 1.0), Cladding::Plaster);
+    add_clad_bar(mesh, &world, &laid.points, &bar, look);
 }
 
 /// What a panel is drawn as. Colours are sRGB.
 struct Made {
-    /// The bars it is made up of, each with its colour.
-    bars: Vec<(Bar, [u8; 3])>,
+    /// The bars it is made up of, each with its colour and what covers it.
+    bars: Vec<(Bar, [u8; 3], Option<Cladding>)>,
     /// How high its posts stand in metres and their colour, if it has any.
     posts: Option<(f64, [u8; 3])>,
 }
@@ -303,9 +305,9 @@ struct Made {
 /// What a panel so high is made of.
 fn made_of(kind: BarrierKind, high_m: f64) -> Made {
     let thick_m = kind.thick_m();
-    let one = |low_m: f64, color: [u8; 3], posts: Option<(f64, [u8; 3])>| Made {
-        bars: vec![(middle_bar(thick_m, low_m, high_m), color)],
-        posts,
+    let one = |low_m: f64, color: [u8; 3], cladding: Option<Cladding>| Made {
+        bars: vec![(middle_bar(thick_m, low_m, high_m), color, cladding)],
+        posts: None,
     };
     match kind {
         BarrierKind::Wall => {
@@ -313,28 +315,37 @@ fn made_of(kind: BarrierKind, high_m: f64) -> Made {
             let stone = middle_bar(thick_m + COPING_M.1 * 2.0, stone_from_m, high_m);
             let wall = middle_bar(thick_m, -SUNK_M, stone_from_m);
             Made {
-                bars: vec![(wall, STUCCO), (stone, COPING)],
+                bars: vec![
+                    (wall, STUCCO, Some(Cladding::Plaster)),
+                    (stone, COPING, None),
+                ],
                 posts: None,
             }
         }
-        BarrierKind::RetainingWall => one(-SUNK_M, CONCRETE, None),
-        BarrierKind::Hedge => one(-SUNK_M, LEAVES, None),
+        BarrierKind::RetainingWall => one(-SUNK_M, CONCRETE, Some(Cladding::Plaster)),
+        BarrierKind::Hedge => one(-SUNK_M, LEAVES, Some(Cladding::Leaves)),
         BarrierKind::Fence if high_m <= RAILING_M => {
             let thick_m = RAILS_M.0;
             let rails = RAILS_AT.map(|share| {
                 let middle_m = high_m * share;
                 let half_m = RAILS_M.1 * 0.5;
                 let rail = middle_bar(thick_m, middle_m - half_m, middle_m + half_m);
-                (rail, BOARDS)
+                (rail, BOARDS, None)
             });
             let cap = middle_bar(CAP_M.0, high_m - CAP_M.1, high_m);
             Made {
-                bars: rails.into_iter().chain([(cap, BOARDS)]).collect(),
+                bars: rails.into_iter().chain([(cap, BOARDS, None)]).collect(),
                 posts: Some((high_m - CAP_M.1, POSTS)),
             }
         }
-        BarrierKind::Fence => one(BOARDS_FROM_M, BOARDS, Some((high_m + POST_ABOVE_M, POSTS))),
-        BarrierKind::GuardRail => one(high_m - RAIL_DEEP_M, ZINC, Some((high_m, ZINC))),
+        BarrierKind::Fence => Made {
+            posts: Some((high_m + POST_ABOVE_M, POSTS)),
+            ..one(BOARDS_FROM_M, BOARDS, Some(Cladding::Boards))
+        },
+        BarrierKind::GuardRail => Made {
+            posts: Some((high_m, ZINC)),
+            ..one(high_m - RAIL_DEEP_M, ZINC, None)
+        },
     }
 }
 
@@ -374,8 +385,14 @@ fn add_panels(
                 continue;
             }
             let along = between(&laid, from_m, to_m);
-            for (bar, color) in &bars {
-                add_bar(mesh, &world, &along, bar, linear(*color, 1.0));
+            for (bar, color, cladding) in &bars {
+                let color = linear(*color, 1.0);
+                match cladding {
+                    Some(cladding) => {
+                        add_clad_bar(mesh, &world, &along, bar, (color, *cladding));
+                    }
+                    None => add_bar(mesh, &world, &along, bar, color),
+                }
             }
             if let Some((high_m, color)) = posts {
                 for at_m in [from_m, to_m] {
@@ -563,6 +580,7 @@ pub fn barriers_mesh_as(tile: &BuiltTile, stands: &dyn Fn(u32) -> bool) -> Built
     }
     let down: Vec<&Pole> = down.into_iter().map(|(_, pole)| pole).collect();
     add_wires(&mut mesh, tile, &ground, &down);
+    plain_from_here(&mut mesh);
     mesh
 }
 
@@ -580,6 +598,7 @@ pub fn barriers_mesh(tile: &BuiltTile) -> BuiltMesh {
             add_pole(&mut mesh, tile, &ground, pole);
         }
     }
+    plain_from_here(&mut mesh);
     mesh
 }
 
