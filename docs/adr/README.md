@@ -228,3 +228,4 @@ core crate, and any exception to the engineering standards.
 | [0271](0271-traffic-lights-on-arms.md) | Traffic lights hang from an arm over the lanes, and their lenses shine at night |
 | [0272](0272-names-in-the-street.md) | The names of shops and streets are to be read in the street |
 | [0273](0273-rounded-street-corners.md) | The kerb goes round the corner where streets meet |
+| [0274](0274-buildings-open-at-the-sides.md) | Roofs on posts and garages for cars are open at the sides |

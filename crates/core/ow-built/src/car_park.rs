@@ -432,7 +432,7 @@ impl<'a> Laid<'a> {
             .filter_map(|pair| way(*pair.first()?, *pair.get(1)?).map(|on| (pair, on)))
             .filter_map(|(pair, (along, long_m))| Some((*pair.first()?, along, long_m)));
         match self.area.kind {
-            PavedKind::CarPark | PavedKind::Apron => Vec::new(),
+            PavedKind::CarPark | PavedKind::Apron | PavedKind::Forecourt => Vec::new(),
             PavedKind::Taxiway => ways
                 .map(|(from, along, long_m)| bar(from, along, (0.0, long_m), 0.0, TAXI_LINE_M))
                 .collect(),
@@ -735,7 +735,7 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
                 let color = ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())];
                 (color, PAVING_OVER_M)
             }
-            PavedKind::Apron => (CONCRETE, PAVING_OVER_M),
+            PavedKind::Apron | PavedKind::Forecourt => (CONCRETE, PAVING_OVER_M),
             PavedKind::Taxiway => (ASPHALTS[2], TAXIWAY_OVER_M.0),
             PavedKind::Runway | PavedKind::RunwayEnd => (ASPHALTS[1], RUNWAY_OVER_M.0),
         };
@@ -749,7 +749,7 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
                 lay(mark, PAINT, RUNWAY_OVER_M.1);
             }
         }
-        if kind == WayKind::Airfield {
+        if kind == WayKind::Airfield || laid.area.kind == PavedKind::Forecourt {
             return;
         }
         let clear = clear.get_or_insert_with(|| clear_of(tile, frame));

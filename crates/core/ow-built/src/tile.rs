@@ -325,6 +325,9 @@ pub enum PavedKind {
     RunwayEnd,
     /// A part of a taxiway, with corners like that.
     Taxiway,
+    /// Concrete under and round the roof of a gas station, or under a garage for cars, with
+    /// nothing painted on it.
+    Forecourt,
 }
 
 impl PavedKind {
@@ -457,6 +460,7 @@ coded!(PavedKind {
     Runway = 2,
     RunwayEnd = 3,
     Taxiway = 4,
+    Forecourt = 5,
 });
 coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3, Deck = 4 });
 coded!(RoadKind {
