@@ -36,6 +36,21 @@ fn leaf_uv(across: f64, down: f64) -> [f32; 2] {
     [(across * 0.5) as f32, down as f32]
 }
 
+/// How many bunches of leaves the picture has, one under another in its last quarter, and how
+/// far from its middle a square with one reaches, as a share of the size it is given.
+const SPRAYS: usize = 4;
+const SPRAY_HALF: f64 = 0.8;
+
+/// Texture coordinates on one of the bunches of leaves, from one side of it to the other and
+/// from its top to its foot, both 0 to 1.
+fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
+    let within = |share: f64| 0.01 + share * 0.98;
+    [
+        (0.75 + 0.25 * within(across)) as f32,
+        ((spray % SPRAYS) as f64 * 0.25 + 0.25 * within(down)) as f32,
+    ]
+}
+
 /// Triangles for the plants of a cell.
 ///
 /// Positions are metres east, up and south of the frame they were made in.
@@ -51,8 +66,8 @@ pub struct PlantMesh {
     /// Linear colours with the share of sway as alpha, one per vertex.
     pub colors: Vec<[f32; 4]>,
     /// Texture coordinates, one per vertex, on the picture of leaves that the trees
-    /// of a town have: the leaves are its left half, repeated up and down, and its
-    /// first corner is whole.
+    /// of a town have: the leaves are its left half, repeated up and down, four bunches of
+    /// them are its last quarter, and its first corner is whole.
     pub uvs: Vec<[f32; 2]>,
     /// Triangles as triples of vertex indices.
     pub indices: Vec<u32>,
@@ -203,7 +218,7 @@ impl PlantMesh {
         self.triangle(a, c, b);
     }
 
-    /// Loose leaves or flowers over a rounded mass: small triangles standing
+    /// Bunches of leaves or flowers over a rounded mass, each a small square that stands
     /// out from it.
     fn sprinkle(
         &mut self,
@@ -236,19 +251,18 @@ impl PlantMesh {
                 ((foot.y - blob.foot_m) / (blob.top_m - blob.foot_m).max(0.01)).clamp(0.0, 1.0);
             let color = look.at(up, rng);
             let normal = out + DVec3::Y * 0.4;
-            let width = aside * (size_m * 0.6);
-            // Each is a spray of a few leaves.
-            let down = rng.next_f64();
-            let a = self.leaf_vertex(foot - width, normal, color, blob.sway, leaf_uv(0.0, down));
-            let b = self.leaf_vertex(foot + width, normal, color, blob.sway, leaf_uv(1.0, down));
-            let c = self.leaf_vertex(
-                foot + way * size_m,
-                normal,
-                color,
-                (blob.sway * 1.4).min(1.0),
-                leaf_uv(0.5, down + 0.4),
-            );
-            self.triangle(b, a, c);
+            let half = size_m * SPRAY_HALF;
+            let middle = foot + way * half;
+            let picture = rng.index(SPRAYS);
+            let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let [a, b, c, d] = corners.map(|(across, up)| {
+                let at = middle + (aside * across + way * up) * half;
+                let sway = if up > 0.0 { 1.4 } else { 1.0 } * blob.sway;
+                let uv = spray_uv(picture, 0.5 + across * 0.5, 0.5 - up * 0.5);
+                self.leaf_vertex(at, normal, color, sway.min(1.0), uv)
+            });
+            self.triangle(b, a, d);
+            self.triangle(b, d, c);
         }
     }
 
@@ -299,7 +313,7 @@ impl PlantMesh {
 /// How much of the way out a mat's thick middle goes seen from near, and how many leaves
 /// each of the rings of shoots round it has.
 const MAT_CORE: f64 = 0.55;
-const MAT_LEAVES: usize = 44;
+const MAT_LEAVES: usize = 24;
 
 /// A rounded mass of leaf.
 struct Blob {
@@ -422,9 +436,9 @@ fn add_plant(
             };
             mesh.blob(&blob, detail, paint, rng);
             if near {
-                let leaves = (46.0 * look.leafiness + 6.0) as usize;
+                let leaves = (28.0 * look.leafiness + 4.0) as usize;
                 mesh.sprinkle(&blob, leaves, 0.14 + 0.13 * height.min(2.4), paint, rng);
-                let blooms = (22.0 * look.blooming) as usize;
+                let blooms = (14.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.1 + 0.03 * height, &flowers, rng);
             }
         }
@@ -654,7 +668,7 @@ fn add_tree(
         };
         mesh.blob(&blob, detail, paint, rng);
         if detail == Detail::Near {
-            let leaves = (22.0 * look.leafiness) as usize;
+            let leaves = (16.0 * look.leafiness) as usize;
             mesh.sprinkle(&blob, leaves, 0.5, paint, rng);
         }
     }
