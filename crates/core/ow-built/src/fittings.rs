@@ -70,6 +70,8 @@ pub enum FittingKind {
     /// A place marked for helicopters to land, on the ground or on a roof. It
     /// lies flat and is drawn with the buildings.
     Helipad,
+    /// A pump of a gas station, on its island.
+    Pump,
 }
 
 impl FittingKind {
@@ -88,6 +90,7 @@ impl FittingKind {
             Self::BicycleStand => "bicycle stand",
             Self::TramStop => "tram stop",
             Self::Helipad => "helipad",
+            Self::Pump => "gas pump",
         }
     }
 
@@ -113,6 +116,7 @@ impl FittingKind {
             Self::StopSign | Self::BicycleStand => 15.0,
             Self::BusStop => 25.0,
             Self::Fountain => 80.0,
+            Self::Pump => 220.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -132,6 +136,7 @@ impl FittingKind {
             Self::BusStop => (0.1, 0.1, 2.75),
             Self::Fountain => (0.45, 0.45, 0.95),
             Self::BicycleStand => (0.75, 0.06, 0.85),
+            Self::Pump => (0.95, 0.55, 2.0),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
@@ -393,7 +398,10 @@ fn mapped(
             let there = local(other.point);
             (there.0 - at.0).hypot(there.1 - at.1) > room_m + other.kind.size_m().0 * 0.5
         });
-        if alone && clear.with_room(at, near.map(|near| near.number), 0.0, room_m) {
+        // Pumps have a roof over them, which is no building they are in.
+        let has_room = thing.kind == FittingKind::Pump
+            || clear.with_room(at, near.map(|near| near.number), 0.0, room_m);
+        if alone && has_room {
             found.push(Fitting {
                 number,
                 kind: thing.kind,
@@ -486,6 +494,11 @@ const GREEN: [u8; 3] = [44, 74, 58];
 const BLUE: [u8; 3] = [36, 66, 128];
 const GLASS: [u8; 3] = [132, 156, 164];
 
+/// The island a pump stands on, its case and its face, as sRGB.
+const CONCRETE: [u8; 3] = [170, 168, 162];
+const PUMP_WHITE: [u8; 3] = [226, 226, 222];
+const PUMP_DARK: [u8; 3] = [40, 42, 46];
+
 /// The boxes a thing is made of.
 fn blocks(kind: FittingKind) -> &'static [Block] {
     match kind {
@@ -526,6 +539,16 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
         FittingKind::Fountain => &[
             ((0.0, 0.0, 0.35), (0.28, 0.28, 1.0), STEEL),
             ((0.0, 0.0, 0.9), (0.45, 0.4, 0.1), STEEL),
+        ],
+        FittingKind::Pump => &[
+            ((0.0, 0.0, 0.0), (2.6, 1.1, 0.3), CONCRETE),
+            ((0.0, 0.0, 1.0), (0.9, 0.5, 1.8), PUMP_WHITE),
+            ((0.0, 0.0, 1.62), (0.7, 0.53, 0.4), PUMP_DARK),
+            ((0.0, 0.0, 0.95), (0.62, 0.53, 0.3), SIGN_RED),
+            ((0.0, 0.56, 1.05), (0.1, 0.16, 0.5), PUMP_DARK),
+            ((0.0, -0.56, 1.05), (0.1, 0.16, 0.5), PUMP_DARK),
+            ((0.0, 1.15, 0.6), (0.14, 0.14, 1.0), HYDRANT_YELLOW),
+            ((0.0, -1.15, 0.6), (0.14, 0.14, 1.0), HYDRANT_YELLOW),
         ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
