@@ -177,12 +177,12 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
         return;
     }
     let draw = f64::from(variation(first));
-    let front = Front::of(height_m, area_m2, draw);
+    let front = Front::of(building.purpose, height_m, area_m2, draw);
     let tone = tone_of(first);
     let ((out_m, tall_m), color) = match front {
         Front::Brick => (BRICK_CORNICE_M, linear(STONE, tone)),
         Front::Glass => (GLASS_CORNICE_M, linear(METAL, tone)),
-        Front::Stucco | Front::Boards => (
+        Front::Stucco | Front::Boards | Front::Own => (
             STUCCO_CORNICE_M,
             linear(building.wall_color, tone * STUCCO_LIFT),
         ),
@@ -275,7 +275,7 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
         && area_m2 <= BLOCK_MOST_M2
         && !is_house(height_m, area_m2)
         && (draw * 6_007.0).fract() < WITH_BALCONIES
-        && Front::of(height_m, area_m2, draw) == Front::Stucco;
+        && Front::of(building.purpose, height_m, area_m2, draw) == Front::Stucco;
     if !is_block {
         return;
     }
@@ -465,6 +465,7 @@ mod tests {
                 roof: Roof::Flat,
                 wall_color: [200, 190, 180],
                 roof_color: [120, 120, 120],
+                purpose: crate::Purpose::Other,
             });
         }
         tile

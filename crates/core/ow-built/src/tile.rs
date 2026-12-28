@@ -6,13 +6,14 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 8;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 9;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
 /// the streets, versions before 5 have no barriers, poles or wires, and
 /// versions before 6 have no decks, versions before 7 no car parks, and
-/// versions before 8 do not say which streets cross.
+/// versions before 8 do not say which streets cross, and versions before 9
+/// not what buildings are for.
 const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
@@ -66,6 +67,33 @@ pub enum Roof {
     Deck,
 }
 
+/// What a building is for, where the map says so and it is to be seen from outside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Purpose {
+    /// Nothing that is to be seen, or not known.
+    #[default]
+    Other,
+    /// Making, mending or storing things.
+    Workshop,
+    /// Worship in a church. The map also has temples and halls, which it is not said of.
+    Church,
+    /// Growing plants under glass.
+    Glasshouse,
+    /// Teaching.
+    School,
+    /// Work at desks.
+    Office,
+    /// Homes over one another.
+    Flats,
+}
+
+impl Purpose {
+    /// Whether its walls have something of their own in place of the usual windows.
+    pub(crate) fn has_own_walls(self) -> bool {
+        matches!(self, Self::Workshop | Self::Church | Self::Glasshouse)
+    }
+}
+
 /// One building.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Building {
@@ -86,6 +114,8 @@ pub struct Building {
     pub wall_color: [u8; 3],
     /// The colour of the roof, as sRGB red, green and blue.
     pub roof_color: [u8; 3],
+    /// What it is for.
+    pub purpose: Purpose,
 }
 
 /// What kind of way a road is. The kind sets its colour; the width is
@@ -385,6 +415,8 @@ pub enum BuiltTileError {
     /// What is said of a road names one the tile does not have, or points
     /// the road does not have.
     BadRoad,
+    /// What a building is for is said of one the tile does not have.
+    BadPurpose,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -395,6 +427,7 @@ impl fmt::Display for BuiltTileError {
             Self::UnknownKind(code) => write!(f, "built tile uses unknown kind code {code}"),
             Self::TooLong => write!(f, "built tile holds an over-long item"),
             Self::BadRoad => write!(f, "built tile says more of a road it does not have"),
+            Self::BadPurpose => write!(f, "built tile says what a building is for that it has not"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -461,6 +494,15 @@ coded!(PavedKind {
     RunwayEnd = 3,
     Taxiway = 4,
     Forecourt = 5,
+});
+coded!(Purpose {
+    Other = 0,
+    Workshop = 1,
+    Church = 2,
+    Glasshouse = 3,
+    School = 4,
+    Office = 5,
+    Flats = 6,
 });
 coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3, Deck = 4 });
 coded!(RoadKind {
@@ -832,6 +874,22 @@ impl BuiltTile {
                 w.u8((half_turns * WAY_STEPS).round().rem_euclid(WAY_STEPS) as u8);
             }
         }
+        // Few are for something of their own, so only those are named, each by how many
+        // there are between it and the one before.
+        let own: Vec<(usize, Purpose)> = self
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, building)| building.purpose != Purpose::Other)
+            .map(|(index, building)| (index, building.purpose))
+            .collect();
+        w.varint(own.len() as u64);
+        let mut next = 0;
+        for (index, purpose) in own {
+            w.varint((index - next) as u64);
+            w.u8(purpose.code());
+            next = index + 1;
+        }
         w.into_bytes()
     }
 
@@ -883,6 +941,7 @@ impl BuiltTile {
                 roof_height_m: read_height(&mut r)?,
                 wall_color: read_color(&mut r)?,
                 roof_color: read_color(&mut r)?,
+                purpose: Purpose::Other,
             });
         }
 
@@ -1035,6 +1094,15 @@ impl BuiltTile {
                 });
             }
         }
+        if version >= 9 {
+            // At least 2 bytes each.
+            let mut rest = buildings.iter_mut();
+            for _ in 0..r.count(2)? {
+                let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
+                let purpose = Purpose::from_code(r.u8()?)?;
+                rest.nth(between).ok_or(BuiltTileError::BadPurpose)?.purpose = purpose;
+            }
+        }
         Ok(Self {
             crossroads,
             id,
@@ -1075,6 +1143,7 @@ pub(crate) mod tests {
                 roof_height_m: 2.0,
                 wall_color: [220, 210, 190],
                 roof_color: [120, 70, 60],
+                purpose: Purpose::Other,
             }],
             roads: vec![Road {
                 points: vec![
@@ -1226,6 +1295,15 @@ pub(crate) mod tests {
         pier.buildings[0].roof = Roof::Deck;
         let back_again = BuiltTile::decode(&pier.encode()).unwrap();
         assert_eq!(back_again.buildings[0].roof, Roof::Deck);
+        let mut church = tile.clone();
+        church.buildings.push(tile.buildings[0].clone());
+        church.buildings[1].purpose = Purpose::Church;
+        let back_again = BuiltTile::decode(&church.encode()).unwrap();
+        let purposes = back_again.buildings.iter().map(|b| b.purpose);
+        assert_eq!(
+            purposes.collect::<Vec<_>>(),
+            [Purpose::Other, Purpose::Church]
+        );
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
     }
@@ -1238,17 +1316,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 8 says 8.
-        assert_eq!(bytes[4], 8);
+        // poles and wires, and says 1 where version 9 says 9.
+        assert_eq!(bytes[4], 9);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 8), [0; 8]);
+        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 9;
+        bytes[4] = 10;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(9)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(10)))
         ));
     }
 
@@ -1258,7 +1336,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 2;
-        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
+        assert_eq!(bytes.split_off(bytes.len() - 8), [0; 8]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.places.len(), 1);
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
@@ -1271,7 +1349,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 3;
-        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
+        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.roads[0].one_way && back.standing.is_empty());
     }
@@ -1280,7 +1358,7 @@ pub(crate) mod tests {
     fn a_version_four_tile_still_reads_with_no_barriers() {
         let mut bytes = without_barriers().encode();
         bytes[4] = 4;
-        assert_eq!(bytes.split_off(bytes.len() - 5), [0; 5]);
+        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.barriers.is_empty() && back.standing.len() == 1);
     }
@@ -1338,10 +1416,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 9;
+        wrong_version[4] = 10;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(9)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(10)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

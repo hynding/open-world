@@ -12,6 +12,7 @@ use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, Hole, OPEN_DOOR, Site, WALL_THICKNESS_M, linear, local_corners,
     variation,
 };
+use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
@@ -294,6 +295,7 @@ pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn
     let Some(streets) = Streets::of(tile) else {
         return;
     };
+    add_own_walls(mesh, tile, &streets, lost_walls);
     let mut trades = vec![false; tile.buildings.len()];
     for place in &tile.places {
         if let Some(trades) = trades.get_mut(place.building as usize) {

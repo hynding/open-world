@@ -840,7 +840,12 @@ fn add_building(
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
     let draw = f64::from(variation(first));
-    let front = Front::of(wall_height, signed_area_m2(&corners).abs(), draw);
+    let front = Front::of(
+        building.purpose,
+        wall_height,
+        signed_area_m2(&corners).abs(),
+        draw,
+    );
     // The windows of a wall, if it has any.
     let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));

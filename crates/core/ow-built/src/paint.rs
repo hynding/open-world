@@ -1298,6 +1298,7 @@ mod tests {
             roof_height_m: 0.0,
             wall_color: [200; 3],
             roof_color: [90; 3],
+            purpose: crate::Purpose::Other,
         });
         let inside = |at: &&Plan| (-39.0..-21.0).contains(&at.0) && at.1 < 0.0;
         assert_eq!(

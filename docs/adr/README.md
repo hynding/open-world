@@ -229,3 +229,4 @@ core crate, and any exception to the engineering standards.
 | [0272](0272-names-in-the-street.md) | The names of shops and streets are to be read in the street |
 | [0273](0273-rounded-street-corners.md) | The kerb goes round the corner where streets meet |
 | [0274](0274-buildings-open-at-the-sides.md) | Roofs on posts and garages for cars are open at the sides |
+| [0275](0275-buildings-look-like-what-they-are-for.md) | Churches, workshops, greenhouses, schools and offices look like what they are |

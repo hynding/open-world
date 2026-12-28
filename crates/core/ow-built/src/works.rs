@@ -297,6 +297,7 @@ fn beam(
         roof_height_m: 0.0,
         wall_color: CRANE,
         roof_color: CRANE,
+        purpose: crate::Purpose::Other,
     }
 }
 
@@ -386,6 +387,7 @@ mod tests {
             roof_height_m: 0.0,
             wall_color: [200, 190, 180],
             roof_color: [120, 120, 120],
+            purpose: crate::Purpose::Other,
         });
         let on = |east: f64| RoadPoint {
             point: at(east, -14.0),

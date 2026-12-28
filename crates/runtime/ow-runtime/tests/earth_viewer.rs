@@ -299,6 +299,7 @@ fn city_block(id: TileId) -> BuiltTile {
             roof_height_m: 2.0,
             wall_color: [220, 210, 190],
             roof_color: [150, 80, 60],
+            purpose: ow_built::Purpose::Other,
         }],
         roads: vec![Road {
             points: vec![

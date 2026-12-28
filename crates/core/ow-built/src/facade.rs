@@ -7,6 +7,7 @@
 //! colour, and stretched so that a whole number of bays and storeys fits. A
 //! second picture of the same size says which panes are lit at night.
 
+use crate::tile::Purpose;
 use ow_math::SeededRng;
 use std::f64::consts::TAU;
 
@@ -23,7 +24,7 @@ const BAY_M: f64 = 3.2;
 /// About how high a storey is, in metres.
 const STOREY_M: f64 = 3.3;
 /// A wall shorter than this has no windows, in metres.
-const SHORTEST_M: f64 = 2.0;
+pub(crate) const SHORTEST_M: f64 = 2.0;
 /// A wall lower than this has no windows, in metres.
 const LOWEST_M: f64 = 2.2;
 /// Where a pane begins and ends across its bay, in pixels.
@@ -106,6 +107,9 @@ const GLASS_TOWERS: f64 = 0.55;
 const BRICK_HALLS: f64 = 0.6;
 const BRICK_OTHERS: f64 = 0.26;
 const GLASS_OTHERS: f64 = 0.06;
+/// The shares of offices with fronts of glass, and of schools with fronts of brick.
+const GLASS_OFFICES: f64 = 0.7;
+const BRICK_SCHOOLS: f64 = 0.65;
 
 /// How many cells the whole picture is wide and high.
 const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
@@ -131,32 +135,43 @@ pub(crate) enum Front {
     Glass,
     /// Brick, with tall windows of many panes.
     Brick,
+    /// No windows in the picture: what there is, is on the wall.
+    Own,
 }
 
 impl Front {
     const ALL: [Self; (KINDS_ABREAST * KINDS_ABREAST) as usize] =
         [Self::Stucco, Self::Boards, Self::Glass, Self::Brick];
 
-    /// The front of a building so many metres high on so many square metres.
+    /// The front of a building for `purpose`, so many metres high on so many square metres.
     /// `draw` is a number from 0 to 1 that differs between buildings.
-    pub(crate) fn of(height_m: f64, area_m2: f64, draw: f64) -> Self {
+    pub(crate) fn of(purpose: Purpose, height_m: f64, area_m2: f64, draw: f64) -> Self {
+        if purpose.has_own_walls() {
+            return Self::Own;
+        }
         // Another number than the one that says which rooms are lit.
         let draw = (draw * 4_093.0).fract();
-        if is_house(height_m, area_m2) {
+        if purpose == Purpose::Office && height_m >= HOUSE.0 && draw < GLASS_OFFICES {
+            Self::Glass
+        } else if purpose == Purpose::School && draw < BRICK_SCHOOLS {
+            Self::Brick
+        } else if is_house(height_m, area_m2) {
             if draw < BOARD_HOUSES {
                 Self::Boards
             } else {
                 Self::Stucco
             }
         } else if height_m >= TOWER_FROM_M {
-            if draw < GLASS_TOWERS {
+            if draw < GLASS_TOWERS && purpose != Purpose::Flats {
                 Self::Glass
             } else {
                 Self::Stucco
             }
-        } else if area_m2 >= HALL_FROM_M2 && draw < BRICK_HALLS || draw < BRICK_OTHERS {
+        } else if area_m2 >= HALL_FROM_M2 && draw < BRICK_HALLS && purpose != Purpose::Flats
+            || draw < BRICK_OTHERS
+        {
             Self::Brick
-        } else if draw > 1.0 - GLASS_OTHERS {
+        } else if draw > 1.0 - GLASS_OTHERS && purpose != Purpose::Flats {
             Self::Glass
         } else {
             Self::Stucco
@@ -618,6 +633,9 @@ impl WallWindows {
         draw: f64,
         wall: usize,
     ) -> Option<Self> {
+        if front == Front::Own {
+            return None;
+        }
         if length_m.is_nan() || length_m < SHORTEST_M || height_m.is_nan() || height_m < LOWEST_M {
             return None;
         }
@@ -791,12 +809,12 @@ mod tests {
         let mut boards = 0;
         for step in 0..200 {
             let draw = f64::from(step) / 200.0 + 0.001;
-            let house = Front::of(6.0, 150.0, draw);
+            let house = Front::of(Purpose::Other, 6.0, 150.0, draw);
             assert!(matches!(house, Front::Boards | Front::Stucco));
             boards += u32::from(house == Front::Boards);
-            let tower = Front::of(60.0, 900.0, draw);
+            let tower = Front::of(Purpose::Other, 60.0, 900.0, draw);
             assert!(matches!(tower, Front::Glass | Front::Stucco));
-            let block = Front::of(12.0, 500.0, draw);
+            let block = Front::of(Purpose::Other, 12.0, 500.0, draw);
             *seen.entry(format!("{block:?}")).or_default() += 1;
         }
         assert!((60..120).contains(&boards), "{boards}");

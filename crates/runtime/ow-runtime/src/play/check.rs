@@ -971,6 +971,7 @@ impl Coast {
             roof_height_m: 0.0,
             wall_color: [200, 190, 170],
             roof_color: [120, 70, 60],
+            purpose: ow_built::Purpose::Other,
         }
     }
 

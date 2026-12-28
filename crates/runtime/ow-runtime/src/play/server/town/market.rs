@@ -662,6 +662,7 @@ mod tests {
             roof_height_m: 0.0,
             wall_color: [0; 3],
             roof_color: [0; 3],
+            purpose: ow_built::Purpose::Other,
         };
         let mut within = 0;
         for at in places() {

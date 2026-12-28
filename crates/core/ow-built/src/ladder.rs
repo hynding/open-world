@@ -168,6 +168,7 @@ mod tests {
             roof_height_m: 5.5 - piles_m,
             wall_color: [120, 100, 80],
             roof_color: [120, 100, 80],
+            purpose: crate::Purpose::Other,
         }
     }
 
