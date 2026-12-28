@@ -5,8 +5,10 @@
 //! eight bays by eight storeys, all four side by side in one. Its own is
 //! repeated over every wall of a building, multiplied into the wall's own
 //! colour, and stretched so that a whole number of bays and storeys fits. A
-//! second picture of the same size says which panes are lit at night.
+//! second picture of the same size says which panes are lit at night. Under
+//! the walls are what roofs are covered with.
 
+use crate::covering::Covering;
 use crate::tile::Purpose;
 use ow_math::SeededRng;
 use std::f64::consts::TAU;
@@ -18,7 +20,7 @@ pub const FACADE_CELLS: u32 = 8;
 /// another.
 const KINDS_ABREAST: u32 = 2;
 /// How many pixels each bay is wide and each storey high.
-const CELL_PX: u32 = 128;
+pub(crate) const CELL_PX: u32 = 128;
 /// About how wide a bay with one window is, in metres.
 const BAY_M: f64 = 3.2;
 /// About how high a storey is, in metres.
@@ -113,12 +115,22 @@ const GLASS_OTHERS: f64 = 0.06;
 const GLASS_OFFICES: f64 = 0.7;
 const BRICK_SCHOOLS: f64 = 0.65;
 
-/// How many cells the whole picture is wide and high.
-const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
+/// How many cells the whole picture is wide, and how many of walls it is high.
+pub(crate) const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
+/// How many cells the whole picture is high, with the roofs under the walls.
+const CELLS_DOWN: u32 = ALL_CELLS + Covering::ALL.len() as u32;
 
 /// The texture coordinates of a point of bare wall in the picture, for
 /// everything that has no windows.
-pub const BARE_WALL_UV: [f32; 2] = [0.5 / ALL_CELLS as f32, 0.02 / ALL_CELLS as f32];
+pub const BARE_WALL_UV: [f32; 2] = [0.5 / ALL_CELLS as f32, 0.02 / CELLS_DOWN as f32];
+
+/// The texture coordinates of a place in the whole picture, in cells.
+pub(crate) fn cell_uv(across: f64, down: f64) -> [f32; 2] {
+    [
+        (across / f64::from(ALL_CELLS)) as f32,
+        (down / f64::from(CELLS_DOWN)) as f32,
+    ]
+}
 
 /// Whether a building for `purpose`, so many metres high on so many square metres, looks like
 /// a house.
@@ -201,19 +213,21 @@ impl Front {
 /// The texture coordinates of the corners of a clear pane that is lit at
 /// night: left foot, right foot, right top, left top.
 pub(crate) fn clear_pane_uv() -> [[f32; 2]; 4] {
-    let side = (ALL_CELLS * CELL_PX) as f32;
+    let cell = f64::from(CELL_PX);
     let (left, right) = (PANE_ACROSS_PX.0 + 1, PANE_ACROSS_PX.1 - 1);
     let (top, foot) = (PANE_DOWN_PX.0 + 1, PANE_DOWN_PX.1 - 1);
     [(left, foot), (right, foot), (right, top), (left, top)]
-        .map(|(x, y)| [x as f32 / side, y as f32 / side])
+        .map(|(x, y)| cell_uv(f64::from(x) / cell, f64::from(y) / cell))
 }
 
 /// The pictures that make up a wall, four bytes a pixel, row by row from the
 /// top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FacadePictures {
-    /// The width and the height of each, in pixels.
-    pub side_px: u32,
+    /// The width of each, in pixels.
+    pub width_px: u32,
+    /// The height of each, in pixels.
+    pub height_px: u32,
     /// What the wall's colour is multiplied by, as sRGB.
     pub color: Vec<u8>,
     /// What the windows give off at night, as sRGB; black elsewhere.
@@ -292,9 +306,11 @@ pub fn facade_pictures() -> FacadePictures {
         };
     }
     let side_px = ALL_CELLS * CELL_PX;
-    let mut color = Vec::with_capacity((side_px * side_px * 4) as usize);
-    let mut light = Vec::with_capacity((side_px * side_px * 4) as usize);
-    let mut rough = Vec::with_capacity((side_px * side_px * 4) as usize);
+    let height_px = CELLS_DOWN * CELL_PX;
+    let bytes = (side_px * height_px * 4) as usize;
+    let mut color = Vec::with_capacity(bytes);
+    let mut light = Vec::with_capacity(bytes);
+    let mut rough = Vec::with_capacity(bytes);
     let mut patches = Vec::new();
     for y in 0..side_px {
         if y.is_multiple_of(PATCH_PX) {
@@ -332,8 +348,22 @@ pub fn facade_pictures() -> FacadePictures {
             rough.extend([255, keeps, 0, 255]);
         }
     }
+    for (number, y) in (0..height_px - side_px).map(|y| (y / CELL_PX, y % CELL_PX)) {
+        for x in 0..side_px {
+            let grain = rng.range(-GRAIN, GRAIN);
+            let (own, given, keeps) = Covering::ALL
+                .get(number as usize)
+                .map_or(matt([255; 3]), |covering| covering.dot(x, y, grain));
+            color.extend(own);
+            color.push(255);
+            light.extend(given);
+            light.push(255);
+            rough.extend([255, keeps, 0, 255]);
+        }
+    }
     FacadePictures {
-        side_px,
+        width_px: side_px,
+        height_px,
         color,
         light,
         rough,
@@ -342,7 +372,7 @@ pub fn facade_pictures() -> FacadePictures {
 
 /// One pixel of the pictures: its colour, the light it gives off, and how
 /// rough it is beside a wall, of 255.
-type Dot = ([u8; 3], [u8; 3], u8);
+pub(crate) type Dot = ([u8; 3], [u8; 3], u8);
 
 /// A pixel that is neither glass nor lit.
 fn matt(own: [u8; 3]) -> Dot {
@@ -366,7 +396,7 @@ fn paint(keeps: u8, brighter: f64) -> Dot {
 }
 
 /// A colour so much brighter or darker, neither glass nor lit.
-fn shaded(own: [u8; 3], brighter: f64) -> Dot {
+pub(crate) fn shaded(own: [u8; 3], brighter: f64) -> Dot {
     matt(own.map(|channel| (f64::from(channel) * (1.0 + brighter)).clamp(0.0, 255.0) as u8))
 }
 
@@ -706,10 +736,10 @@ impl WallWindows {
                 let turn = |a: f64, b: f64| (f64::midpoint(a, b) / cells).floor() * cells;
                 let (turn_x, turn_y) = (turn(*left, *right), turn(*top, *foot));
                 let uv = |x: f64, y: f64| {
-                    [
-                        ((x - turn_x + f64::from(corner.0)) / f64::from(ALL_CELLS)) as f32,
-                        ((y - turn_y + f64::from(corner.1)) / f64::from(ALL_CELLS)) as f32,
-                    ]
+                    cell_uv(
+                        x - turn_x + f64::from(corner.0),
+                        y - turn_y + f64::from(corner.1),
+                    )
                 };
                 let along = |x: f64| (x - self.from.0) / self.per_m.0;
                 let up = |y: f64| self.height_m - (y - self.from.1) / self.per_m.1;
@@ -742,12 +772,12 @@ mod tests {
     #[test]
     fn the_pictures_have_windows_some_of_them_lit_and_bare_wall_between() {
         let pictures = facade_pictures();
-        let side = pictures.side_px as usize;
-        assert_eq!(pictures.color.len(), side * side * 4);
+        let (side, high) = (pictures.width_px as usize, pictures.height_px as usize);
+        assert_eq!(pictures.color.len(), side * high * 4);
         assert_eq!(pictures.light.len(), pictures.color.len());
         let at = |picture: &[u8], uv: [f32; 2]| {
             let x = (uv[0] * side as f32) as usize;
-            let y = (uv[1] * side as f32) as usize;
+            let y = (uv[1] * high as f32) as usize;
             picture[(y * side + x) * 4]
         };
         let rough_at = |uv: [f32; 2]| at(&pictures.rough[1..], uv);
@@ -764,7 +794,7 @@ mod tests {
         let middle = |cell: usize| {
             [
                 ((cell % cells) as f32 + 0.4) / ALL_CELLS as f32,
-                ((cell / cells) as f32 + 0.65) / ALL_CELLS as f32,
+                ((cell / cells) as f32 + 0.65) / CELLS_DOWN as f32,
             ]
         };
         let lit = (0..cells * cells)
@@ -800,7 +830,7 @@ mod tests {
                 .sum();
             assert!((area - 4_200.0).abs() < 1e-6, "{area}");
             let corner = front.corner();
-            let from = [corner.0, corner.1].map(|cell| cell as f32 / ALL_CELLS as f32);
+            let from = cell_uv(f64::from(corner.0), f64::from(corner.1));
             for uv in pieces.iter().flat_map(|(_, uvs)| uvs) {
                 for side in 0..2 {
                     let within = uv[side] - from[side];

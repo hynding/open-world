@@ -230,3 +230,4 @@ core crate, and any exception to the engineering standards.
 | [0273](0273-rounded-street-corners.md) | The kerb goes round the corner where streets meet |
 | [0274](0274-buildings-open-at-the-sides.md) | Roofs on posts and garages for cars are open at the sides |
 | [0275](0275-buildings-look-like-what-they-are-for.md) | Churches, workshops, greenhouses, schools and offices look like what they are |
+| [0276](0276-roofs-of-any-outline-covered.md) | Any outline can have a pitched roof, covered with shingles or clay tiles |

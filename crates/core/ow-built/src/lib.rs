@@ -15,6 +15,7 @@ mod barrier;
 mod bridge;
 mod car_park;
 mod corners;
+mod covering;
 mod display;
 mod entrance;
 mod escalator;

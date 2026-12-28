@@ -680,8 +680,8 @@ impl BuiltContent {
         let pictures = facade_pictures();
         let mut upload = |pixels: Vec<u8>, format: TextureFormat| {
             render.create_texture(TextureData {
-                width: pictures.side_px,
-                height: pictures.side_px,
+                width: pictures.width_px,
+                height: pictures.height_px,
                 format,
                 pixels,
                 repeat: true,

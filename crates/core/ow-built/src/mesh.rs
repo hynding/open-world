@@ -1,5 +1,6 @@
 //! Turning a built tile into triangles.
 
+use crate::covering::{Covering, Skin};
 use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
@@ -1092,18 +1093,25 @@ fn add_building(
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
     let is_ridged = matches!(building.roof, Roof::Gabled | Roof::Hipped);
+    let ground = site.world(0.0, 0.0, 0.0);
+    let skin = Skin {
+        color: roof,
+        covering: near.map(|_| Covering::of(building.roof_color)),
+        from: ground,
+        up: site.world(0.0, 0.0, 1.0) - ground,
+    };
     if shaped
         && is_ridged
         && let Some(wings) = Wings::of(&corners)
     {
         let hipped = building.roof == Roof::Hipped;
-        wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (roof, wall));
+        wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (&skin, wall));
         return;
     }
     if shaped
         && is_ridged
         && count > 4
-        && add_slopes(mesh, &site, &corners, (wall_height, rise), roof)
+        && add_slopes(mesh, &site, &corners, (wall_height, rise), &skin)
     {
         return;
     }
@@ -1132,12 +1140,16 @@ fn add_building(
             }
             let ra = site.world(ridge_a.0, ridge_a.1, wall_height + rise);
             let rb = site.world(ridge_b.0, ridge_b.1, wall_height + rise);
-            mesh.quad([t(0), t(1), rb, ra], roof);
-            mesh.quad([t(2), t(3), ra, rb], roof);
+            skin.face(mesh, &[t(0), t(1), rb, ra]);
+            skin.face(mesh, &[t(2), t(3), ra, rb]);
             // The ends are wall on a gabled roof and roof on a hipped one.
-            let end = if hipped { roof } else { wall };
-            mesh.triangle([t(1), t(2), rb], end);
-            mesh.triangle([t(3), t(0), ra], end);
+            for end in [[t(1), t(2), rb], [t(3), t(0), ra]] {
+                if hipped {
+                    skin.face(mesh, &end);
+                } else {
+                    mesh.triangle(end, wall);
+                }
+            }
         }
         Roof::Pyramid if shaped => {
             let sum = corners
@@ -1149,7 +1161,7 @@ fn add_building(
                 wall_height + rise,
             );
             for index in 0..count {
-                mesh.triangle([top(index), top(index + 1), apex], roof);
+                skin.face(mesh, &[top(index), top(index + 1), apex]);
             }
         }
         _ => {
@@ -1681,9 +1693,10 @@ mod tests {
         tile.places.clear();
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
-        // Four walls, two slopes and the underside of the eaves, of two
-        // triangles each, and two gable ends.
-        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 * 2 + 2 + 2);
+        // Four walls and the underside of the eaves, of two triangles each,
+        // two gable ends, and two slopes cut in three where the picture of
+        // shingles begins again.
+        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 + 2 + 2 * 3 * 2);
         let (low, high) = heights(&mesh);
         assert!((low - 12.5).abs() < 0.01, "{low}");
         assert!((high - 20.5).abs() < 0.01, "{high}");
@@ -1710,6 +1723,10 @@ mod tests {
         for roof in [Roof::Gabled, Roof::Hipped] {
             let mut tile = sample();
             tile.places.clear();
+            // From far away, where slopes are not cut for their picture.
+            while tile.id.level >= PAINT_FROM_LEVEL {
+                tile.id = tile.id.parent().unwrap();
+            }
             let building = &mut tile.buildings[0];
             building.roof = roof;
             let [a, b, c, d] = building.footprint[..] else {

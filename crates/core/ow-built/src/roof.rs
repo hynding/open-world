@@ -8,6 +8,7 @@
 //! An outline that is no such thing has a roof that slopes up from all its
 //! walls alike, as far as they go.
 
+use crate::covering::Skin;
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
 use ow_math::DVec3;
@@ -137,7 +138,7 @@ impl Wings {
         site: &Site,
         (foot_m, rise_m): (f64, f64),
         is_hipped: bool,
-        (roof, wall): ([f32; 4], [f32; 4]),
+        (roof, wall): (&Skin, [f32; 4]),
     ) {
         let width = |(least, most): &(Plan, Plan)| (most.0 - least.0).min(most.1 - least.1);
         let widest = self.parts.iter().map(width).fold(0.0, f64::max);
@@ -185,13 +186,13 @@ impl Wings {
                 at(start + hip, middle, ridge_m),
                 at(end - hip, middle, ridge_m),
             ];
-            mesh.quad([eaves[0], eaves[1], ridge[1], ridge[0]], roof);
-            mesh.quad([eaves[2], eaves[3], ridge[0], ridge[1]], roof);
+            roof.face(mesh, &[eaves[0], eaves[1], ridge[1], ridge[0]]);
+            roof.face(mesh, &[eaves[2], eaves[3], ridge[0], ridge[1]]);
             // Under the eaves, for whoever looks up.
-            mesh.quad([eaves[3], eaves[2], eaves[1], eaves[0]], roof);
+            mesh.quad([eaves[3], eaves[2], eaves[1], eaves[0]], roof.color);
             if is_hipped {
-                mesh.triangle([eaves[1], eaves[2], ridge[1]], roof);
-                mesh.triangle([eaves[3], eaves[0], ridge[0]], roof);
+                roof.face(mesh, &[eaves[1], eaves[2], ridge[1]]);
+                roof.face(mesh, &[eaves[3], eaves[0], ridge[0]]);
             } else {
                 let foot = |ahead: f64, aside: f64| at(ahead, aside, foot_m);
                 mesh.triangle([foot(end, right), foot(end, left), ridge[1]], wall);
@@ -363,7 +364,7 @@ pub(crate) fn add_slopes(
     site: &Site,
     corners: &[Plan],
     (foot_m, rise_m): (f64, f64),
-    roof: [f32; 4],
+    roof: &Skin,
 ) -> bool {
     if !(3..=MOST_SLOPES).contains(&corners.len()) || !is_simple(corners) {
         return false;
@@ -384,7 +385,7 @@ pub(crate) fn add_slopes(
         };
         // Under them, for whoever looks up.
         for [a, b, c] in triangulate(&eaves) {
-            mesh.triangle([low(c), low(b), low(a)], roof);
+            mesh.triangle([low(c), low(b), low(a)], roof.color);
         }
         slopes.ring = eaves;
     }
@@ -425,7 +426,7 @@ pub(crate) fn add_slopes(
                 site.world(over_to.0, over_to.1, high_m),
                 site.world(over_from.0, over_from.1, high_m),
             ];
-            mesh.quad(face, roof);
+            roof.face(mesh, &face);
         }
         slopes.settle(next);
         in_m += step_m;
@@ -439,7 +440,7 @@ pub(crate) fn add_slopes(
     };
     if slopes.ring.len() >= 3 && signed_area_m2(&slopes.ring) > ONE_CORNER_M {
         for [a, b, c] in triangulate(&slopes.ring) {
-            mesh.triangle([flat(a), flat(b), flat(c)], roof);
+            mesh.triangle([flat(a), flat(b), flat(c)], roof.color);
         }
     }
     true
@@ -523,14 +524,14 @@ mod tests {
         let tile = crate::tile::tests::sample();
         let mut mesh = BuiltMesh::new(&tile);
         let site = Site::at(tile.buildings[0].footprint[0], 0.0);
-        assert!(add_slopes(
-            &mut mesh,
-            &site,
-            corners,
-            (5.0, rise_m),
-            [1.0; 4]
-        ));
         let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        let skin = Skin {
+            color: [1.0; 4],
+            covering: Some(crate::covering::Covering::Shingles),
+            from: site.world(0.0, 0.0, 0.0),
+            up,
+        };
+        assert!(add_slopes(&mut mesh, &site, corners, (5.0, rise_m), &skin));
         (mesh, up.as_vec3())
     }
 
@@ -614,9 +615,15 @@ mod tests {
     fn an_outline_that_crosses_itself_has_no_slopes() {
         let mut mesh = BuiltMesh::new(&crate::tile::tests::sample());
         let site = Site::at(crate::GeoPoint::new(0.0, 0.0), 0.0);
+        let skin = Skin {
+            color: [1.0; 4],
+            covering: None,
+            from: DVec3::ZERO,
+            up: DVec3::Y,
+        };
         let bow = [(0.0, 0.0), (9.0, 9.0), (9.0, 0.0), (0.0, 8.0)];
         for ring in [&bow[..], &[(f64::NAN, 0.0); 5], &bow[..2]] {
-            assert!(!add_slopes(&mut mesh, &site, ring, (3.0, 2.0), [1.0; 4]));
+            assert!(!add_slopes(&mut mesh, &site, ring, (3.0, 2.0), &skin));
         }
         assert_eq!(mesh.triangle_count(), 0);
     }
