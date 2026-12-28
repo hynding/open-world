@@ -1,8 +1,8 @@
 //! Trees as they look from the street: crowns of several clumps of leaves,
-//! cones in tiers, and palms with fronds. From further off `mesh.rs` draws each
+//! conifers with boughs, and palms with fronds. From further off `mesh.rs` draws each
 //! as a plain solid.
 
-use crate::leaves::{SOLID_UV, SPRAYS, frond_uv, leaf_uv, spray_uv};
+use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, leaf_uv, spray_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
     TRUNK_RADIUS_SHARE, linear, variation,
@@ -37,9 +37,16 @@ const SPRAY_SHARE: (f64, f64) = (0.8, 1.05);
 const TWIGS_WITHIN: f64 = 1.18;
 /// The turn from one of them to the next that never brings two over one another, in radians.
 const GOLDEN_RAD: f64 = 2.399_963;
-/// How many tiers a conifer has, and sides each.
-const TIERS: usize = 4;
-const TIER_SIDES: usize = 8;
+/// How many boughs a conifer has, from which share of its height up, how steeply the lowest and
+/// the highest rise, in metres for each metre out, and half as wide as they are, as a share of
+/// their length.
+const BOUGHS: usize = 33;
+const BOUGHS_FROM: f64 = 0.17;
+const BOUGHS_RISE: (f64, f64) = (-0.22, 0.75);
+const BOUGH_HALF: f64 = 0.46;
+/// How many sides the dark inside of its crown has, and how wide it is, as a share of the crown.
+const HEART_SIDES: usize = 6;
+const HEART_SHARE: f64 = 0.5;
 /// How many fronds a palm has.
 const FRONDS: usize = 12;
 /// How much darker the underside and the heart of a crown are.
@@ -357,38 +364,79 @@ impl Growing<'_> {
         let (height, radius) = (self.height, self.radius);
         let color = self.one_of(&NEEDLES);
         let turn = self.rng.range(0.0, TAU);
-        self.trunk(height * 0.4, 0.7, BARK);
-        for tier in 0..TIERS {
-            let share = tier as f64 / TIERS as f64;
-            let low = height * (0.16 + 0.8 * share);
-            let high = (low + height * 0.42 * (1.0 - share * 0.4)).min(height);
-            let tip_m = if tier + 1 == TIERS { height } else { high };
-            let wide = radius * (1.0 - share * 0.82);
-            let edge = self.leaf(color, 0.62 + 0.3 * share);
-            let heart = self.leaf(color, 1.0 + 0.2 * share);
-            let under = self.leaf(color, 0.35);
-            let mut rim = Vec::new();
-            for side in 0..TIER_SIDES {
-                let angle = turn + share * 5.0 + TAU * side as f64 / TIER_SIDES as f64;
-                let (sin, cos) = angle.sin_cos();
-                let out = wide * self.rng.range(0.82, 1.0);
-                let droop = low - wide * self.rng.range(0.0, 0.16);
-                let uv = leaf_uv((side % 2) as f64, 1.0);
-                rim.push(self.vertex((cos * out, sin * out, droop), (cos, sin, 0.5), edge, uv));
-            }
-            let tip = self.vertex((0.0, 0.0, tip_m), (0.0, 0.0, 1.0), heart, leaf_uv(0.5, 0.0));
-            let foot = self.vertex(
-                (0.0, 0.0, low + wide * 0.2),
-                (0.0, 0.0, -1.0),
-                under,
-                leaf_uv(0.5, 0.4),
-            );
-            for side in 0..TIER_SIDES {
-                let pick = |index: usize| rim.get(index % TIER_SIDES).copied().flatten();
-                self.mesh.join([pick(side), pick(side + 1), tip]);
-                self.mesh.join([pick(side + 1), pick(side), foot]);
-            }
+        let top = self.trunk(height * 0.6, 0.6, BARK);
+        let low = height * BOUGHS_FROM;
+        // The dark inside of the crown, that no light comes through.
+        let heart = self.leaf(color, 0.42);
+        let within = |share: f64| (top.0 * share, top.1 * share);
+        let foot: Vec<Option<u32>> = (0..HEART_SIDES)
+            .map(|side| {
+                let (sin, cos) = (turn + TAU * side as f64 / HEART_SIDES as f64).sin_cos();
+                let out = radius * HEART_SHARE * self.rng.range(0.8, 1.1);
+                let at = (within(0.3).0 + cos * out, within(0.3).1 + sin * out);
+                let uv = leaf_uv((side % 2) as f64, 1.6);
+                let up = low + height * self.rng.range(0.02, 0.1);
+                self.vertex((at.0, at.1, up), (cos, sin, 0.2), heart, uv)
+            })
+            .collect();
+        let tip = self.vertex(
+            (top.0, top.1, height * 0.93),
+            (0.0, 0.0, 1.0),
+            heart,
+            leaf_uv(0.5, 0.0),
+        );
+        for side in 0..HEART_SIDES {
+            let pick = |index: usize| foot.get(index % HEART_SIDES).copied().flatten();
+            self.mesh.join([pick(side), pick(side + 1), tip]);
         }
+        for bough in 0..BOUGHS {
+            let share = bough as f64 / (BOUGHS - 1) as f64;
+            // Closer together towards the top, where they are short.
+            let up = low + (height * 0.95 - low) * (1.0 - (1.0 - share).powf(1.25));
+            let shape = (1.0 - share).powf(0.8) * (0.72 + 0.28 * (share * 6.0).min(1.0));
+            let long =
+                (radius * (0.12 + 0.88 * shape) * self.rng.range(0.8, 1.0)).max(height * 0.05);
+            let angle = turn + bough as f64 * GOLDEN_RAD;
+            let tone = self.rng.range(0.85, 1.12) * (0.75 + 0.4 * share);
+            self.bough(within(share), (up, long, angle, share), (color, tone));
+        }
+    }
+
+    /// A bough of a conifer: a flat spray of needles from the trunk out, `up` metres up and
+    /// `long` metres long, towards an angle. The lowest hang and the highest point up.
+    fn bough(
+        &mut self,
+        from: (f64, f64),
+        (up, long, angle, share): (f64, f64, f64, f64),
+        (color, tone): ([u8; 3], f64),
+    ) {
+        let (sin, cos) = angle.sin_cos();
+        let rises = BOUGHS_RISE.0 + (BOUGHS_RISE.1 - BOUGHS_RISE.0) * share * share;
+        // It is turned about its own length, so that it is seen from the side as well.
+        let roll = self.rng.range(0.35, 0.95)
+            * if self.rng.range(0.0, 1.0) < 0.5 {
+                1.0
+            } else {
+                -1.0
+            };
+        let half = long.min(self.radius * 0.8) * BOUGH_HALF + self.radius * 0.08;
+        let (inner, outer) = (self.leaf(color, tone * 0.78), self.leaf(color, tone * 1.35));
+        let top_m = self.height;
+        let corners = [(0.0, -1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 1.0)].map(|(out, aside)| {
+            let wide = half * aside;
+            let (out_m, aside_m) = (long * out, wide * f64::cos(roll));
+            let at = (
+                from.0 + cos * out_m - sin * aside_m,
+                from.1 + sin * out_m + cos * aside_m,
+                (up + long * rises * out + wide * f64::sin(roll)).clamp(0.0, top_m),
+            );
+            let bright = if out > 0.5 { outer } else { inner };
+            let uv = bough_uv(0.5 + aside * 0.5, out);
+            self.vertex(at, (cos * 0.7, sin * 0.7, 0.75), bright, uv)
+        });
+        let [a, b, c, d] = corners;
+        self.mesh.join([a, b, c]);
+        self.mesh.join([a, c, d]);
     }
 
     fn palm(&mut self) {

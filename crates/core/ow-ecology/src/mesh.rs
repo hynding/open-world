@@ -38,7 +38,7 @@ fn leaf_uv(across: f64, down: f64) -> [f32; 2] {
 
 /// How many bunches of leaves the picture has, one under another in its last quarter, and how
 /// far from its middle a square with one reaches, as a share of the size it is given.
-const SPRAYS: usize = 4;
+const SPRAYS: usize = 3;
 const SPRAY_HALF: f64 = 0.95;
 
 /// Texture coordinates on one of the bunches of leaves, from one side of it to the other and

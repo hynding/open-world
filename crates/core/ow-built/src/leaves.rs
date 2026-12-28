@@ -3,15 +3,15 @@
 //!
 //! The left half is leaves, to be repeated up and down and turned round at its
 //! sides. The quarter beside it is one frond, from its root at the top to its tip.
-//! The last quarter is four sprays, one under another: bunches of leaves on twigs
-//! with nothing round them.
+//! The last quarter is three sprays, one under another: bunches of leaves on twigs
+//! with nothing round them, and under them the bough of a conifer, its tip at the top.
 //! The picture is multiplied into the colour of the leaves, and nothing is
 //! drawn where its alpha is low, so that a crown has a ragged edge and light
 //! falls through it. The very corner is whole, for trunks and everything that
 //! has no leaves.
 
 use ow_math::SeededRng;
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// How many pixels the picture is wide and high.
 const SIDE_PX: u32 = 512;
@@ -27,10 +27,17 @@ const LEAVES: usize = 500;
 const LEAF_PX: (f64, f64) = (34.0, 15.0);
 /// How many sprays there are, how many leaves each has, how long and wide those are, and how
 /// far from its middle they reach, in pixels.
-pub(crate) const SPRAYS: usize = 4;
+pub(crate) const SPRAYS: usize = 3;
 const SPRAY_LEAVES: usize = 100;
 const SPRAY_LEAF_PX: (f64, f64) = (25.0, 10.5);
 const SPRAY_REACH_PX: f64 = 61.0;
+/// How long the picture of a bough is, how many twigs it has and how long the longest is, how
+/// long and wide a needle is, and how far it is from one to the next, in pixels.
+const BOUGH_PX: f64 = 112.0;
+const TWIGS: usize = 15;
+const TWIG_PX: f64 = 64.0;
+const NEEDLE_PX: (f64, f64) = (12.0, 4.0);
+const NEEDLE_EVERY_PX: f64 = 3.6;
 /// How far apart the leaflets of a frond are along it, how much of that each
 /// takes, and how far they reach to each side, in pixels.
 const LEAFLET_EVERY_PX: u32 = 12;
@@ -72,11 +79,21 @@ pub(crate) fn frond_uv(across: f64, along: f64) -> [f32; 2] {
 /// Texture coordinates on one of the [`SPRAYS`], from one side of it to the other and from its
 /// top to its foot, both 0 to 1.
 pub(crate) fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
+    spray_uv_of(spray % SPRAYS, across, down)
+}
+
+fn spray_uv_of(row: usize, across: f64, down: f64) -> [f32; 2] {
     let within = |share: f64| 0.01 + share * 0.98;
     [
         (0.75 + 0.25 * within(across)) as f32,
-        ((spray % SPRAYS) as f64 * 0.25 + 0.25 * within(down)) as f32,
+        (row as f64 * 0.25 + 0.25 * within(down)) as f32,
     ]
+}
+
+/// Texture coordinates on the bough of a conifer: from one side of it to the other, and from
+/// its root to its tip, both 0 to 1.
+pub(crate) fn bough_uv(across: f64, along: f64) -> [f32; 2] {
+    spray_uv_of(SPRAYS, across, 1.0 - along)
 }
 
 /// Draws a leaf that is pointed at both ends, `long` by `wide` pixels and turned by `turn_rad`,
@@ -134,6 +151,48 @@ fn draw_sprays(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
     }
 }
 
+/// Draws a conifer's bough: twigs that point on towards its tip, each with needles along it.
+fn draw_bough(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
+    let left = f64::from(HALF_PX + QUARTER_PX);
+    let root = (left + f64::from(QUARTER_PX) * 0.5, f64::from(SIDE_PX) - 4.0);
+    let mut needles = |from: (f64, f64), way_rad: f64, long_px: f64, dull: f64| {
+        let steps = (long_px / NEEDLE_EVERY_PX) as usize;
+        for step in 0..steps {
+            let along = (step as f64 + 0.5) * NEEDLE_EVERY_PX;
+            let on = (
+                from.0 + way_rad.cos() * along,
+                from.1 - way_rad.sin() * along,
+            );
+            for side in [-1.0, 1.0] {
+                let way = way_rad + side * rng.range(0.35, 0.75);
+                let half = NEEDLE_PX.0 * 0.5;
+                let at = (on.0 + way.cos() * half, on.1 - way.sin() * half);
+                let keeps = rng.range(KEEPS.0 + 20.0, KEEPS.1) - dull;
+                draw_leaf(at, NEEDLE_PX, -way, keeps, |x, y, keeps| {
+                    let is_within = (i64::from(HALF_PX + QUARTER_PX) + 1..i64::from(SIDE_PX) - 1)
+                        .contains(&x)
+                        && y > i64::from(SIDE_PX - QUARTER_PX);
+                    let place = usize::try_from(y * i64::from(SIDE_PX) + x);
+                    let pixel = place.ok().and_then(|place| kept.get_mut(place));
+                    if let Some(pixel) = pixel.filter(|_| is_within) {
+                        *pixel = Some(keeps);
+                    }
+                });
+            }
+        }
+    };
+    // From the root up, so that each twig lies over the one behind it.
+    for twig in 0..TWIGS {
+        let share = twig as f64 / TWIGS as f64;
+        let side = if twig % 2 == 0 { 1.0 } else { -1.0 };
+        let from = (root.0, root.1 - 6.0 - share * BOUGH_PX * 0.88);
+        // Longest a third of the way along.
+        let long = TWIG_PX * (1.0 - share).powf(0.75) * (0.55 + share * 1.5).min(1.0);
+        needles(from, FRAC_PI_2 + side * 0.8, long, 22.0 * (1.0 - share));
+    }
+    needles(root, FRAC_PI_2, BOUGH_PX, 0.0);
+}
+
 /// Draws the picture.
 pub fn leaf_picture() -> LeafPicture {
     let mut rng = SeededRng::new(LEAF_SEED);
@@ -158,6 +217,7 @@ pub fn leaf_picture() -> LeafPicture {
         });
     }
     draw_sprays(&mut rng, &mut kept);
+    draw_bough(&mut rng, &mut kept);
     for y in 0..SIDE_PX {
         for x in HALF_PX..HALF_PX + QUARTER_PX {
             let aside = x.abs_diff(HALF_PX + QUARTER_PX / 2);
@@ -240,6 +300,12 @@ mod tests {
         }
         assert_eq!(leaf_uv(1.0, 0.0), [0.5, 0.0]);
         assert!(frond_uv(0.0, 0.0)[0] > 0.5 && frond_uv(1.0, 1.0)[0] < 0.75);
-        assert!(spray_uv(5, 0.0, 0.0)[0] > 0.75 && spray_uv(5, 1.0, 1.0)[1] < 0.5);
+        assert!(spray_uv(4, 0.0, 0.0)[0] > 0.75 && spray_uv(4, 1.0, 1.0)[1] < 0.5);
+        // The bough is under them, wide near its root and narrow at its tip.
+        assert!(bough_uv(0.0, 0.0)[1] > 0.99 && bough_uv(0.0, 1.0)[1] > 0.75);
+        let wide = |y: usize| (side * 3 / 4..side).filter(|x| is_whole(*x, y)).count();
+        let across = |from: usize| (from..from + 12).map(wide).max().unwrap_or(0);
+        assert!(across(side - 60) > side / 8, "{}", across(side - 60));
+        assert!((1..side / 12).contains(&across(side - side / 4 + 4)));
     }
 }
