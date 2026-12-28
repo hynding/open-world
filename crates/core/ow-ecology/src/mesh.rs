@@ -3,7 +3,7 @@
 use crate::{Detail, Look, Plant, PlantForm, PlantKind, Season};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, lerp};
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The colours of bark, as linear red, green and blue: most trees', and a
 /// sycamore's, which is nearly white.
@@ -111,8 +111,7 @@ impl PlantMesh {
     }
 
     /// A rounded mass of leaf. From far off it is whole; nearer it is leaves with gaps
-    /// between them over a dark inside, and from very near only that, for bunches of leaves
-    /// to be sprinkled over.
+    /// between them over a dark inside.
     fn blob(&mut self, blob: &Blob, detail: Detail, look: &Paint, rng: &mut SeededRng) {
         let inside = Blob {
             radius_m: blob.radius_m * INSIDE_SHARE,
@@ -128,7 +127,7 @@ impl PlantMesh {
         let (leaves, core) = match detail {
             Detail::Far => return self.mass(blob, (4, 1), look, false, rng),
             Detail::Middle => ((4, 1), (4, 0)),
-            Detail::Near => return self.mass(&inside, (4, 1), &dark, false, rng),
+            Detail::Near => ((6, 2), (4, 0)),
         };
         self.mass(&inside, core, &dark, false, rng);
         self.mass(blob, leaves, look, true, rng);
@@ -147,11 +146,11 @@ impl PlantMesh {
     ) {
         // The picture is as wide as one side is.
         let side_m = (TAU * blob.radius_m / sides as f64).max(0.01);
-        let uv = |side: usize, at: DVec3| {
-            leaf_uv(
-                (side % 2) as f64,
-                0.5 * (blob.middle.y + blob.half_m - at.y) / side_m,
-            )
+        // Down along the mass, so that leaves are no longer where it turns under.
+        let round_m = (blob.radius_m + blob.half_m) * 0.5;
+        let uv = |side: usize, tilt: f64| {
+            let down_m = (FRAC_PI_2 - tilt) * round_m;
+            leaf_uv((side % 2) as f64, 0.5 * down_m / side_m)
         };
         let middle = blob.middle;
         let turn = rng.range(0.0, TAU);
@@ -182,7 +181,7 @@ impl PlantMesh {
                 let color = paint(at, rng);
                 let normal = out + DVec3::Y * 0.3;
                 row.push(if leafy {
-                    self.leaf_vertex(at, normal, color, blob.sway, uv(side, at))
+                    self.leaf_vertex(at, normal, color, blob.sway, uv(side, tilt))
                 } else {
                     self.vertex(at, normal, color, blob.sway)
                 });
@@ -314,7 +313,7 @@ impl PlantMesh {
 /// How much of the way out a mat's thick middle goes seen from near, and how many leaves
 /// each of the rings of shoots round it has.
 const MAT_CORE: f64 = 0.55;
-const MAT_LEAVES: usize = 21;
+const MAT_LEAVES: usize = 19;
 
 /// A rounded mass of leaf.
 struct Blob {
@@ -437,8 +436,14 @@ fn add_plant(
             };
             mesh.blob(&blob, detail, paint, rng);
             if near {
-                let leaves = (34.0 * look.leafiness + 4.0) as usize;
-                mesh.sprinkle(&blob, leaves, 0.14 + 0.13 * height.min(2.4), paint, rng);
+                let leaves = (20.0 * look.leafiness + 4.0) as usize;
+                mesh.sprinkle(
+                    &blob,
+                    leaves,
+                    0.08 + 0.3 * radius.min(height).min(1.6),
+                    paint,
+                    rng,
+                );
                 let blooms = (14.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.1 + 0.03 * height, &flowers, rng);
             }
@@ -669,8 +674,8 @@ fn add_tree(
         };
         mesh.blob(&blob, detail, paint, rng);
         if detail == Detail::Near {
-            let leaves = (24.0 * look.leafiness) as usize;
-            mesh.sprinkle(&blob, leaves, 0.5, paint, rng);
+            let leaves = (16.0 * look.leafiness) as usize;
+            mesh.sprinkle(&blob, leaves, 0.2 + 0.3 * blob.radius_m, paint, rng);
         }
     }
 }
