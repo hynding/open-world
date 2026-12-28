@@ -2160,6 +2160,32 @@ impl BuiltLayer {
             .filter(move |(place, _)| flat_distance_m(*place, near) < within_m)
     }
 
+    /// The benches, litter bins and picnic tables within so many metres of a place in
+    /// Earth-centred metres, as far as they are drawn: where each stands and the compass
+    /// direction it faces, in radians.
+    pub(crate) fn picnickers_near(&self, at: DVec3, within_m: f64) -> Vec<(Geodetic, f64)> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| {
+                let stands = |fitting: &&Fitting| {
+                    matches!(
+                        fitting.kind,
+                        FittingKind::Bench | FittingKind::Bin | FittingKind::PicnicTable
+                    ) && !drawn.lights_down.contains(&fitting.number)
+                };
+                drawn.fittings.iter().filter(stands)
+            })
+            .map(|fitting| {
+                let (latitude, longitude) =
+                    (fitting.point.latitude_deg, fitting.point.longitude_deg);
+                let height_m = f64::from(fitting.base_m);
+                let place = Geodetic::from_degrees(latitude, longitude, height_m);
+                (place, fitting.heading_rad)
+            })
+            .filter(|(place, _)| place.to_ecef().distance(at) < within_m)
+            .collect()
+    }
+
     /// The tops of the flagpoles that stand near a place, as far as they are drawn.
     pub(crate) fn flagpoles_near(&self, near: Geodetic, within_m: f64) -> Vec<Geodetic> {
         let shown = self.tiles.held().filter(|(_, _, shown)| *shown);

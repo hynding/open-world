@@ -7,6 +7,9 @@
 //! over its habitat. Everything is drawn from a seed, the same on every
 //! machine.
 //!
+//! [`pigeon`] says how the birds of a flock on the pavement walk about and fly up when
+//! somebody comes. As with [`Small`] animals nothing of them is sent.
+//!
 //! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
 //! it cannot follow and cowers when the ground shakes.
 
@@ -17,6 +20,7 @@ mod grunion;
 mod haulout;
 mod herd;
 mod insects;
+mod pigeon;
 mod snake;
 mod species;
 
@@ -27,6 +31,10 @@ pub use grunion::{GrunionNight, GrunionRules};
 pub use haulout::{HauloutRules, heave_rad, turned_rad};
 pub use insects::{
     Flight, LIZARD_SHY_M, Outdoors, Small, flight, lizard_is_back, lizard_push, lizard_ran_m,
+};
+pub use pigeon::{
+    FLOCK_SPREADS_M, Pigeon, PigeonWings, flock_flies_s, flock_size, pigeon, pigeon_shy_m,
+    pigeons_are_out,
 };
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};

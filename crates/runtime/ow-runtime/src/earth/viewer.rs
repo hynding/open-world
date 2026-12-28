@@ -28,6 +28,7 @@ use crate::earth::lamps::{Lit, Overhead, StreetLamps};
 use crate::earth::lawn::LawnLayer;
 use crate::earth::marks::MarkLayer;
 use crate::earth::photo::{Asked, Photo};
+use crate::earth::pigeons::{self, Pigeons};
 use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
@@ -323,6 +324,7 @@ pub struct EarthViewer {
     headlights: HeadlightLayer,
     flames: FlameLayer,
     small: SmallLife,
+    pigeons: Pigeons,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -669,6 +671,7 @@ impl EarthViewer {
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
             small: SmallLife::default(),
+            pigeons: Pigeons::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1760,6 +1763,32 @@ impl EarthViewer {
         self.small.update(context.ports, &day, seconds, &near);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.small", self.small.count() as f64);
+        if self.pigeons.wants_a_look(eye, seconds) {
+            let built = self.built.as_ref();
+            let spots = built.map_or_else(Vec::new, |built| {
+                built.picnickers_near(eye, pigeons::SEEN_WITHIN_M)
+            });
+            let terrain = self.terrain.as_ref();
+            // On the pavement, or on the deck of a pier.
+            let ground_m = |at: Geodetic| {
+                let (latitude, longitude) = (at.latitude_rad, at.longitude_rad);
+                let ground_m = terrain?.ground_height_m(latitude, longitude)?;
+                let laid_m = built.map_or(0.0, |built| built.laid_at_m(at.to_ecef()));
+                let deck_m = built
+                    .and_then(|built| built.flat_top_under(latitude, longitude, at.height_m + 0.3));
+                Some((ground_m + laid_m).max(deck_m.unwrap_or(f64::MIN)))
+            };
+            self.pigeons.look(eye, seconds, spots, &ground_m);
+        }
+        let figures = context.snapshot.entities.iter().filter_map(|entity| {
+            let is_near = entity.transform.translation.distance(eye) < pigeons::SEEN_WITHIN_M;
+            let is_figure = matches!(entity.appearance, Appearance::Figure { .. });
+            (is_figure && is_near).then_some((entity.id, entity.transform.translation))
+        });
+        self.pigeons
+            .update(context.ports, &day, seconds, figures.collect());
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
     }
 
     /// Draws the sun, the moon and the stars as they are now.

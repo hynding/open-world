@@ -40,6 +40,7 @@ mod landmarks;
 mod lawn;
 mod marks;
 mod photo;
+mod pigeons;
 mod pins;
 mod puddles;
 mod rain;
