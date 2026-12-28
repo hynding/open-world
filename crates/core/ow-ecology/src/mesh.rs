@@ -39,7 +39,7 @@ fn leaf_uv(across: f64, down: f64) -> [f32; 2] {
 /// How many bunches of leaves the picture has, one under another in its last quarter, and how
 /// far from its middle a square with one reaches, as a share of the size it is given.
 const SPRAYS: usize = 4;
-const SPRAY_HALF: f64 = 0.8;
+const SPRAY_HALF: f64 = 0.95;
 
 /// Texture coordinates on one of the bunches of leaves, from one side of it to the other and
 /// from its top to its foot, both 0 to 1.
@@ -111,14 +111,9 @@ impl PlantMesh {
     }
 
     /// A rounded mass of leaf. From far off it is whole; nearer it is leaves with gaps
-    /// between them over a dark inside.
+    /// between them over a dark inside, and from very near only that, for bunches of leaves
+    /// to be sprinkled over.
     fn blob(&mut self, blob: &Blob, detail: Detail, look: &Paint, rng: &mut SeededRng) {
-        // The sides and rings of the leaves, and of what is inside them.
-        let (leaves, core) = match detail {
-            Detail::Far => return self.mass(blob, (4, 1), look, false, rng),
-            Detail::Middle => ((4, 1), (4, 0)),
-            Detail::Near => ((6, 2), (4, 1)),
-        };
         let inside = Blob {
             radius_m: blob.radius_m * INSIDE_SHARE,
             half_m: blob.half_m * INSIDE_SHARE,
@@ -128,6 +123,12 @@ impl PlantMesh {
         let dark = Paint {
             tone: look.tone * INSIDE_TONE,
             ..*look
+        };
+        // The sides and rings of the leaves, and of what is inside them.
+        let (leaves, core) = match detail {
+            Detail::Far => return self.mass(blob, (4, 1), look, false, rng),
+            Detail::Middle => ((4, 1), (4, 0)),
+            Detail::Near => return self.mass(&inside, (4, 1), &dark, false, rng),
         };
         self.mass(&inside, core, &dark, false, rng);
         self.mass(blob, leaves, look, true, rng);
@@ -313,7 +314,7 @@ impl PlantMesh {
 /// How much of the way out a mat's thick middle goes seen from near, and how many leaves
 /// each of the rings of shoots round it has.
 const MAT_CORE: f64 = 0.55;
-const MAT_LEAVES: usize = 24;
+const MAT_LEAVES: usize = 21;
 
 /// A rounded mass of leaf.
 struct Blob {
@@ -436,7 +437,7 @@ fn add_plant(
             };
             mesh.blob(&blob, detail, paint, rng);
             if near {
-                let leaves = (28.0 * look.leafiness + 4.0) as usize;
+                let leaves = (34.0 * look.leafiness + 4.0) as usize;
                 mesh.sprinkle(&blob, leaves, 0.14 + 0.13 * height.min(2.4), paint, rng);
                 let blooms = (14.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.1 + 0.03 * height, &flowers, rng);
@@ -461,10 +462,10 @@ fn add_plant(
                         half_m: height * (1.25 - reach * 0.7),
                         ..blob
                     };
-                    mesh.sprinkle(&shoots, MAT_LEAVES, 0.075, &paint, rng);
+                    mesh.sprinkle(&shoots, MAT_LEAVES, 0.066, &paint, rng);
                 }
                 let blooms = (16.0 * look.blooming) as usize;
-                mesh.sprinkle(&blob, blooms, 0.08, &flowers, rng);
+                mesh.sprinkle(&blob, blooms, 0.066, &flowers, rng);
             }
         }
         PlantForm::Tuft | PlantForm::Reed => {
@@ -668,7 +669,7 @@ fn add_tree(
         };
         mesh.blob(&blob, detail, paint, rng);
         if detail == Detail::Near {
-            let leaves = (16.0 * look.leafiness) as usize;
+            let leaves = (24.0 * look.leafiness) as usize;
             mesh.sprinkle(&blob, leaves, 0.5, paint, rng);
         }
     }
