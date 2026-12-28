@@ -16,11 +16,11 @@ use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M,
     Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea,
     PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook,
-    WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches, add_stock,
-    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
-    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
-    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, streets_mesh,
-    trees_look_as, trees_mesh_as,
+    WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches,
+    add_shop_names, add_stock, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
+    door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors,
+    is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1068,6 +1068,10 @@ impl DrawnBuilt {
                 add_stock(&mut mesh, &tile, &lost, &goods_of);
             } else {
                 add_displays(&mut mesh, &tile, &lost, &goods_of);
+                add_shop_names(&mut mesh, &tile, &lost, &|place| {
+                    let kind = ShopKind::from_index(place.kind)?;
+                    Some(shop_name(kind, u64::from(place.seed)))
+                });
             }
             Step::Done(mesh)
         })

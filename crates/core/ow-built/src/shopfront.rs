@@ -29,7 +29,7 @@ pub(crate) const OUT_M: (f64, f64) = (0.04, 0.06);
 /// How high above the floor an awning hangs from the wall and how high its
 /// outer edge is, how far out that is, and how deep the cloth along it
 /// hangs, in metres.
-pub(crate) const AWNING_M: (f64, f64, f64, f64) = (3.05, 2.6, 1.1, 0.22);
+pub(crate) const AWNING_M: (f64, f64, f64, f64) = (3.05, 2.6, 1.1, 0.34);
 /// A building lower than this above the floor has no room for one, in metres.
 const LOWEST_M: f64 = 3.2;
 /// The splinters left in the frame of a broken window: the two places each
@@ -123,7 +123,7 @@ pub(crate) struct Layout {
 impl Layout {
     /// How far to the left and to the right of the door's middle the front
     /// goes, in metres.
-    fn reach_m(&self) -> [f64; 2] {
+    pub(crate) fn reach_m(&self) -> [f64; 2] {
         self.windows.map(|window| {
             window.map_or(self.door.width * 0.5, |(from, to)| from.abs().max(to.abs()))
         })
@@ -396,6 +396,12 @@ pub fn shop_awnings(tile: &BuiltTile) -> Vec<Awning> {
     found
 }
 
+/// The colour of the cloth of a shop's awning, as sRGB.
+pub(crate) fn cloth_of(place: &Place) -> [u8; 3] {
+    let cloth = SeededRng::new(u64::from(place.seed)).index(CLOTHS.len());
+    CLOTHS.get(cloth).copied().unwrap_or(FRAME_COLOR)
+}
+
 /// Adds the fronts of the shops in a building, at `places`, less what
 /// `lost_walls` names: walls that are knocked in, and glass.
 pub(crate) fn add_shopfronts(
@@ -459,10 +465,10 @@ pub(crate) fn add_shopfronts(
                 [1.0; 4],
             );
         }
-        let cloth = places.get(index).map_or(0, |place| {
-            SeededRng::new(u64::from(place.seed)).index(CLOTHS.len())
-        });
-        let color = linear(CLOTHS.get(cloth).copied().unwrap_or(FRAME_COLOR), 1.0);
+        let cloth = places
+            .get(index)
+            .map_or(FRAME_COLOR, |place| cloth_of(place));
+        let color = linear(cloth, 1.0);
         add_awning(mesh, &front, (-reach[0], reach[1]), color);
     }
 }

@@ -23,6 +23,7 @@ mod hedge;
 mod interior;
 mod ladder;
 mod leaves;
+mod lettering;
 mod lights;
 mod mesh;
 mod pads;
@@ -52,6 +53,7 @@ pub use fittings::{Fitting, FittingKind, add_fittings, fittings};
 pub use hedge::hedges_mesh;
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
+pub use lettering::add_shop_names;
 pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_meshes,
