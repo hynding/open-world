@@ -15,7 +15,7 @@ const DAY_SKY_LUX: f64 = 20_000.0;
 const THROWN_BACK: f64 = 0.15;
 /// The height of the sun below which the houses of a town shade all the ground between them,
 /// and above which most of it is sunny, in radians.
-const SUNNY_GROUND_RAD: (f64, f64) = (0.15, 0.6);
+const SUNNY_GROUND_RAD: (f64, f64) = (0.25, 0.65);
 /// The brightness of a clear night with some moon, in lux. Real moonlight is
 /// dimmer; this keeps the ground readable.
 const NIGHT_SKY_LUX: f64 = 2.9;

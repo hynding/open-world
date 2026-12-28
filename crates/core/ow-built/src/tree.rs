@@ -43,7 +43,7 @@ const TIER_SIDES: usize = 8;
 /// How many fronds a palm has.
 const FRONDS: usize = 12;
 /// How much darker the underside and the heart of a crown are.
-const SHADED: f64 = 0.5;
+const SHADED: f64 = 0.75;
 
 /// How much brighter leaves are than their colour, for the picture of leaves
 /// takes away as much again.
