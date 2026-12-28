@@ -10,8 +10,8 @@ use super::super::traffic::PATH_WITHIN_M;
 use super::onlook;
 use super::riders::nearest_path;
 use super::{
-    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, REACH_HEIGHT_M, ShopUnit, Stretch, Town, apart,
-    inside, is_by_a_car, offset,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Stretch, Town,
+    apart, inside, is_by_a_car, offset,
 };
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -222,7 +222,9 @@ pub struct StreetWatch {
     pub markets: u32,
     /// How many stalls are out now.
     pub stalls: usize,
-    /// How many stand before a stall now.
+    /// How many food trucks are there now.
+    pub trucks: usize,
+    /// How many stand before a stall or a truck now.
     pub browsing: usize,
     /// How many times someone from the street has stopped at a stall.
     pub browsed: u32,
@@ -253,6 +255,8 @@ pub(super) struct Turn {
     pub(super) plays: bool,
     /// Whether markets are held.
     pub(super) has_market: bool,
+    /// Whether food trucks are where they stop.
+    pub(super) has_trucks: bool,
     /// Whether concerts are.
     pub(super) has_concert: bool,
     /// Whether films are shot.
@@ -358,7 +362,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(door))
                 .fold(f64::MAX, f64::min);
-            if unit.is_stall || unit.entities.is_empty() || near_m > APPEAR_WITHIN_M {
+            if !unit.is_indoors() || unit.entities.is_empty() || near_m > APPEAR_WITHIN_M {
                 // Whoever comes here later finds them playing.
                 unit.busked = None;
                 continue;
@@ -477,7 +481,12 @@ impl Town {
             self.street_watch.ended += 1;
         }
         let mut stages: Vec<Stage> = self.stalls_out().collect();
-        self.street_watch.stalls = stages.len();
+        let out = |premises| {
+            let there = |unit: &&ShopUnit| unit.premises == premises && !unit.entities.is_empty();
+            self.shops.iter().filter(there).count()
+        };
+        self.street_watch.stalls = out(Premises::Stall);
+        self.street_watch.trucks = out(Premises::Truck);
         stages.extend(self.concerts_on());
         stages.extend(self.sights.iter().copied());
         let playing = self.people.iter().filter(|person| person.plays());
@@ -733,6 +742,7 @@ impl PlayServer {
             number,
             plays,
             has_market: self.town.street.market_is_held(local_hours, outdoors),
+            has_trucks: self.town.street.trucks_are_out(local_hours, outdoors),
             has_concert: self.town.street.concert_is_held(local_hours, outdoors),
             has_film: self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),

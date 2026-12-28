@@ -7,6 +7,7 @@
 //! whose car has gone stays empty for the session, and a car left far from
 //! everyone is taken away.
 
+use super::town::CLEAR_OF_CARS_M;
 use super::traffic::{car_body, car_paint, car_transform, tile_seed};
 use super::{CAR_REACH_M, Panel, PlayServer};
 use crate::car_mesh::drawn_size;
@@ -145,6 +146,17 @@ impl Kerb {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// The places with a car in them in each tile, each also in Earth-centred
+    /// metres.
+    pub(super) fn places(
+        &self,
+    ) -> impl Iterator<Item = (TileId, Vec<(&ParkingPlace, DVec3)>)> + '_ {
+        self.kept.iter().map(|(tile, (_, kept))| {
+            let places = kept.iter().map(|kept| (&kept.place, kept.at));
+            (*tile, places.collect())
+        })
+    }
+
     fn watch(&self) -> KerbWatch {
         KerbWatch {
             out: self
@@ -245,11 +257,14 @@ impl PlayServer {
             .chain(self.crafts.iter().map(|unit| unit.place))
             .map(|at| at.to_ecef())
             .collect();
+        // Where a food truck stops nobody parks.
+        let trucks: Vec<DVec3> = self.town.truck_places().collect();
         let physics = &mut *context.ports.physics;
         let world = &mut *context.world;
         let kept = &self.kerb.kept;
         self.kerb.out.retain(|(tile, number), car| {
             let stays = nearest(&watchers, car.at) <= IN_BEYOND_M
+                && nearest(&trucks, car.at) > CLEAR_OF_CARS_M
                 && kept
                     .get(tile)
                     .is_some_and(|(_, kept)| kept.iter().any(|kept| kept.place.number == *number));
@@ -273,7 +288,9 @@ impl PlayServer {
             .filter(|(key, _)| !self.kerb.out.contains_key(key) && !self.kerb.empty.contains(key))
             .map(|(key, kept)| (nearest(&watchers, kept.at), key, kept))
             .filter(|(away, _, kept)| {
-                *away <= OUT_WITHIN_M && nearest(&cars, kept.at) > ROOM_FROM_CARS_M
+                *away <= OUT_WITHIN_M
+                    && nearest(&cars, kept.at) > ROOM_FROM_CARS_M
+                    && nearest(&trucks, kept.at) > CLEAR_OF_CARS_M
             })
             .collect();
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));

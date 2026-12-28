@@ -55,6 +55,7 @@ mod steps;
 mod surfboard_mesh;
 mod swimmer_mesh;
 pub mod test_scene;
+mod truck_mesh;
 mod voice_relay;
 mod voyages;
 mod wild;

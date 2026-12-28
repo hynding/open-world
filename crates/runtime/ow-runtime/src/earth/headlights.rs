@@ -8,6 +8,7 @@
 use super::flames::across;
 use crate::ClientPorts;
 use crate::bike_mesh::MOTORCYCLE_FROM_M;
+use crate::truck_mesh::{TRUCK_LAMPS, truck_lamp};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, LightDesc, LightHandle, LightKind, MaterialDesc, MaterialHandle,
@@ -46,6 +47,14 @@ const BEAM_LUMENS: f32 = 160_000.0;
 const BEAM_REACH_M: f32 = 55.0;
 const BEAM_CONE_RAD: f32 = 0.6;
 const BEAM_DOWN_RAD: f64 = 0.09;
+/// The light over the window of a food truck: its power in lumens, how far it
+/// reaches in metres, and at how many of them, the nearest, there is one.
+const WINDOW_LUMENS: f32 = 9_000.0;
+const WINDOW_REACH_M: f32 = 9.0;
+const WINDOWS: usize = 2;
+/// How wide one of its lamps and the glow round it are, in metres.
+const BULB_M: (f32, f32) = (0.035, 0.28);
+const BULB: [f32; 3] = [1.0, 0.78, 0.45];
 /// Colours, as linear red, green and blue.
 const HEAD: [f32; 3] = [1.0, 0.93, 0.78];
 const TAIL: [f32; 3] = [1.0, 0.03, 0.02];
@@ -174,6 +183,44 @@ pub(crate) struct HeadlightLayer {
     material: Option<MaterialHandle>,
     drawn: Option<(MeshHandle, InstanceHandle)>,
     beams: Vec<LightHandle>,
+    windows: Vec<LightHandle>,
+}
+
+/// The food trucks in `snapshot` near an eye, with how far off they are in metres,
+/// the nearest first.
+fn trucks(snapshot: &Snapshot, eye: DVec3) -> Vec<(f64, Transform)> {
+    let mut trucks: Vec<(f64, Transform)> = snapshot
+        .entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.appearance,
+                Appearance::Figure {
+                    kind: StandIn::FoodTruck,
+                    ..
+                }
+            )
+        })
+        .map(|entity| (entity.transform.translation.distance(eye), entity.transform))
+        .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
+        .collect();
+    trucks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    trucks
+}
+
+/// The light over the window of a food truck.
+fn window_light(truck: &Transform) -> LightDesc {
+    let middle = truck_lamp(TRUCK_LAMPS / 2) + Vec3::new(0.1, -0.12, 0.0);
+    LightDesc {
+        kind: LightKind::Point {
+            power_lumens: WINDOW_LUMENS,
+            range_m: WINDOW_REACH_M,
+        },
+        color: BULB,
+        transform: Transform::from_translation(truck.transform_point(middle)),
+        shadows_to_m: 0.0,
+        mask: None,
+    }
 }
 
 /// Adds a lamp at `at` in metres from the eye, which shines towards `ahead`.
@@ -340,10 +387,29 @@ impl HeadlightLayer {
             .take(if is_on { BEAMS } else { 0 })
             .map(Shining::beam)
             .collect();
-        self.throw(render, &beams);
+        throw(render, &mut self.beams, &beams);
+        let trucks = if is_on {
+            trucks(snapshot, eye)
+        } else {
+            Vec::new()
+        };
+        let windows: Vec<LightDesc> = trucks
+            .iter()
+            .take_while(|(away_m, _)| *away_m < BEAMS_WITHIN_M)
+            .take(WINDOWS)
+            .map(|(_, truck)| window_light(truck))
+            .collect();
+        throw(render, &mut self.windows, &windows);
         let mut mesh = MeshData::default();
         for vehicle in &shining {
             vehicle.push(&mut mesh, eye, is_on);
+        }
+        for (_, truck) in &trucks {
+            let ahead = truck.rotation.rotate(Vec3::X);
+            for number in 0..TRUCK_LAMPS {
+                let at = (truck.transform_point(truck_lamp(number)) - eye).as_vec3();
+                push_lamp(&mut mesh, at, ahead, BULB, BULB_M);
+            }
         }
         if !mesh.indices.is_empty() {
             mesh.normals = vec![[0.0, 1.0, 0.0]; mesh.positions.len()];
@@ -438,26 +504,26 @@ impl HeadlightLayer {
             }
         }
     }
+}
 
-    /// Has the lights of `beams` and no others.
-    fn throw(&mut self, render: &mut dyn RenderPort, beams: &[LightDesc]) {
-        for (index, beam) in beams.iter().enumerate() {
-            match self.beams.get(index) {
-                Some(light) => {
-                    let _ = render.update_light(*light, *beam);
-                }
-                None => {
-                    // A renderer without room for another goes on with those it has.
-                    let Ok(light) = render.spawn_light(*beam) else {
-                        return;
-                    };
-                    self.beams.push(light);
-                }
+/// Has the lights of `wanted` and no others.
+fn throw(render: &mut dyn RenderPort, lights: &mut Vec<LightHandle>, wanted: &[LightDesc]) {
+    for (index, desc) in wanted.iter().enumerate() {
+        match lights.get(index) {
+            Some(light) => {
+                let _ = render.update_light(*light, *desc);
+            }
+            None => {
+                // A renderer without room for another goes on with those it has.
+                let Ok(light) = render.spawn_light(*desc) else {
+                    return;
+                };
+                lights.push(light);
             }
         }
-        for light in self.beams.drain(beams.len().min(self.beams.len())..) {
-            let _ = render.despawn_light(light);
-        }
+    }
+    for light in lights.drain(wanted.len().min(lights.len())..) {
+        let _ = render.despawn_light(light);
     }
 }
 
@@ -524,6 +590,28 @@ mod tests {
         assert_eq!(look(30.0, 97.0, None, rain), (true, 1));
         // Far away there are lamps and no beam.
         assert_eq!(look(400.0, 98.0, None, NIGHT), (true, 0));
+    }
+
+    #[test]
+    fn a_food_truck_has_light_over_its_window_after_dark() {
+        let mut ports = ClientPorts::null();
+        let mut layer = HeadlightLayer::default();
+        let mut snapshot = car_at(20.0);
+        for entity in &mut snapshot.entities {
+            if let Appearance::Figure { kind, .. } = &mut entity.appearance {
+                *kind = StandIn::FoodTruck;
+            }
+        }
+        let mut look = |eye: DVec3, outside| {
+            layer.update(&mut ports, &snapshot, eye, 0.0, None, outside);
+            (layer.drawn.is_some(), layer.windows.len())
+        };
+        let before_it = DVec3::new(6.0, 1.6, -20.0);
+        assert_eq!(look(before_it, DAY), (false, 0));
+        assert_eq!(look(before_it, NIGHT), (true, 1));
+        // From behind the lamps are not seen.
+        assert_eq!(look(DVec3::new(-9.0, 1.6, -20.0), NIGHT), (false, 1));
+        assert_eq!(look(DVec3::new(300.0, 1.6, -20.0), NIGHT), (true, 0));
     }
 
     #[test]

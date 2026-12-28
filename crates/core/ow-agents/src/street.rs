@@ -58,6 +58,23 @@ rule_struct! {
         /// The share of stalls with somebody at them who came for the market,
         /// from 0 to 1.
         visitors_per_stall: 0.8,
+        /// 1 has food trucks stop near shops; 0 has none.
+        trucks: 1.0,
+        /// The share of the good places for one that have one, from 0 to 1.
+        truck_share: 0.6,
+        /// The fewest shops there are near a truck.
+        truck_shops_least: 3.0,
+        /// The hour of the day from which they sell lunch.
+        truck_lunch_from_hour: 11.0,
+        /// The hour of the day at which they leave after lunch.
+        truck_lunch_until_hour: 14.5,
+        /// The hour of the day from which they sell in the evening.
+        truck_evening_from_hour: 17.0,
+        /// The hour of the day at which they leave for the night.
+        truck_evening_until_hour: 21.5,
+        /// They come while at least this share of those who would be out are
+        /// not kept in by the weather, from 0 to 1.
+        truck_weather: 0.5,
         /// 1 has concerts held in the streets that have markets; 0 has none.
         concerts: 1.0,
         /// How many days a week they are held: Thursday first, then Friday,
@@ -174,6 +191,16 @@ impl StreetRules {
             && outdoor_share >= self.market_weather
     }
 
+    /// Whether food trucks are where they stop at a moment of local time, given
+    /// as in [`Self::turn`].
+    pub fn trucks_are_out(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        let hour = local_hours.rem_euclid(24.0);
+        self.trucks >= 0.5
+            && ((self.truck_lunch_from_hour..self.truck_lunch_until_hour).contains(&hour)
+                || (self.truck_evening_from_hour..self.truck_evening_until_hour).contains(&hour))
+            && outdoor_share >= self.truck_weather
+    }
+
     /// Whether concerts are held at a moment of local time, given as in
     /// [`Self::turn`].
     pub fn concert_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
@@ -252,6 +279,22 @@ mod tests {
             ..rules
         };
         assert!(!quiet.turn(noon, 1.0).1);
+    }
+
+    #[test]
+    fn trucks_sell_at_lunch_and_in_the_evening_but_not_in_the_rain() {
+        let rules = StreetRules::default();
+        let day = 20_078.0 * 24.0;
+        for (hour, are_out) in [
+            (9.0, false),
+            (12.0, true),
+            (15.5, false),
+            (19.0, true),
+            (22.0, false),
+        ] {
+            assert_eq!(rules.trucks_are_out(day + hour, 1.0), are_out, "{hour}");
+        }
+        assert!(!rules.trucks_are_out(day + 12.0, 0.2));
     }
 
     #[test]

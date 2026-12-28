@@ -219,7 +219,7 @@ impl Town {
         let is_by_door = self
             .shops
             .iter()
-            .any(|unit| !unit.is_stall && apart(middle, unit.door).0 < CLEAR_OF_DOORS_M);
+            .any(|unit| unit.is_indoors() && apart(middle, unit.door).0 < CLEAR_OF_DOORS_M);
         (!is_by_door && !is_by_tree(ground, middle, CLEAR_OF_TREES_M)).then_some(middle)
     }
 

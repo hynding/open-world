@@ -259,11 +259,14 @@ pub enum StandIn {
     /// A person standing with a paddle in both hands, measured as one who
     /// stands is. The client has them make strokes as they go.
     Paddling,
+    /// A food truck with its window open on its right side. It faces -Z; the origin is on
+    /// the ground under its middle.
+    FoodTruck,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 85] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -348,6 +351,7 @@ impl StandIn {
         Self::Filming,
         Self::Paddleboard,
         Self::Paddling,
+        Self::FoodTruck,
     ];
 }
 

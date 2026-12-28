@@ -249,3 +249,4 @@ core crate, and any exception to the engineering standards.
 | [0292](0292-people-further-off-are-plainer.md) | People are drawn at three finenesses by how far off they are, made from the finest through a grid |
 | [0293](0293-people-stand-on-paddleboards.md) | A paddleboard goes in strokes and turns by them, and others are out on calm days; play messages are version 60 |
 | [0294](0294-fences-have-a-picture.md) | Boards, plaster and leaves are one picture worked out in code, and the colour stays in the corners |
+| [0295](0295-food-trucks.md) | A food truck is a shop at a parking place near other shops, at lunch and in the evening |

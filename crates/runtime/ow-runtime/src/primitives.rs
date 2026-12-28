@@ -26,6 +26,7 @@ use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
 use crate::swimmer_mesh::push_swimmer;
+use crate::truck_mesh::push_food_truck;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use ow_built::{OpenBoat, open_boat};
 use ow_math::{Quat, Vec3};
@@ -995,6 +996,7 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),
+        StandIn::FoodTruck => push_food_truck(&mut mesh, size, floor, color),
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
         StandIn::RaceArch => push_race_arch(&mut mesh, size, floor, color),
@@ -1458,6 +1460,7 @@ mod figure_tests {
             (StandIn::Striking, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Guarding, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stall, Vec3::new(3.0, 3.1, 2.6), 0.0, 1.0),
+            (StandIn::FoodTruck, crate::truck_mesh::TRUCK_M, 0.0, 1.0),
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
             (StandIn::RaceArch, Vec3::new(7.2, 4.4, 1.0), 0.0, 1.0),
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),

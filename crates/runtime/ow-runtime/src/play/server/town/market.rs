@@ -6,8 +6,8 @@
 
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
 use super::{
-    APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Person, ShopUnit, Stretch, Town,
-    VANISH_BEYOND_M, apart, offset,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Person, Premises, ShopUnit,
+    Stretch, Town, VANISH_BEYOND_M, apart, offset,
 };
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -241,7 +241,7 @@ impl Town {
         let doors: Vec<(Geodetic, DVec3)> = self
             .shops
             .iter()
-            .filter(|unit| !unit.is_stall)
+            .filter(|unit| unit.is_indoors())
             .map(|unit| (unit.door, unit.door.to_ecef()))
             .collect();
         let mut found: Vec<(usize, TileId, Vec<Pitch>)> = Vec::new();
@@ -304,7 +304,7 @@ impl Town {
                     keeper: identity(seed ^ KEEPER_SALT),
                     entities: Vec::new(),
                     busked: None,
-                    is_stall: true,
+                    premises: Premises::Stall,
                 });
             }
             self.markets.push(Market {
@@ -517,11 +517,11 @@ impl Town {
         solid
     }
 
-    /// The stalls that are out.
+    /// The stalls and the food trucks that are out.
     pub(super) fn stalls_out(&self) -> impl Iterator<Item = Stage> {
         self.shops
             .iter()
-            .filter(|unit| unit.is_stall && !unit.entities.is_empty())
+            .filter(|unit| !unit.is_indoors() && !unit.entities.is_empty())
             .map(|unit| {
                 let ahead = LocalFrame::at(unit.counter).to_local(unit.door.to_ecef());
                 Stage {
@@ -562,7 +562,7 @@ pub(super) fn solid_of(
 }
 
 /// Where those who come to a stall stand.
-fn before((at, faces_rad): Pitch) -> Geodetic {
+pub(super) fn before((at, faces_rad): Pitch) -> Geodetic {
     let ahead_m = f64::from(TABLE_AHEAD_M) + 1.0;
     let (east, north) = (faces_rad.sin() * ahead_m, faces_rad.cos() * ahead_m);
     offset(&LocalFrame::at(at), east, north, at.height_m)

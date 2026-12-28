@@ -25,6 +25,7 @@ mod race;
 mod riders;
 mod shelves;
 mod sitters;
+mod trucks;
 mod work;
 
 pub(super) use aim::{Arrival, Target};
@@ -76,6 +77,8 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
 use riders::{AtStop, Rider};
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) use trucks::CLEAR_OF_CARS_M;
+use trucks::FoodTruck;
 
 /// How near a player must be to a shopkeeper to be served, in metres.
 const KEEPER_REACH_M: f64 = 3.0;
@@ -215,8 +218,26 @@ struct ShopUnit {
     /// The last turn in which it was seen to whether someone plays outside,
     /// since a player came near.
     busked: Option<u64>,
-    /// Whether it is a stall of a market.
-    is_stall: bool,
+    /// What it is sold from.
+    premises: Premises,
+}
+
+/// What a shop sells from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Premises {
+    /// A room in a building.
+    Room,
+    /// A stall of a market.
+    Stall,
+    /// A food truck.
+    Truck,
+}
+
+impl ShopUnit {
+    /// Whether it is in a building, rather than out in the street.
+    fn is_indoors(&self) -> bool {
+        self.premises == Premises::Room
+    }
 }
 
 /// A place on a road where someone may be out walking.
@@ -418,6 +439,12 @@ pub(super) struct Town {
     arches: Vec<race::Arch>,
     /// The markets that can be held.
     markets: Vec<Market>,
+    /// Where food trucks stop, and the tiles that were looked over for it.
+    trucks: Vec<FoodTruck>,
+    looked_for_trucks: BTreeSet<TileId>,
+    /// How many times the streets were looked over since each tile that is still to
+    /// be looked over for it arrived.
+    looks_for_trucks: BTreeMap<TileId, u32>,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The tiles that were looked over for where one can be.
@@ -601,6 +628,9 @@ impl Town {
             has_looked_for_races: false,
             arches: Vec::new(),
             markets: Vec::new(),
+            trucks: Vec::new(),
+            looked_for_trucks: BTreeSet::new(),
+            looks_for_trucks: BTreeMap::new(),
             concerts: Vec::new(),
             looked_for_markets: BTreeSet::new(),
             wet: Vec::new(),
@@ -1006,6 +1036,11 @@ impl Town {
                 market.clear(physics);
             }
         }
+        for truck in &mut self.trucks {
+            if gone.contains(&truck.tile) {
+                truck.clear(physics);
+            }
+        }
         for concert in &mut self.concerts {
             if gone.contains(&concert.tile) {
                 concert.clear(physics, world);
@@ -1054,7 +1089,7 @@ impl Town {
                             keeper: identity(u64::from(place.seed) ^ KEEPER_SALT),
                             entities: Vec::new(),
                             busked: None,
-                            is_stall: false,
+                            premises: Premises::Room,
                         });
                         self.shops.len() - 1
                     }
@@ -1069,6 +1104,11 @@ impl Town {
         // What has arrived may be the shops or the houses beside a footpath
         // that was looked over before.
         self.looked_for_markets = self.markets.iter().map(|market| market.tile).collect();
+        // Where trucks stop does not change with what arrives later.
+        self.looked_for_trucks.retain(|tile| here.contains(tile));
+        self.looks_for_trucks.retain(|tile, _| here.contains(tile));
+        let known = self.trucks.iter().map(|truck| truck.tile);
+        self.looked_for_trucks.extend(known);
         self.since_populated = POPULATE_EVERY_TICKS;
         self.settled = here;
         true
@@ -1525,6 +1565,27 @@ impl PlayServer {
                     "play",
                     &format!(
                         "a market of {stalls} stalls is held at {:.5}, {:.5}",
+                        at.latitude_deg(),
+                        at.longitude_deg()
+                    ),
+                );
+            }
+            if turn.has_trucks {
+                self.town
+                    .look_for_trucks(self.kerb.places(), &players, &self.ceded, &self.ground);
+            }
+            let truck = self.town.set_trucks_out(
+                turn.has_trucks,
+                &players,
+                context.ports.physics.as_mut(),
+                context.world,
+            );
+            if let Some(at) = truck {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a food truck sells at {:.5}, {:.5}",
                         at.latitude_deg(),
                         at.longitude_deg()
                     ),
