@@ -717,9 +717,10 @@ fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f
 
 /// The height of the top of something solid that hangs so low over the ground at a place that
 /// nobody could stand under it, in metres above the ellipsoid: a road near the end of its
-/// bridge. `ignore` is the body of whoever asks. `None` where there is no such thing.
+/// bridge. `ignore` is the body of whoever asks. `None` where there is no such thing, and under
+/// what does not belong to the town, as a car.
 fn low_deck_over(
-    physics: &dyn PhysicsPort,
+    (physics, ground): (&dyn PhysicsPort, &GroundTiles),
     at: Geodetic,
     terrain_m: f64,
     ignore: Option<BodyId>,
@@ -732,6 +733,7 @@ fn low_deck_over(
         let way = LocalFrame::at(from).up * sign;
         physics
             .raycast(from.to_ecef(), way.as_vec3(), reach_m, ignore)
+            .filter(|hit| ground.is_town(hit.body))
             .map(|hit| hit.distance_m)
     };
     let from_m = terrain_m + LOW_DECK_M.0;
@@ -1841,7 +1843,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let height = deck_m
             .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
-            .or_else(|| low_deck_over(physics, at, terrain, None))
+            .or_else(|| low_deck_over((physics, &self.ground), at, terrain, None))
             .unwrap_or(terrain);
         let electric = is_electric(color);
         let mut car = Car::new(self.car_rules);
@@ -2202,7 +2204,7 @@ impl PlayServer {
                 .config
                 .deck_m
                 .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
-                .or_else(|| low_deck_over(physics, at, terrain, None))
+                .or_else(|| low_deck_over((physics, &self.ground), at, terrain, None))
                 .unwrap_or(terrain);
             // The third crate is stacked on the first two.
             let lift = if index == 2 { 0.95 } else { 0.35 };
@@ -2825,7 +2827,7 @@ impl PlayServer {
                             .ground(0.0, 0.0, terrain + FOOTING_STEP_M)
                             .map_or(terrain, |g| g.height_m);
                         let top = if let Some(deck_m) =
-                            low_deck_over(physics, player.place, floor, player.body)
+                            low_deck_over((physics, &self.ground), player.place, floor, player.body)
                         {
                             deck_m
                         } else if around
@@ -2854,9 +2856,12 @@ impl PlayServer {
                     && player.character.mode == Mode::OnFoot
                 {
                     player.deck_waited += 1;
-                    if let Some(deck_m) =
-                        low_deck_over(physics, player.place, player.place.height_m, player.body)
-                    {
+                    if let Some(deck_m) = low_deck_over(
+                        (physics, &self.ground),
+                        player.place,
+                        player.place.height_m,
+                        player.body,
+                    ) {
                         player.place.height_m = deck_m;
                     }
                 }

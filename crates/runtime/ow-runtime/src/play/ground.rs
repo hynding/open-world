@@ -755,6 +755,14 @@ impl GroundTiles {
         Some((tile, u, v))
     }
 
+    /// Whether a body is a tile of the town: its buildings, bridges and walls.
+    pub(super) fn is_town(&self, body: BodyId) -> bool {
+        self.built
+            .tiles
+            .values()
+            .any(|(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body))
+    }
+
     /// The height of the terrain at a place in metres above the ellipsoid,
     /// or `None` while the finest tile there has not arrived. In a pool or a pond it is
     /// the height of its floor, and where the end of a tunnel is open above that of the
