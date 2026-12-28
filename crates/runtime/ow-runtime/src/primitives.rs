@@ -15,7 +15,7 @@ use crate::plane_mesh::push_plane;
 use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
 use crate::sail_mesh::push_dinghy;
-use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::seats::DECK_UP_SHARE;
 use crate::signal_mesh::push_signal;
 use crate::sky_mesh::{push_canopy, push_suit};
 use crate::slide_mesh::{push_heap, push_hole, push_stone};
@@ -25,6 +25,7 @@ use crate::stall_mesh::push_stall;
 use crate::surfboard_mesh::push_surfboard;
 use crate::swimmer_mesh::push_swimmer;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
+use ow_built::{OpenBoat, open_boat};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
 use ow_session::{Dents, StandIn};
@@ -902,45 +903,20 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
         StandIn::Boat => {
-            // Hull, a narrower bow, the well inside, a screen and an engine.
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.3, l * 0.05),
-                Vec3::new(w, h * 0.6, l * 0.8),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.32, -l * 0.42),
-                Vec3::new(w * 0.6, h * 0.56, l * 0.16),
-                color,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.61, l * 0.08),
-                Vec3::new(w * 0.8, h * 0.03, l * 0.6),
-                shade(color, 0.45),
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.8, -l * 0.15),
-                Vec3::new(w * 0.72, h * 0.4, 0.05),
-                GLASS,
-            );
-            for (aside, back) in BOAT_SEATS {
-                push_box(
-                    &mut mesh,
-                    Vec3::new(aside * w, floor + h * DECK_UP_SHARE + 0.22, back * l + 0.05),
-                    Vec3::new(0.5, 0.44, 0.45),
-                    shade(color, 0.7),
-                );
-            }
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h * 0.45, l * 0.48),
-                Vec3::new(w * 0.2, h * 0.7, l * 0.07),
-                DARK,
-            );
+            let shape = OpenBoat {
+                length_m: l.into(),
+                width_m: w.into(),
+                floor_m: (floor + h * DECK_UP_SHARE).into(),
+                draught_m: ground_drop.into(),
+            };
+            let boat = open_boat(&shape, color);
+            mesh = MeshData {
+                positions: boat.positions,
+                normals: boat.normals,
+                uvs: Vec::new(),
+                colors: boat.colors,
+                indices: boat.indices,
+            };
         }
         StandIn::Bike => push_bike(&mut mesh, size, floor, color),
         StandIn::Stall => push_stall(&mut mesh, size, floor, color),

@@ -562,7 +562,9 @@ pub struct GroundTiles {
     doors: OpenDoors,
     /// The docks and moored boats of each tile that has some, and where the sea was that they
     /// float on, in metres above the ellipsoid.
-    docks: BTreeMap<TileId, (Option<BodyId>, f64)>,
+    docks: BTreeMap<TileId, (Option<BodyId>, f64, Vec<u32>)>,
+    /// The numbers of the boats that have been taken off their berths, in order.
+    boats_gone: BTreeMap<TileId, Vec<u32>>,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_m: f64,
     tick: u64,
@@ -609,6 +611,7 @@ impl GroundTiles {
             cleared: Arc::new([]),
             doors: OpenDoors::default(),
             docks: BTreeMap::new(),
+            boats_gone: BTreeMap::new(),
             sea_m: 0.0,
             tick: 0,
         }
@@ -625,6 +628,11 @@ impl GroundTiles {
         self.sea_m = sea_m;
     }
 
+    /// Has these boats, and no others, be gone from their berths.
+    pub(super) fn set_boats_gone(&mut self, gone: BTreeMap<TileId, Vec<u32>>) {
+        self.boats_gone = gone;
+    }
+
     /// Floats the docks of the tiles that are here on the sea: those of a tile that has just
     /// come, and all when the tide has gone up or down by more than a step.
     fn float_docks(&mut self, physics: &mut dyn PhysicsPort) {
@@ -633,7 +641,7 @@ impl GroundTiles {
             Some((Slot::Ready { tile, .. }, _)) => Some(tile),
             _ => None,
         };
-        self.docks.retain(|id, (body, _)| {
+        self.docks.retain(|id, (body, _, _)| {
             let is_here = ready(id).is_some();
             if let Some(body) = body.take_if(|_| !is_here) {
                 let _ = physics.remove_body(body);
@@ -647,17 +655,21 @@ impl GroundTiles {
             let Some(tile) = ready(id).filter(|tile| has_docks(tile)) else {
                 continue;
             };
+            let gone = self.boats_gone.get(id).map_or(&[][..], Vec::as_slice);
             let held = self.docks.get(id);
-            if held.is_some_and(|(_, was_m)| (was_m - self.sea_m).abs() < TIDE_STEP_M) {
+            if held.is_some_and(|(_, was_m, were)| {
+                (was_m - self.sea_m).abs() < TIDE_STEP_M && were == gone
+            }) {
                 continue;
             }
-            let mesh = docks_solid(tile, self.sea_m);
+            let mesh = docks_solid(tile, self.sea_m, gone);
             let shape = Shape::TriangleMesh {
                 vertices: mesh.positions,
                 indices: mesh.indices,
             };
             let body = stand(mesh.center, shape, physics);
-            if let Some((Some(old), _)) = self.docks.insert(*id, (body, self.sea_m)) {
+            let now = (body, self.sea_m, gone.to_vec());
+            if let Some((Some(old), _, _)) = self.docks.insert(*id, now) {
                 let _ = physics.remove_body(old);
             }
         }
@@ -811,7 +823,7 @@ impl GroundTiles {
 
     /// Whether a body is a tile of the town: its buildings, bridges, walls and docks.
     pub(super) fn is_town(&self, body: BodyId) -> bool {
-        let is_dock = self.docks.values().any(|(own, _)| *own == Some(body));
+        let is_dock = self.docks.values().any(|(own, _, _)| *own == Some(body));
         is_dock
             || self.built.tiles.values().any(
                 |(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body),

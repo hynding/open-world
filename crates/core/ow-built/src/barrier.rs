@@ -4,6 +4,7 @@
 //! put as one of its kind would have it.
 
 use crate::bridge::{Bar, add_bar, between};
+use crate::docks::FIRST_BOAT;
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::{Laid, LaidPoint, PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Barrier, BarrierKind, BuiltTile, GeoPoint, Pole, PoleKind, Road, RoadPoint};
@@ -207,7 +208,7 @@ pub fn timber_poles(tile: &BuiltTile) -> impl Iterator<Item = (u32, &Pole)> {
 /// Whether `number` is that of a panel or a pole, and not of something along
 /// a street.
 pub fn is_of_a_line(number: u32) -> bool {
-    number >= FIRST_PANEL
+    (FIRST_PANEL..FIRST_BOAT).contains(&number)
 }
 
 /// Where the panels of a barrier begin and end along it, in metres. Every

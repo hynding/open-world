@@ -1013,7 +1013,10 @@ impl PlayServer {
             Some(Air::Parachute(_)) => return Some(String::new()),
             None => {}
         }
-        let (index, _) = self.craft_in_reach(player)?;
+        let Some((index, _)) = self.craft_in_reach(player) else {
+            self.berth_in_reach(player)?;
+            return Some("Press E to take the boat".to_owned());
+        };
         if let Some(kind) = OnHire::of(&self.crafts[index].craft) {
             return Some(self.hire_prompt(kind, player));
         }
@@ -1525,7 +1528,11 @@ impl PlayServer {
         if player.air.is_some() || player.driving.is_some() || !player.character.is_alive() {
             return player.air.is_some();
         }
-        let Some((index, _)) = self.craft_in_reach(player) else {
+        let index = if let Some((index, _)) = self.craft_in_reach(player) {
+            index
+        } else if let Some(berth) = self.berth_in_reach(player) {
+            self.take_off_berth(berth, context)
+        } else {
             return false;
         };
         if let Some(kind) = OnHire::of(&self.crafts[index].craft)

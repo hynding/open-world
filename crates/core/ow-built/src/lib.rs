@@ -55,7 +55,10 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use display::{Goods, add_displays};
-pub use docks::{boat_under_way, docks_mesh, docks_solid, has_docks};
+pub use docks::{
+    BerthedBoat, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, has_docks,
+    is_a_boat, open_boat,
+};
 pub use entrance::{HouseDoor, Lift, add_entrances, door_steps, house_doors, lifts};
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};

@@ -24,8 +24,7 @@ pub(crate) const DECK_UP_SHARE: f32 = 0.625;
 const HELICOPTER_WIDE_SHARE: f32 = 0.155;
 /// The seats of a motor boat: how far to starboard as a share of its width,
 /// and how far behind the middle as a share of its length. The helm is first.
-pub(crate) const BOAT_SEATS: [(f32, f32); 4] =
-    [(0.2, 0.03), (-0.2, 0.03), (0.2, 0.22), (-0.2, 0.22)];
+pub(crate) const BOAT_SEATS: [(f32, f32); 4] = ow_built::OpenBoat::SEATS;
 /// How far behind its middle people sit on a motorcycle, as shares of its
 /// length, whoever steers first.
 const SADDLE_BACK_SHARES: [f32; 2] = [0.1, 0.27];

@@ -39,6 +39,9 @@ rule_struct! {
         keel_grip_per_s: 2.5,
         /// How fast full helm turns the boat at speed, in radians per second.
         turn_rate_rad_s: 0.8,
+        /// A boat taken off its berth goes back there once nobody steers it and every player is
+        /// this far from it and from the berth, in metres.
+        returns_m: 400.0,
     }
 }
 

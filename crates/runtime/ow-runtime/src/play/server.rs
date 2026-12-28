@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 mod aboard;
 mod beast;
 mod bench;
+mod berths;
 mod blast;
 mod breach;
 mod brigade;
@@ -980,6 +981,8 @@ pub struct PlayServer {
     courts: volley::Courts,
     sports: sport::Sports,
     laps: laps::Laps,
+    /// The boats on the berths of harbours.
+    berths: berths::Berths,
     power: power::Power,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
@@ -1345,6 +1348,7 @@ impl PlayServer {
             courts,
             sports,
             laps,
+            berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(
                 surge_rules,
@@ -3573,6 +3577,7 @@ impl ServerModule for PlayServer {
             self.step_courts(&inputs, dt, context);
             self.step_sports(&inputs, dt, context);
             self.step_laps(dt, context);
+            self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);

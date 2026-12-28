@@ -73,6 +73,7 @@ impl JetSkiRules {
             hull_drag_n_s2_per_m2: self.hull_drag_n_s2_per_m2,
             keel_grip_per_s: self.keel_grip_per_s,
             turn_rate_rad_s: self.turn_rate_rad_s,
+            ..BoatRules::default()
         }
     }
 }

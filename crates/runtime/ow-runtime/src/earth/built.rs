@@ -19,9 +19,9 @@ use ow_built::{
     SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_porches, add_shop_names, add_stock, add_street_signs,
     barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
-    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
-    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
-    streets_mesh, trees_look_as, trees_mesh_as,
+    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line,
+    leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
+    street_signs, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1890,6 +1890,14 @@ impl BuiltLayer {
     pub(crate) fn areas_of(&self, tile: TileId) -> Option<&[PavedArea]> {
         let held = self.tiles.held().find(|(id, _, _)| *id == tile);
         held.map(|(_, drawn, _)| drawn.areas.as_slice())
+    }
+
+    /// The numbers of the boats of a tile that have been taken off their berths, in order.
+    pub(crate) fn boats_gone(&self, tile: TileId) -> Vec<u32> {
+        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
+        let down = held.map_or(&[][..], |(_, drawn, _)| drawn.lights_down.as_slice());
+        let gone = down.iter().filter(|number| is_a_boat(**number));
+        gone.copied().collect()
     }
 
     /// The tiles being drawn that touch an area.

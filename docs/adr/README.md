@@ -242,3 +242,4 @@ core crate, and any exception to the engineering standards.
 | [0285](0285-running-tracks-and-headstones.md) | Running tracks and cemeteries are grounds of a tile; lanes and headstones are worked out from the outline |
 | [0286](0286-flagpoles-fly-two-flags.md) | Flagpoles stand along the streets in front of schools, fire stations and the like, with the flags of the country and the state |
 | [0287](0287-people-run-laps-on-the-tracks.md) | People run laps on the running tracks by the shared time, and a player who runs there is timed |
+| [0288](0288-boats-can-be-taken-off-their-berths.md) | An open motorboat on its berth is part of the tile until a player takes it, and goes back when nobody is near |

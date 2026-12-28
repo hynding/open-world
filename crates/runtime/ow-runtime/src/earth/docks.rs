@@ -4,7 +4,7 @@
 //! has gone up or down by a little, for a gangway turns while a dock only rises.
 
 use crate::earth::built::BuiltLayer;
-use ow_built::{BuiltTile, docks_mesh, has_docks};
+use ow_built::{BuiltMesh, BuiltTile, docks_mesh, has_docks};
 use ow_geo::{GeoRect, Geodetic, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
@@ -22,6 +22,8 @@ struct Drawn {
     held: Option<(MeshHandle, InstanceHandle)>,
     /// Where the sea was that it was made for, in metres above the ellipsoid.
     sea_m: f64,
+    /// The numbers of the boats that had been taken.
+    gone: Vec<u32>,
 }
 
 /// The docks and moored boats round the camera.
@@ -76,7 +78,12 @@ impl DockLayer {
         let mut next: Option<(bool, TileId)> = None;
         for id in built.shown_in(&within(eye, REACH_M)) {
             let is_new = match self.drawn.get(&id) {
-                Some(drawn) if (drawn.sea_m - sea_m).abs() < TIDE_STEP_M => continue,
+                Some(drawn)
+                    if (drawn.sea_m - sea_m).abs() < TIDE_STEP_M
+                        && drawn.gone == built.boats_gone(id) =>
+                {
+                    continue;
+                }
                 Some(_) => false,
                 None => true,
             };
@@ -94,8 +101,10 @@ impl DockLayer {
         self.waiting -= usize::from(is_new);
         let mut tile = BuiltTile::empty(id);
         tile.areas = built.areas_of(id).map(<[_]>::to_vec).unwrap_or_default();
-        let held = self.make(render, &tile, sea_m);
-        if let Some(old) = self.drawn.insert(id, Drawn { held, sea_m }) {
+        let gone = built.boats_gone(id);
+        let mesh = docks_mesh(&tile, sea_m, &gone);
+        let held = self.make(render, mesh);
+        if let Some(old) = self.drawn.insert(id, Drawn { held, sea_m, gone }) {
             release(render, &old);
         }
     }
@@ -103,10 +112,8 @@ impl DockLayer {
     fn make(
         &mut self,
         render: &mut dyn RenderPort,
-        tile: &BuiltTile,
-        sea_m: f64,
+        mesh: BuiltMesh,
     ) -> Option<(MeshHandle, InstanceHandle)> {
-        let mesh = docks_mesh(tile, sea_m);
         if mesh.is_empty() {
             return None;
         }
