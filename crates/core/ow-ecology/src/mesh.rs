@@ -440,7 +440,7 @@ fn add_plant(
                 mesh.sprinkle(
                     &blob,
                     leaves,
-                    0.08 + 0.3 * radius.min(height).min(1.6),
+                    0.07 + 0.3 * radius.min(height).min(1.6),
                     paint,
                     rng,
                 );
