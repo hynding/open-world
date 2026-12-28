@@ -60,6 +60,16 @@ const DASH_M: (f64, f64, f64) = (36.0, 60.0, 0.9);
 /// end, in metres.
 const BARS: u32 = 6;
 const BARS_M: [f64; 5] = [2.6, 3.3, 1.75, 45.0, 6.0];
+/// The number at the end of a runway: how far it begins from the end, how high and how wide a
+/// digit is, how far it is from one to the next, how wide its strokes are, and how far after
+/// it the marks down the middle begin, in metres.
+const NUMBER_M: [f64; 6] = [63.0, 18.0, 6.0, 3.0, 1.2, 12.0];
+/// How far east of true north a compass points, in degrees: runways are numbered by the
+/// compass. This is southern California's in the 2020s; another region needs its own.
+const COMPASS_EAST_DEG: f64 = 11.7;
+/// The strokes of each digit from 0 to 9: across its top, down its right, upper and lower,
+/// across its foot, up its left, lower and upper, and across its middle, from the lowest bit.
+const STROKES: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
 /// How wide the line down the middle of a taxiway is, in metres.
 const TAXI_LINE_M: f64 = 0.3;
 const TAXI_YELLOW: [u8; 3] = [214, 170, 44];
@@ -430,13 +440,23 @@ impl<'a> Laid<'a> {
                 let is_end = self.area.kind == PavedKind::RunwayEnd;
                 let [first_m, apart_m, wide_m, bar_m, in_m] = BARS_M;
                 let mut marks = Vec::new();
+                let [number_m, high_m, _, _, _, after_m] = NUMBER_M;
                 for (from, along, long_m) in ways {
+                    let has_number = is_end && long_m > number_m + high_m;
+                    if has_number {
+                        marks.extend(number_marks(along).into_iter().map(
+                            |(reach_m, left_m, wide_m)| bar(from, along, reach_m, left_m, wide_m),
+                        ));
+                    }
+                    let clear_m = number_m + high_m + after_m;
+                    let clear_m = if has_number { clear_m } else { 0.0 };
                     let (dash_m, next_m, dash_wide_m) = DASH_M;
                     for dash in 0..(long_m / next_m).ceil() as u32 {
                         // The bars are where the first mark would be.
                         let start_m = f64::from(dash) * next_m;
                         let reach_m = (start_m, (start_m + dash_m).min(long_m));
-                        if !is_end || dash > 0 {
+                        let reach_m = (reach_m.0.max(clear_m), reach_m.1);
+                        if (!is_end || dash > 0) && reach_m.0 < reach_m.1 {
                             marks.push(bar(from, along, reach_m, 0.0, dash_wide_m));
                         }
                     }
@@ -481,6 +501,49 @@ impl<'a> Laid<'a> {
         };
         (middle_m - rise.0 * east - rise.1 * north, rise)
     }
+}
+
+/// The number of a runway for those who land along a way: the tenth of what their compass
+/// says, from 1 to 36.
+fn runway_number(along: Plan) -> usize {
+    let compass_deg = along.0.atan2(along.1).to_degrees() - COMPASS_EAST_DEG;
+    match (compass_deg.rem_euclid(360.0) / 10.0).round() as usize {
+        0 => 36,
+        number => number,
+    }
+}
+
+/// The strokes of the number of a runway that is landed on along a way: from how far to how
+/// far along it each is, how far left of its middle, and how wide, in metres.
+fn number_marks(along: Plan) -> Vec<((f64, f64), f64, f64)> {
+    let [from_m, high_m, wide_m, gap_m, stroke_m, _] = NUMBER_M;
+    let number = runway_number(along);
+    let mut marks = Vec::new();
+    for (digit, side) in [(number / 10, 1.0), (number % 10, -1.0)] {
+        let middle_m = side * (wide_m + gap_m) * 0.5;
+        let strokes = STROKES.get(digit).copied().unwrap_or(0);
+        let edge_m = (wide_m - stroke_m) * 0.5;
+        let half_m = high_m * 0.5;
+        let across = |up_m: f64| ((from_m + up_m, from_m + up_m + stroke_m), middle_m, wide_m);
+        // The upright strokes end where those across begin.
+        let up = |up_m: f64, left_m: f64| {
+            let reach_m = (up_m + stroke_m * 0.5, up_m + half_m - stroke_m * 0.5);
+            let reach_m = (from_m + reach_m.0, from_m + reach_m.1);
+            (reach_m, middle_m + left_m, stroke_m)
+        };
+        let all = [
+            across(high_m - stroke_m),
+            up(half_m, -edge_m),
+            up(0.0, -edge_m),
+            across(0.0),
+            up(0.0, edge_m),
+            up(half_m, edge_m),
+            across(half_m - stroke_m * 0.5),
+        ];
+        let drawn = (0..).zip(all).filter(|(bit, _)| strokes >> bit & 1 == 1);
+        marks.extend(drawn.map(|(_, mark)| mark));
+    }
+    marks
 }
 
 /// Calls `take` with each paved area of a tile, its number and a frame at the middle of the
@@ -869,6 +932,26 @@ mod tests {
         assert_eq!(painted(PavedKind::RunwayEnd, PAINT), 12);
         assert_eq!(painted(PavedKind::Taxiway, TAXI_YELLOW), 1);
         assert_eq!(painted(PavedKind::Apron, PAINT), 0);
+    }
+
+    #[test]
+    fn a_runway_is_numbered_by_the_compass_from_the_side_it_is_landed_on() {
+        let along = |true_deg: f64| true_deg.to_radians().sin_cos();
+        // Santa Monica's, both ways, and one that is landed on due north.
+        assert_eq!(runway_number(along(225.0)), 21);
+        assert_eq!(runway_number(along(45.0)), 3);
+        assert_eq!(runway_number(along(COMPASS_EAST_DEG)), 36);
+        // A two and a one: five strokes and two, the two to the left.
+        let marks = number_marks(along(225.0));
+        assert_eq!(marks.len(), 7);
+        assert_eq!(
+            marks.iter().filter(|(_, left_m, _)| *left_m > 0.0).count(),
+            5
+        );
+        for ((from_m, to_m), left_m, wide_m) in marks {
+            assert!(from_m >= NUMBER_M[0] && to_m <= NUMBER_M[0] + NUMBER_M[1] + 0.01);
+            assert!(from_m < to_m && left_m.abs() + wide_m * 0.5 < 8.0);
+        }
     }
 
     #[test]

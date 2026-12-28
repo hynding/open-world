@@ -2,7 +2,9 @@
 //! between them, and of the comb of a palm's frond.
 //!
 //! The left half is leaves, to be repeated up and down and turned round at its
-//! sides. The right half is one frond, from its root at the top to its tip.
+//! sides. The quarter beside it is one frond, from its root at the top to its tip.
+//! The last quarter is four sprays, one under another: bunches of leaves on twigs
+//! with nothing round them.
 //! The picture is multiplied into the colour of the leaves, and nothing is
 //! drawn where its alpha is low, so that a crown has a ragged edge and light
 //! falls through it. The very corner is whole, for trunks and everything that
@@ -12,16 +14,23 @@ use ow_math::SeededRng;
 use std::f64::consts::TAU;
 
 /// How many pixels the picture is wide and high.
-const SIDE_PX: u32 = 256;
-/// How wide each half is, in pixels.
+const SIDE_PX: u32 = 512;
+/// How wide the leaves are, and how wide the frond and a spray are, in pixels.
 const HALF_PX: u32 = SIDE_PX / 2;
+const QUARTER_PX: u32 = SIDE_PX / 4;
 /// The place of bare bark and wood in the picture, as texture coordinates.
 pub(crate) const SOLID_UV: [f32; 2] = [0.0, 0.0];
 /// How far from that place the picture is whole, in pixels.
 const SOLID_PX: u32 = 3;
 /// How many leaves there are, and how long and wide each is, in pixels.
 const LEAVES: usize = 500;
-const LEAF_PX: (f64, f64) = (17.0, 7.5);
+const LEAF_PX: (f64, f64) = (34.0, 15.0);
+/// How many sprays there are, how many leaves each has, how long and wide those are, and how
+/// far from its middle they reach, in pixels.
+pub(crate) const SPRAYS: usize = 4;
+const SPRAY_LEAVES: usize = 100;
+const SPRAY_LEAF_PX: (f64, f64) = (25.0, 10.5);
+const SPRAY_REACH_PX: f64 = 61.0;
 /// How far apart the leaflets of a frond are along it, how much of that each
 /// takes, and how far they reach to each side, in pixels.
 const LEAFLET_EVERY_PX: u32 = 12;
@@ -55,9 +64,74 @@ pub(crate) fn leaf_uv(across: f64, down: f64) -> [f32; 2] {
 pub(crate) fn frond_uv(across: f64, along: f64) -> [f32; 2] {
     // Off the very edges, where the picture goes over into the next.
     [
-        (0.5 + 0.5 * (0.01 + across * 0.98)) as f32,
+        (0.5 + 0.25 * (0.01 + across * 0.98)) as f32,
         (0.01 + along * 0.98) as f32,
     ]
+}
+
+/// Texture coordinates on one of the [`SPRAYS`], from one side of it to the other and from its
+/// top to its foot, both 0 to 1.
+pub(crate) fn spray_uv(spray: usize, across: f64, down: f64) -> [f32; 2] {
+    let within = |share: f64| 0.01 + share * 0.98;
+    [
+        (0.75 + 0.25 * within(across)) as f32,
+        ((spray % SPRAYS) as f64 * 0.25 + 0.25 * within(down)) as f32,
+    ]
+}
+
+/// Draws a leaf that is pointed at both ends, `long` by `wide` pixels and turned by `turn_rad`,
+/// round a place. `keep` puts a pixel at a place in the picture, and how much it keeps of the
+/// colour there.
+fn draw_leaf(
+    middle: (f64, f64),
+    (long, wide): (f64, f64),
+    turn_rad: f64,
+    keeps: f64,
+    mut keep: impl FnMut(i64, i64, u8),
+) {
+    let half = (long / 2.0, wide / 2.0);
+    let (sin, cos) = turn_rad.sin_cos();
+    let reach = half.0.ceil() as i64;
+    for (dy, dx) in (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (y, x))) {
+        let (x, y) = (dx as f64, dy as f64);
+        let (along, aside) = (x * cos + y * sin, y * cos - x * sin);
+        let wide = half.1 * (1.0 - (along / half.0).powi(2));
+        if aside.abs() < wide {
+            // Lighter toward its tip, and dark along its middle.
+            let lit = 1.0 + 0.12 * along / half.0 - if aside.abs() < 1.0 { 0.12 } else { 0.0 };
+            let kept = (keeps * lit).clamp(KEEPS.0, KEEPS.1) as u8;
+            keep(middle.0 as i64 + dx, middle.1 as i64 + dy, kept);
+        }
+    }
+}
+
+/// Draws the sprays: leaves that point away from the middle, the outer ones first, so that
+/// those over them hide where they are joined on.
+fn draw_sprays(rng: &mut SeededRng, kept: &mut [Option<u8>]) {
+    for spray in 0..SPRAYS {
+        let half = f64::from(QUARTER_PX) * 0.5;
+        let middle = (
+            f64::from(HALF_PX + QUARTER_PX) + half,
+            f64::from(QUARTER_PX) * spray as f64 + half,
+        );
+        for leaf in 0..SPRAY_LEAVES {
+            let inward = leaf as f64 / SPRAY_LEAVES as f64;
+            let way = rng.range(0.0, TAU);
+            // Longer on some sides than on others.
+            let uneven = 0.9 + 0.1 * (way * 3.0 + spray as f64 * 1.7).sin();
+            let far = SPRAY_REACH_PX - SPRAY_LEAF_PX.0 * 0.5;
+            let out = far * uneven * (1.0 - inward).sqrt() * rng.range(0.9, 1.0);
+            let at = (middle.0 + way.cos() * out, middle.1 + way.sin() * out);
+            let keeps = rng.range(KEEPS.0 + 25.0, KEEPS.1) - 25.0 * (1.0 - inward);
+            let turn = way + rng.range(-0.5, 0.5);
+            draw_leaf(at, SPRAY_LEAF_PX, turn, keeps, |x, y, keeps| {
+                let place = usize::try_from(y * i64::from(SIDE_PX) + x);
+                if let Some(pixel) = place.ok().and_then(|place| kept.get_mut(place)) {
+                    *pixel = Some(keeps);
+                }
+            });
+        }
+    }
 }
 
 /// Draws the picture.
@@ -66,37 +140,27 @@ pub fn leaf_picture() -> LeafPicture {
     // How much each pixel keeps of the colour; none where there is a gap.
     let mut kept: Vec<Option<u8>> = vec![None; (SIDE_PX * SIDE_PX) as usize];
     let index = |x: u32, y: u32| (y * SIDE_PX + x) as usize;
-    let half = (LEAF_PX.0 / 2.0, LEAF_PX.1 / 2.0);
     for _ in 0..LEAVES {
         let middle = (
             rng.range(0.0, f64::from(HALF_PX)),
             rng.range(0.0, f64::from(SIDE_PX)),
         );
-        let (sin, cos) = rng.range(0.0, TAU).sin_cos();
+        let turn_rad = rng.range(0.0, TAU);
         let keeps = rng.range(KEEPS.0 + 30.0, KEEPS.1);
-        let reach = half.0.ceil() as i64;
-        for (dy, dx) in (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (y, x))) {
-            let x = middle.0 as i64 + dx;
+        draw_leaf(middle, LEAF_PX, turn_rad, keeps, |x, y, keeps| {
             if !(0..i64::from(HALF_PX)).contains(&x) {
-                continue;
+                return;
             }
-            let y = (middle.1 as i64 + dy).rem_euclid(i64::from(SIDE_PX));
-            let (dx, dy) = (dx as f64, dy as f64);
-            let (along, aside) = (dx * cos + dy * sin, dy * cos - dx * sin);
-            // A leaf is pointed at both ends.
-            let wide = half.1 * (1.0 - (along / half.0).powi(2));
-            if aside.abs() < wide {
-                // Lighter toward its tip, and dark along its middle.
-                let lit = 1.0 + 0.12 * along / half.0 - if aside.abs() < 0.6 { 0.12 } else { 0.0 };
-                if let Some(pixel) = kept.get_mut(index(x as u32, y as u32)) {
-                    *pixel = Some((keeps * lit).clamp(KEEPS.0, KEEPS.1) as u8);
-                }
+            let y = y.rem_euclid(i64::from(SIDE_PX));
+            if let Some(pixel) = kept.get_mut(index(x as u32, y as u32)) {
+                *pixel = Some(keeps);
             }
-        }
+        });
     }
+    draw_sprays(&mut rng, &mut kept);
     for y in 0..SIDE_PX {
-        for x in HALF_PX..SIDE_PX {
-            let aside = x.abs_diff(HALF_PX + HALF_PX / 2);
+        for x in HALF_PX..HALF_PX + QUARTER_PX {
+            let aside = x.abs_diff(HALF_PX + QUARTER_PX / 2);
             // The leaflets point on toward the tip.
             let at = y + SIDE_PX - aside / 2;
             let is_leaflet = at % LEAFLET_EVERY_PX < LEAFLET_WIDE_PX && aside < LEAFLET_LONG_PX;
@@ -145,18 +209,37 @@ mod tests {
         let side = picture.side_px as usize;
         assert_eq!(picture.pixels.len(), side * side * 4);
         let is_whole = |x: usize, y: usize| picture.pixels[(y * side + x) * 4 + 3] == 255;
-        for (from, to) in [(0, side / 2), (side / 2, side)] {
+        for (from, to) in [(0, side / 2), (side / 2, side * 3 / 4)] {
             let whole = (0..side)
                 .flat_map(|y| (from..to).map(move |x| (x, y)))
                 .filter(|(x, y)| is_whole(*x, *y))
                 .count();
-            let share = whole as f64 / (side * side / 2) as f64;
+            let share = whole as f64 / (side * (to - from)) as f64;
             assert!((0.55..0.9).contains(&share), "{share} of a half");
+        }
+        // A spray fills most of a circle in its quarter, and nothing outside it.
+        for spray in 0..SPRAYS {
+            let (left, top, half) = (side * 3 / 4, spray * side / 4, side / 8);
+            let (mut leaves, mut circle) = (0, 0);
+            for (x, y) in (0..side / 4).flat_map(|y| (0..side / 4).map(move |x| (x, y))) {
+                let out = x.abs_diff(half).pow(2) + y.abs_diff(half).pow(2);
+                let whole = is_whole(left + x, top + y);
+                if out < half * half {
+                    circle += 1;
+                    leaves += usize::from(whole);
+                } else {
+                    let is_corner = x + 3 >= side / 4 && (top + y < 3 || top + y + 3 >= side);
+                    assert!(!whole || is_corner, "{spray} at {x}, {y}");
+                }
+            }
+            let share = leaves as f64 / circle as f64;
+            assert!((0.45..0.9).contains(&share), "{share} of spray {spray}");
         }
         for (x, y) in [(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)] {
             assert!(is_whole(x, y));
         }
         assert_eq!(leaf_uv(1.0, 0.0), [0.5, 0.0]);
-        assert!(frond_uv(0.0, 0.0)[0] > 0.5 && frond_uv(1.0, 1.0)[0] < 1.0);
+        assert!(frond_uv(0.0, 0.0)[0] > 0.5 && frond_uv(1.0, 1.0)[0] < 0.75);
+        assert!(spray_uv(5, 0.0, 0.0)[0] > 0.75 && spray_uv(5, 1.0, 1.0)[1] < 0.5);
     }
 }

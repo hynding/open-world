@@ -2,13 +2,13 @@
 //! cones in tiers, and palms with fronds. From further off `mesh.rs` draws each
 //! as a plain solid.
 
-use crate::leaves::{SOLID_UV, frond_uv, leaf_uv};
+use crate::leaves::{SOLID_UV, SPRAYS, frond_uv, leaf_uv, spray_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
     TRUNK_RADIUS_SHARE, linear, variation,
 };
 use crate::tile::{Tree, TreeKind};
-use ow_math::{SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The share of the leaves of a burning tree that glow, and what tells one leaf from
@@ -21,17 +21,22 @@ const TRUNK_PIECES: usize = 2;
 /// How far the top of a trunk is from over its foot, of its height, at most.
 const LEAN: f64 = 0.03;
 /// How many clumps of leaves a crown has.
-const CLUMPS: usize = 7;
+const CLUMPS: usize = 6;
 /// How many sides a clump has, and how many rings of them between its poles.
-const CLUMP_SIDES: usize = 6;
-const CLUMP_RINGS: usize = 2;
+const CLUMP_SIDES: usize = 4;
+const CLUMP_RINGS: usize = 1;
 /// How much a clump is lumpy: the most a corner is moved in or out, as a share
 /// of the clump's radius.
 const LUMPY: f64 = 0.26;
-/// How far the twigs round a clump stand out from it, as a share of its radius, and how
-/// far from the trunk they may be, as a share of the crown's.
-const TWIG_SHARE: f64 = 0.55;
+/// How many sprays stand out from a clump, how far from its middle they are and how far they
+/// reach to each side, the least and the most, as shares of its radius, and how far from the
+/// trunk they may be, as a share of the crown's.
+const CLUMP_SPRAYS: usize = 4;
+const SPRAY_OUT: f64 = 0.8;
+const SPRAY_SHARE: (f64, f64) = (0.8, 1.05);
 const TWIGS_WITHIN: f64 = 1.18;
+/// The turn from one of them to the next that never brings two over one another, in radians.
+const GOLDEN_RAD: f64 = 2.399_963;
 /// How many tiers a conifer has, and sides each.
 const TIERS: usize = 4;
 const TIER_SIDES: usize = 8;
@@ -241,39 +246,61 @@ impl Growing<'_> {
             self.mesh
                 .join([pick(rings.last(), side), pick(rings.last(), next), top]);
         }
-        // Twigs stand out from it all round, by turns from low and from high, so that
-        // its edge against the sky is not that of a ball with flat sides.
-        for side in 0..CLUMP_SIDES {
-            let ring = side % CLUMP_RINGS;
-            let tilt = FRAC_PI_2 * (2.0 * (ring + 1) as f64 / (CLUMP_RINGS + 1) as f64 - 1.0);
-            let angle =
-                turn + TAU * (side as f64 + 0.5 + (ring + 1) as f64 * 0.5) / CLUMP_SIDES as f64;
-            let (sin, cos) = angle.sin_cos();
-            let out = tilt.cos() * wide * (1.0 + self.rng.range(0.6, 1.0) * TWIG_SHARE);
-            let up = tilt.sin() + self.rng.range(-0.1, 0.6);
-            let mut foot = (at.0 + cos * out, at.1 + sin * out);
-            let far = foot.0.hypot(foot.1) / (self.radius * TWIGS_WITHIN);
-            if far > 1.0 {
-                foot = (foot.0 / far, foot.1 / far);
-            }
-            let height = (at.2 + up * high).min(top_m);
-            let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
-            let color = self.leaf(color, tone * (SHADED + (1.15 - SHADED) * lit));
-            let tip = self.vertex(
-                (foot.0, foot.1, height),
-                (cos * tilt.cos(), sin * tilt.cos(), tilt.sin()),
-                color,
-                leaf_uv(0.5, 0.9),
-            );
-            let pick = |index: usize| {
-                rings
-                    .get(ring)
-                    .and_then(|ring| ring.get(index % CLUMP_SIDES))
-                    .copied()
-                    .flatten()
-            };
-            self.outward([pick(side), pick(side + 1), tip]);
+        for number in 0..CLUMP_SPRAYS {
+            self.spray(at, (wide, high), number, (color, tone), crown_m);
         }
+    }
+
+    /// A bunch of leaves on a twig that stands out from a clump: a square that leans one way
+    /// or another, so that the clump's edge against the sky is one of leaves.
+    fn spray(
+        &mut self,
+        at: (f64, f64, f64),
+        (wide, high): (f64, f64),
+        number: usize,
+        (color, tone): ([u8; 3], f64),
+        crown_m: (f64, f64),
+    ) {
+        // Evenly round the clump and down it, with fewer below than above.
+        let share = (number as f64 + self.rng.range(0.2, 0.8)) / CLUMP_SPRAYS as f64;
+        let up = 1.0 - 1.6 * share;
+        let level = (1.0 - up * up).max(0.0).sqrt();
+        let angle = number as f64 * GOLDEN_RAD + at.0 * 3.0 + self.rng.range(-0.4, 0.4);
+        let (sin, cos) = angle.sin_cos();
+        let out = DVec3::new(cos * level, sin * level, up);
+        // It faces somewhere between away from the clump and to a side.
+        let lean = DVec3::new(
+            self.rng.range(-1.0, 1.0),
+            self.rng.range(-1.0, 1.0),
+            self.rng.range(-0.4, 0.8),
+        );
+        let faces = (out + lean * 0.7).normalize_or(DVec3::Z);
+        let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
+        let rise = right.cross(faces);
+        let half = wide.min(self.radius * 0.6) * self.rng.range(SPRAY_SHARE.0, SPRAY_SHARE.1);
+        let middle = DVec3::new(
+            at.0 + out.x * wide * SPRAY_OUT,
+            at.1 + out.y * wide * SPRAY_OUT,
+            at.2 + out.z * high * SPRAY_OUT,
+        );
+        let picture = self.rng.index(SPRAYS);
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(across, high)| {
+            let corner = middle + (right * across + rise * high) * half;
+            let far = corner.x.hypot(corner.y) / (self.radius * TWIGS_WITHIN);
+            let far = far.max(1.0);
+            let height = corner.z.min(self.height);
+            let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
+            let color = self.leaf(color, tone * (SHADED + (1.2 - SHADED) * lit));
+            self.vertex(
+                (corner.x / far, corner.y / far, height),
+                (out.x, out.y, out.z),
+                color,
+                spray_uv(picture, 0.5 + across * 0.5, 0.5 - high * 0.5),
+            )
+        });
+        let [a, b, c, d] = corners;
+        self.outward([a, b, c]);
+        self.outward([a, c, d]);
     }
 
     /// Joins three vertices the way round that faces as they do.
@@ -473,7 +500,6 @@ mod tests {
     use crate::tile::tests::sample;
     use crate::{TreeLook, trees_look_as};
     use ow_geo::Geodetic;
-    use ow_math::DVec3;
 
     #[test]
     fn each_kind_stands_on_its_base_and_ends_at_its_height_within_its_crown() {
