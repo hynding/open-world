@@ -221,3 +221,4 @@ core crate, and any exception to the engineering standards.
 | [0264](0264-car-parks-and-runways-are-areas.md) | Car parks, aprons and runways are outlines in a built tile; everybody lays out the same bays from them |
 | [0265](0265-aeroplanes-stand-on-aprons.md) | Aeroplanes stand in rows on aprons, put out as helicopters are on helipads |
 | [0266](0266-piers-have-boards.md) | The render port has boards beside slabs; piers are decked with them and low fences are open railings |
+| [0267](0267-goods-near-and-slow-frames.md) | Goods of shops are drawn only near by, each shop on its own; slow frames take in more tiles |

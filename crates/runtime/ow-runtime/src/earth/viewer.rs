@@ -337,6 +337,8 @@ pub struct EarthViewer {
     /// with them.
     no_shadows_s: f64,
     tier: QualityTier,
+    /// How many times as many tiles as usual are taken in with a frame, while frames are slow.
+    pace: usize,
     touring: bool,
     tour_seconds: f64,
     pointer_captured: bool,
@@ -556,6 +558,22 @@ impl Play {
     }
 }
 
+/// A frame that takes this long, in seconds, is a slow one, and the most times as many tiles as
+/// usual that are taken in with one.
+const SLOW_FRAME_S: f64 = 0.2;
+const FASTEST_PACE: usize = 8;
+
+/// How many times as many tiles as usual are taken in with a frame that came so many seconds
+/// after the last, when it was `pace` times. Tiles are limited by the frame so that none takes
+/// long; where all take long, the world would only come slower for it.
+fn pace_after(pace: usize, elapsed_s: f64) -> usize {
+    if elapsed_s >= SLOW_FRAME_S {
+        (pace * 2).min(FASTEST_PACE)
+    } else {
+        (pace / 2).max(1)
+    }
+}
+
 impl EarthViewer {
     /// A viewer that starts as `config` says.
     pub fn new(config: EarthViewerConfig) -> Self {
@@ -653,6 +671,7 @@ impl EarthViewer {
             shadows_to_m: 0.0,
             no_shadows_s: 0.0,
             tier: config.tier.unwrap_or(QualityTier::Medium),
+            pace: 1,
             touring,
             tour_seconds: 0.0,
             pointer_captured: false,
@@ -1630,13 +1649,24 @@ impl EarthViewer {
             built: self.built.as_ref(),
         };
         self.flora.show_damage(context.damage);
-        self.flora.update(context.ports, self.camera.eye(), &land);
+        let eye = self.camera.eye();
+        // Each does so much and no more at a time: where frames are slow, several times.
+        for turn in 0..self.pace {
+            if turn == 0 || !self.flora.is_settled_on(&land) {
+                self.flora.update(context.ports, eye, &land);
+            }
+        }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
-            let eye = self.camera.eye();
-            self.drives
-                .update(context.ports.render.as_mut(), eye, terrain, built);
-            let layers = (terrain, built, &self.drives);
-            self.lawn.update(context.ports, eye, growth, layers);
+            for turn in 0..self.pace {
+                if turn == 0 || !self.drives.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.drives.update(render, eye, terrain, built);
+                }
+                if turn == 0 || !self.lawn.is_settled() {
+                    let layers = (terrain, built, &self.drives);
+                    self.lawn.update(context.ports, eye, growth, layers);
+                }
+            }
         }
         let stats = self.flora.stats();
         let telemetry = &mut context.ports.telemetry;
@@ -2139,6 +2169,13 @@ impl ClientModule for EarthViewer {
         let view = self.camera.view(context.viewport);
         self.step_season(context);
         self.inbox.collect(context.ports);
+        self.pace = pace_after(self.pace, context.elapsed_seconds);
+        if let Some(terrain) = &mut self.terrain {
+            terrain.set_pace(self.pace);
+        }
+        if let Some(built) = &mut self.built {
+            built.set_pace(self.pace);
+        }
         self.sea_level_m = self.tide_level_m(context);
         let sea_level_m = self.sea_level_m;
         if let Some(terrain) = &mut self.terrain {
@@ -2571,6 +2608,7 @@ impl ClientModule for EarthViewer {
         }
         if let Some(built) = self.built.as_mut() {
             built.detail_near(context.ports, &mut self.inbox, eye);
+            built.stock_near(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
@@ -2640,6 +2678,14 @@ fn credits_once<'a>(credits: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_frames_take_in_more_tiles_and_quick_ones_as_many_as_ever() {
+        let after = |elapsed_s: [f64; 5]| elapsed_s.into_iter().fold(1, pace_after);
+        assert_eq!(after([0.016, 0.1, 0.05, 0.016, 0.1]), 1);
+        assert_eq!(after([0.25; 5]), FASTEST_PACE);
+        assert_eq!(after([0.016, 0.25, 0.016, 0.016, 0.016]), 1);
+    }
 
     #[test]
     fn everybody_the_map_is_owed_to_is_named_once() {

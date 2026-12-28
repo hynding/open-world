@@ -1229,6 +1229,11 @@ impl TerrainLayer {
         }
     }
 
+    /// Has `pace` times as many tiles taken in with a frame as the settings say.
+    pub(crate) fn set_pace(&mut self, pace: usize) {
+        self.tiles.set_pace(pace);
+    }
+
     /// Changes the quality settings, for example when the player picks
     /// another tier.
     pub fn set_settings(&mut self, settings: QualitySettings) {

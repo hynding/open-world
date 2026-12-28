@@ -106,6 +106,10 @@ const NOT_NEAR_M: f64 = 260.0;
 /// What the tiles drawn so take more, at most, in bytes. The layer keeps this
 /// much of its share free.
 const NEAR_BYTES: u64 = 20 << 20;
+/// How far from the eye the goods of a shop are drawn, those in its windows and those inside,
+/// in metres from behind its door, and how many times farther they are kept.
+const GOODS_M: [(Part, f64); 2] = [(Part::Displays, 90.0), (Part::Stock, 32.0)];
+const GOODS_KEPT: f64 = 1.3;
 /// How far in from its door the lamp of a shop's room hangs, and how far
 /// under the ceiling, in metres.
 const ROOM_LAMP_IN_M: f64 = 2.4;
@@ -122,6 +126,10 @@ enum Part {
     Trees,
     /// What grows along the fronts of houses, only there while near.
     Hedges,
+    /// What the windows of shops show, only there while near.
+    Displays,
+    /// What stands along the walls of shops inside, only there while at the door.
+    Stock,
     /// Walls, fences and hedges, and the poles and wires that carry power.
     Barriers,
     /// The posts of the street lights, with their lamps dark.
@@ -173,6 +181,14 @@ impl DrawnPart {
     }
 }
 
+/// Which shops' goods are drawn, by the places of their buildings in the tile's list, and the
+/// walls and windows that were broken then.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct ShownGoods {
+    shops: Vec<u32>,
+    breached: Vec<(u32, u64)>,
+}
+
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
     parts: Vec<DrawnPart>,
@@ -193,6 +209,8 @@ pub(crate) struct DrawnBuilt {
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
+    /// The buildings whose shops' goods are drawn, for each of [`GOODS_M`].
+    goods: [ShownGoods; 2],
     /// The tile's street lights.
     lights: Vec<StreetLight>,
     /// What else stands along the streets.
@@ -566,8 +584,6 @@ fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltM
     let lost = |index| lost_walls_of(breached, index);
     if near {
         let mut mesh = buildings_look_as(tile, &lost);
-        add_displays(&mut mesh, tile, &lost, &goods_of);
-        add_stock(&mut mesh, tile, &lost, &goods_of);
         add_porches(&mut mesh, tile, &lost);
         mesh
     } else {
@@ -709,7 +725,7 @@ impl BuiltContent {
         part: Part,
     ) -> Result<MaterialHandle, RenderError> {
         let walls = match part {
-            Part::Buildings => Some(self.facade(render)?),
+            Part::Buildings | Part::Displays | Part::Stock => Some(self.facade(render)?),
             _ => None,
         };
         let leaves = match part {
@@ -719,7 +735,7 @@ impl BuiltContent {
         let picture = |number: usize| walls.and_then(|walls| walls.get(number).copied());
         let road = road_look(self.wet);
         let (slot, desc) = match part {
-            Part::Buildings => (
+            Part::Buildings | Part::Displays | Part::Stock => (
                 &mut self.buildings,
                 MaterialDesc {
                     base_color_texture: picture(0),
@@ -1001,6 +1017,53 @@ impl DrawnBuilt {
     }
 }
 
+impl DrawnBuilt {
+    /// The shops of the tile whose goods are to be drawn for an eye, in Earth-centred metres,
+    /// where those of `now` are.
+    fn shops_for(&self, eye: DVec3, within_m: f64, now: &ShownGoods) -> ShownGoods {
+        let mut shops: Vec<u32> = self
+            .rooms
+            .iter()
+            .filter(|room| {
+                let is_drawn = now.shops.binary_search(&room.building).is_ok();
+                let kept = if is_drawn { GOODS_KEPT } else { 1.0 };
+                room.lamp.distance(eye) < within_m * kept
+            })
+            .map(|room| room.building)
+            .collect();
+        shops.sort_unstable();
+        shops.dedup();
+        let is_shop = |index: &u32| shops.binary_search(index).is_ok();
+        let breached = self.breached.iter().filter(|(index, _)| is_shop(index));
+        ShownGoods {
+            breached: breached.copied().collect(),
+            shops,
+        }
+    }
+
+    /// How to make the goods of some shops.
+    fn goods_for(&self, id: TileId, part: Part, shown: &ShownGoods) -> Rest<BuiltMesh> {
+        let (buildings, shown) = (Arc::clone(&self.buildings), shown.clone());
+        let places: Vec<Place> = self
+            .places
+            .iter()
+            .filter(|place| shown.shops.binary_search(&place.building).is_ok())
+            .cloned()
+            .collect();
+        Box::new(move || {
+            let tile = tile_of(id, &buildings, &places, &[], &[]);
+            let lost = |index| lost_walls_of(&shown.breached, index);
+            let mut mesh = BuiltMesh::new(&tile);
+            if part == Part::Stock {
+                add_stock(&mut mesh, &tile, &lost, &goods_of);
+            } else {
+                add_displays(&mut mesh, &tile, &lost, &goods_of);
+            }
+            Step::Done(mesh)
+        })
+    }
+}
+
 /// What the windows of a shop show, by the number tiles store for its kind.
 fn goods_of(kind: u8) -> Goods {
     match ShopKind::from_index(kind) {
@@ -1026,8 +1089,6 @@ impl MadeLook {
                 add_buildings_part(&mut self.buildings, &tile, part, &lost);
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
-                add_displays(&mut self.buildings, &tile, &lost, &goods_of);
-                add_stock(&mut self.buildings, &tile, &lost, &goods_of);
                 add_porches(&mut self.buildings, &tile, &lost);
                 self.hedges = hedges_mesh(&tile);
             }
@@ -1260,6 +1321,7 @@ fn made_of(making: Making) -> MadeBuilt {
             fronts,
             escalators,
             near: false,
+            goods: Default::default(),
         },
         meshes,
         file_bytes,
@@ -1363,6 +1425,9 @@ pub struct BuiltLayer {
     tiles: TileLayer<BuiltContent>,
     /// The tile whose other look is being made, and the job that makes it.
     looking: Option<(TileId, TaskId)>,
+    /// The goods that are being made: of which tile, which of [`GOODS_M`] and of which shops,
+    /// and the job that makes them.
+    stocking: Option<(TileId, usize, ShownGoods, TaskId)>,
 }
 
 impl BuiltLayer {
@@ -1379,6 +1444,7 @@ impl BuiltLayer {
                 BuiltContent::default(),
             ),
             looking: None,
+            stocking: None,
         }
     }
 
@@ -1395,6 +1461,11 @@ impl BuiltLayer {
     pub fn leave_out(&mut self, cleared: &[Cleared]) {
         self.tiles
             .rework_content(|content| content.cleared = cleared.to_vec());
+    }
+
+    /// Has `pace` times as many tiles taken in with a frame as the settings say.
+    pub(crate) fn set_pace(&mut self, pace: usize) {
+        self.tiles.set_pace(pace);
     }
 
     /// Changes the quality settings.
@@ -1493,6 +1564,68 @@ impl BuiltLayer {
             }
         });
         done
+    }
+
+    /// Draws the goods of the shops near `eye`, in Earth-centred metres, in their windows and
+    /// inside, and no others: all the shops of a tile would be most of what is drawn. Those of
+    /// one tile are made at a time.
+    pub fn stock_near(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox, eye: DVec3) {
+        if self.stocking.is_none() {
+            self.stocking = self.next_stock(ports, eye);
+        }
+        let Some((wanted, which, _, job)) = self.stocking else {
+            return;
+        };
+        inbox.collect_jobs(ports);
+        let Some(((), output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+            return;
+        };
+        let Some((_, _, goods, _)) = self.stocking.take() else {
+            return;
+        };
+        let mut made = steps::outcome(output).zip(Some(goods));
+        self.tiles.rework(|content, id, drawn, shown| {
+            let Some((part, _)) = GOODS_M.get(which).filter(|_| id == wanted) else {
+                return;
+            };
+            if let Some((mesh, goods)) = made.take() {
+                let _ = content.redraw_part(ports.render.as_mut(), *part, mesh, drawn, shown);
+                if let Some(drawn) = drawn.goods.get_mut(which) {
+                    *drawn = goods;
+                }
+            }
+        });
+    }
+
+    /// Begins making the goods of a tile that has the wrong ones.
+    fn next_stock(
+        &self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+    ) -> Option<(TileId, usize, ShownGoods, TaskId)> {
+        let place = Geodetic::from_ecef(eye);
+        let (id, which, goods, make) = self
+            .tiles
+            .held()
+            .filter(|(id, _, _)| id.level >= NEAR_FROM_LEVEL)
+            .find_map(|(id, drawn, shown)| {
+                let mut kinds = GOODS_M.iter().zip(&drawn.goods).enumerate();
+                kinds.find_map(|(which, ((part, within_m), now))| {
+                    let is_near = shown && away_m(id, place) < within_m * GOODS_KEPT;
+                    if !is_near && now.shops.is_empty() {
+                        return None;
+                    }
+                    let goods = if is_near {
+                        drawn.shops_for(eye, *within_m, now)
+                    } else {
+                        ShownGoods::default()
+                    };
+                    let make = (goods != *now).then(|| drawn.goods_for(id, *part, &goods))?;
+                    Some((id, which, goods, make))
+                })
+            })?;
+        let job = steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make);
+        Some((id, which, goods, job))
     }
 
     /// Begins making the look of the nearest tile that has the wrong one.
@@ -2128,6 +2261,25 @@ mod tests {
             })
             .collect();
         assert!(inside_footprint(&outline, (0.0, 0.0)));
+
+        // The shop's goods are there for an eye near it, and stay a little longer.
+        let mut drawn = built.drawn;
+        let none = ShownGoods::default();
+        let off = |away_m: f64| room.lamp + DVec3::X * away_m;
+        let near = drawn.shops_for(off(10.0), 32.0, &none);
+        assert_eq!(near.shops, [2]);
+        assert_eq!(drawn.shops_for(off(40.0), 32.0, &none), none);
+        assert_eq!(drawn.shops_for(off(40.0), 32.0, &near), near);
+        assert_eq!(drawn.shops_for(off(50.0), 32.0, &near), none);
+        for (part, _) in GOODS_M {
+            assert!(!drawn.goods_for(id, part, &near)().finish().is_empty());
+            assert!(drawn.goods_for(id, part, &none)().finish().is_empty());
+        }
+        // Only what breaks in the shop itself has them made anew.
+        drawn.breached = vec![(0, 1)];
+        assert_eq!(drawn.shops_for(off(10.0), 32.0, &near), near);
+        drawn.breached = vec![(0, 1), (2, 1)];
+        assert_ne!(drawn.shops_for(off(10.0), 32.0, &near), near);
     }
 
     #[test]

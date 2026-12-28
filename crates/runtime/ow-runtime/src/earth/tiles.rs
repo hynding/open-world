@@ -213,6 +213,9 @@ pub(crate) struct TileLayer<C: TileContent> {
     fallback_state: Option<String>,
     need: Need,
     settings: QualitySettings,
+    /// How many times as many tiles as the settings say are asked for and taken in with a
+    /// frame.
+    pace: usize,
     content: C,
     index_request: Option<TileRequestId>,
     index_failed: bool,
@@ -251,6 +254,7 @@ impl<C: TileContent> TileLayer<C> {
                 .map(str::to_owned),
             need,
             settings,
+            pace: 1,
             content,
             index_request: None,
             index_failed: false,
@@ -268,6 +272,23 @@ impl<C: TileContent> TileLayer<C> {
 
     pub(crate) fn set_settings(&mut self, settings: QualitySettings) {
         self.settings = settings;
+        self.settings_to_streamer();
+    }
+
+    /// Has `pace` times as many tiles as the settings say asked for and taken in with a frame,
+    /// for one that draws few frames in a second.
+    pub(crate) fn set_pace(&mut self, pace: usize) {
+        if pace != self.pace {
+            self.pace = pace.max(1);
+            self.settings_to_streamer();
+        }
+    }
+
+    fn settings_to_streamer(&mut self) {
+        let settings = QualitySettings {
+            max_requests_in_flight: self.settings.max_requests_in_flight * self.pace,
+            ..self.settings
+        };
         if let Some(streamer) = &mut self.streamer {
             streamer.set_settings(settings);
         }
@@ -362,7 +383,10 @@ impl<C: TileContent> TileLayer<C> {
             .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
             .and_then(|text| TilesetIndex::parse(&text).map_err(|error| error.to_string()));
         match parsed {
-            Ok(index) => self.streamer = Some(TileStreamer::new(index, self.settings)),
+            Ok(index) => {
+                self.streamer = Some(TileStreamer::new(index, self.settings));
+                self.settings_to_streamer();
+            }
             Err(why) => {
                 if let Some(fallback) = self.fallback_state.take() {
                     let message = format!(
@@ -470,7 +494,7 @@ impl<C: TileContent> TileLayer<C> {
     /// Hands as many made tiles to the renderer as the settings allow in one
     /// frame.
     fn place_made(&mut self, ports: &mut ClientPorts) {
-        for _ in 0..self.settings.max_tile_builds_per_frame.max(1) {
+        for _ in 0..self.settings.max_tile_builds_per_frame.max(1) * self.pace {
             let Some((id, made)) = self.made.pop_front() else {
                 break;
             };
