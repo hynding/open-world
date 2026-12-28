@@ -240,3 +240,4 @@ core crate, and any exception to the engineering standards.
 | [0283](0283-docks-and-boats-float-on-the-tide.md) | The docks of a harbour and the boats moored at them rise and fall with the tide |
 | [0284](0284-boats-under-way-follow-the-shared-time.md) | Boats sail along the coast by day on routes the application gives; nothing of them is sent |
 | [0285](0285-running-tracks-and-headstones.md) | Running tracks and cemeteries are grounds of a tile; lanes and headstones are worked out from the outline |
+| [0286](0286-flagpoles-fly-two-flags.md) | Flagpoles stand along the streets in front of schools, fire stations and the like, with the flags of the country and the state |

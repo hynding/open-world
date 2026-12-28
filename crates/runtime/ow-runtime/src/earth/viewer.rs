@@ -13,7 +13,7 @@ use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
-use crate::earth::flags::{Air, FlagLayer};
+use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
 use crate::earth::flora::Land;
 use crate::earth::glow::GlowLayer;
@@ -2650,8 +2650,11 @@ impl ClientModule for EarthViewer {
             sun_rad: by_light_rad as f32,
             seconds: self.viewed_seconds,
         };
+        let poles = self.built.as_ref().map_or(Vec::new(), |built| {
+            built.flagpoles_near(Geodetic::from_ecef(eye), FLAGS_WITHIN_M)
+        });
         self.flags
-            .update(context.ports, eye, self.landmarks.placed(), &air);
+            .update(context.ports, eye, self.landmarks.placed(), &poles, &air);
         let flying = self.flags.count() as f64;
         context.ports.telemetry.gauge("flags", flying);
         let is_hidden = self.menu.is_some();

@@ -100,6 +100,8 @@ pub enum FlagKind {
     Surf,
     /// The country's.
     Country,
+    /// California's, with its bear.
+    State,
 }
 
 /// A flag on a pole of a landmark.

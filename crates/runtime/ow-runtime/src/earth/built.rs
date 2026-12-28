@@ -14,9 +14,9 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M,
-    DOOR_STEP_M, Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U,
-    PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
+    DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, Label,
+    PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof,
+    SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
     add_entrances, add_fittings, add_porches, add_shop_names, add_stock, add_street_signs,
     barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
     escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
@@ -2118,6 +2118,25 @@ impl BuiltLayer {
                 (place, sign.heading_rad)
             })
             .filter(move |(place, _)| flat_distance_m(*place, near) < within_m)
+    }
+
+    /// The tops of the flagpoles that stand near a place, as far as they are drawn.
+    pub(crate) fn flagpoles_near(&self, near: Geodetic, within_m: f64) -> Vec<Geodetic> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| {
+                let stands = |pole: &&Fitting| {
+                    pole.kind == FittingKind::FlagPole && !drawn.lights_down.contains(&pole.number)
+                };
+                drawn.fittings.iter().filter(stands)
+            })
+            .map(|pole| {
+                let (latitude, longitude) = (pole.point.latitude_deg, pole.point.longitude_deg);
+                let top_m = f64::from(pole.base_m) + FLAGPOLE_M;
+                Geodetic::from_degrees(latitude, longitude, top_m)
+            })
+            .filter(|top| flat_distance_m(*top, near) < within_m)
+            .collect()
     }
 
     /// Runs one frame of streaming for `view`, taking this layer's answers

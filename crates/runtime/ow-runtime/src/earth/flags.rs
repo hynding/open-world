@@ -1,4 +1,5 @@
-//! Flags on the poles of landmarks, which fly in the wind.
+//! Flags on the poles of landmarks and in front of schools, post offices and the like, which
+//! fly in the wind.
 //!
 //! In still air a flag hangs in folds from its pole. As the wind rises it lifts, and
 //! waves run along it from the pole to its free end. The flags of the lifeguards are
@@ -12,11 +13,14 @@ use ow_port_render::{
 };
 
 /// How far off flags are drawn, in metres.
-const SHOWN_WITHIN_M: f64 = 420.0;
+pub(crate) const SHOWN_WITHIN_M: f64 = 420.0;
 /// From how far off a flag is made of fewer pieces, in metres.
 const FINE_WITHIN_M: f64 = 90.0;
-/// How many pieces a flag has along it, near and further off.
-const PIECES: (usize, usize) = (14, 6);
+/// How many pieces a flag has along it, near and further off, and how many the bear needs near.
+const PIECES: (usize, usize) = (20, 6);
+const BEAR_PIECES: usize = 30;
+/// From how near the stars of the country's flag are told apart, in metres.
+const STARS_WITHIN_M: f64 = 60.0;
 /// The wind that holds a flag halfway up, in metres per second.
 const HALF_UP_M_S: f32 = 3.2;
 /// How far to the side the cloth swings, as the tangent of the angle: hanging in folds,
@@ -48,6 +52,41 @@ const OLD_GLORY_BLUE: [f32; 3] = [0.012, 0.02, 0.12];
 const STRIPES: usize = 13;
 /// How many of them the blue field is high, and how long it is as a share of the flag.
 const FIELD: (usize, f32) = (7, 0.4);
+/// The rows of its stars, how large one is from its middle and how far off the cloth it is
+/// drawn, in metres.
+const STAR_ROWS: usize = 9;
+const STAR_M: f32 = 0.045;
+const STAR_OFF_M: f32 = 0.012;
+const BEAR_BROWN: [f32; 3] = [0.14, 0.06, 0.025];
+const BEAR_GRASS: [f32; 3] = [0.05, 0.2, 0.05];
+/// California's flag from the top: `*` the star, `b` the bear, `g` the grass it walks on and
+/// `r` the stripe.
+const STATE: [&str; 18] = [
+    "..............................",
+    "..*...........................",
+    ".***..........................",
+    "..*...........................",
+    ".*.*..........................",
+    "...........bbbbb..............",
+    "........bbbbbbbbbbbb..........",
+    "....bbbbbbbbbbbbbbbbbb........",
+    "...bbbbbbbbbbbbbbbbbbbb.......",
+    "....bb.bbbbbbbbbbbbbbbb.......",
+    "........bbbbbb..bbbbbbb.......",
+    "........bbb.bb...bb.bbb.......",
+    ".......bbb..bbb..bb..bbb......",
+    ".....gggggggggggggggggggg.....",
+    "..............................",
+    "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+    "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+    "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+];
+/// The two flags of a flagpole: how far under its top each is held, how long and how high it is,
+/// in metres.
+const COUNTRY_M: (f32, f32, f32) = (0.15, 2.4, 1.35);
+const STATE_M: (f32, f32, f32) = (1.62, 1.8, 1.2);
+/// How far from the middle of a flagpole its flags begin, in metres.
+const FROM_POLE_M: f32 = 0.05;
 
 /// The wind and the sea that the flags show.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +114,7 @@ fn rows(kind: FlagKind) -> usize {
     match kind {
         FlagKind::Surf => 4,
         FlagKind::Country => STRIPES,
+        FlagKind::State => STATE.len(),
     }
 }
 
@@ -87,6 +127,15 @@ fn color(kind: FlagKind, row: usize, along: f32, waves_m: f32) -> [f32; 3] {
         FlagKind::Country if row < FIELD.0 && along < FIELD.1 => OLD_GLORY_BLUE,
         FlagKind::Country if row.is_multiple_of(2) => OLD_GLORY_RED,
         FlagKind::Country => WHITE,
+        FlagKind::State => {
+            let parts = STATE.get(row).map_or(&[][..], |parts| parts.as_bytes());
+            match parts.get((along * parts.len() as f32) as usize) {
+                Some(b'*' | b'r') => OLD_GLORY_RED,
+                Some(b'b') => BEAR_BROWN,
+                Some(b'g') => BEAR_GRASS,
+                _ => WHITE,
+            }
+        }
     }
 }
 
@@ -120,20 +169,73 @@ fn edge(long_m: f32, wind: Vec3, seconds: f32, seed: f32, pieces: usize) -> Vec<
     places
 }
 
-/// Adds one flag that hangs from `top`, in metres, to a mesh.
-fn push_flag(mesh: &mut MeshData, top: Vec3, flag: &Flag, air: (Vec3, f32, f32), pieces: usize) {
+/// Adds the stars of the country's flag to a mesh, on both sides of the cloth. `on` is the place
+/// so far along the cloth and so far down it, each from 0 to 1, and the way out of the cloth
+/// there.
+fn push_stars(mesh: &mut MeshData, flag: &Flag, on: &dyn Fn(f32, f32) -> (Vec3, Vec3)) {
+    let field_down = FIELD.0 as f32 / STRIPES as f32;
+    let (half_along, half_down) = (STAR_M / flag.long_m, STAR_M / flag.high_m);
+    for row in 0..STAR_ROWS {
+        let down = field_down * (row + 1) as f32 / (STAR_ROWS + 1) as f32;
+        let is_short = row % 2;
+        for star in 0..6 - is_short {
+            let along = FIELD.1 * (star * 2 + 1 + is_short) as f32 / 12.0;
+            for off_m in [-STAR_OFF_M, STAR_OFF_M] {
+                let base = mesh.positions.len() as u32;
+                for (along, down) in [
+                    (along - half_along, down),
+                    (along, down + half_down),
+                    (along + half_along, down),
+                    (along, down - half_down),
+                ] {
+                    let (at, out) = on(along, down);
+                    mesh.positions.push((at + out * off_m).to_array());
+                    mesh.normals.push(out.to_array());
+                    mesh.colors.push([WHITE[0], WHITE[1], WHITE[2], 1.0]);
+                }
+                mesh.indices
+                    .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+            }
+        }
+    }
+}
+
+/// How the air is about a flag by the axes of its mesh: the wind in metres per second, the time
+/// in seconds and how high the waves are, in metres.
+type Around = (Vec3, f32, f32);
+
+/// Adds one flag that hangs from `top`, in metres, to a mesh. `away_m` is how far off it is seen
+/// from, in metres.
+fn push_flag(mesh: &mut MeshData, top: Vec3, flag: &Flag, air: Around, away_m: f64) {
     let (wind, seconds, waves_m) = air;
+    let pieces = match flag.kind {
+        _ if away_m > FINE_WITHIN_M => PIECES.1,
+        FlagKind::State => BEAR_PIECES,
+        FlagKind::Surf | FlagKind::Country => PIECES.0,
+    };
     // Flags beside each other do not wave together.
     let seed = SeededRng::new(u64::from((top.x + top.z * 3.0).to_bits())).next_f64() as f32 * 6.3;
     let edge = edge(flag.long_m, wind, seconds, seed, pieces);
     let rows = rows(flag.kind);
+    // Cloth that hangs is gathered at the pole, and its rows lie closer.
+    let level = |at: &Vec3| (at.x.hypot(at.z) / at.length().max(1e-3)).max(0.35);
+    let deep = |at: &Vec3| flag.high_m * if at.length() < 1e-3 { 1.0 } else { level(at) };
+    if flag.kind == FlagKind::Country && away_m < STARS_WITHIN_M {
+        push_stars(mesh, flag, &|along, down| {
+            let part = (along * pieces as f32).clamp(0.0, pieces as f32 - 0.01);
+            let first = part as usize;
+            let place = |index: usize| edge.get(index).copied().unwrap_or(Vec3::ZERO);
+            let (from, to) = (place(first), place(first + 1));
+            let share = part.fract();
+            let deep = deep(&from) * (1.0 - share) + deep(&to) * share;
+            let at = top + from.lerp(to, share) - Vec3::Y * (deep * down);
+            (at, (to - from).cross(Vec3::Y).normalize_or(Vec3::Z))
+        });
+    }
     for (piece, pair) in edge.windows(2).enumerate() {
         let (Some(from), Some(to)) = (pair.first(), pair.get(1)) else {
             continue;
         };
-        // Cloth that hangs is gathered at the pole, and its rows lie closer.
-        let level = |at: &Vec3| (at.x.hypot(at.z) / at.length().max(1e-3)).max(0.35);
-        let deep = |at: &Vec3| flag.high_m * if at.length() < 1e-3 { 1.0 } else { level(at) };
         let along = (piece as f32 + 0.5) / pieces.max(1) as f32;
         let normal = (*to - *from).cross(Vec3::Y).normalize_or(Vec3::Z);
         for row in 0..rows {
@@ -163,12 +265,14 @@ impl FlagLayer {
         self.flying
     }
 
-    /// Draws the flags of the landmarks near the eye as they are at a moment.
+    /// Draws the flags of the landmarks near the eye, and those of flagpoles by their tops, as
+    /// they are at a moment.
     pub(crate) fn update<'a>(
         &mut self,
         ports: &mut ClientPorts,
         eye: DVec3,
         landmarks: impl Iterator<Item = &'a PlacedLandmark>,
+        poles: &[Geodetic],
         air: &Air,
     ) {
         let render = ports.render.as_mut();
@@ -178,6 +282,23 @@ impl FlagLayer {
         let seconds = air.seconds.rem_euclid(3600.0) as f32;
         let mut mesh = MeshData::default();
         let mut flying = 0;
+        let around = (wind, seconds, air.waves_m);
+        for pole in poles {
+            let top = frame.to_local(pole.to_ecef()).as_vec3();
+            let out = wind.normalize_or(Vec3::X) * FROM_POLE_M;
+            let pair = [(FlagKind::Country, COUNTRY_M), (FlagKind::State, STATE_M)];
+            for (kind, (under_m, long_m, high_m)) in pair {
+                let flag = Flag {
+                    at: out - Vec3::Y * under_m,
+                    long_m,
+                    high_m,
+                    kind,
+                };
+                let away_m = f64::from(top.length());
+                push_flag(&mut mesh, top + flag.at, &flag, around, away_m);
+                flying += 1;
+            }
+        }
         for landmark in landmarks.filter(|landmark| !landmark.model.flags.is_empty()) {
             if landmark.foot.to_ecef().distance(eye) > SHOWN_WITHIN_M {
                 continue;
@@ -187,13 +308,9 @@ impl FlagLayer {
                     continue;
                 }
                 let top = landmark.place(flag.at, Quat::IDENTITY).translation;
-                let pieces = if top.distance(eye) < FINE_WITHIN_M {
-                    PIECES.0
-                } else {
-                    PIECES.1
-                };
+                let away_m = top.distance(eye);
                 let top = frame.to_local(top).as_vec3();
-                push_flag(&mut mesh, top, flag, (wind, seconds, air.waves_m), pieces);
+                push_flag(&mut mesh, top, flag, around, away_m);
                 flying += 1;
             }
         }
@@ -272,5 +389,47 @@ mod tests {
         assert_eq!(color(FlagKind::Country, 0, 0.1, 0.0), OLD_GLORY_BLUE);
         assert_eq!(color(FlagKind::Country, 0, 0.9, 0.0), OLD_GLORY_RED);
         assert_eq!(color(FlagKind::Country, 1, 0.9, 0.0), WHITE);
+        assert_eq!(color(FlagKind::State, 8, 0.4, 0.0), BEAR_BROWN);
+        assert_eq!(color(FlagKind::State, 17, 0.4, 0.0), OLD_GLORY_RED);
+        assert!(STATE.iter().all(|row| row.len() == BEAR_PIECES));
+    }
+
+    #[test]
+    fn a_flagpole_near_has_both_flags_with_fifty_stars() {
+        let flag = Flag {
+            at: Vec3::ZERO,
+            long_m: 2.4,
+            high_m: 1.35,
+            kind: FlagKind::Country,
+        };
+        let corners = |away_m: f64| {
+            let mut mesh = MeshData::default();
+            push_flag(
+                &mut mesh,
+                Vec3::ZERO,
+                &flag,
+                (Vec3::X * 6.0, 1.0, 0.0),
+                away_m,
+            );
+            mesh.positions.len()
+        };
+        assert_eq!(corners(20.0) - corners(80.0), 50 * 2 * 4);
+        let mut ports = ClientPorts::null();
+        let mut layer = FlagLayer::default();
+        let pole = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let air = Air {
+            wind_m_s: (3.0, 2.0),
+            waves_m: 1.0,
+            sun_rad: 1.0,
+            seconds: 5.0,
+        };
+        layer.update(
+            &mut ports,
+            pole.to_ecef(),
+            std::iter::empty(),
+            &[pole],
+            &air,
+        );
+        assert_eq!(layer.count(), 2);
     }
 }

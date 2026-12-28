@@ -41,6 +41,9 @@ const SUNK_M: f64 = 0.15;
 /// in metres.
 const SIGN_M: (f64, f64) = (2.3, 0.4);
 
+/// How high a flagpole is, in metres.
+pub const FLAGPOLE_M: f64 = 9.0;
+
 /// The kinds of thing that stand along a street.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FittingKind {
@@ -72,6 +75,8 @@ pub enum FittingKind {
     Helipad,
     /// A pump of a gas station, on its island.
     Pump,
+    /// A pole with flags on it. The flags are not drawn with it, as they move.
+    FlagPole,
 }
 
 impl FittingKind {
@@ -91,6 +96,7 @@ impl FittingKind {
             Self::TramStop => "tram stop",
             Self::Helipad => "helipad",
             Self::Pump => "gas pump",
+            Self::FlagPole => "flagpole",
         }
     }
 
@@ -100,6 +106,7 @@ impl FittingKind {
             Self::Hydrant => HYDRANT_YELLOW,
             Self::StopSign => SIGN_RED,
             Self::BusStop => BLUE,
+            Self::FlagPole => STEEL,
             _ => blocks(self).first().map_or(IRON, |(_, _, color)| *color),
         }
     }
@@ -117,6 +124,7 @@ impl FittingKind {
             Self::BusStop => 25.0,
             Self::Fountain => 80.0,
             Self::Pump => 220.0,
+            Self::FlagPole => 90.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -137,6 +145,7 @@ impl FittingKind {
             Self::Fountain => (0.45, 0.45, 0.95),
             Self::BicycleStand => (0.75, 0.06, 0.85),
             Self::Pump => (0.95, 0.55, 2.0),
+            Self::FlagPole => (0.16, 0.16, FLAGPOLE_M),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
@@ -531,7 +540,10 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((-0.3, 1.0, 0.15), (0.06, 0.3, 0.6), IRON),
         ],
         FittingKind::StopSign => &[((0.0, 0.0, 1.2), (0.06, 0.06, 2.7), STEEL)],
-        FittingKind::Hydrant | FittingKind::TramStop | FittingKind::Helipad => &[],
+        FittingKind::Hydrant
+        | FittingKind::TramStop
+        | FittingKind::Helipad
+        | FittingKind::FlagPole => &[],
         FittingKind::BusStop => &[
             ((0.0, 0.0, 1.3), (0.06, 0.06, 2.9), STEEL),
             ((0.0, -0.24, 2.4), (0.42, 0.03, 0.55), BLUE),
@@ -558,6 +570,8 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
     }
 }
 
+const POLE_WHITE: [u8; 3] = [214, 216, 218];
+const GILT: [u8; 3] = [196, 150, 52];
 const SIGN_RED: [u8; 3] = [188, 30, 36];
 const SIGN_WHITE: [u8; 3] = [238, 238, 236];
 const HYDRANT_YELLOW: [u8; 3] = [212, 172, 44];
@@ -584,6 +598,7 @@ pub fn add_fittings(mesh: &mut BuiltMesh, fittings: &[Fitting], stands: &dyn Fn(
                 add_plate(mesh, &site, heading + PI, (-0.035, SIGN_M.1), STEEL);
             }
             FittingKind::Hydrant => add_hydrant(mesh, &site, heading),
+            FittingKind::FlagPole => add_flagpole(mesh, &site, heading),
             _ => {}
         }
     }
@@ -649,11 +664,8 @@ fn add_plate(
     }
 }
 
-fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
-    let color = linear(HYDRANT_YELLOW, 1.0);
-    let rings: [[Option<u32>; HYDRANT_SIDES]; 4] =
-        [(-SUNK_M, 0.13), (0.5, 0.13), (0.56, 0.16), (0.74, 0.05)]
-            .map(|(up, radius)| ring(mesh, site, (up, radius, turn, 0.3), color));
+/// Joins rings of a thing that is round, each from the one below it.
+fn join_rings(mesh: &mut BuiltMesh, rings: &[[Option<u32>; HYDRANT_SIDES]]) {
     let pick = |ring: &[Option<u32>; HYDRANT_SIDES], i: usize| ring.get(i).copied().flatten();
     for pair in rings.windows(2) {
         let [low, high] = pair else { continue };
@@ -663,6 +675,31 @@ fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
             mesh.join([pick(low, index), pick(high, next), pick(high, index)]);
         }
     }
+}
+
+/// A pole that gets thinner upward, on a round foot, with a gilt ball on its top.
+fn add_flagpole(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
+    let mut round = |rings: &[(f64, f64)], color: [u8; 3]| {
+        let color = linear(color, 1.0);
+        let rings: Vec<_> = rings
+            .iter()
+            .map(|(up, radius)| ring(mesh, site, (*up, *radius, turn, 0.2), color))
+            .collect();
+        join_rings(mesh, &rings);
+    };
+    let top_m = FLAGPOLE_M;
+    round(&[(-SUNK_M, 0.42), (0.12, 0.42), (0.13, 0.05)], CONCRETE);
+    round(&[(0.1, 0.075), (top_m, 0.04), (top_m, 0.0)], POLE_WHITE);
+    let ball = [(0.0, 0.03), (0.05, 0.1), (0.13, 0.1), (0.18, 0.0)];
+    round(&ball.map(|(up, radius)| (top_m + up, radius)), GILT);
+}
+
+fn add_hydrant(mesh: &mut BuiltMesh, site: &Site, turn: f64) {
+    let color = linear(HYDRANT_YELLOW, 1.0);
+    let rings: [[Option<u32>; HYDRANT_SIDES]; 4] =
+        [(-SUNK_M, 0.13), (0.5, 0.13), (0.56, 0.16), (0.74, 0.05)]
+            .map(|(up, radius)| ring(mesh, site, (up, radius, turn, 0.3), color));
+    join_rings(mesh, &rings);
     let caps = (turn, 0.0, 0.42);
     add_block(mesh, site, caps, (0.12, 0.4, 0.12), color);
     add_block(mesh, site, (turn, 0.15, 0.42), (0.1, 0.14, 0.14), color);
