@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How far from the camera plants are drawn at each detail, in metres, at
 /// the high tier.
 const NEAR_M: f64 = 60.0;
-const MIDDLE_M: f64 = 240.0;
+const MIDDLE_M: f64 = 300.0;
 const FAR_M: f64 = 1_000.0;
 /// A cell keeps the detail it has until it is this many times farther than
 /// it would be given it, so that a step back and forth makes nothing anew.

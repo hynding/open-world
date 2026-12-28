@@ -26,6 +26,19 @@ const SANDY: [f64; 2] = [0.62, 0.76];
 /// to yellow, 1.
 const RED: [f64; 2] = [0.25, 0.42];
 
+/// Land in leaf that is darker than this in a picture is dark mostly for the shade between its
+/// leaves. The plants there are drawn by themselves with shade of their own, so the ground
+/// under them is as light as this makes it: half of what it was and the rest from here.
+const SHADED_BELOW: f64 = 0.42;
+/// How far such ground goes to the colour of old leaves and earth, and that colour against its
+/// brightness.
+const LITTER_SHARE: f64 = 0.4;
+const LITTER: [f64; 3] = [1.1, 1.0, 0.68];
+/// The least green against its red that earth among leaves has: less is a tiled roof.
+const BROWN: f64 = 0.72;
+/// Darker than this it is water or a shadow as it is.
+const BLACK: [f64; 2] = [0.03, 0.08];
+
 /// 0 below a span of values, 1 above it and a straight line between.
 fn ramp(value: f64, [from, to]: [f64; 2]) -> f64 {
     ((value - from) / (to - from)).clamp(0.0, 1.0)
@@ -46,23 +59,43 @@ fn dry_share([red, green, blue]: [f64; 3]) -> f64 {
         * ramp(toward_yellow, RED)
 }
 
+/// The brightness of a colour, 0 to 1.
+fn brightness([red, green, blue]: [f64; 3]) -> f64 {
+    0.3 * red + 0.6 * green + 0.1 * blue
+}
+
+/// Dark ground under plants as it is without their shade. Anything else stays as it is.
+fn without_shade(color: [f64; 3]) -> [f64; 3] {
+    let [red, green, blue] = color;
+    let was = brightness(color);
+    if was >= SHADED_BELOW || green <= blue || green < red * BROWN {
+        return color;
+    }
+    let leafy = ramp((green - blue) / green.max(1e-3), [0.04, 0.16]) * ramp(was, BLACK);
+    let bright = (was + SHADED_BELOW) * 0.5;
+    let mut now = color;
+    for (channel, litter) in now.iter_mut().zip(LITTER) {
+        let lit = *channel * bright / was.max(1e-3);
+        *channel = lerp(*channel, lerp(lit, bright * litter, LITTER_SHARE), leafy);
+    }
+    now
+}
+
 /// Colours a picture of the land taken in the dry season as the land looks
-/// with this growth. `pixels` holds four bytes each: red, green, blue and
-/// one that is left alone. Streets, roofs, sand and what was green already
+/// with this growth, and takes the shade of plants off the ground between them. `pixels` holds four bytes each: red, green, blue and
+/// one that is left alone. Streets, roofs and sand
 /// stay as they are.
 pub fn color_ground(pixels: &mut [u8], growth: Growth) {
     let fresh = growth.grass.clamp(0.0, 1.0) * MOST_COVERED;
-    if fresh <= 0.0 {
-        return;
-    }
     for pixel in pixels.as_chunks_mut::<PIXEL_BYTES>().0 {
         let [red, green, blue, _] = pixel;
-        let was = [*red, *green, *blue].map(|channel| f64::from(channel) / 255.0);
-        let covered = dry_share(was) * fresh;
-        if covered <= 0.0 {
+        let seen = [*red, *green, *blue].map(|channel| f64::from(channel) / 255.0);
+        let covered = dry_share(seen) * fresh;
+        let was = without_shade(seen);
+        if covered <= 0.0 && was == seen {
             continue;
         }
-        let bright = (0.3 * was[0] + 0.6 * was[1] + 0.1 * was[2]) * SHADE;
+        let bright = brightness(was) * SHADE;
         for ((channel, was), grass) in [red, green, blue].into_iter().zip(was).zip(FRESH) {
             let now = lerp(was, bright * grass, covered);
             *channel = (now * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -89,11 +122,31 @@ mod tests {
             [128, 126, 124],
             [240, 224, 190],
             [170, 84, 62],
-            [40, 66, 38],
             [30, 60, 90],
         ] {
             assert_eq!(after(stays, Growth::SPRING), stays);
         }
+    }
+
+    #[test]
+    fn dark_brush_has_lighter_ground_between_its_plants() {
+        for growth in [
+            Growth::SPRING,
+            Growth {
+                grass: 0.0,
+                ..Growth::SPRING
+            },
+        ] {
+            let brush = after([40, 66, 38], growth);
+            assert!(brush[1] > 80 && brush[1] < 110, "{brush:?}");
+            assert!(brush[1] > brush[0] && brush[0] > brush[2], "{brush:?}");
+        }
+        // What is lighter before is no darker afterwards.
+        let steps = [30_u8, 50, 70, 90, 110, 130].map(|green| {
+            let shade = [green / 2 + green / 4, green, green / 2];
+            after(shade, Growth::SPRING)[1]
+        });
+        assert!(steps.windows(2).all(|two| two[0] <= two[1]), "{steps:?}");
     }
 
     #[test]

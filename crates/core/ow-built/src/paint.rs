@@ -57,6 +57,8 @@ const OVER_OR_UNDER_M: f64 = 2.5;
 /// How often along a road it is asked whether anything is in the way, in
 /// metres.
 const STEP_M: f64 = 1.0;
+/// How many times a step is halved to find where one road goes under another.
+const HALVINGS: u32 = 5;
 /// How far within the edge of a greater road a lesser one goes on, in metres.
 const INTO_GREATER_M: f64 = 0.3;
 /// The shortest stretch of anything that is drawn, in metres.
@@ -617,8 +619,8 @@ impl Laid {
         let length_m = self.length_m();
         let steps = (length_m / STEP_M).ceil().max(1.0) as u32;
         let along = |step: u32| length_m * f64::from(step) / f64::from(steps);
-        let is_under = |step: u32| {
-            self.at(along(step)).is_some_and(|point| {
+        let is_under = |along_m: f64| {
+            self.at(along_m).is_some_and(|point| {
                 [half_m, 0.0, -half_m].iter().all(|out_m| {
                     let at = (
                         point.at.0 + point.left.0 * out_m,
@@ -628,15 +630,34 @@ impl Laid {
                 })
             })
         };
+        // Where it comes to be under the other between a place where it is not and one where
+        // it is, to a few centimetres.
+        let edge = |mut clear_m: f64, mut under_m: f64| {
+            for _ in 0..HALVINGS {
+                let middle_m = (clear_m + under_m) * 0.5;
+                if is_under(middle_m) {
+                    under_m = middle_m;
+                } else {
+                    clear_m = middle_m;
+                }
+            }
+            under_m
+        };
         let mut found: Vec<(f64, f64)> = Vec::new();
-        let mut was_under = is_under(0);
+        let mut was_under = is_under(0.0);
         for step in 1..=steps {
-            let under = is_under(step);
-            // A piece that is in the other road at one end reaches that far into it.
-            if !(under && was_under) {
+            let (from_m, to_m) = (along(step - 1), along(step));
+            let under = is_under(to_m);
+            let piece = match (was_under, under) {
+                (true, true) => None,
+                (true, false) => Some((edge(to_m, from_m), to_m)),
+                (false, true) => Some((from_m, edge(from_m, to_m))),
+                (false, false) => Some((from_m, to_m)),
+            };
+            if let Some((from_m, to_m)) = piece {
                 match found.last_mut() {
-                    Some((_, to_m)) if *to_m >= along(step - 1) => *to_m = along(step),
-                    _ => found.push((along(step - 1), along(step))),
+                    Some((_, last_m)) if *last_m >= from_m => *last_m = to_m,
+                    _ => found.push((from_m, to_m)),
                 }
             }
             was_under = under;

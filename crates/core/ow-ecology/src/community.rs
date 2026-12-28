@@ -53,6 +53,11 @@ impl Community {
         Community::Woodland,
         Community::Creekside,
     ];
+
+    /// Whether shrubs cover most of the ground there.
+    pub(crate) fn is_brush(self) -> bool {
+        matches!(self, Self::CoastalScrub | Self::Chaparral)
+    }
 }
 
 /// A piece of ground, as far as plants care.

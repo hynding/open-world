@@ -10,6 +10,11 @@ pub const CELL_LEVEL: u8 = 17;
 /// How many plants could stand along a cell's side, for each layer: those
 /// over the rest, those between, and what covers the ground.
 const ROWS: [usize; 3] = [16, 42, 72];
+/// How much broader a shrub is drawn far off for the share of places between it and the next
+/// that carry others, which are left out there.
+const FAR_BROADER: f64 = 1.4;
+/// How much broader than one plant a shrub of the brush is: there several grow into a clump.
+const CLUMP_BROADER: f64 = 1.8;
 /// The size of the slow variation over the land, in cells: about 100 m.
 const VARIES_CELLS: f64 = 0.8;
 /// Mixed into a cell's address to seed its plants.
@@ -56,8 +61,8 @@ pub struct Plant {
 fn cover(community: Community) -> [f64; 3] {
     match community {
         Community::Dune => [0.0, 0.05, 0.05],
-        Community::CoastalScrub => [0.16, 0.62, 0.3],
-        Community::Chaparral => [0.42, 0.72, 0.12],
+        Community::CoastalScrub => [0.4, 0.7, 0.3],
+        Community::Chaparral => [0.62, 0.72, 0.12],
         Community::Grassland => [0.025, 0.06, 0.85],
         Community::Woodland => [0.5, 0.3, 0.3],
         Community::Creekside => [0.55, 0.45, 0.35],
@@ -164,8 +169,12 @@ pub fn plants_in(
             let size = own * own * (3.0 - 2.0 * own);
             let height_m = lerp(low, high, size) * (1.0 - 0.3 * ground.slope_rad.sin());
             let mut radius_m = height_m * kind.spread();
+            if kind.form() == PlantForm::Shrub && community.is_brush() {
+                radius_m *= CLUMP_BROADER;
+            }
             if detail == Detail::Far && kind.form() == PlantForm::Shrub {
-                radius_m *= 1.0 + share;
+                let [_, between, _] = cover(community);
+                radius_m *= 1.0 + FAR_BROADER * between;
             }
             plants.push(Plant {
                 kind,
