@@ -62,11 +62,14 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
             color[2] + (level * 1.03 - color[2]) * t,
         ]
     };
+    let thrown_back_lux = light.thrown_back_lux();
+    let from_sky_lux = light.ambient_lux - thrown_back_lux;
     let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
     SkyLight {
         sun_lux: light.sun_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
         moon_lux: light.moon_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
-        ambient_lux: light.ambient_lux * ((1.0 - CLOUD_STOPS_SKY * cloud) * through) as f32,
+        ambient_lux: from_sky_lux * ((1.0 - CLOUD_STOPS_SKY * cloud) * through) as f32
+            + thrown_back_lux * (1.0 - CLOUD_STOPS_SUN * cloud) as f32,
         sky_color: grey(light.sky_color),
         haze_color: grey(light.haze_color),
         haze_half_distance_m: Some(

@@ -9,6 +9,13 @@ use ow_math::{DVec3, smoothstep};
 const NOON_SUN_LUX: f64 = 100_000.0;
 /// The brightness of skylight alone on a clear day, in lux.
 const DAY_SKY_LUX: f64 = 20_000.0;
+/// The share of the sunlight on level ground that comes back into the shade from sunny ground
+/// and walls round it. No light is followed from wall to wall, so it is part of the light
+/// from all around.
+const THROWN_BACK: f64 = 0.15;
+/// The height of the sun below which the houses of a town shade all the ground between them,
+/// and above which most of it is sunny, in radians.
+const SUNNY_GROUND_RAD: (f64, f64) = (0.15, 0.6);
 /// The brightness of a clear night with some moon, in lux. Real moonlight is
 /// dimmer; this keeps the ground readable.
 const NIGHT_SKY_LUX: f64 = 2.9;
@@ -138,7 +145,20 @@ const GLOWS_BETWEEN_RAD: (f64, f64) = (-0.24, 0.24);
 /// quickly it fades with the angle.
 const AUREOLE: (f64, f64) = (0.10, 4.5);
 
+/// What sunlit ground and walls send into the shade, in lux, under sunlight of so many lux from
+/// so high, in radians.
+fn thrown_back_lux(sun_lux: f64, elevation_rad: f64) -> f64 {
+    let sunny = smoothstep(SUNNY_GROUND_RAD.0, SUNNY_GROUND_RAD.1, elevation_rad);
+    THROWN_BACK * sunny * sun_lux * elevation_rad.max(0.0).sin()
+}
+
 impl SkyLight {
+    /// The part of the light from all around that is sunlight thrown back by the ground and by
+    /// walls, in lux. It goes when a cloud hides the sun.
+    pub fn thrown_back_lux(&self) -> f32 {
+        thrown_back_lux(f64::from(self.sun_lux), self.sun_elevation_rad) as f32
+    }
+
     /// The colour of the sky towards a direction, linear as on screen, for
     /// someone over whom is `up`. Both are unit vectors. `clear` is the share of
     /// the sky that is free of cloud.
@@ -225,6 +245,7 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
     // the light on the ground falls, by factors too.
     let sky_lux = (by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day) * left.max(SKY_IN_TOTALITY))
         .max(NIGHT_SKY_LUX);
+    let around_lux = sky_lux + thrown_back_lux(sun_lux, elevation);
     let ground_lux = sky_lux + sun_lux * elevation.max(0.0).sin();
     let eye = (ground_lux / NIGHT_SKY_LUX).ln() / (DAY_GROUND_LUX / NIGHT_SKY_LUX).ln();
     let exposure =
@@ -262,7 +283,7 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         moon_direction,
         moon_lux: moon_lux as f32,
         ambient_color: scaled(mix([0.55, 0.62, 0.85], [0.75, 0.82, 1.0], day), 1.0),
-        ambient_lux: sky_lux as f32,
+        ambient_lux: around_lux as f32,
         sky_color,
         haze_color: scaled(haze, 1.0),
         haze_half_distance_m,
@@ -421,6 +442,16 @@ mod tests {
             let (shade, sunlit) = (drawn(light.ambient_lux), drawn(light.sun_lux));
             assert!(shade < 0.35 && sunlit < 2.0, "{minute}: {shade} {sunlit}");
         }
+    }
+
+    #[test]
+    fn sunny_ground_lights_the_shade_at_noon_and_a_low_sun_does_not() {
+        let high = sky_light(noon(), at_pier(2.0));
+        let around = high.ambient_lux / high.sun_lux;
+        assert!((0.25..0.45).contains(&around), "{around}");
+        assert!(high.thrown_back_lux() > 0.3 * high.ambient_lux);
+        let low = sky_light(noon().plus_seconds(-5.5 * 3_600.0), at_pier(2.0));
+        assert!(low.thrown_back_lux() < 0.05 * low.ambient_lux);
     }
 
     #[test]
