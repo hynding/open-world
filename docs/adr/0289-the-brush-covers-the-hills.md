@@ -22,5 +22,6 @@ on top, far fewer and smaller than there are.
 ## Consequences
 
 - A view over the canyon has about 40 % more plants and 30 % more triangles than before.
-- More brush stands in the way of somebody on foot, and there is more of it to burn.
+- Only the inner 45 % of a clump slows somebody on foot, so walking there is little harder than
+  before. There is more brush to burn.
 - Woods seen from far off, past the reach of plants, are lighter as well.

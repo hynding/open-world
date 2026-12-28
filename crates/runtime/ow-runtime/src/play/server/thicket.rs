@@ -33,6 +33,9 @@ const LEAST_TRUNK_M: f64 = 0.09;
 /// slows someone all it can.
 const STEPPED_OVER_M: f64 = 0.6;
 const THICKEST_M: f64 = 2.4;
+/// How far out from its middle a clump of scrub is dense enough to slow anybody, as a share of
+/// its radius: its rim is twigs.
+const DENSE_SHARE: f64 = 0.45;
 /// The most that scrub takes of someone's pace on foot.
 const MOST_SLOWED: f64 = 0.55;
 /// The metres in a radian of latitude.
@@ -108,7 +111,7 @@ impl Thicket {
                 // Only while the feet are in it, not flying over.
                 (place.height_m - plant.base_m).abs() < plant.height_m
                     && apart_m(here, (plant.latitude_rad, plant.longitude_rad))
-                        < plant.radius_m * 0.8
+                        < plant.radius_m * DENSE_SHARE
             })
             .map(|plant| plant.height_m)
             .fold(0.0, f64::max);
