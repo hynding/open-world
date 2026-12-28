@@ -255,15 +255,6 @@ impl Clear {
         let far = |point: &Plan| {
             (point.0 - at.0).abs() > LOOK_WITHIN_M || (point.1 - at.1).abs() > LOOK_WITHIN_M
         };
-        let on_road = near.roads.iter().any(|(number, a, b, half_m)| {
-            let passes = |one: f64, other: f64, at: f64| {
-                one.min(other) - LOOK_WITHIN_M < at && at < one.max(other) + LOOK_WITHIN_M
-            };
-            Some(*number) != beside
-                && passes(a.0, b.0, at.0)
-                && passes(a.1, b.1, at.1)
-                && within_of_stretch(at, *a, *b, half_m + roads_m)
-        });
         let in_tree = || {
             near.trees
                 .iter()
@@ -275,7 +266,24 @@ impl Clear {
                 .filter_map(|number| self.buildings.get(*number))
                 .any(|building| building.holds(at))
         };
-        !on_road && !in_tree() && !indoors()
+        self.is_off_roads(at, beside, roads_m) && !in_tree() && !indoors()
+    }
+
+    /// Whether a place is further than `roads_m` metres from the edge of every road but
+    /// `beside`, as [`Clear::with_room`] has it.
+    pub(crate) fn is_off_roads(&self, at: (f64, f64), beside: Option<usize>, roads_m: f64) -> bool {
+        let Some(near) = self.squares.get(&square(at)) else {
+            return true;
+        };
+        !near.roads.iter().any(|(number, a, b, half_m)| {
+            let passes = |one: f64, other: f64, at: f64| {
+                one.min(other) - LOOK_WITHIN_M < at && at < one.max(other) + LOOK_WITHIN_M
+            };
+            Some(*number) != beside
+                && passes(a.0, b.0, at.0)
+                && passes(a.1, b.1, at.1)
+                && within_of_stretch(at, *a, *b, half_m + roads_m)
+        })
     }
 }
 

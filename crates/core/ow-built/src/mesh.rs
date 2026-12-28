@@ -92,6 +92,8 @@ const MOST_PILES: f64 = 1_200.0;
 const PILE_M: (f64, f64) = (0.45, 0.07);
 /// How far in from the edge of the deck the piles are at least, in metres.
 const PILE_INSET_M: f64 = 0.6;
+/// Two sides of a deck that differ by less than this are as long, in metres.
+const AS_LONG_M: f64 = 0.2;
 /// How bright piles are beside the edge of what they carry, 0 to 1.
 const PILE_SHADE: f32 = 0.5;
 /// The number of sides of a tree's crown.
@@ -684,40 +686,35 @@ fn wall_pieces(
 /// its top above the building's base, in metres.
 pub(crate) type Hole = (f64, f64, f64, f64);
 
-/// Adds what is under a deck: its underside and the piles it stands on,
-/// which go `deep_m` metres down. `corners` run counter-clockwise, in
-/// metres from the site, which is as high as the underside.
-fn add_underside(
-    mesh: &mut BuiltMesh,
-    site: &Site,
-    corners: &[(f64, f64)],
-    deep_m: f64,
-    color: [f32; 4],
-) {
-    let down = site.world(0.0, 0.0, 0.0) - site.world(0.0, 0.0, 1.0);
-    let ring: Vec<Option<u32>> = corners
-        .iter()
-        .map(|(east, north)| mesh.vertex(site.world(*east, *north, 0.0), down, color))
-        .collect();
-    let pick = |index: usize| ring.get(index).copied().flatten();
-    for [a, b, c] in triangulate(corners) {
-        mesh.join([pick(a), pick(c), pick(b)]);
-    }
+/// The piles under a deck.
+pub(crate) struct Piles {
+    /// The way their rows run, one metre long.
+    along: (f64, f64),
+    /// Half of how thick each is, in metres.
+    pub(crate) half_m: f64,
+    /// The middle of each, in metres as the corners are.
+    pub(crate) at: Vec<(f64, f64)>,
+}
+
+/// The piles that a deck with these corners stands on, which run counter-clockwise, in metres.
+/// The piles go `deep_m` metres down. `None` for one without.
+pub(crate) fn piles_under(corners: &[(f64, f64)], deep_m: f64) -> Option<Piles> {
     if !positive(deep_m) {
-        return;
+        return None;
     }
-    // The piles stand in rows along the deck's longest side.
-    let longest = (0..corners.len())
-        .filter_map(|index| {
-            let from = corners.get(index)?;
-            let to = corners.get((index + 1) % corners.len())?;
+    // The piles stand in rows along the deck's longest side. Of two as long it is the first,
+    // whatever the last digits say, so that all who ask have the same piles.
+    let sides: Vec<(f64, f64, f64)> = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(from, to)| {
             let (east, north) = (to.0 - from.0, to.1 - from.1);
-            Some((length_2d(east, north), east, north))
+            (length_2d(east, north), east, north)
         })
-        .max_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((length, east, north)) = longest.filter(|(length, ..)| positive(*length)) else {
-        return;
-    };
+        .collect();
+    let longest_m = sides.iter().map(|side| side.0).fold(0.0, f64::max);
+    let mut longest = sides.iter().filter(|side| side.0 >= longest_m - AS_LONG_M);
+    let (length, east, north) = longest.next().copied().filter(|side| positive(side.0))?;
     let (along, aside) = (
         (east / length, north / length),
         (-north / length, east / length),
@@ -741,6 +738,49 @@ fn add_underside(
         let around: Vec<(f64, f64)> = turned.iter().map(|c| (c.0 - x, c.1 - y)).collect();
         holds_origin(&around)
     };
+    let mut at = Vec::new();
+    for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
+        let x = from_x + PILE_INSET_M + i as f64 * apart;
+        let y = from_y + PILE_INSET_M + j as f64 * apart;
+        let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        if square
+            .iter()
+            .all(|(a, b)| holds(x + a * PILE_INSET_M * 0.9, y + b * PILE_INSET_M * 0.9))
+        {
+            at.push((x * along.0 + y * aside.0, x * along.1 + y * aside.1));
+        }
+    }
+    Some(Piles {
+        along,
+        half_m: PILE_M.0.min(deep_m * PILE_M.1) / 2.0,
+        at,
+    })
+}
+
+/// Adds what is under a deck: its underside and the piles it stands on,
+/// which go `deep_m` metres down. `corners` run counter-clockwise, in
+/// metres from the site, which is as high as the underside.
+fn add_underside(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[(f64, f64)],
+    deep_m: f64,
+    color: [f32; 4],
+) {
+    let down = site.world(0.0, 0.0, 0.0) - site.world(0.0, 0.0, 1.0);
+    let ring: Vec<Option<u32>> = corners
+        .iter()
+        .map(|(east, north)| mesh.vertex(site.world(*east, *north, 0.0), down, color))
+        .collect();
+    let pick = |index: usize| ring.get(index).copied().flatten();
+    for [a, b, c] in triangulate(corners) {
+        mesh.join([pick(a), pick(c), pick(b)]);
+    }
+    let Some(piles) = piles_under(corners, deep_m) else {
+        return;
+    };
+    let (along, half) = (piles.along, piles.half_m);
+    let aside = (-along.1, along.0);
     let [red, green, blue, alpha] = color;
     let dark = [
         red * PILE_SHADE,
@@ -748,21 +788,15 @@ fn add_underside(
         blue * PILE_SHADE,
         alpha,
     ];
-    let half = PILE_M.0.min(deep_m * PILE_M.1) / 2.0;
-    for (i, j) in (0..=count_x).flat_map(|i| (0..=count_y).map(move |j| (i, j))) {
-        let x = from_x + PILE_INSET_M + i as f64 * apart;
-        let y = from_y + PILE_INSET_M + j as f64 * apart;
-        let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-        if !square
-            .iter()
-            .all(|(a, b)| holds(x + a * PILE_INSET_M * 0.9, y + b * PILE_INSET_M * 0.9))
-        {
-            continue;
-        }
+    let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    for (east, north) in piles.at {
         let at = |side: usize, up: f64| {
             let (a, b) = square[side % square.len()];
-            let (x, y) = (x + a * half, y + b * half);
-            site.world(x * along.0 + y * aside.0, x * along.1 + y * aside.1, up)
+            site.world(
+                east + (a * along.0 + b * aside.0) * half,
+                north + (a * along.1 + b * aside.1) * half,
+                up,
+            )
         };
         for side in 0..square.len() {
             mesh.quad(

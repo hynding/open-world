@@ -355,12 +355,18 @@ pub enum PavedKind {
     RunwayEnd,
     /// A part of a taxiway, with corners like that.
     Taxiway,
-    /// Concrete under and round the roof of a gas station, or under a garage for cars, with
-    /// nothing painted on it.
+    /// Concrete under and round the roof of a gas station, with nothing painted on it.
     Forecourt,
+    /// The lowest floor of a garage for cars, under the floors over it.
+    Garage,
 }
 
 impl PavedKind {
+    /// Whether cars park on it.
+    pub(crate) fn has_bays(self) -> bool {
+        matches!(self, Self::CarPark | Self::Garage)
+    }
+
     /// Whether it is a runway or a taxiway, which coarser tiles have as well.
     pub fn is_of_an_airfield(self) -> bool {
         matches!(self, Self::Runway | Self::RunwayEnd | Self::Taxiway)
@@ -494,6 +500,7 @@ coded!(PavedKind {
     RunwayEnd = 3,
     Taxiway = 4,
     Forecourt = 5,
+    Garage = 6,
 });
 coded!(Purpose {
     Other = 0,

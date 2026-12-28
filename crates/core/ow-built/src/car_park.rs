@@ -8,11 +8,13 @@
 
 use crate::approach::{PavedWay, WayKind};
 use crate::lights::{Clear, within_of_stretch};
+use crate::mesh::piles_under;
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
 use crate::parking::ParkingPlace;
-use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind};
+use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind, Roof};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng};
+use ow_math::polygon::signed_area_m2;
+use ow_math::{DVec3, SeededRng, shorter_2d};
 
 /// How wide a bay is, how long, and how wide the aisle between two rows of them, in metres.
 const BAY_M: (f64, f64) = (2.6, 4.9);
@@ -24,6 +26,9 @@ const FROM_SIDE_M: f64 = 0.4;
 /// How far the ends and the middle of a bay are from roads and from trees, in metres.
 const FROM_ROADS_M: f64 = 0.3;
 const FROM_TREES_M: f64 = 1.0;
+/// How far the middle line of a bay in a garage is from the middle of any pile, in metres: half
+/// the width of a car, half of a pile and some room.
+const FROM_PILES_M: f64 = 1.6;
 /// How wide a painted line is, in metres.
 const LINE_M: f64 = 0.1;
 /// How high over the ground the paving and the paint on it lie, in metres: under any road.
@@ -432,7 +437,9 @@ impl<'a> Laid<'a> {
             .filter_map(|pair| way(*pair.first()?, *pair.get(1)?).map(|on| (pair, on)))
             .filter_map(|(pair, (along, long_m))| Some((*pair.first()?, along, long_m)));
         match self.area.kind {
-            PavedKind::CarPark | PavedKind::Apron | PavedKind::Forecourt => Vec::new(),
+            PavedKind::CarPark | PavedKind::Apron | PavedKind::Forecourt | PavedKind::Garage => {
+                Vec::new()
+            }
             PavedKind::Taxiway => ways
                 .map(|(from, along, long_m)| bar(from, along, (0.0, long_m), 0.0, TAXI_LINE_M))
                 .collect(),
@@ -575,7 +582,7 @@ fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)
         if corners.len() < 3 {
             continue;
         }
-        let is_car_park = area.kind == PavedKind::CarPark;
+        let is_car_park = area.kind.has_bays();
         let lanes = if is_car_park { lanes.as_slice() } else { &[] };
         if let Some(laid) = Laid::new(area, corners, lanes) {
             take(number, &laid, &frame);
@@ -595,9 +602,43 @@ fn point_at(frame: &LocalFrame, at: Plan) -> GeoPoint {
     )
 }
 
-/// Whether a bay may be at a place: outdoors and clear of the roads and trees of its tile.
-fn has_room(clear: &Clear, at: Plan) -> bool {
-    clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M)
+/// Whether a bay of an area may be at a place: outdoors and clear of the roads and trees of its
+/// tile, or in a garage clear of the roads and of what the floors over it stand on.
+fn has_room_in<'a>(
+    tile: &BuiltTile,
+    laid: &Laid<'_>,
+    frame: &LocalFrame,
+    clear: &'a Clear,
+) -> impl Fn(Plan) -> bool + use<'a> {
+    let piles = (laid.area.kind == PavedKind::Garage).then(|| piles_in(tile, laid, frame));
+    move |at| match &piles {
+        None => clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M),
+        Some(piles) => {
+            let is_near = |pile: &Plan| shorter_2d(pile.0 - at.0, pile.1 - at.1, FROM_PILES_M);
+            clear.is_off_roads(at, None, FROM_ROADS_M) && !piles.iter().any(is_near)
+        }
+    }
+}
+
+/// The middles of the piles that stand on an area.
+fn piles_in(tile: &BuiltTile, laid: &Laid<'_>, frame: &LocalFrame) -> Vec<Plan> {
+    let mut found = Vec::new();
+    let decks = tile.buildings.iter().filter(|b| b.roof == Roof::Deck);
+    for deck in decks {
+        let corners = deck.footprint.iter().map(|corner| {
+            let at = Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, 0.0);
+            let at = frame.to_local(at.to_ecef());
+            (at.x, -at.z)
+        });
+        let mut corners: Vec<Plan> = corners.collect();
+        if signed_area_m2(&corners) < 0.0 {
+            corners.reverse();
+        }
+        let piles = piles_under(&corners, f64::from(deck.roof_height_m));
+        let piles = piles.into_iter().flat_map(|piles| piles.at);
+        found.extend(piles.filter(|at| laid.outline.holds(*at)));
+    }
+    found
 }
 
 /// The bays of a tile's car parks as places to park. Only those whose numbers are `wanted`
@@ -609,11 +650,11 @@ pub(crate) fn bays_to_park_in(
 ) -> Vec<ParkingPlace> {
     let mut places = Vec::new();
     each_area(tile, &mut |index, laid, frame| {
-        if laid.area.kind != PavedKind::CarPark {
+        if !laid.area.kind.has_bays() {
             return;
         }
         let (height_m, rise) = laid.plane();
-        for bay in laid.bays(first_number(index), &|at| has_room(clear, at)) {
+        for bay in laid.bays(first_number(index), &has_room_in(tile, laid, frame, clear)) {
             if !wanted(bay.number) {
                 continue;
             }
@@ -735,7 +776,9 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
                 let color = ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())];
                 (color, PAVING_OVER_M)
             }
-            PavedKind::Apron | PavedKind::Forecourt => (CONCRETE, PAVING_OVER_M),
+            PavedKind::Apron | PavedKind::Forecourt | PavedKind::Garage => {
+                (CONCRETE, PAVING_OVER_M)
+            }
             PavedKind::Taxiway => (ASPHALTS[2], TAXIWAY_OVER_M.0),
             PavedKind::Runway | PavedKind::RunwayEnd => (ASPHALTS[1], RUNWAY_OVER_M.0),
         };
@@ -778,7 +821,7 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
             }
             return;
         }
-        for bay in laid.bays(first_number(index), &|at| has_room(clear, at)) {
+        for bay in laid.bays(first_number(index), &has_room_in(tile, laid, frame, clear)) {
             let right = (bay.inward.1, -bay.inward.0);
             let mut line = |aside_m: f64| {
                 let corner = |aside: f64, inward: f64| {
@@ -848,6 +891,53 @@ mod tests {
             (at.x, -at.z)
         });
         bays_to_park_in(tile, &clear, &|_| true)
+    }
+
+    #[test]
+    fn cars_park_between_the_piles_of_a_garage() {
+        let mut tile = with_car_park(PavedKind::Garage);
+        let open = places(&tile).len();
+        let footprint: Vec<GeoPoint> = tile.areas[0].outline.iter().map(|c| c.point).collect();
+        let floor = crate::Building {
+            footprint,
+            base_m: 23.0,
+            height_m: 0.9,
+            roof: Roof::Deck,
+            roof_height_m: 3.4,
+            wall_color: [200; 3],
+            roof_color: [110; 3],
+            purpose: crate::Purpose::Other,
+        };
+        tile.buildings.push(floor.clone());
+        let parked = places(&tile);
+        assert!(
+            !parked.is_empty() && parked.len() < open,
+            "{}",
+            parked.len()
+        );
+        let site = |point: GeoPoint| {
+            let first = floor.footprint[0];
+            let east_m = (point.longitude_deg - first.longitude_deg) * 92_300.0;
+            (
+                east_m,
+                (point.latitude_deg - first.latitude_deg) * 110_900.0,
+            )
+        };
+        let mut corners: Vec<Plan> = floor.footprint.iter().map(|c| site(*c)).collect();
+        if signed_area_m2(&corners) < 0.0 {
+            corners.reverse();
+        }
+        let piles = piles_under(&corners, 3.4).unwrap();
+        assert!(piles.at.len() > 8 && piles.half_m < 0.25);
+        for place in &parked {
+            let at = site(place.point);
+            for pile in &piles.at {
+                assert!((pile.0 - at.0).hypot(pile.1 - at.1) > 1.2);
+            }
+        }
+        // On open ground a roof leaves no room.
+        tile.areas[0].kind = PavedKind::CarPark;
+        assert_eq!(places(&tile).len(), 0);
     }
 
     #[test]
