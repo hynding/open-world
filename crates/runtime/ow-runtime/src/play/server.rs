@@ -88,6 +88,7 @@ mod trams;
 pub(crate) use traffic::road_marks;
 mod dig;
 mod gas;
+mod laps;
 mod sport;
 mod trail;
 mod volley;
@@ -115,6 +116,7 @@ pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
 pub use hydrants::HydrantWatch;
 pub use kerb::KerbWatch;
+pub use laps::LapWatch;
 pub use lifts::LiftWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use noise::NoiseWatch;
@@ -962,6 +964,7 @@ pub struct PlayServer {
     trains: trains::Trains,
     courts: volley::Courts,
     sports: sport::Sports,
+    laps: laps::Laps,
     power: power::Power,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
@@ -1149,6 +1152,7 @@ impl PlayServer {
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
+        let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
@@ -1222,6 +1226,7 @@ impl PlayServer {
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
+            .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
@@ -1252,6 +1257,7 @@ impl PlayServer {
             volley_rules,
             config.weather_seed,
         );
+        let laps = laps::Laps::new(lap_rules, config.weather_seed);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -1323,6 +1329,7 @@ impl PlayServer {
             trains,
             courts,
             sports,
+            laps,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(
                 surge_rules,
@@ -1424,6 +1431,7 @@ impl PlayServer {
             self.courts.rules.rule_set(),
             self.sports.tennis.rule_set(),
             self.sports.basketball.rule_set(),
+            self.laps.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -3542,6 +3550,7 @@ impl ServerModule for PlayServer {
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
             self.step_sports(&inputs, dt, context);
+            self.step_laps(dt, context);
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);

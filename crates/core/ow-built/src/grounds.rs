@@ -859,6 +859,45 @@ pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
     found
 }
 
+/// A running track that goes all the way round.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningTrack {
+    /// Its inner and its outer edge, side by side, the way people run: against the clock as
+    /// seen from above. It begins at the line where races end and comes back to it.
+    pub edges: Vec<(GeoPoint, GeoPoint)>,
+}
+
+/// The running tracks of a tile that go all the way round. Straight ones are left out.
+pub fn running_tracks(tile: &BuiltTile) -> Vec<RunningTrack> {
+    let mut found = Vec::new();
+    each_area(tile, &mut |_, laid, frame| {
+        if laid.area.kind != PavedKind::Track {
+            return;
+        }
+        let half = laid.corners.len() / 2;
+        let (outer, back) = laid.corners.split_at(half);
+        let (Some(first), Some(last)) = (outer.first(), outer.last()) else {
+            return;
+        };
+        if (first.0 - last.0).hypot(first.1 - last.1) > COMES_ROUND_M || half < 4 {
+            return;
+        }
+        let mut edges: Vec<(GeoPoint, GeoPoint)> = outer
+            .iter()
+            .zip(back.iter().rev())
+            .map(|(outer, inner)| (point_at(frame, *inner), point_at(frame, *outer)))
+            .collect();
+        if signed_area_m2(outer) < 0.0 {
+            edges.reverse();
+        }
+        found.push(RunningTrack { edges });
+    });
+    found
+}
+
+/// How near its beginning a track that goes all the way round ends, in metres.
+const COMES_ROUND_M: f64 = 2.0;
+
 /// Hands on a kit that puts things up at a place, along a way.
 pub(crate) type KitAt<'a> = dyn FnMut(Plan, Plan, &mut dyn FnMut(&mut Kit<'_>)) + 'a;
 

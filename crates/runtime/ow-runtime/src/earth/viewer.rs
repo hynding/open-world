@@ -1818,9 +1818,17 @@ impl EarthViewer {
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
         let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
         let world_hours = self.sky.time().unix_seconds / 3_600.0 + longitude_deg / 15.0;
+        // None while there is no world to sail in.
+        let terrain = self.terrain.as_ref();
+        let has_ground = terrain.is_some_and(|terrain| terrain.stats().shown > 0);
+        let routes: &[SeaRoute] = if has_ground {
+            &self.config.sea_routes
+        } else {
+            &[]
+        };
         self.voyages.update(
             context.ports,
-            &self.config.sea_routes,
+            routes,
             eye,
             (seconds, world_hours.rem_euclid(24.0), self.wind_m_s()),
             (sea, self.sea_level_m),

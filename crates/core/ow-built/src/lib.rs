@@ -60,7 +60,7 @@ pub use entrance::{HouseDoor, Lift, add_entrances, door_steps, house_doors, lift
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{BARE_WALL_UV, FACADE_CELLS, FacadePictures, facade_pictures};
 pub use fittings::{FLAGPOLE_M, Fitting, FittingKind, add_fittings, fittings};
-pub use grounds::{GameCourt, game_courts};
+pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use hedge::hedges_mesh;
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};

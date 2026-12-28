@@ -81,6 +81,7 @@ mod knock;
 mod ladder;
 mod lamp;
 mod landmark;
+mod laps;
 mod law;
 mod lift;
 mod market;
@@ -198,6 +199,7 @@ pub use knock::{KnockReport, check_knock};
 pub use ladder::{LadderReport, check_ladder};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{LandmarkReport, check_landmark};
+pub use laps::{LapReport, check_laps};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift};
 pub use market::{MarketReport, check_market};
@@ -444,6 +446,8 @@ fn coast_height_m(north_m: f64) -> f64 {
 
 /// How long the gangway of a dock is, and how high its deck floats over the sea, in metres.
 const GANGWAY_M: f64 = 14.0;
+/// How wide a running track is, in metres.
+const OVAL_WIDE_M: f64 = 5.0;
 const DOCK_DECK_M: f32 = 0.5;
 
 /// A ground for a game or a dock: which, where its middle is in metres east and north of the start, and
@@ -880,10 +884,40 @@ impl Coast {
 
     fn ground(&self, (kind, at, size): GroundLaid) -> PavedArea {
         let ends = |middle: f64, long: f64| (middle - long * 0.5, middle + long * 0.5);
+        if kind == PavedKind::Track {
+            return self.oval(at, size);
+        }
         if kind == PavedKind::Dock {
             return self.dock(ends(at.0, size.0), ends(at.1, size.1));
         }
         self.paved(kind, (ends(at.0, size.0), ends(at.1, size.1)))
+    }
+
+    /// A running track right round a field, from its east side the way people run.
+    fn oval(&self, (east_m, north_m): (f64, f64), (long_m, wide_m): (f64, f64)) -> PavedArea {
+        let ring = |inward_m: f64| {
+            (0..=24).map(move |step| {
+                let turn = f64::from(step) / 24.0 * std::f64::consts::TAU;
+                (
+                    east_m + (long_m * 0.5 - inward_m) * turn.cos(),
+                    north_m + (wide_m * 0.5 - inward_m) * turn.sin(),
+                )
+            })
+        };
+        let corners = ring(0.0).chain(ring(OVAL_WIDE_M).rev());
+        PavedArea {
+            kind: PavedKind::Track,
+            outline: corners
+                .map(|(east_m, north_m)| {
+                    let at = self.place(east_m, north_m);
+                    let (east, north) = (at.longitude_rad, at.latitude_rad);
+                    RoadPoint {
+                        point: GeoPoint::new(east.to_degrees(), north.to_degrees()),
+                        height_m: coast_height_m(north_m) as f32,
+                    }
+                })
+                .collect(),
+        }
     }
 
     /// A dock out to sea from its north end on the shore, where its gangway begins.
