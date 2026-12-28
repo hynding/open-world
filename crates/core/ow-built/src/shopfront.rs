@@ -422,7 +422,7 @@ pub(crate) fn add_shopfronts(
         // of the bays the front reaches into.
         let plain = linear(building.wall_color, tone_of(first));
         let (bay_m, storey_m) =
-            WallWindows::on(FacadeFront::Stucco, door.length, wall_height, 0.0, 0)
+            WallWindows::on(FacadeFront::Stucco, door.length, (0.0, wall_height), 0.0, 0)
                 .map_or((1.0, 0.0), |w| w.cell_m());
         let plain_top_m = (AWNING_M.0).max(storey_m - floor_m);
         let reach = layout.reach_m();

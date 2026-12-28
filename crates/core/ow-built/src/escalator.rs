@@ -318,6 +318,7 @@ mod tests {
             wall_color: [150; 3],
             roof_color: [150; 3],
             purpose: crate::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let mut buildings = vec![slab(0.0, 40.0, 4.0, 6.0)];
         for step in 0..steps {

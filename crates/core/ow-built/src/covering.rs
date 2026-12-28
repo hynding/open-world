@@ -8,6 +8,8 @@ use crate::facade::{ALL_CELLS, CELL_PX, Dot, cell_uv, shaded};
 use crate::mesh::BuiltMesh;
 use ow_math::DVec3;
 
+/// How many cells high each picture is, so that most faces are not cut.
+pub(crate) const CELLS_HIGH: u32 = 2;
 /// How high and how wide a pixel of the picture is on a roof, in metres.
 const PIXEL_M: f64 = 0.025;
 /// How high a course of shingles is and how wide a shingle, in pixels.
@@ -94,10 +96,13 @@ impl Covering {
     fn uv(self, across: f64, up: f64) -> [f32; 2] {
         let number = f64::from(self == Self::Clay);
         // Half a pixel stays clear of the pictures over and under it.
-        let edge = 0.5 / f64::from(CELL_PX);
+        let edge = 0.5 / f64::from(CELLS_HIGH * CELL_PX);
         let down = (1.0 - up).clamp(edge, 1.0 - edge);
         let side = f64::from(ALL_CELLS);
-        cell_uv(across * side, side + number + down)
+        cell_uv(
+            across * side,
+            side + (number + down) * f64::from(CELLS_HIGH),
+        )
     }
 }
 
@@ -174,7 +179,7 @@ impl Skin {
             .collect();
         let (wide_m, high_m) = (
             f64::from(ALL_CELLS * CELL_PX) * PIXEL_M,
-            f64::from(CELL_PX) * PIXEL_M,
+            f64::from(CELLS_HIGH * CELL_PX) * PIXEL_M,
         );
         // Which turns of the picture a face is on. A hair is no turn of its own.
         let turns = |side: fn(&OnFace) -> f64, of_m: f64| {
@@ -281,7 +286,7 @@ mod tests {
             assert_eq!(mesh.uvs.len(), mesh.positions.len());
             assert!((area_m2(&mesh) - 600.0).abs() < 0.1);
             let number = f64::from(covering == Covering::Clay);
-            let strip = [number, number + 1.0].map(|down| cell_uv(0.0, 16.0 + down)[1]);
+            let strip = [number, number + 1.0].map(|down| cell_uv(0.0, 16.0 + down * 2.0)[1]);
             for uv in &mesh.uvs {
                 assert!((0.0..=1.0).contains(&uv[0]) && (strip[0]..=strip[1]).contains(&uv[1]));
             }
@@ -309,8 +314,9 @@ mod tests {
         let pictures = facade_pictures();
         let wide = pictures.width_px as usize;
         for (number, _) in Covering::ALL.iter().enumerate() {
-            let from = (ALL_CELLS as usize + number) * CELL_PX as usize * wide * 4;
-            let strip = &pictures.color[from..from + CELL_PX as usize * wide * 4];
+            let size = (CELLS_HIGH * CELL_PX) as usize * wide * 4;
+            let from = (ALL_CELLS * CELL_PX) as usize * wide * 4 + number * size;
+            let strip = &pictures.color[from..from + size];
             let sum: u64 = strip.iter().step_by(4).map(|red| u64::from(*red)).sum();
             let mean = sum as f64 / (strip.len() / 4) as f64;
             assert!((195.0..230.0).contains(&mean), "{number}: {mean}");

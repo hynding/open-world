@@ -2134,6 +2134,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [100; 3],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let along =
             |house: &Building, from, to| wall_between(std::slice::from_ref(house), from, to);
@@ -2207,6 +2208,7 @@ mod tests {
             wall_color: [0; 3],
             roof_color: [0; 3],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let under = |east: f64, feet_m: f64| {
             flat_top_under(
@@ -2244,6 +2246,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [90; 3],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let mut tile = BuiltTile::empty(id);
         tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
@@ -2509,6 +2512,7 @@ mod tests {
             wall_color: [200, 190, 170],
             roof_color: [120, 70, 60],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         });
         let id = tile.id;
         let mut ports = ClientPorts::null();

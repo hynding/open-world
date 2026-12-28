@@ -2211,6 +2211,7 @@ mod tests {
             wall_color: [200, 200, 200],
             roof_color: [90, 90, 90],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         });
         // A door in the middle of the south wall.
         let place = Place {

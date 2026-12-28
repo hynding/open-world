@@ -300,6 +300,7 @@ fn city_block(id: TileId) -> BuiltTile {
             wall_color: [220, 210, 190],
             roof_color: [150, 80, 60],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         }],
         roads: vec![Road {
             points: vec![

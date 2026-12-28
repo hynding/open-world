@@ -15,8 +15,8 @@ and that is most of the large houses on the hills. Every roof was one plain colo
   higher than the tile says, it is flat from there on. An outline that crosses itself stays flat.
 - Pitched roofs are covered with shingles, or with clay tiles where the roof is red. Both are
   pictures under those of the walls, in the same texture, so no wall or roof needs a draw call
-  or a material more. That texture grows by an eighth.
-- A face is cut into strips 3.2 m high where the picture begins again. Tiles seen from far away
+  or a material more. That texture grows by a quarter.
+- A face is cut into strips 6.4 m high where the picture begins again. Tiles seen from far away
   keep plain roofs of the same brightness.
 
 ## Consequences

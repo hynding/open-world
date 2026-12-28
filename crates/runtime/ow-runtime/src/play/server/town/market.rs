@@ -663,6 +663,7 @@ mod tests {
             wall_color: [0; 3],
             roof_color: [0; 3],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let mut within = 0;
         for at in places() {

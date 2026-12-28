@@ -250,6 +250,31 @@ impl BuiltMesh {
         }
     }
 
+    /// Adds a level face over an outline whose corners run counter-clockwise, seen from the
+    /// side `facing`. Its triangles share the corners, which `at` gives their places.
+    pub(crate) fn level(
+        &mut self,
+        outline: &[(f64, f64)],
+        facing: DVec3,
+        at: &dyn Fn((f64, f64)) -> DVec3,
+        color: [f32; 4],
+    ) {
+        let ring: Vec<Option<u32>> = outline
+            .iter()
+            .map(|corner| self.vertex(at(*corner), facing, color))
+            .collect();
+        let pick = |index: usize| ring.get(index).copied().flatten();
+        let is_above = outline.first().is_some_and(|first| {
+            let east = at((first.0 + 1.0, first.1)) - at(*first);
+            let north = at((first.0, first.1 + 1.0)) - at(*first);
+            east.cross(north).dot(facing) > 0.0
+        });
+        for [a, b, c] in triangulate(outline) {
+            let turned = if is_above { [a, b, c] } else { [c, b, a] };
+            self.join(turned.map(pick));
+        }
+    }
+
     /// Adds a triangle between vertices already in the mesh.
     pub(crate) fn join(&mut self, corners: [Option<u32>; 3]) {
         if let [Some(a), Some(b), Some(c)] = corners {
@@ -881,11 +906,31 @@ fn add_building(
         signed_area_m2(&corners).abs(),
         draw,
     );
+    // How high the ground is at a corner. A shop's front counts from the foot of its wall.
+    let is_level = building.ground_m.is_empty() || !places.is_empty();
+    let floor_m = if is_level {
+        0.0
+    } else {
+        building.highest_ground_m()
+    };
+    let ground = |index: usize| {
+        let index = index % count;
+        let stored = if reversed { count - 1 - index } else { index };
+        building
+            .ground_m
+            .get(stored)
+            .map_or(0.0, |ground_m| f64::from(*ground_m))
+    };
     // The windows of a wall, if it has any.
     let windows = |index: usize| {
         let (from, to) = (corner(index), corner(index + 1));
         let length = length_2d(to.0 - from.0, to.1 - from.1);
-        WallWindows::on(front, length, wall_height, draw, index)
+        let on = WallWindows::on(front, length, (floor_m, wall_height), draw, index)?;
+        Some(if is_level {
+            on
+        } else {
+            on.on_ground((ground(index), ground(index + 1)), length)
+        })
     };
 
     if doorways.is_empty() && breaches.is_empty() {
@@ -1168,15 +1213,13 @@ fn add_building(
             if building.roof == Roof::Deck {
                 add_underside(mesh, &site, &corners, rise, wall);
             }
-            // A flat roof: its triangles share the outline's corners.
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
-            let ring: Vec<Option<u32>> = (0..count)
-                .map(|index| mesh.vertex(top(index), up, roof))
-                .collect();
-            let pick = |index: usize| ring.get(index).copied().flatten();
-            for [a, b, c] in triangulate(&corners) {
-                mesh.join([pick(a), pick(b), pick(c)]);
-            }
+            mesh.level(
+                &corners,
+                up,
+                &|(east, north)| site.world(east, north, wall_height),
+                roof,
+            );
             // Nothing stands on a deck but what people put there.
             if let Some(tile) = near.filter(|_| building.roof != Roof::Deck) {
                 let pads = pads_on(tile, &site, base);
@@ -1694,9 +1737,9 @@ mod tests {
         let mesh = buildings_mesh(&tile);
         check_sound(&mesh);
         // Four walls and the underside of the eaves, of two triangles each,
-        // two gable ends, and two slopes cut in three where the picture of
+        // two gable ends, and two slopes cut in two where the picture of
         // shingles begins again.
-        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 + 2 + 2 * 3 * 2);
+        assert_eq!(mesh.triangle_count(), 4 * 2 + 2 + 2 + 2 * 2 * 2);
         let (low, high) = heights(&mesh);
         assert!((low - 12.5).abs() < 0.01, "{low}");
         assert!((high - 20.5).abs() < 0.01, "{high}");

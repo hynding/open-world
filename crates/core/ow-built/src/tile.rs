@@ -6,15 +6,18 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 9;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 10;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
 /// the streets, versions before 5 have no barriers, poles or wires, and
 /// versions before 6 have no decks, versions before 7 no car parks, and
 /// versions before 8 do not say which streets cross, and versions before 9
-/// not what buildings are for.
+/// not what buildings are for, and versions before 10 not how high the
+/// ground is at them.
 const OLDEST_READABLE_VERSION: u32 = 1;
+/// The steps in which the height of the ground at a corner is kept, in metres.
+const GROUND_STEP_M: f32 = 0.1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
 /// Positions are stored in steps of this many degrees: about a centimetre.
@@ -118,6 +121,16 @@ pub struct Building {
     pub roof_color: [u8; 3],
     /// What it is for.
     pub purpose: Purpose,
+    /// How high the ground is at each corner of the outline, in metres above the base. Empty
+    /// where it is under all windows, or not known.
+    pub ground_m: Vec<f32>,
+}
+
+impl Building {
+    /// How high the ground is where it is highest, in metres above the base.
+    pub(crate) fn highest_ground_m(&self) -> f64 {
+        f64::from(self.ground_m.iter().copied().fold(0.0, f32::max))
+    }
 }
 
 /// What kind of way a road is. The kind sets its colour; the width is
@@ -425,6 +438,8 @@ pub enum BuiltTileError {
     BadRoad,
     /// What a building is for is said of one the tile does not have.
     BadPurpose,
+    /// How high the ground is said to be at a building the tile does not have.
+    BadSlope,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -436,6 +451,7 @@ impl fmt::Display for BuiltTileError {
             Self::TooLong => write!(f, "built tile holds an over-long item"),
             Self::BadRoad => write!(f, "built tile says more of a road it does not have"),
             Self::BadPurpose => write!(f, "built tile says what a building is for that it has not"),
+            Self::BadSlope => write!(f, "built tile says how a building stands that it has not"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -900,6 +916,23 @@ impl BuiltTile {
             w.u8(purpose.code());
             next = index + 1;
         }
+        // And only those on a slope say how high the ground is at each corner.
+        let sloped: Vec<(usize, &Building)> = self
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, building)| !building.ground_m.is_empty())
+            .collect();
+        w.varint(sloped.len() as u64);
+        let mut next = 0;
+        for (index, building) in sloped {
+            w.varint((index - next) as u64);
+            for corner in 0..building.footprint.len() {
+                let ground_m = building.ground_m.get(corner).copied().unwrap_or_default();
+                w.u8((ground_m / GROUND_STEP_M).round().clamp(0.0, 255.0) as u8);
+            }
+            next = index + 1;
+        }
         w.into_bytes()
     }
 
@@ -952,6 +985,7 @@ impl BuiltTile {
                 wall_color: read_color(&mut r)?,
                 roof_color: read_color(&mut r)?,
                 purpose: Purpose::Other,
+                ground_m: Vec::new(),
             });
         }
 
@@ -1113,6 +1147,17 @@ impl BuiltTile {
                 rest.nth(between).ok_or(BuiltTileError::BadPurpose)?.purpose = purpose;
             }
         }
+        if version >= 10 {
+            // At least 1 byte for which it is, and one for each of 3 corners.
+            let mut rest = buildings.iter_mut();
+            for _ in 0..r.count(4)? {
+                let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
+                let building = rest.nth(between).ok_or(BuiltTileError::BadSlope)?;
+                for _ in 0..building.footprint.len() {
+                    building.ground_m.push(f32::from(r.u8()?) * GROUND_STEP_M);
+                }
+            }
+        }
         Ok(Self {
             crossroads,
             id,
@@ -1154,6 +1199,7 @@ pub(crate) mod tests {
                 wall_color: [220, 210, 190],
                 roof_color: [120, 70, 60],
                 purpose: Purpose::Other,
+                ground_m: Vec::new(),
             }],
             roads: vec![Road {
                 points: vec![
@@ -1308,12 +1354,18 @@ pub(crate) mod tests {
         let mut church = tile.clone();
         church.buildings.push(tile.buildings[0].clone());
         church.buildings[1].purpose = Purpose::Church;
+        church.buildings[1].ground_m = vec![0.6, 1.0, 3.2, 40.0];
         let back_again = BuiltTile::decode(&church.encode()).unwrap();
         let purposes = back_again.buildings.iter().map(|b| b.purpose);
         assert_eq!(
             purposes.collect::<Vec<_>>(),
             [Purpose::Other, Purpose::Church]
         );
+        assert!(back_again.buildings[0].ground_m.is_empty());
+        let ground = &back_again.buildings[1].ground_m;
+        for (back, given) in ground.iter().zip([0.6, 1.0, 3.2, 25.5]) {
+            assert!((back - given).abs() < 1e-4, "{ground:?}");
+        }
         // Encoding what was decoded gives the same bytes: nothing drifts.
         assert_eq!(back.encode(), bytes);
     }
@@ -1326,17 +1378,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 9 says 9.
-        assert_eq!(bytes[4], 9);
+        // poles and wires, and says 1 where version 10 says 10.
+        assert_eq!(bytes[4], 10);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
+        assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 10;
+        bytes[4] = 11;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(10)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(11)))
         ));
     }
 
@@ -1346,7 +1398,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 2;
-        assert_eq!(bytes.split_off(bytes.len() - 8), [0; 8]);
+        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.places.len(), 1);
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
@@ -1426,10 +1478,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 10;
+        wrong_version[4] = 11;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(10)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(11)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

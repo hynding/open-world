@@ -527,6 +527,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [120; 3],
             purpose: ow_built::Purpose::Other,
+            ground_m: Vec::new(),
         };
         let house = block(vec![
             point(0.0, 0.0),

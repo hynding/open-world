@@ -12,7 +12,7 @@ use crate::covering::Skin;
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
 use ow_math::DVec3;
-use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
+use ow_math::polygon::{holds_origin, signed_area_m2};
 
 /// The most corners an outline may have to be cut into wings.
 const MOST_CORNERS: usize = 16;
@@ -379,14 +379,9 @@ pub(crate) fn add_slopes(
     let eaves = slopes.moved(&ways, -EAVES_M);
     if !turns_round(&slopes.ring, &eaves) && is_simple(&eaves) {
         in_m = -EAVES_M;
-        let low = |at: usize| {
-            let corner = eaves.get(at).copied().unwrap_or_default();
-            site.world(corner.0, corner.1, foot_m - SLOPE * EAVES_M)
-        };
         // Under them, for whoever looks up.
-        for [a, b, c] in triangulate(&eaves) {
-            mesh.triangle([low(c), low(b), low(a)], roof.color);
-        }
+        let low = |(east, north)| site.world(east, north, foot_m - SLOPE * EAVES_M);
+        mesh.level(&eaves, -roof.up, &low, roof.color);
         slopes.ring = eaves;
     }
     let most_in_m = rise_m / SLOPE;
@@ -434,14 +429,9 @@ pub(crate) fn add_slopes(
             break;
         }
     }
-    let flat = |at: usize| {
-        let corner = slopes.ring.get(at).copied().unwrap_or_default();
-        site.world(corner.0, corner.1, up(in_m))
-    };
     if slopes.ring.len() >= 3 && signed_area_m2(&slopes.ring) > ONE_CORNER_M {
-        for [a, b, c] in triangulate(&slopes.ring) {
-            mesh.triangle([flat(a), flat(b), flat(c)], roof.color);
-        }
+        let flat = |(east, north)| site.world(east, north, up(in_m));
+        mesh.level(&slopes.ring, roof.up, &flat, roof.color);
     }
     true
 }

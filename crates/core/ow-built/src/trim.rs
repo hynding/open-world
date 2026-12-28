@@ -202,16 +202,19 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color, &[]);
     add_strip(mesh, &site, (&inner, lip_m), (&inner, height_m), color, &[]);
 
-    let Some(windows) = WallWindows::on(front, area_m2.sqrt(), height_m, draw, 0) else {
+    let rises = (floor_of(building, shops.is_empty()), height_m);
+    let Some(windows) = WallWindows::on(front, area_m2.sqrt(), rises, draw, 0) else {
         return;
     };
-    let storey_m = windows.cell_m().1;
-    if is_damaged || front == Front::Glass || height_m < storey_m * BAND_FROM_STOREYS - 0.1 {
+    let (storey_m, floor_m) = (windows.cell_m().1, windows.floor_m());
+    let over_m = height_m - floor_m;
+    if is_damaged || front == Front::Glass || over_m < storey_m * BAND_FROM_STOREYS - 0.1 {
         return;
     }
     let (out_m, tall_m) = BAND_M;
     let outer = widened(&corners, out_m);
-    let (low_m, high_m) = (storey_m - tall_m / 2.0, storey_m + tall_m / 2.0);
+    let middle_m = floor_m + storey_m;
+    let (low_m, high_m) = (middle_m - tall_m / 2.0, middle_m + tall_m / 2.0);
     add_strip(
         mesh,
         &site,
@@ -236,6 +239,16 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
         color,
         &fronts,
     );
+}
+
+/// How high the lowest storey of a building begins, in metres above its base: over the highest
+/// ground at it, or at its base where shops, which count from there, are in it.
+fn floor_of(building: &Building, has_no_shops: bool) -> f64 {
+    if has_no_shops {
+        building.highest_ground_m()
+    } else {
+        0.0
+    }
 }
 
 /// Adds the balconies of a tile's buildings. `lost_walls` names the wall
@@ -325,6 +338,7 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
             (wall, top_m + BALCONY_FLOOR_M)
         })
         .collect();
+    let rises = (floor_of(building, shops.is_empty()), height_m);
     let every = 1 + (draw * 811.0) as usize % 2;
     let neighbours: Vec<(Vec<Plan>, f64)> = tile
         .buildings
@@ -356,7 +370,7 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
         let Some((out, length_m)) = outward(*from, *to) else {
             continue;
         };
-        let windows = WallWindows::on(Front::Stucco, length_m, height_m, draw, wall);
+        let windows = WallWindows::on(Front::Stucco, length_m, rises, draw, wall);
         let Some(windows) = windows.filter(|_| length_m >= BALCONY_WALL_M) else {
             continue;
         };
@@ -370,12 +384,13 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
             )
         };
         let bays = (length_m / bay_m).round() as usize;
-        let storeys = (height_m / storey_m).round() as usize;
+        let first_m = windows.floor_m();
+        let storeys = ((height_m - first_m) / storey_m).round() as usize;
         for bay in (wall % every..bays).step_by(every) {
             let middle_m = (bay as f64 + 0.5) * bay_m;
             let (start, end) = (middle_m - half_m, middle_m + half_m);
             for storey in 1..storeys {
-                let floor_m = storey as f64 * storey_m;
+                let floor_m = first_m + storey as f64 * storey_m;
                 let is_holed = holes.iter().any(|(holed, hole)| {
                     *holed == wall && hole.0 < end && hole.1 > start && hole.3 > floor_m
                 });
@@ -466,6 +481,7 @@ mod tests {
                 wall_color: [200, 190, 180],
                 roof_color: [120, 120, 120],
                 purpose: crate::Purpose::Other,
+                ground_m: Vec::new(),
             });
         }
         tile

@@ -8,7 +8,7 @@
 //! second picture of the same size says which panes are lit at night. Under
 //! the walls are what roofs are covered with.
 
-use crate::covering::Covering;
+use crate::covering::{CELLS_HIGH, Covering};
 use crate::tile::Purpose;
 use ow_math::SeededRng;
 use std::f64::consts::TAU;
@@ -118,7 +118,14 @@ const BRICK_SCHOOLS: f64 = 0.65;
 /// How many cells the whole picture is wide, and how many of walls it is high.
 pub(crate) const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
 /// How many cells the whole picture is high, with the roofs under the walls.
-const CELLS_DOWN: u32 = ALL_CELLS + Covering::ALL.len() as u32;
+const CELLS_DOWN: u32 = BARE_ROW + 1;
+/// The row of cells where each front is without windows, for storeys that are in the ground,
+/// and how many cells of it each front has.
+const BARE_ROW: u32 = ALL_CELLS + Covering::ALL.len() as u32 * CELLS_HIGH;
+const BARE_CELLS: u32 = ALL_CELLS / Front::ALL.len() as u32;
+/// How far the ground may reach up a storey before its windows are left out, in metres: a
+/// little less than its sills are high.
+const TO_SILL_M: f64 = 0.6;
 
 /// The texture coordinates of a point of bare wall in the picture, for
 /// everything that has no windows.
@@ -197,6 +204,16 @@ impl Front {
         }
     }
 
+    /// A pixel of its picture.
+    fn dot(self, window: &Window, at: &Spot) -> Dot {
+        match self {
+            Self::Boards => boards(window, at),
+            Self::Glass => glass(window, at),
+            Self::Brick => brick(window, at),
+            Self::Stucco | Self::Own => stucco(window, at),
+        }
+    }
+
     /// Where its picture begins in the whole, in cells.
     fn corner(self) -> (u32, u32) {
         let number = Self::ALL
@@ -243,6 +260,8 @@ struct Window {
     blind: f64,
     /// Whether there is no window here, where the front leaves some out.
     is_blank: bool,
+    /// Whether there is no window here, whatever the front.
+    is_shut: bool,
     bar: bool,
     /// How brightly the room behind it is lit, 0 to 1.
     lit: f64,
@@ -284,6 +303,7 @@ pub fn facade_pictures() -> FacadePictures {
             },
             curtain: 0.0,
             own: 0.0,
+            is_shut: false,
             is_first: false,
         })
         .collect();
@@ -298,6 +318,7 @@ pub fn facade_pictures() -> FacadePictures {
         *first = Window {
             blind: 0.0,
             is_blank: false,
+            is_shut: false,
             bar: false,
             lit: 1.0,
             curtain: 0.0,
@@ -332,15 +353,9 @@ pub fn facade_pictures() -> FacadePictures {
                     .copied()
                     .unwrap_or_default(),
             };
-            let (own, given, keeps) =
-                windows
-                    .get(cell as usize)
-                    .map_or(matt([255; 3]), |window| match front {
-                        Some(Front::Boards) => boards(window, &spot),
-                        Some(Front::Glass) => glass(window, &spot),
-                        Some(Front::Brick) => brick(window, &spot),
-                        _ => stucco(window, &spot),
-                    });
+            let (own, given, keeps) = windows.get(cell as usize).map_or(matt([255; 3]), |window| {
+                front.unwrap_or(Front::Stucco).dot(window, &spot)
+            });
             color.extend(own);
             color.push(255);
             light.extend(given);
@@ -348,12 +363,14 @@ pub fn facade_pictures() -> FacadePictures {
             rough.extend([255, keeps, 0, 255]);
         }
     }
-    for (number, y) in (0..height_px - side_px).map(|y| (y / CELL_PX, y % CELL_PX)) {
+    let high_px = CELLS_HIGH * CELL_PX;
+    for (number, y) in (0..height_px - side_px).map(|y| (y / high_px, y % high_px)) {
         for x in 0..side_px {
             let grain = rng.range(-GRAIN, GRAIN);
-            let (own, given, keeps) = Covering::ALL
-                .get(number as usize)
-                .map_or(matt([255; 3]), |covering| covering.dot(x, y, grain));
+            let (own, given, keeps) = match Covering::ALL.get(number as usize) {
+                Some(covering) => covering.dot(x, y, grain),
+                None => without_windows(x, y, grain),
+            };
             color.extend(own);
             color.push(255);
             light.extend(given);
@@ -368,6 +385,29 @@ pub fn facade_pictures() -> FacadePictures {
         light,
         rough,
     }
+}
+
+/// The pixel so far across and down the row of fronts without windows, `grain` brighter.
+fn without_windows(x: u32, y: u32, grain: f64) -> Dot {
+    let cell = x / CELL_PX;
+    let front = Front::ALL.get((cell / BARE_CELLS) as usize).copied();
+    let window = Window {
+        blind: 0.0,
+        is_blank: true,
+        is_shut: true,
+        bar: false,
+        lit: 0.0,
+        curtain: 0.0,
+        own: 0.0,
+        is_first: false,
+    };
+    let spot = Spot {
+        x: x % CELL_PX,
+        y,
+        grain,
+        patch: 0.0,
+    };
+    front.unwrap_or(Front::Stucco).dot(&window, &spot)
 }
 
 /// One pixel of the pictures: its colour, the light it gives off, and how
@@ -544,7 +584,7 @@ fn boards(window: &Window, at: &Spot) -> Dot {
 /// a dark band under it that hides the floor.
 fn glass(window: &Window, at: &Spot) -> Dot {
     let (x, y) = (at.x, at.y);
-    if !(12..104).contains(&y) {
+    if window.is_shut || !(12..104).contains(&y) {
         // Panels, with a joint between one and the next.
         let is_joint = x < 1 || x == CELL_PX / 2 || y == 104 || y == 11;
         return paint(if is_joint { 140 } else { 196 }, at.grain * 0.5 + at.patch);
@@ -567,7 +607,8 @@ fn glass(window: &Window, at: &Spot) -> Dot {
 /// A pixel of a front of brick: courses of it, and a tall window of many
 /// panes with a stone over it.
 fn brick(window: &Window, at: &Spot) -> Dot {
-    if let Some(within) = in_window(at, 30, (24, 100)) {
+    let is_open = !window.is_shut;
+    if let Some(within) = in_window(at, 30, (24, 100)).filter(|_| is_open) {
         let aside = at.x.abs_diff(CELL_PX / 2);
         let row = within.down.0 % 19;
         let is_bar = aside < 1 || aside == 15 || aside == 16 || (row < 2 && within.down.0 > 2);
@@ -578,7 +619,8 @@ fn brick(window: &Window, at: &Spot) -> Dot {
             pane(window, &within)
         };
     }
-    if let Some(stone) = in_window(at, 36, (12, 24)).or_else(|| in_window(at, 36, (100, 106))) {
+    let stone = in_window(at, 36, (12, 24)).or_else(|| in_window(at, 36, (100, 106)));
+    if let Some(stone) = stone.filter(|_| is_open) {
         let is_foot = stone.down.0 + 1 == stone.down.1;
         let brighter = if is_foot { -0.2 } else { at.grain };
         return shaded([232, 226, 214], brighter);
@@ -593,12 +635,16 @@ fn brick(window: &Window, at: &Spot) -> Dot {
     let number = f64::from(shifted / across * 7 + course * 31) + window.own * 97.0;
     let fired = (number * 0.754_877).fract() - 0.5;
     let brighter = fired * BRICKS_APART + at.grain + at.patch;
-    shaded(BRICK, brighter - streaked(at, 36, 106))
+    let streaks = if is_open { streaked(at, 36, 106) } else { 0.0 };
+    shaded(BRICK, brighter - streaks)
 }
 
 /// A pixel of a front of stucco, with a framed window over a sill.
 fn stucco(window: &Window, at: &Spot) -> Dot {
     let (x, y) = (at.x, at.y);
+    if window.is_shut {
+        return paint(255, at.grain + at.patch - GRAIN - PATCHY);
+    }
     let (left, right) = PANE_ACROSS_PX;
     let (top, foot) = PANE_DOWN_PX;
     let within =
@@ -657,16 +703,22 @@ pub(crate) struct WallWindows {
     from: (f64, f64),
     per_m: (f64, f64),
     height_m: f64,
+    /// How high the lowest storey that is wholly over the ground begins, in metres.
+    floor_m: f64,
+    /// How high the ground is at the wall's left end, and how much higher for each metre along
+    /// it, or `None` where it is under all windows.
+    ground: Option<(f64, f64)>,
 }
 
 impl WallWindows {
-    /// The windows of a wall, or `None` for one too small to have any.
+    /// The windows of a wall, or `None` for one too small to have any. Its storeys are counted
+    /// from `floor_m`, in metres above its foot.
     /// `draw` is a number from 0 to 1 that differs between buildings, so
     /// that neighbours do not have the same rooms lit.
     pub(crate) fn on(
         front: Front,
         length_m: f64,
-        height_m: f64,
+        (floor_m, height_m): (f64, f64),
         draw: f64,
         wall: usize,
     ) -> Option<Self> {
@@ -677,7 +729,10 @@ impl WallWindows {
             return None;
         }
         let bays = (length_m / BAY_M).round().max(1.0);
-        let storeys = (height_m / STOREY_M).round().max(1.0);
+        let floor_m = floor_m.min(height_m - LOWEST_M).max(0.0);
+        let over_m = height_m - floor_m;
+        let down_per_m = (over_m / STOREY_M).round().max(1.0) / over_m;
+        let storeys = (height_m * down_per_m - SEAM_CELLS).ceil();
         let cells = f64::from(FACADE_CELLS);
         // The wall begins where it is cut the fewest times: anywhere that
         // leaves room for the rest of it before the picture ends.
@@ -688,8 +743,34 @@ impl WallWindows {
                 begin(bays, (draw * 1_009.0).floor() + wall as f64 * 3.0),
                 begin(storeys, (draw * 7_919.0).floor()),
             ),
-            per_m: (bays / length_m, storeys / height_m),
+            per_m: (bays / length_m, down_per_m),
             height_m,
+            floor_m,
+            ground: None,
+        })
+    }
+
+    /// The same where the ground is so high at the wall's left end and at its right end, in
+    /// metres above its foot.
+    pub(crate) fn on_ground(self, (left_m, right_m): (f64, f64), length_m: f64) -> Self {
+        let is_high = left_m.max(right_m) > TO_SILL_M && length_m > 0.0;
+        Self {
+            ground: is_high.then(|| (left_m, (right_m - left_m) / length_m)),
+            ..self
+        }
+    }
+
+    /// How high the lowest storey that is wholly over the ground begins, in metres.
+    pub(crate) fn floor_m(&self) -> f64 {
+        self.floor_m
+    }
+
+    /// Whether a window would be in the ground, by its bay and storey in the picture.
+    fn is_in_ground(&self, bay: f64, storey: f64) -> bool {
+        self.ground.is_some_and(|(from_m, slope)| {
+            let foot_m = self.height_m - (storey + 1.0 - self.from.1) / self.per_m.1;
+            let at = |cell: f64| from_m + slope * (cell - self.from.0) / self.per_m.0;
+            at(bay + 0.2).max(at(bay + 0.8)) > foot_m + TO_SILL_M
         })
     }
 
@@ -712,9 +793,84 @@ impl WallWindows {
     /// from one height to another in metres, into pieces that each fit in the
     /// picture once, and gives the texture coordinates of the corners of each:
     /// left foot, right foot, right top, left top.
-    pub(crate) fn pieces(&self, (start, end, low, high): Piece) -> Vec<(Piece, [[f32; 2]; 4])> {
-        let cells = f64::from(FACADE_CELLS);
+    pub(crate) fn pieces(&self, (start, end, low, high): Piece) -> Vec<Laid> {
         let (first, last) = (self.cell(start, high), self.cell(end, low));
+        let mut pieces = Vec::new();
+        // The storeys that are not all over the ground are done one by one.
+        let bays = || whole_cells(first.0, last.0);
+        let has_shut = |storey: f64| bays().any(|bay| self.is_in_ground(bay, storey));
+        let lowest = whole_cells(first.1, last.1).find(|storey| has_shut(*storey));
+        let open_to = lowest.map_or(last.1, |storey| storey.max(first.1));
+        if open_to > first.1 || lowest.is_none() {
+            self.add_open(&mut pieces, first, (last.0, open_to));
+        }
+        for storey in lowest
+            .into_iter()
+            .flat_map(|from| whole_cells(from, last.1))
+        {
+            let (top, foot) = (storey.max(first.1), (storey + 1.0).min(last.1));
+            let mut left = first.0;
+            for bay in bays() {
+                let right = (bay + 1.0).min(last.0);
+                let is_shut = self.is_in_ground(bay, storey);
+                let goes_on = right < last.0 - SEAM_CELLS
+                    && self.is_in_ground(bay + 1.0, storey) == is_shut
+                    && !(is_shut && right - left > f64::from(BARE_CELLS) - 1.0);
+                if goes_on {
+                    continue;
+                }
+                if is_shut {
+                    self.add_shut(&mut pieces, (left, top), (right, foot));
+                } else {
+                    self.add_open(&mut pieces, (left, top), (right, foot));
+                }
+                left = right;
+            }
+        }
+        pieces
+    }
+
+    /// Adds a piece from one place in the picture to another, in cells, without windows and of
+    /// one storey at most.
+    fn add_shut(&self, pieces: &mut Vec<Laid>, (left, top): Plan, (right, foot): Plan) {
+        let number = Front::ALL.iter().position(|kind| *kind == self.front);
+        let from = f64::from(number.unwrap_or_default() as u32 * BARE_CELLS);
+        let (first_bay, storey) = ((left + SEAM_CELLS).floor(), (top + SEAM_CELLS).floor());
+        // A hair stays clear of what is over and under it in the picture.
+        let edge = 0.5 / f64::from(CELL_PX);
+        let uv = |x: f64, y: f64| {
+            cell_uv(
+                from + (x - first_bay).clamp(edge, f64::from(BARE_CELLS) - edge),
+                f64::from(BARE_ROW) + (y - storey).clamp(edge, 1.0 - edge),
+            )
+        };
+        pieces.push(self.laid((left, top), (right, foot), &uv));
+    }
+
+    /// A piece from one place in the picture to another, in cells, with the texture coordinates
+    /// that `uv` gives its corners.
+    fn laid(
+        &self,
+        (left, top): Plan,
+        (right, foot): Plan,
+        uv: &dyn Fn(f64, f64) -> [f32; 2],
+    ) -> Laid {
+        let along = |x: f64| (x - self.from.0) / self.per_m.0;
+        let up = |y: f64| self.height_m - (y - self.from.1) / self.per_m.1;
+        (
+            (along(left), along(right), up(foot), up(top)),
+            [
+                uv(left, foot),
+                uv(right, foot),
+                uv(right, top),
+                uv(left, top),
+            ],
+        )
+    }
+
+    /// Adds the pieces from one place in the picture to another, in cells, with windows.
+    fn add_open(&self, pieces: &mut Vec<Laid>, first: Plan, last: Plan) {
+        let cells = f64::from(FACADE_CELLS);
         // Where the picture begins again, in cells, between two places.
         let seams = |from: f64, to: f64| {
             let inner = (1..)
@@ -726,7 +882,6 @@ impl WallWindows {
         };
         let (across, down) = (seams(first.0, last.0), seams(first.1, last.1));
         let corner = self.front.corner();
-        let mut pieces = Vec::new();
         for sides in across.windows(2) {
             for levels in down.windows(2) {
                 let ([left, right], [top, foot]) = (sides, levels) else {
@@ -741,22 +896,26 @@ impl WallWindows {
                         y - turn_y + f64::from(corner.1),
                     )
                 };
-                let along = |x: f64| (x - self.from.0) / self.per_m.0;
-                let up = |y: f64| self.height_m - (y - self.from.1) / self.per_m.1;
-                pieces.push((
-                    (along(*left), along(*right), up(*foot), up(*top)),
-                    [
-                        uv(*left, *foot),
-                        uv(*right, *foot),
-                        uv(*right, *top),
-                        uv(*left, *top),
-                    ],
-                ));
+                pieces.push(self.laid((*left, *top), (*right, *foot), &uv));
             }
         }
-        pieces
     }
 }
+
+/// The whole cells between two places, by where each begins.
+fn whole_cells(from: f64, to: f64) -> impl Iterator<Item = f64> {
+    let first = (from + SEAM_CELLS).floor();
+    let last = (to - SEAM_CELLS).ceil();
+    (0..)
+        .map(move |step| first + f64::from(step))
+        .take_while(move |cell| *cell < last)
+}
+
+/// A place in the picture, in cells across and down.
+type Plan = (f64, f64);
+
+/// A piece of a wall and the texture coordinates of its corners.
+type Laid = (Piece, [[f32; 2]; 4]);
 
 /// A piece of a wall: where along it the piece starts and ends and the
 /// heights of its foot and its top, in metres.
@@ -809,7 +968,8 @@ mod tests {
 
     #[test]
     fn a_whole_number_of_bays_and_storeys_fits_a_wall() {
-        let on = |length_m, height_m| WallWindows::on(Front::Glass, length_m, height_m, 0.37, 2);
+        let on =
+            |length_m, height_m| WallWindows::on(Front::Glass, length_m, (0.0, height_m), 0.37, 2);
         let windows = on(20.0, 9.0).unwrap();
         let (start, end) = (windows.cell(0.0, 9.0), windows.cell(20.0, 0.0));
         assert!((end.0 - start.0 - 6.0).abs() < 1e-9, "{start:?} {end:?}");
@@ -821,7 +981,7 @@ mod tests {
     #[test]
     fn a_long_wall_is_cut_so_that_each_piece_stays_in_the_picture_of_its_front() {
         for front in Front::ALL {
-            let windows = WallWindows::on(front, 70.0, 60.0, 0.37, 1).unwrap();
+            let windows = WallWindows::on(front, 70.0, (0.0, 60.0), 0.37, 1).unwrap();
             let pieces = windows.pieces((0.0, 70.0, 0.0, 60.0));
             assert_eq!(pieces.len(), 9);
             let area: f64 = pieces
@@ -836,6 +996,41 @@ mod tests {
                     let within = uv[side] - from[side];
                     assert!((-1e-5..=0.5 + 1e-5).contains(&within), "{front:?} {uv:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn windows_that_would_be_in_the_ground_are_left_out() {
+        for front in Front::ALL {
+            // The ground rises 5 m along a wall 32 m long, whose storeys start over all of it.
+            let whole = (0.0, 32.0, 0.0, 15.0);
+            let windows = WallWindows::on(front, 32.0, (5.0, 15.0), 0.37, 1).unwrap();
+            let (_, storey_m) = windows.cell_m();
+            assert!((storey_m - 10.0 / 3.0).abs() < 1e-9);
+            let level = windows.pieces(whole);
+            let sloped = windows.on_ground((0.0, 5.0), 32.0).pieces(whole);
+            assert!(sloped.len() > level.len());
+            let area = |pieces: &[Laid]| -> f64 {
+                let of = |((start, end, low, high), _): &Laid| (end - start) * (high - low);
+                pieces.iter().map(of).sum()
+            };
+            assert!((area(&sloped) - 32.0 * 15.0).abs() < 1e-6);
+            let bare = cell_uv(0.0, f64::from(BARE_ROW))[1];
+            let (shut, open): (Vec<Laid>, Vec<Laid>) =
+                sloped.iter().partition(|(_, uvs)| uvs[0][1] > bare);
+            assert!(!shut.is_empty());
+            for ((start, end, low, _), _) in &open {
+                assert!(
+                    low + TO_SILL_M + 5.0 / 32.0 * 0.7 >= start / 32.0 * 5.0,
+                    "{low} {end}"
+                );
+            }
+            for ((_, end, low, high), uvs) in &shut {
+                assert!(*low < end / 32.0 * 5.0 && high - low < storey_m + 1e-6);
+                let from = uvs.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+                let to = uvs.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
+                assert!(to - from <= 0.25 && (from * 4.0).floor() == (to * 4.0 - 1e-3).floor());
             }
         }
     }

@@ -907,6 +907,7 @@ mod tests {
             wall_color: [200; 3],
             roof_color: [110; 3],
             purpose: crate::Purpose::Other,
+            ground_m: Vec::new(),
         };
         tile.buildings.push(floor.clone());
         let parked = places(&tile);
