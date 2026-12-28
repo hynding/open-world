@@ -55,14 +55,15 @@ pub(super) const GOES_ON_RAD: f64 = 0.35;
 /// How near a player's light must be to be put up, in metres, and how far
 /// from every player it is taken down.
 const LIGHT_WITHIN_M: (f64, f64) = (230.0, 300.0);
-/// The width, height and depth of a traffic light, in metres.
-const LIGHT_SIZE_M: Vec3 = Vec3::new(0.4, 3.6, 0.4);
+/// The width, height and depth of the pole of a traffic light, in metres. Its arm reaches
+/// farther.
+const LIGHT_SIZE_M: Vec3 = Vec3::new(0.4, 5.6, 0.4);
 /// How far beyond the edge of the road a light stands, and how far past
 /// the stop line, in metres.
 const LIGHT_ASIDE_M: f64 = 0.8;
 const LIGHT_PAST_M: f64 = 1.0;
 /// How thick a light's post is, in metres.
-const POST_M: f32 = 0.16;
+const POST_M: f32 = 0.24;
 
 /// A road's end where it meets others.
 #[derive(Debug, Clone, Copy, PartialEq)]

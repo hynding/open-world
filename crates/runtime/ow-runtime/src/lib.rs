@@ -44,6 +44,7 @@ mod seats;
 mod server;
 mod server_board;
 mod settings;
+mod signal_mesh;
 mod simulation;
 mod sky_mesh;
 mod slide_mesh;

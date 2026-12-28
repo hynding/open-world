@@ -15,6 +15,7 @@ use crate::plane_mesh::push_plane;
 use crate::race_arch_mesh::push_race_arch;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
+use crate::signal_mesh::push_signal;
 use crate::sky_mesh::{push_canopy, push_suit};
 use crate::slide_mesh::{push_heap, push_hole, push_stone};
 use crate::snake_mesh::push_snake;
@@ -1169,27 +1170,6 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::TrafficLight => {
-            // A post, a dark head on top of it and three lamps on the
-            // side the drivers see, one of them lit.
-            const HOUSING: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
-            const LAMPS: [[f32; 4]; 3] = [
-                [1.0, 0.08, 0.05, 1.0],
-                [1.0, 0.75, 0.05, 1.0],
-                [0.05, 1.0, 0.35, 1.0],
-            ];
-            let head = (h * 0.3).min(w * 3.0);
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + (h - head) * 0.5, 0.0),
-                Vec3::new(w * 0.4, h - head, w * 0.4),
-                DARK,
-            );
-            push_box(
-                &mut mesh,
-                Vec3::new(0.0, floor + h - head * 0.5, 0.0),
-                Vec3::new(w, head, l),
-                HOUSING,
-            );
             // Yellow is the one with both red and green in it.
             // One with neither is out.
             let lit = match (color[0] > 0.5, color[1] > 0.5) {
@@ -1198,19 +1178,7 @@ pub(crate) fn figure_mesh_of(
                 (false, true) => Some(2),
                 (false, false) => None,
             };
-            for (place, lamp) in LAMPS.iter().enumerate() {
-                let bright = if Some(place) == lit { 1.0 } else { 0.12 };
-                push_box(
-                    &mut mesh,
-                    Vec3::new(
-                        0.0,
-                        floor + h - head * (place as f32 + 0.5) / 3.0,
-                        -l * 0.52,
-                    ),
-                    Vec3::new(w * 0.62, head * 0.22, l * 0.08),
-                    shade(*lamp, bright),
-                );
-            }
+            push_signal(&mut mesh, h, floor, lit);
         }
         StandIn::Submersible => {
             // Two skids, the pressure hull, a glass nose, a hatch tower

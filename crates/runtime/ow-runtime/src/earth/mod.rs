@@ -45,6 +45,7 @@ mod rainbow;
 mod rim;
 mod seabed;
 mod shade;
+mod signals;
 mod sky;
 mod small;
 mod sparks;

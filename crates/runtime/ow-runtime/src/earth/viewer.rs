@@ -30,6 +30,7 @@ use crate::earth::pins::covers;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
 use crate::earth::seabed::SeabedLife;
+use crate::earth::signals::SignalLayer;
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -312,6 +313,7 @@ pub struct EarthViewer {
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
+    signals: SignalLayer,
     grunion: GrunionLayer,
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
@@ -653,6 +655,7 @@ impl EarthViewer {
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
+            signals: SignalLayer::default(),
             grunion: GrunionLayer::default(),
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
@@ -2368,6 +2371,7 @@ impl ClientModule for EarthViewer {
             elapsed,
         );
         self.glow.update(context.ports, context.snapshot, eye, glow);
+        self.signals.update(context.ports, context.snapshot, eye);
         let run = context.status.map_or(0.0, |status| status.grunion);
         if let Some(terrain) = &self.terrain {
             let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
