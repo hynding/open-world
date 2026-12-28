@@ -225,3 +225,4 @@ core crate, and any exception to the engineering standards.
 | [0268](0268-crowns-of-sprays-and-lit-shade.md) | Near crowns are clumps with sprays of leaves; sunny ground lights the shade; runways have numbers |
 | [0269](0269-walls-from-near.md) | Pictures of walls have 128 pixels a bay, with blinds, curtains, bricks of real size and grain |
 | [0270](0270-starts-are-outside-walls.md) | A start within the walls of a building is moved to the nearest place outside |
+| [0271](0271-traffic-lights-on-arms.md) | Traffic lights hang from an arm over the lanes, and their lenses shine at night |
