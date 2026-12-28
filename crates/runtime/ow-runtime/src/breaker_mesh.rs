@@ -31,27 +31,34 @@ const ROWS_BETWEEN: usize = 3;
 const SEED: u64 = 0xB4EA;
 
 /// How a place on the way over a ridge is made, from its back to its front:
-/// how far along it is, how high, and how much of it is thin water and how
-/// much foam, each 0 to 1. The front is at -0.5.
-const PROFILE: [(f32, f32, f32, f32); 10] = [
-    (0.5, 0.0, 0.0, 0.0),
-    (0.3, 0.2, 0.0, 0.0),
-    (0.12, 0.58, 0.0, 0.0),
-    (0.0, 0.9, 0.3, 0.25),
-    (-0.09, 1.0, 0.2, 1.0),
-    (-0.15, 0.9, 0.5, 0.9),
-    (-0.13, 0.62, 0.9, 0.05),
-    (-0.18, 0.3, 0.35, 0.0),
-    (-0.3, 0.1, 0.0, 0.75),
-    (-0.5, 0.0, 0.0, 1.0),
+/// how far along it is, how high, how much of it is thin water and how
+/// much foam, each 0 to 1, and how far under the sea it lies, in heights of the
+/// wave: both feet go down through the water, which hides them bit by bit, for an
+/// edge that lay just under it was seen as a straight line. The front is at -0.5.
+const PROFILE: [Place; 10] = [
+    (0.5, 0.0, 0.0, 0.0, 1.9),
+    (0.34, 0.1, 0.0, 0.0, 0.5),
+    (0.16, 0.5, 0.0, 0.0, 0.0),
+    (0.0, 0.9, 0.3, 0.25, 0.0),
+    (-0.09, 1.0, 0.2, 1.0, 0.0),
+    (-0.15, 0.9, 0.5, 0.9, 0.0),
+    (-0.13, 0.62, 0.9, 0.05, 0.0),
+    (-0.18, 0.3, 0.35, 0.0, 0.0),
+    (-0.3, 0.1, 0.0, 0.75, 0.5),
+    (-0.5, 0.0, 0.0, 1.0, 1.9),
 ];
+/// How far under the sea all of a ridge goes at its two ends, in heights of the wave.
+const ENDS_UNDER: f32 = 1.2;
+
+/// One place of the profile.
+type Place = (f32, f32, f32, f32, f32);
 
 fn mix(from: [f32; 4], to: [f32; 4], share: f32) -> [f32; 4] {
     [0, 1, 2, 3].map(|channel: usize| from[channel] + (to[channel] - from[channel]) * share)
 }
 
 /// The profile with rows between its places.
-fn finer() -> Vec<(f32, f32, f32, f32)> {
+fn finer() -> Vec<Place> {
     let mut rows = Vec::with_capacity(PROFILE.len() * ROWS_BETWEEN);
     for pair in PROFILE.windows(2) {
         let &[a, b] = pair else { continue };
@@ -63,6 +70,7 @@ fn finer() -> Vec<(f32, f32, f32, f32)> {
                 part(a.1, b.1),
                 part(a.2, b.2),
                 part(a.3, b.3),
+                part(a.4, b.4),
             ));
         }
     }
@@ -102,7 +110,7 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
         last = last * 0.6 + rng.next_f64() as f32 * 0.4;
         let high = rises * (1.0 - UNEVEN * last);
         let foams = 0.55 + 0.9 * last;
-        for &(out, up, thin, foam) in &profile {
+        for &(out, up, thin, foam, under) in &profile {
             // The front runs ahead where the wave is highest.
             let z = out * (0.55 + 0.45 * rises) + if up == 0.0 { 0.0 } else { 0.05 * (last - 0.5) };
             // Nothing is white at its foot until it has broken.
@@ -110,7 +118,10 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
             let patch = 1.0 - PATCHY * rng.next_f64() as f32;
             // White water is all lumps.
             let lump = up * (1.0 - 0.25 * broken * (1.0 - patch));
-            mesh.positions.push([along - 0.5, lump * high - 0.5, z]);
+            // Broken water runs over the sea in front of it.
+            let under = (under * (1.0 - broken)).max(ENDS_UNDER * (1.0 - rises));
+            mesh.positions
+                .push([along - 0.5, lump * high - under - 0.5, z]);
             // White water is foam with the sea between.
             let own = mix(water, BETWEEN, broken * rng.next_f64() as f32);
             let color = mix(own, THIN, thin * rises * (1.0 - broken));
@@ -149,7 +160,14 @@ mod tests {
         let mesh = breaker_mesh([0.02, 0.09, 0.11, 1.0]);
         mesh.validate().unwrap();
         for at in &mesh.positions {
-            assert!(at.iter().all(|way| (-0.53..=0.53).contains(way)), "{at:?}");
+            let [along, up, out] = *at;
+            assert!([along, out].iter().all(|way| (-0.53..=0.53).contains(way)));
+            assert!((-2.5..=0.53).contains(&up), "{at:?}");
+        }
+        // Neither foot is an edge that lies on the water.
+        for row in mesh.positions.chunks(finer().len()) {
+            let feet = [row.first().unwrap(), row.last().unwrap()];
+            assert!(feet.iter().all(|foot| foot[1] < -1.5), "{feet:?}");
         }
         let highest = mesh
             .positions
@@ -162,7 +180,7 @@ mod tests {
         assert!(
             mesh.positions[..finer().len()]
                 .iter()
-                .all(|at| at[1] == -0.5)
+                .all(|at| at[1] < -1.0)
         );
         // It is seen from above, from behind and from ahead.
         let faces = |way: Vec3| {

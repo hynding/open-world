@@ -17,6 +17,9 @@ const RIBBON_WIDTH_M: f64 = 1.1;
 /// How far above the ground the line is drawn, in metres: clear of the
 /// road surface.
 const RIBBON_LIFT_M: f64 = 0.7;
+/// How far from where the way was asked for the line starts, in metres, so that it does not lie
+/// over the legs of whoever asked.
+const RIBBON_FROM_M: f64 = 3.0;
 /// The longest stretch of the line between two heights taken from the
 /// ground, in metres, so that it follows a slope.
 const RIBBON_STEP_M: f64 = 8.0;
@@ -56,6 +59,33 @@ pub struct Guide {
     pub seconds: f64,
     /// Whether it was worked out for driving.
     pub driving: bool,
+}
+
+/// Takes the first stretch of a line away, unless that is most of it. `road_m` goes with its
+/// places.
+fn start_later(path: &mut Vec<(f64, f64)>, road_m: &mut Vec<f64>) {
+    let apart = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+    let long_m: f64 = path.windows(2).map(|pair| apart(pair[0], pair[1])).sum();
+    if long_m < RIBBON_FROM_M * 2.0 {
+        return;
+    }
+    let mut left_m = RIBBON_FROM_M;
+    while let [first, second, ..] = path[..] {
+        let length = apart(first, second);
+        if length > left_m {
+            let share = left_m / length;
+            path[0] = (
+                first.0 + (second.0 - first.0) * share,
+                first.1 + (second.1 - first.1) * share,
+            );
+            return;
+        }
+        left_m -= length;
+        path.remove(0);
+        if !road_m.is_empty() {
+            road_m.remove(0);
+        }
+    }
 }
 
 /// How far apart two places are over the ground, in metres.
@@ -257,6 +287,7 @@ impl Guide {
         if path.len() < 2 {
             return None;
         }
+        start_later(&mut path, &mut road_m);
         let mut mesh = MeshData::default();
         let mut height = None;
         for (index, point) in path.iter().enumerate() {

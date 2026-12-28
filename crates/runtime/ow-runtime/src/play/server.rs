@@ -181,7 +181,7 @@ const LOOSE_ROOM_M: f64 = 2.2;
 /// far off and in what steps a place clear of the courts is looked for.
 const COURT_ROOM_M: f64 = 3.0;
 const COURT_STEP_M: f64 = 2.0;
-const COURT_TRIES: u32 = 30;
+const COURT_TRIES: u32 = 110;
 /// How far over the level of the sea waves reach, in metres.
 const SEA_REACHES_M: f64 = 0.9;
 /// Buildings that start farther north or south than this from where something
@@ -1938,7 +1938,11 @@ impl PlayServer {
                 let is_dry = self
                     .ground
                     .height_m(place.latitude_rad, place.longitude_rad)
-                    .is_none_or(|height_m| height_m > dry_m);
+                    .is_none_or(|height_m| height_m > dry_m)
+                    && self
+                        .ground
+                        .basin_at(place.latitude_rad, place.longitude_rad)
+                        .is_none();
                 is_dry && !self.courts.is_on_one(place, COURT_ROOM_M)
             })
         };
