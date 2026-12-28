@@ -1,12 +1,16 @@
 //! How a traffic light is drawn: a steel pole beside the road, an arm that reaches over the
-//! lanes, and two heads of three lenses, one at the end of the arm and one on the pole.
+//! lanes, and two heads of three lenses, one at the end of the arm and one on the pole. Two
+//! small heads show people on foot a walking figure or a raised hand: one those who cross the
+//! road it stands on, and one those who cross the road beside it.
 //!
 //! It faces -Z, toward the drivers, so the lanes they come on are to its +X.
 
 use crate::car_mesh::push_line;
+use crate::play::lamps::Shows;
 use crate::primitives::push_box;
 use ow_math::Vec3;
 use ow_port_render::MeshData;
+use ow_traffic::Lamp;
 use std::f32::consts::TAU;
 
 /// Galvanised steel, the heads and the plates behind them, and the box with the button for
@@ -53,6 +57,86 @@ const LIT_BEFORE_M: f32 = 0.006;
 /// metres.
 const BUTTON_M: f32 = 1.05;
 const BUTTON_BOX_M: Vec3 = Vec3::new(0.13, 0.26, 0.09);
+
+/// The height of the middle of a head for people on foot, its width, height and depth, and how
+/// far its middle is from that of the pole, in metres.
+const WALK_HEAD_M: f32 = 2.5;
+const WALK_BOX_M: Vec3 = Vec3::new(0.4, 0.42, 0.14);
+const WALK_OUT_M: f32 = 0.24;
+/// The walking figure and the raised hand, lit, as linear red, green, blue and alpha.
+const WALKER: [f32; 4] = [0.95, 1.0, 1.0, 1.0];
+const HAND: [f32; 4] = [1.0, 0.3, 0.02, 1.0];
+/// A thick line of a sign: from, to and how thick, as shares of half the sign's height to its
+/// right and up from its middle.
+type Bar = ([f32; 2], [f32; 2], f32);
+/// The walking figure: the head, the body, two arms and two legs.
+const WALKER_BARS: [Bar; 8] = [
+    ([0.05, 0.78], [0.05, 0.56], 0.22),
+    ([0.02, 0.44], [-0.02, -0.12], 0.24),
+    ([0.04, 0.4], [0.3, 0.12], 0.11),
+    ([0.3, 0.12], [0.5, 0.16], 0.1),
+    ([0.0, 0.4], [-0.32, 0.02], 0.11),
+    ([0.0, -0.08], [0.3, -0.78], 0.15),
+    ([-0.04, -0.08], [-0.14, -0.44], 0.15),
+    ([-0.14, -0.44], [-0.44, -0.74], 0.14),
+];
+/// The raised hand: the palm, four fingers and the thumb.
+const HAND_BARS: [Bar; 6] = [
+    ([0.0, 0.0], [0.0, -0.72], 0.6),
+    ([-0.23, 0.0], [-0.25, 0.48], 0.13),
+    ([-0.08, 0.0], [-0.08, 0.72], 0.13),
+    ([0.08, 0.0], [0.08, 0.76], 0.13),
+    ([0.23, 0.0], [0.24, 0.58], 0.13),
+    ([-0.24, -0.5], [-0.54, -0.02], 0.14),
+];
+
+/// Where the middle of each head for people on foot is, over a floor, and the way it faces:
+/// across the road the light stands on, and the way that road's cars go.
+fn walk_heads(floor: f32) -> [(Vec3, Vec3); 2] {
+    [Vec3::X, Vec3::Z].map(|faces| (faces * WALK_OUT_M + Vec3::Y * (floor + WALK_HEAD_M), faces))
+}
+
+/// Whether each of the two heads shows the walking figure.
+fn walks(shows: Shows) -> [bool; 2] {
+    [Lamp::Red, Lamp::Green].map(|lamp| shows.walk && shows.lamp == Some(lamp))
+}
+
+/// Adds the figure or the hand of a head, `before_m` metres in front of it.
+fn push_sign(mesh: &mut MeshData, (middle, faces): (Vec3, Vec3), walk: bool, before_m: f32) {
+    let right = Vec3::Y.cross(faces);
+    let half_m = WALK_BOX_M.y * 0.5;
+    let face = middle + faces * (WALK_BOX_M.z * 0.5 + before_m);
+    let place = |across: f32, up: f32| face + (right * across + Vec3::Y * up) * half_m;
+    let (bars, color) = if walk {
+        (&WALKER_BARS[..], WALKER)
+    } else {
+        (&HAND_BARS[..], HAND)
+    };
+    for &([ax, ay], [bx, by], thick) in bars {
+        let long = (bx - ax).hypot(by - ay).max(1e-6);
+        let side = [
+            -(by - ay) / long * thick * 0.5,
+            (bx - ax) / long * thick * 0.5,
+        ];
+        let [p, q, r, s] = [
+            place(ax - side[0], ay - side[1]),
+            place(bx - side[0], by - side[1]),
+            place(bx + side[0], by + side[1]),
+            place(ax + side[0], ay + side[1]),
+        ]
+        .map(|at| corner(mesh, at, faces, color));
+        mesh.indices.extend([p, q, r, p, r, s]);
+    }
+}
+
+/// Which lens shows a lamp, counted from the top.
+fn lens_of(lamp: Lamp) -> usize {
+    match lamp {
+        Lamp::Red => 0,
+        Lamp::Yellow => 1,
+        Lamp::Green => 2,
+    }
+}
 
 /// Where the middles of the two heads are, over a floor, for a pole of a height.
 fn heads(high_m: f32, floor: f32) -> [Vec3; 2] {
@@ -153,9 +237,9 @@ fn push_pole(mesh: &mut MeshData, high_m: f32, floor: f32) {
     );
 }
 
-/// Adds a traffic light `high_m` metres high that stands on `floor`, with the lens `lit`
-/// counted from the top alight, if any is.
-pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, lit: Option<usize>) {
+/// Adds a traffic light `high_m` metres high that stands on `floor`, with what it shows alight.
+pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, shows: Shows) {
+    let lit = shows.lamp.map(lens_of);
     push_pole(mesh, high_m, floor);
     let from = Vec3::new(0.0, floor + high_m - ARM_UNDER_TOP_M, 0.0);
     let to = from + Vec3::new(ARM_M.0, ARM_M.1, 0.0);
@@ -172,6 +256,18 @@ pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, lit: Opt
         Vec3::new(0.05, 0.05, 0.02),
         STEEL,
     );
+    for (head, walk) in walk_heads(floor).into_iter().zip(walks(shows)) {
+        let (middle, faces) = head;
+        let size = if faces.x > 0.5 {
+            Vec3::new(WALK_BOX_M.z, WALK_BOX_M.y, WALK_BOX_M.x)
+        } else {
+            WALK_BOX_M
+        };
+        push_box(mesh, middle, size, HOUSING);
+        if lit.is_some() {
+            push_sign(mesh, head, walk, LIT_BEFORE_M);
+        }
+    }
     for head in heads(high_m, floor) {
         let past = Vec3::new(PLATE_PAST_M, PLATE_PAST_M, 0.0) * 2.0;
         push_box(
@@ -192,10 +288,16 @@ pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, lit: Opt
     }
 }
 
-/// The light of the lit lenses alone, to be drawn over them, for a traffic light `high_m`
-/// metres high that stands on `floor`.
-pub(crate) fn signal_light_mesh(high_m: f32, floor: f32, lit: usize) -> MeshData {
+/// The light of what is lit alone, to be drawn over it, for a traffic light `high_m` metres
+/// high that stands on `floor`.
+pub(crate) fn signal_light_mesh(high_m: f32, floor: f32, shows: Shows) -> MeshData {
     let mut mesh = MeshData::default();
+    let Some(lit) = shows.lamp.map(lens_of) else {
+        return mesh;
+    };
+    for (head, walk) in walk_heads(floor).into_iter().zip(walks(shows)) {
+        push_sign(&mut mesh, head, walk, LIT_BEFORE_M * 2.0);
+    }
     let color = LENSES.get(lit).copied().unwrap_or(LENSES[0]);
     for head in heads(high_m, floor) {
         let at = lens_at(head, lit) - Vec3::Z * LIT_BEFORE_M;
@@ -211,7 +313,7 @@ mod tests {
     #[test]
     fn a_traffic_light_reaches_over_the_lanes_high_enough_for_a_bus() {
         let mut mesh = MeshData::default();
-        push_signal(&mut mesh, 5.6, -2.8, Some(0));
+        push_signal(&mut mesh, 5.6, -2.8, Shows::new(Some(Lamp::Red), true));
         mesh.validate().unwrap();
         let over_road = |at: &&[f32; 3]| at[0] > 0.5;
         let lowest = mesh.positions.iter().filter(over_road).map(|at| at[1]);
@@ -224,11 +326,20 @@ mod tests {
     #[test]
     fn faces_look_the_way_their_light_says() {
         let mut mesh = MeshData::default();
-        push_signal(&mut mesh, 5.6, 0.0, None);
-        for lit in 0..3 {
-            let light = signal_light_mesh(5.6, 0.0, lit);
+        push_signal(&mut mesh, 5.6, 0.0, Shows::default());
+        for lamp in [Lamp::Red, Lamp::Yellow, Lamp::Green] {
+            let light = signal_light_mesh(5.6, 0.0, Shows::new(Some(lamp), true));
             light.validate().unwrap();
-            assert!(light.normals.iter().all(|normal| normal[2] < -0.9));
+            // The lenses face the drivers, and the signs the people on foot.
+            let facing = |way: Vec3| {
+                let faces = |normal: &&[f32; 3]| Vec3::from_array(**normal).dot(way) > 0.9;
+                light.normals.iter().filter(faces).count()
+            };
+            let (figure, hand) = (WALKER_BARS.len() * 4, HAND_BARS.len() * 4);
+            let count = |walks: bool| if walks { figure } else { hand };
+            assert_eq!(facing(-Vec3::Z), 2 * (LENS_SIDES + 1));
+            assert_eq!(facing(Vec3::X), count(lamp == Lamp::Red));
+            assert_eq!(facing(Vec3::Z), count(lamp == Lamp::Green));
             let from = mesh.positions.len() as u32;
             mesh.positions.extend(&light.positions);
             mesh.normals.extend(&light.normals);

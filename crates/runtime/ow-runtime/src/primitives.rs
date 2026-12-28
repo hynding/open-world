@@ -12,6 +12,7 @@ use crate::horse_mesh::push_horse;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::night_mesh::{push_bobcat, push_mountain_lion, push_raccoon};
 use crate::plane_mesh::push_plane;
+use crate::play::lamps::shown_by;
 use crate::race_arch_mesh::push_race_arch;
 use crate::sail_mesh::push_dinghy;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE};
@@ -1170,15 +1171,7 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::TrafficLight => {
-            // Yellow is the one with both red and green in it.
-            // One with neither is out.
-            let lit = match (color[0] > 0.5, color[1] > 0.5) {
-                (true, false) => Some(0),
-                (true, true) => Some(1),
-                (false, true) => Some(2),
-                (false, false) => None,
-            };
-            push_signal(&mut mesh, h, floor, lit);
+            push_signal(&mut mesh, h, floor, shown_by(color));
         }
         StandIn::Submersible => {
             // Two skids, the pressure hull, a glass nose, a hatch tower

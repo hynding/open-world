@@ -42,7 +42,7 @@ use crate::earth::{
     LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats, TileInbox, Tour,
     WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
-use crate::play::lamps::lamp_of;
+use crate::play::lamps::shown_by;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
@@ -1245,7 +1245,7 @@ impl EarthViewer {
                     Some(Signal {
                         place,
                         faces_rad: faces.x.atan2(-faces.z),
-                        lamp: lamp_of(color)?,
+                        lamp: shown_by(color).lamp?,
                     })
                 })
                 .collect();

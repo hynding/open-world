@@ -80,7 +80,7 @@ pub fn controls(arms: &[Arm]) -> Option<Vec<Control>> {
 }
 
 /// What a traffic light shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Lamp {
     /// Stop.
     Red,

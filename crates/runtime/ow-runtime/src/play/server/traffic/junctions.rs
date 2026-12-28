@@ -3,7 +3,7 @@
 
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar};
 use crate::play::GroundTiles;
-use crate::play::lamps::lamp_color;
+use crate::play::lamps::{Shows, lamp_color};
 use crate::spawn_replicated;
 use ow_built::{BuiltTile, RoadMark};
 use ow_entity::{Entity, World};
@@ -62,6 +62,9 @@ const LIGHT_SIZE_M: Vec3 = Vec3::new(0.4, 5.6, 0.4);
 /// the stop line, in metres.
 const LIGHT_ASIDE_M: f64 = 0.8;
 const LIGHT_PAST_M: f64 = 1.0;
+/// How long before the cars have green again people on foot are told to set off no more, in
+/// seconds. A street 12 m wide takes about nine to cross.
+const WALK_ENDS_BEFORE_S: f64 = 10.0;
 /// How thick a light's post is, in metres.
 const POST_M: f32 = 0.24;
 
@@ -135,7 +138,24 @@ pub(super) struct Light {
     /// The compass direction it faces, in radians.
     heading_rad: f64,
     /// What is put up for it, with the lamp that is lit, if any is.
-    shown: Option<(Entity, Option<BodyId>, Option<Lamp>)>,
+    shown: Option<(Entity, Option<BodyId>, Shows)>,
+}
+
+impl Light {
+    /// What it shows at a time in seconds. People may set off while the cars whose way they
+    /// cross have red for long enough: those that come to this light, or, while these go, the
+    /// ones of the road across.
+    fn shows(&self, rules: &TrafficRules, seconds: f64) -> Shows {
+        let offset_s = self.stop.offset_s(rules);
+        let lamp = rules.lamp(self.group, seconds, offset_s);
+        let crossed = match lamp {
+            Lamp::Red => self.group,
+            Lamp::Yellow | Lamp::Green => (self.group + 1) % 2,
+        };
+        let walk = lamp != Lamp::Yellow
+            && rules.red_left_s(crossed, seconds, offset_s) > WALK_ENDS_BEFORE_S;
+        Shows::new(Some(lamp), walk)
+    }
 }
 
 /// One end of a road: the road's number in its tile and whether it is
@@ -725,20 +745,23 @@ impl Traffic {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let lamp =
-                (!self.dark).then(|| rules.lamp(light.group, seconds, light.stop.offset_s(&rules)));
+            let shows = if self.dark {
+                Shows::default()
+            } else {
+                light.shows(&rules, seconds)
+            };
             match &mut light.shown {
                 Some(_) if away_m > LIGHT_WITHIN_M.1 || rules.junctions <= 0.0 => {
                     take_down(light, world, physics);
                 }
                 Some((entity, _, showing)) => {
                     up += 1;
-                    if *showing != lamp {
-                        *showing = lamp;
+                    if *showing != shows {
+                        *showing = shows;
                         if let Some(Appearance::Figure { color, .. }) =
                             world.get_mut::<Appearance>(*entity)
                         {
-                            *color = lamp_color(lamp);
+                            *color = lamp_color(shows);
                         }
                     }
                 }
@@ -768,12 +791,12 @@ impl Traffic {
                         Appearance::Figure {
                             kind: StandIn::TrafficLight,
                             size: LIGHT_SIZE_M,
-                            color: lamp_color(lamp),
+                            color: lamp_color(shows),
                             ground_drop: half_m,
                             dents: ow_session::Dents::NONE,
                         },
                     );
-                    light.shown = Some((entity, body, lamp));
+                    light.shown = Some((entity, body, shows));
                     up += 1;
                 }
                 None => {}
@@ -829,6 +852,42 @@ mod tests {
     fn place(east_m: f64, north_m: f64) -> Geodetic {
         let frame = LocalFrame::at(Geodetic::from_degrees(34.01, -118.49, 0.0));
         Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)))
+    }
+
+    #[test]
+    fn people_are_told_to_walk_only_while_the_cars_they_cross_have_red_for_long() {
+        let rules = TrafficRules::default();
+        let stop = Stop {
+            junction: 77,
+            middle: DVec3::ZERO,
+            control: Control::Lights(0),
+            back_m: 9.0,
+        };
+        for group in [0, 1] {
+            let light = Light {
+                stop,
+                group,
+                place: place(0.0, 0.0),
+                heading_rad: 0.0,
+                shown: None,
+            };
+            let mut walks = [0; 3];
+            for tenth in 0..(rules.light_cycle_s * 10.0) as u32 {
+                let seconds = f64::from(tenth) * 0.1;
+                let shows = light.shows(&rules, seconds);
+                let lamp = shows.lamp.unwrap();
+                if !shows.walk {
+                    continue;
+                }
+                walks[lamp as usize] += 1;
+                let crossed = if lamp == Lamp::Red { group } else { 1 - group };
+                let red_left_s = rules.red_left_s(crossed, seconds, stop.offset_s(&rules));
+                assert!(red_left_s > WALK_ENDS_BEFORE_S);
+            }
+            // Either road can be crossed for some seconds of each cycle.
+            let [red, yellow, green] = walks;
+            assert!(red > 50 && yellow == 0 && green > 50, "{walks:?}");
+        }
     }
 
     #[test]

@@ -14,10 +14,14 @@ round it. The map gives no places for the real ones.
   each with three hooded lenses, and a button for people on foot. The arm clears a bus.
 - Only the pole is solid. Messages are as they were: the arm follows from the kind of figure.
 - The client draws the lit lenses once more with a material that needs no light, within 400 m.
+- Two small heads on the pole show people on foot a walking figure or a raised hand: one those
+  who cross the road the light stands on, one those who cross the road beside it. The figure is
+  shown while the cars they cross have red for 10 s or more yet. Two more colours of the figure
+  say so, which an older client takes for red and for green.
 - Paving goes on under the road where a street's pavement ends at one that crosses aslant, so
   that no bare earth is left in the corner.
 
 ## Consequences
 
 - A truck higher than 4.5 m would pass through the head on the arm.
-- Heads for people on foot, and arrows for turns, are not drawn.
+- Arrows for turns are not drawn, and the hand does not blink before it stays.
