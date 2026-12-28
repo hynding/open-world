@@ -113,6 +113,9 @@ const GOODS_KEPT: f64 = 1.3;
 /// How far in from its door the lamp of a shop's room hangs, and how far
 /// under the ceiling, in metres.
 const ROOM_LAMP_IN_M: f64 = 2.4;
+/// How far out from the door of a shop the light of its windows comes from, and how far over
+/// its floor, in metres.
+const BEFORE_WINDOWS_M: (f64, f64) = (1.5, 1.7);
 const ROOM_LAMP_UNDER_CEILING_M: f64 = 0.45;
 /// Farther than this from its lamp nobody is taken to be in a room, in
 /// metres.
@@ -505,6 +508,8 @@ struct Room {
     floor_m: f64,
     /// Where its lamp is, in Earth-centred metres.
     lamp: DVec3,
+    /// Where the light that falls out of its windows comes from, in the same.
+    before: DVec3,
 }
 
 impl Room {
@@ -513,7 +518,12 @@ impl Room {
         Self {
             building,
             floor_m: f64::from(door.floor_m),
-            lamp: room_lamp(door),
+            lamp: from_door(
+                door,
+                ROOM_LAMP_IN_M,
+                ROOM_HEIGHT_M - ROOM_LAMP_UNDER_CEILING_M,
+            ),
+            before: from_door(door, -BEFORE_WINDOWS_M.0, BEFORE_WINDOWS_M.1),
         }
     }
 
@@ -540,18 +550,18 @@ impl Room {
     }
 }
 
-/// Where the lamp of the room behind a door is, in Earth-centred metres:
-/// under the ceiling, a little way in.
-fn room_lamp(door: &Door) -> DVec3 {
+/// The place so far in from a door and so far over its floor, in metres, in Earth-centred
+/// metres.
+fn from_door(door: &Door, in_m: f64, up_m: f64) -> DVec3 {
     let frame = LocalFrame::at(Geodetic::from_degrees(
         door.point.latitude_deg,
         door.point.longitude_deg,
         f64::from(door.floor_m),
     ));
     frame.to_world(DVec3::new(
-        door.inward_rad.sin() * ROOM_LAMP_IN_M,
-        ROOM_HEIGHT_M - ROOM_LAMP_UNDER_CEILING_M,
-        -door.inward_rad.cos() * ROOM_LAMP_IN_M,
+        door.inward_rad.sin() * in_m,
+        up_m,
+        -door.inward_rad.cos() * in_m,
     ))
 }
 
@@ -1714,6 +1724,21 @@ impl BuiltLayer {
         near.into_iter().map(|(_, lamp)| lamp).collect()
     }
 
+    /// Where the light that falls out of the windows of the shops nearest `eye` comes from, at
+    /// most `most` of them and none farther than `within_m` metres, nearest first, as places in
+    /// Earth-centred metres.
+    pub(crate) fn shops_shine_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+        let held = self.tiles.held().filter(|(_, _, shown)| *shown);
+        let mut near: Vec<(f64, DVec3)> = held
+            .flat_map(|(_, drawn, _)| &drawn.rooms)
+            .map(|room| (room.before.distance(eye), room.before))
+            .filter(|(away_m, _)| *away_m < within_m)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(most);
+        near.into_iter().map(|(_, at)| at).collect()
+    }
+
     /// The fronts of the houses that are drawn.
     pub(crate) fn house_fronts(&self) -> impl Iterator<Item = HouseFront> {
         self.tiles
@@ -2249,6 +2274,10 @@ mod tests {
         assert!(has(0.0, 0.0) && has(-2.0, 0.0));
         assert!(!has(1.0, 0.0) && !has(-3.0, 0.0) && !has(0.0, 0.01));
         assert!((place.height_m - 12.55).abs() < 0.01, "{}", place.height_m);
+        // Its windows shine on the pavement, outside its walls.
+        let before = Geodetic::from_ecef(room.before);
+        assert!(!room.has(&tile.buildings, &before));
+        assert!((3.0..5.0).contains(&room.before.distance(room.lamp)));
         let outline: Vec<(f64, f64)> = tile.buildings[2]
             .footprint
             .iter()
