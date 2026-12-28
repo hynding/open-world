@@ -520,6 +520,8 @@ pub(crate) struct LaidPoint {
     /// keeps its width.
     pub(crate) left: Plan,
     pub(crate) height_m: f64,
+    /// How much the surface rises to the left, as metres up for each metre across.
+    pub(crate) lean: f64,
 }
 
 /// The sharpest a strip is widened at a bend, as a multiple of its width.
@@ -529,7 +531,7 @@ impl Laid {
     pub(crate) fn new(road: &Road, line: &[Plan]) -> Self {
         let mut alongs = Vec::with_capacity(line.len());
         let mut points: Vec<LaidPoint> = Vec::with_capacity(line.len());
-        for (at, point) in line.iter().zip(&road.points) {
+        for (index, (at, point)) in line.iter().zip(&road.points).enumerate() {
             let along_m = match points.last() {
                 Some(last) => {
                     let step_m = (at.0 - last.at.0).hypot(at.1 - last.at.1);
@@ -547,6 +549,7 @@ impl Laid {
                 at: *at,
                 left: (0.0, 0.0),
                 height_m: f64::from(point.height_m),
+                lean: f64::from(road.leans.get(index).copied().unwrap_or(0.0)),
             });
         }
         let ways: Vec<Plan> = points
@@ -599,6 +602,7 @@ impl Laid {
             at: (mix(a.at.0, b.at.0), mix(a.at.1, b.at.1)),
             left: (mix(a.left.0, b.left.0), mix(a.left.1, b.left.1)),
             height_m: mix(a.height_m, b.height_m),
+            lean: mix(a.lean, b.lean),
         })
     }
 
@@ -1203,7 +1207,7 @@ fn lay_strip(
         let edge = |out_m: f64, height_m: f64| {
             let east = point.at.0 + point.left.0 * out_m;
             let north = point.at.1 + point.left.1 * out_m;
-            world((east, north), height_m)
+            world((east, north), height_m + point.lean * out_m)
         };
         let mut corner = |out_m: f64, height_m: f64| {
             let vertex = mesh.vertex(edge(out_m, height_m), up, color)?;
@@ -1505,6 +1509,38 @@ mod tests {
             .collect();
         // Two strips instead of one on that side, and a corner at each side of the street.
         assert!(paved(&tile) >= paved(&without) + 12);
+    }
+
+    #[test]
+    fn a_footpath_on_a_slope_leans_with_it() {
+        let mut tile = street();
+        tile.buildings.clear();
+        tile.trees.clear();
+        tile.roads.truncate(1);
+        tile.roads[0].kind = RoadKind::Path;
+        let heights = |tile: &BuiltTile| -> (f64, f64) {
+            let mesh = streets_mesh(tile, &[]);
+            let up = tile.id.bounds().center().up().as_vec3();
+            let along = mesh.positions.iter().map(|at| {
+                let at = Vec3::new(at[0], at[1], at[2]);
+                f64::from(at.dot(up))
+            });
+            along.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), up_m| {
+                (low.min(up_m), high.max(up_m))
+            })
+        };
+        let level = heights(&tile);
+        tile.roads[0].leans = vec![0.2; tile.roads[0].points.len()];
+        let aslant = heights(&tile);
+        let rises_m = f64::from(tile.roads[0].width_m) * 0.1;
+        assert!(
+            (aslant.1 - level.1 - rises_m).abs() < 0.05,
+            "{level:?} {aslant:?}"
+        );
+        assert!(
+            (level.0 - aslant.0 - rises_m).abs() < 0.05,
+            "{level:?} {aslant:?}"
+        );
     }
 
     #[test]

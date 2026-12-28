@@ -17,7 +17,7 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 15;
 /// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses,
 /// versions before 12 no docks or boats, versions before 13 no running
 /// tracks or cemeteries, versions before 14 no flagpoles, and versions before 15 no bollards,
-/// vending machines, information boards or picnic tables.
+/// vending machines, information boards or picnic tables, and do not say how footpaths lean.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -184,7 +184,19 @@ pub struct Road {
     /// The parts of it that are on bridges, each by the places of its first
     /// and its last point in the centre line, in order.
     pub bridges: Vec<(u16, u16)>,
+    /// How much the surface rises to its left at each point of the centre line, as metres up
+    /// for each metre across. Empty for one that is level from side to side, as all are but
+    /// footpaths on a slope.
+    pub leans: Vec<f32>,
 }
+
+/// The steps in which a lean is kept, and the most there is either way, as metres up for each
+/// metre across.
+const LEAN_STEP: f32 = 0.01;
+/// The bit that says of a road that how it leans at each of its points follows.
+const LEANS: u8 = 2;
+/// The steepest a road leans, as metres up for each metre across.
+pub const LEANS_MOST: f32 = 1.0;
 
 /// The narrowest a lane of a main road is, in metres.
 const LANE_LEAST_M: f64 = 3.0;
@@ -926,16 +938,23 @@ impl BuiltTile {
         // need it.
         let further = self.roads.iter().enumerate();
         let further: Vec<(usize, &Road)> = further
-            .filter(|(_, road)| road.one_way || !road.bridges.is_empty())
+            .filter(|(_, road)| road.one_way || !road.bridges.is_empty() || !road.leans.is_empty())
             .collect();
         w.varint(further.len() as u64);
         for (index, road) in further {
             w.varint(index as u64);
-            w.u8(u8::from(road.one_way));
+            let leans = !road.leans.is_empty();
+            w.u8(u8::from(road.one_way) | if leans { LEANS } else { 0 });
             w.varint(road.bridges.len() as u64);
             for (first, last) in &road.bridges {
                 w.varint(u64::from(*first));
                 w.varint(u64::from(*last));
+            }
+            for point in 0..if leans { road.points.len() } else { 0 } {
+                let lean = road.leans.get(point).copied().unwrap_or(0.0);
+                let lean = if lean.is_finite() { lean } else { 0.0 };
+                let steps = lean.clamp(-LEANS_MOST, LEANS_MOST) / LEAN_STEP;
+                w.u8((steps.round() as i8).cast_unsigned());
             }
         }
 
@@ -1139,7 +1158,8 @@ impl BuiltTile {
             for _ in 0..r.count(3)? {
                 let index = usize::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
                 let road = roads.get_mut(index).ok_or(BuiltTileError::BadRoad)?;
-                road.one_way = r.u8()? & 1 != 0;
+                let says = r.u8()?;
+                road.one_way = says & 1 != 0;
                 for _ in 0..r.count(2)? {
                     let first = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
                     let last = u16::try_from(r.varint()?).map_err(|_| BuiltTileError::BadRoad)?;
@@ -1147,6 +1167,13 @@ impl BuiltTile {
                         return Err(BuiltTileError::BadRoad);
                     }
                     road.bridges.push((first, last));
+                }
+                // Before version 15 nothing but the first bit was written.
+                if says & LEANS != 0 {
+                    for _ in 0..road.points.len() {
+                        let steps = r.u8()?.cast_signed();
+                        road.leans.push(f32::from(steps) * LEAN_STEP);
+                    }
                 }
             }
         }
@@ -1462,7 +1489,7 @@ pub(crate) mod tests {
         // poles and wires, and says 1 where version 15 says 15.
         assert_eq!(bytes[4], 15);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
+        assert_eq!(bytes.split_off(bytes.len() - 9), [0; 9]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
@@ -1492,7 +1519,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 3;
-        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
+        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.roads[0].one_way && back.standing.is_empty());
     }
@@ -1517,6 +1544,13 @@ pub(crate) mod tests {
         assert!(back.roads[1].one_way);
         assert_eq!(back.roads[1].bridges, [(0, 1), (1, 2)]);
         assert!(back.roads[1].is_bridge(1) && !back.roads[1].is_bridge(2));
+        // How it leans is kept to a hundredth, and only for one that does.
+        tile.roads[1].leans = vec![0.254, -0.1, 7.0];
+        let back = BuiltTile::decode(&tile.encode()).unwrap();
+        assert!(back.roads[0].leans.is_empty());
+        let apart = |(a, b): (&f32, f32)| (a - b).abs();
+        let leans = back.roads[1].leans.iter().zip([0.25, -0.1, 1.0]);
+        assert!(leans.map(apart).all(|apart| apart < 1e-4), "{back:?}");
         // A bridge to a point the road does not have is refused.
         tile.roads[1].bridges = vec![(1, 3)];
         assert_eq!(

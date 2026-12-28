@@ -92,7 +92,7 @@ pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
-    Crossroads, GeoPoint, Label, LabelKind, PavedArea, PavedKind, Place, Pole, PoleKind, Purpose,
-    Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
+    Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
+    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 pub use works::begin_sites;
