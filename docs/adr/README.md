@@ -246,3 +246,4 @@ core crate, and any exception to the engineering standards.
 | [0289](0289-the-brush-covers-the-hills.md) | Ground under brush is drawn without the shade in its picture, and shrubs are clumps that cover more of it |
 | [0290](0290-people-drink-in-the-street.md) | Fountains give breath back, machines sell water, and parks have tables; built tiles are format 15 |
 | [0291](0291-footpaths-lean-with-the-ground.md) | A footpath on a slope leans with it, kept in the built tile for each point |
+| [0292](0292-people-further-off-are-plainer.md) | People are drawn at three finenesses by how far off they are, made from the finest through a grid |

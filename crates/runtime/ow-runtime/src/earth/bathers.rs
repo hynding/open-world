@@ -6,7 +6,7 @@
 //! alone: nothing runs into them, and nobody can be hurt.
 
 use crate::ClientPorts;
-use crate::body::{Looks, Pose, body_mesh};
+use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::earth::built::BuiltLayer;
 use crate::earth::kelp::{Drawn, GroundM, erase, square_rng};
 use crate::earth::lawn::Covers;
@@ -324,7 +324,8 @@ fn push_person(
     let looks = Looks::of(seed).for_the_beach();
     let shirt = CLOTHS[(seed >> 8) as usize % CLOTHS.len()];
     let begins = mesh.positions.len();
-    body_mesh(mesh, tall_m, 0.0, shirt, looks, pose);
+    let fineness = Fineness::Middle;
+    body_mesh(mesh, tall_m, 0.0, (shirt, looks), pose, fineness);
     for position in mesh.positions.iter_mut().skip(begins) {
         *position = place(turned.rotate(Vec3::from_array(*position))).to_array();
     }

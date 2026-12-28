@@ -2,11 +2,13 @@
 //! it walks, runs, sits or strikes, and the ones near enough to be drawn
 //! limb by limb.
 
+mod coarse;
 mod form;
 mod mesh;
 mod people;
 mod pose;
 
+pub(crate) use coarse::Fineness;
 pub(crate) use mesh::{Cloth, Looks, Part, body_mesh, head_mesh, limb_mesh, torso_mesh};
 pub(crate) use people::{Body, People};
 pub(crate) use pose::{Joint, Mount, Pose, hand_of, sits_lower_m, sleeve_ends};

@@ -1,7 +1,7 @@
 //! Turning snapshots into a drawn scene.
 
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M};
-use crate::body::{Body, Looks, Mount, People};
+use crate::body::{Body, Fineness, Looks, Mount, People};
 use crate::breaker_mesh::breaker_mesh;
 use crate::carried::{placed_on, torch_light};
 use crate::helicopter_mesh::{hub, rotor_mesh};
@@ -48,6 +48,8 @@ const FASTEST_HORSE_M_S: f32 = 20.0;
 
 struct Drawn {
     instance: InstanceHandle,
+    /// What its mesh is of.
+    shape: Shape,
     appearance: Appearance,
     /// Whether it is a person under an umbrella.
     is_under_umbrella: bool,
@@ -75,6 +77,8 @@ enum Shape {
         key: [u32; 8],
         /// The looks of a person. Nothing else has any.
         looks: Option<Looks>,
+        /// How fine a person is drawn. Everything else is drawn whole.
+        fineness: Fineness,
         /// How knocked in a car is.
         dents: Dents,
     },
@@ -87,6 +91,21 @@ enum Shape {
     Rig(u32),
     /// A part of the leg of a horse, by the bits of the colour of its coat.
     Leg(LegPart, [u32; 4]),
+}
+
+impl Shape {
+    /// How fine it is drawn.
+    fn fineness(&self) -> Fineness {
+        match self {
+            Self::Figure { fineness, .. } => *fineness,
+            _ => Fineness::Whole,
+        }
+    }
+
+    /// Whether it is of a person, who hardly looks like another.
+    fn is_worn(&self) -> bool {
+        matches!(self, Self::Figure { looks: Some(_), .. })
+    }
 }
 
 /// The colour of the material figures share; their own colours are per vertex.
@@ -152,6 +171,9 @@ impl Drawn {
 pub struct Presenter {
     drawn: BTreeMap<NetId, Drawn>,
     meshes: HashMap<Shape, MeshHandle>,
+    /// How many people in one piece are drawn with each mesh of one. Those that nobody is drawn
+    /// with go.
+    worn: HashMap<Shape, usize>,
     materials: HashMap<[u32; 4], MaterialHandle>,
     /// Where the wind comes from, in radians clockwise from north.
     wind_from_rad: f64,
@@ -248,7 +270,11 @@ impl Presenter {
         let data = match (shape, appearance) {
             (
                 Shape::Figure {
-                    kind, looks, dents, ..
+                    kind,
+                    looks,
+                    fineness,
+                    dents,
+                    ..
                 },
                 Appearance::Figure {
                     size,
@@ -258,7 +284,8 @@ impl Presenter {
                 },
             ) => {
                 let looks = looks.unwrap_or(Looks::of(0));
-                figure_mesh_of(kind, *size, *color, *ground_drop, looks, dents)
+                let of = (looks, fineness);
+                figure_mesh_of(kind, *size, *color, *ground_drop, of, dents)
             }
             (Shape::Breaker(steps), _) => {
                 let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
@@ -292,6 +319,7 @@ impl Presenter {
     fn look(
         entity: &ReplicatedEntity,
         umbrella: bool,
+        fineness: Fineness,
         snapshot: &Snapshot,
     ) -> Option<(Shape, Vec3, [f32; 4])> {
         match &entity.appearance {
@@ -331,12 +359,13 @@ impl Presenter {
                     *ground_drop,
                 ]
                 .map(f32::to_bits);
+                let looks = looks_of(entity, *kind, snapshot);
                 Some((
                     Shape::Figure {
                         kind: *kind,
                         key,
-                        looks: looks_of(entity, *kind, snapshot)
-                            .map(|looks| looks.under_umbrella(umbrella)),
+                        looks: looks.map(|looks| looks.under_umbrella(umbrella)),
+                        fineness: looks.map_or(Fineness::Whole, |_| fineness),
                         dents: *dents,
                     },
                     Vec3::ONE,
@@ -555,8 +584,26 @@ impl Presenter {
                 for (part, _) in drawn.parts {
                     render.despawn_instance(part)?;
                 }
-                render.despawn_instance(drawn.instance)
+                render.despawn_instance(drawn.instance)?;
+                self.take_off(drawn.shape, render)
             }
+            None => Ok(()),
+        }
+    }
+
+    /// Lets go of the mesh of a person if nobody else is drawn with it. People are too many,
+    /// and too unlike each other, to keep them all.
+    fn take_off(&mut self, shape: Shape, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        let Some(wearers) = self.worn.get_mut(&shape) else {
+            return Ok(());
+        };
+        *wearers = wearers.saturating_sub(1);
+        if *wearers > 0 {
+            return Ok(());
+        }
+        self.worn.remove(&shape);
+        match self.meshes.remove(&shape) {
+            Some(mesh) => render.destroy_mesh(mesh),
             None => Ok(()),
         }
     }
@@ -603,7 +650,13 @@ impl Presenter {
             if self.walks(entity, (holds, umbrella), &mounts, render)? {
                 continue;
             }
-            let Some((shape, size, color)) = Self::look(entity, umbrella, snapshot) else {
+            let was = self
+                .drawn
+                .get(&entity.id)
+                .map(|drawn| drawn.shape.fineness());
+            let fineness = self.people.fineness(entity.transform.translation, was);
+            let look = Self::look(entity, umbrella, fineness, snapshot);
+            let Some((shape, size, color)) = look else {
                 self.remove(entity.id, render)?;
                 continue;
             };
@@ -614,6 +667,7 @@ impl Presenter {
             if let Some(drawn) = self.drawn.get_mut(&entity.id)
                 && drawn.appearance == entity.appearance
                 && drawn.is_under_umbrella == umbrella
+                && drawn.shape.fineness() == shape.fineness()
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
@@ -632,10 +686,14 @@ impl Presenter {
             let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
             let instance = render.spawn_instance(InstanceDesc::new(mesh, material, transform))?;
+            if shape.is_worn() {
+                *self.worn.entry(shape).or_default() += 1;
+            }
             self.drawn.insert(
                 entity.id,
                 Drawn {
                     instance,
+                    shape,
                     appearance: entity.appearance.clone(),
                     is_under_umbrella: umbrella,
                     light: None,

@@ -1,5 +1,6 @@
 //! The people near enough to see walk, drawn limb by limb.
 
+use super::coarse::Fineness;
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
 use super::pose::{Frames, Mount, PEDALS_TURN_M, Pose, STROKES_M, stride_m};
 use ow_built::Escalator;
@@ -59,6 +60,7 @@ pub(crate) struct Body {
 
 struct Drawn {
     parts: Vec<InstanceHandle>,
+    fineness: Fineness,
     body: Body,
     pose: Pose,
     /// How they stood when they last changed how they hold themselves, and
@@ -75,7 +77,7 @@ struct Drawn {
 #[derive(Default)]
 pub(crate) struct People {
     drawn: BTreeMap<NetId, Drawn>,
-    meshes: HashMap<Part, MeshHandle>,
+    meshes: HashMap<(Part, Fineness), MeshHandle>,
     /// Where they are looked at from. Nobody is near while nobody looks.
     eye: Option<DVec3>,
     /// How long this frame is, in seconds.
@@ -121,6 +123,11 @@ impl People {
         (known || self.drawn.len() < PEOPLE_AT_MOST) && eye.distance(at) < reach_m
     }
 
+    /// How fine to draw somebody at a place in one piece who was drawn as fine as `was`.
+    pub(crate) fn fineness(&self, at: DVec3, was: Option<Fineness>) -> Fineness {
+        Fineness::seen(self.eye, at, was)
+    }
+
     /// How many are drawn limb by limb.
     pub(crate) fn count(&self) -> usize {
         self.drawn.len()
@@ -160,18 +167,26 @@ impl People {
             .dressed_in(body.shirt);
         let holds = |body: &Body| (plays(body), body.kind == StandIn::Filming, body.umbrella);
         let wears = |body: &Body| (body.shirt, body.mount.is_some(), holds(body));
-        let dressed = self.drawn.get(&id).map(|drawn| wears(&drawn.body));
-        if dressed.is_some_and(|dressed| dressed != wears(&body)) {
-            // Another shirt is another material, and a helmet, a guitar or an umbrella another part: they are
-            // drawn afresh, in the pose they were in.
+        let was = self.drawn.get(&id).map(|drawn| drawn.fineness);
+        let fineness = Fineness::seen(self.eye, body.at.translation, was);
+        let dressed = self
+            .drawn
+            .get(&id)
+            .map(|drawn| (wears(&drawn.body), drawn.fineness));
+        if dressed.is_some_and(|dressed| dressed != (wears(&body), fineness)) {
+            // Another shirt is another material, a helmet, a guitar or an umbrella another
+            // part, and whoever comes near has finer ones: they are drawn afresh, in the pose
+            // they were in.
             let Some(mut drawn) = self.drawn.remove(&id) else {
                 return Ok(());
             };
             for part in drawn.parts.drain(..) {
                 render.despawn_instance(part)?;
             }
-            drawn.parts = self.spawn(&body, looks, &drawn.pose, render, &mut material)?;
+            drawn.parts =
+                self.spawn(&body, (looks, fineness), &drawn.pose, render, &mut material)?;
             drawn.body.shirt = body.shirt;
+            drawn.fineness = fineness;
             self.drawn.insert(id, drawn);
         }
         let dt = self.dt;
@@ -186,11 +201,12 @@ impl People {
             return Ok(());
         }
         let pose = standing(&body, 0.0, 0.0);
-        let parts = self.spawn(&body, looks, &pose, render, &mut material)?;
+        let parts = self.spawn(&body, (looks, fineness), &pose, render, &mut material)?;
         self.drawn.insert(
             id,
             Drawn {
                 parts,
+                fineness,
                 body,
                 pose,
                 left: pose,
@@ -206,18 +222,18 @@ impl People {
     fn spawn(
         &mut self,
         body: &Body,
-        looks: Looks,
+        (looks, fineness): (Looks, Fineness),
         pose: &Pose,
         render: &mut dyn RenderPort,
         material: &mut impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<Vec<InstanceHandle>, RenderError> {
         let mut parts = Vec::new();
         for ((part, _), place) in Part::all(looks).zip(places(body, looks, pose)) {
-            let mesh = match self.meshes.get(&part) {
+            let mesh = match self.meshes.get(&(part, fineness)) {
                 Some(mesh) => *mesh,
                 None => {
-                    let mesh = render.create_mesh(part.mesh())?;
-                    self.meshes.insert(part, mesh);
+                    let mesh = render.create_mesh(fineness.of(part).as_ref().clone())?;
+                    self.meshes.insert((part, fineness), mesh);
                     mesh
                 }
             };

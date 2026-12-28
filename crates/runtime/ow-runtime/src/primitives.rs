@@ -1,7 +1,9 @@
 //! Unit-sized meshes for the simple solids a snapshot can ask for.
 
 use crate::bike_mesh::push_bike;
-use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
+use crate::body::{
+    Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
+};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_open_hood, push_police_car};
 use crate::dents::knock_in;
@@ -696,8 +698,8 @@ fn push_wheel_to_steer(mesh: &mut MeshData, middle: Vec3, radius: f32, color: [f
 /// Somebody who sits with both hands before them, whose feet are on the floor at `foot`.
 fn push_driver(mesh: &mut MeshData, foot: Vec3, shirt: [f32; 4]) {
     let first = mesh.positions.len();
-    let pose = Pose::of(StandIn::Riding);
-    body_mesh(mesh, 1.74, 0.0, shirt, Looks::of(1), &pose);
+    let (of, pose) = ((shirt, Looks::of(1)), Pose::of(StandIn::Riding));
+    body_mesh(mesh, 1.74, 0.0, of, &pose, Fineness::Middle);
     for position in mesh.positions.iter_mut().skip(first) {
         *position = (Vec3::from_array(*position) + foot).to_array();
     }
@@ -889,7 +891,14 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
 /// `size` is the figure's overall width, height and length in metres and
 /// `ground_drop` how far below its origin it reaches.
 pub fn figure_mesh(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32) -> MeshData {
-    figure_mesh_of(kind, size, color, ground_drop, Looks::of(0), Dents::NONE)
+    figure_mesh_of(
+        kind,
+        size,
+        color,
+        ground_drop,
+        (Looks::of(0), Fineness::Whole),
+        Dents::NONE,
+    )
 }
 
 /// The same for a person with these looks, or a car with these dents.
@@ -898,7 +907,7 @@ pub(crate) fn figure_mesh_of(
     size: Vec3,
     color: [f32; 4],
     ground_drop: f32,
-    looks: Looks,
+    (looks, fineness): (Looks, Fineness),
     dents: Dents,
 ) -> MeshData {
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
@@ -931,7 +940,7 @@ pub(crate) fn figure_mesh_of(
             if looks.is_under_umbrella() {
                 pose = pose.under_umbrella();
             }
-            body_mesh(&mut mesh, h, floor, color, looks, &pose);
+            body_mesh(&mut mesh, h, floor, (color, looks), &pose, fineness);
         }
         StandIn::Car => {
             push_car(&mut mesh, size, floor, color, ground_drop);
@@ -997,10 +1006,17 @@ pub(crate) fn figure_mesh_of(
             // of the body, `w` the arm span. The origin is under the belly.
             let (pose, foot) = (Pose::of(kind), -l * 0.5);
             if kind == StandIn::Wingsuit {
-                let lift = body_mesh(&mut mesh, l, foot, color, looks.in_suit(), &pose);
+                let lift = body_mesh(
+                    &mut mesh,
+                    l,
+                    foot,
+                    (color, looks.in_suit()),
+                    &pose,
+                    fineness,
+                );
                 push_suit(&mut mesh, l, foot + lift, color, &pose);
             } else {
-                body_mesh(&mut mesh, l, foot, color, looks, &pose);
+                body_mesh(&mut mesh, l, foot, (color, looks), &pose, fineness);
             }
             // Tipped forward onto the belly.
             let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
@@ -1260,7 +1276,14 @@ pub(crate) fn figure_mesh_of(
             let board = (h * 0.04).max(0.05);
             push_surfboard(&mut mesh, Vec3::new(w, board, l), floor);
             let pose = Pose::of(kind);
-            body_mesh(&mut mesh, h - board, floor + board, color, looks, &pose);
+            body_mesh(
+                &mut mesh,
+                h - board,
+                floor + board,
+                (color, looks),
+                &pose,
+                fineness,
+            );
         }
         StandIn::Torso
         | StandIn::Head
@@ -1331,14 +1354,21 @@ pub(crate) fn figure_mesh_of(
                 &mut mesh,
                 h,
                 floor,
-                color,
-                looks.in_helmet(true),
+                (color, looks.in_helmet(true)),
                 &Pose::of(kind),
+                fineness,
             );
             push_canopy(&mut mesh, h, floor);
         }
         StandIn::Jetpacker => {
-            body_mesh(&mut mesh, h, floor, color, looks, &Pose::of(kind));
+            body_mesh(
+                &mut mesh,
+                h,
+                floor,
+                (color, looks),
+                &Pose::of(kind),
+                fineness,
+            );
             push_box(
                 &mut mesh,
                 Vec3::new(0.0, floor + h * 0.64, l * 0.5 + 0.11),

@@ -2,7 +2,7 @@
 //! wind with their sails set to it, and with people aboard those that are near.
 
 use crate::ClientPorts;
-use crate::body::{Looks, Pose, body_mesh};
+use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::sea::{swell_trains, waves};
 use crate::voyages::{SeaRoute, Voyage, deck_m, lies, long_m, voyages, wide_m};
 use ow_built::boat_under_way;
@@ -92,7 +92,8 @@ fn mesh_of(look: Look, has_people: bool) -> MeshData {
             let first = mesh.positions.len();
             let looks = Looks::of(number * 11 + who);
             let shirt = SHIRTS[((number + who) % SHIRTS.len() as u64) as usize];
-            body_mesh(&mut mesh, 1.74, 0.0, shirt, looks, &Pose::standing());
+            let (of, pose) = ((shirt, looks), Pose::standing());
+            body_mesh(&mut mesh, 1.74, 0.0, of, &pose, Fineness::Middle);
             let moved = Vec3::new(right_m, deck_m, back * long_m as f32);
             for position in mesh.positions.iter_mut().skip(first) {
                 *position = (Vec3::from_array(*position) + moved).to_array();

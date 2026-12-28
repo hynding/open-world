@@ -5,6 +5,7 @@
 //! theirs along -Y, and the body and the head stand on theirs. Parts are
 //! white where the material gives the colour, so that people share them.
 
+use super::coarse::Fineness;
 use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of, shade, smooth};
 use super::pose::{Frames, Joint, Pose};
 use crate::primitives::push_box;
@@ -327,6 +328,20 @@ impl Part {
             Self::Guitar | Self::Phone | Self::Shades => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
         }
+    }
+
+    /// Whether it is a head or close round one.
+    pub(crate) fn is_on_head(self) -> bool {
+        matches!(
+            self,
+            Self::Head
+                | Self::Hair
+                | Self::LongHair
+                | Self::Helmet
+                | Self::Cap
+                | Self::Shades
+                | Self::Beard
+        )
     }
 
     /// What someone is made of: each part and the joint it hangs on.
@@ -1295,9 +1310,9 @@ pub(crate) fn body_mesh(
     mesh: &mut MeshData,
     height_m: f32,
     floor: f32,
-    shirt: [f32; 4],
-    looks: Looks,
+    (shirt, looks): ([f32; 4], Looks),
     pose: &Pose,
+    fineness: Fineness,
 ) -> f32 {
     let begins = mesh.positions.len();
     let looks = looks.dressed_in(shirt);
@@ -1309,7 +1324,7 @@ pub(crate) fn body_mesh(
         let color = looks.color(part.cloth(), shirt);
         add(
             mesh,
-            &part.mesh(),
+            &fineness.of(part),
             (from, turned),
             Vec3::splat(scale),
             color,
