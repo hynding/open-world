@@ -101,6 +101,8 @@ pub enum Recipe {
     /// Being under water.
     Underwater,
 
+    /// One stroke of a church's bell.
+    Bell,
     /// A town from some way off.
     City,
     /// Crickets at night.
@@ -208,7 +210,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 81] = [
+        const PLAIN: [Recipe; 82] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -254,6 +256,7 @@ impl Recipe {
             Surf,
             Brook,
             Underwater,
+            Bell,
             City,
             Crickets,
             Frogs,
@@ -393,6 +396,7 @@ impl Recipe {
             Brook => 52.0,
             Underwater => 56.0,
 
+            Bell => 112.0,
             City => 50.0,
             Crickets => 44.0,
             Frogs => 52.0,
@@ -555,6 +559,7 @@ impl Recipe {
             Brook => like((4.0, 12.0), (500.0, 2_500.0), (0.02, 0.9)),
             Underwater => like((4.0, 20.0), (60.0, 500.0), (0.0, 0.2)),
 
+            Bell => pitched((3.0, 9.0), (250.0, 1_600.0), (150.0, 900.0), (0.0, 0.1)),
             City => like((8.0, 30.0), (90.0, 700.0), (0.0, 0.3)),
             Rattle => like((1.0, 6.0), (4_000.0, 11_000.0), (0.3, 1.0)),
             Frogs => like((2.0, 10.0), (900.0, 3_200.0), (0.0, 0.5)),
@@ -665,6 +670,7 @@ impl Recipe {
         Some(match self {
             Horn | BusHorn => "horn",
             Siren => "a siren",
+            Bell => "a church bell",
             Skid => "tyres screeching",
             ThunderNear | ThunderFar => "thunder",
             Blast => "an explosion",

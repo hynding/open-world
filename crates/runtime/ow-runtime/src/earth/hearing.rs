@@ -23,6 +23,8 @@ const BLOCKS_WITHIN_M: f64 = 140.0;
 /// How far off buildings are counted to say how much of a town this is, in
 /// metres, and what share of the ground they cover in the middle of one.
 const TOWN_WITHIN_M: f64 = 450.0;
+/// How far off the bells of churches are listened for, in metres.
+const BELLS_WITHIN_M: f64 = 1_400.0;
 const TOWN_COVER: f64 = 0.28;
 /// How far off the middle of a landmark may be for its rooms to be minded,
 /// in metres.
@@ -310,6 +312,7 @@ impl Surroundings {
             shut: Shut::Out,
             creek: None,
             fountains: Vec::new(),
+            bells: built.map_or_else(Vec::new, |built| built.bells_near(world, BELLS_WITHIN_M)),
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
             shore,
             sea_m,

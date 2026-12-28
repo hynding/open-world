@@ -37,6 +37,41 @@ pub(super) fn lift() -> Tape {
     out
 }
 
+pub(super) fn bell() -> Tape {
+    // The partials a bell is tuned to: its hum an octave under what one hears it as, the minor
+    // third that makes it sound like a bell, the fifth, the octave and those over it. The higher
+    // they are the sooner they die away, and each is two that beat, for no bell is quite round.
+    let seconds = 7.0;
+    let heard_hz = 311.0;
+    let partials = [
+        (0.5, 3.4, 0.55),
+        (1.0, 2.2, 0.8),
+        (1.19, 1.7, 0.75),
+        (1.5, 1.1, 0.35),
+        (2.0, 1.2, 1.0),
+        (2.51, 0.7, 0.4),
+        (3.01, 0.55, 0.45),
+        (4.1, 0.32, 0.35),
+        (5.4, 0.18, 0.22),
+    ];
+    let modes: Vec<_> = partials
+        .iter()
+        .flat_map(|(times, dies_s, loud)| {
+            let hz = heard_hz * times;
+            [(hz, *dies_s, *loud), (hz * 1.0021, *dies_s, *loud * 0.5)]
+        })
+        .collect();
+    Tape::ring(seconds, &modes)
+        .with(
+            // The clapper.
+            &Tape::noise(seconds, 1_015)
+                .band(1_900.0, 0.8)
+                .struck(0.001, 0.012),
+            0.5,
+        )
+        .shaped(|t| ((seconds - t) / 0.8).min(1.0))
+}
+
 pub(super) fn coaster() -> Tape {
     // Wheels on steel tube, and the steel answering.
     let seconds = 3.0;

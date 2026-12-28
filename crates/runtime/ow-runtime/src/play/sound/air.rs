@@ -58,6 +58,15 @@ const MOST_FIRES: usize = 4;
 const CREEK_STAGE_DB: f32 = 5.0;
 /// How much louder a fountain is than a creek at its lowest, in decibels.
 const FOUNTAIN_DB: f32 = 9.0;
+/// The hours that the bells of churches strike, from the first to the last of a day, and how
+/// long after one stroke the next comes, in seconds.
+const STRIKES_FROM_TO_H: (f64, f64) = (8.0, 20.0);
+const STROKE_EVERY_S: f64 = 2.4;
+/// How much later than the others each bell may begin, in seconds: no two clocks agree. And
+/// how much higher or lower it is, as a share.
+const CLOCKS_APART_S: f64 = 9.0;
+const BELLS_APART: f64 = 0.16;
+const BELL_SALT: u64 = 0x6265_6c6c;
 /// How far off fires and rides are listened for, in metres.
 const NEAR_M: f64 = 500.0;
 
@@ -73,6 +82,10 @@ pub(super) struct Air {
     before_s: Option<f64>,
     /// The fireworks there are.
     display: Display,
+    /// The hour of the day at the frame before.
+    hour: Option<f64>,
+    /// When the bells last began to strike, in seconds of play, and how often each strikes.
+    strikes: Option<(f64, u32)>,
 }
 
 /// The moment within slot `turn`, `every_s` seconds long, that a dealt-out
@@ -105,6 +118,7 @@ impl Air {
             birds(scene, since, mixer);
         }
         self.fireworks(scene, before_s, mixer);
+        self.bells(scene, before_s, mixer);
         if scene.status.shaking_m_s > 0.0 {
             let recipe = Recipe::Quake;
             let more_db = 20.0 * (scene.status.shaking_m_s / QUAKE_M_S).log10();
@@ -117,6 +131,45 @@ impl Air {
 }
 
 impl Air {
+    /// The bells of the churches about, which strike the hour by day.
+    fn bells(&mut self, scene: &SoundScene<'_>, before_s: Option<f64>, mixer: &mut Mixer) {
+        let hour = scene.hour.floor();
+        let before = self.hour.replace(scene.hour);
+        // Not when the clock is set to another hour.
+        let has_struck = before.is_some_and(|before| {
+            before < hour && scene.hour - before < 0.5 && before.floor() + 1.0 == hour
+        });
+        if has_struck && (STRIKES_FROM_TO_H.0..=STRIKES_FROM_TO_H.1).contains(&hour) {
+            let strokes = (hour as u32 + 11) % 12 + 1;
+            self.strikes = Some((scene.seconds, strokes));
+        }
+        let (Some((from_s, strokes)), Some(before_s)) = (self.strikes, before_s) else {
+            return;
+        };
+        let lasts_s = CLOCKS_APART_S + f64::from(strokes) * STROKE_EVERY_S;
+        if scene.seconds - from_s > lasts_s {
+            self.strikes = None;
+            return;
+        }
+        for bell in &scene.around.bells {
+            // Which bell it is follows from where it hangs.
+            let which = bell.x.to_bits() ^ bell.y.to_bits().rotate_left(17);
+            let mut rng = SeededRng::new(BELL_SALT).fork(which);
+            let first_s = from_s + rng.next_f64() * CLOCKS_APART_S;
+            let pitch = 1.0 + rng.range(-BELLS_APART, BELLS_APART);
+            let strikes = (0..strokes).any(|stroke| {
+                let at_s = first_s + f64::from(stroke) * STROKE_EVERY_S;
+                (before_s..scene.seconds).contains(&at_s)
+            });
+            if strikes {
+                mixer.once(Sounding {
+                    bus: AudioBus::Ambience,
+                    ..Sounding::at(Recipe::Bell, *bell).pitched(pitch as f32)
+                });
+            }
+        }
+    }
+
     /// Shells that burst since the frame before, as late as they are far.
     fn fireworks(&mut self, scene: &SoundScene<'_>, before_s: Option<f64>, mixer: &mut Mixer) {
         self.display.note(scene.status.has_fireworks, scene.seconds);

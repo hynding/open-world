@@ -8,7 +8,8 @@ use crate::entrance::{DoorIn, Streets, add_block, corners_of, doors_of};
 use crate::facade::{SHORTEST_M, clear_pane_uv};
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
-use crate::tile::{Building, BuiltTile, Purpose, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, Purpose, Roof};
+use ow_geo::Geodetic;
 
 /// How far walls go into the ground at the most level place, in metres. What stands on the
 /// ground begins under it by as much.
@@ -44,6 +45,8 @@ const BELFRY_WIDE: f64 = 0.36;
 const BELFRY_M: Plan = (1.9, 0.5);
 /// No wall of a tower is longer than this, in metres.
 const TOWER_MOST_M: f64 = 6.0;
+/// How many corners the outline of a tower has.
+const TOWER_CORNERS: usize = 4;
 const IN_BELFRY: [u8; 3] = [44, 42, 44];
 const STONE: [u8; 3] = [212, 204, 188];
 /// The colours of glass in churches, as sRGB.
@@ -408,6 +411,25 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
     }
 }
 
+/// Where the bells hang of those buildings that are the towers of churches.
+pub fn bells(buildings: &[Building]) -> impl Iterator<Item = Geodetic> {
+    let is_tower = |building: &&Building| {
+        building.purpose == Purpose::Church
+            && building.roof == Roof::Pyramid
+            && building.footprint.len() == TOWER_CORNERS
+    };
+    buildings.iter().filter(is_tower).map(|tower| {
+        let middle = |of: fn(&GeoPoint) -> f64| {
+            tower.footprint.iter().map(of).sum::<f64>() / TOWER_CORNERS as f64
+        };
+        Geodetic::from_degrees(
+            middle(|corner| corner.latitude_deg),
+            middle(|corner| corner.longitude_deg),
+            f64::from(tower.base_m + tower.height_m) - BELFRY_M.0,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +479,12 @@ mod tests {
         let mut mesh = BuiltMesh::new(&tile);
         add_own_walls(&mut mesh, &tile, &streets, &|_| 0);
         assert_eq!(mesh.triangle_count(), 4 * 2 * 3);
+        let bell = bells(&tile.buildings).next().unwrap();
+        let tower = &tile.buildings[0];
+        let top_m = f64::from(tower.base_m + tower.height_m);
+        assert!(bell.height_m < top_m && bell.height_m > top_m - 3.0);
+        assert!((bell.latitude_rad.to_degrees() - corner.latitude_deg).abs() < 4e-5);
+        tile.buildings[0].purpose = Purpose::Other;
+        assert_eq!(bells(&tile.buildings).count(), 0);
     }
 }

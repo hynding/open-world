@@ -22,6 +22,8 @@ flats' windows and a warehouse had none of the doors that lorries use.
   towers.
 - The pipeline gives a church a steep roof, and a large one a tower at a square corner of it, a
   building of its own that is solid as others are. Mobile homes have low roofs.
+- A bell hangs in each tower and strikes the hour from 8 in the morning to 8 in the evening.
+  Nothing of it is sent: every client works it out from the clock and the tiles.
 - Only what the map calls a church, chapel or cathedral gets a church's look. Of temples and
   other places of worship the map does not say enough to draw them rightly.
 

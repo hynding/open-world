@@ -19,6 +19,7 @@ struct Listener {
     fixed: Vec<FixedSound>,
     airliners: Vec<(u64, DVec3)>,
     sun_rad: f64,
+    hour: f64,
     seconds: f64,
 }
 
@@ -53,6 +54,7 @@ impl Listener {
             fixed: Vec::new(),
             airliners: Vec::new(),
             sun_rad: 1.0,
+            hour: 12.0,
             seconds: 1_000.0,
         }
     }
@@ -89,7 +91,7 @@ impl Listener {
             fireworks_from: Some(Geodetic::from_ecef(aside(500.0))),
             airliners: &self.airliners,
             sun_rad: self.sun_rad,
-            hour: 12.0,
+            hour: self.hour,
         };
         self.sound.update(&mut self.audio, &scene);
         self.noises.clear();
@@ -306,6 +308,26 @@ fn fireworks_are_heard_while_they_are_let_off() {
     listener.run(60.0);
     let times = listener.times(Recipe::Firework);
     assert!((30..90).contains(&times), "{times} in a minute");
+}
+
+#[test]
+fn a_church_strikes_the_hour_by_day_only() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.bells = vec![aside(120.0)];
+    listener.hour = 14.99;
+    listener.run(40.0);
+    assert_eq!(listener.times(Recipe::Bell), 0);
+    listener.hour = 15.0;
+    listener.run(60.0);
+    assert_eq!(listener.times(Recipe::Bell), 3);
+    // It does not strike when the clock is set, nor at night.
+    for (before, after) in [(15.0, 18.0), (22.99, 23.0)] {
+        listener.hour = before;
+        listener.run(1.0);
+        listener.hour = after;
+        listener.run(60.0);
+        assert_eq!(listener.times(Recipe::Bell), 3, "{after}");
+    }
 }
 
 #[test]

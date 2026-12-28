@@ -1999,6 +1999,18 @@ impl BuiltLayer {
         standing
     }
 
+    /// The bells in the towers of churches nearer to a place in Earth-centred metres than
+    /// `within_m`: where each hangs.
+    pub(crate) fn bells_near(&self, at: DVec3, within_m: f64) -> Vec<DVec3> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| ow_built::bells(&drawn.buildings))
+            .map(|bell| bell.to_ecef())
+            .filter(|bell| bell.distance(at) < within_m)
+            .collect()
+    }
+
     /// The roads of the tiles being drawn, for a map.
     pub fn roads(&self) -> impl Iterator<Item = &Road> {
         self.tiles

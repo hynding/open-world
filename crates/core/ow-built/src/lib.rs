@@ -68,6 +68,7 @@ pub use mesh::{
     trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use ow_math::polygon::{signed_area_m2, triangulate};
+pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
 pub use paint::{
     BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
