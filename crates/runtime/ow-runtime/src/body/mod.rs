@@ -2,6 +2,7 @@
 //! it walks, runs, sits or strikes, and the ones near enough to be drawn
 //! limb by limb.
 
+mod form;
 mod mesh;
 mod people;
 mod pose;

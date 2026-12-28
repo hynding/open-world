@@ -5,6 +5,7 @@
 //! theirs along -Y, and the body and the head stand on theirs. Parts are
 //! white where the material gives the colour, so that people share them.
 
+use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of, shade, smooth};
 use super::pose::{Frames, Joint, Pose};
 use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
@@ -26,10 +27,15 @@ pub(crate) const FOREARM_M: f32 = 0.33;
 const PALM_M: f32 = 0.05;
 
 const WHITE: [f32; 4] = [1.0; 4];
-/// What a sole, an eye and a nose are of the colour round them.
-const SHOE: [f32; 4] = [0.22, 0.2, 0.2, 1.0];
+/// What a sole, an eye and lips are of the colour round them.
+const SOLE: [f32; 4] = [0.45, 0.43, 0.42, 1.0];
+/// How thick a sole is, in metres.
+const SOLE_M: f32 = 0.022;
 const EYE: [f32; 4] = [0.08, 0.07, 0.07, 1.0];
 const EYE_WHITE: [f32; 4] = [1.6, 1.7, 1.8, 1.0];
+const IRIS: [f32; 4] = [0.2, 0.13, 0.09, 1.0];
+const LID: [f32; 4] = [0.93, 0.88, 0.86, 1.0];
+const IN_EAR: [f32; 4] = [0.75, 0.66, 0.63, 1.0];
 const BROW: [f32; 4] = [0.3, 0.26, 0.24, 1.0];
 const LIPS: [f32; 4] = [0.8, 0.55, 0.52, 1.0];
 
@@ -72,6 +78,16 @@ const TROUSERS: [[f32; 3]; 6] = [
     [0.12, 0.12, 0.13],
     [0.09, 0.1, 0.06],
 ];
+const SHOES: [[f32; 3]; 6] = [
+    [0.68, 0.67, 0.64],
+    [0.03, 0.03, 0.032],
+    [0.11, 0.06, 0.035],
+    [0.3, 0.31, 0.33],
+    [0.68, 0.67, 0.64],
+    [0.05, 0.08, 0.16],
+];
+/// The one of these that goes with a uniform.
+const BLACK_SHOES: u8 = 1;
 const UMBRELLAS: [[f32; 3]; 6] = [
     [0.02, 0.02, 0.022],
     [0.02, 0.02, 0.022],
@@ -237,6 +253,10 @@ impl Looks {
             Cloth::Skin => of(&SKINS, self.skin),
             Cloth::Hair => of(&HAIRS, self.hair),
             Cloth::Helmet => of(&HELMETS, (self.hair + self.trousers) % HELMETS.len() as u8),
+            Cloth::Shoes if self.suit || luminance(shirt) < UNIFORM_BELOW => {
+                of(&SHOES, BLACK_SHOES)
+            }
+            Cloth::Shoes => of(&SHOES, (self.skin + self.trousers * 5 + self.hair) % 6),
             Cloth::Umbrella => of(&UMBRELLAS, self.umbrella / GOES_WITHOUT_ONE_IN),
             Cloth::Trousers if self.suit || luminance(shirt) < UNIFORM_BELOW => {
                 [shirt[0] * 0.7, shirt[1] * 0.7, shirt[2] * 0.7, shirt[3]]
@@ -256,6 +276,7 @@ fn luminance(color: [f32; 4]) -> f32 {
 pub(crate) enum Cloth {
     Shirt,
     Trousers,
+    Shoes,
     Skin,
     Hair,
     Helmet,
@@ -298,7 +319,8 @@ impl Part {
     pub(crate) fn cloth(self) -> Cloth {
         match self {
             Self::Chest | Self::UpperArm | Self::Sleeve => Cloth::Shirt,
-            Self::Hips | Self::Thigh | Self::ShortLeg | Self::Shin | Self::Shoe => Cloth::Trousers,
+            Self::Hips | Self::Thigh | Self::ShortLeg | Self::Shin => Cloth::Trousers,
+            Self::Shoe => Cloth::Shoes,
             Self::Head | Self::Forearm | Self::Hand | Self::Knee | Self::BareShin => Cloth::Skin,
             Self::Hair | Self::LongHair | Self::Beard => Cloth::Hair,
             Self::Helmet | Self::Cap => Cloth::Helmet,
@@ -361,95 +383,33 @@ impl Part {
     pub(crate) fn mesh(self) -> MeshData {
         let mut mesh = MeshData::default();
         match self {
-            Self::Hips => push_tube(
+            Self::Hips => push_form(
                 &mut mesh,
+                CLOTH_FINE,
                 &[
                     (0.1, 0.0, 0.15, 0.1),
-                    (0.0, 0.004, 0.168, 0.115),
-                    (-0.07, 0.006, 0.14, 0.105),
-                    (-0.1, 0.0, 0.07, 0.06),
+                    (0.0, 0.006, 0.168, 0.118),
+                    (-0.06, 0.01, 0.158, 0.114),
+                    (-0.1, 0.004, 0.09, 0.075),
+                    (-0.115, 0.0, 0.04, 0.045),
                 ],
                 WHITE,
+                |_| PLAIN,
             ),
             Self::Chest => {
-                push_tube(
-                    &mut mesh,
-                    &[
-                        (0.6, 0.012, 0.055, 0.058),
-                        (0.57, 0.012, 0.1, 0.07),
-                        (0.545, 0.01, 0.155, 0.085),
-                        (0.51, 0.006, 0.186, 0.098),
-                        (0.44, 0.0, 0.188, 0.113),
-                        (0.35, -0.006, 0.17, 0.12),
-                        (0.2, 0.0, 0.148, 0.105),
-                        (0.06, 0.004, 0.173, 0.122),
-                        (-0.035, 0.004, 0.184, 0.132),
-                    ],
-                    WHITE,
-                );
+                push_form(&mut mesh, (24, 3), &TRUNK, WHITE, shirt_folds);
             }
             Self::Head => {
                 push_tube(
                     &mut mesh,
-                    &[(0.13, 0.0, 0.05, 0.055), (0.0, 0.01, 0.056, 0.06)],
+                    &[
+                        (0.13, 0.0, 0.05, 0.055),
+                        (0.03, 0.008, 0.053, 0.056),
+                        (-0.03, 0.012, 0.07, 0.066),
+                    ],
                     [0.9, 0.9, 0.9, 1.0],
                 );
-                push_tube_of(&mut mesh, HEAD_SIDES, &FACE, WHITE);
-                // The nose and its tip, the mouth, the eyes, the brows and the ears.
-                let nose = Vec3::new(0.0, 0.162, -0.092);
-                push_blob(&mut mesh, nose, Vec3::new(0.01, 0.03, 0.017), WHITE, |_| {
-                    1.0
-                });
-                let tip = Vec3::new(0.0, 0.144, -0.099);
-                push_blob(
-                    &mut mesh,
-                    tip,
-                    Vec3::new(0.0155, 0.01, 0.014),
-                    [0.94, 0.9, 0.9, 1.0],
-                    |_| 1.0,
-                );
-                let lips = Vec3::new(0.0, 0.113, -0.086);
-                push_blob(
-                    &mut mesh,
-                    lips,
-                    Vec3::new(0.021, 0.007, 0.008),
-                    LIPS,
-                    |_| 1.0,
-                );
-                for side in [-1.0, 1.0] {
-                    let eye = Vec3::new(side * 0.031, 0.177, -0.083);
-                    push_blob(
-                        &mut mesh,
-                        eye,
-                        Vec3::new(0.0135, 0.0085, 0.008),
-                        EYE_WHITE,
-                        |_| 1.0,
-                    );
-                    let pupil = eye + Vec3::new(-side * 0.001, 0.0, -0.0045);
-                    push_blob(
-                        &mut mesh,
-                        pupil,
-                        Vec3::new(0.006, 0.007, 0.0045),
-                        EYE,
-                        |_| 1.0,
-                    );
-                    let brow = Vec3::new(side * 0.033, 0.197, -0.085);
-                    push_blob(
-                        &mut mesh,
-                        brow,
-                        Vec3::new(0.019, 0.0035, 0.008),
-                        BROW,
-                        |_| 1.0,
-                    );
-                    let ear = Vec3::new(side * 0.076, 0.155, 0.006);
-                    push_blob(
-                        &mut mesh,
-                        ear,
-                        Vec3::new(0.009, 0.028, 0.017),
-                        WHITE,
-                        |_| 1.0,
-                    );
-                }
+                push_face(&mut mesh);
             }
             Self::Helmet => push_helmet(&mut mesh),
             Self::Hair => push_hair(&mut mesh),
@@ -466,44 +426,61 @@ impl Part {
                     WHITE,
                 );
             }
-            Self::UpperArm => push_tube(
+            Self::UpperArm => push_form(
                 &mut mesh,
+                CLOTH_FINE,
                 &[
-                    (0.044, 0.0, 0.012, 0.016),
-                    (0.036, 0.0, 0.029, 0.035),
-                    (0.016, 0.0, 0.043, 0.05),
-                    (-0.015, 0.0, 0.05, 0.057),
-                    (-0.07, 0.0, 0.049, 0.054),
-                    (-0.2, 0.0, 0.044, 0.048),
-                    (-0.25, 0.0, 0.045, 0.049),
+                    (0.022, 0.0, 0.014, 0.022),
+                    (0.014, 0.0, 0.032, 0.042),
+                    (-0.006, 0.0, 0.046, 0.054),
+                    (-0.045, 0.0, 0.052, 0.058),
+                    (-0.1, 0.0, 0.05, 0.055),
+                    (-0.2, 0.0, 0.047, 0.051),
+                    (-0.245, 0.0, 0.051, 0.054),
+                    (-0.25, 0.0, 0.048, 0.051),
                 ],
                 WHITE,
+                sleeve_folds,
             ),
-            Self::Sleeve => push_tube(
+            Self::Sleeve => push_form(
                 &mut mesh,
+                CLOTH_FINE,
                 &[
-                    (0.05, 0.0, 0.042, 0.045),
-                    (0.0, 0.0, 0.043, 0.046),
-                    (-0.08, 0.0, 0.041, 0.044),
-                    (-0.21, 0.0, 0.032, 0.035),
-                    (-0.24, 0.0, 0.034, 0.037),
+                    (0.05, 0.0, 0.043, 0.046),
+                    (0.0, 0.0, 0.045, 0.048),
+                    (-0.08, 0.0, 0.042, 0.045),
+                    (-0.21, 0.0, 0.033, 0.036),
+                    (-0.235, 0.0, 0.031, 0.035),
+                    (-0.25, 0.0, 0.03, 0.034),
                 ],
                 WHITE,
+                |place| {
+                    let cuff = if place.up_m < -0.222 { 0.86 } else { 1.0 };
+                    let (out_m, bright) = creases(place, (0.05, -0.06), 0.0022);
+                    (out_m, bright * cuff)
+                },
             ),
             Self::Hand => {
                 let wrist = [(-0.2, 0.0, 0.024, 0.027), (-0.26, 0.0, 0.021, 0.026)];
                 push_tube(&mut mesh, &wrist, WHITE);
                 push_hand(&mut mesh);
             }
-            Self::ShortLeg => push_tube(
+            Self::ShortLeg => push_form(
                 &mut mesh,
+                CLOTH_FINE,
                 &[
                     (0.04, 0.0, 0.05, 0.06),
                     (-0.03, 0.0, 0.08, 0.096),
                     (-0.15, 0.0, 0.084, 0.097),
-                    (-0.36, 0.0, 0.08, 0.09),
+                    (-0.35, 0.0, 0.083, 0.094),
+                    (-0.36, 0.0, 0.078, 0.088),
                 ],
                 WHITE,
+                |place| {
+                    let hem = if place.up_m < -0.33 { 0.85 } else { 1.0 };
+                    let (out_m, bright) = hanging(place, (-0.12, -0.36), 0.004);
+                    (out_m, bright * hem)
+                },
             ),
             Self::Knee => push_tube(
                 &mut mesh,
@@ -543,43 +520,128 @@ impl Part {
                 );
                 push_hand(&mut mesh);
             }
-            Self::Thigh => push_tube(
+            Self::Thigh => push_form(
                 &mut mesh,
+                CLOTH_FINE,
                 &[
                     (0.04, 0.0, 0.05, 0.06),
-                    (-0.03, 0.0, 0.078, 0.094),
-                    (-0.15, 0.0, 0.08, 0.092),
-                    (-0.33, 0.0, 0.063, 0.07),
-                    (-THIGH_M, -0.004, 0.058, 0.063),
-                    (-THIGH_M - 0.05, -0.004, 0.035, 0.04),
+                    (-0.03, 0.002, 0.079, 0.093),
+                    (-0.15, 0.0, 0.08, 0.091),
+                    (-0.33, -0.002, 0.064, 0.071),
+                    (-THIGH_M, -0.004, 0.0575, 0.0635),
+                    (-THIGH_M - 0.03, -0.002, 0.0555, 0.0615),
+                    (-THIGH_M - 0.05, -0.004, 0.04, 0.045),
                 ],
                 WHITE,
+                |place| {
+                    // The seam down the outer side is on both, for the legs are alike.
+                    let seam = if place.behind.abs() < 0.1 { 0.86 } else { 1.0 };
+                    let (at_hip, by_hip) = creases(place, (0.0, -0.13), 0.0026);
+                    let (at_knee, by_knee) = creases(place, (-0.42, -0.32), 0.0024);
+                    (at_hip + at_knee, by_hip * by_knee * seam)
+                },
             ),
             Self::Shoe => push_shoe(&mut mesh),
             Self::Guitar => push_guitar(&mut mesh),
             Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
-            Self::Shin => {
-                push_tube(
-                    &mut mesh,
-                    &[
-                        (0.03, -0.004, 0.045, 0.05),
-                        (0.0, 0.0, 0.057, 0.061),
-                        (-0.12, 0.012, 0.056, 0.064),
-                        (-0.3, 0.004, 0.047, 0.05),
-                        (-SHIN_M - 0.01, 0.0, 0.048, 0.052),
-                    ],
-                    WHITE,
-                );
-            }
+            Self::Shin => push_form(
+                &mut mesh,
+                CLOTH_FINE,
+                &[
+                    (0.03, -0.004, 0.04, 0.045),
+                    (0.0, 0.0, 0.0545, 0.0605),
+                    (-0.05, 0.004, 0.0565, 0.064),
+                    (-0.12, 0.012, 0.057, 0.066),
+                    (-0.3, 0.004, 0.049, 0.054),
+                    (-SHIN_M + 0.02, -0.002, 0.051, 0.058),
+                    (-SHIN_M - 0.022, -0.004, 0.054, 0.064),
+                ],
+                WHITE,
+                |place| {
+                    let seam = if place.behind.abs() < 0.1 { 0.86 } else { 1.0 };
+                    let hem = if place.up_m < -SHIN_M { 0.85 } else { 1.0 };
+                    let (at_knee, by_knee) = creases(place, (-0.04, -0.12), 0.0016);
+                    let (at_foot, by_foot) = creases(place, (-SHIN_M, -0.3), 0.0036);
+                    (at_knee + at_foot, by_knee * by_foot * seam * hem)
+                },
+            ),
         }
         mesh
     }
 }
 
+/// How many corners the rings of clothes have, and how many rings from each to the next.
+const CLOTH_FINE: (usize, usize) = (16, 3);
+
+/// The trunk in a shirt, from the collar to the hem.
+const TRUNK: [Ring; 12] = [
+    (0.6, 0.016, 0.064, 0.064),
+    (0.59, 0.016, 0.073, 0.071),
+    (0.572, 0.013, 0.106, 0.078),
+    (0.552, 0.01, 0.158, 0.088),
+    (0.525, 0.008, 0.194, 0.097),
+    (0.48, 0.004, 0.197, 0.109),
+    (0.42, 0.0, 0.184, 0.117),
+    (0.34, -0.004, 0.17, 0.12),
+    (0.2, 0.0, 0.152, 0.108),
+    (0.06, 0.004, 0.172, 0.126),
+    (-0.025, 0.004, 0.186, 0.142),
+    (-0.035, 0.004, 0.182, 0.138),
+];
+
+/// Folds round a limb where it bends, deepest at the first height and gone at the second, both
+/// in metres, and so many metres deep.
+fn creases(place: Place, (from_m, to_m): (f32, f32), deep_m: f32) -> Own {
+    let share = 1.0 - place.between(from_m, to_m);
+    // They run a little aslant, and are not as deep all the way round.
+    let turn = place.up_m * 190.0 + place.right * 1.7 + (place.turned_rad() * 2.0).sin();
+    let fold = turn.sin() * (0.65 + 0.35 * place.behind) * share;
+    (fold * deep_m, 1.0 + fold * 0.13)
+}
+
+/// Folds that hang down from the first height, where they begin, to the second, both in metres,
+/// and are so many metres deep there.
+fn hanging(place: Place, (from_m, to_m): (f32, f32), deep_m: f32) -> Own {
+    let share = place.between(from_m, to_m);
+    let turned = place.turned_rad();
+    let fold = (turned * 5.0 + place.up_m * 7.0).sin() * 0.65 + (turned * 9.0 + 1.3).sin() * 0.35;
+    (fold * share * deep_m, 1.0 + fold * share * 0.12)
+}
+
+/// The folds, the seams and the shade of a shirt on the trunk.
+fn shirt_folds(place: Place) -> Own {
+    let (out_m, bright) = hanging(place, (0.36, 0.0), 0.0065);
+    // Cloth is drawn from the shoulders towards the middle, and lies in the shade of the arms.
+    let pulled = (place.up_m * 60.0 + place.right.abs() * 9.0).sin()
+        * place.between(0.5, 0.42)
+        * place.between(0.26, 0.36)
+        * place.right.abs();
+    let armpit = place.between(0.5, 0.43) * place.between(0.2, 0.4);
+    let shaded = 1.0 - 0.3 * armpit * ((place.right.abs() - 0.75) * 4.0).clamp(0.0, 1.0);
+    let edge = if place.up_m > 0.587 {
+        (0.002, 0.84)
+    } else if place.up_m < -0.012 {
+        (0.0, 0.88)
+    } else {
+        PLAIN
+    };
+    (
+        out_m + pulled * 0.0025 + edge.0,
+        bright * (1.0 + pulled * 0.09) * shaded * edge.1,
+    )
+}
+
+/// The folds and the hem of a short sleeve.
+fn sleeve_folds(place: Place) -> Own {
+    let (out_m, bright) = hanging(place, (-0.06, -0.24), 0.0035);
+    let (at_elbow, by_elbow) = creases(place, (-0.24, -0.1), 0.0016);
+    let hem = if place.up_m < -0.225 { 0.88 } else { 1.0 };
+    (out_m + at_elbow, bright * by_elbow * hem)
+}
+
 /// The middle of a hand and half its size, from the elbow, in metres.
 const HAND: Vec3 = Vec3::new(0.0, -0.31, -0.006);
-const HAND_M: Vec3 = Vec3::new(0.02, 0.088, 0.041);
 
 /// The middle of the skull and half its size, from the neck, in metres.
 const SKULL: Vec3 = Vec3::new(0.0, 0.18, 0.0);
@@ -754,16 +816,60 @@ fn push_helmet(mesh: &mut MeshData) {
     );
 }
 
-/// A palm with its fingers, and the thumb ahead of it.
+/// Where each finger begins ahead of the middle of the hand, how long it is and how thick, from
+/// the first to the last, in metres.
+const FINGERS_M: [(f32, f32, f32); 4] = [
+    (-0.03, 0.074, 0.0092),
+    (-0.0105, 0.084, 0.0095),
+    (0.009, 0.078, 0.009),
+    (0.0265, 0.06, 0.008),
+];
+/// How high over the middle of the hand the fingers begin, in metres.
+const KNUCKLES_M: f32 = -0.004;
+
+/// A palm with four fingers, and the thumb ahead of it.
 fn push_hand(mesh: &mut MeshData) {
-    push_blob(mesh, HAND, HAND_M, WHITE, |_| 1.0);
-    let thumb = HAND + Vec3::new(0.0, 0.022, -0.04);
-    push_blob(mesh, thumb, Vec3::new(0.011, 0.042, 0.015), WHITE, |_| 1.0);
+    let knuckles_m = HAND.y + KNUCKLES_M;
+    push_form(
+        mesh,
+        (10, 2),
+        &[
+            (HAND.y + 0.075, HAND.z + 0.004, 0.02, 0.025),
+            (HAND.y + 0.045, HAND.z, 0.0195, 0.034),
+            (HAND.y + 0.015, HAND.z, 0.017, 0.0405),
+            (knuckles_m - 0.004, HAND.z, 0.0135, 0.039),
+        ],
+        WHITE,
+        |_| PLAIN,
+    );
+    for (ahead_m, long_m, thick_m) in FINGERS_M {
+        let ring = |share: f32, thick: f32| {
+            // They are a little closer together at their tips.
+            let back_m = HAND.z + ahead_m * (1.0 - 0.12 * share);
+            let thick_m = thick_m * thick;
+            (knuckles_m - long_m * share, back_m, thick_m, thick_m)
+        };
+        push_form(
+            mesh,
+            (6, 1),
+            &[
+                ring(-0.1, 0.9),
+                ring(0.2, 1.0),
+                ring(0.5, 0.94),
+                ring(0.8, 0.86),
+                ring(1.0, 0.55),
+            ],
+            WHITE,
+            |_| PLAIN,
+        );
+    }
+    let thumb = HAND + Vec3::new(0.0, 0.016, -0.041);
+    push_blob(mesh, thumb, Vec3::new(0.0105, 0.04, 0.0125), WHITE, |_| 1.0);
 }
 
 /// The skull and the jaw from the crown to the chin, as the rings of a tube: height, how far
 /// behind the neck, half the width and half the depth, in metres.
-const FACE: [(f32, f32, f32, f32); 11] = [
+const FACE: [(f32, f32, f32, f32); 13] = [
     (0.283, 0.0, 0.012, 0.014),
     (0.272, 0.0, 0.037, 0.047),
     (0.25, 0.0, 0.056, 0.071),
@@ -771,7 +877,9 @@ const FACE: [(f32, f32, f32, f32); 11] = [
     (0.19, 0.0, 0.074, 0.095),
     (0.16, -0.001, 0.073, 0.093),
     (0.135, -0.004, 0.067, 0.088),
-    (0.112, -0.01, 0.059, 0.08),
+    (0.1235, -0.0068, 0.0632, 0.0842),
+    (0.1135, -0.0098, 0.0595, 0.0805),
+    (0.1035, -0.0145, 0.0555, 0.0735),
     (0.09, -0.022, 0.049, 0.063),
     (0.073, -0.035, 0.034, 0.043),
     (0.064, -0.041, 0.016, 0.02),
@@ -808,51 +916,221 @@ fn push_shades(mesh: &mut MeshData) {
     push_blob(mesh, bridge, Vec3::new(0.013, 0.004, 0.005), SHADE, |_| 1.0);
 }
 
+/// How many corners the rings of a head have, and how many rings from each to the next.
+const FACE_FINE: (usize, usize) = (44, 4);
+/// How much closer together the corners are in the middle of the face, as a share.
+const FACE_CLOSER: f32 = 0.35;
+/// The eyes: how far out from the middle, and how high, in metres.
+const EYES_M: (f32, f32) = (0.031, 0.177);
+/// How big the ball of an eye is, from its middle, in metres.
+const EYE_M: f32 = 0.0128;
+/// How fine its lids are, and how bright their lashes are, as a share of the skin.
+const LID_FINE: (usize, usize) = (24, 24);
+const LASHES: f32 = 0.25;
+
+/// A hill as high as one in its middle that falls off by so much across and up, all in metres.
+fn hill(at: (f32, f32), middle: (f32, f32), falls: (f32, f32)) -> f32 {
+    let (across, up) = ((at.0 - middle.0) / falls.0, (at.1 - middle.1) / falls.1);
+    (-across * across - up * up).exp()
+}
+
+/// How far the features stand out at a place on the front of the face, in metres, how red it is
+/// there, from 0 to 1, and how bright.
+fn features(right_m: f32, up_m: f32) -> (f32, f32, f32) {
+    // Both halves are alike.
+    let at = (right_m.abs(), up_m);
+    let down = ((0.194 - up_m) / 0.054).clamp(0.0, 1.0);
+    let ends = eased((up_m - 0.135) / 0.008) * eased((0.204 - up_m) / 0.012);
+    let bridge = hill((at.0, 0.0), (0.0, 0.0), (0.0065 + 0.0035 * down, 1.0));
+    let nose = (0.004 + 0.0155 * down) * bridge * ends;
+    let wings = 0.007 * hill(at, (0.0105, 0.1445), (0.0055, 0.006));
+    let socket = -0.006 * hill(at, EYES_M, (0.017, 0.011));
+    let over_eyes = 0.0035 * hill(at, (0.028, 0.197), (0.02, 0.007));
+    let cheek = 0.003 * hill(at, (0.042, 0.148), (0.017, 0.016));
+    let across = 1.0 - eased((at.0 - 0.008) / 0.017);
+    // The corners of the mouth are a little higher.
+    let up_m = up_m - 5.0 * at.0 * at.0;
+    let upper = hill((0.0, up_m), (0.0, 0.1185), (1.0, 0.0036)) * across;
+    let lower = hill((0.0, up_m), (0.0, 0.1085), (1.0, 0.0042)) * across;
+    let shut = hill((at.0, up_m), (0.0, 0.1135), (0.021, 0.0019));
+    let chin = 0.005 * hill(at, (0.0, 0.082), (0.017, 0.011));
+    let under_lip = -0.0025 * hill(at, (0.0, 0.0985), (0.018, 0.005));
+    let mouth = 0.0036 * upper + 0.0044 * lower - 0.0034 * shut;
+    let out_m = nose + wings + socket + over_eyes + cheek + mouth + chin + under_lip;
+    (out_m, (upper + lower).min(1.0), 1.0 - 0.55 * shut)
+}
+
+/// The skull with its nose, mouth and chin, the eyes between their lids, the brows and the ears.
+fn push_face(mesh: &mut MeshData) {
+    // The corners are closest together in the middle of the face.
+    let turned = |corner: usize| {
+        let way = corner as f32 / FACE_FINE.0 as f32 * 2.0 - 1.0;
+        -PI * 0.5 + PI * way * (FACE_CLOSER + (1.0 - FACE_CLOSER) * way * way)
+    };
+    push_form_of(mesh, FACE_FINE, &FACE, turned, |at, place| {
+        let front = eased((-place.behind - 0.2) * 2.5);
+        let (out_m, red, bright) = features(at.x, at.y);
+        let bright = 1.0 + (bright - 1.0) * front;
+        let mut color = [bright, bright, bright, 1.0];
+        for (channel, lip) in color.iter_mut().zip(LIPS) {
+            *channel *= 1.0 + (lip - 1.0) * red * front;
+        }
+        (at - Vec3::Z * out_m * front, color)
+    });
+    for side in [-1.0, 1.0] {
+        push_eye(mesh, side);
+        push_brow(mesh, side);
+        let ear = Vec3::new(side * 0.076, 0.157, 0.008);
+        push_blob(mesh, ear, Vec3::new(0.009, 0.03, 0.018), WHITE, |_| 1.0);
+        let inner = Vec3::new(side * 0.0795, 0.16, 0.003);
+        push_blob(mesh, inner, Vec3::new(0.006, 0.017, 0.009), IN_EAR, |_| 1.0);
+    }
+}
+
+/// An eye between its lids, to the right (1) or the left (-1).
+fn push_eye(mesh: &mut MeshData, side: f32) {
+    let eye = Vec3::new(side * EYES_M.0, EYES_M.1, -0.0697);
+    let ball = Vec3::new(EYE_M, EYE_M, EYE_M);
+    push_blob(mesh, eye, ball, EYE_WHITE, |_| 1.0);
+    let ahead = eye - Vec3::Z * (EYE_M - 0.0006);
+    let iris = Vec3::new(0.0052, 0.0052, 0.0012);
+    push_blob(mesh, ahead, iris, IRIS, |_| 1.0);
+    push_blob(mesh, ahead, Vec3::new(0.0027, 0.0027, 0.0016), EYE, |_| 1.0);
+    let first_vertex = mesh.positions.len();
+    // How far a place is past the edge of the lid that it is on: they meet in the corners.
+    let past = |way: Vec3| {
+        let open = (1.0 - way.x * way.x * 1.25).max(0.0);
+        (way.y - 0.4 * open).max(-0.36 * open - way.y)
+    };
+    push_blob_of(mesh, LID_FINE, (eye, ball), LID, |way| {
+        0.86 + 0.25 * eased(past(way) / 0.12 + 0.5)
+    });
+    // The lashes of the upper one.
+    shade(mesh, first_vertex, |at| {
+        let way = (at - eye).normalize_or(Vec3::Y);
+        let edge = if way.y > 0.0 {
+            eased((0.2 - past(way)) / 0.12)
+        } else {
+            0.0
+        };
+        1.0 + (LASHES - 1.0) * edge
+    });
+}
+
+/// A brow over an eye, thinner towards its outer end, bent round the forehead.
+fn push_brow(mesh: &mut MeshData, side: f32) {
+    let first_vertex = mesh.positions.len();
+    let middle = Vec3::new(side * 0.031, 0.1955, -0.0905);
+    let size = Vec3::new(0.0185, 0.0034, 0.005);
+    push_blob(mesh, middle, size, BROW, |_| 1.0);
+    for position in mesh.positions.iter_mut().skip(first_vertex) {
+        let out = (position[0] * side - middle.x * side) / size.x;
+        position[1] = middle.y + (position[1] - middle.y) * (1.0 - 0.35 * out) - 0.003 * out * out;
+        position[2] += 0.0075 * out + 0.0025 * out * out;
+    }
+}
+
 /// A beard round the jaw that leaves the mouth free.
 fn push_beard(mesh: &mut MeshData) {
-    let jaw = Vec3::new(0.0, 0.108, -0.022);
-    push_blob_of(
-        mesh,
-        (HEAD_SIDES, HEAD_LAYERS),
-        (jaw, Vec3::new(0.062, 0.055, 0.072)),
-        WHITE,
-        |way| {
-            let mouth = way.z < -0.6 && way.y > -0.35 && way.x.abs() < 0.5;
-            let cheek = way.y > 0.45;
-            if mouth || cheek {
-                HAIR_UNDER * 0.9
-            } else {
-                1.06
-            }
-        },
-    );
+    let (first_vertex, first_index) = (mesh.positions.len(), mesh.indices.len());
+    let jaw = Vec3::new(0.0, 0.108, -0.024);
+    let size = Vec3::new(0.062, 0.057, 0.074);
+    push_blob_of(mesh, HAIR_FINE, (jaw, size), WHITE, |way| {
+        // It runs up before the ears, and round the mouth.
+        let ends = 0.78 - 0.75 * eased((-way.z - 0.1) / 0.6);
+        let cheek = eased((ends - way.y) / 0.2);
+        let mouth = hill((way.x, way.y), (0.0, 0.1), (0.42, 0.2)) * eased(-way.z * 4.0);
+        let grows = cheek * eased(1.3 - mouth * 1.6);
+        HAIR_UNDER * 0.9 + (1.07 + strand(way) * 0.015 - HAIR_UNDER * 0.9) * grows
+    });
+    smooth(mesh, first_vertex, first_index);
+    shade(mesh, first_vertex, |at| {
+        1.0 + 0.3 * strand((at - jaw).normalize_or(Vec3::Y))
+    });
+}
+
+/// How low hair grows by how far round the head it is from the brow, in radians, as the height
+/// from the middle of the skull from -1 to 1: over the forehead, ahead of the ear, round it and
+/// down to the nape.
+const HAIR_ENDS: [(f32, f32); 8] = [
+    (0.0, 0.5),
+    (0.75, 0.52),
+    (1.05, 0.3),
+    (1.22, -0.2),
+    (1.42, -0.16),
+    (1.6, 0.12),
+    (1.95, -0.12),
+    (2.3, -0.62),
+];
+
+/// How low hair grows on one side of the head.
+fn hair_ends(way: Vec3) -> f32 {
+    let round = way.x.abs().atan2(-way.z);
+    let after = HAIR_ENDS.iter().position(|end| end.0 > round);
+    let Some(after) = after.filter(|after| *after > 0) else {
+        let end = if round < 0.1 {
+            HAIR_ENDS.first()
+        } else {
+            HAIR_ENDS.last()
+        };
+        return end.map_or(0.0, |end| end.1);
+    };
+    let (from, to) = (HAIR_ENDS[after - 1], HAIR_ENDS[after]);
+    from.1 + (to.1 - from.1) * eased((round - from.0) / (to.0 - from.0))
 }
 
 fn push_hair(mesh: &mut MeshData) {
-    push_blob_of(
-        mesh,
-        (HEAD_SIDES, HEAD_LAYERS),
-        (SKULL, SKULL_M),
-        WHITE,
-        |way| {
-            let face = way.z < -0.15 && way.y < 0.55;
-            let neck = way.y < -0.45;
-            let side = way.y < -0.05 && way.z < 0.1;
-            if face || neck || side {
-                HAIR_UNDER
-            } else {
-                HAIR_OUT
-            }
-        },
-    );
+    let (first_vertex, first_index) = (mesh.positions.len(), mesh.indices.len());
+    push_blob_of(mesh, HAIR_FINE, (SKULL, SKULL_M), WHITE, |way| {
+        let grows = eased((way.y - hair_ends(way) - strand(way) * 0.03) / 0.2 + 0.5);
+        HAIR_UNDER + (HAIR_OUT + strand(way) * 0.022 - HAIR_UNDER) * grows
+    });
+    smooth(mesh, first_vertex, first_index);
+    shade(mesh, first_vertex, |at| {
+        1.05 + 0.4 * strand((at - SKULL).normalize_or(Vec3::Y))
+    });
 }
 
-/// A shoe under an ankle, flat at the bottom.
+/// How a lock of hair lies that goes one way from the middle of the skull, from -1 to 1: they
+/// all run back and down from the crown.
+fn strand(way: Vec3) -> f32 {
+    let turned = way.x.atan2(way.z + 0.2);
+    let lies = way.y * 2.1;
+    (turned * 13.0 + lies).sin() * 0.6 + (turned * 29.0 - lies * 1.7).sin() * 0.4
+}
+
+/// A shoe under an ankle, on a flat sole.
 fn push_shoe(mesh: &mut MeshData) {
-    let from = mesh.positions.len();
-    let middle = Vec3::new(0.0, -ANKLE_M + 0.045, -0.055);
-    push_blob(mesh, middle, Vec3::new(0.05, 0.062, 0.145), SHOE, |_| 1.0);
-    for position in &mut mesh.positions[from..] {
+    let sole_m = -ANKLE_M + SOLE_M;
+    push_form(
+        mesh,
+        (16, 2),
+        &[
+            (0.03, 0.004, 0.036, 0.042),
+            (0.005, 0.002, 0.042, 0.054),
+            (-0.012, -0.03, 0.045, 0.09),
+            (-0.03, -0.05, 0.047, 0.125),
+            (sole_m, -0.055, 0.049, 0.137),
+        ],
+        WHITE,
+        |place| {
+            // The laces, over the instep.
+            let is_laced = place.behind < -0.8 && (-0.035..0.0).contains(&place.up_m);
+            (0.0, if is_laced { 1.7 } else { 1.0 })
+        },
+    );
+    push_form(
+        mesh,
+        (16, 1),
+        &[
+            (sole_m + 0.002, -0.055, 0.053, 0.143),
+            (sole_m - 0.004, -0.055, 0.054, 0.145),
+            (-ANKLE_M, -0.055, 0.052, 0.142),
+        ],
+        SOLE,
+        |_| PLAIN,
+    );
+    for position in &mut mesh.positions {
         position[1] = position[1].max(-ANKLE_M);
     }
 }
@@ -861,6 +1139,8 @@ fn push_shoe(mesh: &mut MeshData) {
 /// from top to bottom.
 const SIDES: usize = 10;
 const LAYERS: usize = 7;
+/// The same of hair.
+const HAIR_FINE: (usize, usize) = (44, 24);
 /// The same of a head and what is worn close round it, which is looked at most.
 const HEAD_SIDES: usize = 16;
 const HEAD_LAYERS: usize = 12;
