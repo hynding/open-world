@@ -754,6 +754,120 @@ pub(crate) fn push_police_car(
     }
 }
 
+/// Adds the open hood of a car of a size, without the car: the dark room of the engine, what
+/// is in it and the hood over it, held up by a rod.
+pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let body = Body::of(size);
+    let stations = body.along();
+    let at = |along: f32, side: f32, up_m: f32| {
+        let (wide, high) = shares_at(&stations, along);
+        Vec3::new(
+            side * size.x * 0.5 * wide * HOOD_WIDE,
+            floor + size.y * high + up_m,
+            (along - 0.5) * size.z,
+        )
+    };
+    let (front, back) = (HOOD_FROM, body.cabin().foot.0 - HOOD_BEFORE_SCREEN);
+    let middle = (front + back) * 0.5;
+    let sides = [1.0, -1.0];
+    // The room of the engine, just over the hood that is drawn shut, with a lighter edge.
+    for (inside, up_m, paint) in [
+        (1.0, HOOD_OVER_M, shade(color, 0.6)),
+        (0.93, HOOD_OVER_M * 1.6, DARK),
+    ] {
+        let rows: Vec<Vec<Vec3>> = [front, middle, back]
+            .iter()
+            .map(|along| {
+                let along = middle + (along - middle) * inside;
+                sides
+                    .iter()
+                    .map(|side| at(along, side * inside, up_m))
+                    .collect()
+            })
+            .collect();
+        push_sheet(mesh, &rows, paint);
+    }
+    for (along, side, half, paint) in ENGINE {
+        let along = front + (back - front) * along;
+        push_box(
+            mesh,
+            at(along, side, half[1] * 0.5),
+            Vec3::from_array(half),
+            paint,
+        );
+    }
+    // The hood turns up about its back edge.
+    let (hinge, tip) = (at(back, 0.0, HOOD_OVER_M), at(front, 0.0, HOOD_OVER_M));
+    let long_m = hinge.z - tip.z;
+    let (sin, cos) = HOOD_UP_RAD.sin_cos();
+    let raised = |share: f32, side: f32, out_m: f32| {
+        let along = back + (front - back) * share;
+        let far_m = long_m * share;
+        Vec3::new(
+            at(along, side, 0.0).x,
+            hinge.y + far_m * sin - out_m * cos,
+            hinge.z - far_m * cos - out_m * sin,
+        )
+    };
+    for (out_m, paint, order) in [
+        (0.0, color, [1.0, -1.0]),
+        (HOOD_THICK_M, shade(color, 0.35), [-1.0, 1.0]),
+    ] {
+        let rows: Vec<Vec<Vec3>> = [1.0, 0.5, 0.0]
+            .iter()
+            .map(|share| {
+                let sides = order.iter();
+                sides.map(|side| raised(*share, *side, out_m)).collect()
+            })
+            .collect();
+        push_sheet(mesh, &rows, paint);
+    }
+    push_line(
+        mesh,
+        HOOD_ROD_M,
+        (
+            at(front + 0.02, 0.75, HOOD_OVER_M),
+            raised(0.8, 0.75, HOOD_THICK_M),
+        ),
+        RIM,
+    );
+}
+
+/// The half width and the height of the top of a body, as shares, so far along it.
+fn shares_at(stations: &[Station], share: f32) -> (f32, f32) {
+    let mut found = stations.last().map_or((1.0, 0.6), |last| (last.1, last.2));
+    for pair in stations.windows(2) {
+        if let [a, b] = pair
+            && (a.0..=b.0).contains(&share)
+        {
+            let part = (share - a.0) / (b.0 - a.0).max(1e-6);
+            found = (a.1 + (b.1 - a.1) * part, a.2 + (b.2 - a.2) * part);
+        }
+    }
+    found
+}
+
+/// Where a hood begins, how far before the foot of the windscreen it ends, both as shares
+/// of the length of the car, and how wide it is, as a share of the body there.
+const HOOD_FROM: f32 = 0.03;
+const HOOD_BEFORE_SCREEN: f32 = 0.012;
+const HOOD_WIDE: f32 = 0.84;
+/// How far it is opened, in radians, how thick it and the rod under it are, and how far over
+/// the shut one what is under it is drawn, in metres.
+const HOOD_UP_RAD: f32 = 0.98;
+const HOOD_THICK_M: f32 = 0.03;
+const HOOD_ROD_M: f32 = 0.014;
+const HOOD_OVER_M: f32 = 0.012;
+/// What is under a hood: how far back and to the right it is, as shares of the room there,
+/// its size in metres and its colour.
+const ENGINE: [(f32, f32, [f32; 3], [f32; 4]); 5] = [
+    (0.55, 0.05, [0.62, 0.09, 0.5], [0.16, 0.16, 0.17, 1.0]),
+    (0.55, 0.05, [0.42, 0.13, 0.22], [0.3, 0.05, 0.04, 1.0]),
+    (0.45, -0.72, [0.2, 0.12, 0.3], [0.05, 0.05, 0.06, 1.0]),
+    (0.75, 0.72, [0.22, 0.1, 0.2], [0.55, 0.56, 0.52, 1.0]),
+    (0.12, 0.0, [1.0, 0.07, 0.08], [0.09, 0.09, 0.1, 1.0]),
+];
+
 /// The glass, the posts and the roof over the body of a car.
 fn add_cabin(
     mesh: &mut MeshData,

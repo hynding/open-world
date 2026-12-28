@@ -5,9 +5,11 @@
 //! the weather, and follows whatever is ahead at a safe distance by the
 //! Intelligent Driver Model (Treiber, Hennecke and Helbing, 2000). The
 //! hour of the day says how many are out, and [`controls`] who goes first
-//! where roads meet. [`WorksRules`] say which roads have works, and [`EmergencyRules`] when an
+//! where roads meet. [`WorksRules`] say which roads have works,
+//! [`BreakdownRules`] how often a car breaks down, and [`EmergencyRules`] when an
 //! ambulance is needed. All of it is plain maths, the same on every machine.
 
+mod breakdown;
 mod driver;
 mod emergency;
 mod flow;
@@ -16,6 +18,7 @@ mod line;
 mod rails;
 mod works;
 
+pub use breakdown::BreakdownRules;
 pub use driver::{Ahead, Driver, DriverStep};
 pub use emergency::EmergencyRules;
 pub use flow::{RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor};

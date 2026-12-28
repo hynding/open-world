@@ -124,6 +124,7 @@ impl TrafficCar {
     pub(super) fn goes_nowhere(&self) -> bool {
         self.wreck_s.is_some()
             || self.halted_s > 0.0
+            || self.stands_broken()
             || self.is_riderless()
             || self.at_stop()
             || self.is_at_errand()

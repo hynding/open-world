@@ -34,15 +34,15 @@ pub use replay::{DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, Ti
 pub(crate) use server::CAR_COLOR;
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
-    BenchWatch, Blackout, BlastWatch, BrigadeWatch, BucketWatch, BurstMain, CabStop, ChargingWatch,
-    CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch, DigWatch, EquipmentWatch,
-    FishingWatch, Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS, HaulWatch, HauloutWatch,
-    HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LawWatch, LeakGas, LiftWatch,
-    MedicsWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer, PowerWatch, QuakeWatch,
-    RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch,
-    Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, ThicketWatch, TimeRules,
-    TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, WheelWatch, WildlifeWatch,
-    WorksWatch,
+    BenchWatch, Blackout, BlastWatch, BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain,
+    CabStop, ChargingWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DamageWatch,
+    DigWatch, EquipmentWatch, FishingWatch, Flood, GasWatch, GetIntoTrouble, HOST_FUNCTIONS,
+    HaulWatch, HauloutWatch, HorseWatch, HouseWatch, HydrantWatch, Ignite, KerbWatch, LawWatch,
+    LeakGas, LiftWatch, MedicsWatch, NoiseWatch, PetWatch, PlacedCourt, PlayConfig, PlayServer,
+    PowerWatch, QuakeWatch, RescueWatch, RiderWatch, RunWatch, ScooterWatch, Seek, Shake,
+    SlideWatch, Slip, SnakeWatch, Stable, StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll,
+    ThicketWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch,
+    WheelWatch, WildlifeWatch, WorksWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

@@ -3,7 +3,7 @@
 use crate::bike_mesh::push_bike;
 use crate::body::{Cloth, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh};
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_mesh::{push_car, push_police_car};
+use crate::car_mesh::{push_car, push_open_hood, push_police_car};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
@@ -802,6 +802,7 @@ pub(crate) fn figure_mesh_of(
             push_police_car(&mut mesh, size, floor, color, ground_drop);
             knock_in(&mut mesh, size, floor, dents);
         }
+        StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere => {
             push_ambulance(&mut mesh, size, floor, color)

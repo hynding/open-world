@@ -249,11 +249,13 @@ pub enum StandIn {
     /// Someone who flies in a wingsuit with their arms and legs spread, measured as a flier
     /// is.
     Wingsuit,
+    /// The open hood of a car, with what is under it, measured and placed as that car is.
+    OpenHood,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 82] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -333,6 +335,7 @@ impl StandIn {
         Self::FallingWater,
         Self::MountainLion,
         Self::Wingsuit,
+        Self::OpenHood,
         Self::RaceArch,
         Self::Filming,
     ];

@@ -138,7 +138,7 @@ pub use town::{
     StreetWatch, StrikeWatch,
 };
 use town::{Panel, Town};
-pub use traffic::{TrafficWatch, WorksWatch};
+pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
@@ -923,6 +923,7 @@ pub struct PlayServer {
     quakes: quake::Quakes,
     slides: slide::Slides,
     works: traffic::Works,
+    breakdowns: traffic::Breakdowns,
     brigade: brigade::Brigade,
     hydrants: hydrants::Hydrants,
     /// The buckets that hang under helicopters.
@@ -1117,6 +1118,7 @@ impl PlayServer {
         let mut quake_rules = ow_destruction::QuakeRules::default();
         let mut slide_rules = ow_destruction::SlideRules::default();
         let mut works_rules = ow_traffic::WorksRules::default();
+        let mut breakdown_rules = ow_traffic::BreakdownRules::default();
         let mut emergency_rules = ow_traffic::EmergencyRules::default();
         let mut haulout_rules = ow_wildlife::HauloutRules::default();
         let mut snake_rules = ow_wildlife::SnakeRules::default();
@@ -1177,6 +1179,7 @@ impl PlayServer {
             .and_then(|()| quake_rules.apply(&rules))
             .and_then(|()| slide_rules.apply(&rules))
             .and_then(|()| works_rules.apply(&rules))
+            .and_then(|()| breakdown_rules.apply(&rules))
             .and_then(|()| emergency_rules.apply(&rules))
             .and_then(|()| brigade_rules.apply(&rules))
             .and_then(|()| lift_rules.apply(&rules))
@@ -1282,6 +1285,7 @@ impl PlayServer {
             noise: noise::Hearsay::default(),
             quakes: quake::Quakes::new(quake_rules),
             works: traffic::Works::new(works_rules),
+            breakdowns: traffic::Breakdowns::new(breakdown_rules),
             slides: slide::Slides::new(slide_rules, config_at_start.weather_seed),
             pets: pet::Pets::new(dog_rules),
             fishing: fishing::Fishing::new(fishing_rules),
@@ -1371,6 +1375,7 @@ impl PlayServer {
             self.quakes.rules.rule_set(),
             self.slides.rules.rule_set(),
             self.works.rules.rule_set(),
+            self.breakdowns.rules.rule_set(),
             self.brigade.rules.rule_set(),
             self.lift_rules.rule_set(),
             self.escalator_rules.rule_set(),
@@ -2437,6 +2442,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.give_aid(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.help_driver(peer, seconds) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -2677,6 +2685,7 @@ impl PlayServer {
         } else {
             self.ride_prompt(peer)
                 .or_else(|| self.aid_prompt(player))
+                .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.town_prompt(player, hour))
@@ -3520,6 +3529,7 @@ impl ServerModule for PlayServer {
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
             self.step_fetches(dt, context);
+            self.step_breakdowns(dt, context);
             self.step_traffic(dt, context);
             self.step_kerb(dt, context);
             self.step_houses(context);

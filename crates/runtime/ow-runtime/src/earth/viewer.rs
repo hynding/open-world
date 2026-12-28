@@ -2442,7 +2442,9 @@ impl ClientModule for EarthViewer {
                 return None;
             };
             let mut crown = entity.transform.translation;
-            if kind == StandIn::Car && dents.sides()[0] == Dents::WORST {
+            if kind == StandIn::OpenHood
+                || (kind == StandIn::Car && dents.sides()[0] == Dents::WORST)
+            {
                 let bonnet = Vec3::new(0.0, size.y * BONNET.0, -size.z * BONNET.1);
                 crown += entity.transform.rotation.rotate(bonnet).as_dvec3();
                 return Some(Fire {

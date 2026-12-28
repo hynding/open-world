@@ -159,8 +159,8 @@ impl Mover {
 struct Shining {
     away_m: f64,
     brakes: bool,
-    /// Whether the turn signals of its right or left side are lit.
-    signals_right: Option<bool>,
+    /// Whether the turn signals of its left and of its right side are lit.
+    signals: [bool; 2],
     at: Transform,
     size: Vec3,
     ground_drop: f32,
@@ -262,11 +262,12 @@ impl Shining {
                 push_lamp(mesh, (lamp - eye).as_vec3(), ahead, color, (lamp_m, glow_m));
             }
         }
-        let Some(to_right) = self.signals_right else {
-            return;
-        };
-        let side = if to_right { 1.0 } else { -1.0 };
-        for (beside, end) in [(self.lamps.head, -1.0), (self.lamps.tail, 1.0)] {
+        let lit = [-1.0, 1.0].into_iter().zip(self.signals);
+        let ends = [(self.lamps.head, -1.0), (self.lamps.tail, 1.0)];
+        for (side, (beside, end)) in lit
+            .filter(|(_, is_lit)| *is_lit)
+            .flat_map(|(side, _)| ends.map(|end| (side, end)))
+        {
             let across = if beside.0 > 0.0 {
                 beside.0 + SIGNAL_BESIDE.0
             } else {
@@ -383,17 +384,20 @@ impl HeadlightLayer {
                 .unwrap_or(Mover::new(at, seconds));
             mover.sees(at, seconds, driven == Some(entity.id));
             movers.insert(entity.id, mover);
-            if mover.runs(seconds) {
+            let signals_to = |to_right: bool| {
+                signals
+                    .iter()
+                    .any(|signal| signal.id == entity.id && signal.to_right == to_right)
+            };
+            let signals = [false, true].map(signals_to);
+            if mover.runs(seconds) || signals.contains(&true) {
                 // Each blinks in its own time.
                 let blink = seconds * BLINKS_HZ + entity.id.0 as f64 * 0.37;
-                let signals_right = signals
-                    .iter()
-                    .find(|signal| signal.id == entity.id && blink.fract() < BLINK_SHARE)
-                    .map(|signal| signal.to_right);
+                let is_on = blink.fract() < BLINK_SHARE;
                 running.push(Shining {
                     away_m,
                     brakes: mover.brakes(),
-                    signals_right,
+                    signals: signals.map(|signals| signals && is_on),
                     at: entity.transform,
                     size,
                     ground_drop,
@@ -543,11 +547,11 @@ mod tests {
 
     #[test]
     fn headlights_are_white_from_the_front_and_tail_lights_red_from_behind() {
-        let colors_from = |eye_z: f64, signals_right: Option<bool>| {
+        let colors_from = |eye_z: f64, signals: [bool; 2]| {
             let car = Shining {
                 away_m: 30.0,
                 brakes: false,
-                signals_right,
+                signals,
                 at: Transform::IDENTITY,
                 size: Vec3::new(1.8, 1.45, 4.4),
                 ground_drop: 0.5,
@@ -560,19 +564,21 @@ mod tests {
             car.push(
                 &mut mesh,
                 DVec3::new(0.0, 1.0, eye_z),
-                signals_right.is_none(),
+                signals == [false; 2],
             );
             mesh.normals = vec![[0.0, 1.0, 0.0]; mesh.positions.len()];
             assert_eq!(mesh.validate(), Ok(()));
             mesh.colors
         };
-        let ahead = colors_from(-30.0, None);
+        let ahead = colors_from(-30.0, [false; 2]);
         assert!(!ahead.is_empty() && ahead.iter().all(|color| color[1] > 0.5));
-        let behind = colors_from(30.0, None);
+        let behind = colors_from(30.0, [false; 2]);
         assert!(!behind.is_empty() && behind.iter().all(|color| color[1] < 0.1));
         for eye_z in [-30.0, 30.0] {
-            let signal = colors_from(eye_z, Some(true));
+            let signal = colors_from(eye_z, [false, true]);
             assert!(!signal.is_empty() && signal.iter().all(|color| color[1] == SIGNAL[1]));
+            let both = colors_from(eye_z, [true, true]);
+            assert_eq!(both.len(), signal.len() * 2);
         }
     }
 }

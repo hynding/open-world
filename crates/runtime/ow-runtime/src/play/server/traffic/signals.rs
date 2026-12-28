@@ -1,7 +1,7 @@
 //! The turn signals of the cars in traffic.
 //!
 //! A driver signals from some way before the end of a lane until they have come round the
-//! corner. Clients near enough are told which cars do.
+//! corner, and one whose car has broken down to both sides at once. Clients near enough are told which cars do.
 
 use super::super::town::apart;
 use super::{Traffic, TrafficCar, Way};
@@ -49,16 +49,24 @@ impl Traffic {
         let mut near: Vec<(f64, Signal)> = self
             .cars
             .iter()
-            .filter_map(|car| {
+            .flat_map(|car| {
                 let away_m = apart(place, car.place).0;
                 if away_m > TOLD_WITHIN_M {
-                    return None;
+                    return [None, None];
                 }
-                let way = self.signals_to(car)?;
-                let id = world.get::<Replicated>(car.entity)?.id;
-                let to_right = way == Way::Right;
-                Some((away_m, Signal { id, to_right }))
+                let Some(shown) = world.get::<Replicated>(car.entity) else {
+                    return [None, None];
+                };
+                let id = shown.id;
+                // Whoever stands broken down signals to both sides.
+                let way = self.signals_to(car);
+                [false, true].map(|to_right| {
+                    let is_lit =
+                        car.is_broken || way.is_some_and(|way| (way == Way::Right) == to_right);
+                    is_lit.then_some((away_m, Signal { id, to_right }))
+                })
             })
+            .flatten()
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(MAX_SIGNALS);

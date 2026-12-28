@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod breakdowns;
 mod buses;
 mod emergency;
 mod junctions;
@@ -23,6 +24,8 @@ use super::weather::clock_text;
 use crate::car_mesh::drawn_size;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
+pub use breakdowns::BreakdownWatch;
+pub(super) use breakdowns::Breakdowns;
 use buses::{BUS_LOOKS_M, BUS_PAINT, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Carrier, OpenBus, PATH_WITHIN_M};
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
@@ -575,6 +578,8 @@ struct TrafficCar {
     halted_s: f64,
     /// Whether its tyres are flat.
     is_flat: bool,
+    /// Whether it has broken down: it pulls over and stands there.
+    is_broken: bool,
     /// How long it has stood as a wreck, in seconds, if it is one.
     wreck_s: Option<f64>,
     /// How long its driver has waited behind something standing in the
@@ -881,6 +886,7 @@ fn put_out(
         blows: [0.0; 4],
         halted_s: 0.0,
         is_flat: false,
+        is_broken: false,
         wreck_s: None,
         held_s: 0.0,
         rounding: false,
@@ -1672,13 +1678,14 @@ impl Traffic {
             let may_overtake = !matches!(car.ride, Ride::Bus | Ride::Bicycle);
             let hurries = car.hurries();
             let makes_way = car.makes_way(&sirens, self.emergency.pulls_over_within_m);
-            let stands_aside = makes_way && car.makes_way_s < self.emergency.waits_s;
+            let stands_aside =
+                car.is_broken || (makes_way && car.makes_way_s < self.emergency.waits_s);
             let keeps_m = if stands_aside {
                 car.ride.keeps_m(lane).max(PULLS_OVER_M)
             } else {
                 car.ride.keeps_m(lane)
             };
-            let passes = lane.is_one_each_way() && turn.is_none() && may_overtake;
+            let passes = !car.is_broken && lane.is_one_each_way() && turn.is_none() && may_overtake;
             let was_m = car.passing;
             let mut slow: Option<Slow> = None;
             let mut may_pass = |found: Slow| {
@@ -2045,6 +2052,7 @@ impl Traffic {
                 }
             }
             let slowed = turn.is_none()
+                && !car.is_broken
                 && may_overtake
                 && (lane.of > 1 || passes)
                 && left_m > MOVE_OVER_BEFORE_M
