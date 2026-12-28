@@ -694,7 +694,7 @@ impl Hud {
         // Health and stamina, bottom middle.
         widgets.push(PlacedWidget {
             anchor: Anchor::BottomCenter,
-            offset_px: [-110.0, -64.0],
+            offset_px: [-160.0, -64.0],
             widget: Widget::Progress {
                 fraction: status.health.clamp(0.0, 1.0),
                 label: "Health".to_owned(),
@@ -702,7 +702,7 @@ impl Hud {
         });
         widgets.push(PlacedWidget {
             anchor: Anchor::BottomCenter,
-            offset_px: [110.0, -64.0],
+            offset_px: [20.0, -64.0],
             widget: Widget::Progress {
                 fraction: status.stamina.clamp(0.0, 1.0),
                 label: "Stamina".to_owned(),
