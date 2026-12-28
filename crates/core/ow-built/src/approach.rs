@@ -60,6 +60,8 @@ pub enum WayKind {
     CarPark,
     /// A runway or a taxiway, or what is painted on one.
     Airfield,
+    /// A sports ground, a playground or a part of a golf course, or what is painted on one.
+    Ground,
 }
 
 /// A drive or a path that leads from a door to its road, or a piece of other paving.

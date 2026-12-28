@@ -22,6 +22,7 @@ mod entrance;
 mod escalator;
 mod facade;
 mod fittings;
+mod grounds;
 mod hedge;
 mod interior;
 mod ladder;

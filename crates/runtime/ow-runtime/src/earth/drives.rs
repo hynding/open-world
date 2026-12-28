@@ -27,9 +27,9 @@ struct Patches {
     piece_m: f64,
 }
 
-/// The patches of drives and paths, of car parks, and of runways, which are looked for from
-/// the air. They are 76 m and 153 m across.
-const PATCHES: [Patches; 3] = [
+/// The patches of drives and paths, of car parks, of runways, which are looked for from the
+/// air, and of sports grounds. They are 76 m and 153 m across.
+const PATCHES: [Patches; 4] = [
     Patches {
         level: 18,
         reach_m: 130.0,
@@ -48,9 +48,20 @@ const PATCHES: [Patches; 3] = [
         ground_from: 12,
         piece_m: 5.0,
     },
+    Patches {
+        level: 17,
+        reach_m: 700.0,
+        ground_from: 14,
+        piece_m: 2.0,
+    },
 ];
 /// What is laid with each of them.
-const KINDS: [WayKind; 3] = [WayKind::ToADoor, WayKind::CarPark, WayKind::Airfield];
+const KINDS: [WayKind; 4] = [
+    WayKind::ToADoor,
+    WayKind::CarPark,
+    WayKind::Airfield,
+    WayKind::Ground,
+];
 /// How many times farther than it is drawn from a patch is kept.
 const KEEPS: f64 = 1.2;
 /// How far down their sides go, in metres.

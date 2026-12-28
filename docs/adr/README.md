@@ -235,3 +235,4 @@ core crate, and any exception to the engineering standards.
 | [0278](0278-lanes-for-bicycles.md) | Wide streets that go both ways have painted lanes for bicycles |
 | [0279](0279-things-stand-on-streets-as-drawn.md) | People and cars are drawn on the street and not a few centimetres in it |
 | [0280](0280-cars-break-down.md) | Now and then a car breaks down at the kerb, and a player can get it going |
+| [0281](0281-sports-grounds-as-areas.md) | Courts, fields, playgrounds and golf courses are areas of a tile; their lines, nets and swings are worked out from the outline |

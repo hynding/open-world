@@ -4,6 +4,7 @@ use crate::covering::{Covering, Skin};
 use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows, is_shed};
+use crate::grounds::add_grounds;
 use crate::interior::furnish;
 use crate::ladder::add_ladders;
 use crate::leaves::SOLID_UV;
@@ -1242,6 +1243,7 @@ pub fn buildings_solid(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> Bui
     add_buildings(&mut mesh, tile, all, lost_walls, &BTreeSet::new());
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
+    add_grounds(&mut mesh, tile);
     mesh.bare_from_here();
     mesh
 }
@@ -1277,6 +1279,7 @@ pub fn add_buildings_part(
         add_pads(mesh, tile);
         add_ladders(mesh, tile);
         add_escalators(mesh, tile);
+        add_grounds(mesh, tile);
         mesh.bare_from_here();
     }
 }

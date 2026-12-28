@@ -574,8 +574,11 @@ fn tile_of(
     places: &[Place],
     roads: &[Road],
     standing: &[ow_built::Standing],
+    areas: &[PavedArea],
 ) -> BuiltTile {
     let mut tile = BuiltTile::empty(id);
+    // Nets, goals and swings stand on the sports grounds and playgrounds.
+    tile.areas = areas.to_vec();
     // The doors of those without a place look on the roads.
     tile.roads = roads.to_vec();
     // The landing places lie on their roofs.
@@ -986,6 +989,7 @@ impl BuiltContent {
             &drawn.places,
             &drawn.roads,
             &drawn.standing,
+            &drawn.areas,
         );
         drawn.home_rooms = home_rooms(&tile, &breached);
         let mesh = buildings_of(&tile, &breached, drawn.near);
@@ -1012,12 +1016,12 @@ impl DrawnBuilt {
     fn look(&self, id: TileId, near: bool) -> Rest<MadeLook> {
         let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
-        let standing = Arc::clone(&self.standing);
+        let (standing, areas) = (Arc::clone(&self.standing), Arc::clone(&self.areas));
         let street_names = Arc::clone(&self.street_names);
         let (felled, breached) = (self.felled.clone(), self.breached.clone());
         Box::new(move || {
             let trees = trees_of(id, &trees, &felled, near);
-            let tile = tile_of(id, &buildings, &places, &roads, &standing);
+            let tile = tile_of(id, &buildings, &places, &roads, &standing, &areas);
             let look = MadeLook {
                 near,
                 felled,
@@ -1066,7 +1070,7 @@ impl DrawnBuilt {
             .cloned()
             .collect();
         Box::new(move || {
-            let tile = tile_of(id, &buildings, &places, &[], &[]);
+            let tile = tile_of(id, &buildings, &places, &[], &[], &[]);
             let lost = |index| lost_walls_of(&shown.breached, index);
             let mut mesh = BuiltMesh::new(&tile);
             if part == Part::Stock {
@@ -1901,11 +1905,17 @@ impl BuiltLayer {
             return Vec::new();
         }
         let (buildings, places) = (&drawn.buildings, &drawn.places);
-        let mut tile = tile_of(id, buildings, places, &drawn.roads, &drawn.standing);
+        let mut tile = tile_of(
+            id,
+            buildings,
+            places,
+            &drawn.roads,
+            &drawn.standing,
+            &drawn.areas,
+        );
         if kind == WayKind::ToADoor {
             return paved_ways(&tile);
         }
-        tile.areas = drawn.areas.to_vec();
         tile.trees = drawn.trees.to_vec();
         paved_areas(&tile, kind)
     }

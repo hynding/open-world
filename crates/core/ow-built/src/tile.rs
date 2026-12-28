@@ -6,7 +6,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 10;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 11;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -14,7 +14,7 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 10;
 /// versions before 6 have no decks, versions before 7 no car parks, and
 /// versions before 8 do not say which streets cross, and versions before 9
 /// not what buildings are for, and versions before 10 not how high the
-/// ground is at them.
+/// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -356,7 +356,7 @@ pub struct Barrier {
     pub height_m: f32,
 }
 
-/// A kind of paved ground that is not a road.
+/// A kind of ground that is laid out for something and is not a road.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PavedKind {
     /// Where cars park.
@@ -374,6 +374,43 @@ pub enum PavedKind {
     Forecourt,
     /// The lowest floor of a garage for cars, under the floors over it.
     Garage,
+    /// Courts for tennis, or for games like it.
+    Tennis,
+    /// Courts for basketball, or halves of them.
+    Basketball,
+    /// Courts for handball, each with its wall.
+    Handball,
+    /// Squares painted for a ball game of children.
+    FourSquare,
+    /// Poles with a ball on a rope.
+    Tetherball,
+    /// Courts for volleyball on sand.
+    Volleyball,
+    /// A field for soccer.
+    Soccer,
+    /// A field for American football.
+    Football,
+    /// A field for baseball or softball.
+    Baseball,
+    /// A field of grass for any game.
+    Field,
+    /// Sand to ride horses on.
+    Arena,
+    /// Where children play.
+    Playground,
+    /// Concrete with ramps to skate on.
+    SkatePark,
+    /// Short grass that golf is played along.
+    Fairway,
+    /// The grass round a hole of a golf course.
+    Green,
+    /// Where a hole of golf begins.
+    Tee,
+    /// Sand on a golf course.
+    Bunker,
+    /// Grass that somebody mows, so that nothing grows wild there. A large one is in every tile
+    /// it touches.
+    Mown,
 }
 
 impl PavedKind {
@@ -519,6 +556,24 @@ coded!(PavedKind {
     Taxiway = 4,
     Forecourt = 5,
     Garage = 6,
+    Tennis = 7,
+    Basketball = 8,
+    Handball = 9,
+    FourSquare = 10,
+    Tetherball = 11,
+    Volleyball = 12,
+    Soccer = 13,
+    Football = 14,
+    Baseball = 15,
+    Field = 16,
+    Arena = 17,
+    Playground = 18,
+    SkatePark = 19,
+    Fairway = 20,
+    Green = 21,
+    Tee = 22,
+    Bunker = 23,
+    Mown = 24,
 });
 coded!(Purpose {
     Other = 0,
@@ -1378,17 +1433,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 10 says 10.
-        assert_eq!(bytes[4], 10);
+        // poles and wires, and says 1 where version 11 says 11.
+        assert_eq!(bytes[4], 11);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 11;
+        bytes[4] = 12;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(11)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(12)))
         ));
     }
 
@@ -1478,10 +1533,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 11;
+        wrong_version[4] = 12;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(11)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(12)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

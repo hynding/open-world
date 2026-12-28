@@ -7,6 +7,7 @@
 //! bays, each with the same number.
 
 use crate::approach::{PavedWay, WayKind};
+use crate::grounds::laid_on;
 use crate::lights::{Clear, within_of_stretch};
 use crate::mesh::piles_under;
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
@@ -117,22 +118,22 @@ struct Bay {
 }
 
 /// A paved area on the plan of its tile.
-struct Laid<'a> {
-    area: &'a PavedArea,
-    outline: Footing,
-    corners: Vec<Plan>,
+pub(crate) struct Laid<'a> {
+    pub(crate) area: &'a PavedArea,
+    pub(crate) outline: Footing,
+    pub(crate) corners: Vec<Plan>,
     /// The way its aisles run, one metre long, and how far to the left of the middle of the
     /// tile the lines of those are that are known, in metres and in order.
-    along: Plan,
+    pub(crate) along: Plan,
     aisles_m: Vec<f64>,
 }
 
-fn dot(a: Plan, b: Plan) -> f64 {
+pub(crate) fn dot(a: Plan, b: Plan) -> f64 {
     a.0 * b.0 + a.1 * b.1
 }
 
 /// To the left of a way.
-fn left_of(way: Plan) -> Plan {
+pub(crate) fn left_of(way: Plan) -> Plan {
     (-way.1, way.0)
 }
 
@@ -254,7 +255,7 @@ impl<'a> Laid<'a> {
     }
 
     /// A place so far along the aisles and to the left of them, on the plan.
-    fn plan(&self, along_m: f64, left_m: f64) -> Plan {
+    pub(crate) fn plan(&self, along_m: f64, left_m: f64) -> Plan {
         let left = left_of(self.along);
         (
             self.along.0 * along_m + left.0 * left_m,
@@ -263,7 +264,7 @@ impl<'a> Laid<'a> {
     }
 
     /// The least and the most of the corners along a way, in metres.
-    fn reach(&self, way: Plan) -> (f64, f64) {
+    pub(crate) fn reach(&self, way: Plan) -> (f64, f64) {
         let start = (f64::MAX, f64::MIN);
         self.corners.iter().fold(start, |(least, most), corner| {
             let at = dot(*corner, way);
@@ -357,7 +358,7 @@ impl<'a> Laid<'a> {
     }
 
     /// The paving of it, in pieces with a pair of sides that run along the aisles.
-    fn pieces(&self) -> Vec<[Plan; 4]> {
+    pub(crate) fn pieces(&self) -> Vec<[Plan; 4]> {
         let left = left_of(self.along);
         let turned: Vec<Plan> = self
             .corners
@@ -437,9 +438,6 @@ impl<'a> Laid<'a> {
             .filter_map(|pair| way(*pair.first()?, *pair.get(1)?).map(|on| (pair, on)))
             .filter_map(|(pair, (along, long_m))| Some((*pair.first()?, along, long_m)));
         match self.area.kind {
-            PavedKind::CarPark | PavedKind::Apron | PavedKind::Forecourt | PavedKind::Garage => {
-                Vec::new()
-            }
             PavedKind::Taxiway => ways
                 .map(|(from, along, long_m)| bar(from, along, (0.0, long_m), 0.0, TAXI_LINE_M))
                 .collect(),
@@ -477,12 +475,13 @@ impl<'a> Laid<'a> {
                 }
                 marks
             }
+            _ => Vec::new(),
         }
     }
 
     /// How the ground lies: its height at the middle of the tile, and how much it rises for
     /// each metre east and north, from its corners.
-    fn plane(&self) -> (f64, Plan) {
+    pub(crate) fn plane(&self) -> (f64, Plan) {
         let count = self.corners.len().max(1) as f64;
         let heights = || {
             let outline = self.area.outline.iter();
@@ -555,7 +554,7 @@ fn number_marks(along: Plan) -> Vec<((f64, f64), f64, f64)> {
 
 /// Calls `take` with each paved area of a tile, its number and a frame at the middle of the
 /// tile.
-fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)) {
+pub(crate) fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &LocalFrame)) {
     if tile.areas.is_empty() {
         return;
     }
@@ -594,7 +593,7 @@ fn first_number(area: u32) -> u32 {
     FIRST_NUMBER.saturating_add(area.saturating_mul(NUMBERS_EACH))
 }
 
-fn point_at(frame: &LocalFrame, at: Plan) -> GeoPoint {
+pub(crate) fn point_at(frame: &LocalFrame, at: Plan) -> GeoPoint {
     let place = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
     GeoPoint::new(
         place.longitude_rad.to_degrees(),
@@ -743,14 +742,16 @@ fn clear_of(tile: &BuiltTile, frame: &LocalFrame) -> Clear {
     })
 }
 
-/// The paving of what a tile has of one kind, its car parks and aprons or its runways and
-/// taxiways, and what is painted on it.
+/// The paving of what a tile has of one kind, its car parks and aprons, its runways and
+/// taxiways or its sports grounds, and what is painted on it.
 pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
         let kind = if laid.area.kind.is_of_an_airfield() {
             WayKind::Airfield
+        } else if laid.area.kind.is_a_ground() {
+            WayKind::Ground
         } else {
             WayKind::CarPark
         };
@@ -770,17 +771,21 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
                 kind,
             });
         };
+        if kind == WayKind::Ground {
+            for (corners, color, over_m) in laid_on(laid) {
+                lay(corners, color, over_m);
+            }
+            return;
+        }
         let (color, over_m) = match laid.area.kind {
             PavedKind::CarPark => {
                 let seed = laid.corners.first().map_or(0.0, |c| c.0 * 7.0 + c.1 * 13.0);
                 let color = ASPHALTS[SeededRng::new(seed.abs() as u64).index(ASPHALTS.len())];
                 (color, PAVING_OVER_M)
             }
-            PavedKind::Apron | PavedKind::Forecourt | PavedKind::Garage => {
-                (CONCRETE, PAVING_OVER_M)
-            }
             PavedKind::Taxiway => (ASPHALTS[2], TAXIWAY_OVER_M.0),
             PavedKind::Runway | PavedKind::RunwayEnd => (ASPHALTS[1], RUNWAY_OVER_M.0),
+            _ => (CONCRETE, PAVING_OVER_M),
         };
         for piece in laid.pieces() {
             lay(piece, color, over_m);
