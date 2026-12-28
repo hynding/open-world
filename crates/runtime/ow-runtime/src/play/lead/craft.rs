@@ -23,7 +23,7 @@ use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
     Bike, BikeControls, Boat, BoatControls, Dinghy, DinghyControls, Footing, GroundRules, JetSki,
-    Pace, Sub, SubControls,
+    Pace, Paddleboard, Sub, SubControls,
 };
 use std::collections::VecDeque;
 
@@ -252,6 +252,8 @@ enum Shadow {
     Dinghy(Dinghy, f64, f64),
     /// A jet ski, and how the waves and its rider hold it, as for a boat.
     JetSki(JetSki, f64, f64),
+    /// A paddleboard, and how the waves and its rider hold it, as for a boat.
+    Paddleboard(Paddleboard, f64, f64),
     Sub(Sub),
     /// Something on two wheels, which has no place of its own.
     Bike {
@@ -374,6 +376,11 @@ impl Shadow {
                 ski.hull.speed_m_s = speed_m_s;
                 Self::JetSki(ski, pitch_rad, bank_rad)
             }
+            PlayerActivity::Paddling => {
+                let mut board = Paddleboard::new(position, heading_rad);
+                board.hull.speed_m_s = speed_m_s;
+                Self::Paddleboard(board, pitch_rad, bank_rad)
+            }
             PlayerActivity::Submerged => {
                 let mut sub = Sub::new(position, heading_rad);
                 sub.speed_m_s = speed_m_s;
@@ -414,6 +421,7 @@ impl Shadow {
             | (Self::Boat(..), PlayerActivity::Boating)
             | (Self::Dinghy(..), PlayerActivity::Sailing)
             | (Self::JetSki(..), PlayerActivity::JetSkiing)
+            | (Self::Paddleboard(..), PlayerActivity::Paddling)
             | (Self::Sub(_), PlayerActivity::Submerged)
             | (Self::Swinging { .. }, PlayerActivity::Swinging) => true,
             (Self::Bike { wheels, .. }, PlayerActivity::Riding) => *wheels == now,
@@ -431,6 +439,7 @@ impl Shadow {
             Self::Boat(boat, ..) => boat.position,
             Self::Dinghy(dinghy, ..) => dinghy.hull.position,
             Self::JetSki(ski, ..) => ski.hull.position,
+            Self::Paddleboard(board, ..) => board.hull.position,
             Self::Sub(sub) => sub.position,
             Self::Bike { position, .. } | Self::Swinging { position, .. } => *position,
         }
@@ -451,7 +460,8 @@ impl Shadow {
             }
             Self::Boat(boat, pitch_rad, bank_rad)
             | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
-            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::Paddleboard(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad) => {
                 (boat.heading_rad, *pitch_rad, *bank_rad)
             }
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
@@ -488,7 +498,8 @@ impl Shadow {
             }
             Self::Boat(boat, pitch_rad, bank_rad)
             | Self::Dinghy(Dinghy { hull: boat, .. }, pitch_rad, bank_rad)
-            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad) => {
+            | Self::JetSki(JetSki { hull: boat, .. }, pitch_rad, bank_rad)
+            | Self::Paddleboard(Paddleboard { hull: boat, .. }, pitch_rad, bank_rad) => {
                 boat.position = at;
                 (boat.heading_rad, *pitch_rad, *bank_rad) = to;
                 boat.speed_m_s += along;
@@ -581,6 +592,10 @@ impl Shadow {
             Self::JetSki(ski, ..) => {
                 let controls = boat_controls(input);
                 ski.step(dt, &rules.jet_ski, &controls, around.sea_m, DEEP_M);
+            }
+            Self::Paddleboard(board, ..) => {
+                let controls = boat_controls(input);
+                board.step(dt, &rules.paddleboard, &controls, around.sea_m, DEEP_M);
             }
             Self::Dinghy(dinghy, ..) => {
                 let controls = dinghy_controls(input);
@@ -721,6 +736,7 @@ impl CraftLead {
                 | PlayerActivity::Boating
                 | PlayerActivity::Sailing
                 | PlayerActivity::JetSkiing
+                | PlayerActivity::Paddling
                 | PlayerActivity::Submerged
                 | PlayerActivity::Riding
                 | PlayerActivity::Swinging

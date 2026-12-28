@@ -30,6 +30,8 @@ pub(crate) const BOAT_SEATS: [(f32, f32); 4] = ow_built::OpenBoat::SEATS;
 const SADDLE_BACK_SHARES: [f32; 2] = [0.1, 0.27];
 /// The same for a jet ski.
 const SKI_BACK_SHARES: [f32; 2] = [0.06, 0.24];
+/// How far behind the middle of a paddleboard one stands, as a share of its length.
+const PADDLES_BACK_SHARE: f32 = 0.03;
 /// How far behind the middle of a scooter whoever rides it stands, in metres.
 const SCOOTER_BACK_M: f32 = 0.05;
 /// How far behind its middle the helm of a dinghy sits, as a share of its
@@ -71,6 +73,11 @@ pub(crate) fn seat(
         StandIn::JetSki => {
             let back = *SKI_BACK_SHARES.get(number)?;
             (Vec3::new(0.0, size.y, back * size.z), 0.0)
+        }
+        // Standing a little behind the middle of the board.
+        StandIn::Paddleboard if number == 0 => {
+            let back_m = PADDLES_BACK_SHARE * size.z;
+            (Vec3::new(0.0, size.y + HIPS_UP_M, back_m), 0.0)
         }
         // On a scooter or a skateboard the feet are on the deck, and nobody else has room.
         StandIn::Bike if size.x < SCOOTER_BELOW_M && number > 0 => return None,

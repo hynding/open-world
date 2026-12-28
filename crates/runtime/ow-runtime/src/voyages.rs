@@ -10,6 +10,17 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, SeededRng, Transform};
 use ow_ocean::Ocean;
 
+/// What goes along a way over the sea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SeaSort {
+    /// Boats that sail.
+    Sails,
+    /// Boats with motors.
+    Motors,
+    /// People who stand on paddleboards.
+    Paddles,
+}
+
 /// A way over the sea that boats take one after another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeaRoute {
@@ -22,14 +33,16 @@ pub struct SeaRoute {
     pub every_s: f64,
     /// The share of those times, from 0 to 1, that have one.
     pub share: f64,
-    /// Whether they sail. Others have motors.
-    pub sails: bool,
+    /// What they are.
+    pub sort: SeaSort,
 }
 
 /// Between which hours of the day, by the sun, boats set out.
 const SET_OUT_HOURS: (f64, f64) = (8.0, 17.0);
 /// Between which winds boats go home, the first to do so before the last, in metres per second.
 const HOME_FROM_M_S: (f64, f64) = (13.0, 19.0);
+/// The same for people on paddleboards.
+const PADDLES_HOME_FROM_M_S: (f64, f64) = (5.0, 8.0);
 /// How far to the right of the route a boat keeps at least, as a share of the most there.
 const RIGHT_LEAST: f64 = 0.3;
 /// How far apart the places are that the way a boat points is taken from, in seconds.
@@ -40,6 +53,11 @@ const LOOKS: u64 = 5;
 /// same of one with a motor, in metres.
 const SAILS_LONG_M: (f64, f64) = (8.5, 1.1);
 const MOTORS_LONG_M: (f64, f64) = (7.5, 1.7);
+/// The same of a paddleboard, how wide one is, and how high its top is over the water, in
+/// metres.
+const BOARDS_LONG_M: (f64, f64) = (3.2, 0.1);
+const BOARD_WIDE_M: f64 = 0.8;
+const BOARD_UP_M: f64 = 0.08;
 /// How wide a boat is and how much wider for each metre it is long, in metres.
 const WIDE_M: (f64, f64) = (1.1, 0.24);
 /// How high the sides stand out of the water and how much for each metre of length, for one
@@ -62,23 +80,34 @@ pub(crate) struct Voyage {
     pub(crate) heading_rad: f64,
     /// Which of the looks of its sort it has.
     pub(crate) look: u64,
-    pub(crate) sails: bool,
+    pub(crate) sort: SeaSort,
 }
 
 /// How long a boat of a look is, in metres.
-pub(crate) fn long_m(sails: bool, look: u64) -> f64 {
-    let (first_m, more_m) = if sails { SAILS_LONG_M } else { MOTORS_LONG_M };
+pub(crate) fn long_m(sort: SeaSort, look: u64) -> f64 {
+    let (first_m, more_m) = match sort {
+        SeaSort::Sails => SAILS_LONG_M,
+        SeaSort::Motors => MOTORS_LONG_M,
+        SeaSort::Paddles => BOARDS_LONG_M,
+    };
     first_m + look as f64 * more_m
 }
 
-/// How wide one so long is, in metres.
-pub(crate) fn wide_m(long_m: f64) -> f64 {
+/// How wide one of a sort so long is, in metres.
+pub(crate) fn wide_m(sort: SeaSort, long_m: f64) -> f64 {
+    if sort == SeaSort::Paddles {
+        return BOARD_WIDE_M;
+    }
     WIDE_M.0 + WIDE_M.1 * long_m
 }
 
 /// How high its deck is over the water, in metres.
-pub(crate) fn deck_m(sails: bool, long_m: f64) -> f64 {
-    SIDE_M + long_m * if sails { SIDE_PER_M.0 } else { SIDE_PER_M.1 }
+pub(crate) fn deck_m(sort: SeaSort, long_m: f64) -> f64 {
+    match sort {
+        SeaSort::Sails => SIDE_M + long_m * SIDE_PER_M.0,
+        SeaSort::Motors => SIDE_M + long_m * SIDE_PER_M.1,
+        SeaSort::Paddles => BOARD_UP_M,
+    }
 }
 
 /// The boats that are out at `seconds` of the time everybody shares, at an hour of the day by
@@ -100,8 +129,13 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, wind_m_s: f6
         for flight in flights(&way, SALT + number as u64, seconds, 12.0) {
             let set_out = hour - flight.gone_s / 3_600.0;
             let mut rng = SeededRng::new(flight.id);
+            let home_from_m_s = if route.sort == SeaSort::Paddles {
+                PADDLES_HOME_FROM_M_S
+            } else {
+                HOME_FROM_M_S
+            };
             if !(SET_OUT_HOURS.0..SET_OUT_HOURS.1).contains(&set_out)
-                || wind_m_s > rng.range(HOME_FROM_M_S.0, HOME_FROM_M_S.1)
+                || wind_m_s > rng.range(home_from_m_s.0, home_from_m_s.1)
             {
                 continue;
             }
@@ -120,7 +154,7 @@ pub(crate) fn voyages(routes: &[SeaRoute], seconds: f64, hour: f64, wind_m_s: f6
                 at: now.to_ecef(),
                 heading_rad: went.x.atan2(-went.z),
                 look,
-                sails: route.sails,
+                sort: route.sort,
             });
         }
     }
@@ -161,13 +195,17 @@ fn kept_right(
 pub(crate) fn lies(boat: &Voyage, lean_rad: f64, ocean: &Ocean, seconds: f64) -> Transform {
     let mut place = Geodetic::from_ecef(boat.at);
     let (sin, cos) = boat.heading_rad.sin_cos();
-    let quarter_m = long_m(boat.sails, boat.look) * 0.25;
+    let quarter_m = long_m(boat.sort, boat.look) * 0.25;
     let (east_m, north_m) = sea_map(place);
     let at =
         |ahead_m: f64| ocean.height_m(east_m + sin * ahead_m, north_m + cos * ahead_m, seconds);
     let (bow_m, stern_m) = (at(quarter_m), at(-quarter_m));
     place.height_m = (bow_m + stern_m) * 0.5;
-    let lifts_rad = if boat.sails { 0.0 } else { LIFTS_RAD };
+    let lifts_rad = if boat.sort == SeaSort::Motors {
+        LIFTS_RAD
+    } else {
+        0.0
+    };
     let pitch_rad = ((bow_m - stern_m) / (quarter_m * 2.0)).atan() + lifts_rad;
     let frame = LocalFrame::at(place);
     let rotation = frame.orientation()
@@ -189,7 +227,7 @@ mod tests {
             speed_m_s: 3.0,
             every_s: 200.0,
             share: 1.0,
-            sails: true,
+            sort: SeaSort::Sails,
         }
     }
 
@@ -202,6 +240,20 @@ mod tests {
         for (hour, wind_m_s) in [(2.0, 5.0), (13.0, 22.0), (23.0, 5.0)] {
             assert!(voyages(&routes, 50_000.0, hour, wind_m_s).is_empty());
         }
+    }
+
+    #[test]
+    fn people_on_boards_stay_ashore_in_more_than_a_breeze() {
+        let boards = [SeaRoute {
+            speed_m_s: 1.4,
+            sort: SeaSort::Paddles,
+            ..route()
+        }];
+        let out = |wind_m_s| voyages(&boards, 50_000.0, 11.0, wind_m_s).len();
+        assert!(out(3.0) > 8 && out(9.0) == 0, "{} {}", out(3.0), out(9.0));
+        assert!(out(6.5) < out(3.0));
+        let long_m = long_m(SeaSort::Paddles, 2);
+        assert!((3.0..4.0).contains(&long_m) && wide_m(SeaSort::Paddles, long_m) < 1.0);
     }
 
     #[test]

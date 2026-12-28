@@ -120,6 +120,7 @@ pub(crate) struct Looks {
     long_hair: bool,
     helmet: bool,
     guitar: bool,
+    paddle: bool,
     phone: bool,
     /// Which umbrella they own, and whether it is up.
     umbrella: u8,
@@ -162,6 +163,7 @@ impl Looks {
             long_hair,
             helmet: false,
             guitar: false,
+            paddle: false,
             phone: false,
             umbrella: pick(UMBRELLAS.len() as u64 * u64::from(GOES_WITHOUT_ONE_IN)) as u8,
             is_under_umbrella: false,
@@ -216,6 +218,11 @@ impl Looks {
     /// The same person with a guitar, or without.
     pub(crate) fn with_guitar(self, guitar: bool) -> Self {
         Self { guitar, ..self }
+    }
+
+    /// The same person with a paddle, or without.
+    pub(crate) fn with_paddle(self, paddle: bool) -> Self {
+        Self { paddle, ..self }
     }
 
     /// The same person with a phone held up, or without.
@@ -313,6 +320,7 @@ pub(crate) enum Part {
     Guitar,
     Phone,
     Umbrella,
+    Paddle,
 }
 
 impl Part {
@@ -325,7 +333,7 @@ impl Part {
             Self::Head | Self::Forearm | Self::Hand | Self::Knee | Self::BareShin => Cloth::Skin,
             Self::Hair | Self::LongHair | Self::Beard => Cloth::Hair,
             Self::Helmet | Self::Cap => Cloth::Helmet,
-            Self::Guitar | Self::Phone | Self::Shades => Cloth::Own,
+            Self::Guitar | Self::Phone | Self::Shades | Self::Paddle => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
         }
     }
@@ -376,6 +384,7 @@ impl Part {
         .chain((looks.beard && on_head).then_some((Self::Beard, Joint::Neck)))
         .chain(looks.guitar.then_some((Self::Guitar, Joint::Chest)))
         .chain(looks.phone.then_some((Self::Phone, Joint::Chest)))
+        .chain(looks.paddle.then_some((Self::Paddle, Joint::Paddle)))
         .chain(
             looks
                 .is_under_umbrella
@@ -563,6 +572,7 @@ impl Part {
             Self::Guitar => push_guitar(&mut mesh),
             Self::Phone => push_phone(&mut mesh),
             Self::Umbrella => push_umbrella(&mut mesh),
+            Self::Paddle => push_paddle(&mut mesh),
             Self::Shin => push_form(
                 &mut mesh,
                 CLOTH_FINE,
@@ -715,7 +725,6 @@ fn push_disc(mesh: &mut MeshData, middle: Vec3, half: Vec3, rim: [f32; 4], face:
     mesh.indices.extend(indices);
 }
 
-/// A guitar with its neck to the left and its strings ahead.
 /// Where the middle of a phone is that is held up, from between the hips, in metres, how
 /// large it is on its side, and what it and its picture look like.
 pub(crate) const PHONE_AT: Vec3 = Vec3::new(0.0, 0.7, -0.44);
@@ -734,6 +743,52 @@ fn push_phone(mesh: &mut MeshData) {
     add(mesh, &own, (Vec3::ZERO, Quat::IDENTITY), Vec3::ONE, WHITE);
 }
 
+/// How far the grip of a paddle is over the lower hand, and the throat and the tip of its blade
+/// below it, in metres.
+const GRIP_UP_M: f32 = 0.66;
+const THROAT_DOWN_M: f32 = 0.82;
+const TIP_DOWN_M: f32 = 1.24;
+/// How wide and how thick the blade is, in metres, and how far it is bent ahead of the shaft,
+/// in radians.
+const BLADE_M: (f32, f32) = (0.2, 0.012);
+const BLADE_BENT_RAD: f32 = 0.17;
+const SHAFT_M: f32 = 0.03;
+const SHAFT: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
+const BLADE: [f32; 4] = [0.85, 0.6, 0.06, 1.0];
+
+/// A paddle for someone who stands, with the lower hand at the origin and the blade down.
+fn push_paddle(mesh: &mut MeshData) {
+    let mut own = MeshData::default();
+    let long_m = GRIP_UP_M + THROAT_DOWN_M;
+    let middle_m = (GRIP_UP_M - THROAT_DOWN_M) * 0.5;
+    let shaft = Vec3::new(SHAFT_M, long_m, SHAFT_M);
+    push_box(&mut own, Vec3::new(0.0, middle_m, 0.0), shaft, SHAFT);
+    let grip = Vec3::new(0.11, 0.035, 0.035);
+    push_box(&mut own, Vec3::new(0.0, GRIP_UP_M, 0.0), grip, SHAFT);
+    own.uvs.resize(own.positions.len(), [0.0, 0.0]);
+    add(mesh, &own, (Vec3::ZERO, Quat::IDENTITY), Vec3::ONE, WHITE);
+    // The blade, as a flat drop, wider toward its tip.
+    let mut blade = MeshData::default();
+    let (wide_m, thick_m) = BLADE_M;
+    let half = Vec3::new(
+        wide_m * 0.5,
+        (TIP_DOWN_M - THROAT_DOWN_M) * 0.54,
+        thick_m * 0.5,
+    );
+    push_disc(
+        &mut blade,
+        Vec3::new(0.0, -half.y * 0.92, 0.0),
+        half,
+        BLADE,
+        BLADE,
+    );
+    blade.uvs.resize(blade.positions.len(), [0.0, 0.0]);
+    let bent = Quat::from_rotation_x(BLADE_BENT_RAD);
+    let throat = Vec3::new(0.0, -THROAT_DOWN_M, 0.0);
+    add(mesh, &blade, (throat, bent), Vec3::ONE, WHITE);
+}
+
+/// A guitar with its neck to the left and its strings ahead.
 fn push_guitar(mesh: &mut MeshData) {
     let mut own = MeshData::default();
     // The larger and the smaller half of its box, and the hole.
@@ -1318,7 +1373,9 @@ pub(crate) fn body_mesh(
     let looks = looks.dressed_in(shirt);
     let scale = height_m / MADE_FOR_M;
     let frames = Frames::of(pose);
+    let mut low = f32::MAX;
     for (part, joint) in Part::all(looks) {
+        let part_begins = mesh.positions.len();
         let (from, turned) = frames.at(joint);
         let from = from * scale + Vec3::new(0.0, floor, 0.0);
         let color = looks.color(part.cloth(), shirt);
@@ -1329,12 +1386,15 @@ pub(crate) fn body_mesh(
             Vec3::splat(scale),
             color,
         );
+        // Toes that hang are the lowest there is of someone in the air. A paddle goes under
+        // what they stand on.
+        if part != Part::Paddle {
+            let own = mesh.positions.iter().skip(part_begins);
+            low = own.map(|at| at[1]).fold(low, f32::min);
+        }
     }
-    // Toes that hang are the lowest there is of someone in the air.
-    let own = &mut mesh.positions[begins..];
-    let low = own.iter().map(|at| at[1]).fold(f32::MAX, f32::min);
     let lift = (floor - low).max(0.0);
-    for position in own {
+    for position in &mut mesh.positions[begins..] {
         position[1] += lift;
     }
     lift

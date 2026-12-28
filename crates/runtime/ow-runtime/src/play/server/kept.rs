@@ -24,6 +24,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Boat(_) => RideKind::Boat,
         Craft::Dinghy(_) => RideKind::Dinghy,
         Craft::JetSki(_) => RideKind::JetSki,
+        Craft::Paddleboard(_) => RideKind::Paddleboard,
         Craft::Bike(_) => RideKind::Motorcycle,
         Craft::Cycle(_) => RideKind::Bicycle,
         Craft::Scooter(_) => RideKind::Scooter,
@@ -36,7 +37,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
 }
 
 /// Which of the vehicles a session puts out near its start is of a kind. The
-/// dinghy and the jet ski come with the boat.
+/// dinghy, the jet ski and the paddleboard come with the boat.
 fn put_out_as(kind: RideKind) -> Option<usize> {
     match kind {
         RideKind::Aeroplane => Some(0),
@@ -47,6 +48,7 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         RideKind::Helicopter => Some(5),
         RideKind::Dinghy
         | RideKind::JetSki
+        | RideKind::Paddleboard
         | RideKind::Seaplane
         | RideKind::Scooter
         | RideKind::DockBicycle

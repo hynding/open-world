@@ -138,6 +138,7 @@ fn is_polished(kind: StandIn) -> bool {
             | StandIn::HelicopterRunning
             | StandIn::Boat
             | StandIn::JetSki
+            | StandIn::Paddleboard
             | StandIn::Bike
             | StandIn::Submersible
     )
@@ -534,6 +535,7 @@ impl Presenter {
                     | StandIn::Guarding
                     | StandIn::Sitting
                     | StandIn::Riding
+                    | StandIn::Paddling
                     | StandIn::Strumming
                     | StandIn::Dancing
                     | StandIn::Filming
@@ -779,6 +781,7 @@ fn looks_of(entity: &ReplicatedEntity, kind: StandIn, snapshot: &Snapshot) -> Op
         | StandIn::Guarding
         | StandIn::Sitting
         | StandIn::Riding
+        | StandIn::Paddling
         | StandIn::Strumming
         | StandIn::Dancing
         | StandIn::Filming

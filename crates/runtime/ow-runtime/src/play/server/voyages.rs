@@ -2,7 +2,7 @@
 
 use super::PlayServer;
 use crate::ServerContext;
-use crate::voyages::{deck_m, lies, long_m, voyages, wide_m};
+use crate::voyages::{SeaSort, deck_m, lies, long_m, voyages, wide_m};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use std::collections::BTreeMap;
@@ -56,7 +56,7 @@ impl PlayServer {
                     let _ = physics.set_body_transform(body, at);
                     Some(body)
                 }
-                None => hull(physics, at, boat.sails, boat.look),
+                None => hull(physics, at, boat.sort, boat.look),
             };
             if let Some(body) = body {
                 near.insert(boat.id, body);
@@ -71,14 +71,14 @@ impl PlayServer {
 }
 
 /// The solid of a boat of a look: a box from under the water up to its deck.
-fn hull(physics: &mut dyn PhysicsPort, at: Transform, sails: bool, look: u64) -> Option<BodyId> {
+fn hull(physics: &mut dyn PhysicsPort, at: Transform, sort: SeaSort, look: u64) -> Option<BodyId> {
     let body = physics
         .create_body(BodyDesc::new(BodyKind::Kinematic, at))
         .ok()?;
-    let long_m = long_m(sails, look);
-    let deck_m = deck_m(sails, long_m);
+    let long_m = long_m(sort, look);
+    let deck_m = deck_m(sort, long_m);
     let size = Vec3::new(
-        wide_m(long_m) as f32,
+        wide_m(sort, long_m) as f32,
         (deck_m + DRAUGHT_M) as f32,
         long_m as f32,
     );

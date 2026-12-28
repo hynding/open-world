@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 59;
+pub const PLAY_FORMAT_VERSION: u32 = 60;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -318,11 +318,13 @@ pub enum PlayerActivity {
     Climbing,
     /// Riding a lift.
     OnLift,
+    /// Standing on a paddleboard.
+    Paddling,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -349,6 +351,7 @@ impl PlayerActivity {
         Self::JetSkiing,
         Self::Climbing,
         Self::OnLift,
+        Self::Paddling,
     ];
 
     /// A few plain words for the activity, such as "on foot".
@@ -380,6 +383,7 @@ impl PlayerActivity {
             Self::Sailing => "sailing",
             Self::JetSkiing => "on a jet ski",
             Self::OnLift => "riding a lift",
+            Self::Paddling => "on a paddleboard",
         }
     }
 
@@ -392,6 +396,7 @@ impl PlayerActivity {
                 | Self::Helicopter
                 | Self::Sailing
                 | Self::JetSkiing
+                | Self::Paddling
                 | Self::Boating
                 | Self::Riding
                 | Self::Submerged

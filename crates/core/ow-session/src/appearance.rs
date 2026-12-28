@@ -254,11 +254,16 @@ pub enum StandIn {
     Wingsuit,
     /// The open hood of a car, with what is under it, measured and placed as that car is.
     OpenHood,
+    /// A paddleboard with nobody on it, measured as a boat is.
+    Paddleboard,
+    /// A person standing with a paddle in both hands, measured as one who
+    /// stands is. The client has them make strokes as they go.
+    Paddling,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 82] = [
+    pub const ALL: [Self; 84] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -341,6 +346,8 @@ impl StandIn {
         Self::OpenHood,
         Self::RaceArch,
         Self::Filming,
+        Self::Paddleboard,
+        Self::Paddling,
     ];
 }
 

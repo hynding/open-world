@@ -2,8 +2,8 @@
 
 use super::strike::resource;
 use super::{Coast, Session};
-use crate::SeaRoute;
 use crate::play::VoyageWatch;
+use crate::{SeaRoute, SeaSort};
 
 /// How many boats are solid at an hour for a player on a shore that boats pass 80 m off.
 fn solid_at(hour: f64) -> usize {
@@ -16,7 +16,7 @@ fn solid_at(hour: f64) -> usize {
         speed_m_s: 4.0,
         every_s: 20.0,
         share: 1.0,
-        sails: false,
+        sort: SeaSort::Motors,
     };
     let mut session = Session::start(Box::new(ow_null::NullPhysics::new()), coast, |config| {
         config.sea_routes = vec![route];

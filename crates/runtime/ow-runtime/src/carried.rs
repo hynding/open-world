@@ -35,8 +35,12 @@ fn on_figure(kind: StandIn, size: Vec3, at: CarriedAt, thing: Vec3) -> Option<(V
         StandIn::Person | StandIn::Striking | StandIn::Guarding
     ) {
         // Whoever sits still has their hat on, but nothing in hand.
-        let sits = matches!(kind, StandIn::Sitting | StandIn::Riding);
-        return (sits && at == CarriedAt::Head).then(|| (hat(h - sits_lower_m(h)), Quat::IDENTITY));
+        let lower_m = match kind {
+            StandIn::Sitting | StandIn::Riding => sits_lower_m(h),
+            StandIn::Paddling => 0.0,
+            _ => return None,
+        };
+        return (at == CarriedAt::Head).then(|| (hat(h - lower_m), Quat::IDENTITY));
     }
     Some(match at {
         CarriedAt::Hand => {

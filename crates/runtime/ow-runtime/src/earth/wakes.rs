@@ -185,7 +185,7 @@ fn hulls(
         .iter()
         .filter_map(|entity| match entity.appearance {
             Appearance::Figure {
-                kind: StandIn::Boat | StandIn::Dinghy | StandIn::JetSki,
+                kind: StandIn::Boat | StandIn::Dinghy | StandIn::JetSki | StandIn::Paddleboard,
                 size,
                 ..
             } => Some((

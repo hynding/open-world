@@ -24,7 +24,7 @@ use crate::slide_mesh::{push_heap, push_hole, push_stone};
 use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
-use crate::surfboard_mesh::push_surfboard;
+use crate::surfboard_mesh::{push_paddleboard, push_surfboard};
 use crate::swimmer_mesh::push_swimmer;
 use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
 use ow_built::{OpenBoat, open_boat};
@@ -932,9 +932,11 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Floating
         | StandIn::Kneeling
         | StandIn::Hosing
+        | StandIn::Paddling
         | StandIn::Swimming => {
             let looks = looks
                 .with_guitar(kind == StandIn::Strumming)
+                .with_paddle(kind == StandIn::Paddling)
                 .with_phone(kind == StandIn::Filming);
             let mut pose = Pose::of(kind);
             if looks.is_under_umbrella() {
@@ -974,6 +976,7 @@ pub(crate) fn figure_mesh_of(
             }
         }
         StandIn::JetSki => push_jet_ski(&mut mesh, size, floor, color),
+        StandIn::Paddleboard => push_paddleboard(&mut mesh, size, floor, color),
         StandIn::Boat => {
             let shape = OpenBoat {
                 length_m: l.into(),
@@ -1418,6 +1421,7 @@ mod figure_tests {
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.38),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
             (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
+            (StandIn::Paddleboard, Vec3::new(0.8, 0.15, 3.4), 0.07, 1.0),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
             (StandIn::Bike, Vec3::new(0.62, 1.6, 1.8), 0.0, 0.63),
             (StandIn::Flier, Vec3::new(1.9, 0.3, 1.8), 0.0, 1.0),

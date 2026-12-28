@@ -10,7 +10,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_session::PlayerActivity;
-use ow_vehicles::{Dinghy, JetSki};
+use ow_vehicles::{Dinghy, JetSki, Paddleboard};
 
 /// How far a player or a vehicle may be from the mark and be left alone,
 /// in metres.
@@ -120,6 +120,7 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         Craft::Boat(boat) => (boat.heading_rad, 0.0, 0.0, 0.0, false),
         Craft::Dinghy(dinghy) => (dinghy.hull.heading_rad, 0.0, dinghy.heel_rad, 0.0, false),
         Craft::JetSki(ski) => (ski.hull.heading_rad, 0.0, ski.lean_rad, 0.0, false),
+        Craft::Paddleboard(board) => (board.hull.heading_rad, 0.0, board.tips_rad, 0.0, false),
         Craft::Bike(bike)
         | Craft::Cycle(bike)
         | Craft::DockCycle(bike)
@@ -159,7 +160,8 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         }
         Craft::Boat(boat)
         | Craft::Dinghy(Dinghy { hull: boat, .. })
-        | Craft::JetSki(JetSki { hull: boat, .. }) => {
+        | Craft::JetSki(JetSki { hull: boat, .. })
+        | Craft::Paddleboard(Paddleboard { hull: boat, .. }) => {
             let starboard = heading_vector(mark.heading_rad + std::f64::consts::FRAC_PI_2);
             boat.heading_rad = mark.heading_rad;
             boat.speed_m_s = ahead_m_s;
@@ -167,6 +169,7 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
             match craft {
                 Craft::Dinghy(dinghy) => dinghy.heel_rad = mark.bank_rad,
                 Craft::JetSki(ski) => ski.lean_rad = mark.bank_rad,
+                Craft::Paddleboard(board) => board.tips_rad = mark.bank_rad,
                 _ => {}
             }
         }

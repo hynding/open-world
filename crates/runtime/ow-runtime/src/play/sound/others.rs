@@ -560,7 +560,7 @@ fn vehicle(
             hold("cloth", Sounding::here(Recipe::Flutter).louder(6.0))
         }
         StandIn::Parachutist => hold("cloth", Sounding::here(Recipe::Flutter).louder(-8.0)),
-        StandIn::Surfer | StandIn::Dinghy => hold("wash", wash(speed)),
+        StandIn::Surfer | StandIn::Dinghy | StandIn::Paddleboard => hold("wash", wash(speed)),
         _ => {}
     }
 }

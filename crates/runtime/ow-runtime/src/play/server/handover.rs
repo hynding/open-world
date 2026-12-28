@@ -21,7 +21,7 @@ use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Across, Appearance, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn};
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Sub};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Paddleboard, Sub};
 
 /// How far past the edge of this server's area a player is before they
 /// are handed over, in metres. Coming back takes as far again on the
@@ -879,6 +879,7 @@ impl PlayServer {
                                 | RideKind::DockBicycle
                                 | RideKind::Scooter
                                 | RideKind::JetSki
+                                | RideKind::Paddleboard
                                 | RideKind::Horse,
                             ) => " riding",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
@@ -1001,6 +1002,12 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             speed_m_s: ski.hull.speed_m_s as f32,
             ..still
         },
+        Craft::Paddleboard(board) => HandedRide {
+            kind: RideKind::Paddleboard,
+            heading_rad: board.hull.heading_rad,
+            speed_m_s: board.hull.speed_m_s as f32,
+            ..still
+        },
         Craft::Dinghy(dinghy) => HandedRide {
             kind: RideKind::Dinghy,
             heading_rad: dinghy.hull.heading_rad,
@@ -1089,6 +1096,11 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             ski.hull.speed_m_s = speed_m_s;
             Craft::JetSki(ski)
         }
+        RideKind::Paddleboard => {
+            let mut board = Paddleboard::new(at, ride.heading_rad);
+            board.hull.speed_m_s = speed_m_s;
+            Craft::Paddleboard(board)
+        }
         RideKind::Dinghy => {
             let mut dinghy = Dinghy::new(at, ride.heading_rad);
             dinghy.hull.speed_m_s = speed_m_s;
@@ -1142,6 +1154,8 @@ mod tests {
         dinghy.hull.speed_m_s = 2.0;
         let mut ski = JetSki::new(at, 1.8);
         ski.hull.speed_m_s = 19.0;
+        let mut board = Paddleboard::new(at, 0.7);
+        board.hull.speed_m_s = 1.6;
         let mut sub = Sub::new(at, 2.0);
         sub.speed_m_s = 1.5;
         sub.climb_m_s = -0.5;
@@ -1153,6 +1167,7 @@ mod tests {
             Craft::Boat(boat),
             Craft::Dinghy(dinghy),
             Craft::JetSki(ski),
+            Craft::Paddleboard(board),
             Craft::Sub(sub),
             Craft::Bike(bike),
             Craft::Cycle(bike),

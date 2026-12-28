@@ -77,6 +77,7 @@ impl PlayServer {
             heel_rad: match &unit.craft {
                 Craft::Dinghy(dinghy) => dinghy.heel_rad as f32,
                 Craft::JetSki(ski) => ski.lean_rad as f32,
+                Craft::Paddleboard(board) => board.tips_rad as f32,
                 _ => 0.0,
             },
         })
@@ -93,7 +94,16 @@ impl PlayServer {
                 .mount_of(player, context)
                 .and_then(|mount| mount.seat(0));
             show(context, player.entity, at, || {
-                let mut look = posed(self.person_appearance(), StandIn::Riding);
+                let paddles = player
+                    .riding
+                    .and_then(|index| self.crafts.get(index))
+                    .is_some_and(|unit| matches!(unit.craft, Craft::Paddleboard(_)));
+                let pose = if paddles {
+                    StandIn::Paddling
+                } else {
+                    StandIn::Riding
+                };
+                let mut look = posed(self.person_appearance(), pose);
                 if let Appearance::Figure { color, .. } = &mut look {
                     *color = self.color_of(player, seconds);
                 }

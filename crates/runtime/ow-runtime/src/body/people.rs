@@ -2,7 +2,9 @@
 
 use super::coarse::Fineness;
 use super::mesh::{Cloth, Looks, MADE_FOR_M, Part};
-use super::pose::{Frames, Mount, PEDALS_TURN_M, Pose, STROKES_M, stride_m};
+use super::pose::{
+    Frames, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, STROKES_M, stride_m,
+};
 use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::RenderPort;
@@ -159,13 +161,22 @@ impl People {
         mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<(), RenderError> {
         let plays = |body: &Body| body.kind == StandIn::Strumming;
+        let paddles = |body: &Body| body.kind == StandIn::Paddling;
         let looks = Looks::of(id.0)
             .in_helmet(body.mount.is_some())
             .with_guitar(plays(&body))
+            .with_paddle(paddles(&body))
             .with_phone(body.kind == StandIn::Filming)
             .under_umbrella(body.umbrella)
             .dressed_in(body.shirt);
-        let holds = |body: &Body| (plays(body), body.kind == StandIn::Filming, body.umbrella);
+        let holds = |body: &Body| {
+            (
+                plays(body),
+                paddles(body),
+                body.kind == StandIn::Filming,
+                body.umbrella,
+            )
+        };
         let wears = |body: &Body| (body.shirt, body.mount.is_some(), holds(body));
         let was = self.drawn.get(&id).map(|drawn| drawn.fineness);
         let fineness = Fineness::seen(self.eye, body.at.translation, was);
@@ -280,6 +291,7 @@ fn standing(body: &Body, speed_m_s: f32, turns_rad: f32) -> Pose {
         StandIn::OnLadder => Pose::on_ladder(turns_rad),
         StandIn::Vaulting => Pose::vaulting(),
         StandIn::Swimming => Pose::swimming(speed_m_s, turns_rad),
+        StandIn::Paddling => Pose::paddling(turns_rad),
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
         }),
@@ -306,12 +318,20 @@ impl Drawn {
             self.speed_m_s += (along_m / dt - self.speed_m_s) * share;
             let stride = if body.kind == StandIn::Swimming {
                 STROKES_M
+            } else if body.kind == StandIn::Paddling {
+                PADDLES_M
             } else if body.kind == StandIn::Riding {
                 PEDALS_TURN_M
             } else {
                 stride_m(self.speed_m_s)
             };
-            let turns = along_m / stride * TAU;
+            let mut turns = along_m / stride * TAU;
+            if body.kind == StandIn::Paddling {
+                // Turning a board takes strokes as well.
+                let faced = body.at.rotation.rotate(-Vec3::Z);
+                let was = self.body.at.rotation.rotate(-Vec3::Z);
+                turns += was.cross(faced).length().min(1.0).asin() / PADDLES_RAD * TAU;
+            }
             self.turns_rad = if body.kind == StandIn::OnLadder {
                 // How far up or down they have come, in metres.
                 self.turns_rad + went.dot(up) as f32

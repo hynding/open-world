@@ -38,7 +38,7 @@ use ow_terrain::Ground;
 use ow_vehicles::{
     BicycleRules, Bike, BikeControls, BikeRules, Boat, BoatControls, BoatRules, Dinghy,
     DinghyControls, DinghyRules, DockRules, FuelRules, HorseRules, JetSki, JetSkiRules, Leap, Pace,
-    ScooterRules, SkateboardRules, Sub, SubControls, SubRules,
+    Paddleboard, PaddleboardRules, ScooterRules, SkateboardRules, Sub, SubControls, SubRules,
 };
 
 /// How near a player must be to a boat or a motorcycle to get on, in metres.
@@ -112,6 +112,10 @@ const MOORED_BESIDE_M: f64 = 14.0;
 /// How far to starboard of the boat the seaplane is, clear of the dinghy with its wings,
 /// in metres.
 const SEAPLANE_BESIDE_M: f64 = 34.0;
+/// How far to port of the boat the paddleboard is, on the far side of the jet ski, in metres.
+const PADDLEBOARD_BESIDE_M: f64 = 20.0;
+/// The colour of the paddleboard.
+const PADDLEBOARD_COLOR: [f32; 4] = [0.05, 0.42, 0.5, 1.0];
 /// The colour of the jet ski.
 const JET_SKI_COLOR: [f32; 4] = [0.85, 0.22, 0.08, 1.0];
 /// The colour of the dinghy.
@@ -343,6 +347,7 @@ pub(crate) struct GearRules {
     pub(crate) boat: BoatRules,
     pub(crate) dinghy: DinghyRules,
     pub(crate) jet_ski: JetSkiRules,
+    pub(crate) paddleboard: PaddleboardRules,
     pub(crate) bike: BikeRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
@@ -368,6 +373,7 @@ impl GearRules {
                 boat: BoatRules::arcade(),
                 dinghy: DinghyRules::arcade(),
                 jet_ski: JetSkiRules::arcade(),
+                paddleboard: PaddleboardRules::arcade(),
                 bike: BikeRules::arcade(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
@@ -389,6 +395,7 @@ impl GearRules {
                 boat: BoatRules::realistic(),
                 dinghy: DinghyRules::realistic(),
                 jet_ski: JetSkiRules::realistic(),
+                paddleboard: PaddleboardRules::realistic(),
                 bike: BikeRules::realistic(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
@@ -422,6 +429,7 @@ impl GearRules {
         self.boat.apply(rules)?;
         self.dinghy.apply(rules)?;
         self.jet_ski.apply(rules)?;
+        self.paddleboard.apply(rules)?;
         self.sub.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
@@ -445,6 +453,7 @@ impl GearRules {
             self.boat.rule_set(),
             self.dinghy.rule_set(),
             self.jet_ski.rule_set(),
+            self.paddleboard.rule_set(),
             self.bike.rule_set(),
             self.bicycle.rule_set(),
             self.scooter.rule_set(),
@@ -530,6 +539,8 @@ pub(super) enum Craft {
     Boat(Boat),
     Dinghy(Dinghy),
     JetSki(JetSki),
+    /// A board somebody stands on with a paddle.
+    Paddleboard(Paddleboard),
     Bike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
@@ -555,6 +566,7 @@ impl Craft {
     fn left_by(&self) -> &'static str {
         match self {
             Self::JetSki(_)
+            | Self::Paddleboard(_)
             | Self::Bike(_)
             | Self::Cycle(_)
             | Self::DockCycle(_)
@@ -571,6 +583,7 @@ impl Craft {
             Self::Boat(_) => PlayerActivity::Boating,
             Self::Dinghy(_) => PlayerActivity::Sailing,
             Self::JetSki(_) => PlayerActivity::JetSkiing,
+            Self::Paddleboard(_) => PlayerActivity::Paddling,
             Self::Bike(_)
             | Self::Cycle(_)
             | Self::DockCycle(_)
@@ -588,6 +601,7 @@ impl Craft {
             Self::Boat(boat) => boat.velocity(),
             Self::Dinghy(dinghy) => dinghy.hull.velocity(),
             Self::JetSki(ski) => ski.hull.velocity(),
+            Self::Paddleboard(board) => board.hull.velocity(),
             Self::Bike(bike)
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
@@ -606,6 +620,7 @@ impl Craft {
             Self::Boat(_) => "take the boat",
             Self::Dinghy(_) => "sail the dinghy",
             Self::JetSki(_) => "ride the jet ski",
+            Self::Paddleboard(_) => "stand up on the paddleboard",
             Self::Bike(_) => "ride",
             Self::Cycle(_) | Self::DockCycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
@@ -668,7 +683,8 @@ impl Craft {
             Self::Helicopter { machine, .. } => machine.flyer.heading_rad,
             Self::Boat(boat)
             | Self::Dinghy(Dinghy { hull: boat, .. })
-            | Self::JetSki(JetSki { hull: boat, .. }) => boat.heading_rad,
+            | Self::JetSki(JetSki { hull: boat, .. })
+            | Self::Paddleboard(Paddleboard { hull: boat, .. }) => boat.heading_rad,
             Self::Bike(bike)
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
@@ -685,6 +701,7 @@ impl Craft {
             Self::Boat(_) => Some((gear.boat.width_m, gear.boat.length_m)),
             Self::Dinghy(_) => Some((gear.dinghy.width_m, gear.dinghy.length_m)),
             Self::JetSki(_) => Some((gear.jet_ski.width_m, gear.jet_ski.length_m)),
+            Self::Paddleboard(_) => Some((gear.paddleboard.width_m, gear.paddleboard.length_m)),
             _ => None,
         }
     }
@@ -761,6 +778,7 @@ impl CraftUnit {
             Craft::Plane { .. } => rules.plane_tank_l,
             Craft::Helicopter { .. } => rules.helicopter_tank_l,
             Craft::Dinghy(_)
+            | Craft::Paddleboard(_)
             | Craft::Cycle(_)
             | Craft::DockCycle(_)
             | Craft::Scooter(_)
@@ -1196,6 +1214,10 @@ impl PlayServer {
                     let ski = |at| Craft::JetSki(JetSki::new(at, bearing));
                     self.moor_beside(context, place, bearing, -MOORED_BESIDE_M, ski);
                 }
+                if self.gear.paddleboard.present >= 0.5 && !self.has_one(RideKind::Paddleboard) {
+                    let board = |at| Craft::Paddleboard(Paddleboard::new(at, bearing));
+                    self.moor_beside(context, place, bearing, -PADDLEBOARD_BESIDE_M, board);
+                }
                 if self.gear.floats.present >= 0.5 && !self.has_one(RideKind::Seaplane) {
                     let stands_m = self.gear.floats.stands_m;
                     let seaplane = |at| Craft::moored_seaplane(at, stands_m, bearing);
@@ -1317,6 +1339,17 @@ impl PlayServer {
                 ),
                 color: JET_SKI_COLOR,
                 ground_drop: self.gear.jet_ski.draught_m as f32,
+                dents: ow_session::Dents::NONE,
+            },
+            Craft::Paddleboard(_) => Appearance::Figure {
+                kind: StandIn::Paddleboard,
+                size: Vec3::new(
+                    self.gear.paddleboard.width_m as f32,
+                    self.gear.paddleboard.height_m as f32,
+                    self.gear.paddleboard.length_m as f32,
+                ),
+                color: PADDLEBOARD_COLOR,
+                ground_drop: self.gear.paddleboard.draught_m as f32,
                 dents: ow_session::Dents::NONE,
             },
             Craft::Dinghy(_) => Appearance::Figure {
@@ -1644,6 +1677,7 @@ impl PlayServer {
             Craft::Boat(_)
             | Craft::Dinghy(_)
             | Craft::JetSki(_)
+            | Craft::Paddleboard(_)
             | Craft::Bike(_)
             | Craft::Cycle(_)
             | Craft::DockCycle(_)
@@ -2144,7 +2178,10 @@ impl PlayServer {
                         attitude(&frame, horse.heading_rad, 0.0, 0.0),
                     )
                 }
-                craft @ (Craft::Boat(_) | Craft::Dinghy(_) | Craft::JetSki(_)) => {
+                craft @ (Craft::Boat(_)
+                | Craft::Dinghy(_)
+                | Craft::JetSki(_)
+                | Craft::Paddleboard(_)) => {
                     let at = unit.place;
                     let Some(bottom) = self.ground.height_m(at.latitude_rad, at.longitude_rad)
                     else {
@@ -2200,6 +2237,20 @@ impl PlayServer {
                                 height_m: rules.height_m,
                             };
                             (&mut ski.hull, ski.lean_rad, hull, rules.draught_m)
+                        }
+                        Craft::Paddleboard(board) => {
+                            let rules = &gear.paddleboard;
+                            let controls = input
+                                .as_ref()
+                                .map_or(BoatControls::default(), boat_controls);
+                            board.hull.position = from;
+                            board.step(dt, rules, &controls, level, level - bottom);
+                            let hull = Hull {
+                                length_m: rules.length_m,
+                                width_m: rules.width_m,
+                                height_m: rules.height_m,
+                            };
+                            (&mut board.hull, board.tips_rad, hull, rules.draught_m)
                         }
                         Craft::Boat(boat) => {
                             let rules = &gear.boat;

@@ -1146,7 +1146,7 @@ fn sits(entity: &ReplicatedEntity) -> bool {
     matches!(
         entity.appearance,
         Appearance::Figure {
-            kind: StandIn::Sitting | StandIn::Riding,
+            kind: StandIn::Sitting | StandIn::Riding | StandIn::Paddling,
             ..
         }
     )

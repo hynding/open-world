@@ -81,4 +81,4 @@ pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
 pub use simulation::Simulation;
 pub use voice_relay::VoiceRules;
-pub use voyages::SeaRoute;
+pub use voyages::{SeaRoute, SeaSort};

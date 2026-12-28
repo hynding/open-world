@@ -247,3 +247,5 @@ core crate, and any exception to the engineering standards.
 | [0290](0290-people-drink-in-the-street.md) | Fountains give breath back, machines sell water, and parks have tables; built tiles are format 15 |
 | [0291](0291-footpaths-lean-with-the-ground.md) | A footpath on a slope leans with it, kept in the built tile for each point |
 | [0292](0292-people-further-off-are-plainer.md) | People are drawn at three finenesses by how far off they are, made from the finest through a grid |
+| [0293](0293-people-stand-on-paddleboards.md) | A paddleboard goes in strokes and turns by them, and others are out on calm days; play messages are version 60 |
+| [0294](0294-fences-have-a-picture.md) | Boards, plaster and leaves are one picture worked out in code, and the colour stays in the corners |

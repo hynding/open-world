@@ -153,11 +153,13 @@ pub enum RideKind {
     Horse,
     /// A bicycle on hire from a dock.
     DockBicycle,
+    /// A paddleboard.
+    Paddleboard,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -170,6 +172,7 @@ impl RideKind {
         Self::Seaplane,
         Self::Horse,
         Self::DockBicycle,
+        Self::Paddleboard,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -187,6 +190,7 @@ impl RideKind {
             Self::Seaplane => 10,
             Self::Horse => 11,
             Self::DockBicycle => 12,
+            Self::Paddleboard => 13,
         }
     }
 
@@ -208,7 +212,7 @@ impl RideKind {
     pub fn floats(self) -> bool {
         matches!(
             self,
-            Self::Boat | Self::Submersible | Self::Dinghy | Self::JetSki
+            Self::Boat | Self::Submersible | Self::Dinghy | Self::JetSki | Self::Paddleboard
         )
     }
 

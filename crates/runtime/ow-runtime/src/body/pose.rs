@@ -101,6 +101,42 @@ pub(crate) struct Pose {
 
 /// The right arm of someone under an umbrella.
 const UNDER_UMBRELLA: Arm = (0.3, 0.1, 1.9, 0.0);
+/// How somebody holds a paddle at a point of a stroke.
+struct Held {
+    /// How far through the stroke that is, from 0 to 1.
+    at: f32,
+    /// The left arm, on top of the paddle, and the right one.
+    arms: [Arm; 2],
+    leans_rad: f32,
+    twists_rad: f32,
+}
+
+/// A stroke on the right: the blade goes in ahead, comes out by the feet, and is carried
+/// forward over the water.
+const PADDLE_STROKE: [Held; 3] = [
+    Held {
+        at: 0.0,
+        arms: [(2.128, 0.618, 1.476, 0.673), (0.405, 0.793, 0.692, -0.041)],
+        leans_rad: 0.36,
+        twists_rad: 0.4,
+    },
+    Held {
+        at: 0.55,
+        arms: [(1.575, 0.547, 1.297, 0.943), (0.537, 0.189, 0.15, 0.201)],
+        leans_rad: 0.12,
+        twists_rad: -0.12,
+    },
+    Held {
+        at: 0.78,
+        arms: [(1.302, 0.297, 1.643, 0.709), (0.418, 0.611, 0.477, -0.079)],
+        leans_rad: 0.16,
+        twists_rad: 0.1,
+    },
+];
+/// How far a paddleboard goes with one stroke, in metres, and how far it turns with one on
+/// the spot, in radians.
+pub(crate) const PADDLES_M: f32 = 2.15;
+pub(crate) const PADDLES_RAD: f32 = 0.9;
 /// How far a swimmer goes with one stroke of each arm, in metres.
 pub(crate) const STROKES_M: f32 = 1.9;
 /// How many times each leg kicks meanwhile.
@@ -443,6 +479,7 @@ impl Pose {
             StandIn::Kneeling => Self::kneeling(),
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
+            StandIn::Paddling => Self::paddling(0.0),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
                 let mut pose = stands;
@@ -558,6 +595,39 @@ impl Pose {
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
         treads.toward(&crawls, lies)
+    }
+
+    /// Someone standing on a board who is `turns_rad` through a stroke with a paddle on their
+    /// right: it goes in far ahead of them, is pulled back to their feet, and comes round
+    /// through the air.
+    pub(crate) fn paddling(turns_rad: f32) -> Self {
+        let through = turns_rad.rem_euclid(TAU) / TAU;
+        let next = PADDLE_STROKE
+            .iter()
+            .position(|held| held.at > through)
+            .unwrap_or(0);
+        let last = (next + PADDLE_STROKE.len() - 1) % PADDLE_STROKE.len();
+        let (from, to) = (&PADDLE_STROKE[last], &PADDLE_STROKE[next]);
+        let long = (to.at - from.at).rem_euclid(1.0);
+        let share = ((through - from.at).rem_euclid(1.0) / long).clamp(0.0, 1.0);
+        let share = share * share * (3.0 - 2.0 * share);
+        let side = |(shoulder_rad, out_rad, elbow_rad, in_rad): Arm| Side {
+            hip_rad: 0.25,
+            knee_rad: 0.42,
+            spread_rad: 0.12,
+            foot_rad: 0.0,
+            shoulder_rad,
+            out_rad,
+            elbow_rad,
+            in_rad,
+        };
+        let pose = |held: &Held| Self {
+            sides: held.arms.map(side),
+            leans_rad: held.leans_rad,
+            twists_rad: held.twists_rad,
+            hips_up_m: None,
+        };
+        pose(from).toward(&pose(to), share)
     }
 
     /// Upright in the water with the head just out of it, waving one arm and beating
@@ -864,6 +934,9 @@ pub(crate) enum Joint {
     Hip(usize),
     Knee(usize),
     Ankle(usize),
+    /// The lower hand of somebody who holds a paddle, turned so that down is
+    /// the way from the upper hand to it.
+    Paddle,
 }
 
 /// Where the sleeves of somebody `height_m` tall end, the left one first, in metres from the
@@ -949,13 +1022,28 @@ impl Frames {
             Joint::Hip(side) => self.thighs[side.min(1)],
             Joint::Knee(side) => self.knees[side.min(1)],
             Joint::Ankle(side) => self.ankles[side.min(1)],
+            Joint::Paddle => self.paddle(),
         }
     }
 
     /// The middle of the right hand.
     pub(crate) fn hand(&self) -> Vec3 {
-        let (elbow, turned) = self.elbows[1];
+        self.hand_on(1)
+    }
+
+    /// The middle of the hand on a side.
+    fn hand_on(&self, side: usize) -> Vec3 {
+        let (elbow, turned) = self.elbows[side.min(1)];
         elbow + turned.rotate(Vec3::new(0.0, -FOREARM_M, 0.0))
+    }
+
+    /// Where a paddle is held that goes through both hands, the right one lower.
+    fn paddle(&self) -> (Vec3, Quat) {
+        let lower = self.hand_on(1);
+        let down = (lower - self.hand_on(0)).normalize_or(-Vec3::Y);
+        let turned = Quat::from_rotation_z(down.x.atan2(-down.y))
+            * Quat::from_rotation_x((-down.z).clamp(-1.0, 1.0).asin());
+        (lower, turned)
     }
 }
 
@@ -1000,6 +1088,30 @@ mod tests {
         // An arm comes over the water and goes back under it.
         let hand = |turns_rad| Frames::of(&Pose::swimming(1.5, turns_rad)).hand().y;
         assert!(hand(1.6) > water_m + 0.1 && hand(4.7) < water_m - 0.3);
+    }
+
+    #[test]
+    fn a_paddle_is_pulled_back_through_the_water_and_carried_forward_over_it() {
+        // The water is a hand's breadth under the feet, and the blade 1.2 m under the hand.
+        let tip = |through: f32| {
+            let frames = Frames::of(&Pose::paddling(through * TAU));
+            let (hand, turned) = frames.at(Joint::Paddle);
+            let upper = frames.hand_on(0);
+            // It goes through both hands, which stay as far apart to a few centimetres.
+            let along = turned.inverse().rotate(upper - hand);
+            assert!(along.x.abs() < 1e-3 && along.z.abs() < 1e-3, "{along:?}");
+            assert!((0.5..0.72).contains(&along.y), "{along:?}");
+            hand + turned.rotate(Vec3::new(0.0, -1.24, 0.0))
+        };
+        let (goes_in, passes, comes_out, returns) = (tip(0.0), tip(0.3), tip(0.55), tip(0.78));
+        for wet in [goes_in, passes, comes_out] {
+            assert!(wet.y < -0.12, "{wet:?}");
+        }
+        assert!(goes_in.z < -0.7 && comes_out.z > goes_in.z + 0.7);
+        assert!((goes_in.z..comes_out.z).contains(&passes.z));
+        assert!(returns.y > -0.02 && returns.x > comes_out.x, "{returns:?}");
+        // The stroke closes on itself.
+        assert!((tip(0.999) - goes_in).length() < 0.02);
     }
 
     #[test]

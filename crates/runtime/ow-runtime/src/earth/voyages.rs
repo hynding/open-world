@@ -4,7 +4,8 @@
 use crate::ClientPorts;
 use crate::body::{Fineness, Looks, Pose, body_mesh};
 use crate::sea::{swell_trains, waves};
-use crate::voyages::{SeaRoute, Voyage, deck_m, lies, long_m, voyages, wide_m};
+use crate::surfboard_mesh::push_paddleboard;
+use crate::voyages::{SeaRoute, SeaSort, Voyage, deck_m, lies, long_m, voyages, wide_m};
 use ow_built::boat_under_way;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_ocean::{Ocean, SwellTrain};
@@ -13,6 +14,7 @@ use ow_port_render::{
     SeaDesc,
 };
 use std::collections::BTreeMap;
+use std::f32::consts::TAU;
 
 /// How far off boats are drawn, in metres, and the most of them at once.
 const SEEN_WITHIN_M: f64 = 9_000.0;
@@ -27,9 +29,26 @@ const BOOMS_RAD: [f64; 3] = [0.3, 0.75, 1.3];
 const LEANS_RAD: [f64; 3] = [0.032, 0.022, 0.004];
 const LEANS_MOST_RAD: f64 = 0.34;
 
+/// How far a paddleboard goes in the water, in metres.
+const BOARD_IN_M: f32 = 0.07;
+/// The colours of the stripes of paddleboards.
+const STRIPES: [[f32; 4]; 5] = [
+    [0.05, 0.42, 0.5, 1.0],
+    [0.6, 0.12, 0.05, 1.0],
+    [0.1, 0.35, 0.1, 1.0],
+    [0.7, 0.4, 0.03, 1.0],
+    [0.08, 0.1, 0.35, 1.0],
+];
+/// How many pictures of a stroke with a paddle there are, how long one takes, in seconds, and
+/// how near whoever is seen to make one is, in metres.
+const STROKE_STEPS: u64 = 14;
+const STROKE_S: f64 = 1.5;
+const STROKES_WITHIN_M: f64 = 120.0;
+
 /// What a boat looks like: its sort, its look, and for one that sails which of the ways its
-/// boom is out and whether to the left.
-type Look = (bool, u64, usize, bool);
+/// boom is out and whether to the left. For somebody on a paddleboard it is how far through a
+/// stroke they are.
+type Look = (SeaSort, u64, usize, bool);
 
 struct Out {
     look: Look,
@@ -62,20 +81,56 @@ fn trimmed(boat: &Voyage, (east_m_s, north_m_s): (f64, f64)) -> (usize, bool) {
 }
 
 fn look_of(boat: &Voyage, wind: (f64, f64)) -> Look {
-    let (trim, is_left) = if boat.sails {
+    let (trim, is_left) = if boat.sort == SeaSort::Sails {
         trimmed(boat, wind)
     } else {
         (0, false)
     };
-    (boat.sails, boat.look, trim, is_left)
+    (boat.sort, boat.look, trim, is_left)
+}
+
+/// How far through a stroke somebody on a paddleboard is at `seconds`, as the number of its
+/// picture. They do not all paddle in time.
+fn strokes(boat: &Voyage, seconds: f64) -> usize {
+    let own = (boat.id % 97) as f64 / 97.0;
+    let through = (seconds / STROKE_S + own).rem_euclid(1.0);
+    ((through * STROKE_STEPS as f64) as u64 % STROKE_STEPS) as usize
+}
+
+/// Somebody on a paddleboard, `step` pictures through a stroke.
+fn paddler_mesh(number: u64, step: usize, is_near: bool) -> MeshData {
+    let mut mesh = MeshData::default();
+    let sort = SeaSort::Paddles;
+    let (long_m, up_m) = (long_m(sort, number), deck_m(sort, 0.0) as f32);
+    let size = Vec3::new(
+        wide_m(sort, long_m) as f32,
+        up_m + BOARD_IN_M,
+        long_m as f32,
+    );
+    let stripe = STRIPES[number as usize % STRIPES.len()];
+    push_paddleboard(&mut mesh, size, -BOARD_IN_M, stripe);
+    let looks = Looks::of(number * 13 + 2).for_the_beach().with_paddle(true);
+    let shirt = SHIRTS[number as usize % SHIRTS.len()];
+    let pose = Pose::paddling(step as f32 / STROKE_STEPS as f32 * TAU);
+    let fineness = if is_near {
+        Fineness::Middle
+    } else {
+        Fineness::Far
+    };
+    body_mesh(&mut mesh, 1.74, up_m, (shirt, looks), &pose, fineness);
+    mesh.uvs.clear();
+    mesh
 }
 
 fn mesh_of(look: Look, has_people: bool) -> MeshData {
-    let (sails, number, trim, is_left) = look;
+    let (sort, number, trim, is_left) = look;
+    if sort == SeaSort::Paddles {
+        return paddler_mesh(number, trim, has_people);
+    }
     let boom_rad = BOOMS_RAD.get(trim).copied().unwrap_or(0.5);
-    let boom_rad = sails.then_some(if is_left { boom_rad } else { -boom_rad });
-    let long_m = long_m(sails, number);
-    let shape = (long_m, wide_m(long_m), deck_m(sails, long_m));
+    let boom_rad = (sort == SeaSort::Sails).then_some(if is_left { boom_rad } else { -boom_rad });
+    let long_m = long_m(sort, number);
+    let shape = (long_m, wide_m(sort, long_m), deck_m(sort, long_m));
     let boat = boat_under_way(number * 7 + 1, shape, boom_rad);
     let mut mesh = MeshData {
         positions: boat.positions,
@@ -85,7 +140,7 @@ fn mesh_of(look: Look, has_people: bool) -> MeshData {
         indices: boat.indices,
     };
     if has_people {
-        let deck_m = deck_m(sails, long_m) as f32;
+        let deck_m = deck_m(sort, long_m) as f32;
         // One steers, and one stands on the high side.
         let high = if is_left { 1.0 } else { -1.0 };
         for (who, right_m, back) in [(3_u64, 0.0, 0.4), (4, 0.42 * high, 0.27)] {
@@ -159,10 +214,13 @@ impl VoyageLayer {
         let mut ocean = Ocean::calm(level_m);
         ocean.waves = waves(&self.trains, f64::from(sea.swell_m));
         for (away_m, boat) in near {
-            let look = look_of(&boat, wind);
+            let mut look = look_of(&boat, wind);
+            if boat.sort == SeaSort::Paddles && away_m < STROKES_WITHIN_M {
+                look.2 = strokes(&boat, seconds);
+            }
             let place = lies(&boat, leans_rad(look, blows_m_s), &ocean, sea.seconds);
-            let long_m = long_m(boat.sails, boat.look);
-            let size = Vec3::new(wide_m(long_m) as f32, 1.0, long_m as f32);
+            let long_m = long_m(boat.sort, boat.look);
+            let size = Vec3::new(wide_m(boat.sort, long_m) as f32, 1.0, long_m as f32);
             self.hulls.push((boat.id, place, size));
             let has_people = away_m < PEOPLE_WITHIN_M;
             let known = self.drawn.get(&boat.id);
@@ -216,9 +274,9 @@ impl VoyageLayer {
 
 /// How far a boat with its sails set so leans to its left in a wind of so many metres per
 /// second, in radians.
-fn leans_rad((sails, _, trim, is_left): Look, blows_m_s: f64) -> f64 {
+fn leans_rad((sort, _, trim, is_left): Look, blows_m_s: f64) -> f64 {
     let leans = LEANS_RAD.get(trim).copied().unwrap_or(0.0) * blows_m_s;
-    match (sails, is_left) {
+    match (sort == SeaSort::Sails, is_left) {
         (false, _) => 0.0,
         (true, true) => leans.min(LEANS_MOST_RAD),
         (true, false) => -leans.min(LEANS_MOST_RAD),
@@ -236,7 +294,7 @@ mod tests {
             at: Geodetic::from_degrees(34.0, -118.53, 0.0).to_ecef(),
             heading_rad,
             look: 2,
-            sails: true,
+            sort: SeaSort::Sails,
         }
     }
 
@@ -258,6 +316,40 @@ mod tests {
     }
 
     #[test]
+    fn somebody_on_a_board_makes_strokes_with_the_same_few_meshes() {
+        let routes = [SeaRoute {
+            points: vec![
+                (Geodetic::from_degrees(33.99, -118.53, 0.0), 0.0),
+                (Geodetic::from_degrees(34.01, -118.53, 0.0), 0.0),
+            ],
+            speed_m_s: 1.4,
+            every_s: 60.0,
+            share: 1.0,
+            sort: SeaSort::Paddles,
+        }];
+        let mut ports = ClientPorts::null();
+        let mut layer = VoyageLayer::default();
+        let eye = Geodetic::from_degrees(34.0, -118.53, 5.0).to_ecef();
+        let sea = (&SeaDesc::default(), 0.5);
+        let mut steps = std::collections::BTreeSet::new();
+        for frame in 0..300 {
+            let now = (40_000.0 + f64::from(frame) * 0.1, 11.0, (2.0, 0.0));
+            layer.update(&mut ports, &routes, eye, now, sea);
+            steps.extend(layer.drawn.values().map(|out| out.look.2));
+        }
+        assert_eq!(steps.len(), STROKE_STEPS as usize);
+        assert_eq!(ports.render.stats().instances, layer.count());
+        assert!(layer.meshes.len() <= 5 * (STROKE_STEPS as usize + 1));
+        let mesh = mesh_of((SeaSort::Paddles, 1, 3, false), true);
+        let top = mesh
+            .positions
+            .iter()
+            .map(|at| at[1])
+            .fold(f32::MIN, f32::max);
+        assert!((1.6..1.9).contains(&top), "{top}");
+    }
+
+    #[test]
     fn those_near_have_people_and_all_go_at_night() {
         let routes = [SeaRoute {
             points: vec![
@@ -267,7 +359,7 @@ mod tests {
             speed_m_s: 3.0,
             every_s: 150.0,
             share: 1.0,
-            sails: true,
+            sort: SeaSort::Sails,
         }];
         let mut ports = ClientPorts::null();
         let mut layer = VoyageLayer::default();

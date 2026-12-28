@@ -2,7 +2,7 @@
 //! stripe down its middle.
 
 use crate::car_mesh::push_face;
-use crate::primitives::shade;
+use crate::primitives::{push_box, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 
@@ -29,6 +29,30 @@ const OUTLINE: [(f32, f32); 10] = [
 /// Adds a board of `size` in metres, its width, thickness and length, that lies
 /// on `floor` with its nose towards -Z.
 pub(crate) fn push_surfboard(mesh: &mut MeshData, size: Vec3, floor: f32) {
+    push_board(mesh, size, floor, (BOARD, STRIPE));
+}
+
+/// How much of a paddleboard's width and length the pad to stand on takes, how far behind the
+/// middle it is, and how thick it is, in metres.
+const PAD_SHARES: (f32, f32, f32) = (0.62, 0.42, 0.06);
+const PAD_M: f32 = 0.006;
+const PAD: [f32; 4] = [0.06, 0.07, 0.08, 1.0];
+
+/// Adds a paddleboard of `size` with its underside at `floor`, its nose along -Z: a long board
+/// of a colour with a dark pad to stand on.
+pub(crate) fn push_paddleboard(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    push_board(mesh, size, floor, (BOARD, color));
+    let (wide, long, back) = PAD_SHARES;
+    push_box(
+        mesh,
+        Vec3::new(0.0, floor + size.y - PAD_M * 0.4, back * size.z),
+        Vec3::new(wide * size.x, PAD_M, long * size.z),
+        PAD,
+    );
+}
+
+/// Adds a board whose top and stripe have two colours.
+fn push_board(mesh: &mut MeshData, size: Vec3, floor: f32, (board, stripe): ([f32; 4], [f32; 4])) {
     let at = |(along, half): (f32, f32), side: f32, up: f32| {
         Vec3::new(
             half * side * size.x,
@@ -49,28 +73,28 @@ pub(crate) fn push_surfboard(mesh: &mut MeshData, size: Vec3, floor: f32) {
             at(far, -1.0, 1.0),
             at(far, 1.0, 1.0),
             at(near, 1.0, 1.0),
-            STRIPE,
+            stripe,
         );
         top(
             at(near, 1.0, 1.0),
             at(far, 1.0, 1.0),
             at(to, 1.0, 1.0),
             at(from, 1.0, 1.0),
-            BOARD,
+            board,
         );
         top(
             at(from, -1.0, 1.0),
             at(to, -1.0, 1.0),
             at(far, -1.0, 1.0),
             at(near, -1.0, 1.0),
-            BOARD,
+            board,
         );
         top(
             at(from, 1.0, 0.0),
             at(to, 1.0, 0.0),
             at(to, -1.0, 0.0),
             at(from, -1.0, 0.0),
-            shade(BOARD, 0.8),
+            shade(board, 0.8),
         );
         // Its rails.
         top(
@@ -78,14 +102,14 @@ pub(crate) fn push_surfboard(mesh: &mut MeshData, size: Vec3, floor: f32) {
             at(to, 1.0, 1.0),
             at(to, 1.0, 0.0),
             at(from, 1.0, 0.0),
-            shade(BOARD, 0.9),
+            shade(board, 0.9),
         );
         top(
             at(from, -1.0, 0.0),
             at(to, -1.0, 0.0),
             at(to, -1.0, 1.0),
             at(from, -1.0, 1.0),
-            shade(BOARD, 0.9),
+            shade(board, 0.9),
         );
     }
 }

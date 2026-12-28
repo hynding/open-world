@@ -286,7 +286,7 @@ impl Own {
                 hold("own wash", wash(speed));
                 air_db = Some(-2.0);
             }
-            PlayerActivity::Sailing => {
+            PlayerActivity::Sailing | PlayerActivity::Paddling => {
                 hold("own wash", wash(speed));
             }
             PlayerActivity::Jetpack => {
