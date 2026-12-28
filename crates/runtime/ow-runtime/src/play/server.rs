@@ -88,6 +88,7 @@ mod trams;
 pub(crate) use traffic::road_marks;
 mod dig;
 mod gas;
+mod sport;
 mod trail;
 mod volley;
 mod warmth;
@@ -130,6 +131,7 @@ pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use slide::{SlideWatch, Slip};
 pub use snakes::SnakeWatch;
+pub use sport::SportWatch;
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use thicket::ThicketWatch;
@@ -952,6 +954,7 @@ pub struct PlayServer {
     landmarks: landmarks::Landmarks,
     trains: trains::Trains,
     courts: volley::Courts,
+    sports: sport::Sports,
     power: power::Power,
     surges: surge::Surges,
     /// The sea's waves and what raises them.
@@ -1138,6 +1141,8 @@ impl PlayServer {
         let mut wheel_rules = ow_assembly::WheelRules::default();
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
+        let mut tennis_rules = ow_games::TennisRules::default();
+        let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
@@ -1209,6 +1214,8 @@ impl PlayServer {
             .and_then(|()| wheel_rules.apply(&rules))
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
+            .and_then(|()| tennis_rules.apply(&rules))
+            .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
@@ -1232,6 +1239,12 @@ impl PlayServer {
         let rides = rides::Rides::new(wheel_rules, &config.wheels);
         let landmarks = landmarks::Landmarks::new(&config.landmarks);
         let trains = trains::Trains::new(train_rules, &config.landmarks);
+        let sports = sport::Sports::new(
+            tennis_rules,
+            basketball_rules,
+            volley_rules,
+            config.weather_seed,
+        );
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
             ground: {
@@ -1301,6 +1314,7 @@ impl PlayServer {
             landmarks,
             trains,
             courts,
+            sports,
             power: power::Power::new(power_rules),
             surges: surge::Surges::new(
                 surge_rules,
@@ -1400,6 +1414,8 @@ impl PlayServer {
             self.rides.rules.rule_set(),
             self.trains.rules.rule_set(),
             self.courts.rules.rule_set(),
+            self.sports.tennis.rule_set(),
+            self.sports.basketball.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
@@ -2423,7 +2439,7 @@ impl PlayServer {
         if self.leave_train(peer) {
             return;
         }
-        if self.leave_court(peer, context) {
+        if self.leave_court(peer, context) || self.leave_sport(peer, context) {
             return;
         }
         if !in_a_car && !panel_open && self.use_swimmer(peer, context) {
@@ -2459,7 +2475,10 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_pet(peer, context) {
             return;
         }
-        if !in_a_car && !car_in_reach && self.join_court(peer, context) {
+        if !in_a_car
+            && !car_in_reach
+            && (self.join_court(peer, context) || self.join_sport(peer, context))
+        {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -2666,7 +2685,7 @@ impl PlayServer {
         if player.berth.is_some() {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
-        if let Some(prompt) = self.game_prompt(peer) {
+        if let Some(prompt) = self.game_prompt(peer).or_else(|| self.sport_prompt(peer)) {
             return prompt;
         }
         let here = player.place.to_ecef();
@@ -2691,6 +2710,7 @@ impl PlayServer {
                 .or_else(|| self.town_prompt(player, hour))
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
+                .or_else(|| self.sport_offer(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
@@ -3446,6 +3466,7 @@ impl ServerModule for PlayServer {
                 let free = player.lifts.is_none();
                 if free
                     && !self.hit_ball(peer)
+                    && !self.play_ball(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -3503,6 +3524,7 @@ impl ServerModule for PlayServer {
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
+            self.step_sports(&inputs, dt, context);
             self.step_quake(context);
             self.step_slides(dt, context);
             self.step_holes(context);

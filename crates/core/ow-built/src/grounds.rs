@@ -9,7 +9,7 @@
 use crate::car_park::{Laid, dot, each_area, left_of, point_at};
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Plan;
-use crate::tile::{BuiltTile, PavedKind};
+use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_math::{DVec3, SeededRng};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -100,6 +100,8 @@ const FOOTBALL_M: Measures = Measures {
 
 /// How much more than whole courts there has to be room for to lay one more out.
 const NEARLY: f64 = 0.2;
+/// The least a court may be shrunk for people to play on it.
+const PLAYED_FROM: f64 = 0.9;
 /// The most courts there are beside one another and after one another.
 const MOST_COURTS: f64 = 12.0;
 
@@ -734,6 +736,44 @@ pub(crate) fn add_grounds(mesh: &mut BuiltMesh, tile: &BuiltTile) {
         };
         put_up(laid, &mut kit_at);
     });
+}
+
+/// A court or a basket of a tile, for those who play there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GameCourt {
+    /// Which game: [`PavedKind::Tennis`], [`PavedKind::Volleyball`] or
+    /// [`PavedKind::Basketball`].
+    pub kind: PavedKind,
+    /// The middle of the court, or of the end line under a basket.
+    pub point: GeoPoint,
+    /// The compass direction from one end of the court to the other, or from under the basket
+    /// into the court, in radians.
+    pub heading_rad: f64,
+}
+
+/// The courts of a tile that are as large as their game wants them.
+pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
+    let mut found = Vec::new();
+    each_area(tile, &mut |_, laid, frame| {
+        let kind = laid.area.kind;
+        let courts = match kind {
+            PavedKind::Tennis => courts(laid, &TENNIS_M),
+            PavedKind::Volleyball => courts(laid, &VOLLEYBALL_M),
+            PavedKind::Basketball => hoops(laid),
+            _ => return,
+        };
+        found.extend(
+            courts
+                .iter()
+                .filter(|court| court.scale > PLAYED_FROM)
+                .map(|court| GameCourt {
+                    kind,
+                    point: point_at(frame, court.at),
+                    heading_rad: court.along.0.atan2(court.along.1),
+                }),
+        );
+    });
+    found
 }
 
 /// Hands on a kit that puts things up at a place, along a way.
@@ -1442,6 +1482,32 @@ mod tests {
                 assert!((-0.6..9.5).contains(&up_m), "{kind:?} at {up_m} m");
             }
         }
+    }
+
+    #[test]
+    fn courts_are_played_on_where_they_are_drawn() {
+        let count = |kind, long_m, wide_m| {
+            let tile = with_ground(kind, long_m, wide_m);
+            let middle = tile.id.bounds().center();
+            let found = game_courts(&tile);
+            for court in &found {
+                let at = ow_geo::Geodetic::from_degrees(
+                    court.point.latitude_deg,
+                    court.point.longitude_deg,
+                    0.0,
+                );
+                let middle = ow_geo::Geodetic::new(middle.latitude_rad, middle.longitude_rad, 0.0);
+                assert_eq!(court.kind, kind);
+                assert!(at.to_ecef().distance(middle.to_ecef()) < 200.0);
+                assert!(court.heading_rad.is_finite());
+            }
+            found.len()
+        };
+        assert_eq!(count(PavedKind::Tennis, 34.0, 32.0), 2);
+        assert_eq!(count(PavedKind::Tennis, 18.0, 8.0), 0);
+        assert_eq!(count(PavedKind::Basketball, 29.0, 18.0), 2);
+        assert_eq!(count(PavedKind::Volleyball, 23.0, 15.0), 1);
+        assert_eq!(count(PavedKind::Soccer, 105.0, 68.0), 0);
     }
 
     #[test]

@@ -112,6 +112,7 @@ mod slide;
 mod snakes;
 mod solid;
 mod sound;
+mod sport;
 mod stands;
 mod strike;
 mod sub;
@@ -226,6 +227,7 @@ pub use slide::{SlideReport, check_slide};
 pub use snakes::{SnakeReport, check_snakes};
 pub use solid::{SolidReport, check_solid};
 pub use sound::{SoundReport, check_sound};
+pub use sport::{SportReport, check_sport};
 pub use stands::{StandsReport, check_stands};
 pub use strike::{StrikeReport, check_strike};
 pub use sub::{SubReport, check_sub};
@@ -438,6 +440,10 @@ fn coast_height_m(north_m: f64) -> f64 {
     }
 }
 
+/// A ground for a game: which, where its middle is in metres east and north of the start, and
+/// how far it reaches east and north, in metres.
+type GroundLaid = (PavedKind, (f64, f64), (f64, f64));
+
 /// The made-up coast.
 pub(super) struct Coast {
     start: Geodetic,
@@ -487,6 +493,9 @@ pub(super) struct Coast {
     /// How many helipads lie in a row east of the start, with an apron north of them if there
     /// are any.
     helipads: u32,
+    /// The grounds for games that are laid out: which, where the middle is in metres east and
+    /// north of the start, and how long and wide it is in metres.
+    grounds: Vec<GroundLaid>,
     /// Whether a main road with two bus stops on it runs north, west of the
     /// start.
     bus_road: bool,
@@ -595,6 +604,7 @@ impl Coast {
             tram_tracks: false,
             bicycle_stand_at_m: None,
             helipads: 0,
+            grounds: Vec::new(),
             bus_road: false,
             driveway: false,
             bench_at_m: None,
@@ -859,7 +869,20 @@ impl Coast {
 
     /// An apron with room for ten aeroplanes.
     fn apron(&self) -> PavedArea {
-        let ((west, east), (south, north)) = APRON_M;
+        self.paved(PavedKind::Apron, APRON_M)
+    }
+
+    fn ground(&self, (kind, at, size): GroundLaid) -> PavedArea {
+        let ends = |middle: f64, long: f64| (middle - long * 0.5, middle + long * 0.5);
+        self.paved(kind, (ends(at.0, size.0), ends(at.1, size.1)))
+    }
+
+    /// Paved ground between two places east and two places north of the start, in metres.
+    fn paved(
+        &self,
+        kind: PavedKind,
+        ((west, east), (south, north)): ((f64, f64), (f64, f64)),
+    ) -> PavedArea {
         let corners = [(west, south), (east, south), (east, north), (west, north)];
         let outline = corners.map(|(east_m, north_m)| {
             let at = self.place(east_m, north_m);
@@ -869,7 +892,7 @@ impl Coast {
             }
         });
         PavedArea {
-            kind: PavedKind::Apron,
+            kind,
             outline: outline.to_vec(),
         }
     }
@@ -1270,6 +1293,9 @@ impl Coast {
                 things
                     .areas
                     .extend((self.helipads > 0).then(|| self.apron()));
+                things
+                    .areas
+                    .extend(self.grounds.iter().map(|laid| self.ground(*laid)));
             }
             if self.tram_tracks
                 && id

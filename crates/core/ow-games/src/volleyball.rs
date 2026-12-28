@@ -14,7 +14,7 @@ use ow_math::SeededRng;
 use ow_rules::rule_struct;
 
 /// The pull of gravity, in metres per second squared.
-const G_M_S2: f64 = 9.806_65;
+pub(crate) const G_M_S2: f64 = 9.806_65;
 /// How many people are on the court.
 pub const PLAYERS: usize = 4;
 /// The most touches a side has before the ball must be over.
@@ -55,6 +55,9 @@ rule_struct! {
     pub struct VolleyballRules under "volleyball" {
         /// 1 has people playing; 0 leaves the courts empty.
         enabled: 1.0,
+        /// The share of the courts of the map that are in use at any time of the day. Those a
+        /// world names itself always are.
+        in_use_share: 0.5,
         /// The length of the court, in metres.
         long_m: 16.0,
         /// The width of the court, in metres.
@@ -122,11 +125,11 @@ impl Side {
         }
     }
 
-    fn at(x: f64) -> Self {
+    pub(crate) fn at(x: f64) -> Self {
         if x < 0.0 { Self::Near } else { Self::Far }
     }
 
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Self::Near => 0,
             Self::Far => 1,
@@ -160,7 +163,7 @@ impl Ball {
 
     /// Sends it from where it is to come down at `to`, `down_m` up, by way
     /// of a highest point `peak_m` up.
-    fn send(&mut self, to: (f64, f64), down_m: f64, peak_m: f64) {
+    pub(crate) fn send(&mut self, to: (f64, f64), down_m: f64, peak_m: f64) {
         let peak_m = peak_m.max(self.at.2 + 0.01).max(down_m + 0.01);
         let up = (2.0 * G_M_S2 * (peak_m - self.at.2)).sqrt();
         let t = up / G_M_S2 + (2.0 * (peak_m - down_m) / G_M_S2).sqrt();
@@ -340,7 +343,7 @@ pub struct Volleyball {
     rng: SeededRng,
 }
 
-fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 

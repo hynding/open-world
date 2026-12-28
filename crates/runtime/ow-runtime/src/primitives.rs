@@ -172,6 +172,81 @@ pub fn spade_mesh() -> MeshData {
     mesh
 }
 
+/// The wrapped handle of a racket and its strings, as linear red, green, blue and alpha.
+const RACKET_GRIP: [f32; 4] = [0.02, 0.02, 0.025, 1.0];
+const RACKET_STRINGS: [f32; 4] = [0.8, 0.8, 0.72, 1.0];
+
+/// A racket one unit wide, thick and long, with its head towards -Z.
+pub fn racket_mesh() -> MeshData {
+    const SIDES: u32 = 14;
+    const ACROSS: u32 = 6;
+    let mut mesh = MeshData::default();
+    // The head is an oval ring of short bars, half as long as the racket.
+    let middle = -0.26;
+    let (wide, long) = (0.46, 0.24);
+    let on = |step: u32| {
+        let turn = std::f32::consts::TAU * step as f32 / SIDES as f32;
+        (turn.cos() * wide, middle + turn.sin() * long)
+    };
+    let bars = (0..SIDES).map(|step| (on(step), on(step + 1), 0.07, [1.0; 4]));
+    let strings = (1..ACROSS).flat_map(|step| {
+        let share = step as f32 / ACROSS as f32 * 2.0 - 1.0;
+        let reach = (1.0 - share * share).sqrt();
+        let (x, z) = (share * wide, middle + share * long);
+        [
+            (
+                (x, middle - reach * long),
+                (x, middle + reach * long),
+                0.016,
+                RACKET_STRINGS,
+            ),
+            ((-reach * wide, z), (reach * wide, z), 0.008, RACKET_STRINGS),
+        ]
+    });
+    let throat = [
+        ((-0.25, -0.05), (0.0, 0.16), 0.05, [1.0; 4]),
+        ((0.25, -0.05), (0.0, 0.16), 0.05, [1.0; 4]),
+    ];
+    for (from, to, half, color) in bars.chain(strings).chain(throat) {
+        push_flat_bar(&mut mesh, from, to, half * 0.5, color);
+    }
+    push_box(
+        &mut mesh,
+        Vec3::new(0.0, 0.0, 0.33),
+        Vec3::new(0.12, 1.2, 0.34),
+        RACKET_GRIP,
+    );
+    mesh
+}
+
+/// Adds a bar from one place to another in the flat of X and Z, one unit thick and so wide to
+/// each side.
+fn push_flat_bar(
+    mesh: &mut MeshData,
+    from: (f32, f32),
+    to: (f32, f32),
+    half: f32,
+    color: [f32; 4],
+) {
+    let way = Vec3::new(to.0 - from.0, 0.0, to.1 - from.1);
+    let long = way.length().max(1e-6);
+    let along = way * (1.0 / long);
+    let aside = Vec3::new(-along.z, 0.0, along.x);
+    let unit = cuboid_mesh();
+    let base = mesh.positions.len() as u32;
+    let middle = Vec3::new((from.0 + to.0) * 0.5, 0.0, (from.1 + to.1) * 0.5);
+    for (position, normal) in unit.positions.iter().zip(&unit.normals) {
+        let turned = |[x, y, z]: [f32; 3]| aside * x + Vec3::Y * y + along * -z;
+        let [x, y, z] = *position;
+        let at = middle + turned([x * half * 2.0, y, z * (long + half)]);
+        mesh.positions.push(at.to_array());
+        mesh.normals.push(turned(*normal).to_array());
+        mesh.colors.push(color);
+    }
+    mesh.indices
+        .extend(unit.indices.iter().map(|index| base + index));
+}
+
 /// Adds a box of one colour to a mesh.
 pub(crate) fn push_box(mesh: &mut MeshData, center: Vec3, size: Vec3, color: [f32; 4]) {
     let unit = cuboid_mesh();

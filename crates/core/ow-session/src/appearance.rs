@@ -16,6 +16,9 @@ pub enum PrimitiveShape {
     /// A spade with its blade towards -Z. Its size is how wide the blade is, how thick
     /// the shaft is and how long it is altogether; the blade has its colour.
     Spade,
+    /// A racket with its head towards -Z. Its size is how wide the head is, how thick the
+    /// frame is and how long it is altogether; the frame has its colour.
+    Racket,
 }
 
 /// A simple figure the client builds from a few solids, standing in for a
@@ -454,7 +457,13 @@ pub enum Appearance {
 
 impl PrimitiveShape {
     /// Every solid, in the order of their codes on the wire.
-    const ALL: [Self; 4] = [Self::Cuboid, Self::Sphere, Self::Plane, Self::Spade];
+    const ALL: [Self; 5] = [
+        Self::Cuboid,
+        Self::Sphere,
+        Self::Plane,
+        Self::Spade,
+        Self::Racket,
+    ];
 
     fn code(self) -> u8 {
         self as u8

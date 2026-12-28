@@ -4,8 +4,16 @@
 //! knows it plays. It knows nothing of the world around the court: whoever
 //! runs it says where the ground is and where the players taking part are.
 
+mod basketball;
+mod tennis;
 mod volleyball;
 
+pub use basketball::{
+    Basketball, BasketballRules, HoopEvent, HoopHand, HoopPhase, SHOOTERS, Shooter,
+};
+pub use tennis::{
+    RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,
+};
 pub use volleyball::{
     Ball, Event, Fault, Hand, Hit, PLAYERS, Phase, Player, Side, Volleyball, VolleyballRules,
 };

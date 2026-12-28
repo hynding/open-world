@@ -23,11 +23,11 @@ use ow_sound::NoiseKind;
 /// away when the last has gone half as far again.
 const OUT_WITHIN_M: f64 = 160.0;
 /// The hours of the day people play between.
-const HOURS: (f64, f64) = (7.0, 20.0);
+pub(super) const HOURS: (f64, f64) = (7.0, 20.0);
 /// Rain that sends everyone home, in millimetres an hour.
-const RAINED_OFF_MM_H: f64 = 0.5;
+pub(super) const RAINED_OFF_MM_H: f64 = 0.5;
 /// How long a player is told of a point or a set, in seconds.
-const TOLD_FOR_S: f64 = 2.5;
+pub(super) const TOLD_FOR_S: f64 = 2.5;
 /// Someone who has joined and strays this many times the distance they may
 /// join from has left.
 const STRAYS_BEYOND: f64 = 1.5;
@@ -52,7 +52,7 @@ const MESH_COLOR: [f32; 4] = [0.12, 0.13, 0.15, 1.0];
 const TAPE_COLOR: [f32; 4] = [0.93, 0.91, 0.82, 1.0];
 const POST_COLOR: [f32; 4] = [0.75, 0.62, 0.2, 1.0];
 const LINE_COLOR: [f32; 4] = [0.1, 0.25, 0.6, 1.0];
-const BALL_COLOR: [f32; 4] = [0.95, 0.85, 0.3, 1.0];
+pub(super) const BALL_COLOR: [f32; 4] = [0.95, 0.85, 0.3, 1.0];
 /// What the locals wear, one side and the other.
 const SHIRTS: [[f32; 4]; PLAYERS] = [
     [0.86, 0.36, 0.2, 1.0],
@@ -108,21 +108,21 @@ pub struct VolleyWatch {
 
 /// How a court lies: where its middle is and which way its own axes point.
 #[derive(Debug, Clone, Copy)]
-struct Lie {
-    middle: DVec3,
+pub(super) struct Lie {
+    pub(super) middle: DVec3,
     /// Along the court, across it to the right, and up from the sand.
-    along: DVec3,
-    across: DVec3,
+    pub(super) along: DVec3,
+    pub(super) across: DVec3,
     up: DVec3,
 }
 
 impl Lie {
-    fn place(&self, x: f64, y: f64, z: f64) -> DVec3 {
+    pub(super) fn place(&self, x: f64, y: f64, z: f64) -> DVec3 {
         self.middle + self.along * x + self.across * y + self.up * z
     }
 
     /// Where a place in the world is along and across the court.
-    fn of(&self, at: DVec3) -> (f64, f64) {
+    pub(super) fn of(&self, at: DVec3) -> (f64, f64) {
         let from = at - self.middle;
         (from.dot(self.along), from.dot(self.across))
     }
@@ -145,6 +145,8 @@ struct Shown {
 
 struct Court {
     placed: PlacedCourt,
+    /// Whether it is one of the map's, whose net and lines are part of the town.
+    is_mapped: bool,
     game: Volleyball,
     shown: Option<Shown>,
     /// Who has taken which place.
@@ -169,6 +171,7 @@ impl Courts {
                 .enumerate()
                 .map(|(number, placed)| Court {
                     placed: placed.clone(),
+                    is_mapped: false,
                     game: Volleyball::new(rules, seed ^ VOLLEY_SALT ^ number as u64),
                     shown: None,
                     taken: [None; PLAYERS],
@@ -177,6 +180,34 @@ impl Courts {
                 .collect(),
             watch: VolleyWatch::default(),
         }
+    }
+
+    /// Lets people play on a court of the map, which has its net already.
+    pub(super) fn open_mapped(&mut self, middle: Geodetic, facing_rad: f64, seed: u64) {
+        self.courts.push(Court {
+            placed: PlacedCourt {
+                name: String::new(),
+                middle,
+                facing_rad,
+            },
+            is_mapped: true,
+            game: Volleyball::new(self.rules, seed),
+            shown: None,
+            taken: [None; PLAYERS],
+            asked: [false; PLAYERS],
+        });
+    }
+
+    /// How many courts of the map people play on.
+    pub(super) fn mapped(&self) -> usize {
+        self.courts.iter().filter(|court| court.is_mapped).count()
+    }
+
+    /// Whether people play on the court with this middle.
+    pub(super) fn has(&self, middle: Geodetic) -> bool {
+        self.courts
+            .iter()
+            .any(|court| court.placed.middle == middle)
     }
 
     /// Whether a place is on a court or within `margin_m` metres of its lines.
@@ -251,7 +282,7 @@ fn why(fault: Fault) -> &'static str {
 }
 
 /// A person in a shirt of another colour.
-fn dressed(person: &Appearance, shirt: [f32; 4]) -> Appearance {
+pub(super) fn dressed(person: &Appearance, shirt: [f32; 4]) -> Appearance {
     let mut look = person.clone();
     if let Appearance::Figure { color, .. } = &mut look {
         *color = shirt;
@@ -261,7 +292,14 @@ fn dressed(person: &Appearance, shirt: [f32; 4]) -> Appearance {
 
 /// Puts up what stands and lies still on a court, and everything that moves
 /// where it starts.
-fn set_up(world: &mut World, lie: Lie, rules: &VolleyballRules, person: &Appearance) -> Shown {
+/// `stands` is whether its net, its posts and its lines have to be put up.
+fn set_up(
+    world: &mut World,
+    lie: Lie,
+    rules: &VolleyballRules,
+    person: &Appearance,
+    stands: bool,
+) -> Shown {
     let turned = lie.rotation();
     let mut fixed = Vec::new();
     let mut block = |at: (f64, f64, f64), size: Vec3, color: [f32; 4]| {
@@ -272,7 +310,9 @@ fn set_up(world: &mut World, lie: Lie, rules: &VolleyballRules, person: &Appeara
             size,
             color,
         };
-        spawn_replicated(world, transform, look).0
+        if stands {
+            fixed.push(spawn_replicated(world, transform, look).0);
+        }
     };
     let (long, wide) = (rules.long_m, rules.wide_m);
     let mesh = f64::from(MESH_M);
@@ -280,35 +320,35 @@ fn set_up(world: &mut World, lie: Lie, rules: &VolleyballRules, person: &Appeara
     // The net hangs as two tapes with thin mesh between, open enough to see
     // the other side through.
     for (up_m, thick) in [(rules.net_m, 0.07_f32), (rules.net_m - mesh, 0.05)] {
-        fixed.push(block(
+        block(
             (0.0, 0.0, up_m - f64::from(thick) * 0.5),
             Vec3::new(across, thick, MESH_THICK_M),
             TAPE_COLOR,
-        ));
+        );
     }
     for row in 1..5 {
-        fixed.push(block(
+        block(
             (0.0, 0.0, rules.net_m - mesh * f64::from(row) / 5.0),
             Vec3::new(across, 0.012, 0.012),
             MESH_COLOR,
-        ));
+        );
     }
     for side in [-1.0, 1.0] {
-        fixed.push(block(
+        block(
             (0.0, side * (wide * 0.5 + POST_ASIDE_M), rules.net_m * 0.5),
             Vec3::new(POST_M, rules.net_m as f32 + 0.1, POST_M),
             POST_COLOR,
-        ));
-        fixed.push(block(
+        );
+        block(
             (0.0, side * wide * 0.5, 0.02),
             Vec3::new(LINE_M, LINE_M, long as f32),
             LINE_COLOR,
-        ));
-        fixed.push(block(
+        );
+        block(
             (side * long * 0.5, 0.0, 0.02),
             Vec3::new(wide as f32, LINE_M, LINE_M),
             LINE_COLOR,
-        ));
+        );
     }
     let start = Transform::from_translation(lie.middle);
     let size = Vec3::ONE * (rules.ball_m * 2.0) as f32;
@@ -327,14 +367,20 @@ fn set_up(world: &mut World, lie: Lie, rules: &VolleyballRules, person: &Appeara
 }
 
 impl PlayServer {
-    /// How a court lies on the sand, once the ground there is known.
-    fn lie_of(&self, placed: &PlacedCourt) -> Option<Lie> {
+    /// How a court lies on the ground, once that is known there. `reach_m` is how far along it
+    /// and across it from its middle the ground is looked at, in metres.
+    pub(super) fn lie_at(
+        &self,
+        middle: Geodetic,
+        facing_rad: f64,
+        reach_m: (f64, f64),
+    ) -> Option<Lie> {
         let frame = LocalFrame::at(Geodetic::new(
-            placed.middle.latitude_rad,
-            placed.middle.longitude_rad,
+            middle.latitude_rad,
+            middle.longitude_rad,
             0.0,
         ));
-        let (sin, cos) = placed.facing_rad.sin_cos();
+        let (sin, cos) = facing_rad.sin_cos();
         let on_sand = |x: f64, y: f64| {
             let local = DVec3::new(sin * x + cos * y, 0.0, -cos * x + sin * y);
             let mut at = Geodetic::from_ecef(frame.to_world(local));
@@ -342,10 +388,7 @@ impl PlayServer {
             Some(at.to_ecef())
         };
         // Level with the sand as a whole, not with one dip in it.
-        let (long, wide) = (
-            self.courts.rules.long_m * 0.4,
-            self.courts.rules.wide_m * 0.4,
-        );
+        let (long, wide) = reach_m;
         let (far, near) = (on_sand(long, 0.0)?, on_sand(-long, 0.0)?);
         let (right, left) = (on_sand(0.0, wide)?, on_sand(0.0, -wide)?);
         let along = (far - near).normalize_or(DVec3::X);
@@ -386,7 +429,10 @@ impl PlayServer {
             .taken
             .iter()
             .any(Option::is_none)
-            .then(|| format!("Press E to play volleyball at {}", court.placed.name))
+            .then(|| match court.placed.name.as_str() {
+                "" => "Press E to play volleyball".to_owned(),
+                name => format!("Press E to play volleyball at {name}"),
+            })
     }
 
     /// The use key for someone in a game: they leave it. Returns whether
@@ -443,7 +489,11 @@ impl PlayServer {
         context.ports.telemetry.log(
             Severity::Info,
             "play",
-            &format!("a player joined a volleyball game at {name}"),
+            &if name.is_empty() {
+                "a player joined a volleyball game".to_owned()
+            } else {
+                format!("a player joined a volleyball game at {name}")
+            },
         );
         true
     }
@@ -468,9 +518,6 @@ impl PlayServer {
         dt: f64,
         context: &mut ServerContext<'_>,
     ) {
-        if self.courts.courts.is_empty() {
-            return;
-        }
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
         let open = self.courts.rules.enabled >= 0.5
@@ -489,6 +536,10 @@ impl PlayServer {
             self.show_or_clear(index, open, &person, context);
             self.play_court(index, inputs, dt, &person, context, &mut news);
         }
+        // The map's go again once everybody has.
+        self.courts
+            .courts
+            .retain(|court| !court.is_mapped || court.shown.is_some());
         for (peer, said) in news.told {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.said = Some((said, seconds + TOLD_FOR_S));
@@ -517,7 +568,13 @@ impl PlayServer {
             .map(|player| player.place.to_ecef().distance(middle))
             .fold(f64::INFINITY, f64::min);
         let lie = match &court.shown {
-            None if open && nearest_m < OUT_WITHIN_M => self.lie_of(&court.placed),
+            None if open && nearest_m < OUT_WITHIN_M => {
+                let reach_m = (
+                    self.courts.rules.long_m * 0.4,
+                    self.courts.rules.wide_m * 0.4,
+                );
+                self.lie_at(court.placed.middle, court.placed.facing_rad, reach_m)
+            }
             _ => None,
         };
         let rules = self.courts.rules;
@@ -525,7 +582,8 @@ impl PlayServer {
             return;
         };
         if let Some(lie) = lie {
-            court.shown = Some(set_up(context.world, lie, &rules, person));
+            let stands = !court.is_mapped;
+            court.shown = Some(set_up(context.world, lie, &rules, person, stands));
         } else if (!open || nearest_m > OUT_WITHIN_M * 1.5)
             && let Some(shown) = court.shown.take()
         {
