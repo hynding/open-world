@@ -1,16 +1,20 @@
 //! Walls that say what a building is for: the pointed windows of a church, the rolling doors
-//! and ribbed sheets of a workshop, and the bars between the panes of a greenhouse.
+//! and ribbed sheets of a workshop, the bars between the panes of a greenhouse, and the door of
+//! a shed.
 //!
 //! The map says what such a building is and nothing of its walls, so these are ours. They
 //! only show: nobody is stopped by them who is not by the wall.
 
 use crate::entrance::{DoorIn, Streets, add_block, corners_of, doors_of};
-use crate::facade::{SHORTEST_M, clear_pane_uv};
+use crate::facade::{SHORTEST_M, clear_pane_uv, is_shed};
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Purpose, Roof};
 use ow_geo::Geodetic;
+use ow_math::polygon::signed_area_m2;
 
+/// Walls whose lengths differ by less than this are as long as each other, in metres.
+const SAME_LENGTH_M: f64 = 0.3;
 /// How far walls go into the ground at the most level place, in metres. What stands on the
 /// ground begins under it by as much.
 const IN_GROUND_M: f64 = 0.6;
@@ -94,6 +98,25 @@ const BARS_EVERY_M: f64 = 1.2;
 const BAR_M: f64 = 0.06;
 const SILL_M: f64 = 0.5;
 const BAR: [u8; 3] = [232, 236, 232];
+
+/// The door of a shed, and that of a garage, which is in a wall at least so long, in metres.
+const SHED_DOOR_M: Plan = (0.95, 1.95);
+const YARD_GARAGE_M: Plan = (2.5, 2.1);
+const YARD_GARAGE_WALL_M: f64 = 3.6;
+/// How much wall there is over either at least, and how wide its frame is, in metres.
+const OVER_SHED_DOOR_M: f64 = 0.25;
+const SHED_FRAME_M: f64 = 0.09;
+/// The window beside a shed's door: from how high over the ground, how wide and how high, and
+/// how far from the middle of the wall, in metres.
+const SHED_WINDOW_M: (f64, Plan, f64) = (1.15, (0.6, 0.55), 1.25);
+const SHED_FRAME: [u8; 3] = [232, 230, 222];
+const SHED_DOORS: [[u8; 3]; 5] = [
+    [148, 118, 88],
+    [214, 210, 200],
+    [96, 112, 104],
+    [124, 82, 66],
+    [170, 176, 180],
+];
 
 /// One wall of a building, and what is kept free of it.
 struct Here<'a> {
@@ -319,6 +342,71 @@ impl Here<'_> {
         }
     }
 
+    /// The door of a shed or a garage in a yard, and the window beside it. The ground is
+    /// `ground_m` high at the wall, in metres above its foot.
+    fn add_shed_door(&self, mesh: &mut BuiltMesh, ground_m: f64, (tone, draw): (f32, f64)) {
+        let is_garage = self.long_m >= YARD_GARAGE_WALL_M;
+        let (wide_m, tall_m) = if is_garage {
+            YARD_GARAGE_M
+        } else {
+            SHED_DOOR_M
+        };
+        let top_m = ground_m + tall_m;
+        let half_m = wide_m * 0.5;
+        let room_m = half_m + SHED_FRAME_M * 2.0;
+        if self.high_m < top_m + OVER_SHED_DOOR_M || self.long_m < room_m * 2.0 {
+            return;
+        }
+        let color = SHED_DOORS
+            .get((draw * 701.0) as usize % SHED_DOORS.len())
+            .copied()
+            .unwrap_or(SHED_FRAME);
+        let frame = linear(SHED_FRAME, tone);
+        let middle_m = self.long_m * 0.5;
+        let at = |along_m: f64, up_m: f64, out_m: f64| self.at(along_m, up_m, out_m);
+        let out = (
+            middle_m - half_m - SHED_FRAME_M,
+            middle_m + half_m + SHED_FRAME_M,
+        );
+        let around = (out.0, out.1, 0.0, top_m + SHED_FRAME_M);
+        add_block(mesh, &at, around, OUT_M.1, false, frame);
+        // A garage has panels over one another, a shed planks side by side.
+        let count = if is_garage { 4_u32 } else { 5 };
+        for piece in 0..count {
+            let share = |number: u32| f64::from(number) / f64::from(count);
+            let shade = if piece.is_multiple_of(2) { 1.0 } else { 0.86 };
+            let paint = linear(color, tone * shade);
+            let (across, up) = if is_garage {
+                let low_m = if piece == 0 {
+                    0.0
+                } else {
+                    ground_m + tall_m * share(piece)
+                };
+                let high_m = ground_m + tall_m * share(piece + 1);
+                ((middle_m - half_m, middle_m + half_m), (low_m, high_m))
+            } else {
+                let left_m = middle_m - half_m;
+                let sides = (
+                    left_m + wide_m * share(piece),
+                    left_m + wide_m * share(piece + 1),
+                );
+                (sides, (0.0, top_m))
+            };
+            self.panel(mesh, across, up, OUT_M.1 + 0.015, paint);
+        }
+        let (over_m, (across_m, high_m), aside_m) = SHED_WINDOW_M;
+        let window_m = middle_m + aside_m;
+        if !is_garage && window_m + across_m < self.long_m {
+            let (low_m, high_m) = (ground_m + over_m, ground_m + over_m + high_m);
+            let reach_m = across_m * 0.5 + SHED_FRAME_M;
+            let sides = (window_m - reach_m, window_m + reach_m);
+            let up = (low_m - SHED_FRAME_M, high_m + SHED_FRAME_M);
+            self.panel(mesh, sides, up, OUT_M.0, frame);
+            let pane = (sides.0 + SHED_FRAME_M, sides.1 - SHED_FRAME_M);
+            self.pane(mesh, pane, [(low_m, low_m), (high_m, high_m)], [1.0; 4]);
+        }
+    }
+
     /// The bars of a greenhouse, and the low wall under them.
     fn add_bars(&self, mesh: &mut BuiltMesh, tone: f32) {
         let color = linear(BAR, tone);
@@ -351,8 +439,9 @@ pub(crate) fn add_own_walls(
         let is_whole = lost_walls(index as u32) & ((1 << OPEN_DOOR) - 1) == 0;
         // The front of a shop is on the wall it is told, which another may take for its own.
         let trades = || tile.places.iter().any(|at| at.building as usize == index);
-        if building.purpose.has_own_walls() && building.roof != Roof::Deck && is_whole && !trades()
-        {
+        let is_home = matches!(building.purpose, Purpose::Other | Purpose::House);
+        let is_any = building.purpose.has_own_walls() || is_home;
+        if is_any && building.roof != Roof::Deck && is_whole && !trades() {
             add_to(mesh, building, streets);
         }
     }
@@ -369,6 +458,11 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
     }
     let site = Site::at(first, f64::from(building.base_m));
     let corners = corners_of(building, &site);
+    let over_m = high_m - building.highest_ground_m();
+    let is_shed = is_shed(building.purpose, over_m, signed_area_m2(&corners));
+    if !is_shed && !building.purpose.has_own_walls() {
+        return;
+    }
     let doors = doors_of(streets, building, &corners);
     let doors: Vec<DoorIn> = doors
         .map(|doors| [doors.alley, doors.garage, doors.front])
@@ -378,6 +472,9 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
         .collect();
     let (tone, draw) = (tone_of(first), f64::from(variation(first)));
     let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+    let length_m = |(from, to): (&Plan, &Plan)| (to.0 - from.0).hypot(to.1 - from.1);
+    let longest_m = ends.clone().map(length_m).fold(0.0, f64::max);
+    let mut has_door = false;
     for (wall, (from, to)) in ends.enumerate() {
         let way = (to.0 - from.0, to.1 - from.1);
         let long_m = way.0.hypot(way.1);
@@ -406,6 +503,12 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets) {
                 here.add_workshop(mesh, building.wall_color, (tone, draw), wall);
             }
             Purpose::Glasshouse => here.add_bars(mesh, tone),
+            // The door is in the first of the longest walls, or as good as.
+            Purpose::Other | Purpose::House if !has_door && long_m > longest_m - SAME_LENGTH_M => {
+                has_door = true;
+                let ground_m = building.highest_ground_m().max(IN_GROUND_M);
+                here.add_shed_door(mesh, ground_m, (tone, draw));
+            }
             _ => {}
         }
     }
@@ -486,5 +589,13 @@ mod tests {
         assert!((bell.latitude_rad.to_degrees() - corner.latitude_deg).abs() < 4e-5);
         tile.buildings[0].purpose = Purpose::Other;
         assert_eq!(bells(&tile.buildings).count(), 0);
+        // The same outline as a shed has one door, in one of its two longest walls, and one so
+        // low that no door fits has none.
+        for (height_m, least, most) in [(3.2, 8, 24), (1.8, 0, 0)] {
+            tile.buildings[0].height_m = height_m;
+            let mut mesh = BuiltMesh::new(&tile);
+            add_own_walls(&mut mesh, &tile, &streets, &|_| 0);
+            assert!((least..=most).contains(&mesh.triangle_count()));
+        }
     }
 }

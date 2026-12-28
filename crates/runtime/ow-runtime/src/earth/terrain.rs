@@ -70,14 +70,16 @@ const MEAN_TIDE_M: f64 = 0.79;
 const TIDE_REACH_M: f64 = 1.7;
 /// The ground between so low and so high is drawn as sand the sea has wetted, in
 /// metres above the ellipsoid, and it takes so many metres to fade in from below, where
-/// the water over it deepens and less light comes down, and from above.
-const WET_SAND_M: (f64, f64) = (-4.0, 1.7);
-const WET_FADES_M: (f64, f64) = (3.0, 0.7);
-/// The same from below in the finest tiles, which are drawn round a diver. From high up
-/// the far edge of the sea floor would show as a line in the sea.
-const DIVERS_SAND_FROM_M: f64 = -20.0;
-const DIVERS_SAND_FADES_M: f64 = 17.0;
-const DIVERS_FROM_LEVEL: u8 = 15;
+/// the water over it deepens and less light comes down, and from above. It is the same in
+/// tiles of every level that has it, or the sea would change its colour from one to the next.
+const WET_SAND_M: (f64, f64) = (-20.0, 1.7);
+const WET_FADES_M: (f64, f64) = (17.0, 0.7);
+/// The coarsest level with such sand. A tile of it is some 40 km across; in coarser ones it
+/// would be a pixel wide.
+const STRAND_FROM_LEVEL: u8 = 9;
+/// Where the sand ends in tiles too coarse to tell a beach from low land behind it, in metres
+/// above the ellipsoid.
+const COARSE_SAND_TO_M: f64 = -0.2;
 /// The colour of that sand, as a picture has it: red, green, blue, and nothing.
 const WET_SAND: [f64; 4] = [148.0, 130.0, 104.0, 255.0];
 /// Dry sand is so bright a yellow in the picture from above that it looks green under a blue
@@ -435,7 +437,7 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
     let last = i32::from(tile.samples().max(2)) - 1;
     let step_m = across_m / f64::from(last);
     let (lowest, _) = tile.height_range_m();
-    if tile.id().level < TIDE_FROM_LEVEL || f64::from(lowest) > SEA_BESIDE_M {
+    if tile.id().level < STRAND_FROM_LEVEL || f64::from(lowest) > SEA_BESIDE_M {
         return;
     }
     // Only beside the open sea, for a marsh that lies as low is no strand, nor is
@@ -459,10 +461,10 @@ fn color_strand(picture: &mut TextureData, tile: &TerrainTile) {
         .zip(by_no_floor)
         .map(|(by_sea, by_no_floor)| *by_sea && !by_no_floor)
         .collect();
-    let (mut from, to) = WET_SAND_M;
-    let (mut fades_m, dries_m) = WET_FADES_M;
-    if tile.id().level >= DIVERS_FROM_LEVEL {
-        (from, fades_m) = (DIVERS_SAND_FROM_M, DIVERS_SAND_FADES_M);
+    let (from, mut to) = WET_SAND_M;
+    let (fades_m, dries_m) = WET_FADES_M;
+    if tile.id().level < TIDE_FROM_LEVEL {
+        to = COARSE_SAND_TO_M;
     }
     let (width, height) = (picture.width.max(1), picture.height.max(1));
     let pixels = picture.pixels.as_chunks_mut::<4>().0;
@@ -1516,9 +1518,19 @@ mod tests {
         // Less so the deeper it is, for divers.
         let [deeper, _, _, _] = middle_of_strand(-20.0, -12.0);
         assert!((60..100).contains(&deeper), "{deeper}");
-        // From farther away the deeper water is as the picture has it.
-        let far = middle_of_strand_at(PATCH_LEVEL - 1, -20.0, -12.0);
-        assert_eq!(far, [20, 40, 90, 255]);
+        // It is the same in the tiles seen from farther away, so that no edge between two
+        // tiles shows in the sea.
+        for level in STRAND_FROM_LEVEL..PATCH_LEVEL {
+            assert_eq!(
+                middle_of_strand_at(level, -20.0, -12.0),
+                middle_of_strand(-20.0, -12.0)
+            );
+        }
+        // But the coarsest leave low land by the sea alone, and coarser ones all.
+        let low_land = middle_of_strand_at(STRAND_FROM_LEVEL, -6.0, 0.4);
+        assert_eq!(low_land, [20, 40, 90, 255]);
+        let coarser = middle_of_strand_at(STRAND_FROM_LEVEL - 1, -20.0, -12.0);
+        assert_eq!(coarser, [20, 40, 90, 255]);
         // The land behind the beach, the deep sea and a marsh stay as they are.
         for (west_m, middle_m) in [(-6.0, 3.0), (-40.0, -24.0), (0.2, 0.6)] {
             let kept = middle_of_strand(west_m, middle_m);

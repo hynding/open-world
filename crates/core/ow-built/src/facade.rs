@@ -99,6 +99,8 @@ const FACADE_SEED: u64 = 0xFACA_DE00;
 const HOUSE: (f64, f64) = (8.5, 420.0);
 /// One that the map says is a house may be as high and large as this.
 const KNOWN_HOUSE: (f64, f64) = (17.0, 2_500.0);
+/// One lower than this and on less ground than this is a shed or a garage in a yard.
+const SHED: (f64, f64) = (4.6, 30.0);
 /// A building at least this high, in metres, is a tower.
 const TOWER_FROM_M: f64 = 22.0;
 /// A lower building on at least this much ground, in square metres, is a hall
@@ -148,6 +150,14 @@ pub(crate) fn is_house(purpose: Purpose, height_m: f64, area_m2: f64) -> bool {
         HOUSE
     };
     height_m < most.0 && area_m2 < most.1
+}
+
+/// Whether a building with no shop in it, its walls so many metres high over the highest ground
+/// at it, on so many square metres, is a shed or a garage in somebody's yard. The map says
+/// nothing of what most of those are, and calls some houses.
+pub(crate) fn is_shed(purpose: Purpose, over_ground_m: f64, area_m2: f64) -> bool {
+    let is_home = matches!(purpose, Purpose::Other | Purpose::House);
+    is_home && over_ground_m < SHED.0 && area_m2 < SHED.1
 }
 
 /// What kind of front a building has.
@@ -760,6 +770,11 @@ impl WallWindows {
         }
     }
 
+    /// The same wall with no windows at all, but with its boards or bricks.
+    pub(crate) fn shut(self) -> Self {
+        self.on_ground((f64::MAX, f64::MAX), 1.0)
+    }
+
     /// How high the lowest storey that is wholly over the ground begins, in metres.
     pub(crate) fn floor_m(&self) -> f64 {
         self.floor_m
@@ -1032,6 +1047,24 @@ mod tests {
                 let to = uvs.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
                 assert!(to - from <= 0.25 && (from * 4.0).floor() == (to * 4.0 - 1e-3).floor());
             }
+        }
+    }
+
+    #[test]
+    fn a_shed_has_walls_of_boards_or_stucco_and_no_window() {
+        assert!(is_shed(Purpose::Other, 3.2, 12.0) && !is_shed(Purpose::Church, 3.2, 12.0));
+        assert!(!is_shed(Purpose::Other, 7.0, 12.0) && !is_shed(Purpose::Other, 3.2, 90.0));
+        let bare = cell_uv(0.0, f64::from(BARE_ROW))[1];
+        for front in [Front::Boards, Front::Stucco] {
+            let wall = WallWindows::on(front, 5.0, (0.0, 3.2), 0.37, 1).unwrap();
+            let pieces = wall.shut().pieces((0.0, 5.0, 0.0, 3.2));
+            assert!(!pieces.is_empty());
+            assert!(
+                pieces
+                    .iter()
+                    .flat_map(|(_, uvs)| uvs)
+                    .all(|uv| uv[1] > bare)
+            );
         }
     }
 

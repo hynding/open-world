@@ -3,7 +3,7 @@
 use crate::covering::{Covering, Skin};
 use crate::entrance::{add_entrances, add_roof_machines, add_steps, open_doorways, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
-use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows};
+use crate::facade::{BARE_WALL_UV, Front, Piece, WallWindows, is_shed};
 use crate::interior::furnish;
 use crate::ladder::add_ladders;
 use crate::leaves::SOLID_UV;
@@ -900,12 +900,10 @@ fn add_building(
     let top = |index: usize| site.world(corner(index).0, corner(index).1, wall_height);
 
     let draw = f64::from(variation(first));
-    let front = Front::of(
-        building.purpose,
-        wall_height,
-        signed_area_m2(&corners).abs(),
-        draw,
-    );
+    let area_m2 = signed_area_m2(&corners).abs();
+    let front = Front::of(building.purpose, wall_height, area_m2, draw);
+    let over_m = wall_height - building.highest_ground_m();
+    let is_shed = places.is_empty() && is_shed(building.purpose, over_m, area_m2);
     // How high the ground is at a corner. A shop's front counts from the foot of its wall.
     let is_level = building.ground_m.is_empty() || !places.is_empty();
     let floor_m = if is_level {
@@ -926,7 +924,9 @@ fn add_building(
         let (from, to) = (corner(index), corner(index + 1));
         let length = length_2d(to.0 - from.0, to.1 - from.1);
         let on = WallWindows::on(front, length, (floor_m, wall_height), draw, index)?;
-        Some(if is_level {
+        Some(if is_shed {
+            on.shut()
+        } else if is_level {
             on
         } else {
             on.on_ground((ground(index), ground(index + 1)), length)
