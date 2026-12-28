@@ -261,6 +261,15 @@ fn is_within(place: Geodetic, building: &Building, near_m: f64) -> bool {
         || walls.any(|(from, to)| origin_from_wall_m(*from, *to) < near_m)
 }
 
+/// How far from a start within a building a place outside it is looked for and in what steps,
+/// in metres, how many ways round, and how far it is from any wall, in metres.
+const OUTDOORS_WITHIN_M: f64 = 150.0;
+const OUTDOORS_STEP_M: f64 = 2.0;
+const OUTDOORS_WAYS: u32 = 16;
+const OUTDOORS_ROOM_M: f64 = 1.5;
+/// How far in from its door somebody can be in a shop, in metres.
+const SHOP_REACHES_M: f64 = 8.0;
+
 /// How a play session starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayConfig {
@@ -1942,6 +1951,79 @@ impl PlayServer {
             .unwrap_or_default()
     }
 
+    /// Moves a start that is within the walls of a building to the nearest place outside
+    /// them, with whoever has not yet been put there. Nobody gets out of a building with no
+    /// open door; shops have one. A start that says how high it is, or was saved, is where it is on purpose.
+    fn start_outdoors(&mut self, context: &mut ServerContext<'_>) {
+        let start = self.config.start;
+        let is_meant = self.config.load.is_some()
+            || self.config.deck_m.is_some()
+            || self.config.aloft_m.is_some();
+        if is_meant
+            || !self
+                .ground
+                .is_ready_at(start.latitude_rad, start.longitude_rad)
+        {
+            return;
+        }
+        let is_walled = |place: Geodetic, near_m: f64| {
+            self.ground
+                .built_tiles()
+                .flat_map(|tile| &tile.buildings)
+                .filter(|building| building.roof != Roof::Deck)
+                .any(|building| is_within(place, building, near_m))
+        };
+        let is_in_shop = self.ground.built_tiles().any(|tile| {
+            let doors = tile
+                .places
+                .iter()
+                .filter_map(|place| ow_built::door_of(tile, place));
+            doors.into_iter().any(|door| {
+                let at = door.point;
+                let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0);
+                town::apart(at, start).0 < SHOP_REACHES_M
+            })
+        });
+        if is_in_shop || !is_walled(start, 0.0) {
+            return;
+        }
+        let frame = LocalFrame::at(Geodetic::new(start.latitude_rad, start.longitude_rad, 0.0));
+        let moved = |place: Geodetic, by: DVec3| {
+            let mut at = Geodetic::from_ecef(place.to_ecef() + frame.direction_to_world(by));
+            at.height_m = place.height_m;
+            at
+        };
+        let steps = (1..=(OUTDOORS_WITHIN_M / OUTDOORS_STEP_M) as u32).flat_map(|ring| {
+            (0..OUTDOORS_WAYS).map(move |way| {
+                let around = std::f64::consts::TAU * f64::from(way) / f64::from(OUTDOORS_WAYS);
+                ow_character::heading_vector(around) * (f64::from(ring) * OUTDOORS_STEP_M)
+            })
+        });
+        let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
+        let is_free = |by: &DVec3| {
+            let place = moved(start, *by);
+            let ground_m = self
+                .ground
+                .height_m(place.latitude_rad, place.longitude_rad);
+            ground_m.is_some_and(|ground_m| ground_m > dry_m) && !is_walled(place, OUTDOORS_ROOM_M)
+        };
+        let Some(by) = steps.into_iter().find(is_free) else {
+            return;
+        };
+        self.config.start = moved(start, by);
+        for player in self.players.values_mut().filter(|p| !p.world_known) {
+            player.place = moved(player.place, by);
+        }
+        context.ports.telemetry.log(
+            Severity::Info,
+            "play",
+            &format!(
+                "the start was in a building; play starts {:.0} m from there, outside",
+                by.length()
+            ),
+        );
+    }
+
     /// Parks the car and sets out the loose objects, once the ground under
     /// the start has arrived.
     fn spawn_world(&mut self, context: &mut ServerContext<'_>) {
@@ -3226,6 +3308,7 @@ impl ServerModule for PlayServer {
         }
 
         if !self.world_spawned {
+            self.start_outdoors(context);
             self.spawn_world(context);
         } else if !self.cars_due.is_empty() {
             self.stand_cars_due(context);

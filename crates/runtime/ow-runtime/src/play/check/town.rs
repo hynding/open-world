@@ -344,6 +344,30 @@ mod tests {
     use ow_null::NullPhysics;
 
     #[test]
+    fn a_start_within_a_house_is_moved_outside_its_walls() {
+        let (east_m, north_m) = (super::super::HOUSE_EAST_M, super::super::HOUSE_NORTH_M);
+        let coast = Coast::with_town().unwrap();
+        let mut session = Session::start(Box::new(NullPhysics::new()), coast, |config| {
+            config.start = Coast::with_town()
+                .unwrap()
+                .place(east_m + 1.0, north_m + 1.0);
+        })
+        .unwrap();
+        let stood = session
+            .until("standing", 20.0, |m| m.activity == PlayerActivity::OnFoot)
+            .unwrap();
+        let (east, north) = (
+            (stood.east_m - east_m).abs(),
+            (stood.north_m - north_m).abs(),
+        );
+        assert!(
+            east > super::super::HOUSE_HALF_WIDTH_M || north > HOUSE_HALF_DEPTH_M,
+            "{stood:?}"
+        );
+        assert!(east < 12.0 && north < 12.0, "{stood:?}");
+    }
+
+    #[test]
     fn a_player_asks_the_way_and_buys_water_on_the_null_adapter() {
         let report = check_town(|| Box::new(NullPhysics::new())).unwrap();
         assert_eq!(
