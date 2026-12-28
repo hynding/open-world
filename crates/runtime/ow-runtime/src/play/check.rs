@@ -1617,6 +1617,21 @@ impl ClientModule for Scripted {
     }
 }
 
+/// Where the cars parked at the kerb and in car parks stand, in Earth-centred metres.
+fn parked_cars(simulation: &Simulation) -> Vec<ow_math::DVec3> {
+    simulation
+        .server()
+        .and_then(|server| server.world().resource::<KerbWatch>())
+        .map(|kerb| kerb.out.iter().map(|(at, _)| at.to_ecef()).collect())
+        .unwrap_or_default()
+}
+
+/// Whether a car at `place` is one of those `parked`.
+fn is_one_of(parked: &[ow_math::DVec3], place: &Geodetic) -> bool {
+    let place = place.to_ecef();
+    parked.iter().any(|at| at.distance(place) < 0.5)
+}
+
 /// The running session.
 struct Session {
     simulation: Simulation,
@@ -1813,21 +1828,11 @@ impl Session {
     /// Where every car in traffic is, in metres east and north of the
     /// start. Cars parked at the kerb are not in traffic.
     fn traffic(&self) -> Vec<(f64, f64)> {
-        let parked: Vec<Geodetic> = self
-            .simulation
-            .server()
-            .and_then(|server| server.world().resource::<KerbWatch>())
-            .map(|kerb| kerb.out.iter().map(|(at, _)| *at).collect())
-            .unwrap_or_default();
-        let is_parked = |place: &&Geodetic| {
-            parked
-                .iter()
-                .any(|at| at.to_ecef().distance(place.to_ecef()) < 0.5)
-        };
+        let parked = parked_cars(&self.simulation);
         lock(&self.shared)
             .traffic
             .iter()
-            .filter(|place| !is_parked(place))
+            .filter(|place| !is_one_of(&parked, place))
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());
                 (local.x, -local.z)

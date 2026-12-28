@@ -1,10 +1,10 @@
 //! The headless check for a whole day: the clock, the weather, the people
 //! and the traffic from one midnight to the next.
 
-use super::{Coast, RATE_HZ, Scripted, Session, Shared, expect, lock};
+use super::{Coast, RATE_HZ, Scripted, Session, Shared, expect, is_one_of, lock, parked_cars};
 use crate::play::{PlayConfig, PlayServer};
 use crate::{ClientPorts, ServerPorts, Simulation};
-use ow_geo::LocalFrame;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_port_physics::PhysicsPort;
 use ow_rules::RuleSet;
 use ow_session::PlayerActivity;
@@ -377,6 +377,7 @@ pub fn observe_day(
     while seen.frames < frames_most {
         simulation.advance(1.0 / RATE_HZ);
         seen.frames += 1;
+        let parked = parked_cars(&simulation);
         let shared = lock(&shared);
         let Some(status) = &shared.status else {
             continue;
@@ -389,6 +390,9 @@ pub fn observe_day(
         if seen.weather.last() != Some(&status.weather.kind) {
             seen.weather.push(status.weather.kind);
         }
+        // Parked cars are not on the road, but no car may run into them.
+        let on_road = |place: &&Geodetic| !is_one_of(&parked, place);
+        let driving = shared.traffic.iter().filter(on_road).count();
         let cars: Vec<(f64, f64)> = shared
             .traffic
             .iter()
@@ -397,7 +401,7 @@ pub fn observe_day(
                 (local.x, -local.z)
             })
             .collect();
-        seen.most_cars = seen.most_cars.max(cars.len());
+        seen.most_cars = seen.most_cars.max(driving);
         for (index, car) in cars.iter().enumerate() {
             for other in cars.iter().skip(index + 1) {
                 seen.nearest_cars_m = seen
@@ -419,7 +423,7 @@ pub fn observe_day(
                 weather: status.weather.kind,
                 rain_mm_h: status.weather.rain_mm_h,
                 people: shared.people.len().saturating_sub(shared.keepers),
-                cars: cars.len(),
+                cars: driving,
                 birds: shared.animals.0,
                 dolphins: shared.animals.1,
             });
