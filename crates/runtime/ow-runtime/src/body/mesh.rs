@@ -537,8 +537,11 @@ impl Part {
                     // The seam down the outer side is on both, for the legs are alike.
                     let seam = if place.behind.abs() < 0.1 { 0.86 } else { 1.0 };
                     let (at_hip, by_hip) = creases(place, (0.0, -0.13), 0.0026);
-                    let (at_knee, by_knee) = creases(place, (-0.42, -0.32), 0.0024);
-                    (at_hip + at_knee, by_hip * by_knee * seam)
+                    let (at_knee, by_knee) = creases(place, (-0.4, -0.3), 0.0024);
+                    // None at the very end, where it goes over into the shin.
+                    let fades = place.between(-0.45, -0.4);
+                    let by_knee = 1.0 + (by_knee - 1.0) * fades;
+                    (at_hip + at_knee * fades, by_hip * by_knee * seam)
                 },
             ),
             Self::Shoe => push_shoe(&mut mesh),
@@ -561,7 +564,9 @@ impl Part {
                 |place| {
                     let seam = if place.behind.abs() < 0.1 { 0.86 } else { 1.0 };
                     let hem = if place.up_m < -SHIN_M { 0.85 } else { 1.0 };
-                    let (at_knee, by_knee) = creases(place, (-0.04, -0.12), 0.0016);
+                    let (at_knee, by_knee) = creases(place, (-0.06, -0.14), 0.0016);
+                    let fades = place.between(-0.02, -0.07);
+                    let (at_knee, by_knee) = (at_knee * fades, 1.0 + (by_knee - 1.0) * fades);
                     let (at_foot, by_foot) = creases(place, (-SHIN_M, -0.3), 0.0036);
                     (at_knee + at_foot, by_knee * by_foot * seam * hem)
                 },

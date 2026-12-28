@@ -74,7 +74,7 @@ pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
 pub use paint::{
     BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
-    streets_mesh,
+    laid_over_m, streets_mesh,
 };
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use room::room_places;

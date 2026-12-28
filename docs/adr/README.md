@@ -233,3 +233,4 @@ core crate, and any exception to the engineering standards.
 | [0276](0276-roofs-of-any-outline-covered.md) | Any outline can have a pitched roof, covered with shingles or clay tiles |
 | [0277](0277-storeys-over-the-ground.md) | On a slope, storeys are counted from the highest ground and no window is buried |
 | [0278](0278-lanes-for-bicycles.md) | Wide streets that go both ways have painted lanes for bicycles |
+| [0279](0279-things-stand-on-streets-as-drawn.md) | People and cars are drawn on the street and not a few centimetres in it |

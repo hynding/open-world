@@ -51,6 +51,7 @@ mod small;
 mod sparks;
 mod spouts;
 mod sprinklers;
+mod standing;
 mod terrain;
 mod tiles;
 mod tour;

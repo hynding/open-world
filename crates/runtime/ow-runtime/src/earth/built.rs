@@ -9,7 +9,7 @@ use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer, index_bytes,
 };
 use crate::landmarks::make_room;
-use crate::paving::{Flat, is_road_at};
+use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
@@ -2019,17 +2019,28 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.roads.iter())
     }
 
-    /// Whether a place, in Earth-centred metres, is on a road, a path or a pavement of
-    /// the tiles being drawn.
-    pub(crate) fn is_paved(&self, at: DVec3) -> bool {
-        let place = Geodetic::from_ecef(at);
-        let here = GeoRect {
+    /// The roads of the tiles being drawn that may reach a place.
+    fn roads_at(&self, place: Geodetic) -> impl Iterator<Item = &Road> {
+        self.roads_around(GeoRect {
             west_rad: place.longitude_rad - PAVED_NEAR_RAD,
             south_rad: place.latitude_rad - PAVED_NEAR_RAD,
             east_rad: place.longitude_rad + PAVED_NEAR_RAD,
             north_rad: place.latitude_rad + PAVED_NEAR_RAD,
-        };
-        is_road_at(self.roads_around(here), &Flat::around(place))
+        })
+    }
+
+    /// Whether a place, in Earth-centred metres, is on a road, a path or a pavement of
+    /// the tiles being drawn.
+    pub(crate) fn is_paved(&self, at: DVec3) -> bool {
+        let place = Geodetic::from_ecef(at);
+        is_road_at(self.roads_at(place), &Flat::around(place))
+    }
+
+    /// How high over the ground what is laid along the roads there is drawn at a place, in
+    /// metres: 0 where nothing is.
+    pub(crate) fn laid_at_m(&self, at: DVec3) -> f64 {
+        let place = Geodetic::from_ecef(at);
+        laid_at_m(self.roads_at(place), &Flat::around(place))
     }
 
     /// The roads of those tiles being drawn that have a road within an area,

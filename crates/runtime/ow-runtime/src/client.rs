@@ -23,6 +23,7 @@ use ow_session::{
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::CarRules;
+use std::collections::BTreeMap;
 
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
@@ -146,6 +147,11 @@ impl ClientContext<'_> {
     /// stands on it, in metres per second. People who are carried do not walk by it.
     pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
         self.aside.carrying = escalators;
+    }
+
+    /// Says how much higher than it is to draw each thing that stands on a street, in metres.
+    pub(crate) fn raise(&mut self, raised_m: BTreeMap<NetId, f32>) {
+        self.aside.raised_m = raised_m;
     }
 
     /// Whether the world would wait for someone taking pictures.
@@ -806,6 +812,12 @@ impl Client {
             self.lead_own_player(elapsed_seconds);
             self.lead_own_car(elapsed_seconds);
             self.lead_own_craft(elapsed_seconds);
+            for entity in &mut self.snapshot.entities {
+                if let Some(raised_m) = self.aside.raised_m.get(&entity.id) {
+                    let at = &mut entity.transform.translation;
+                    *at += at.normalize_or(DVec3::Y) * f64::from(*raised_m);
+                }
+            }
         }
         self.ports.telemetry.end_span(span);
         let span = self.ports.telemetry.begin_span("client.present");

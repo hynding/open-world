@@ -1,7 +1,7 @@
 //! Where the ground of a map is paved.
 
 use crate::play::inside_footprint;
-use ow_built::{Building, GeoPoint, Road, RoadKind};
+use ow_built::{Building, GeoPoint, Road, RoadKind, laid_over_m};
 use ow_geo::Geodetic;
 use std::f64::consts::PI;
 
@@ -76,6 +76,25 @@ pub(crate) fn is_road_at<'a>(roads: impl IntoIterator<Item = &'a Road>, flat: &F
                     < f64::from(road.width_m) * 0.5 + beside
             })
     })
+}
+
+/// How high over the ground the highest thing is drawn, in metres, that is laid along these
+/// roads in the middle of `flat`. 0 where nothing is.
+pub(crate) fn laid_at_m<'a>(roads: impl IntoIterator<Item = &'a Road>, flat: &Flat) -> f64 {
+    let mut highest_m = 0.0_f64;
+    for road in roads {
+        let points = road.points.windows(2);
+        let away_m = points.fold(f64::INFINITY, |nearest_m, pair| match pair {
+            [from, to] => nearest_m.min(from_line_m(
+                (0.0, 0.0),
+                flat.of(from.point),
+                flat.of(to.point),
+            )),
+            _ => nearest_m,
+        });
+        highest_m = highest_m.max(laid_over_m(road, away_m).unwrap_or(0.0));
+    }
+    highest_m
 }
 
 /// Whether the middle of `flat` is in one of these buildings, or so near its walls

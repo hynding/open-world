@@ -12,7 +12,6 @@ use super::damage::{PaneKey, StandingKey};
 use super::town::{Arrival, Target};
 use super::{CAR_REACH_M, PERSON_COLOR, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
-use ow_built::ROAD_LIFT_M;
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
 use ow_geo::{Geodetic, LocalFrame};
@@ -192,13 +191,12 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
 }
 
 /// Where something of `look` lies on ground at a place, facing a compass
-/// direction in radians and tilted up to its right by so many. It lies as high
-/// as streets are drawn, or what is thin would be hidden under them.
+/// direction in radians and tilted up to its right by so many.
 fn lies_at(place: Geodetic, (heading_rad, tilt_rad): (f64, f64), look: &Look) -> Transform {
     let middle = Geodetic::new(
         place.latitude_rad,
         place.longitude_rad,
-        place.height_m + ROAD_LIFT_M + f64::from(look.size_m[1]) * 0.5,
+        place.height_m + f64::from(look.size_m[1]) * 0.5,
     );
     let level = PlayServer::person_transform(middle, heading_rad);
     level.with_rotation(level.rotation * Quat::from_rotation_z(tilt_rad as f32))

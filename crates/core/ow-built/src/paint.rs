@@ -202,6 +202,27 @@ pub(crate) fn pavement(kind: RoadKind) -> Option<(f64, f64)> {
     }
 }
 
+/// How high over the ground what is laid along a road is drawn, in metres, at a place so many
+/// metres from its middle: its surface, the strip to park on or the pavement. `None` beyond
+/// those. What stands there on the ground itself is drawn as much higher.
+pub fn laid_over_m(road: &Road, from_middle_m: f64) -> Option<f64> {
+    let half_m = f64::from(road.width_m) * 0.5;
+    if from_middle_m <= half_m {
+        return Some(if road.kind == RoadKind::Rail {
+            ROAD_LIFT_M - BED_UNDER_M.0
+        } else {
+            ROAD_LIFT_M
+        });
+    }
+    let (wide_m, begins_m) = pavement(road.kind)?;
+    let beside_m = from_middle_m - half_m;
+    if beside_m < begins_m {
+        Some(ROAD_LIFT_M - PARKING_DROP_M)
+    } else {
+        (beside_m <= begins_m + wide_m).then_some(ROAD_LIFT_M - PAVEMENT_DROP_M)
+    }
+}
+
 /// Everything along a road of a kind, `half_m` metres from its line to its
 /// edge, with `lanes` lanes for each way.
 fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip> {
@@ -1333,6 +1354,21 @@ mod tests {
         assert!(dashes.len() > 20, "{}", dashes.len());
         assert!(dashes.iter().all(|at| (at.1.abs() - 4.0).abs() < 0.2));
         assert!(of(PARKING_COLOR, &painted).is_empty());
+    }
+
+    #[test]
+    fn what_is_laid_along_a_street_is_over_the_ground_by_what_it_is() {
+        let mut road = street().roads.remove(0);
+        road.width_m = 8.0;
+        let over = |road: &Road, out_m: f64| {
+            laid_over_m(road, out_m).map(|over_m| (over_m * 100.0).round())
+        };
+        assert_eq!(over(&road, 1.0), Some(8.0));
+        assert_eq!(over(&road, 5.0), Some(4.0));
+        assert_eq!(over(&road, 6.5), Some(6.0));
+        assert_eq!(over(&road, 8.0), None);
+        road.kind = RoadKind::Path;
+        assert_eq!((over(&road, 3.9), over(&road, 4.1)), (Some(8.0), None));
     }
 
     #[test]

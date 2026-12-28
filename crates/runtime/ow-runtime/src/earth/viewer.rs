@@ -35,6 +35,7 @@ use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
+use crate::earth::standing::StandsOn;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
@@ -306,6 +307,8 @@ pub struct EarthViewer {
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
+    /// What everything near stands on.
+    stands_on: StandsOn,
     hoses: HoseLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
@@ -648,6 +651,7 @@ impl EarthViewer {
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
+            stands_on: StandsOn::default(),
             hoses: HoseLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
@@ -2617,6 +2621,9 @@ impl ClientModule for EarthViewer {
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
             context.carry_on(self.escalators.carrying(speed_m_s));
+            let laid_m = |at: DVec3| built.laid_at_m(at);
+            let raised_m = self.stands_on.look(context.snapshot, eye, elapsed, laid_m);
+            context.raise(raised_m);
             context
                 .ports
                 .telemetry

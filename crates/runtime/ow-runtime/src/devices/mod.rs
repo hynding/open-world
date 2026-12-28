@@ -18,9 +18,10 @@ use ow_built::Escalator;
 use ow_math::DVec3;
 use ow_port_platform::{InputEvent, Key, PointerButton, TouchPhase, Viewport};
 use ow_port_ui::PlacedWidget;
-use ow_session::{PlayerActivity, PlayerStatus};
+use ow_session::{NetId, PlayerActivity, PlayerStatus};
 use pad::Pad;
 pub(crate) use rumble::Rumbler;
+use std::collections::BTreeMap;
 use touch::Touches;
 
 /// What the player last used to play.
@@ -96,6 +97,8 @@ pub(crate) struct Aside {
     /// The escalators drawn, and how each carries whoever stands on it, in metres per
     /// second.
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
+    /// How much higher than it is each thing is drawn that stands on a street, in metres.
+    pub(crate) raised_m: BTreeMap<NetId, f32>,
 }
 
 impl Aside {
