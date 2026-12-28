@@ -238,3 +238,5 @@ core crate, and any exception to the engineering standards.
 | [0281](0281-sports-grounds-as-areas.md) | Courts, fields, playgrounds and golf courses are areas of a tile; their lines, nets and swings are worked out from the outline |
 | [0282](0282-tennis-and-basketball.md) | People play tennis and basketball on the courts of the map, and a player can join them |
 | [0283](0283-docks-and-boats-float-on-the-tide.md) | The docks of a harbour and the boats moored at them rise and fall with the tide |
+| [0284](0284-boats-under-way-follow-the-shared-time.md) | Boats sail along the coast by day on routes the application gives; nothing of them is sent |
+| [0285](0285-running-tracks-and-headstones.md) | Running tracks and cemeteries are grounds of a tile; lanes and headstones are worked out from the outline |

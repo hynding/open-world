@@ -6,7 +6,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 12;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 13;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -15,7 +15,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 12;
 /// versions before 8 do not say which streets cross, and versions before 9
 /// not what buildings are for, and versions before 10 not how high the
 /// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses,
-/// and versions before 12 no docks or boats.
+/// versions before 12 no docks or boats, and versions before 13 no running
+/// tracks or cemeteries.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -422,6 +423,13 @@ pub enum PavedKind {
     /// The water a boat is kept on beside a dock, by four corners with the height of the water:
     /// the first is beside the boat's stern and the second beside its bow.
     Berth,
+    /// A running track, or a straight one to sprint along: the first half of its corners is its
+    /// outer edge and the second half the inner one, back again.
+    Track,
+    /// Grass with graves. A large one is in every tile it touches.
+    Cemetery,
+    /// One where soldiers lie, under stones that are all alike.
+    SoldiersCemetery,
 }
 
 impl PavedKind {
@@ -586,7 +594,7 @@ coded!(PavedKind {
     Bunker = 23,
     Mown = 24,
     Dock = 25,
-    Berth = 26,
+    Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
 });
 coded!(Purpose {
     Other = 0,
@@ -1449,17 +1457,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 12 says 12.
-        assert_eq!(bytes[4], 12);
+        // poles and wires, and says 1 where version 13 says 13.
+        assert_eq!(bytes[4], 13);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 13;
+        bytes[4] = 14;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(13)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(14)))
         ));
     }
 
@@ -1549,10 +1557,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 13;
+        wrong_version[4] = 14;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(13)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(14)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

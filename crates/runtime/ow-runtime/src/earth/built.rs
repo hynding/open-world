@@ -13,14 +13,15 @@ use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
-    Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M,
-    Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea,
-    PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree,
-    TreeLook, WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches,
-    add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
-    buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
-    house_doors, is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
+    Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M,
+    DOOR_STEP_M, Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U,
+    PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
+    StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part, add_displays,
+    add_entrances, add_fittings, add_porches, add_shop_names, add_stock, add_street_signs,
+    barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as, door_of, door_steps,
+    escalators, facade_pictures, fittings, hedges_mesh, house_doors, is_of_a_line, leaf_picture,
+    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
+    streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1924,6 +1925,27 @@ impl BuiltLayer {
         }
         tile.trees = drawn.trees.to_vec();
         paved_areas(&tile, kind)
+    }
+
+    /// The cemeteries of a tile that is held, if it has any.
+    pub(crate) fn burials_of(&self, tile: TileId) -> Option<Burials> {
+        let (id, drawn, _) = self.tiles.held().find(|(id, _, _)| *id == tile)?;
+        let is_one = |area: &PavedArea| {
+            matches!(area.kind, PavedKind::Cemetery | PavedKind::SoldiersCemetery)
+        };
+        if !drawn.areas.iter().any(is_one) {
+            return None;
+        }
+        let mut tile = tile_of(
+            id,
+            &drawn.buildings,
+            &drawn.places,
+            &drawn.roads,
+            &drawn.standing,
+            &drawn.areas,
+        );
+        tile.trees = drawn.trees.to_vec();
+        Burials::of(&tile)
     }
 
     /// The feet of the trees that stand within some metres of an eye.

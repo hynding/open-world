@@ -200,6 +200,7 @@ impl Recording {
             courts: Vec::new(),
             cab_stops: Vec::new(),
             stables: Vec::new(),
+            sea_routes: Vec::new(),
         })
     }
 

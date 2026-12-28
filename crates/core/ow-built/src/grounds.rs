@@ -10,6 +10,7 @@ use crate::car_park::{Laid, dot, each_area, left_of, point_at};
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
+use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, SeededRng};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -23,6 +24,9 @@ const ON_GRASS_M: f64 = 0.14;
 /// How wide lines are on hard courts and on grass, in metres.
 const COURT_LINE_M: f64 = 0.06;
 const FIELD_LINE_M: f64 = 0.12;
+/// How wide a lane of a running track is, and the line where races end, in metres.
+const LANE_M: f64 = 1.22;
+const FINISH_M: f64 = 0.15;
 /// How far what stands there goes into the ground, in metres.
 const DEEP_M: f64 = 0.4;
 
@@ -38,6 +42,7 @@ const TURF: [[u8; 3]; 2] = [[88, 108, 58], [98, 118, 66]];
 const FAIRWAY: [[u8; 3]; 2] = [[90, 114, 58], [100, 126, 66]];
 const GREEN: [u8; 3] = [108, 142, 78];
 const SAND: [u8; 3] = [214, 198, 162];
+const TRACK: [u8; 3] = [166, 82, 62];
 const CLAY: [u8; 3] = [156, 108, 74];
 const CHIPS: [[u8; 3]; 3] = [[166, 134, 98], [70, 100, 128], [152, 88, 68]];
 const STEEL: [f32; 4] = [0.42, 0.43, 0.44, 1.0];
@@ -347,12 +352,72 @@ impl PavedKind {
     }
 }
 
+/// A running track with its outer edge first and its inner one back again, and the lines
+/// between its lanes.
+fn track(corners: &[Plan]) -> Vec<Piece> {
+    let half = corners.len() / 2;
+    let (one, back) = corners.split_at(half);
+    let across: Vec<(Plan, Plan)> = one
+        .iter()
+        .copied()
+        .zip(back.iter().rev().copied())
+        .collect();
+    let wide_m = across
+        .iter()
+        .map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1))
+        .sum::<f64>()
+        / across.len().max(1) as f64;
+    let lanes = (wide_m / LANE_M).round().max(1.0);
+    let line = COURT_LINE_M / wide_m.max(LANE_M);
+    let mut pieces = Vec::new();
+    for pair in across.windows(2) {
+        let [now, next] = pair else { continue };
+        let at = |(a, b): (Plan, Plan), share: f64| {
+            (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share)
+        };
+        let mut strip = |from: f64, to: f64, color: [u8; 3], over_m: f64| {
+            let corners = [at(*now, from), at(*next, from), at(*next, to), at(*now, to)];
+            pieces.push((corners, color, over_m));
+        };
+        strip(0.0, 1.0, TRACK, SURFACE_M);
+        for number in 0..=lanes as u32 {
+            let from = (f64::from(number) / lanes).min(1.0 - line);
+            strip(from, from + line, WHITE, LINES_M);
+        }
+    }
+    // Where every race ends.
+    if let [first, second, ..] = across.as_slice() {
+        let long_m = (second.0.0 - first.0.0).hypot(second.0.1 - first.0.1);
+        let share = (FINISH_M / long_m.max(FINISH_M)).min(1.0);
+        let on = |a: Plan, b: Plan| (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
+        let corners = [
+            first.0,
+            on(first.0, second.0),
+            on(first.1, second.1),
+            first.1,
+        ];
+        pieces.push((corners, WHITE, LINES_M));
+    }
+    for (corners, ..) in &mut pieces {
+        if signed_area_m2(corners) < 0.0 {
+            corners.reverse();
+        }
+    }
+    pieces
+}
+
 /// What lies on a ground and is painted there.
 pub(crate) fn laid_on(laid: &Laid<'_>) -> Vec<Piece> {
     use PavedKind as Kind;
-    if laid.area.kind == Kind::Mown {
+    if matches!(
+        laid.area.kind,
+        Kind::Mown | Kind::Cemetery | Kind::SoldiersCemetery
+    ) {
         // The land is green there as it is.
         return Vec::new();
+    }
+    if laid.area.kind == Kind::Track {
+        return track(&laid.corners);
     }
     let seed = seed_of(laid);
     let pick = |colors: &[[u8; 3]; 3]| colors[(seed % 3) as usize];
@@ -1482,6 +1547,7 @@ mod tests {
             (PavedKind::Bunker, 12.0, 6.0, false),
             (PavedKind::Fairway, 200.0, 40.0, false),
             (PavedKind::Mown, 200.0, 40.0, false),
+            (PavedKind::Track, 100.0, 9.8, false),
         ] {
             let tile = with_ground(kind, long_m, wide_m);
             assert!(kind.is_a_ground());

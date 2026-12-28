@@ -85,6 +85,8 @@ const FOAM: [f32; 4] = [0.93, 0.96, 0.97, 1.0];
 /// how many steps there are up to it.
 pub(super) const GLOW: [f32; 3] = [0.02, 0.36, 0.72];
 pub(super) const GLOW_STEPS: u8 = 6;
+/// Marks the numbers of boats that nothing is sent of, which no number that is sent has.
+const NOT_SENT: u64 = 1 << 63;
 /// How many corners a fleck has.
 const CORNERS: u32 = 8;
 
@@ -170,9 +172,14 @@ pub(super) fn glow_step(glow: f32) -> u8 {
 }
 
 /// The boats of `snapshot` that are in the water near `eye`, and the animals
-/// that break its surface, nearest first. Where the sea `glows` people who swim
+/// that break its surface, with the `voyages` that nothing is sent of, nearest first. Where the sea `glows` people who swim
 /// are among them. The sea stands at `level_m`.
-fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull> {
+fn hulls(
+    (snapshot, voyages): (&Snapshot, &[(u64, Transform, Vec3)]),
+    eye: DVec3,
+    level_m: f64,
+    glows: bool,
+) -> Vec<Hull> {
     let mut near: Vec<(f64, Hull)> = snapshot
         .entities
         .iter()
@@ -242,6 +249,16 @@ fn hulls(snapshot: &Snapshot, eye: DVec3, level_m: f64, glows: bool) -> Vec<Hull
                     floats_out_m: 0.0,
                 },
             ))
+        }))
+        .chain(voyages.iter().map(|(id, at, size)| {
+            let hull = Hull {
+                id: NetId(id | NOT_SENT),
+                at: *at,
+                size: *size,
+                leaper_m: 0.0,
+                floats_out_m: 0.0,
+            };
+            (at.translation.distance(eye), hull)
         }))
         .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
         .filter(|(_, hull)| {
@@ -463,7 +480,7 @@ impl WakeLayer {
     pub(crate) fn update(
         &mut self,
         ports: &mut ClientPorts,
-        snapshot: &Snapshot,
+        (snapshot, voyages): (&Snapshot, &[(u64, Transform, Vec3)]),
         eye: DVec3,
         (sea, level_m, glow): (&SeaDesc, f64, f32),
         dt: f64,
@@ -473,7 +490,7 @@ impl WakeLayer {
         for wake in self.wakes.values_mut() {
             wake.ages(dt);
         }
-        let hulls = hulls(snapshot, eye, level_m, glow_step(glow) > 0);
+        let hulls = hulls((snapshot, voyages), eye, level_m, glow_step(glow) > 0);
         for hull in &hulls {
             let wake = self.wakes.entry(hull.id).or_insert_with(|| Wake::new(hull));
             wake.splashes(hull, level_m, dt);
@@ -583,7 +600,7 @@ mod tests {
         let mut goes = |layer: &mut WakeLayer, along_m: f64| {
             let snapshot = at_sea(along_m);
             let eye = snapshot.entities[0].transform.translation;
-            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0, 0.0), 0.1);
+            layer.update(&mut ports, (&snapshot, &[]), eye, (&sea, 0.0, 0.0), 0.1);
         };
         // Lying still, it leaves none.
         for _ in 0..10 {
@@ -640,7 +657,7 @@ mod tests {
                 dents: ow_session::Dents::NONE,
             };
             let eye = snapshot.entities[0].transform.translation;
-            layer.update(&mut ports, &snapshot, eye, (&sea, 0.0, 0.0), 0.1);
+            layer.update(&mut ports, (&snapshot, &[]), eye, (&sea, 0.0, 0.0), 0.1);
         };
         for frame in 0..20 {
             goes(&mut layer, f64::from(frame) * 1.5, -0.4);

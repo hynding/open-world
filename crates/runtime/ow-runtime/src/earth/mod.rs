@@ -12,6 +12,7 @@ mod airliners;
 mod bathers;
 mod beacons;
 mod built;
+mod burials;
 mod camera;
 mod climb_help;
 mod clouds;
@@ -57,6 +58,7 @@ mod terrain;
 mod tiles;
 mod tour;
 mod viewer;
+mod voyages;
 mod wakes;
 mod wheels;
 

@@ -56,6 +56,7 @@ mod surfboard_mesh;
 mod swimmer_mesh;
 pub mod test_scene;
 mod voice_relay;
+mod voyages;
 mod wild;
 mod works_mesh;
 
@@ -80,3 +81,4 @@ pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{ACTIONS, Hands, KeyMap, Language, Menu, Pressed, SETTINGS_NAME, Settings};
 pub use simulation::Simulation;
 pub use voice_relay::VoiceRules;
+pub use voyages::SeaRoute;

@@ -130,6 +130,8 @@ mod traversal;
 mod tunnel;
 mod voice;
 mod volley;
+#[cfg(test)]
+mod voyages;
 mod walls;
 mod warmth;
 mod water_main;

@@ -5,6 +5,7 @@ use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::airliners::AirlinerLayer;
 use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
+use crate::earth::burials::BurialLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
 use crate::earth::docks::DockLayer;
@@ -38,6 +39,7 @@ use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::standing::StandsOn;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
+use crate::earth::voyages::VoyageLayer;
 use crate::earth::wakes::WakeLayer;
 use crate::earth::{
     BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide, LandmarkLayer,
@@ -48,6 +50,7 @@ use crate::play::lamps::shown_by;
 use crate::play::sound::{FixedSound, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{CameraRoom, Hud, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode, WorldSound};
 use crate::sea::swell_trains;
+use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Menu, PlacedLandmark, PlacedWheel, Pressed, Settings, Spelling,
 };
@@ -210,6 +213,8 @@ pub struct EarthViewerConfig {
     pub fireworks_from: Option<Geodetic>,
     /// The ways airliners take over the world.
     pub air_routes: Vec<AirRoute>,
+    /// The ways boats take over the sea. When playing, the server must be given the same ones.
+    pub sea_routes: Vec<SeaRoute>,
 }
 
 impl EarthViewerConfig {
@@ -238,6 +243,7 @@ impl EarthViewerConfig {
             beach_kept_clear: Vec::new(),
             fireworks_from: None,
             air_routes: Vec::new(),
+            sea_routes: Vec::new(),
         }
     }
 }
@@ -291,6 +297,7 @@ pub struct EarthViewer {
     wet: f64,
     flora: FloraLayer,
     drives: DriveLayer,
+    burials: BurialLayer,
     docks: DockLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
@@ -306,6 +313,7 @@ pub struct EarthViewer {
     sparks: SparkLayer,
     rainbow: Rainbow,
     airliners: AirlinerLayer,
+    voyages: VoyageLayer,
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
@@ -637,6 +645,7 @@ impl EarthViewer {
             wet: 0.0,
             flora: FloraLayer::new(),
             drives: DriveLayer::default(),
+            burials: BurialLayer::default(),
             docks: DockLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
@@ -651,6 +660,7 @@ impl EarthViewer {
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
             airliners: AirlinerLayer::default(),
+            voyages: VoyageLayer::default(),
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -741,6 +751,7 @@ impl EarthViewer {
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
             && self.drives.is_settled()
+            && self.burials.is_settled()
             && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
                 self.flora.is_settled_on(&DrawnLand {
@@ -1673,6 +1684,10 @@ impl EarthViewer {
                     let render = context.ports.render.as_mut();
                     self.docks.update(render, eye, self.sea_level_m, built);
                 }
+                if turn == 0 || !self.burials.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.burials.update(render, eye, terrain, built);
+                }
                 if turn == 0 || !self.drives.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);
@@ -1795,6 +1810,25 @@ impl EarthViewer {
             .ports
             .telemetry
             .gauge("sky.airliners", self.airliners.count() as f64);
+    }
+
+    /// Shows the boats that are out at sea.
+    fn show_voyages(&mut self, context: &mut ClientContext<'_>, sea: &SeaDesc) {
+        let eye = self.camera.eye();
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+        let world_hours = self.sky.time().unix_seconds / 3_600.0 + longitude_deg / 15.0;
+        self.voyages.update(
+            context.ports,
+            &self.config.sea_routes,
+            eye,
+            (seconds, world_hours.rem_euclid(24.0), self.wind_m_s()),
+            (sea, self.sea_level_m),
+        );
+        context
+            .ports
+            .telemetry
+            .gauge("sea.voyages", self.voyages.count() as f64);
     }
 
     /// How the wind blows some way up, in metres per second east and north: the sea breeze
@@ -2360,6 +2394,7 @@ impl ClientModule for EarthViewer {
         self.by_light_rad = by_light_rad;
         self.draw_heavens(context, &light);
         self.show_airliners(context, &light);
+        self.show_voyages(context, &sea);
         // Nothing of the sky is seen from under the water.
         self.grow_plants(context);
         self.show_small_life(context, self.camera.eye(), by_light_rad);
@@ -2377,7 +2412,7 @@ impl ClientModule for EarthViewer {
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.wakes.update(
             context.ports,
-            context.snapshot,
+            (context.snapshot, self.voyages.hulls()),
             eye,
             (&sea, self.sea_level_m, glow),
             elapsed,

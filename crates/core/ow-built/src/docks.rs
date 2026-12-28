@@ -11,8 +11,9 @@ use crate::car_park::{Laid, each_area, point_at};
 use crate::grounds::{Kit, KitAt, seed_of};
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use crate::tile::{BuiltTile, PavedKind};
-use ow_math::SeededRng;
+use crate::tile::{BuiltTile, GeoPoint, PavedKind};
+use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_math::{DVec3, SeededRng, Vec3};
 
 /// How thick a floating dock is, in metres.
 const DOCK_THICK_M: f64 = 0.55;
@@ -60,6 +61,7 @@ const DECK: [f32; 4] = [0.68, 0.66, 0.6, 1.0];
 const TEAK: [f32; 4] = [0.33, 0.2, 0.1, 1.0];
 const CABIN: [f32; 4] = [0.8, 0.8, 0.78, 1.0];
 const GLASS: [f32; 4] = [0.02, 0.03, 0.04, 1.0];
+const SAIL: [f32; 4] = [0.93, 0.93, 0.9, 1.0];
 const SPAR: [f32; 4] = [0.55, 0.56, 0.57, 1.0];
 /// The covers of sails and the stripes of hulls.
 const CLOTHS: [[f32; 4]; 5] = [
@@ -81,6 +83,8 @@ const STATIONS: [(f64, f64, f64); 6] = [
     (0.4, 0.42, 1.2),
     (0.5, 0.03, 1.3),
 ];
+/// How many parts a sail is drawn in, up it and across it.
+const CLOTH_PARTS: (u32, u32) = (5, 4);
 /// How wide the bottom of a hull is as a share of what it is at its side, and how far back its
 /// bow is there, as a share of the boat's length.
 const BOTTOM: (f64, f64) = (0.62, 0.06);
@@ -214,6 +218,62 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
     });
 }
 
+/// A place on a boat: along it, to its left and up from the water, in metres.
+type Spot = (f64, f64, f64);
+
+/// Adds a sail by where each part of it is: so far up it and so far back, as shares.
+fn cloth(kit: &mut Kit<'_>, at: &dyn Fn(f64, f64) -> Spot, color: [f32; 4]) {
+    let (rows, columns) = CLOTH_PARTS;
+    let share = |part: u32, of: u32| f64::from(part) / f64::from(of);
+    for row in 0..rows {
+        let (low, high) = (share(row, rows), share(row + 1, rows));
+        for column in 0..columns {
+            let (near, far) = (share(column, columns), share(column + 1, columns));
+            kit.sheet(
+                [at(low, near), at(low, far), at(high, far), at(high, near)],
+                color,
+            );
+        }
+    }
+}
+
+/// A boat that is under way, about its middle at the level of the water: X to its right, Y up
+/// and its bow towards -Z. `seed` chooses its colours, and `shape` is how long and wide it is
+/// and how high its deck is over the water, in metres. `boom_rad` is how far to the left the
+/// wind has swung the boom of one that sails, less than 0 to the right, or `None` for one with
+/// a motor.
+pub fn boat_under_way(seed: u64, shape: (f64, f64, f64), boom_rad: Option<f64>) -> BuiltMesh {
+    let origin = GeoPoint::new(0.0, 0.0);
+    let mut mesh = BuiltMesh::new(&BuiltTile::empty(TileId::containing(15, 0.0, 0.0)));
+    let (long_m, wide_m, deck_m) = shape;
+    let mut rng = SeededRng::new(seed);
+    let mut boat = Boat::drawn(&mut rng, (long_m, wide_m), boom_rad.is_some());
+    boat.side_m = deck_m;
+    let mut kit = Kit {
+        mesh: &mut mesh,
+        site: Site::at(origin, 0.0),
+        along: (0.0, 1.0),
+    };
+    if boom_rad.is_some() {
+        boat.sails(&mut kit, boom_rad);
+    } else {
+        boat.motors(&mut kit);
+    }
+    // From the middle of the Earth's map to the boat's own axes.
+    let frame = LocalFrame::at(Geodetic::new(0.0, 0.0, 0.0));
+    let center = mesh.center;
+    for position in &mut mesh.positions {
+        let world = center + Vec3::from_array(*position).as_dvec3();
+        *position = frame.to_local(world).as_vec3().to_array();
+    }
+    for normal in &mut mesh.normals {
+        let turned = frame.direction_to_local(Vec3::from_array(*normal).as_dvec3());
+        *normal = turned.as_vec3().to_array();
+    }
+    mesh.center = DVec3::ZERO;
+    mesh
+}
+
 /// What sort of boat is kept on a berth, drawn from its place.
 struct Boat {
     long_m: f64,
@@ -225,6 +285,17 @@ struct Boat {
 }
 
 impl Boat {
+    /// One of a length and a width in metres.
+    fn drawn(rng: &mut SeededRng, (long_m, wide_m): Plan, is_sailing: bool) -> Self {
+        Self {
+            long_m,
+            half_m: wide_m * 0.5 * if is_sailing { 0.86 } else { 1.0 },
+            side_m: 0.45 + long_m * if is_sailing { 0.05 } else { 0.065 },
+            hull: HULLS[rng.index(HULLS.len())],
+            cloth: CLOTHS[rng.index(CLOTHS.len())],
+        }
+    }
+
     /// The place on its deck at a station: along it, out to its side, and up.
     fn sheer(&self, (along, wide, high): (f64, f64, f64)) -> (f64, f64, f64) {
         (along * self.long_m, wide * self.half_m, high * self.side_m)
@@ -346,7 +417,8 @@ impl Boat {
         );
     }
 
-    fn sails(&self, kit: &mut Kit<'_>) {
+    /// One that sails: at its berth, or with the boom swung out so far to the left, in radians.
+    fn sails(&self, kit: &mut Kit<'_>, boom_rad: Option<f64>) {
         let (long, side) = (self.long_m, self.side_m);
         self.float(kit, DECK);
         let roof_m = side + 0.35 + long * 0.02;
@@ -376,8 +448,20 @@ impl Boat {
             0.05,
             SPAR,
         );
-        // Its boom, with the sail rolled up on it under a cover.
         let boom_m = roof_m + 0.55;
+        let bow = (0.48 * long, 0.0, side * 1.28);
+        let stay_top = (mast, 0.0, top_m - 0.1 * long);
+        for left in [-1.0, 1.0] {
+            let foot = (mast, left * self.half_m * 0.92, side);
+            kit.bar(foot, (mast, left * out_m, spreader_m), 0.02, SPAR);
+        }
+        kit.bar((-0.49 * long, 0.0, side), (mast, 0.0, top_m), 0.02, SPAR);
+        if let Some(boom_rad) = boom_rad {
+            kit.bar(bow, stay_top, 0.02, SPAR);
+            self.sets_sail(kit, boom_rad, (mast, boom_m, top_m), (bow, stay_top));
+            return;
+        }
+        // Its boom, with the sail rolled up on it under a cover.
         let end = mast - 0.4 * long;
         kit.bar((mast, 0.0, boom_m), (end, 0.0, boom_m), 0.1, SPAR);
         kit.bar(
@@ -386,15 +470,69 @@ impl Boat {
             0.26,
             self.cloth,
         );
-        // Its stays, and the front sail rolled up on the first of them.
-        let bow = (0.48 * long, 0.0, side * 1.28);
-        let stay_top = (mast, 0.0, top_m - 0.1 * long);
+        // The front sail, rolled up on its stay.
         kit.bar(bow, stay_top, 0.09, self.cloth);
-        kit.bar((-0.49 * long, 0.0, side), (mast, 0.0, top_m), 0.02, SPAR);
-        for left in [-1.0, 1.0] {
-            let foot = (mast, left * self.half_m * 0.92, side);
-            kit.bar(foot, (mast, left * out_m, spreader_m), 0.02, SPAR);
-        }
+    }
+
+    /// Both its sails, full of a wind that has swung the boom so far to the left, in radians,
+    /// or to the right where that is less than 0. The mast is given by how far ahead it is, how
+    /// high its boom is and how high its top, and the front stay by its two ends.
+    fn sets_sail(
+        &self,
+        kit: &mut Kit<'_>,
+        boom_rad: f64,
+        (mast, boom_m, top_m): (f64, f64, f64),
+        (bow, stay_top): (Spot, Spot),
+    ) {
+        let long_m = 0.42 * self.long_m;
+        let lee = boom_rad.signum();
+        let clew =
+            |turned_rad: f64, long_m: f64| (-long_m * turned_rad.cos(), long_m * turned_rad.sin());
+        let end = clew(boom_rad, long_m);
+        kit.bar(
+            (mast, 0.0, boom_m),
+            (mast + end.0, end.1, boom_m),
+            0.1,
+            SPAR,
+        );
+        let main = |up: f64, back: f64| {
+            // The leech bows out a little, and the wind twists the top of it open.
+            let chord_m = long_m * (1.0 - up).powf(0.85);
+            let turned_rad = boom_rad + lee * 0.22 * up;
+            let (x, y) = clew(turned_rad, chord_m * back);
+            let full_m = lee * chord_m * 0.45 * back * (1.0 - back);
+            (
+                mast - 0.06 + x + full_m * turned_rad.sin().abs(),
+                y + full_m * turned_rad.cos(),
+                boom_m + 0.1 + (top_m - boom_m - 0.2) * up,
+            )
+        };
+        cloth(kit, &main, SAIL);
+        let sheet = (
+            mast - 0.04 * self.long_m,
+            lee * self.half_m * 0.75,
+            self.side_m + 0.7,
+        );
+        let front = |up: f64, back: f64| {
+            let on = |a: f64, b: f64, share: f64| a + (b - a) * share;
+            let luff = (
+                on(bow.0, stay_top.0, up),
+                0.0,
+                on(bow.2 + 0.4, stay_top.2, up),
+            );
+            let leech = (
+                on(sheet.0, stay_top.0, up),
+                on(sheet.1, 0.0, up),
+                on(sheet.2, stay_top.2, up),
+            );
+            let full_m = lee * (luff.0 - leech.0) * 0.5 * back * (1.0 - back);
+            (
+                on(luff.0, leech.0, back),
+                on(luff.1, leech.1, back) + full_m,
+                on(luff.2, leech.2, back),
+            )
+        };
+        cloth(kit, &front, SAIL);
     }
 
     fn motors(&self, kit: &mut Kit<'_>) {
@@ -491,20 +629,14 @@ fn moored(laid: &Laid<'_>, is_seen: bool, kit_at: &mut KitAt<'_>) {
     }
     let mut rng = SeededRng::new(seed_of(laid));
     let is_sailing = rng.next_f64() < SAILING_SHARE && long_m >= CABIN_FROM_M;
-    let boat = Boat {
-        long_m,
-        half_m: wide_m * 0.5 * if is_sailing { 0.86 } else { 1.0 },
-        side_m: 0.45 + long_m * if is_sailing { 0.05 } else { 0.065 },
-        hull: HULLS[rng.index(HULLS.len())],
-        cloth: CLOTHS[rng.index(CLOTHS.len())],
-    };
+    let boat = Boat::drawn(&mut rng, (long_m, wide_m), is_sailing);
     let middle = ((stern.0 + over.0) * 0.5, (stern.1 + over.1) * 0.5);
     let along = (ahead.0 / long_m, ahead.1 / long_m);
     kit_at(middle, along, &mut |kit| {
         if !is_seen {
             boat.stands(kit, is_sailing);
         } else if is_sailing {
-            boat.sails(kit);
+            boat.sails(kit, None);
         } else {
             boat.motors(kit);
         }
@@ -513,7 +645,7 @@ fn moored(laid: &Laid<'_>, is_seen: bool, kit_at: &mut KitAt<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{docks_mesh, docks_solid};
+    use super::{boat_under_way, docks_mesh, docks_solid};
     use crate::mesh::BuiltMesh;
     use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadPoint};
     use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -575,6 +707,29 @@ mod tests {
             (low.z + 26.0).abs() < 0.2 && high.x < 2.3,
             "{low:?} {high:?}"
         );
+    }
+
+    #[test]
+    fn a_boat_under_way_points_ahead_with_its_sails_to_the_lee() {
+        for (boom_rad, lee) in [(0.8, -1.0), (-0.8, 1.0)] {
+            let mesh = boat_under_way(3, (10.0, 3.5, 0.95), Some(boom_rad));
+            let reach = |axis: usize| {
+                let along = mesh.positions.iter().map(|p| p[axis]);
+                along.fold((f32::MAX, f32::MIN), |(low, high), v| {
+                    (low.min(v), high.max(v))
+                })
+            };
+            let (left, right) = reach(0);
+            assert!((right + left) * lee > 0.5, "{left} {right}");
+            assert!((10.0..15.0).contains(&reach(1).1), "{:?}", reach(1));
+            assert!((-5.6..-4.6).contains(&reach(2).0), "{:?}", reach(2));
+            let shape = mesh.normals.iter().all(|n| {
+                let long = n.iter().map(|part| part * part).sum::<f32>();
+                (long - 1.0).abs() < 1e-3
+            });
+            assert!(shape);
+        }
+        assert!(!boat_under_way(3, (12.0, 4.0, 1.2), None).is_empty());
     }
 
     #[test]

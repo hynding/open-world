@@ -91,6 +91,7 @@ mod gas;
 mod sport;
 mod trail;
 mod volley;
+mod voyages;
 mod warmth;
 mod water_mains;
 pub(crate) mod weather;
@@ -144,6 +145,7 @@ pub use traffic::{BreakdownWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use volley::{PlacedCourt, VolleyWatch};
+pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
@@ -343,6 +345,8 @@ pub struct PlayConfig {
     pub cab_stops: Vec<CabStop>,
     /// The stables of the world, where horses wait to be ridden.
     pub stables: Vec<Stable>,
+    /// The ways boats take over the sea.
+    pub sea_routes: Vec<crate::SeaRoute>,
 }
 
 impl PlayConfig {
@@ -383,6 +387,7 @@ impl PlayConfig {
             courts: Vec::new(),
             cab_stops: Vec::new(),
             stables: Vec::new(),
+            sea_routes: Vec::new(),
         }
     }
 
@@ -937,6 +942,8 @@ pub struct PlayServer {
     holes: dig::Holes,
     medics: medics::Medics,
     haulouts: haulout::Haulouts,
+    /// The boats out at sea that are solid.
+    hulls: voyages::Hulls,
     snakes: snakes::Snakes,
     rescues: rescue::Rescues,
     pets: pet::Pets,
@@ -1282,6 +1289,7 @@ impl PlayServer {
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             medics: medics::Medics::new(emergency_rules),
             haulouts: haulout::Haulouts::new(haulout_rules),
+            hulls: voyages::Hulls::default(),
             snakes: snakes::Snakes::new(snake_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
@@ -1952,8 +1960,8 @@ impl PlayServer {
 
     /// Where to put something out that would go `at` metres ahead and to the
     /// right of the start: there, or behind the start or on its other side when
-    /// a building is in the way within `room_m` metres. `spot` says where such
-    /// a place is on the map.
+    /// a building is in the way within `room_m` metres, or water is there. `spot` says
+    /// where such a place is on the map.
     fn clear_of_buildings(
         &self,
         spot: &dyn Fn(f64, f64) -> Geodetic,
@@ -1962,12 +1970,13 @@ impl PlayServer {
     ) -> (f64, f64) {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             let place = spot(ahead_m, right_m);
-            !self
-                .ground
-                .built_tiles()
-                .flat_map(|tile| &tile.buildings)
-                .filter(|building| building.roof != Roof::Deck)
-                .any(|building| is_within(place, building, room_m))
+            self.is_dry(place)
+                && !self
+                    .ground
+                    .built_tiles()
+                    .flat_map(|tile| &tile.buildings)
+                    .filter(|building| building.roof != Roof::Deck)
+                    .any(|building| is_within(place, building, room_m))
         };
         let (ahead_m, right_m) = at;
         [
@@ -1981,6 +1990,16 @@ impl PlayServer {
         .unwrap_or(at)
     }
 
+    /// Whether a place on the ground is neither in a pool nor within reach of the sea, as far
+    /// as is known.
+    fn is_dry(&self, place: Geodetic) -> bool {
+        let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+        let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
+        let ground_m = self.ground.height_m(latitude_rad, longitude_rad);
+        ground_m.is_none_or(|ground_m| ground_m > dry_m)
+            && self.ground.basin_at(latitude_rad, longitude_rad).is_none()
+    }
+
     /// How far ahead and to the right the car and the loose objects are moved
     /// together, in metres, to lie on nobody's volleyball court and out of reach of
     /// the sea.
@@ -1988,16 +2007,7 @@ impl PlayServer {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             [CAR_PARKED_AT_M, LOOSE_AT_M].into_iter().all(|at| {
                 let place = spot(at.0 + ahead_m, at.1 + right_m);
-                let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
-                let is_dry = self
-                    .ground
-                    .height_m(place.latitude_rad, place.longitude_rad)
-                    .is_none_or(|height_m| height_m > dry_m)
-                    && self
-                        .ground
-                        .basin_at(place.latitude_rad, place.longitude_rad)
-                        .is_none();
-                is_dry && !self.courts.is_on_one(place, COURT_ROOM_M)
+                self.is_dry(place) && !self.courts.is_on_one(place, COURT_ROOM_M)
             })
         };
         (0..COURT_TRIES)
@@ -2124,6 +2134,11 @@ impl PlayServer {
         else {
             return;
         };
+        // Out at sea there is nowhere to put them.
+        if kept.is_none() && self.config.deck_m.is_none() && !self.is_dry(car_at) {
+            self.world_spawned = true;
+            return;
+        }
         let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
         if let Some(deck_m) = car_deck_m
             && self.spawn_waited < DECK_WAIT_TICKS
@@ -2869,7 +2884,8 @@ impl PlayServer {
                                 .ground(0.0, 0.0, terrain + FOOTING_REACH_M)
                                 .map_or(terrain, |g| g.height_m)
                         };
-                        player.place.height_m = top;
+                        // Out at sea that is the water, and not the ground under it.
+                        player.place.height_m = top.max(sea_level - rules.swim_depth_m);
                         if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
                             player.place.height_m = top + aloft;
                             player.character.mode = Mode::Falling;
@@ -3548,6 +3564,7 @@ impl ServerModule for PlayServer {
             self.step_buckets(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
+            self.step_voyages(context.clock.simulated_seconds(), context);
             self.step_snakes(dt, context);
             self.step_rescues(dt, context);
             self.step_phones(dt, context);
