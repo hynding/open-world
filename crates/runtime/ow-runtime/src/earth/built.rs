@@ -15,12 +15,12 @@ use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, DOOR_HEIGHT_M, DOOR_STEP_M,
     Door, Escalator, Fitting, FittingKind, GeoPoint, Goods, Label, PAVED_FROM_U, PavedArea,
-    PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, Tree, TreeLook,
-    WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches,
-    add_shop_names, add_stock, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
-    door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh, house_doors,
-    is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
-    street_lights_meshes, streets_mesh, trees_look_as, trees_mesh_as,
+    PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree,
+    TreeLook, WayKind, add_buildings_part, add_displays, add_entrances, add_fittings, add_porches,
+    add_shop_names, add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
+    buildings_mesh_as, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
+    house_doors, is_of_a_line, leaf_picture, paved_areas, paved_ways, shop_awnings, street_lights,
+    street_lights_meshes, street_signs, streets_mesh, trees_look_as, trees_mesh_as,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -218,6 +218,8 @@ pub(crate) struct DrawnBuilt {
     lights: Vec<StreetLight>,
     /// What else stands along the streets.
     fittings: Vec<Fitting>,
+    /// The signs with the names of its streets.
+    street_names: Arc<Vec<StreetSign>>,
     /// The tile with nothing but its barriers, poles and wires.
     lines: BuiltTile,
     /// The numbers of all of these that are down.
@@ -1002,6 +1004,7 @@ struct MadeLook {
     trees: BuiltMesh,
     hedges: BuiltMesh,
     buildings: BuiltMesh,
+    street_names: Arc<Vec<StreetSign>>,
 }
 
 impl DrawnBuilt {
@@ -1010,6 +1013,7 @@ impl DrawnBuilt {
         let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
         let (places, roads) = (Arc::clone(&self.places), Arc::clone(&self.roads));
         let standing = Arc::clone(&self.standing);
+        let street_names = Arc::clone(&self.street_names);
         let (felled, breached) = (self.felled.clone(), self.breached.clone());
         Box::new(move || {
             let trees = trees_of(id, &trees, &felled, near);
@@ -1021,6 +1025,7 @@ impl DrawnBuilt {
                 trees,
                 hedges: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
+                street_names,
             };
             look.build(tile, 0)
         })
@@ -1104,6 +1109,7 @@ impl MadeLook {
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
                 add_porches(&mut self.buildings, &tile, &lost);
+                add_street_signs(&mut self.buildings, &self.street_names);
                 self.hedges = hedges_mesh(&tile);
             }
             self.build(tile, part + 1)
@@ -1163,6 +1169,7 @@ struct Making {
     lights: Vec<StreetLight>,
     marks: Vec<RoadMark>,
     things: Vec<Fitting>,
+    street_names: Vec<StreetSign>,
     buildings: BuiltMesh,
     meshes: Vec<(Part, BuiltMesh)>,
     /// The size of the tile's file, in bytes.
@@ -1186,7 +1193,10 @@ const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
         making.lights = street_lights(&making.tile);
         making.marks = road_marks(&making.tile);
     },
-    |making| making.things = fittings(&making.tile, &making.marks),
+    |making| {
+        making.things = fittings(&making.tile, &making.marks);
+        making.street_names = street_signs(&making.tile);
+    },
     Making::build::<0>,
     Making::build::<1>,
     Making::build::<2>,
@@ -1236,6 +1246,7 @@ fn make(
         lights: Vec::new(),
         marks: Vec::new(),
         things: Vec::new(),
+        street_names: Vec::new(),
         buildings,
         meshes: Vec::new(),
         file_bytes: bytes.len() as u64,
@@ -1257,6 +1268,7 @@ fn made_of(making: Making) -> MadeBuilt {
                 lights_down,
                 lamps_out,
             },
+        street_names,
         lights,
         things,
         buildings,
@@ -1317,6 +1329,7 @@ fn made_of(making: Making) -> MadeBuilt {
             breached,
             lights,
             fittings: things,
+            street_names: Arc::new(street_names),
             lines: BuiltTile {
                 barriers: tile.barriers,
                 poles: tile.poles,

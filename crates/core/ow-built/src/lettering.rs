@@ -1,4 +1,4 @@
-//! Letters as strokes, for the names painted on awnings.
+//! Letters as strokes, for the names on awnings and on the signs of streets.
 //!
 //! No letter is taken from anybody's typeface: each is a few straight strokes on a grid.
 
@@ -22,18 +22,32 @@ const FILLS: f64 = 0.92;
 const ABOVE_EDGE_M: f64 = 0.075;
 /// How far before the cloth they are painted, in metres.
 const PAINT_OUT_M: f64 = 0.012;
-/// A name whose letters would have to be lower than this is left out, in metres.
-const LOWEST_M: f64 = 0.06;
 /// Light letters and dark ones, as sRGB, and the brightness of the cloth, 0 to 1, from which on
 /// they are dark.
 const LIGHT: [u8; 3] = [246, 240, 222];
 const DARK: [u8; 3] = [44, 34, 30];
 const DARK_FROM: f64 = 0.55;
 
+/// A letter without its accent, in the languages that names here are written in.
+fn plain(letter: char) -> char {
+    match letter {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' => 'A',
+        'ç' | 'Ç' => 'C',
+        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
+        'ñ' | 'Ñ' => 'N',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' => 'O',
+        'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
+        '‘' | '’' | '`' => '\'',
+        '–' | '—' => '-',
+        _ => letter.to_ascii_uppercase(),
+    }
+}
+
 /// The strokes of a letter: runs of places on the grid, each two hexadecimal digits, across
 /// and up, with a bar between one run and the next. A letter that is not known has none.
 fn strokes(letter: char) -> &'static str {
-    match letter.to_ascii_uppercase() {
+    match plain(letter) {
         'A' => "004c80|1474",
         'B' => "000c6c8a8866066684826000",
         'C' => "8a6c2c0a02206082",
@@ -124,30 +138,21 @@ fn line_of(words: &str) -> (Vec<[At; 2]>, f64) {
     (found, (along - GAP).max(0.0))
 }
 
-/// Adds words to the face of an awning, in the middle of it.
-fn add_words(
-    mesh: &mut BuiltMesh,
-    front: &Front<'_>,
-    [left, right]: [f64; 2],
-    words: &str,
-    color: [f32; 4],
-) {
+/// The strokes of a line of words as four corners each, anticlockwise, in metres to the right
+/// of the line's middle and over its foot, and how long the line is, for capital letters
+/// `high_m` metres high, or lower where the words would be longer than `room_m`.
+pub(crate) fn letters(words: &str, high_m: f64, room_m: f64) -> (Vec<[At; 4]>, f64) {
     let (strokes, long) = line_of(words);
-    let room_m = (right + left) * FILLS;
     if long <= 0.0 {
-        return;
+        return (Vec::new(), 0.0);
     }
-    let unit_m = (LETTER_M / HIGH).min(room_m / long);
-    if unit_m * HIGH < LOWEST_M {
-        return;
-    }
-    let (_, low, out, hangs) = AWNING_M;
-    let from_m = (right - left) * 0.5 - long * unit_m * 0.5;
-    let foot_m = low - hangs + ABOVE_EDGE_M + (LETTER_M - unit_m * HIGH) * 0.5;
-    for [a, b] in strokes {
+    let unit_m = (high_m / HIGH).min(room_m / long);
+    let from_m = -long * unit_m * 0.5;
+    let foot_m = (high_m - unit_m * HIGH) * 0.5;
+    let quad = |[a, b]: [At; 2]| {
         let length = length_2d(b.0 - a.0, b.1 - a.1);
         if length <= 0.0 {
-            continue;
+            return None;
         }
         // Along the stroke and to its left, half a stroke each.
         let way = (
@@ -157,18 +162,33 @@ fn add_words(
         let corner = |at: At, along: f64, aside: f64| {
             let across = at.0 + way.0 * along - way.1 * aside;
             let up = at.1 + way.1 * along + way.0 * aside;
-            front.at(
-                from_m + across * unit_m,
-                foot_m + up * unit_m,
-                out + PAINT_OUT_M,
-            )
+            (from_m + across * unit_m, foot_m + up * unit_m)
         };
-        let corners = [
+        Some([
             corner(a, -1.0, -1.0),
             corner(b, 1.0, -1.0),
             corner(b, 1.0, 1.0),
             corner(a, -1.0, 1.0),
-        ];
+        ])
+    };
+    let quads = strokes.into_iter().filter_map(quad).collect();
+    (quads, long * unit_m)
+}
+
+/// Adds words to the face of an awning, in the middle of it.
+fn add_words(
+    mesh: &mut BuiltMesh,
+    front: &Front<'_>,
+    [left, right]: [f64; 2],
+    words: &str,
+    color: [f32; 4],
+) {
+    let (_, low, out, hangs) = AWNING_M;
+    let middle_m = (right - left) * 0.5;
+    let foot_m = low - hangs + ABOVE_EDGE_M;
+    for stroke in letters(words, LETTER_M, (right + left) * FILLS).0 {
+        let corners =
+            stroke.map(|(across, up)| front.at(middle_m + across, foot_m + up, out + PAINT_OUT_M));
         mesh.quad(corners, color);
     }
 }
@@ -211,6 +231,11 @@ mod tests {
     use crate::tile::tests::sample;
     use ow_geo::Geodetic;
     use ow_math::Vec3;
+
+    #[test]
+    fn a_letter_with_an_accent_is_drawn_without_it() {
+        assert_eq!(line_of("Café Señor’s"), line_of("CAFE SENOR'S"));
+    }
 
     #[test]
     fn every_letter_and_digit_has_strokes_within_its_grid() {

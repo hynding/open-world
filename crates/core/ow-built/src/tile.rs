@@ -6,12 +6,13 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 7;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 8;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
 /// the streets, versions before 5 have no barriers, poles or wires, and
-/// versions before 6 have no decks, and versions before 7 no car parks.
+/// versions before 6 have no decks, versions before 7 no car parks, and
+/// versions before 8 do not say which streets cross.
 const OLDEST_READABLE_VERSION: u32 = 1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
@@ -235,6 +236,22 @@ pub struct Label {
     pub rank: u8,
 }
 
+/// Where two streets with different names cross.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crossroads {
+    /// The middle of the crossing.
+    pub point: GeoPoint,
+    /// The height of the road there, in metres above the ellipsoid.
+    pub height_m: f32,
+    /// The name of each street and the way it runs there, in radians clockwise
+    /// from north. The file keeps it to within a degree, without saying which
+    /// of its two ways is meant.
+    pub names: [(String, f64); 2],
+}
+
+/// How many steps the ways of streets are kept in, for half a turn.
+const WAY_STEPS: f64 = 180.0;
+
 /// A place that people go into: a shop, a cafe, a station. It is in one of
 /// the tile's buildings and has a door in one of that building's walls.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -414,6 +431,8 @@ pub struct BuiltTile {
     pub wires: Vec<Vec<RoadPoint>>,
     /// Car parks and other paved ground.
     pub areas: Vec<PavedArea>,
+    /// Where streets with different names cross.
+    pub crossroads: Vec<Crossroads>,
 }
 
 macro_rules! coded {
@@ -529,6 +548,23 @@ impl PointCoder {
     }
 }
 
+/// Writes a name, cut to the most bytes one may have.
+fn write_name(w: &mut ByteWriter, name: &str) {
+    let mut end = name.len().min(MAX_LABEL_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    w.string(name.get(..end).unwrap_or(""));
+}
+
+fn read_name(r: &mut ByteReader<'_>) -> Result<String, BuiltTileError> {
+    let name = r.string()?;
+    if name.len() > MAX_LABEL_BYTES {
+        return Err(BuiltTileError::TooLong);
+    }
+    Ok(name.to_owned())
+}
+
 fn write_height(w: &mut ByteWriter, metres: f32) {
     let metres = if metres.is_finite() {
         f64::from(metres)
@@ -567,6 +603,7 @@ impl BuiltTile {
             poles: Vec::new(),
             wires: Vec::new(),
             areas: Vec::new(),
+            crossroads: Vec::new(),
         }
     }
 
@@ -712,11 +749,7 @@ impl BuiltTile {
         for label in &self.labels {
             coder.write(&mut w, label.point);
             write_height(&mut w, label.height_m);
-            let mut end = label.text.len().min(MAX_LABEL_BYTES);
-            while !label.text.is_char_boundary(end) {
-                end -= 1;
-            }
-            w.string(label.text.get(..end).unwrap_or(""));
+            write_name(&mut w, &label.text);
             w.u8(label.kind.code());
             w.u8(label.rank);
         }
@@ -783,6 +816,17 @@ impl BuiltTile {
         for area in &self.areas {
             coder.write_line(&mut w, &area.outline);
             w.u8(area.kind.code());
+        }
+        w.varint(self.crossroads.len() as u64);
+        coder.restart();
+        for crossing in &self.crossroads {
+            coder.write(&mut w, crossing.point);
+            write_height(&mut w, crossing.height_m);
+            for (name, way_rad) in &crossing.names {
+                write_name(&mut w, name);
+                let half_turns = (way_rad / std::f64::consts::PI).rem_euclid(1.0);
+                w.u8((half_turns * WAY_STEPS).round().rem_euclid(WAY_STEPS) as u8);
+            }
         }
         w.into_bytes()
     }
@@ -865,14 +909,11 @@ impl BuiltTile {
         for _ in 0..r.count(6)? {
             let point = coder.read(&mut r)?;
             let height_m = read_height(&mut r)?;
-            let text = r.string()?;
-            if text.len() > MAX_LABEL_BYTES {
-                return Err(BuiltTileError::TooLong);
-            }
+            let text = read_name(&mut r)?;
             labels.push(Label {
                 point,
                 height_m,
-                text: text.to_owned(),
+                text,
                 kind: LabelKind::from_code(r.u8()?)?,
                 rank: r.u8()?,
             });
@@ -970,7 +1011,28 @@ impl BuiltTile {
                 });
             }
         }
+        let mut crossroads = Vec::new();
+        if version >= 8 {
+            // At least 7 bytes each.
+            let here = r.count(7)?;
+            coder.restart();
+            for _ in 0..here {
+                let point = coder.read(&mut r)?;
+                let height_m = read_height(&mut r)?;
+                let mut street = || -> Result<(String, f64), BuiltTileError> {
+                    let name = read_name(&mut r)?;
+                    let way = f64::from(r.u8()?) / WAY_STEPS;
+                    Ok((name, way * std::f64::consts::PI))
+                };
+                crossroads.push(Crossroads {
+                    point,
+                    height_m,
+                    names: [street()?, street()?],
+                });
+            }
+        }
         Ok(Self {
+            crossroads,
             id,
             buildings,
             roads,
@@ -1090,6 +1152,11 @@ pub(crate) mod tests {
                     })
                     .to_vec(),
             }],
+            crossroads: vec![Crossroads {
+                point: at(0.0, 0.0),
+                height_m: 12.4,
+                names: [("Main".to_owned(), 0.5), ("Élan".to_owned(), 2.0)],
+            }],
         }
     }
 
@@ -1100,6 +1167,7 @@ pub(crate) mod tests {
             poles: Vec::new(),
             wires: Vec::new(),
             areas: Vec::new(),
+            crossroads: Vec::new(),
             ..sample()
         }
     }
@@ -1146,6 +1214,10 @@ pub(crate) mod tests {
         assert_eq!(back.poles[0].kind, PoleKind::Tower);
         assert!((back.poles[0].height_m - 30.0).abs() < 0.006);
         assert!((back.wires[0][0].height_m - 42.6).abs() < 0.006);
+        let [main, elan] = &back.crossroads[0].names;
+        assert_eq!((main.0.as_str(), elan.0.as_str()), ("Main", "Élan"));
+        assert!((main.1 - 0.5).abs() < 0.01 && (elan.1 - 2.0).abs() < 0.01);
+        assert!((back.crossroads[0].height_m - 12.4).abs() < 0.006);
         let mut pier = tile.clone();
         pier.buildings[0].roof = Roof::Deck;
         let back_again = BuiltTile::decode(&pier.encode()).unwrap();
@@ -1162,17 +1234,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 7 says 7.
-        assert_eq!(bytes[4], 7);
+        // poles and wires, and says 1 where version 8 says 8.
+        assert_eq!(bytes[4], 8);
         bytes[4] = 1;
-        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
+        assert_eq!(bytes.split_off(bytes.len() - 8), [0; 8]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 8;
+        bytes[4] = 9;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(8)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(9)))
         ));
     }
 
@@ -1182,7 +1254,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 2;
-        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
+        assert_eq!(bytes.split_off(bytes.len() - 7), [0; 7]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert_eq!(back.places.len(), 1);
         assert!(!back.roads[0].one_way && back.roads[0].bridges.is_empty());
@@ -1195,7 +1267,7 @@ pub(crate) mod tests {
         tile.standing.clear();
         let mut bytes = tile.encode();
         bytes[4] = 3;
-        assert_eq!(bytes.split_off(bytes.len() - 5), [0; 5]);
+        assert_eq!(bytes.split_off(bytes.len() - 6), [0; 6]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.roads[0].one_way && back.standing.is_empty());
     }
@@ -1204,7 +1276,7 @@ pub(crate) mod tests {
     fn a_version_four_tile_still_reads_with_no_barriers() {
         let mut bytes = without_barriers().encode();
         bytes[4] = 4;
-        assert_eq!(bytes.split_off(bytes.len() - 4), [0; 4]);
+        assert_eq!(bytes.split_off(bytes.len() - 5), [0; 5]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.barriers.is_empty() && back.standing.len() == 1);
     }

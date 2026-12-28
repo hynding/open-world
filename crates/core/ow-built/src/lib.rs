@@ -33,6 +33,7 @@ mod roof;
 mod room;
 mod shopfront;
 mod stock;
+mod street_sign;
 mod tile;
 mod tree;
 mod trim;
@@ -74,9 +75,10 @@ pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use room::room_places;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
+pub use street_sign::{StreetSign, add_street_signs, street_signs};
 pub use tile::{
-    BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError, GeoPoint,
-    Label, LabelKind, PavedArea, PavedKind, Place, Pole, PoleKind, Road, RoadKind, RoadPoint, Roof,
-    Standing, Tree, TreeKind,
+    BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
+    Crossroads, GeoPoint, Label, LabelKind, PavedArea, PavedKind, Place, Pole, PoleKind, Road,
+    RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
 pub use works::begin_sites;
