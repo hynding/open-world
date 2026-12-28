@@ -58,7 +58,9 @@ rule_struct! {
         /// How fast the ball is struck over the ground, in metres per second.
         struck_m_s: 15.0,
         /// How fast people run, in metres per second.
-        run_m_s: 5.0,
+        run_m_s: 4.4,
+        /// How long it takes them to see where a ball is going, in seconds.
+        react_s: 0.5,
         /// How far from their body they reach the ball, in metres.
         reach_m: 1.3,
         /// How far out their shots come down at most, in metres.
@@ -175,6 +177,7 @@ pub struct Tennis {
     bounces: u8,
     netted: bool,
     since_bounce_s: f64,
+    since_strike_s: f64,
     rng: SeededRng,
 }
 
@@ -203,6 +206,7 @@ impl Tennis {
             bounces: 0,
             netted: false,
             since_bounce_s: 0.0,
+            since_strike_s: 0.0,
             rng: SeededRng::new(seed),
         };
         for number in 0..RALLIERS {
@@ -322,6 +326,7 @@ impl Tennis {
             TennisPhase::Serving { by, left_s } => self.serve(by, left_s, dt, &mut events),
             TennisPhase::Rally => {
                 self.since_bounce_s += dt;
+                self.since_strike_s += dt;
                 self.run(dt);
                 self.strike(&mut events);
                 self.fly(dt, &mut events);
@@ -371,7 +376,8 @@ impl Tennis {
     }
 
     fn run(&mut self, dt: f64) {
-        let met = self.met_at();
+        let is_seen = self.since_strike_s >= self.rules.react_s;
+        let met = self.met_at().filter(|_| is_seen);
         for number in 0..RALLIERS {
             let to = match met {
                 Some(at) if number != self.last => {
@@ -446,6 +452,7 @@ impl Tennis {
             self.ball.velocity.2 *= 0.55;
         }
         self.last = by;
+        self.since_strike_s = 0.0;
         self.bounces = 0;
         self.netted = false;
         self.players[by].trying = None;
