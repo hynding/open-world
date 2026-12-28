@@ -128,6 +128,19 @@ mod tests {
     use ow_null::NullPhysics;
 
     #[test]
+    fn what_somebody_pressed_before_they_came_is_not_answered() {
+        let mut session =
+            Session::start(Box::new(NullPhysics::new()), Coast::new().unwrap(), |_| {}).unwrap();
+        // As a player does who comes from another server.
+        session.set(|input| input.phone_presses = 3);
+        session.run("coming into the world", 3.0).unwrap();
+        assert!(session.status().panel.is_empty(), "{:?}", session.status());
+        session.set(|input| input.phone_presses += 1);
+        session.run("taking the phone out", 0.3).unwrap();
+        assert!(!session.status().panel.is_empty());
+    }
+
+    #[test]
     fn a_phone_tells_the_weather_and_calls_a_cab_on_the_null_engine() {
         let report = check_phone(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.fare_cents < 1_000, "{report:?}");

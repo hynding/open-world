@@ -463,6 +463,9 @@ struct Player {
     speed_m_s: f32,
     runner: Runner,
     use_presses: u32,
+    /// Whether anything has come from them: how often they had pressed each key by then is
+    /// what is counted on from, as they may have come from another server.
+    is_heard: bool,
     footsteps: u32,
     landings: u32,
     splashes: u32,
@@ -520,6 +523,18 @@ struct Player {
 }
 
 impl Player {
+    /// Takes every press there has been so far as answered.
+    fn count_from(&mut self, input: &ow_session::PlayerInput) {
+        self.use_presses = input.use_presses;
+        self.gear_presses = input.gear_presses;
+        self.grapple_presses = input.grapple_presses;
+        self.choice_presses = input.choice_presses;
+        self.bag_presses = input.bag_presses;
+        self.push_presses = input.push_presses;
+        self.phone_presses = input.phone_presses;
+        self.strike_presses = input.strike_presses;
+    }
+
     /// The share of their usual speed they can move at, 0 to 1: taking
     /// someone along slows a player as a raised guard does, and so do a load
     /// and a heavy bag.
@@ -1746,6 +1761,7 @@ impl PlayServer {
                 speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
                 use_presses: 0,
+                is_heard: false,
                 footsteps: 0,
                 landings: 0,
                 splashes: 0,
@@ -3441,6 +3457,12 @@ impl ServerModule for PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if !player.is_heard
+                && let Some(input) = inputs.of(peer)
+            {
+                player.is_heard = true;
+                player.count_from(input);
+            }
             if presses != player.use_presses {
                 player.use_presses = presses;
                 let surfs = player.surf.is_some();
