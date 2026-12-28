@@ -14,12 +14,12 @@ mod by_hand;
 mod by_shot;
 pub(super) use by_shot::PaneKey;
 
-use super::bench::Bench;
+use super::bench::{Bench, by_bench};
 use super::{PlayServer, road_marks};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M, Tree,
-    TreeKind, fittings, panels, street_lights, timber_poles, trunk_of,
+    BarrierKind, BuiltTile, FittingKind, GeoPoint, POST_RADIUS_M, Panel, RAIL_DEEP_M,
+    TABLE_SEAT_OUT_M, Tree, TreeKind, fittings, panels, street_lights, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -649,10 +649,21 @@ impl Damage {
 
     /// The benches that stand near the players.
     pub(super) fn benches(&self) -> impl Iterator<Item = Bench> + '_ {
+        let tables = self.of_kind(FittingKind::PicnicTable).map(|table| {
+            // On the seat on its near side, with the back to the table.
+            let foot = by_bench(&table, TABLE_SEAT_OUT_M, 0.0);
+            Bench { foot, ..table }
+        });
+        self.of_kind(FittingKind::Bench).chain(tables)
+    }
+
+    /// The things of one kind along the streets near the players: where each is and which way
+    /// it faces.
+    pub(super) fn of_kind(&self, wanted: FittingKind) -> impl Iterator<Item = Bench> + '_ {
         self.trunks
             .iter()
-            .filter_map(|(key, trunk)| match trunk.top {
-                Top::Fitting(FittingKind::Bench, heading_rad) => Some(Bench {
+            .filter_map(move |(key, trunk)| match trunk.top {
+                Top::Fitting(kind, heading_rad) if kind == wanted => Some(Bench {
                     key: *key,
                     foot: trunk.foot,
                     heading_rad,

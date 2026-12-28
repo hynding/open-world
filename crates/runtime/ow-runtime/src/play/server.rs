@@ -60,6 +60,7 @@ mod phone;
 mod power;
 mod quake;
 mod ragdoll;
+mod refresh;
 mod replay;
 mod rescue;
 mod rides;
@@ -129,6 +130,7 @@ pub use pet::PetWatch;
 pub use phone::CabStop;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
+pub use refresh::RefreshWatch;
 pub use rescue::{GetIntoTrouble, RescueWatch};
 pub use rides::WheelWatch;
 pub use scooters::ScooterWatch;
@@ -996,6 +998,8 @@ pub struct PlayServer {
     /// How bodies fall limp.
     /// How sitting down does someone good.
     rest_rules: ow_character::RestRules,
+    refresh_rules: ow_character::RefreshRules,
+    refresh_watch: refresh::RefreshWatch,
     warmth_rules: ow_character::WarmthRules,
     ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
@@ -1163,6 +1167,7 @@ impl PlayServer {
         let mut escalator_rules = ow_assembly::EscalatorRules::default();
         let mut property_rules = ow_economy::PropertyRules::default();
         let mut rest_rules = ow_character::RestRules::default();
+        let mut refresh_rules = ow_character::RefreshRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
         let mut surf_rules = ow_ocean::SurfRules::default();
@@ -1237,6 +1242,7 @@ impl PlayServer {
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
+            .and_then(|()| refresh_rules.apply(&rules))
             .and_then(|()| warmth_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| surf_rules.apply(&rules))
@@ -1362,6 +1368,8 @@ impl PlayServer {
             shows: show_rules,
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
+            refresh_rules,
+            refresh_watch: refresh::RefreshWatch::default(),
             warmth_rules,
             ragdoll_rules,
             view_rules,
@@ -2527,6 +2535,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_drink(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.use_bench(peer) {
             return;
         }
@@ -2755,6 +2766,7 @@ impl PlayServer {
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
+                .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
@@ -3560,6 +3572,7 @@ impl ServerModule for PlayServer {
             self.step_surf(&inputs, context);
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
+            self.watch_drinks(context);
             self.step_warmth(dt, context);
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);

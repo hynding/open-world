@@ -19,3 +19,19 @@ rule_struct! {
         eases_in_s: 40.0,
     }
 }
+
+rule_struct! {
+    /// What there is to drink in the street, and the good it does.
+    pub struct RefreshRules under "refresh" {
+        /// 1 lets people drink at fountains and buy from machines; 0 does not.
+        enabled: 1.0,
+        /// How near someone must be to use one, in metres.
+        reach_m: 1.5,
+        /// The breath a drink from a fountain gives back, in seconds of sprinting.
+        stamina_s: 8.0,
+        /// How much a drink from a fountain cools someone who is hot, in degrees Celsius.
+        cools_c: 0.4,
+        /// What a bottle costs from a machine, in dollars.
+        bottle_price: 2.5,
+    }
+}

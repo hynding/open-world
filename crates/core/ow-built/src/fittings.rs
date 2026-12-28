@@ -44,6 +44,9 @@ const SIGN_M: (f64, f64) = (2.3, 0.4);
 /// How high a flagpole is, in metres.
 pub const FLAGPOLE_M: f64 = 9.0;
 
+/// How far from the middle of a picnic table the middle of a seat of it is, in metres.
+pub const TABLE_SEAT_OUT_M: f64 = 0.68;
+
 /// The kinds of thing that stand along a street.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FittingKind {
@@ -77,6 +80,14 @@ pub enum FittingKind {
     Pump,
     /// A pole with flags on it. The flags are not drawn with it, as they move.
     FlagPole,
+    /// A post that keeps cars off a path.
+    Bollard,
+    /// A machine that sells cold drinks.
+    VendingMachine,
+    /// A board with a map or a notice for visitors.
+    InformationBoard,
+    /// A table with a seat fixed to it on either side.
+    PicnicTable,
 }
 
 impl FittingKind {
@@ -97,6 +108,10 @@ impl FittingKind {
             Self::Helipad => "helipad",
             Self::Pump => "gas pump",
             Self::FlagPole => "flagpole",
+            Self::Bollard => "bollard",
+            Self::VendingMachine => "vending machine",
+            Self::InformationBoard => "information board",
+            Self::PicnicTable => "picnic table",
         }
     }
 
@@ -125,6 +140,10 @@ impl FittingKind {
             Self::Fountain => 80.0,
             Self::Pump => 220.0,
             Self::FlagPole => 90.0,
+            Self::Bollard => 40.0,
+            Self::VendingMachine => 280.0,
+            Self::InformationBoard => 60.0,
+            Self::PicnicTable => 120.0,
             Self::TramStop | Self::Helipad => 0.0,
         }
     }
@@ -146,6 +165,10 @@ impl FittingKind {
             Self::BicycleStand => (0.75, 0.06, 0.85),
             Self::Pump => (0.95, 0.55, 2.0),
             Self::FlagPole => (0.16, 0.16, FLAGPOLE_M),
+            Self::Bollard => (0.15, 0.15, 1.0),
+            Self::VendingMachine => (0.95, 0.8, 1.85),
+            Self::InformationBoard => (1.5, 0.14, 2.0),
+            Self::PicnicTable => (1.8, 1.65, 0.76),
             Self::TramStop | Self::Helipad => (0.0, 0.0, 0.0),
         }
     }
@@ -177,7 +200,7 @@ pub struct Fitting {
 /// How far apart things may stand along each side of a road, in metres, and
 /// how likely each kind is where one may. What is left over is a gap.
 fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
-    use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter};
+    use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, VendingMachine};
     match kind {
         RoadKind::Major => Some((
             13.0,
@@ -188,6 +211,7 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (Hydrant, 0.07),
                 (LetterBox, 0.05),
                 (BusShelter, 0.04),
+                (VendingMachine, 0.03),
             ],
         )),
         RoadKind::Minor => Some((
@@ -562,6 +586,45 @@ fn blocks(kind: FittingKind) -> &'static [Block] {
             ((0.0, 1.15, 0.6), (0.14, 0.14, 1.0), HYDRANT_YELLOW),
             ((0.0, -1.15, 0.6), (0.14, 0.14, 1.0), HYDRANT_YELLOW),
         ],
+        FittingKind::Bollard => &[
+            ((0.0, 0.0, 0.4), (0.13, 0.13, 1.1), SIGN_YELLOW),
+            ((0.0, 0.0, 0.8), (0.14, 0.14, 0.1), SIGN_WHITE),
+        ],
+        FittingKind::VendingMachine => &[
+            ((0.0, 0.0, 0.85), (0.95, 0.76, 2.0), MACHINE_BLUE),
+            // The picture on its front, the window with what there is, and the buttons.
+            ((0.36, -0.14, 1.12), (0.58, 0.06, 1.2), GLASS),
+            ((0.375, -0.14, 1.55), (0.5, 0.06, 0.16), SIGN_RED),
+            ((0.375, -0.14, 1.3), (0.5, 0.06, 0.16), HYDRANT_YELLOW),
+            ((0.375, -0.14, 1.05), (0.5, 0.06, 0.16), GREEN),
+            ((0.375, -0.14, 0.8), (0.5, 0.06, 0.16), SIGN_WHITE),
+            ((0.36, 0.32, 1.25), (0.2, 0.06, 0.5), PUMP_DARK),
+            ((0.36, -0.14, 0.3), (0.58, 0.06, 0.2), PUMP_DARK),
+        ],
+        FittingKind::InformationBoard => &[
+            ((0.0, -0.68, 0.9), (0.1, 0.1, 2.1), TIMBER),
+            ((0.0, 0.68, 0.9), (0.1, 0.1, 2.1), TIMBER),
+            ((0.0, 0.0, 1.3), (1.26, 0.06, 0.9), GREEN),
+            ((0.02, 0.0, 1.27), (1.1, 0.06, 0.7), SIGN_WHITE),
+            ((0.03, -0.2, 1.22), (0.6, 0.06, 0.5), MAP_GREEN),
+            ((0.035, 0.32, 1.34), (0.3, 0.06, 0.06), PUMP_DARK),
+            ((0.035, 0.32, 1.2), (0.3, 0.06, 0.03), PUMP_DARK),
+            ((0.035, 0.32, 1.1), (0.3, 0.06, 0.03), PUMP_DARK),
+            ((0.0, 0.0, 2.0), (1.6, 0.4, 0.06), TIMBER),
+        ],
+        FittingKind::PicnicTable => &[
+            ((0.0, 0.0, 0.73), (1.8, 0.72, 0.06), TIMBER),
+            ((TABLE_SEAT_OUT_M, 0.0, 0.43), (1.8, 0.28, 0.05), TIMBER),
+            ((-TABLE_SEAT_OUT_M, 0.0, 0.43), (1.8, 0.28, 0.05), TIMBER),
+            ((0.0, -0.6, 0.37), (0.08, 1.5, 0.07), IRON),
+            ((0.0, 0.6, 0.37), (0.08, 1.5, 0.07), IRON),
+            ((0.0, -0.6, 0.27), (0.08, 0.1, 0.86), IRON),
+            ((0.0, 0.6, 0.27), (0.08, 0.1, 0.86), IRON),
+            ((TABLE_SEAT_OUT_M, -0.6, 0.13), (0.08, 0.08, 0.56), IRON),
+            ((TABLE_SEAT_OUT_M, 0.6, 0.13), (0.08, 0.08, 0.56), IRON),
+            ((-TABLE_SEAT_OUT_M, -0.6, 0.13), (0.08, 0.08, 0.56), IRON),
+            ((-TABLE_SEAT_OUT_M, 0.6, 0.13), (0.08, 0.08, 0.56), IRON),
+        ],
         FittingKind::BicycleStand => &[
             ((0.0, -0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
             ((0.0, 0.35, 0.33), (0.05, 0.05, 0.95), STEEL),
@@ -575,6 +638,9 @@ const GILT: [u8; 3] = [196, 150, 52];
 const SIGN_RED: [u8; 3] = [188, 30, 36];
 const SIGN_WHITE: [u8; 3] = [238, 238, 236];
 const HYDRANT_YELLOW: [u8; 3] = [212, 172, 44];
+const SIGN_YELLOW: [u8; 3] = [214, 176, 52];
+const MACHINE_BLUE: [u8; 3] = [32, 74, 148];
+const MAP_GREEN: [u8; 3] = [146, 176, 122];
 /// The number of sides of a hydrant and of a stop sign.
 const HYDRANT_SIDES: usize = 6;
 const SIGN_SIDES: usize = 8;

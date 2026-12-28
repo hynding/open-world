@@ -97,6 +97,7 @@ mod pursuit;
 mod quake;
 mod race;
 mod ragdoll;
+mod refresh;
 mod replay;
 mod rescue;
 mod rewind;
@@ -216,6 +217,7 @@ pub use pursuit::{PursuitReport, check_pursuit};
 pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
+pub use refresh::{RefreshReport, check_refresh};
 pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rescue::{RescueReport, check_rescue};
 pub use rewind::{RewindReport, check_rewind};
@@ -516,6 +518,9 @@ pub(super) struct Coast {
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
+    /// Where a drinking fountain and a machine that sells drinks stand, in metres east and
+    /// north of the start, if they do.
+    drinks_at_m: Option<((f64, f64), (f64, f64))>,
     /// Where a fire hydrant stands, in metres east and north of the start.
     hydrant_at_m: Option<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
@@ -620,6 +625,7 @@ impl Coast {
             bus_road: false,
             driveway: false,
             bench_at_m: None,
+            drinks_at_m: None,
             hydrant_at_m: None,
             tower_north_m: None,
             shop_kind: ShopKind::Grocery,
@@ -1331,6 +1337,8 @@ impl Coast {
             }
             for (kind, at_m) in [
                 (FittingKind::Bench, self.bench_at_m),
+                (FittingKind::Fountain, self.drinks_at_m.map(|at| at.0)),
+                (FittingKind::VendingMachine, self.drinks_at_m.map(|at| at.1)),
                 (FittingKind::Hydrant, self.hydrant_at_m),
                 (FittingKind::BicycleStand, self.bicycle_stand_at_m),
             ] {

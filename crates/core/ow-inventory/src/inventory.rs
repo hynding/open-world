@@ -145,6 +145,11 @@ impl Inventory {
         Ok(())
     }
 
+    /// Whether one more of an item can be carried.
+    pub fn has_room(&self, item: &str, catalogue: &Catalogue) -> bool {
+        self.clone().add(item, 1, catalogue).is_ok()
+    }
+
     /// Takes `count` of an item away.
     pub fn remove(&mut self, item: &str, count: u32) -> Result<(), InventoryError> {
         let index = self
@@ -316,6 +321,8 @@ mod tests {
         bag.add("rope", 1, &catalogue).unwrap();
         bag.add("water", 1, &catalogue).unwrap();
         assert_eq!(bag.count("water"), 3);
+        assert!(bag.has_room("water", &catalogue) && !bag.has_room("anvil", &catalogue));
+        assert!(!Inventory::new(0, 0.1).has_room("water", &catalogue));
         assert_eq!(bag.stacks().len(), 2);
         assert!((bag.mass_kg(&catalogue) - 4.0).abs() < 1e-9);
         bag.remove("water", 3).unwrap();
