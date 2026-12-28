@@ -280,7 +280,7 @@ fn courts(laid: &Laid<'_>, measures: &Measures) -> Vec<Court> {
 }
 
 /// A number that is the same for everyone who holds the ground.
-fn seed_of(laid: &Laid<'_>) -> u64 {
+pub(crate) fn seed_of(laid: &Laid<'_>) -> u64 {
     let corner = laid.corners.first().copied().unwrap_or_default();
     (corner.0 * 7.0 + corner.1 * 13.0).abs() as u64
 }
@@ -333,10 +333,16 @@ fn diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
 }
 
 impl PavedKind {
+    /// Whether it floats in a harbour.
+    pub fn is_afloat(self) -> bool {
+        matches!(self, Self::Dock | Self::Berth)
+    }
+
     /// Whether it is ground for a game or for play, and not for vehicles.
     pub fn is_a_ground(self) -> bool {
         !self.has_bays()
             && !self.is_of_an_airfield()
+            && !self.is_afloat()
             && !matches!(self, Self::Apron | Self::Forecourt)
     }
 }
@@ -599,10 +605,10 @@ fn baseball_lines(marks: &mut Marks, laid: &Laid<'_>) {
 
 /// What stands on a ground is put up with this: places are metres along the way of a court, to
 /// its left and up from the ground.
-struct Kit<'a> {
-    mesh: &'a mut BuiltMesh,
-    site: Site,
-    along: Plan,
+pub(crate) struct Kit<'a> {
+    pub(crate) mesh: &'a mut BuiltMesh,
+    pub(crate) site: Site,
+    pub(crate) along: Plan,
 }
 
 impl Kit<'_> {
@@ -615,8 +621,14 @@ impl Kit<'_> {
         )
     }
 
+    /// A flat piece that is seen from the side its corners go round against the clock.
+    pub(crate) fn face(&mut self, corners: [(f64, f64, f64); 4], color: [f32; 4]) {
+        self.mesh
+            .quad(corners.map(|corner| self.world(corner)), color);
+    }
+
     /// A block between two of its corners.
-    fn block(&mut self, from: (f64, f64, f64), to: (f64, f64, f64), color: [f32; 4]) {
+    pub(crate) fn block(&mut self, from: (f64, f64, f64), to: (f64, f64, f64), color: [f32; 4]) {
         let (low, high) = (
             (from.0.min(to.0), from.1.min(to.1), from.2.min(to.2)),
             (from.0.max(to.0), from.1.max(to.1), from.2.max(to.2)),
@@ -653,7 +665,13 @@ impl Kit<'_> {
     }
 
     /// A bar from one place to another.
-    fn bar(&mut self, from: (f64, f64, f64), to: (f64, f64, f64), thick_m: f64, color: [f32; 4]) {
+    pub(crate) fn bar(
+        &mut self,
+        from: (f64, f64, f64),
+        to: (f64, f64, f64),
+        thick_m: f64,
+        color: [f32; 4],
+    ) {
         let (a, b) = (self.world(from), self.world(to));
         let up = self.world((0.0, 0.0, 1.0)) - self.world((0.0, 0.0, 0.0));
         let way = (b - a).normalize_or(DVec3::ZERO);
@@ -681,7 +699,7 @@ impl Kit<'_> {
     }
 
     /// A thin sheet that is seen from both sides.
-    fn sheet(&mut self, corners: [(f64, f64, f64); 4], color: [f32; 4]) {
+    pub(crate) fn sheet(&mut self, corners: [(f64, f64, f64); 4], color: [f32; 4]) {
         let [a, b, c, d] = corners.map(|corner| self.world(corner));
         self.mesh.quad([a, b, c, d], color);
         self.mesh.quad([d, c, b, a], color);
@@ -777,7 +795,7 @@ pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
 }
 
 /// Hands on a kit that puts things up at a place, along a way.
-type KitAt<'a> = dyn FnMut(Plan, Plan, &mut dyn FnMut(&mut Kit<'_>)) + 'a;
+pub(crate) type KitAt<'a> = dyn FnMut(Plan, Plan, &mut dyn FnMut(&mut Kit<'_>)) + 'a;
 
 fn put_up(laid: &Laid<'_>, kit_at: &mut KitAt<'_>) {
     use PavedKind as Kind;

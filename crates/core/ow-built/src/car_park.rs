@@ -748,6 +748,9 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
+        if laid.area.kind.is_afloat() {
+            return;
+        }
         let kind = if laid.area.kind.is_of_an_airfield() {
             WayKind::Airfield
         } else if laid.area.kind.is_a_ground() {

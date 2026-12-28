@@ -6,7 +6,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 11;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 12;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -14,12 +14,15 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 11;
 /// versions before 6 have no decks, versions before 7 no car parks, and
 /// versions before 8 do not say which streets cross, and versions before 9
 /// not what buildings are for, and versions before 10 not how high the
-/// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses.
+/// ground is at them, and versions before 11 no sports grounds, playgrounds or golf courses,
+/// and versions before 12 no docks or boats.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
 
 const MAGIC: [u8; 4] = *b"OWBT";
+/// How high what stands on a paved area or is moored there may reach over it, in metres.
+const AREA_REACHES_M: f32 = 25.0;
 /// Positions are stored in steps of this many degrees: about a centimetre.
 const DEGREES_PER_STEP: f64 = 1e-7;
 /// Heights are stored in steps of this many metres.
@@ -411,6 +414,14 @@ pub enum PavedKind {
     /// Grass that somebody mows, so that nothing grows wild there. A large one is in every tile
     /// it touches.
     Mown,
+    /// A dock that floats, with the height of its deck at each corner, over the sea where that
+    /// is less than 0.7 m and where it ends ashore above the ellipsoid: the first half of its
+    /// corners is one side of it and the second half the other, back again. One that leads off another
+    /// begins there.
+    Dock,
+    /// The water a boat is kept on beside a dock, by four corners with the height of the water:
+    /// the first is beside the boat's stern and the second beside its bow.
+    Berth,
 }
 
 impl PavedKind {
@@ -574,6 +585,8 @@ coded!(PavedKind {
     Tee = 22,
     Bunker = 23,
     Mown = 24,
+    Dock = 25,
+    Berth = 26,
 });
 coded!(Purpose {
     Other = 0,
@@ -781,6 +794,9 @@ impl BuiltTile {
         }
         for pole in &self.poles {
             include(pole.base_m, pole.base_m + pole.height_m);
+        }
+        for corner in self.areas.iter().flat_map(|area| &area.outline) {
+            include(corner.height_m, corner.height_m + AREA_REACHES_M);
         }
         for label in &self.labels {
             include(label.height_m, label.height_m);
@@ -1433,17 +1449,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 11 says 11.
-        assert_eq!(bytes[4], 11);
+        // poles and wires, and says 1 where version 12 says 12.
+        assert_eq!(bytes[4], 12);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 12;
+        bytes[4] = 13;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(12)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(13)))
         ));
     }
 
@@ -1533,10 +1549,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 12;
+        wrong_version[4] = 13;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(12)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(13)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

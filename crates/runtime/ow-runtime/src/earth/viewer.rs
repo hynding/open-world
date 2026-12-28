@@ -7,6 +7,7 @@ use crate::earth::bathers::{self, Bathers, BeachDay};
 use crate::earth::beacons::BeaconLayer;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::deep;
+use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
@@ -290,6 +291,7 @@ pub struct EarthViewer {
     wet: f64,
     flora: FloraLayer,
     drives: DriveLayer,
+    docks: DockLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
     rain: RainLayer,
@@ -635,6 +637,7 @@ impl EarthViewer {
             wet: 0.0,
             flora: FloraLayer::new(),
             drives: DriveLayer::default(),
+            docks: DockLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
             rain: RainLayer::new(),
@@ -738,6 +741,7 @@ impl EarthViewer {
     fn are_plants_settled(&self) -> bool {
         self.lawn.is_settled()
             && self.drives.is_settled()
+            && self.docks.is_settled()
             && self.terrain.as_ref().is_some_and(|terrain| {
                 self.flora.is_settled_on(&DrawnLand {
                     terrain,
@@ -1665,6 +1669,10 @@ impl EarthViewer {
         }
         if let (Some(built), Some(growth)) = (&self.built, self.flora.growth()) {
             for turn in 0..self.pace {
+                if turn == 0 || !self.docks.is_settled() {
+                    let render = context.ports.render.as_mut();
+                    self.docks.update(render, eye, self.sea_level_m, built);
+                }
                 if turn == 0 || !self.drives.is_settled() {
                     let render = context.ports.render.as_mut();
                     self.drives.update(render, eye, terrain, built);

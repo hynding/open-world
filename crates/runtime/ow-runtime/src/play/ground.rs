@@ -11,8 +11,8 @@ use super::server::{Post, posts_of};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, GeoPoint, HouseDoor, Lift, ParkingRoom, ShopWindow, StreetLight, barriers_mesh,
-    begin_sites, bridges_mesh, buildings_solid, deck_height_m, house_doors, lifts, shop_windows,
-    street_lights,
+    begin_sites, bridges_mesh, buildings_solid, deck_height_m, docks_solid, has_docks, house_doors,
+    lifts, shop_windows, street_lights,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::Transform;
@@ -25,6 +25,8 @@ use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+/// How far the tide goes before the docks follow it, in metres.
+const TIDE_STEP_M: f64 = 0.03;
 /// The state every tileset has.
 const BASE_STATE: &str = "base";
 /// How many ticks a tile is kept after the last player needed it.
@@ -558,6 +560,11 @@ pub struct GroundTiles {
     /// The blocks that something else stands in place of.
     cleared: Arc<[crate::Cleared]>,
     doors: OpenDoors,
+    /// The docks and moored boats of each tile that has some, and where the sea was that they
+    /// float on, in metres above the ellipsoid.
+    docks: BTreeMap<TileId, (Option<BodyId>, f64)>,
+    /// Where the tide has the sea, in metres above the ellipsoid.
+    sea_m: f64,
     tick: u64,
 }
 
@@ -601,6 +608,8 @@ impl GroundTiles {
             built: Layer::new(built_layer, state),
             cleared: Arc::new([]),
             doors: OpenDoors::default(),
+            docks: BTreeMap::new(),
+            sea_m: 0.0,
             tick: 0,
         }
     }
@@ -608,6 +617,50 @@ impl GroundTiles {
     /// Leaves these blocks out of the tiles still to come.
     pub fn leave_out(&mut self, cleared: &[crate::Cleared]) {
         self.cleared = cleared.into();
+    }
+
+    /// Says where the tide has the sea, in metres above the ellipsoid, for the docks to float
+    /// on it.
+    pub(super) fn set_sea(&mut self, sea_m: f64) {
+        self.sea_m = sea_m;
+    }
+
+    /// Floats the docks of the tiles that are here on the sea: those of a tile that has just
+    /// come, and all when the tide has gone up or down by more than a step.
+    fn float_docks(&mut self, physics: &mut dyn PhysicsPort) {
+        let tiles = &self.built.tiles;
+        let ready = |id: &TileId| match tiles.get(id) {
+            Some((Slot::Ready { tile, .. }, _)) => Some(tile),
+            _ => None,
+        };
+        self.docks.retain(|id, (body, _)| {
+            let is_here = ready(id).is_some();
+            if let Some(body) = body.take_if(|_| !is_here) {
+                let _ = physics.remove_body(body);
+            }
+            is_here
+        });
+        if !physics.capabilities().triangle_meshes {
+            return;
+        }
+        for id in tiles.keys() {
+            let Some(tile) = ready(id).filter(|tile| has_docks(tile)) else {
+                continue;
+            };
+            let held = self.docks.get(id);
+            if held.is_some_and(|(_, was_m)| (was_m - self.sea_m).abs() < TIDE_STEP_M) {
+                continue;
+            }
+            let mesh = docks_solid(tile, self.sea_m);
+            let shape = Shape::TriangleMesh {
+                vertices: mesh.positions,
+                indices: mesh.indices,
+            };
+            let body = stand(mesh.center, shape, physics);
+            if let Some((Some(old), _)) = self.docks.insert(*id, (body, self.sea_m)) {
+                let _ = physics.remove_body(old);
+            }
+        }
     }
 
     /// Has the front doors of these houses, and no others, stand open.
@@ -742,6 +795,7 @@ impl GroundTiles {
             .forget_old(self.tick, ports.geodata, ports.physics);
         self.built
             .forget_old(self.tick, ports.geodata, ports.physics);
+        self.float_docks(ports.physics);
         finished
     }
 
@@ -755,12 +809,13 @@ impl GroundTiles {
         Some((tile, u, v))
     }
 
-    /// Whether a body is a tile of the town: its buildings, bridges and walls.
+    /// Whether a body is a tile of the town: its buildings, bridges, walls and docks.
     pub(super) fn is_town(&self, body: BodyId) -> bool {
-        self.built
-            .tiles
-            .values()
-            .any(|(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body))
+        let is_dock = self.docks.values().any(|(own, _)| *own == Some(body));
+        is_dock
+            || self.built.tiles.values().any(
+                |(slot, _)| matches!(slot, Slot::Ready { body: Some(own), .. } if *own == body),
+            )
     }
 
     /// The height of the terrain at a place in metres above the ellipsoid,

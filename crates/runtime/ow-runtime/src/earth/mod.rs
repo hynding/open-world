@@ -16,6 +16,7 @@ mod camera;
 mod climb_help;
 mod clouds;
 mod deep;
+mod docks;
 mod drive_help;
 mod drives;
 mod dust;

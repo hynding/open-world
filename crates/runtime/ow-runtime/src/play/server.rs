@@ -3365,6 +3365,7 @@ impl ServerModule for PlayServer {
         } else {
             MakeTiles::AsTheyCome
         };
+        self.ground.set_sea(self.tide_level_m());
         let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;
             self.ground.update(

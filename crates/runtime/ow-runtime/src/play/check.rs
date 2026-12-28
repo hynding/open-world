@@ -440,7 +440,11 @@ fn coast_height_m(north_m: f64) -> f64 {
     }
 }
 
-/// A ground for a game: which, where its middle is in metres east and north of the start, and
+/// How long the gangway of a dock is, and how high its deck floats over the sea, in metres.
+const GANGWAY_M: f64 = 14.0;
+const DOCK_DECK_M: f32 = 0.5;
+
+/// A ground for a game or a dock: which, where its middle is in metres east and north of the start, and
 /// how far it reaches east and north, in metres.
 type GroundLaid = (PavedKind, (f64, f64), (f64, f64));
 
@@ -874,7 +878,36 @@ impl Coast {
 
     fn ground(&self, (kind, at, size): GroundLaid) -> PavedArea {
         let ends = |middle: f64, long: f64| (middle - long * 0.5, middle + long * 0.5);
+        if kind == PavedKind::Dock {
+            return self.dock(ends(at.0, size.0), ends(at.1, size.1));
+        }
         self.paved(kind, (ends(at.0, size.0), ends(at.1, size.1)))
+    }
+
+    /// A dock out to sea from its north end on the shore, where its gangway begins.
+    fn dock(&self, (west, east): (f64, f64), (south, north): (f64, f64)) -> PavedArea {
+        let ashore_m = coast_height_m(north) as f32 + 0.05;
+        let side = [
+            (north, ashore_m),
+            (north - GANGWAY_M, DOCK_DECK_M),
+            (south, DOCK_DECK_M),
+        ];
+        let corner = |east_m: f64, (north_m, height_m): (f64, f32)| {
+            let at = self.place(east_m, north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m,
+            }
+        };
+        let back = side.iter().rev().map(|at| corner(west, *at));
+        PavedArea {
+            kind: PavedKind::Dock,
+            outline: side
+                .iter()
+                .map(|at| corner(east, *at))
+                .chain(back)
+                .collect(),
+        }
     }
 
     /// Paved ground between two places east and two places north of the start, in metres.

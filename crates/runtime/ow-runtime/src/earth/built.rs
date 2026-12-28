@@ -1885,6 +1885,12 @@ impl BuiltLayer {
         }
     }
 
+    /// The paved areas and what floats in the harbours of a tile that is held.
+    pub(crate) fn areas_of(&self, tile: TileId) -> Option<&[PavedArea]> {
+        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
+        held.map(|(_, drawn, _)| drawn.areas.as_slice())
+    }
+
     /// The tiles being drawn that touch an area.
     pub(crate) fn shown_in(&self, area: &GeoRect) -> Vec<TileId> {
         let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
