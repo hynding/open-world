@@ -314,6 +314,8 @@ impl PlantMesh {
 /// each of the rings of shoots round it has.
 const MAT_CORE: f64 = 0.55;
 const MAT_LEAVES: usize = 19;
+/// How many sides and rings the low leaves of that middle have.
+const MAT_SIDES: (usize, usize) = (8, 1);
 
 /// A rounded mass of leaf.
 struct Blob {
@@ -458,8 +460,17 @@ fn add_plant(
                 top_m: foot.y + height,
                 sway: 0.0,
             };
-            mesh.blob(&blob, Detail::Far, &paint, rng);
             if near {
+                // Low leaves with the ground between them, and a denser middle.
+                for (reach, up) in [(1.0, 0.7), (0.6, 1.0)] {
+                    let leaves = Blob {
+                        radius_m: blob.radius_m * reach,
+                        half_m: height * up,
+                        rough: 0.2,
+                        ..blob
+                    };
+                    mesh.mass(&leaves, MAT_SIDES, &paint, true, rng);
+                }
                 // Shoots creep out over the ground past the thick of it.
                 for reach in [MAT_CORE, 0.8, 0.95] {
                     let shoots = Blob {
@@ -471,6 +482,8 @@ fn add_plant(
                 }
                 let blooms = (16.0 * look.blooming) as usize;
                 mesh.sprinkle(&blob, blooms, 0.066, &flowers, rng);
+            } else {
+                mesh.blob(&blob, Detail::Far, &paint, rng);
             }
         }
         PlantForm::Tuft | PlantForm::Reed => {
