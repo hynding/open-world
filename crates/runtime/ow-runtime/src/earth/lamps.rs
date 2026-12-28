@@ -30,7 +30,7 @@ const ROOMS_WITHIN_M: f64 = 30.0;
 /// reaches, in metres.
 const WINDOW_LIGHTS: usize = 4;
 const WINDOWS_WITHIN_M: f64 = 60.0;
-const WINDOW_LUMENS: f32 = 1_600.0;
+const WINDOW_LUMENS: f32 = 3_600.0;
 const WINDOW_REACH_M: f32 = 9.0;
 /// The same for the rooms of landmarks, which are larger.
 const HALL_LIGHTS: usize = 3;

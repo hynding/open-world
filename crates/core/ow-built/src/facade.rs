@@ -388,13 +388,42 @@ fn pane(window: &Window, at: &Within) -> Dot {
     let left = 1.0 - (1.0 - IN_REVEAL) * shade;
     // A blind lets through some of the light behind it, and so do curtains.
     let covered = is_blind || is_curtain;
-    let shines = window.lit * if covered { 0.55 } else { 1.0 };
+    let seen = if covered {
+        0.55
+    } else {
+        room(window, across, down)
+    };
+    let shines = window.lit * seen;
     let rough = if covered { BLIND_KEEPS } else { GLASS_KEEPS };
     (
         own.map(|channel| (channel * left) as u8),
         ROOM_LIGHT.map(|channel| (channel * shines) as u8),
         (255.0 * rough) as u8,
     )
+}
+
+/// How bright a lit room is at a place in its window, 0 to 1: brightest round its lamp, with
+/// something dark that stands before its far wall, and a picture on that. The first room of all
+/// is evenly lit, for shop windows are cut from it.
+fn room(window: &Window, across: f64, down: f64) -> f64 {
+    if window.is_first {
+        return 1.0;
+    }
+    let lamp = (0.25 + 0.5 * window.own, 0.12);
+    let away = (across - lamp.0).hypot((down - lamp.1) * 1.2);
+    let wall = 0.38 + 0.62 * (1.0 - away / 0.9).clamp(0.0, 1.0).powi(2);
+    let stands = (
+        (window.own * 7.0).fract(),
+        0.62 + 0.2 * (window.own * 13.0).fract(),
+    );
+    let hangs = ((window.own * 5.0).fract() * 0.6 + 0.2, 0.42);
+    if (across - stands.0).abs() < 0.3 && down > stands.1 {
+        wall * 0.3
+    } else if (across - hangs.0).abs() < 0.1 && (down - hangs.1).abs() < 0.09 {
+        wall * 0.5
+    } else {
+        wall
+    }
 }
 
 /// Where in a window a pixel is, if it is within one `half` pixels to each side of the middle
