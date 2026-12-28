@@ -17,6 +17,12 @@ each. On foot beside a house its windows were blurs, and a brick was 40 centimet
   boards end somewhere, stucco has a grain, and rain leaves streaks under the ends of sills.
 - The wall round the one place that walls without windows are cut from stays plain.
 
+- Behind a lit window something of its room shows: a lamp's light on the far wall, something dark
+  that stands there and a picture. The first pane of all stays even, for shop windows are cut
+  from it.
+- At night the four nearest shops have a real light before their windows, for the pavement and
+  whoever passes.
+
 ## Consequences
 
 - Making the picture takes about 140 ms once on a desktop, and no more triangles are drawn.
