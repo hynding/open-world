@@ -3,18 +3,17 @@
 //! The map says where streets with different names meet. On which corner the post stands
 //! is ours, the same for everybody who reads the tile.
 
+use crate::corners::Corner;
 use crate::lettering::letters;
 use crate::lights::Clear;
 use crate::mesh::{BuiltMesh, Site, linear};
-use crate::paint::PAINT_FROM_LEVEL;
+use crate::paint::{PAINT_FROM_LEVEL, Plan, streets_of};
 use crate::tile::{BuiltTile, Crossroads, GeoPoint};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::DVec3;
+use ow_math::{DVec3, length_2d};
 
-/// How far from the middle of a crossing a post is looked for, nearest and farthest, and in
-/// what steps, in metres.
-const OUT_M: (f64, f64) = (4.0, 20.0);
-const OUT_STEP_M: f64 = 0.5;
+/// How far from the middle of a crossing the corners are that are its own, in metres.
+const AT_CROSSING_M: f64 = 25.0;
 /// How far a post stands from the edge of every road and from every tree, in metres.
 const FROM_ROAD_M: f64 = 0.7;
 const FROM_TREE_M: f64 = 0.9;
@@ -93,27 +92,17 @@ pub fn street_signs(tile: &BuiltTile) -> Vec<StreetSign> {
         (at.x, -at.z)
     };
     let clear = Clear::new(tile, &local);
+    let (_, _, corners) = streets_of(tile, &frame);
     let sign = |crossing: &Crossroads| {
         let middle = local(crossing.point);
-        let [a, b] =
-            [0, 1].map(|street: usize| way(crossing.names.get(street).map_or(0.0, |name| name.1)));
-        // The four corners lie half way between the two streets.
-        let corners = [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)];
-        let steps = ((OUT_M.1 - OUT_M.0) / OUT_STEP_M) as u32;
-        let at = (0..=steps).find_map(|step| {
-            let out_m = OUT_M.0 + f64::from(step) * OUT_STEP_M;
-            corners.iter().find_map(|(one, other)| {
-                let way = (a.0 * one + b.0 * other, a.1 * one + b.1 * other);
-                let long = way.0.hypot(way.1).max(1e-6);
-                let at = (
-                    middle.0 + way.0 / long * out_m,
-                    middle.1 + way.1 / long * out_m,
-                );
-                clear
-                    .with_room(at, None, FROM_ROAD_M, FROM_TREE_M)
-                    .then_some(at)
-            })
-        })?;
+        let far_m = |at: Plan| length_2d(at.0 - middle.0, at.1 - middle.1);
+        let at = corners
+            .round
+            .iter()
+            .filter(|corner| far_m(corner.node) < AT_CROSSING_M)
+            .map(Corner::stand)
+            .filter(|at| clear.with_room(*at, None, FROM_ROAD_M, FROM_TREE_M))
+            .min_by(|a, b| far_m(*a).total_cmp(&far_m(*b)))?;
         let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
         Some(StreetSign {
             point: GeoPoint::new(
@@ -209,12 +198,12 @@ pub fn add_street_signs(mesh: &mut BuiltMesh, signs: &[StreetSign]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tile::tests::sample;
+    use crate::corners::tests::crossing;
     use ow_math::Vec3;
 
     fn town() -> BuiltTile {
-        let mut tile = sample();
-        let at = tile.roads[0].points[0];
+        let mut tile = crossing(1.5);
+        let at = tile.roads[1].points[0];
         tile.crossroads = vec![Crossroads {
             point: at.point,
             height_m: at.height_m,
@@ -234,7 +223,7 @@ mod tests {
         let site = Site::at(tile.crossroads[0].point, 0.0);
         let (east, north, _) = site.local(signs[0].point, 0.0);
         let out_m = east.hypot(north);
-        assert!((OUT_M.0 - 0.1..=OUT_M.1 + 0.1).contains(&out_m), "{out_m}");
+        assert!((4.0..AT_CROSSING_M).contains(&out_m), "{out_m}");
         assert_eq!(street_signs(&tile), signs);
     }
 

@@ -5,6 +5,7 @@
 //! of its kind would have it, and left out wherever another road crosses.
 
 use crate::bridge::add_drawn_bridges;
+use crate::corners::{Corners, add_corners, corners};
 use crate::lights::within_of_stretch;
 use crate::mesh::{
     BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
@@ -36,7 +37,7 @@ const SKIRT_M: f64 = 0.7;
 /// The width of the strip to park on beside a residential street, in metres.
 const PARKING_M: f64 = 2.1;
 /// The width of a kerb, in metres.
-const KERB_M: f64 = 0.16;
+pub(crate) const KERB_M: f64 = 0.16;
 /// The width of a painted line, in metres.
 const LINE_M: f64 = 0.13;
 /// How far each of a pair of lines is from the middle of the pair, in
@@ -99,9 +100,9 @@ const SLEEPER_COLOR: [u8; 3] = [136, 130, 122];
 /// Trodden earth and old concrete, as sRGB.
 const PATH_COLOR: [u8; 3] = [160, 153, 140];
 /// Concrete, as sRGB.
-const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
+pub(crate) const PAVEMENT_COLOR: [u8; 3] = [158, 155, 148];
 /// The edge of the concrete, as sRGB.
-const KERB_COLOR: [u8; 3] = [188, 186, 180];
+pub(crate) const KERB_COLOR: [u8; 3] = [188, 186, 180];
 /// The strip to park on, as sRGB.
 const PARKING_COLOR: [u8; 3] = [111, 111, 112];
 /// Paint between lanes that go the same way, as sRGB.
@@ -443,7 +444,7 @@ impl InTheWay {
     }
 
     /// Whether a place is within a building.
-    fn is_indoors(&self, at: Plan) -> bool {
+    pub(crate) fn is_indoors(&self, at: Plan) -> bool {
         self.buildings.get(&square(at)).is_some_and(|numbers| {
             numbers
                 .iter()
@@ -554,7 +555,7 @@ impl Laid {
         self.alongs.get(point).copied()
     }
 
-    fn length_m(&self) -> f64 {
+    pub(crate) fn length_m(&self) -> f64 {
         self.points.last().map_or(0.0, |last| last.along_m)
     }
 
@@ -729,7 +730,7 @@ impl Laid {
 
 /// Which road for cars is laid whole where two cross: the one with the lesser number. `None`
 /// for what is not one.
-fn rank(kind: RoadKind) -> Option<u8> {
+pub(crate) fn rank(kind: RoadKind) -> Option<u8> {
     match kind {
         RoadKind::Motorway | RoadKind::Runway => Some(0),
         RoadKind::Major => Some(1),
@@ -874,42 +875,57 @@ fn add_boards(mesh: &mut BuiltMesh, tile: &BuiltTile) {
     }
 }
 
-/// Adds the lines, parking strips and pavements of every road in a tile.
-fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
-    if tile.id.level < PAINT_FROM_LEVEL {
-        return;
-    }
-    let frame = LocalFrame::at(tile.id.bounds().center());
+/// The streets of a tile on the plan around a frame: what is in the way there, each road laid
+/// out, but for those of a single point, and the rounded corners between them.
+pub(crate) fn streets_of(
+    tile: &BuiltTile,
+    frame: &LocalFrame,
+) -> (InTheWay, Vec<Option<Laid>>, Corners) {
     let local = |point: GeoPoint| {
         let at = frame.to_local(
             Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
         );
         (at.x, -at.z)
     };
-    let world = |at: Plan, height_m: f64| {
-        let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
-        Geodetic { height_m, ..foot }.to_ecef()
-    };
-    let up = tile.id.bounds().center().up();
     let lines: Vec<Vec<Plan>> = tile
         .roads
         .iter()
         .map(|road| road.points.iter().map(|p| local(p.point)).collect())
         .collect();
     let way = InTheWay::new(tile, &lines, &local);
+    let roads: Vec<Option<Laid>> = tile
+        .roads
+        .iter()
+        .zip(&lines)
+        .map(|(road, line)| Some(Laid::new(road, line)).filter(|laid| laid.points.len() > 1))
+        .collect();
+    let corners = corners(tile, &roads, &way);
+    (way, roads, corners)
+}
+
+/// Adds the lines, parking strips and pavements of every road in a tile.
+fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return;
+    }
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let world = |at: Plan, height_m: f64| {
+        let foot = Geodetic::from_ecef(frame.to_world(DVec3::new(at.0, 0.0, -at.1)));
+        Geodetic { height_m, ..foot }.to_ecef()
+    };
+    let up = tile.id.bounds().center().up();
+    let (way, roads, corners) = streets_of(tile, &frame);
+    add_corners(mesh, &world, up, (&corners.round, &roads), ROAD_LIFT_M);
     let mut lay = |strip: &Strip, laid: &Laid, piece: (f64, f64)| {
         lay_strip(mesh, &world, up, strip, laid, piece);
     };
-    for (own, (road, line)) in tile.roads.iter().zip(&lines).enumerate() {
-        let laid = Laid::new(road, line);
-        if laid.points.len() < 2 {
-            continue;
-        }
+    for (own, (road, laid)) in tile.roads.iter().zip(&roads).enumerate() {
+        let Some(laid) = laid else { continue };
         let half_m = f64::from(road.width_m) * 0.5;
         if let Some(rank) = rank(road.kind) {
             let surface = Strip::slab(half_m, -half_m, 0.0, road_color(road.kind));
             for piece in laid.not_under_greater(half_m, rank, &way) {
-                lay(&surface, &laid, piece);
+                lay(&surface, laid, piece);
             }
         }
         for strip in strips(
@@ -924,7 +940,7 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                     None => vec![stretch],
                 };
                 for piece in pieces {
-                    lay(&strip, &laid, piece);
+                    lay(&strip, laid, piece);
                 }
             }
         }
@@ -938,14 +954,16 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                     PAVEMENT_COLOR,
                 )
             };
-            for strip in [beside, beside.across()] {
+            for (strip, side) in [(beside, 1.0), (beside.across(), -1.0)] {
                 let clear = laid.clear_stretches(&strip, own, &way);
                 for piece in laid.corner_stretches(&strip, &clear, own, &way) {
-                    lay(&strip, &laid, piece);
+                    if !corners.has_paved(own, side, piece) {
+                        lay(&strip, laid, piece);
+                    }
                 }
             }
         }
-        for thing in worn_on(road, half_m, &laid) {
+        for thing in worn_on(road, half_m, laid) {
             let is_clear = thing.iter().all(|(strip, piece)| {
                 let ends = [piece.0, (piece.0 + piece.1) * 0.5, piece.1];
                 let mut places = ends.iter().map(|along_m| laid.beside(strip, *along_m));
@@ -953,7 +971,7 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
             });
             if is_clear {
                 for (strip, piece) in &thing {
-                    lay(strip, &laid, *piece);
+                    lay(strip, laid, *piece);
                 }
             }
         }
@@ -961,7 +979,7 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
             for (strip, piece) in at_junction(mark, road.goes_one_way(), half_m, laid.length_m()) {
                 let middle = laid.beside(&strip, (piece.0 + piece.1) * 0.5);
                 if middle.is_some_and(|at| way.clear(at, own, strip.clear_m)) {
-                    lay(&strip, &laid, piece);
+                    lay(&strip, laid, piece);
                 }
             }
         }

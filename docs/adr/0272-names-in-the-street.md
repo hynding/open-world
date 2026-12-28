@@ -18,7 +18,7 @@ them on awnings and on signs at its corners, and people find their way by those.
 - The pipeline makes one where two streets with different names share a point of the map and
   turn by more than about 23 degrees. The two lines of a wide street are one crossing. Bridges,
   tunnels, motorways and service roads have none.
-- Core puts one post on the first corner with room between road, trees and lights, with a blue
+- Core puts one post on the nearest rounded corner (0273) with room between trees and lights, with a blue
   blade for each street, lettered on both sides. The last word is shortened as on real signs.
 - Letters and signs are part of the look from near by, so nothing is drawn of them from afar.
 

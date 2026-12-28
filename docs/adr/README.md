@@ -227,3 +227,4 @@ core crate, and any exception to the engineering standards.
 | [0270](0270-starts-are-outside-walls.md) | A start within the walls of a building is moved to the nearest place outside |
 | [0271](0271-traffic-lights-on-arms.md) | Traffic lights hang from an arm over the lanes, and their lenses shine at night |
 | [0272](0272-names-in-the-street.md) | The names of shops and streets are to be read in the street |
+| [0273](0273-rounded-street-corners.md) | The kerb goes round the corner where streets meet |

@@ -14,6 +14,7 @@ mod approach;
 mod barrier;
 mod bridge;
 mod car_park;
+mod corners;
 mod display;
 mod entrance;
 mod escalator;
