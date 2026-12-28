@@ -357,7 +357,7 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     let sill = floor + h * BUS_LEVELS.1;
     let roof_low = floor + h * BUS_LEVELS.2;
     let top = floor + h;
-    push_bus_inside(mesh, size, foot, color);
+    push_bus_inside(mesh, size, foot);
     let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, long: f32, color: [f32; 4]| {
         push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, long), color);
     };
@@ -376,6 +376,31 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
         }
         let z = side * (l - thick) * 0.5;
         part(0.0, panel_y, z, w, sill - foot, thick, color);
+    }
+    // The dark band over the glass in front, the post in its middle and its wipers.
+    let screen_z = -(l - thick) * 0.5;
+    let tint = (roof_low - sill) * 0.2;
+    part(
+        0.0,
+        roof_low - tint * 0.5,
+        screen_z,
+        w,
+        tint,
+        thick * 0.5,
+        GLASS,
+    );
+    part(0.0, window_y, screen_z, 0.05, roof_low - sill, thick, DARK);
+    for side in [-1.0, 1.0] {
+        let y = sill + 0.06;
+        part(
+            side * w * 0.24,
+            y,
+            screen_z - 0.03,
+            w * 0.32,
+            0.025,
+            0.02,
+            DARK,
+        );
     }
     let sign_y = (roof_low + top) * 0.5;
     part(0.0, sign_y, -l * 0.5, w * 0.6, h * 0.1, 0.06, SIGN);
@@ -583,10 +608,9 @@ fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) 
 
 /// What is inside a bus of that size whose floor is at `foot`: two seats a
 /// row on each side of an aisle, poles to hold on to, and the driver.
-fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) {
+fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32) {
     const CLOTH: [f32; 4] = [0.05, 0.09, 0.2, 1.0];
     const POLE: [f32; 4] = [0.75, 0.52, 0.05, 1.0];
-    const SKIN: [f32; 4] = [0.78, 0.6, 0.48, 1.0];
     let (w, l) = (size.x, size.z);
     let floor = foot + BUS_PANEL_M;
     let ceiling = foot + size.y * (BUS_LEVELS.2 - BUS_LEVELS.0);
@@ -620,16 +644,18 @@ fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) 
     }
     let driver = Vec3::new(-w * 0.25, floor + seat_h, -l * 0.43);
     seat(driver.x, driver.z);
-    part(driver.x, driver.y + 0.3, driver.z, 0.42, 0.6, 0.26, color);
-    part(driver.x, driver.y + 0.75, driver.z, 0.2, 0.26, 0.22, SKIN);
+    // The desk with the dials, under the screen, and the pillar the wheel is on.
+    let dark = shade(CLOTH, 0.3);
+    let desk_z = -l * 0.5 + 0.28;
+    part(0.0, floor + 0.55, desk_z, w * 0.94, 0.3, 0.4, dark);
     part(
         driver.x,
-        driver.y + 0.3,
-        driver.z - 0.5,
-        w * 0.4,
-        0.25,
-        0.2,
-        shade(CLOTH, 0.3),
+        floor + 0.6,
+        driver.z - 0.52,
+        0.06,
+        0.3,
+        0.06,
+        dark,
     );
     let pole_x = beside_aisle - seat_w * 0.5;
     for row in (0..=rows).step_by(3) {
@@ -639,6 +665,43 @@ fn push_bus_inside(mesh: &mut MeshData, size: Vec3, foot: f32, color: [f32; 4]) 
             part(side * pole_x, y, z, 0.035, ceiling - floor, 0.035, POLE);
         }
     }
+    let wheel = Vec3::new(driver.x, floor + 0.78, driver.z - 0.5);
+    push_wheel_to_steer(mesh, wheel, 0.24, dark);
+    push_driver(mesh, Vec3::new(driver.x, floor, driver.z), DRIVERS_SHIRT);
+}
+
+/// What drivers of buses wear.
+const DRIVERS_SHIRT: [f32; 4] = [0.3, 0.42, 0.62, 1.0];
+
+/// The rim of a wheel to steer by that lies almost flat, about its middle.
+fn push_wheel_to_steer(mesh: &mut MeshData, middle: Vec3, radius: f32, color: [f32; 4]) {
+    const PIECES: u16 = 10;
+    let leans = Quat::from_rotation_x(0.45);
+    for piece in 0..PIECES {
+        let turn = f32::from(piece) / f32::from(PIECES) * TAU;
+        let first = mesh.positions.len();
+        let long = radius * TAU / f32::from(PIECES) * 1.1;
+        push_box(mesh, Vec3::ZERO, Vec3::new(long, 0.035, 0.035), color);
+        let turned = leans * Quat::from_rotation_y(turn);
+        let at = middle + turned * Vec3::new(0.0, 0.0, radius);
+        for position in mesh.positions.iter_mut().skip(first) {
+            *position = (at + turned * Vec3::from_array(*position)).to_array();
+        }
+        for normal in mesh.normals.iter_mut().skip(first) {
+            *normal = (turned * Vec3::from_array(*normal)).to_array();
+        }
+    }
+}
+
+/// Somebody who sits with both hands before them, whose feet are on the floor at `foot`.
+fn push_driver(mesh: &mut MeshData, foot: Vec3, shirt: [f32; 4]) {
+    let first = mesh.positions.len();
+    let pose = Pose::of(StandIn::Riding);
+    body_mesh(mesh, 1.74, 0.0, shirt, Looks::of(1), &pose);
+    for position in mesh.positions.iter_mut().skip(first) {
+        *position = (Vec3::from_array(*position) + foot).to_array();
+    }
+    mesh.uvs.clear();
 }
 
 /// How high the bottom of a tram's side, its floor, the sills of its windows,
@@ -1320,7 +1383,9 @@ mod figure_tests {
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Seaplane, Vec3::new(11.0, 3.54, 8.3), 2.1, 1.0),
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
-            (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.0),
+            // The height of a boat is that of its hull, and the backs of its seats and its
+            // motor stand over that.
+            (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.38),
             (StandIn::Dinghy, Vec3::new(1.6, 0.65, 4.2), 0.2, 1.0),
             (StandIn::JetSki, Vec3::new(1.2, 0.95, 3.3), 0.3, 1.25),
             (StandIn::Bike, Vec3::new(0.8, 1.35, 2.1), 0.0, 0.65),
