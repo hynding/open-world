@@ -295,17 +295,20 @@ impl PlayServer {
                 && player.character.mode == Mode::Swimming
                 && !player.character.head_under
                 && player.character.is_alive()
-                && inputs.of(peer).is_some_and(|input| input.forward > 0.5)
                 && player
                     .inventory
                     .has_gear(GearKind::Board, &self.town.catalogue);
-            if !paddling {
+            // The way they paddle, for a wave that breaks over them may turn them round.
+            let Some(input) = inputs
+                .of(peer)
+                .filter(|input| paddling && input.forward > 0.5)
+            else {
                 continue;
-            }
+            };
+            let heading = f64::from(input.heading_rad + input.right.atan2(input.forward));
             let Some(depth) = self.sea_depth_m(player.place) else {
                 continue;
             };
-            let heading = player.character.facing_rad;
             let last = player.surfed;
             if let Some(ride) = rules
                 .catches(east, north, depth, heading, seconds)
