@@ -214,6 +214,11 @@ const FOOTING_STEP_M: f64 = 1.0;
 /// A roof nearer than this above the place it is looked for from is the
 /// inside of something solid, not a room, in metres.
 const FOOTING_INSIDE_M: f64 = 0.01;
+/// Between how much and how little room there is under a deck that hangs too low to stand
+/// under, in metres: less is under a car, and more is a room.
+const LOW_DECK_M: (f64, f64) = (0.6, 2.0);
+/// The most a deck is thick, in metres.
+const DECK_THICK_M: f64 = 2.0;
 /// How many ticks someone who should stand on a deck waits for it to be
 /// there, before they are put on whatever is. An adapter may not show a
 /// deck before its first step.
@@ -708,6 +713,31 @@ fn deck_under(physics: &dyn PhysicsPort, at: Geodetic, deck_m: f64, terrain_m: f
     let reach_m = (from_m - terrain_m).min(2.0 * FOOTING_STEP_M);
     let hit = physics.raycast(from.to_ecef(), down.as_vec3(), reach_m, None)?;
     Some(from_m - hit.distance_m)
+}
+
+/// The height of the top of something solid that hangs so low over the ground at a place that
+/// nobody could stand under it, in metres above the ellipsoid: a road near the end of its
+/// bridge. `ignore` is the body of whoever asks. `None` where there is no such thing.
+fn low_deck_over(
+    physics: &dyn PhysicsPort,
+    at: Geodetic,
+    terrain_m: f64,
+    ignore: Option<BodyId>,
+) -> Option<f64> {
+    if !physics.capabilities().collisions {
+        return None;
+    }
+    let ray = |height_m: f64, sign: f64, reach_m: f64| {
+        let from = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
+        let way = LocalFrame::at(from).up * sign;
+        physics
+            .raycast(from.to_ecef(), way.as_vec3(), reach_m, ignore)
+            .map(|hit| hit.distance_m)
+    };
+    let from_m = terrain_m + LOW_DECK_M.0;
+    let room_m = ray(from_m, 1.0, LOW_DECK_M.1 - LOW_DECK_M.0)?;
+    let above_m = from_m + room_m + DECK_THICK_M;
+    Some(above_m - ray(above_m, -1.0, DECK_THICK_M)?)
 }
 
 /// Whether a car at a place lies so deep in the water that nobody drives it, with the sea
@@ -1811,6 +1841,7 @@ impl PlayServer {
         let physics = context.ports.physics.as_mut();
         let height = deck_m
             .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+            .or_else(|| low_deck_over(physics, at, terrain, None))
             .unwrap_or(terrain);
         let electric = is_electric(color);
         let mut car = Car::new(self.car_rules);
@@ -2171,6 +2202,7 @@ impl PlayServer {
                 .config
                 .deck_m
                 .and_then(|deck_m| deck_under(physics, at, deck_m, terrain))
+                .or_else(|| low_deck_over(physics, at, terrain, None))
                 .unwrap_or(terrain);
             // The third crate is stacked on the first two.
             let lift = if index == 2 { 0.95 } else { 0.35 };
@@ -2792,7 +2824,11 @@ impl PlayServer {
                         let floor = around
                             .ground(0.0, 0.0, terrain + FOOTING_STEP_M)
                             .map_or(terrain, |g| g.height_m);
-                        let top = if around
+                        let top = if let Some(deck_m) =
+                            low_deck_over(physics, player.place, floor, player.body)
+                        {
+                            deck_m
+                        } else if around
                             .roof_above_m(floor + FOOTING_STEP_M, FOOTING_REACH_M)
                             .is_some()
                         {
@@ -2808,6 +2844,20 @@ impl PlayServer {
                             player.character.mode = Mode::Falling;
                             player.character.velocity.y = -(FREEFALL_START_M_S);
                         }
+                    }
+                }
+                // A deck that hangs too low to stand under may be there only once the
+                // physics has moved on after the first footing.
+                if ready
+                    && player.world_known
+                    && player.deck_waited < DECK_WAIT_TICKS
+                    && player.character.mode == Mode::OnFoot
+                {
+                    player.deck_waited += 1;
+                    if let Some(deck_m) =
+                        low_deck_over(physics, player.place, player.place.height_m, player.body)
+                    {
+                        player.place.height_m = deck_m;
                     }
                 }
                 player.character.position = DVec3::new(0.0, player.place.height_m, 0.0);

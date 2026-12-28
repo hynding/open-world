@@ -13,6 +13,10 @@ use ow_session::{PlayerActivity, SaveGame};
 /// How far a height may be from what it should be, in metres.
 const HEIGHT_SLACK_M: f64 = 0.3;
 
+/// The height of a deck that leaves too little room to stand under it, in metres above the
+/// ellipsoid.
+const LOW_DECK_M: f64 = LAND_M + 1.7;
+
 /// What the check of decks measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeckReport {
@@ -23,6 +27,9 @@ pub struct DeckReport {
     /// ellipsoid. On an adapter without collisions there is no deck, and
     /// this is the ground.
     pub on_m: f64,
+    /// How high someone stood where the deck was too low to stand under, in metres above the
+    /// ellipsoid.
+    pub low_m: f64,
     /// How high they stood in the session carried on from the save, in
     /// metres above the ellipsoid.
     pub again_m: f64,
@@ -54,7 +61,20 @@ pub fn check_deck(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeckRepo
             format!("{what} stands at {height_m:.2} m, not {want_m:.2} m")
         })
     };
-    let mut frames = 0;
+    // Under a deck this low nobody could stand, as where a road comes to the end of its bridge.
+    let mut low = coast()?;
+    low.deck_top_m = LOW_DECK_M;
+    let mut session = Session::start(physics(), low, |_| {})?;
+    session.until("standing on a low deck", 20.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    let low_m = session.run("standing still", 2.0)?.height_m;
+    near(
+        "someone who starts where a deck is too low to stand under",
+        low_m,
+        if solid { LOW_DECK_M } else { LAND_M },
+    )?;
+    let mut frames = session.frames;
     let mut stand = |adjust: &dyn Fn(&mut super::PlayConfig)| -> Result<(f64, SaveGame), String> {
         let mut session = Session::start(physics(), coast()?, |config| adjust(config))?;
         session.until("standing on something", 20.0, |m| {
@@ -88,6 +108,7 @@ pub fn check_deck(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeckRepo
     Ok(DeckReport {
         under_m,
         on_m,
+        low_m,
         again_m,
         frames,
     })

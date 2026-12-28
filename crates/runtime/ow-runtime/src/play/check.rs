@@ -510,6 +510,8 @@ pub(super) struct Coast {
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// The height of the top of that deck, in metres above the ellipsoid.
+    deck_top_m: f64,
     /// A stair of a raised station, tall enough to move, that begins this many metres
     /// north of the start and climbs north to its platform.
     stair_north_m: Option<f64>,
@@ -598,6 +600,7 @@ impl Coast {
             tower_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            deck_top_m: DECK_M,
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
         })
@@ -986,7 +989,7 @@ impl Coast {
                 corner(-DECK_HALF_M, DECK_HALF_M),
             ],
             base_m: coast_height_m(middle_north_m - DECK_HALF_M) as f32,
-            height_m: (DECK_M - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
+            height_m: (self.deck_top_m - coast_height_m(middle_north_m - DECK_HALF_M)) as f32,
             roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
