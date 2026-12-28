@@ -12,6 +12,7 @@
 
 mod approach;
 mod barrier;
+mod bike_lane;
 mod bridge;
 mod car_park;
 mod corners;

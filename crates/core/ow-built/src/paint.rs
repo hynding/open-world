@@ -4,6 +4,7 @@
 //! The map gives a road a line and a width. The rest is put where a street
 //! of its kind would have it, and left out wherever another road crosses.
 
+use crate::bike_lane::{GREEN, GREEN_M, bicycle, bicycles_at, bike_lane_m};
 use crate::bridge::add_drawn_bridges;
 use crate::corners::{Corners, add_corners, corners};
 use crate::lights::within_of_stretch;
@@ -22,6 +23,8 @@ use std::collections::BTreeMap;
 pub(crate) const PAINT_FROM_LEVEL: u8 = 15;
 /// How high paint is drawn above the road's surface, in metres.
 const PAINT_LIFT_M: f64 = 0.025;
+/// The same of what has other paint on it.
+const UNDER_PAINT_M: f64 = 0.012;
 /// How far below the road's surface a pavement is drawn, in metres. Its
 /// kerb stands out by its colour.
 pub(crate) const PAVEMENT_DROP_M: f64 = 0.02;
@@ -916,6 +919,7 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
     let up = tile.id.bounds().center().up();
     let (way, roads, corners) = streets_of(tile, &frame);
     add_corners(mesh, &world, up, (&corners.round, &roads), ROAD_LIFT_M);
+    add_bicycles(mesh, &world, up, tile, (&way, &roads));
     let mut lay = |strip: &Strip, laid: &Laid, piece: (f64, f64)| {
         lay_strip(mesh, &world, up, strip, laid, piece);
     };
@@ -942,6 +946,29 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                 for piece in pieces {
                     lay(&strip, laid, piece);
                 }
+            }
+        }
+        if let Some(wide_m) = bike_lane_m(road) {
+            let line = Strip::line(half_m - wide_m, WHITE, None);
+            for strip in [line, line.across()] {
+                for piece in laid.clear_stretches(&strip, own, &way) {
+                    lay(&strip, laid, piece);
+                }
+            }
+            let own_marks = marks.iter().filter(|mark| mark.road == own);
+            for (strip, piece) in own_marks.filter_map(|mark| {
+                let far_m = (mark.back_m + GREEN_M).min(laid.length_m() * 0.5);
+                (far_m > mark.back_m).then(|| {
+                    let green = Strip::slab(half_m - wide_m, half_m, -UNDER_PAINT_M, GREEN);
+                    if mark.at_end {
+                        let ends_m = laid.length_m() - mark.back_m;
+                        (green.across(), (laid.length_m() - far_m, ends_m))
+                    } else {
+                        (green, (mark.back_m, far_m))
+                    }
+                })
+            }) {
+                lay(&strip, laid, piece);
             }
         }
         if let Some((wide_m, begins_m)) = pavement(road.kind) {
@@ -981,6 +1008,54 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                 if middle.is_some_and(|at| way.clear(at, own, strip.clear_m)) {
                     lay(&strip, laid, piece);
                 }
+            }
+        }
+    }
+}
+
+/// Paints the bicycles on the lanes for them.
+fn add_bicycles(
+    mesh: &mut BuiltMesh,
+    world: &dyn Fn(Plan, f64) -> DVec3,
+    up: DVec3,
+    tile: &BuiltTile,
+    (way, roads): (&InTheWay, &[Option<Laid>]),
+) {
+    let color = linear(WHITE, 1.0);
+    let faces = bicycle();
+    for (own, (road, laid)) in tile.roads.iter().zip(roads).enumerate() {
+        let (Some(laid), Some(wide_m)) = (laid, bike_lane_m(road)) else {
+            continue;
+        };
+        let out_m = (f64::from(road.width_m) - wide_m) * 0.5;
+        // Those on the right ride the way the road runs, those on the left the other.
+        for (runs, along_m) in [1.0, -1.0]
+            .into_iter()
+            .flat_map(|runs| bicycles_at(laid.length_m()).map(move |along_m| (runs, along_m)))
+        {
+            let from_m = if runs > 0.0 {
+                along_m
+            } else {
+                laid.length_m() - along_m
+            };
+            let place = |right_m: f64, ahead_m: f64| {
+                let point = laid.at(from_m + ahead_m * runs)?;
+                let left_m = -runs * (out_m + right_m);
+                let at = (
+                    point.at.0 + point.left.0 * left_m,
+                    point.at.1 + point.left.1 * left_m,
+                );
+                Some((at, point.height_m))
+            };
+            if !place(0.0, 1.0).is_some_and(|at| way.clear(at, own, LINE_STOPS_M)) {
+                continue;
+            }
+            for corners in &faces {
+                let corners = corners.map(|(right_m, ahead_m)| {
+                    let (at, height_m) = place(right_m, ahead_m)?;
+                    mesh.vertex(world(at, height_m + ROAD_LIFT_M + PAINT_LIFT_M), up, color)
+                });
+                face(mesh, corners, true);
             }
         }
     }
@@ -1258,6 +1333,37 @@ mod tests {
         assert!(dashes.len() > 20, "{}", dashes.len());
         assert!(dashes.iter().all(|at| (at.1.abs() - 4.0).abs() < 0.2));
         assert!(of(PARKING_COLOR, &painted).is_empty());
+    }
+
+    #[test]
+    fn a_wide_street_has_lanes_for_bicycles_that_are_green_at_a_junction() {
+        let mut tile = street();
+        tile.roads[0].kind = RoadKind::Minor;
+        tile.roads[0].width_m = 10.5;
+        let mark = RoadMark {
+            road: 0,
+            at_end: true,
+            back_m: 5.0,
+            crossing: true,
+        };
+        let painted = painted(&tile, &[mark]);
+        let green = of(GREEN, &painted);
+        // On the right of the way to the junction.
+        assert!(!green.is_empty());
+        assert!(
+            green.iter().all(|at| (3.6..5.3).contains(&-at.1)),
+            "{green:?}"
+        );
+        let is_wheel = |at: &&Plan| (3.9..5.1).contains(&at.1.abs());
+        let marks = of(WHITE, &painted);
+        let on = |side: f64| {
+            marks
+                .iter()
+                .filter(is_wheel)
+                .filter(|at| at.1 * side > 0.0)
+                .count()
+        };
+        assert!(on(1.0) > 60 && on(-1.0) > 60, "{} {}", on(1.0), on(-1.0));
     }
 
     #[test]
