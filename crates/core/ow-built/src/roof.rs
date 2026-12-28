@@ -4,11 +4,14 @@
 //! the largest upright rectangles that fit in it, which overlap where the
 //! wings meet, and each has a roof of its own of the same slope: where two
 //! cross, the higher one shows, and the valley between them comes by itself.
+//!
+//! An outline that is no such thing has a roof that slopes up from all its
+//! walls alike, as far as they go.
 
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
 use ow_math::DVec3;
-use ow_math::polygon::{holds_origin, signed_area_m2};
+use ow_math::polygon::{holds_origin, signed_area_m2, triangulate};
 
 /// The most corners an outline may have to be cut into wings.
 const MOST_CORNERS: usize = 16;
@@ -245,6 +248,217 @@ fn cover(columns: &[f64], rows: &[f64], filled: &[Vec<bool>]) -> Vec<(Plan, Plan
     parts
 }
 
+/// How much a roof with slopes all round rises for each metre it goes in.
+const SLOPE: f64 = 0.45;
+/// The most corners an outline may have for such a roof.
+const MOST_SLOPES: usize = 64;
+/// Corners this near to one another are one, in metres.
+const ONE_CORNER_M: f64 = 0.01;
+/// The sharpest turn that slopes still meet at, as one more than the cosine
+/// between the walls.
+const SHARPEST: f64 = 0.1;
+/// How often the way in to where two slopes meet is halved to find it.
+const HALVINGS: usize = 10;
+
+/// A ring of corners that goes in from all its walls alike.
+struct Slopes {
+    /// The corners as they are now, counter-clockwise, in metres.
+    ring: Vec<Plan>,
+}
+
+impl Slopes {
+    /// How far each corner goes for each metre the walls go in. `None` when
+    /// two walls meet too sharply, or run on from one another backwards.
+    fn ways(&self) -> Option<Vec<Plan>> {
+        let ahead = self.ring.iter().skip(1).chain(self.ring.first());
+        let mut inward = Vec::with_capacity(self.ring.len());
+        for (from, to) in self.ring.iter().zip(ahead) {
+            let way = (to.0 - from.0, to.1 - from.1);
+            let length = way.0.hypot(way.1);
+            if length.is_nan() || length <= 0.0 {
+                return None;
+            }
+            inward.push((-way.1 / length, way.0 / length));
+        }
+        let before = inward.last().into_iter().chain(&inward);
+        before
+            .zip(&inward)
+            .map(|(a, b)| {
+                let open = 1.0 + a.0 * b.0 + a.1 * b.1;
+                (open >= SHARPEST).then(|| ((a.0 + b.0) / open, (a.1 + b.1) / open))
+            })
+            .collect()
+    }
+
+    /// Where the corners are when the walls have gone `in_m` metres in.
+    fn moved(&self, ways: &[Plan], in_m: f64) -> Vec<Plan> {
+        self.ring
+            .iter()
+            .zip(ways)
+            .map(|(c, way)| (c.0 + way.0 * in_m, c.1 + way.1 * in_m))
+            .collect()
+    }
+
+    /// How far in the first wall is gone, in metres.
+    fn first_gone_m(&self, ways: &[Plan]) -> f64 {
+        let corners = self.ring.iter().zip(ways);
+        let next = corners.clone().skip(1).chain(corners.clone().take(1));
+        corners
+            .zip(next)
+            .map(|((from, from_way), (to, to_way))| {
+                let wall = (to.0 - from.0, to.1 - from.1);
+                let grows = (to_way.0 - from_way.0, to_way.1 - from_way.1);
+                let length = wall.0.hypot(wall.1);
+                let shrinks = -(wall.0 * grows.0 + wall.1 * grows.1) / length;
+                if shrinks > 1e-9 {
+                    length / shrinks
+                } else {
+                    f64::INFINITY
+                }
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Takes the corners as they are, those that have met as one.
+    fn settle(&mut self, corners: Vec<Plan>) {
+        let is_one = |a: &Plan, b: &Plan| (a.0 - b.0).hypot(a.1 - b.1) < ONE_CORNER_M;
+        self.ring.clear();
+        for corner in corners {
+            if self.ring.last().is_none_or(|last| !is_one(last, &corner)) {
+                self.ring.push(corner);
+            }
+        }
+        while self.ring.len() > 1
+            && let (Some(first), Some(last)) = (self.ring.first(), self.ring.last())
+            && is_one(first, last)
+        {
+            self.ring.pop();
+        }
+    }
+}
+
+/// Whether no two walls of an outline cross, and it runs counter-clockwise.
+fn is_simple(ring: &[Plan]) -> bool {
+    let side = |a: &Plan, b: &Plan, c: &Plan| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let walls: Vec<(&Plan, &Plan)> = ring
+        .iter()
+        .zip(ring.iter().skip(1).chain(ring.first()))
+        .collect();
+    let crosses = |(a, b): &(&Plan, &Plan), (c, d): &(&Plan, &Plan)| {
+        side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+    };
+    signed_area_m2(ring) > 0.0
+        && walls.iter().enumerate().all(|(index, wall)| {
+            let others = walls.iter().skip(index + 2);
+            others.clone().all(|other| !crosses(wall, other))
+        })
+}
+
+/// Adds a roof that slopes up from every wall of an outline of any form, its
+/// corners counter-clockwise in metres, `foot_m` above the building's base.
+/// It is flat on top where it would rise more than `rise_m`, or where slopes
+/// from two sides meet in the middle of a wall. Gives whether it could.
+pub(crate) fn add_slopes(
+    mesh: &mut BuiltMesh,
+    site: &Site,
+    corners: &[Plan],
+    (foot_m, rise_m): (f64, f64),
+    roof: [f32; 4],
+) -> bool {
+    if !(3..=MOST_SLOPES).contains(&corners.len()) || !is_simple(corners) {
+        return false;
+    }
+    let mut slopes = Slopes { ring: Vec::new() };
+    slopes.settle(corners.to_vec());
+    let Some(ways) = slopes.ways() else {
+        return false;
+    };
+    let mut in_m = 0.0;
+    // Eaves, but where they would run into one another.
+    let eaves = slopes.moved(&ways, -EAVES_M);
+    if !turns_round(&slopes.ring, &eaves) && is_simple(&eaves) {
+        in_m = -EAVES_M;
+        let low = |at: usize| {
+            let corner = eaves.get(at).copied().unwrap_or_default();
+            site.world(corner.0, corner.1, foot_m - SLOPE * EAVES_M)
+        };
+        // Under them, for whoever looks up.
+        for [a, b, c] in triangulate(&eaves) {
+            mesh.triangle([low(c), low(b), low(a)], roof);
+        }
+        slopes.ring = eaves;
+    }
+    let most_in_m = rise_m / SLOPE;
+    let up = |in_m: f64| foot_m + SLOPE * in_m;
+    // Each turn at least one wall is gone, or it is the last.
+    for _ in 0..=MOST_SLOPES {
+        if slopes.ring.len() < 3 || in_m >= most_in_m {
+            break;
+        }
+        let Some(ways) = slopes.ways() else {
+            break;
+        };
+        let mut step_m = slopes.first_gone_m(&ways).min(most_in_m - in_m);
+        // A hair before the walls are gone, when all is still apart.
+        let is_open = |step_m: f64| is_simple(&slopes.moved(&ways, step_m * 0.999));
+        let is_last = !is_open(step_m);
+        if is_last {
+            let (mut open_m, mut shut_m) = (0.0, step_m);
+            for _ in 0..HALVINGS {
+                let middle = f64::midpoint(open_m, shut_m);
+                if is_open(middle) {
+                    open_m = middle;
+                } else {
+                    shut_m = middle;
+                }
+            }
+            step_m = open_m * 0.999;
+        }
+        let next = slopes.moved(&ways, step_m);
+        let (low_m, high_m) = (up(in_m), up(in_m + step_m));
+        let pairs = slopes.ring.iter().zip(&next);
+        let ahead = pairs.clone().skip(1).chain(pairs.clone().take(1));
+        for ((from, over_from), (to, over_to)) in pairs.zip(ahead) {
+            let face = [
+                site.world(from.0, from.1, low_m),
+                site.world(to.0, to.1, low_m),
+                site.world(over_to.0, over_to.1, high_m),
+                site.world(over_from.0, over_from.1, high_m),
+            ];
+            mesh.quad(face, roof);
+        }
+        slopes.settle(next);
+        in_m += step_m;
+        if is_last {
+            break;
+        }
+    }
+    let flat = |at: usize| {
+        let corner = slopes.ring.get(at).copied().unwrap_or_default();
+        site.world(corner.0, corner.1, up(in_m))
+    };
+    if slopes.ring.len() >= 3 && signed_area_m2(&slopes.ring) > ONE_CORNER_M {
+        for [a, b, c] in triangulate(&slopes.ring) {
+            mesh.triangle([flat(a), flat(b), flat(c)], roof);
+        }
+    }
+    true
+}
+
+/// Whether any wall of a moved outline runs the other way than it did.
+fn turns_round(before: &[Plan], after: &[Plan]) -> bool {
+    let walls = |ring: &[Plan]| -> Vec<Plan> {
+        ring.iter()
+            .zip(ring.iter().skip(1).chain(ring.first()))
+            .map(|(a, b)| (b.0 - a.0, b.1 - a.1))
+            .collect()
+    };
+    walls(before)
+        .iter()
+        .zip(&walls(after))
+        .any(|(a, b)| a.0 * b.0 + a.1 * b.1 <= 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +516,108 @@ mod tests {
         assert_eq!(Wings::of(&slanted), None);
         assert_eq!(Wings::of(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]), None);
         assert_eq!(Wings::of(&[(f64::NAN, 0.0); 5]), None);
+    }
+
+    /// The mesh of a sloped roof, and the way up there.
+    fn sloped(corners: &[Plan], rise_m: f64) -> (BuiltMesh, ow_math::Vec3) {
+        let tile = crate::tile::tests::sample();
+        let mut mesh = BuiltMesh::new(&tile);
+        let site = Site::at(tile.buildings[0].footprint[0], 0.0);
+        assert!(add_slopes(
+            &mut mesh,
+            &site,
+            corners,
+            (5.0, rise_m),
+            [1.0; 4]
+        ));
+        let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
+        (mesh, up.as_vec3())
+    }
+
+    /// The least and most height, and what the faces up and down cover from
+    /// above, in metres and square metres.
+    fn covers(mesh: &BuiltMesh, up: ow_math::Vec3) -> ((f32, f32), f32, f32) {
+        let site = |index: u32| ow_math::Vec3::from_array(mesh.positions[index as usize]);
+        let high: Vec<f32> = mesh
+            .positions
+            .iter()
+            .map(|p| ow_math::Vec3::from_array(*p).dot(up))
+            .collect();
+        let (mut above, mut below) = (0.0, 0.0);
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(site);
+            let area = (b - a).cross(c - a).dot(up) / 2.0;
+            if area > 0.0 {
+                above += area;
+            } else {
+                below -= area;
+            }
+        }
+        let most = high.iter().copied().fold(f32::MIN, f32::max);
+        let least = high.iter().copied().fold(f32::MAX, f32::min);
+        ((least, most), above, below)
+    }
+
+    #[test]
+    fn slopes_on_a_plain_house_meet_in_a_ridge() {
+        let plain = [(0.0, 0.0), (14.0, 0.0), (14.0, 8.0), (0.0, 8.0)];
+        let (mesh, up) = sloped(&plain, 9.0);
+        let ((least, most), above, below) = covers(&mesh, up);
+        let rises = (4.0 + EAVES_M) * SLOPE;
+        assert!((f64::from(most - least) - rises).abs() < 0.02);
+        assert!((above - 15.0 * 9.0).abs() < 0.1 && (below - 15.0 * 9.0).abs() < 0.1);
+        // Held lower it is flat on top, and covers as much.
+        let (mesh, up) = sloped(&plain, 1.0);
+        let ((least, most), above, _) = covers(&mesh, up);
+        assert!((f64::from(most - least) - 1.0 - EAVES_M * SLOPE).abs() < 0.02);
+        assert!((above - 15.0 * 9.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn slopes_cover_outlines_of_any_form_once() {
+        let mut rng = ow_math::SeededRng::new(5);
+        let mut forms: Vec<Vec<Plan>> = vec![
+            L.to_vec(),
+            vec![
+                (0.0, 0.0),
+                (10.0, 0.0),
+                (14.0, 5.0),
+                (10.0, 9.0),
+                (0.0, 9.0),
+            ],
+        ];
+        for count in 5..40_u32 {
+            let at = |index: u32, far: f64| {
+                let (sin, cos) =
+                    (std::f64::consts::TAU * f64::from(index) / f64::from(count)).sin_cos();
+                (cos * far * 1.6, sin * far)
+            };
+            forms.push((0..count).map(|i| at(i, rng.range(7.0, 11.0))).collect());
+        }
+        for form in forms {
+            for rise_m in [1.2, 3.0, 20.0] {
+                let (mesh, up) = sloped(&form, rise_m);
+                let ((least, most), above, below) = covers(&mesh, up);
+                let area = signed_area_m2(&form) as f32;
+                let covered = if below > 0.0 { below } else { area };
+                assert!(
+                    (above - covered).abs() < covered * 0.01 && covered >= area * 0.999,
+                    "{above} {below} {area} {form:?}"
+                );
+                assert!(f64::from(most - least) < rise_m + EAVES_M * SLOPE + 0.02);
+                assert!(most - least > 0.5, "{}", form.len());
+            }
+        }
+    }
+
+    #[test]
+    fn an_outline_that_crosses_itself_has_no_slopes() {
+        let mut mesh = BuiltMesh::new(&crate::tile::tests::sample());
+        let site = Site::at(crate::GeoPoint::new(0.0, 0.0), 0.0);
+        let bow = [(0.0, 0.0), (9.0, 9.0), (9.0, 0.0), (0.0, 8.0)];
+        for ring in [&bow[..], &[(f64::NAN, 0.0); 5], &bow[..2]] {
+            assert!(!add_slopes(&mut mesh, &site, ring, (3.0, 2.0), [1.0; 4]));
+        }
+        assert_eq!(mesh.triangle_count(), 0);
     }
 }

@@ -85,6 +85,8 @@ pub enum Purpose {
     Office,
     /// Homes over one another.
     Flats,
+    /// A home for one household.
+    House,
 }
 
 impl Purpose {
@@ -510,6 +512,7 @@ coded!(Purpose {
     School = 4,
     Office = 5,
     Flats = 6,
+    House = 7,
 });
 coded!(Roof { Flat = 0, Gabled = 1, Hipped = 2, Pyramid = 3, Deck = 4 });
 coded!(RoadKind {
@@ -881,8 +884,8 @@ impl BuiltTile {
                 w.u8((half_turns * WAY_STEPS).round().rem_euclid(WAY_STEPS) as u8);
             }
         }
-        // Few are for something of their own, so only those are named, each by how many
-        // there are between it and the one before.
+        // Only those are named of which it is known, each by how many there are between it
+        // and the one before.
         let own: Vec<(usize, Purpose)> = self
             .buildings
             .iter()

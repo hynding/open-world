@@ -173,7 +173,7 @@ fn add_trim(mesh: &mut BuiltMesh, building: &Building, is_damaged: bool, shops: 
     }
     let area_m2 = area_m2.abs();
     let is_plain = building.roof == Roof::Flat && height_m.is_finite() && area_m2.is_finite();
-    if !is_plain || corners.len() < 3 || is_house(height_m, area_m2) {
+    if !is_plain || corners.len() < 3 || is_house(building.purpose, height_m, area_m2) {
         return;
     }
     let draw = f64::from(variation(first));
@@ -273,7 +273,7 @@ fn add_balconies_of(mesh: &mut BuiltMesh, building: &Building, tile: &BuiltTile,
     let is_block = building.roof != Roof::Deck
         && (BLOCK_M.0..BLOCK_M.1).contains(&height_m)
         && area_m2 <= BLOCK_MOST_M2
-        && !is_house(height_m, area_m2)
+        && !is_house(building.purpose, height_m, area_m2)
         && (draw * 6_007.0).fract() < WITH_BALCONIES
         && Front::of(building.purpose, height_m, area_m2, draw) == Front::Stucco;
     if !is_block {

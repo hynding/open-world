@@ -8,7 +8,7 @@ use crate::ladder::add_ladders;
 use crate::leaves::SOLID_UV;
 use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
-use crate::roof::Wings;
+use crate::roof::{Wings, add_slopes};
 use crate::room::Behind;
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
@@ -1098,6 +1098,13 @@ fn add_building(
     {
         let hipped = building.roof == Roof::Hipped;
         wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (roof, wall));
+        return;
+    }
+    if shaped
+        && is_ridged
+        && count > 4
+        && add_slopes(mesh, &site, &corners, (wall_height, rise), roof)
+    {
         return;
     }
     match building.roof {

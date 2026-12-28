@@ -11,13 +11,15 @@ flats' windows and a warehouse had none of the doors that lorries use.
 ## Decision
 
 - Built tiles say from format version 9 what a building is for, where it is one of a few kinds
-  that are to be seen from outside. Only those are named, so tiles grow by a few hundred bytes
-  at the most.
+  that are to be seen from outside. Each that is named takes two bytes.
 - Churches, workshops and greenhouses have plain walls with things of their own on them:
   pointed windows of coloured glass; ribs, rolling doors and a strip of windows under the roof;
   bars between panes. These are flat pieces before the wall, and the picture of windows that
   all others share stays as large as it is. They keep clear of doors, and a building with a
   hole in it or a shop in it has none.
+- What the map calls a house is drawn as one, with a pitched roof, a front door and a garage,
+  up to 17 m high and 2,500 m² large. Size alone took one in four of the houses here for a
+  block of flats, most of them on the hills.
 - Offices are more often of glass and schools of brick, and flats are never halls or glass
   towers.
 - The pipeline gives a church a steep roof, and a large one a tower at a square corner of it, a

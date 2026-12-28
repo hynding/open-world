@@ -336,7 +336,7 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
     if area_m2.is_nan() || area_m2 < LEAST_AREA_M2 {
         return None;
     }
-    let house = is_house(f64::from(building.height_m), area_m2);
+    let house = is_house(building.purpose, f64::from(building.height_m), area_m2);
     let mut rng = SeededRng::new((f64::from(variation(first)) * 1e9) as u64);
     let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
     let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;

@@ -95,6 +95,8 @@ const FACADE_SEED: u64 = 0xFACA_DE00;
 /// A building lower than this, in metres, and on less ground than this, in
 /// square metres, is a house.
 const HOUSE: (f64, f64) = (8.5, 420.0);
+/// One that the map says is a house may be as high and large as this.
+const KNOWN_HOUSE: (f64, f64) = (17.0, 2_500.0);
 /// A building at least this high, in metres, is a tower.
 const TOWER_FROM_M: f64 = 22.0;
 /// A lower building on at least this much ground, in square metres, is a hall
@@ -118,10 +120,15 @@ const ALL_CELLS: u32 = FACADE_CELLS * KINDS_ABREAST;
 /// everything that has no windows.
 pub const BARE_WALL_UV: [f32; 2] = [0.5 / ALL_CELLS as f32, 0.02 / ALL_CELLS as f32];
 
-/// Whether a building so many metres high on so many square metres is a
-/// house.
-pub(crate) fn is_house(height_m: f64, area_m2: f64) -> bool {
-    height_m < HOUSE.0 && area_m2 < HOUSE.1
+/// Whether a building for `purpose`, so many metres high on so many square metres, looks like
+/// a house.
+pub(crate) fn is_house(purpose: Purpose, height_m: f64, area_m2: f64) -> bool {
+    let most = if purpose == Purpose::House {
+        KNOWN_HOUSE
+    } else {
+        HOUSE
+    };
+    height_m < most.0 && area_m2 < most.1
 }
 
 /// What kind of front a building has.
@@ -155,7 +162,7 @@ impl Front {
             Self::Glass
         } else if purpose == Purpose::School && draw < BRICK_SCHOOLS {
             Self::Brick
-        } else if is_house(height_m, area_m2) {
+        } else if is_house(purpose, height_m, area_m2) {
             if draw < BOARD_HOUSES {
                 Self::Boards
             } else {
@@ -812,6 +819,8 @@ mod tests {
             let house = Front::of(Purpose::Other, 6.0, 150.0, draw);
             assert!(matches!(house, Front::Boards | Front::Stucco));
             boards += u32::from(house == Front::Boards);
+            let mansion = Front::of(Purpose::House, 11.0, 900.0, draw);
+            assert!(matches!(mansion, Front::Boards | Front::Stucco));
             let tower = Front::of(Purpose::Other, 60.0, 900.0, draw);
             assert!(matches!(tower, Front::Glass | Front::Stucco));
             let block = Front::of(Purpose::Other, 12.0, 500.0, draw);
