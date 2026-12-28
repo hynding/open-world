@@ -8,6 +8,7 @@
 //! second picture of the same size says which panes are lit at night.
 
 use ow_math::SeededRng;
+use std::f64::consts::TAU;
 
 /// How many bays the picture of one kind of front is wide and how many
 /// storeys high.
@@ -16,7 +17,7 @@ pub const FACADE_CELLS: u32 = 8;
 /// another.
 const KINDS_ABREAST: u32 = 2;
 /// How many pixels each bay is wide and each storey high.
-const CELL_PX: u32 = 64;
+const CELL_PX: u32 = 128;
 /// About how wide a bay with one window is, in metres.
 const BAY_M: f64 = 3.2;
 /// About how high a storey is, in metres.
@@ -26,13 +27,13 @@ const SHORTEST_M: f64 = 2.0;
 /// A wall lower than this has no windows, in metres.
 const LOWEST_M: f64 = 2.2;
 /// Where a pane begins and ends across its bay, in pixels.
-const PANE_ACROSS_PX: (u32, u32) = (17, 47);
+const PANE_ACROSS_PX: (u32, u32) = (34, 94);
 /// Where a pane begins and ends down its storey, in pixels.
-const PANE_DOWN_PX: (u32, u32) = (14, 45);
+const PANE_DOWN_PX: (u32, u32) = (28, 90);
 /// How thick the frame round a pane is, in pixels.
-const FRAME_PX: u32 = 2;
+const FRAME_PX: u32 = 4;
 /// How far a sill stands out to each side and how thick it is, in pixels.
-const SILL_PX: u32 = 3;
+const SILL_PX: u32 = 5;
 /// How much of the wall's colour its frames, its sills and the shadow under
 /// them keep, of 255.
 const FRAME_KEEPS: u8 = 150;
@@ -51,8 +52,32 @@ const BLINDS: f64 = 0.35;
 const BARS: f64 = 0.5;
 /// The share of bays of a front of boards that have no window.
 const BLANKS: f64 = 0.45;
+/// The share of windows without a blind that have curtains, how much of the pane they cover on
+/// each side, and how wide a fold of them is, in pixels.
+const CURTAINS: f64 = 0.4;
+const CURTAIN_COVERS: (f64, f64) = (0.12, 0.3);
+const FOLD_PX: u32 = 5;
+/// How far into the pane the shade of the wall over it and beside it falls, in pixels, and what
+/// is left there of the light on it.
+const REVEAL_PX: (u32, u32) = (6, 3);
+const IN_REVEAL: f64 = 0.45;
+/// How much brighter or darker one grain of stucco is than another, how much one part of a wall
+/// than another, how much one brick than another and one board, as shares.
+const GRAIN: f64 = 0.025;
+const PATCHY: f64 = 0.02;
+const BRICKS_APART: f64 = 0.16;
+const BOARDS_APART: f64 = 0.05;
+/// How far under a sill the rain has left it streaked, in pixels, and how dark at most, as a
+/// share.
+const STREAK_PX: u32 = 26;
+const STREAKS: f64 = 0.1;
+/// How many pixels are of one patch, across and down.
+const PATCH_PX: u32 = 4;
+/// Round the place that walls without windows are cut from, the wall is plain this many pixels
+/// to each side and down.
+const PLAIN_PX: u32 = 8;
 /// How high a board is, and how wide and high a brick is, in pixels.
-const BOARD_PX: u32 = 4;
+const BOARD_PX: u32 = 8;
 const BRICK_PX: (u32, u32) = (8, 4);
 /// What the wall's colour is multiplied by where there is brick, and where
 /// there is the mortar between, of 255.
@@ -185,6 +210,23 @@ struct Window {
     bar: bool,
     /// How brightly the room behind it is lit, 0 to 1.
     lit: f64,
+    /// How much of the pane a curtain covers on each side, 0 to 1.
+    curtain: f64,
+    /// A number from 0 to 1 that tells it from the others.
+    own: f64,
+    /// Whether it is the first of all, whose bay shop windows and bare walls are cut from.
+    is_first: bool,
+}
+
+/// A pixel of a cell of the picture.
+struct Spot {
+    /// How far across the cell it is and how far down, in pixels.
+    x: u32,
+    y: u32,
+    /// How much brighter than the wall it is, as a share: what is from grain to grain, and
+    /// what is from patch to patch.
+    grain: f64,
+    patch: f64,
 }
 
 /// Draws the pictures of walls.
@@ -204,8 +246,17 @@ pub fn facade_pictures() -> FacadePictures {
             } else {
                 0.0
             },
+            curtain: 0.0,
+            own: 0.0,
+            is_first: false,
         })
         .collect();
+    for window in &mut windows {
+        window.own = rng.range(0.0, 1.0);
+        if window.blind == 0.0 && rng.range(0.0, 1.0) < CURTAINS {
+            window.curtain = rng.range(CURTAIN_COVERS.0, CURTAIN_COVERS.1);
+        }
+    }
     // The first is what shop windows are cut from.
     if let Some(first) = windows.first_mut() {
         *first = Window {
@@ -213,27 +264,44 @@ pub fn facade_pictures() -> FacadePictures {
             is_blank: false,
             bar: false,
             lit: 1.0,
+            curtain: 0.0,
+            own: 0.0,
+            is_first: true,
         };
     }
     let side_px = ALL_CELLS * CELL_PX;
     let mut color = Vec::with_capacity((side_px * side_px * 4) as usize);
     let mut light = Vec::with_capacity((side_px * side_px * 4) as usize);
     let mut rough = Vec::with_capacity((side_px * side_px * 4) as usize);
+    let mut patches = Vec::new();
     for y in 0..side_px {
+        if y.is_multiple_of(PATCH_PX) {
+            patches = (0..side_px / PATCH_PX)
+                .map(|column| patch(column * PATCH_PX, y))
+                .collect();
+        }
         for x in 0..side_px {
             let (across, down) = (x / CELL_PX, y / CELL_PX);
             let cell = down * ALL_CELLS + across;
             let number = down / FACADE_CELLS * KINDS_ABREAST + across / FACADE_CELLS;
             let front = Front::ALL.get(number as usize).copied();
-            let (x, y) = (x % CELL_PX, y % CELL_PX);
+            let spot = Spot {
+                x: x % CELL_PX,
+                y: y % CELL_PX,
+                grain: rng.range(-GRAIN, GRAIN),
+                patch: patches
+                    .get((x / PATCH_PX) as usize)
+                    .copied()
+                    .unwrap_or_default(),
+            };
             let (own, given, keeps) =
                 windows
                     .get(cell as usize)
                     .map_or(matt([255; 3]), |window| match front {
-                        Some(Front::Boards) => boards(window, x, y),
-                        Some(Front::Glass) => glass(window, x, y),
-                        Some(Front::Brick) => brick(window, x, y),
-                        _ => pixel(window, x, y),
+                        Some(Front::Boards) => boards(window, &spot),
+                        Some(Front::Glass) => glass(window, &spot),
+                        Some(Front::Brick) => brick(window, &spot),
+                        _ => stucco(window, &spot),
                     });
             color.extend(own);
             color.push(255);
@@ -259,112 +327,244 @@ fn matt(own: [u8; 3]) -> Dot {
     (own, [0; 3], 255)
 }
 
-/// What a pane shows a share of the way down it, and the light it gives off.
-fn pane(window: &Window, down: f64) -> Dot {
-    let covered = down < window.blind;
-    let own = if covered {
-        BLIND
-    } else {
-        GLASS.map(|channel| (f64::from(channel) + SKY_IN_GLASS * (1.0 - down)) as u8)
+/// How much brighter one part of a wall is than the next, as a share. It is the same on both
+/// sides of the picture, so that it goes on where the picture begins again.
+fn patch(x: u32, y: u32) -> f64 {
+    let turn = |across: f64, down: f64, from: f64| {
+        let round = f64::from(FACADE_CELLS * CELL_PX);
+        ((across * f64::from(x) + down * f64::from(y)) / round * TAU + from).sin()
     };
-    // A blind lets through some of the light behind it.
+    (turn(3.0, 2.0, 0.3) + turn(-5.0, 7.0, 1.9) + turn(13.0, 4.0, 4.0) * turn(2.0, 11.0, 2.2))
+        * (PATCHY / 3.0)
+}
+
+/// Paint of so much of the wall's colour, so much brighter or darker.
+fn paint(keeps: u8, brighter: f64) -> Dot {
+    shaded([keeps; 3], brighter)
+}
+
+/// A colour so much brighter or darker, neither glass nor lit.
+fn shaded(own: [u8; 3], brighter: f64) -> Dot {
+    matt(own.map(|channel| (f64::from(channel) * (1.0 + brighter)).clamp(0.0, 255.0) as u8))
+}
+
+/// Where a pixel is in a pane: how far from its left side and from its top, of how many each.
+struct Within {
+    across: (u32, u32),
+    down: (u32, u32),
+}
+
+/// What a pane shows at a pixel, and the light it gives off: the sky in the glass, a blind
+/// from above or curtains at its sides, and the shade of the wall round it.
+fn pane(window: &Window, at: &Within) -> Dot {
+    let share = |(from, of): (u32, u32)| f64::from(from) / f64::from(of.max(1));
+    let (across, down) = (share(at.across), share(at.down));
+    let is_blind = down < window.blind;
+    let is_curtain = across.min(1.0 - across) < window.curtain;
+    let own = if is_blind {
+        // The slats of the blind.
+        let slat = if at.down.0.is_multiple_of(4) {
+            0.82
+        } else {
+            1.0
+        };
+        BLIND.map(|channel| f64::from(channel) * slat)
+    } else if is_curtain {
+        let fold = f64::from(at.across.0 % FOLD_PX) / f64::from(FOLD_PX);
+        BLIND.map(|channel| f64::from(channel) * (0.72 + 0.26 * fold))
+    } else {
+        // The sky, and a slant of it that is brighter.
+        let slant = (across + down * 0.6 + window.own).fract();
+        let glint = if (0.42..0.58).contains(&slant) {
+            14.0
+        } else {
+            0.0
+        };
+        GLASS.map(|channel| f64::from(channel) + SKY_IN_GLASS * (1.0 - down) + glint)
+    };
+    // The nearer to the wall over it and to its left, the more of the light is kept off.
+    let near = |from: u32, reach: u32| 1.0 - f64::from(from.min(reach)) / f64::from(reach);
+    let shade = near(at.down.0, REVEAL_PX.0).max(near(at.across.0, REVEAL_PX.1));
+    let left = 1.0 - (1.0 - IN_REVEAL) * shade;
+    // A blind lets through some of the light behind it, and so do curtains.
+    let covered = is_blind || is_curtain;
     let shines = window.lit * if covered { 0.55 } else { 1.0 };
     let rough = if covered { BLIND_KEEPS } else { GLASS_KEEPS };
     (
-        own,
+        own.map(|channel| (channel * left) as u8),
         ROOM_LIGHT.map(|channel| (channel * shines) as u8),
         (255.0 * rough) as u8,
     )
 }
 
-/// How far a pixel is from the middle of a bay, and down from the top of a
-/// window, if it is within a window `half` pixels to each side and from `top`
-/// to `foot`.
-fn in_window(x: u32, y: u32, half: u32, (top, foot): (u32, u32)) -> Option<(u32, f64)> {
-    let aside = x.abs_diff(CELL_PX / 2);
-    ((top..foot).contains(&y) && aside < half)
-        .then(|| (aside, f64::from(y - top) / f64::from(foot - top)))
+/// Where in a window a pixel is, if it is within one `half` pixels to each side of the middle
+/// of the bay and from `top` to `foot`.
+fn in_window(at: &Spot, half: u32, (top, foot): (u32, u32)) -> Option<Within> {
+    let left = CELL_PX / 2 - half;
+    let is_in = (left..left + 2 * half).contains(&at.x) && (top..foot).contains(&at.y);
+    is_in.then(|| Within {
+        across: (at.x - left, 2 * half),
+        down: (at.y - top, foot - top),
+    })
+}
+
+/// How much darker a wall is under a sill `half` pixels to each side of the middle of the bay
+/// that ends at `foot`, where rain runs off its ends, as a share.
+fn streaked(at: &Spot, half: u32, foot: u32) -> f64 {
+    let below = at.y.wrapping_sub(foot);
+    let from_end = at.x.abs_diff(CELL_PX / 2).abs_diff(half);
+    if below >= STREAK_PX || from_end > 6 {
+        return 0.0;
+    }
+    let fades = 1.0 - f64::from(below) / f64::from(STREAK_PX);
+    STREAKS * fades * (1.0 - f64::from(from_end) / 7.0)
 }
 
 /// A pixel of a front of boards: the lines between them, and a small window
 /// with a white frame in some bays.
-fn boards(window: &Window, x: u32, y: u32) -> Dot {
+fn boards(window: &Window, at: &Spot) -> Dot {
     if !window.is_blank {
-        if let Some((aside, down)) = in_window(x, y, 12, (18, 44)) {
+        if let Some(within) = in_window(at, 24, (36, 88)) {
             // A cross in the middle.
-            if aside < 1 || (down - 0.5).abs() < 0.03 {
-                return matt([255; 3]);
+            let aside = at.x.abs_diff(CELL_PX / 2);
+            if aside < 2 || within.down.0.abs_diff(26) < 2 {
+                return paint(250, at.grain * 0.4);
             }
-            return pane(window, down);
+            return pane(window, &within);
         }
-        if in_window(x, y, 15, (15, 47)).is_some() {
-            return matt([255; 3]);
+        if let Some(frame) = in_window(at, 30, (30, 95)) {
+            // Its sill stands out, and its edges catch the light.
+            let is_edge = frame.across.0 == 0 || frame.down.0 == 0;
+            let keeps = if frame.down.0 >= 62 { 222 } else { 246 };
+            return paint(if is_edge { 255 } else { keeps }, 0.0);
+        }
+        if in_window(at, 30, (95, 98)).is_some() {
+            return paint(150, 0.0);
         }
     }
-    // The foot of each board stands out and shades the top of the next.
-    let keeps = match y % BOARD_PX {
-        0 => 196,
-        1 => 222,
+    // The foot of each board stands out and shades the top of the next. Boards end somewhere.
+    let board = at.y / BOARD_PX;
+    let own = (f64::from(board) * 0.618_034 + window.own).fract();
+    let is_end = at.x == (own * f64::from(CELL_PX)) as u32 && board.is_multiple_of(3);
+    let keeps = match at.y % BOARD_PX {
+        0 => 176,
+        1 => 206,
+        7 => 238,
+        _ if is_end => 200,
         _ => 230,
     };
-    matt([keeps; 3])
+    paint(
+        keeps,
+        (own - 0.5) * BOARDS_APART + at.grain * 0.5 + at.patch,
+    )
 }
 
 /// A pixel of a front of glass: a band of it with bars between the panes, and
 /// a dark band under it that hides the floor.
-fn glass(window: &Window, x: u32, y: u32) -> Dot {
-    if !(6..52).contains(&y) {
-        return matt([196; 3]);
+fn glass(window: &Window, at: &Spot) -> Dot {
+    let (x, y) = (at.x, at.y);
+    if !(12..104).contains(&y) {
+        // Panels, with a joint between one and the next.
+        let is_joint = x < 1 || x == CELL_PX / 2 || y == 104 || y == 11;
+        return paint(if is_joint { 140 } else { 196 }, at.grain * 0.5 + at.patch);
     }
-    if !(2..CELL_PX - 2).contains(&x) || x.abs_diff(CELL_PX / 2) < 1 || y == 6 || y == 51 {
-        return matt([120; 3]);
+    let from_bar = x.min(CELL_PX - 1 - x);
+    let from_middle = x.abs_diff(CELL_PX / 2);
+    if from_bar < 4 || from_middle < 2 || !(14..=101).contains(&y) {
+        // The bars stand out: one side is in the light.
+        let is_lit = x == 3 || x == CELL_PX / 2 - 2 || y == 12;
+        return paint(if is_lit { 168 } else { 118 }, 0.0);
     }
-    pane(window, f64::from(y - 6) / 46.0)
+    let half = CELL_PX / 2;
+    let within = Within {
+        across: (if x < half { x - 4 } else { x - half - 2 }, half - 6),
+        down: (y - 14, 88),
+    };
+    pane(window, &within)
 }
 
 /// A pixel of a front of brick: courses of it, and a tall window of many
 /// panes with a stone over it.
-fn brick(window: &Window, x: u32, y: u32) -> Dot {
-    if let Some((aside, down)) = in_window(x, y, 15, (12, 50)) {
-        let bar = aside == 0 || aside == 8 || ((down * 4.0).fract() < 0.1 && down > 0.05);
-        return if bar {
-            matt([70; 3])
+fn brick(window: &Window, at: &Spot) -> Dot {
+    if let Some(within) = in_window(at, 30, (24, 100)) {
+        let aside = at.x.abs_diff(CELL_PX / 2);
+        let row = within.down.0 % 19;
+        let is_bar = aside < 1 || aside == 15 || aside == 16 || (row < 2 && within.down.0 > 2);
+        let is_frame = within.across.0 < 2 || within.across.0 >= 58 || within.down.0 < 2;
+        return if is_bar || is_frame {
+            paint(70, 0.0)
         } else {
-            pane(window, down)
+            pane(window, &within)
         };
     }
-    if in_window(x, y, 18, (6, 12)).is_some() || in_window(x, y, 18, (50, 53)).is_some() {
-        return matt([232, 226, 214]);
+    if let Some(stone) = in_window(at, 36, (12, 24)).or_else(|| in_window(at, 36, (100, 106))) {
+        let is_foot = stone.down.0 + 1 == stone.down.1;
+        let brighter = if is_foot { -0.2 } else { at.grain };
+        return shaded([232, 226, 214], brighter);
     }
-    let (across, course) = BRICK_PX;
-    let shifted = x + (y / course % 2) * (across / 2);
-    let is_joint = y.is_multiple_of(course) || shifted.is_multiple_of(across);
-    matt(if is_joint { MORTAR } else { BRICK })
+    let (across, high) = BRICK_PX;
+    let course = at.y / high;
+    let shifted = at.x + course % 2 * (across / 2);
+    if at.y.is_multiple_of(high) || shifted.is_multiple_of(across) {
+        return shaded(MORTAR, at.grain + at.patch);
+    }
+    // Every brick was fired a little otherwise.
+    let number = f64::from(shifted / across * 7 + course * 31) + window.own * 97.0;
+    let fired = (number * 0.754_877).fract() - 0.5;
+    let brighter = fired * BRICKS_APART + at.grain + at.patch;
+    shaded(BRICK, brighter - streaked(at, 36, 106))
 }
 
-/// The colour of one pixel of a bay of stucco, and the light it gives off.
-fn pixel(window: &Window, x: u32, y: u32) -> Dot {
+/// A pixel of a front of stucco, with a framed window over a sill.
+fn stucco(window: &Window, at: &Spot) -> Dot {
+    let (x, y) = (at.x, at.y);
     let (left, right) = PANE_ACROSS_PX;
     let (top, foot) = PANE_DOWN_PX;
-    let within = |x: u32, y: u32, by: u32| {
-        (left - by..right + by).contains(&x) && (top - by..foot + by).contains(&y)
-    };
-    if within(x, y, 0) {
-        let down = f64::from(y - top) / f64::from(foot - top);
+    let within =
+        |by: u32| (left - by..right + by).contains(&x) && (top - by..foot + by).contains(&y);
+    if within(0) {
         let middle = (left + right) / 2;
         if window.bar && x.abs_diff(middle) < FRAME_PX / 2 + 1 {
-            return matt([FRAME_KEEPS; 3]);
+            return paint(
+                if x < middle {
+                    FRAME_KEEPS + 20
+                } else {
+                    FRAME_KEEPS
+                },
+                0.0,
+            );
         }
-        return pane(window, down);
+        let place = Within {
+            across: (x - left, right - left),
+            down: (y - top, foot - top),
+        };
+        return pane(window, &place);
     }
-    if within(x, y, FRAME_PX) {
-        return matt([FRAME_KEEPS; 3]);
+    if within(FRAME_PX) {
+        // The outer edge of the frame lies in the shade of the wall.
+        return paint(
+            if within(FRAME_PX - 1) {
+                FRAME_KEEPS
+            } else {
+                FRAME_KEEPS - 40
+            },
+            0.0,
+        );
     }
-    let sill = foot + FRAME_PX..foot + FRAME_PX + SILL_PX;
-    if sill.contains(&y) && (left - SILL_PX..right + SILL_PX).contains(&x) {
-        return matt([SILL_KEEPS; 3]);
+    let sill_foot = foot + FRAME_PX + SILL_PX;
+    let beside_sill = (left - 2 * SILL_PX..right + 2 * SILL_PX).contains(&x);
+    if beside_sill && (foot + FRAME_PX..sill_foot).contains(&y) {
+        return paint(SILL_KEEPS, if y == foot + FRAME_PX { 0.12 } else { 0.0 });
     }
-    matt([255; 3])
+    if beside_sill && (sill_foot..sill_foot + 3).contains(&y) {
+        return paint(200, 0.0);
+    }
+    if window.is_first && y < PLAIN_PX && x.abs_diff(CELL_PX / 2) < PLAIN_PX {
+        return matt([255; 3]);
+    }
+    let half = (right - left) / 2 + 2 * SILL_PX;
+    let darker = GRAIN + PATCHY + streaked(at, half, sill_foot);
+    paint(255, at.grain + at.patch - darker)
 }
 
 /// How the picture lies on one wall.

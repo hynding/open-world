@@ -223,3 +223,4 @@ core crate, and any exception to the engineering standards.
 | [0266](0266-piers-have-boards.md) | The render port has boards beside slabs; piers are decked with them and low fences are open railings |
 | [0267](0267-goods-near-and-slow-frames.md) | Goods of shops are drawn only near by, each shop on its own; slow frames take in more tiles |
 | [0268](0268-crowns-of-sprays-and-lit-shade.md) | Near crowns are clumps with sprays of leaves; sunny ground lights the shade; runways have numbers |
+| [0269](0269-walls-from-near.md) | Pictures of walls have 128 pixels a bay, with blinds, curtains, bricks of real size and grain |
