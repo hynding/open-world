@@ -137,9 +137,10 @@ impl Simulation {
 
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame. While the player of a world of
-    /// their own takes pictures, no ticks are.
+    /// their own takes pictures, no ticks are, and there are fewer where they slowed it down.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
-        let ticks = self.fixed_step.update(elapsed_seconds);
+        let pace = self.client.as_ref().map_or(1.0, Client::pace);
+        let ticks = self.fixed_step.update(elapsed_seconds * pace);
         let waits = self.client.as_ref().is_some_and(Client::is_waiting);
         if let Some(server) = self.server.as_mut().filter(|_| !waits) {
             for _ in 0..ticks {
@@ -255,6 +256,28 @@ mod tests {
         drop(simulation);
         let heard = heard.lock().unwrap();
         heard.clone()
+    }
+
+    #[test]
+    fn a_world_of_ones_own_goes_as_slowly_as_asked() {
+        let ticks_at = |pace_percent| {
+            let mut simulation =
+                Simulation::single_player(ServerPorts::null(), ClientPorts::null(), 60.0);
+            if let Some(client) = simulation.client_mut() {
+                client.set_settings(crate::Settings {
+                    pace_percent,
+                    ..crate::Settings::default()
+                });
+            }
+            for _ in 0..120 {
+                simulation.advance(1.0 / 60.0);
+            }
+            simulation
+                .server()
+                .map_or(0, |server| server.clock().tick().0)
+        };
+        assert!((118..=120).contains(&ticks_at(100)));
+        assert!((58..=60).contains(&ticks_at(50)));
     }
 
     #[test]

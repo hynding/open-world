@@ -97,8 +97,11 @@ pub struct ClientContext<'a> {
     pub at_line: Option<usize>,
     /// The size of the drawing area.
     pub viewport: Viewport,
-    /// Real seconds since the previous frame.
+    /// Seconds of play since the previous frame: fewer than real ones where the player
+    /// slowed a world of their own down.
     pub elapsed_seconds: f64,
+    /// Real seconds since the previous frame.
+    pub real_seconds: f64,
     origin: &'a mut OriginTracker,
     lead: &'a mut OwnLead,
     car_lead: &'a mut CarLead,
@@ -148,6 +151,12 @@ impl ClientContext<'_> {
     /// mean to this player.
     pub fn take_keys_as_they_are(&mut self) {
         self.aside.raw_keys = true;
+    }
+
+    /// Asks for the buttons of a gamepad in the next frame as they are, and not as the keys
+    /// they stand for.
+    pub fn take_buttons_as_they_are(&mut self) {
+        self.aside.raw_buttons = true;
     }
 
     /// Says for this frame that the player is spelling something out, which asks
@@ -820,8 +829,19 @@ impl Client {
         self.can_wait && self.aside.is_away()
     }
 
+    /// How fast the world goes, as a share of the usual: slower where a player with a world
+    /// of their own asked for it. One that is shared goes as fast for everybody.
+    pub(crate) fn pace(&self) -> f64 {
+        if self.can_wait && !self.is_waiting() {
+            f64::from(self.settings.pace_percent.clamp(50, 100)) / 100.0
+        } else {
+            1.0
+        }
+    }
+
     /// Runs one frame: receive, present, then every module in order.
-    pub fn frame(&mut self, elapsed_seconds: f64) {
+    pub fn frame(&mut self, real_seconds: f64) {
+        let elapsed_seconds = real_seconds * self.pace();
         let span = self.ports.telemetry.begin_span("client.receive");
         self.receive();
         // A world that waits is drawn as it was, with nothing on its way.
@@ -894,16 +914,16 @@ impl Client {
         let (input, steering) = self.devices.read(
             &input,
             &moment,
-            elapsed_seconds,
+            real_seconds,
             &self.settings,
-            aside.raw_keys,
+            (aside.raw_keys, aside.raw_buttons),
         );
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self
             .status
             .as_ref()
-            .map(|status| self.rumbler.read(status, elapsed_seconds))
+            .map(|status| self.rumbler.read(status, real_seconds))
             .unwrap_or_default();
         if self.settings.rumble && self.devices.using() == Device::Gamepad {
             for rumble in rumbles {
@@ -967,6 +987,7 @@ impl Client {
             on_screen: &on_screen,
             viewport,
             elapsed_seconds,
+            real_seconds,
             origin,
             lead,
             car_lead,
@@ -1023,7 +1044,7 @@ impl Client {
         let mute = narrator.frame(
             &told,
             context.settings,
-            elapsed_seconds,
+            real_seconds,
             context.ports.narrator.as_mut(),
         );
         if let Some(why) = mute {
@@ -1036,7 +1057,7 @@ impl Client {
         context
             .ports
             .telemetry
-            .gauge("client.frame_ms", elapsed_seconds * 1000.0);
+            .gauge("client.frame_ms", real_seconds * 1000.0);
         context.ports.telemetry.frame_mark();
         self.speech.clear();
         self.noises.clear();

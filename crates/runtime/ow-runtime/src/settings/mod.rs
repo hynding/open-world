@@ -4,11 +4,14 @@
 //! of them. They are kept as text, a name and a value to a line, so that they
 //! can be read and mended by hand, and lines that mean nothing are passed over.
 
+mod buttons;
 mod keys;
 mod language;
 mod menu;
 mod units;
 
+pub use buttons::ButtonMap;
+pub(crate) use buttons::{BUTTONS, button_name};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::Language;
@@ -34,6 +37,10 @@ const VIEW_DEG: [u32; 7] = [45, 50, 55, 60, 70, 80, 90];
 const LOOK_PERCENT: [u32; 8] = [25, 50, 75, 100, 125, 150, 200, 300];
 /// How fast text can be read aloud, as percent of the usual; 0 for not at all.
 const NARRATOR_PERCENT: [u32; 5] = [0, 100, 150, 200, 300];
+/// How fast a world of the player's own goes, as percent of the usual.
+const PACE_PERCENT: [u32; 5] = [50, 60, 70, 85, 100];
+/// How far a gamepad's stick may lie from its middle and still be at rest, in percent.
+const STICK_REST_PERCENT: [u32; 6] = [5, 10, 15, 25, 35, 50];
 /// How loud a group of sounds can be, as percent.
 const VOLUME_PERCENT: [u32; 6] = [0, 20, 40, 60, 80, 100];
 /// The height and width of the screen that text of the usual size needs, in
@@ -66,6 +73,10 @@ pub struct Settings {
     pub text_percent: u32,
     /// Puts a dark ground behind text.
     pub contrast: bool,
+    /// Draws what is told apart by colour in colours that nobody confuses.
+    pub easy_colors: bool,
+    /// Lights that flash glow instead, and there are no fireworks to be seen.
+    pub calm_lights: bool,
     /// Keeps the camera still when the ground shakes.
     pub steady: bool,
     /// How much is seen from top to bottom, in degrees.
@@ -94,8 +105,19 @@ pub struct Settings {
     pub climbs: bool,
     /// Which of their own runs of a challenge they race.
     pub race: Race,
+    /// How fast a world of the player's own goes, as percent of the usual.
+    pub pace_percent: u32,
+    /// A touch screen's buttons are under the left thumb and its stick under the right.
+    pub left_handed: bool,
     /// A gamepad shakes with what happens to the player.
     pub rumble: bool,
+    /// How far a gamepad's stick may lie from its middle and still be at rest, in
+    /// percent of all the way.
+    pub stick_rest_percent: u32,
+    /// The right stick moves and the left one looks around.
+    pub sticks_swapped: bool,
+    /// The player's own gamepad buttons.
+    pub buttons: ButtonMap,
     /// How fast lists and what the player is told are read aloud, in percent of the
     /// usual speed; 0 for not at all.
     pub narration_percent: u32,
@@ -110,6 +132,8 @@ impl Default for Settings {
         Self {
             text_percent: 100,
             contrast: false,
+            easy_colors: false,
+            calm_lights: false,
             steady: false,
             view_deg: 55,
             language: Language::English,
@@ -124,7 +148,12 @@ impl Default for Settings {
             aim_help: false,
             climbs: false,
             race: Race::Best,
+            pace_percent: 100,
+            left_handed: false,
             rumble: true,
+            stick_rest_percent: 15,
+            sticks_swapped: false,
+            buttons: ButtonMap::default(),
             narration_percent: 0,
             keys: KeyMap::default(),
             rigs: Rigs::default(),
@@ -198,6 +227,8 @@ impl Settings {
         for (name, value) in [
             ("text_percent", self.text_percent),
             ("contrast", bit(self.contrast)),
+            ("easy_colors", bit(self.easy_colors)),
+            ("calm_lights", bit(self.calm_lights)),
             ("steady_camera", bit(self.steady)),
             ("view_degrees", self.view_deg),
             ("imperial_units", bit(self.units == Units::Imperial)),
@@ -209,7 +240,11 @@ impl Settings {
             ("drive_help", bit(self.drive_help)),
             ("aim_help", bit(self.aim_help)),
             ("climbs", bit(self.climbs)),
+            ("pace_percent", self.pace_percent),
+            ("left_handed", bit(self.left_handed)),
             ("rumble", bit(self.rumble)),
+            ("stick_rest_percent", self.stick_rest_percent),
+            ("sticks_swapped", bit(self.sticks_swapped)),
             ("narration_percent", self.narration_percent),
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
@@ -225,6 +260,7 @@ impl Settings {
         let _ = writeln!(text, "language {}", self.language.tag());
         let _ = writeln!(text, "race {}", self.race.word());
         self.keys.write(&mut text);
+        self.buttons.write(&mut text);
         self.rigs.wheel.write("wheel", &mut text);
         self.rigs.stick.write("stick", &mut text);
         text
@@ -245,6 +281,10 @@ impl Settings {
             };
             if name == "key" {
                 self.keys.read(value);
+                continue;
+            }
+            if name == "button" {
+                self.buttons.read(value);
                 continue;
             }
             match name {
@@ -268,6 +308,8 @@ impl Settings {
             match name {
                 "text_percent" => self.text_percent = number.clamp(100, 200),
                 "contrast" => self.contrast = on,
+                "easy_colors" => self.easy_colors = on,
+                "calm_lights" => self.calm_lights = on,
                 "steady_camera" => self.steady = on,
                 "view_degrees" => self.view_deg = number.clamp(40, 100),
                 "imperial_units" => {
@@ -281,7 +323,11 @@ impl Settings {
                 "drive_help" => self.drive_help = on,
                 "aim_help" => self.aim_help = on,
                 "climbs" => self.climbs = on,
+                "pace_percent" => self.pace_percent = number.clamp(50, 100),
+                "left_handed" => self.left_handed = on,
                 "rumble" => self.rumble = on,
+                "stick_rest_percent" => self.stick_rest_percent = number.clamp(5, 50),
+                "sticks_swapped" => self.sticks_swapped = on,
                 "narration_percent" => {
                     let (_, fastest) = NARRATION_PERCENT;
                     self.narration_percent = number.min(fastest);
@@ -372,7 +418,7 @@ impl SettingsKeeper {
 mod tests {
     use super::*;
     use ow_null::MemoryStorage;
-    use ow_port_platform::Key;
+    use ow_port_platform::{GamepadButton, Key};
 
     fn changed() -> Settings {
         let mut settings = Settings {
@@ -384,6 +430,12 @@ mod tests {
             look_percent: 50,
             inverted: true,
             rumble: false,
+            easy_colors: true,
+            calm_lights: true,
+            pace_percent: 70,
+            left_handed: true,
+            stick_rest_percent: 25,
+            sticks_swapped: true,
             race: Race::Last,
             narration_percent: 150,
             ..Settings::default()
@@ -392,6 +444,9 @@ mod tests {
         settings.hearing.captions = true;
         settings.hearing.volumes.music = 0.2;
         settings.keys.bind(Key::E, Key::J);
+        settings
+            .buttons
+            .bind(GamepadButton::South, GamepadButton::RightTrigger);
         settings.rigs.wheel = Rig::read("right 7 0 0 1 faster 7 2 1 -0.98");
         settings
     }

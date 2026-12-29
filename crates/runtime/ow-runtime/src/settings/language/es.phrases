@@ -162,6 +162,24 @@ Pin in the map = Alfiler en el mapa
 Find a place = Buscar un lugar
 Photo mode = Modo foto
 The settings could not be kept: {} = No se pudieron guardar los ajustes: {}
+Colours easy to tell apart: {} = Colores fáciles de distinguir: {}
+No flashing lights: {} = Sin luces intermitentes: {}
+Gamepad and touch screen = Mando y pantalla táctil
+Speed of a world of your own: {}% = Velocidad de un mundo propio: {}%
+Settings: gamepad and touch screen = Ajustes: mando y pantalla táctil
+What the buttons do = Lo que hacen los botones
+Sticks at rest within: {}% of the way = Las palancas reposan hasta el {}% del recorrido
+Right stick moves you: {} = La palanca derecha te mueve: {}
+Touch buttons at the left: {} = Botones táctiles a la izquierda: {}
+Settings: buttons = Ajustes: botones
+Choose what to put on another button = Elige lo que quieres poner en otro botón
+More buttons = Más botones
+Put every button back = Devolver todos los botones
+{}: press the button for it, or Start for none = {}: pulsa el botón que quieras, o Start para ninguno
+Every button is back where it was = Todos los botones vuelven a su sitio
+Guard or brake = Cubrirse o frenar
+Strike or accelerate = Golpear o acelerar
+Radio, or what is offered = Radio, o lo que se ofrece
 
 ## The screen while playing
 Say: {} = Decir: {}
