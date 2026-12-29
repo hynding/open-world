@@ -27,6 +27,7 @@ mod fireball;
 mod flags;
 mod flames;
 mod flora;
+mod friends;
 mod glow;
 mod grunion;
 mod guide;

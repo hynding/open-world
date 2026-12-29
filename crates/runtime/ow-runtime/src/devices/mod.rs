@@ -88,6 +88,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether there are friends to play with, or can be.
+    pub(crate) friends: bool,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
@@ -103,6 +105,8 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// Whether there are friends to play with, or can be.
+    pub(crate) friends: bool,
     /// Who is not to be drawn.
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
@@ -148,6 +152,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                friends: false,
                 spelling: aside.spelling,
                 text_scale: 1.0,
             };
@@ -161,6 +166,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            friends: aside.friends,
             spelling: aside.spelling,
             text_scale: 1.0,
         }

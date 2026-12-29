@@ -294,3 +294,6 @@ core crate, and any exception to the engineering standards.
 | [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
 | [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
 | [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
+| [0500](0500-invitations.md) | Friends come in by an invitation of the player's own, and a session can be for the invited only |
+| [0501](0501-groups-know-where-each-other-is.md) | A group knows where its members are, shares marks and its own talk, and nobody else is told |
+| [0502](0502-a-cab-to-a-friend.md) | A cab takes a player to a friend, and those who come by invitation start beside theirs |

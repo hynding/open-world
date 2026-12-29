@@ -202,7 +202,12 @@ impl ClientContext<'_> {
         files.map(|files| files.poll()).unwrap_or_default()
     }
 
-    /// Says for this frame that the player is laying a challenge out.
+    /// Says for this frame whether there are friends to play with, or can be.
+    pub(crate) fn offer_friends(&mut self, offers: bool) {
+        self.aside.friends = offers;
+    }
+
+    /// Says for this frame that the player is laying out a challenge.
     pub(crate) fn show_making(&mut self) {
         self.aside.making = true;
     }

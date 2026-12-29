@@ -2,6 +2,7 @@
 
 use crate::{Client, ClientPorts, SaveKeeper, SaveNews, Server, ServerPorts};
 use ow_null::LoopbackNet;
+use ow_port_net::NetPort;
 use ow_port_platform::{FrameControl, FrameHandler};
 use ow_port_telemetry::Severity;
 use ow_session::SaveGame;
@@ -20,20 +21,35 @@ impl Simulation {
     /// in-process loopback connection. Whatever network adapters the two port
     /// sets carried are replaced.
     pub fn single_player(
+        server_ports: ServerPorts,
+        client_ports: ClientPorts,
+        tick_rate_hz: f64,
+    ) -> Self {
+        let mut simulation = Self::hosting(server_ports, client_ports, tick_rate_hz, |own| own);
+        if let Some(client) = &mut simulation.client {
+            client.set_can_wait(true);
+        }
+        simulation
+    }
+
+    /// A game its player lets others into: a server and a client in one process, as in
+    /// [`Simulation::single_player`]. `open` is given the server's end of the connection
+    /// between the two and gives back that end together with those by which others come
+    /// in. The world waits for nobody, as it is not one player's alone.
+    pub fn hosting(
         mut server_ports: ServerPorts,
         mut client_ports: ClientPorts,
         tick_rate_hz: f64,
+        open: impl FnOnce(Box<dyn NetPort>) -> Box<dyn NetPort>,
     ) -> Self {
         let (server_net, client_net) = LoopbackNet::pair();
-        server_ports.net = Box::new(server_net);
+        server_ports.net = open(Box::new(server_net));
         client_ports.net = Box::new(client_net);
         let server = Server::new(server_ports, tick_rate_hz);
         let fixed_step = FixedStep::new(server.clock().step_seconds());
-        let mut client = Client::new(client_ports);
-        client.set_can_wait(true);
         Self {
             server: Some(server),
-            client: Some(client),
+            client: Some(Client::new(client_ports)),
             fixed_step,
             saves: None,
         }

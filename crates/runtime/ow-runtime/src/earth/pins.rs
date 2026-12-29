@@ -69,7 +69,7 @@ pub struct Pins {
 }
 
 /// A distance in words.
-fn far(distance_m: f64) -> String {
+pub(super) fn far(distance_m: f64) -> String {
     if distance_m.round() < KILOMETRES_FROM_M {
         format!("{distance_m:.0} m")
     } else {
