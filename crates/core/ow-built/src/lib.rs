@@ -46,6 +46,7 @@ mod parking;
 mod piles;
 mod roof;
 mod room;
+mod ruin;
 mod shopfront;
 mod stock;
 mod street_sign;
@@ -107,6 +108,7 @@ pub use paint::{
 pub use parking::{PARKED_CAR_M, ParkingPlace, ParkingRoom, parking_places};
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use room::{home_places, room_places};
+pub use ruin::{FALLEN, clear_ruins, is_fallen};
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use stock::add_stock;
 pub use street_sign::{StreetSign, add_street_signs, street_signs};

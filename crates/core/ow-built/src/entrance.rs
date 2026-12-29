@@ -17,6 +17,7 @@ use crate::own_walls::add_own_walls;
 use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::room::DEEP_M;
+use crate::ruin::clear_ruins;
 use crate::tile::{Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, Roof};
 use crate::trim::{add_balconies, add_trims};
 use ow_geo::Geodetic;
@@ -300,6 +301,12 @@ fn wall_on(
 /// themselves already in `mesh` it gives what
 /// [`buildings_look_as`](crate::buildings_look_as) does.
 pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+    let from_index = mesh.indices.len();
+    add_on_walls(mesh, tile, lost_walls);
+    clear_ruins(mesh, from_index, tile, lost_walls);
+}
+
+fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }

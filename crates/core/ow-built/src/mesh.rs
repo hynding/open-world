@@ -15,6 +15,7 @@ use crate::paint::PAINT_FROM_LEVEL;
 use crate::piles::pile_is_lost;
 use crate::roof::{Wings, add_slopes};
 use crate::room::{Behind, DEEP_M};
+use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
@@ -1285,11 +1286,13 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
     let nothing = BTreeSet::new();
     let lost_walls = lost.0;
     add_buildings(&mut mesh, tile, all, lost, (&nothing, false), &has_pile);
+    let from_index = mesh.indices.len();
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
     add_billboards(&mut mesh, tile, false);
     mesh.bare_from_here();
+    clear_ruins(&mut mesh, from_index, tile, lost_walls);
     mesh
 }
 
@@ -1326,9 +1329,11 @@ pub fn add_buildings_part<'a>(
     let lost = (lost_walls, broken);
     add_buildings(mesh, tile, part_of, lost, (&steps, true), &has_pile);
     if part + 1 == BUILDING_PARTS {
+        let from_index = mesh.indices.len();
         add_pads(mesh, tile);
         add_ladders(mesh, tile);
         add_escalators(mesh, tile);
+        clear_ruins(mesh, from_index, tile, lost_walls);
         add_grounds(mesh, tile);
         mesh.bare_from_here();
     }
@@ -1395,6 +1400,11 @@ fn add_buildings<'a>(
             .filter(|place| place.building as usize == index)
             .collect();
         let lost = lost_walls(index as u32);
+        if is_fallen(lost) {
+            add_fallen(mesh, building, sees);
+            continue;
+        }
+        let from_index = mesh.indices.len();
         let has_pile = |pile| has_pile(index, pile);
         let now = Now {
             lost_walls: lost,
@@ -1409,6 +1419,7 @@ fn add_buildings<'a>(
             add_shop_steps(mesh, building, place);
         }
         add_shopfronts(mesh, building, &places, lost);
+        add_bays(mesh, from_index, building, lost, sees);
     }
 }
 

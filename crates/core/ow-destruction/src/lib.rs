@@ -22,6 +22,8 @@
 //! [`DigRules`] say how much a spade takes out of sand and earth.
 //! [`SlideRules`] say when rain brings steep banks down on the roads.
 //!
+//! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
+//!
 //! All of it is plain maths with no clock and no random source of its
 //! own.
 
@@ -38,11 +40,12 @@ mod impact;
 mod material;
 mod quake;
 mod slide;
+mod structure;
 
 pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
 pub use condition::{
-    Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FRONT_DOOR,
+    Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_LESS_DEEP, ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
@@ -59,3 +62,4 @@ pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,
 };
 pub use slide::SlideRules;
+pub use structure::{StructureRules, overborne};
