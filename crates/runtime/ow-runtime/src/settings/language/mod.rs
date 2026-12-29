@@ -7,7 +7,7 @@
 //! that a player reads too much rather than too little.
 
 use crate::play::text_width_px;
-use ow_port_ui::{PlacedWidget, Widget};
+use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::PlayerStatus;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 
 /// The phrases in Spanish.
 const SPANISH: &str = include_str!("es.phrases");
+/// The phrases in Arabic.
+const ARABIC: &str = include_str!("ar.phrases");
 /// What stands in a phrase for whatever is there.
 const GAP: &str = "{}";
 /// How deep a phrase inside a phrase is looked up.
@@ -36,17 +38,20 @@ pub enum Language {
     English,
     /// Spanish.
     Spanish,
+    /// Arabic.
+    Arabic,
 }
 
 impl Language {
     /// Every language, in the order they are offered.
-    pub const ALL: [Self; 2] = [Self::English, Self::Spanish];
+    pub const ALL: [Self; 3] = [Self::English, Self::Spanish, Self::Arabic];
 
     /// What the language calls itself.
     pub fn name(self) -> &'static str {
         match self {
             Self::English => "English",
             Self::Spanish => "Español",
+            Self::Arabic => "العربية",
         }
     }
 
@@ -55,7 +60,13 @@ impl Language {
         match self {
             Self::English => "en",
             Self::Spanish => "es",
+            Self::Arabic => "ar",
         }
+    }
+
+    /// Whether it is read from the right to the left, and the screen laid out that way.
+    pub fn is_from_the_right(self) -> bool {
+        self == Self::Arabic
     }
 
     /// The language with a tag such as "es" or "es-MX", if the game has it.
@@ -70,15 +81,18 @@ impl Language {
     pub(super) fn next(self) -> Self {
         match self {
             Self::English => Self::Spanish,
-            Self::Spanish => Self::English,
+            Self::Spanish => Self::Arabic,
+            Self::Arabic => Self::English,
         }
     }
 
     fn book(self) -> Option<&'static Phrasebook> {
-        static BOOK: OnceLock<Phrasebook> = OnceLock::new();
+        static BOOKS: [OnceLock<Phrasebook>; 2] = [const { OnceLock::new() }; 2];
+        let [spanish, arabic] = &BOOKS;
         match self {
             Self::English => None,
-            Self::Spanish => Some(BOOK.get_or_init(|| Phrasebook::read(SPANISH))),
+            Self::Spanish => Some(spanish.get_or_init(|| Phrasebook::read(SPANISH))),
+            Self::Arabic => Some(arabic.get_or_init(|| Phrasebook::read(ARABIC))),
         }
     }
 
@@ -168,7 +182,14 @@ impl Interpreter {
         }
         for placed in widgets {
             match &mut placed.widget {
-                Widget::Text { text, .. } => self.turn(text),
+                Widget::Text { text, size_px, .. } => {
+                    let was_px = text_width_px(text, *size_px);
+                    self.turn(text);
+                    // Those over the bars keep their middle.
+                    if placed.anchor == Anchor::BottomCenter {
+                        placed.offset_px[0] += (was_px - text_width_px(text, *size_px)) * 0.5;
+                    }
+                }
                 Widget::Button { label, .. } | Widget::Progress { label, .. } => self.turn(label),
                 _ => {}
             }

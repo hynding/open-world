@@ -5,13 +5,15 @@
 //! its hole. This module says how the ground lies there, what is in the way and how the wind
 //! blows, shows the ball and the club, and tells the player how they stand.
 
+mod party;
+
 use super::{PlayServer, Player, terrain_at};
 use crate::play::GroundTiles;
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_built::{GeoPoint, GolfGround, PavedKind, golf_grounds, golf_pin};
 use ow_character::Mode;
-use ow_entity::Entity;
-use ow_games::{Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, score_name};
+use ow_entity::{Entity, World};
+use ow_games::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, score_name};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::polygon::holds_point;
 use ow_math::{DVec3, Transform, Vec3};
@@ -64,6 +66,13 @@ pub struct GolfWatch {
     pub power: f64,
     /// The power that would send their ball to the flag.
     pub wants: f64,
+    /// How many parties of others play, how many strokes they have made and how many balls
+    /// they have holed.
+    pub parties: usize,
+    /// How many strokes others have made.
+    pub others: u32,
+    /// How many balls others have holed.
+    pub others_holed: u32,
 }
 
 /// A tee and the hole it leads to, at the height of the ellipsoid.
@@ -106,6 +115,9 @@ pub(super) struct Courses {
     holes: Vec<Hole>,
     rounds: BTreeMap<PeerId, Round>,
     cards: BTreeMap<PeerId, Card>,
+    /// The others who play, and which holes some have set out on, by the hour of the day.
+    parties: Vec<party::Party>,
+    begun: BTreeSet<(u64, u64)>,
     watch: GolfWatch,
 }
 
@@ -117,6 +129,8 @@ impl Courses {
             holes: Vec::new(),
             rounds: BTreeMap::new(),
             cards: BTreeMap::new(),
+            parties: Vec::new(),
+            begun: BTreeSet::new(),
             watch: GolfWatch::default(),
         }
     }
@@ -208,16 +222,25 @@ impl Round {
         let (ball, pin) = (self.golf.ball(), plan(&self.frame, self.pin));
         (pin.0 - ball[0], pin.1 - ball[1])
     }
+}
 
-    /// The power that sends the ball to the flag, in the still air on level ground.
-    fn wants(&self) -> f64 {
-        let club = self.golf.club();
-        let left_m = self.golf.left_m();
-        if club == ow_games::Club::Putter {
-            return ow_games::putt_power(left_m);
-        }
-        let reach_m = club.sends().0 * self.golf.turf().helps();
-        (left_m * CARRIES / reach_m.max(1.0)).min(1.0)
+/// The power that sends a ball to the flag, in still air on level ground.
+fn wants(golf: &Golf) -> f64 {
+    let club = golf.club();
+    let left_m = golf.left_m();
+    if club == Club::Putter {
+        return ow_games::putt_power(left_m);
+    }
+    let reach_m = club.sends().0 * golf.turf().helps();
+    (left_m * CARRIES / reach_m.max(1.0)).min(1.0)
+}
+
+/// Has a club held in some way.
+fn hold(world: &mut World, club: Entity, held: CarriedAt) {
+    if let Some(Appearance::Carried { at, .. }) = world.get_mut::<Appearance>(club)
+        && *at != held
+    {
+        *at = held;
     }
 }
 
@@ -325,7 +348,7 @@ impl PlayServer {
                 let marks: String = (0..POWER_MARKS)
                     .map(|mark| if mark < on { '#' } else { '-' })
                     .collect();
-                format!("Q strikes  [{marks}]")
+                format!("[{marks}]. Press Q to hit the ball")
             }
             GolfPhase::Moves => "The ball is on its way".to_owned(),
             GolfPhase::Lies | GolfPhase::Over => {
@@ -335,19 +358,19 @@ impl PlayServer {
                 let away_m = to_ball.0.hypot(to_ball.1);
                 if away_m > self.golf.rules.reach_m {
                     format!(
-                        "Your ball: {}, {}. E gives up the hole",
+                        "Your ball: {}, {}. Press E to give up the hole",
                         metres(away_m),
                         aside(to_ball, heading)
                     )
                 } else {
                     format!(
-                        "Par {}, stroke {}. The flag: {}, {}. {}, {:.0}% power. Q swings",
+                        "Par {}, stroke {}. The flag: {}, {}. {}, {:.0}% power. Press Q to swing",
                         golf.par(),
                         golf.strokes() + 1,
                         metres(golf.left_m()),
                         aside(round.to_pin(), heading),
                         capital(golf.club().name()),
-                        round.wants() * 100.0
+                        wants(&round.golf) * 100.0
                     )
                 }
             }
@@ -473,6 +496,8 @@ impl PlayServer {
         let mut watch = GolfWatch {
             strokes: self.golf.watch.strokes,
             holed: self.golf.watch.holed,
+            others: self.golf.watch.others,
+            others_holed: self.golf.watch.others_holed,
             ..GolfWatch::default()
         };
         let seconds = context.clock.simulated_seconds();
@@ -527,11 +552,7 @@ impl PlayServer {
                 GolfPhase::Swings(_) => CarriedAt::Hand,
                 _ => CarriedAt::Down,
             };
-            if let Some(Appearance::Carried { at, .. }) =
-                context.world.get_mut::<Appearance>(round.club)
-            {
-                *at = held;
-            }
+            hold(context.world, round.club, held);
             let ball_at = round.ball_at();
             let mut said = None;
             for event in events {
@@ -568,7 +589,7 @@ impl PlayServer {
                 watch.pin = Some(pin.to_ecef());
                 watch.lies = round.golf.phase() == GolfPhase::Lies;
                 watch.power = round.golf.power();
-                watch.wants = round.wants();
+                watch.wants = wants(&round.golf);
             }
             watch.playing += 1;
         }
@@ -579,7 +600,8 @@ impl PlayServer {
         let players = &self.players;
         self.golf.cards.retain(|peer, _| players.contains_key(peer));
         self.golf.watch = watch;
-        context.world.insert_resource(watch);
+        self.step_parties(dt, context);
+        context.world.insert_resource(self.golf.watch);
     }
 
     /// Looks through the built tiles that have come for parts of golf courses, and finds which

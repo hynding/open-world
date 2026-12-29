@@ -171,6 +171,13 @@ impl RunLayer {
         tell
     }
 
+    /// Forgets the attempt and what is watched, as the player leaves the world.
+    pub(super) fn leave(&mut self) {
+        self.runs = Runs::default();
+        self.seen = None;
+        self.has_keys = false;
+    }
+
     /// Whether the keys were for the player's runs in this frame.
     pub(super) fn has_keys(&self) -> bool {
         self.has_keys

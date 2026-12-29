@@ -22,6 +22,8 @@ const CLOUD_PUFFS: usize = 34;
 /// The colour of the fire at first and in the end, as linear red, green and blue.
 /// Brighter than 1 glows.
 const FIRE: ([f32; 3], [f32; 3]) = ([3.2, 1.5, 0.28], [0.95, 0.2, 0.02]);
+/// How bright the fire is for whoever sees no flashing lights, as a share of that.
+const CALM_SHARE: f32 = 0.12;
 /// How large the cloud gets, in metres, how fast it rises at first, in metres per
 /// second, how soon that slows, in seconds, and the share of the wind's speed it goes
 /// with.
@@ -70,12 +72,18 @@ impl Fireball {
     }
 
     /// It as it looks at a moment from `eye`, in metres east, up and south of its
-    /// middle, `lit` as a share of by day.
-    pub(crate) fn pieces(&self, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piece> {
+    /// middle, `lit` as a share of by day. Calm, it does not flash.
+    pub(crate) fn pieces(
+        &self,
+        eye: Vec3,
+        wind: Vec3,
+        seconds: f64,
+        (lit, calm): (f32, bool),
+    ) -> Vec<Piece> {
         let gone_s = (seconds - self.at_s).max(0.0) as f32;
         let mut pieces = self.cloud(eye, wind, gone_s, lit);
         pieces.extend(self.clods(eye, gone_s, lit));
-        pieces.extend(self.fire(eye, gone_s));
+        pieces.extend(self.fire(eye, gone_s, calm));
         pieces
     }
 
@@ -84,7 +92,7 @@ impl Fireball {
         SeededRng::new(self.at_s.to_bits() ^ self.middle.x.to_bits()).fork(part)
     }
 
-    fn fire(&self, eye: Vec3, gone_s: f32) -> Vec<Piece> {
+    fn fire(&self, eye: Vec3, gone_s: f32, calm: bool) -> Vec<Piece> {
         let age = gone_s / FIRE_S;
         if age >= 1.0 {
             return Vec::new();
@@ -101,8 +109,9 @@ impl Fireball {
                 + Vec3::Y * (FIRE_RISES_M_S * gone_s);
             // The outside of it has cooled first.
             let cooled = (age * (0.7 + 0.8 * out)).clamp(0.0, 1.0);
-            let [red, green, blue] =
-                [0, 1, 2].map(|part| FIRE.0[part] + (FIRE.1[part] - FIRE.0[part]) * cooled);
+            let bright = if calm { CALM_SHARE } else { 1.0 };
+            let [red, green, blue] = [0, 1, 2]
+                .map(|part| (FIRE.0[part] + (FIRE.1[part] - FIRE.0[part]) * cooled) * bright);
             let hides = 0.95 * (1.0 - age * age);
             let size = reach_m * (0.35 + 0.25 * share());
             puff(at, eye, size, [red, green, blue, hides], &mut share)
@@ -192,12 +201,14 @@ mod tests {
     fn the_fire_is_gone_in_a_moment_and_the_cloud_rises_and_thins() {
         let ball = Fireball::new(DVec3::X, USUAL_J, 10.0);
         let bright = |at_s: f64| {
-            let mesh = as_one(ball.pieces(EYE, Vec3::ZERO, at_s, 1.0));
+            let mesh = as_one(ball.pieces(EYE, Vec3::ZERO, at_s, (1.0, false)));
             mesh.colors.iter().filter(|color| color[0] > 0.8).count()
         };
         assert!(bright(10.05) > 50 && bright(11.5) == 0);
+        let calm = as_one(ball.pieces(EYE, Vec3::ZERO, 10.05, (1.0, true)));
+        assert!(calm.colors.iter().all(|color| color[0] < 0.8));
         let cloud = |at_s: f64| {
-            let mesh = as_one(ball.pieces(EYE, Vec3::ZERO, at_s, 1.0));
+            let mesh = as_one(ball.pieces(EYE, Vec3::ZERO, at_s, (1.0, false)));
             let high = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
             let hides = mesh.colors.iter().map(|color| color[3]).fold(0.0, f32::max);
             (high, hides)
@@ -211,7 +222,7 @@ mod tests {
     fn a_small_one_is_smaller_and_clods_come_down_again() {
         let wide = |energy_j: f32| {
             let ball = Fireball::new(DVec3::X, energy_j, 0.0);
-            as_one(ball.fire(EYE, 0.3))
+            as_one(ball.fire(EYE, 0.3, false))
                 .positions
                 .iter()
                 .map(|at| at[0])

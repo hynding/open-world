@@ -322,7 +322,7 @@ impl FlameLayer {
         ports: &mut ClientPorts,
         fires: &[Fire],
         eye: DVec3,
-        seconds: f64,
+        (seconds, calm): (f64, bool),
         weather: Option<&Weather>,
         sun_rad: f64,
     ) {
@@ -369,7 +369,7 @@ impl FlameLayer {
         }
         for ball in &self.fireballs {
             let from = seen_from(ball.middle, eye);
-            shown.push((ball.middle, ball.pieces(from, wind, seconds, light)));
+            shown.push((ball.middle, ball.pieces(from, wind, seconds, (light, calm))));
         }
         for (middle, pieces) in shown {
             let frame = LocalFrame::at(Geodetic::from_ecef(middle));
@@ -450,9 +450,9 @@ mod tests {
         let mut layer = FlameLayer::default();
         let fires: Vec<Fire> = (0..20).map(|number| fire(f64::from(number))).collect();
         let eye = fires[0].crown;
-        layer.update(&mut ports, &fires, eye, 1.0, None, 0.5);
+        layer.update(&mut ports, &fires, eye, (1.0, false), None, 0.5);
         assert_eq!(layer.drawn.len(), MOST_FIRES);
-        layer.update(&mut ports, &[], eye, 1.1, None, 0.5);
+        layer.update(&mut ports, &[], eye, (1.1, false), None, 0.5);
         assert!(layer.drawn.is_empty());
     }
 }

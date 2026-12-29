@@ -89,6 +89,12 @@ impl TileInbox {
         Some((found, output))
     }
 
+    /// Takes the answer to one request, if it has come.
+    pub(crate) fn take_tile(&mut self, request: TileRequestId) -> Option<TileResponse> {
+        let at = self.tiles.iter().position(|r| r.id == request)?;
+        Some(self.tiles.swap_remove(at))
+    }
+
     fn take_index(&mut self, request: TileRequestId) -> Option<IndexResponse> {
         let at = self.indexes.iter().position(|r| r.id == request)?;
         Some(self.indexes.swap_remove(at))
@@ -372,6 +378,21 @@ impl<C: TileContent> TileLayer<C> {
     /// The built tile with an address, shown or not.
     pub(crate) fn get(&self, id: TileId) -> Option<&C::Drawn> {
         self.held.get(&id).map(|held| &held.drawn)
+    }
+
+    /// Whether the finest tile the tileset has at a place is built, or it has none there.
+    pub(crate) fn has_finest_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        if self.index_failed {
+            return true;
+        }
+        let Some(index) = self.index() else {
+            return false;
+        };
+        let finest = (0..=index.max_level().unwrap_or(0))
+            .rev()
+            .map(|level| TileId::containing(level, latitude_rad, longitude_rad))
+            .find(|id| index.contains(*id));
+        finest.is_none_or(|id| self.held.contains_key(&id))
     }
 
     /// The finest level of any built tile.

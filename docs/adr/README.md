@@ -282,6 +282,10 @@ core crate, and any exception to the engineering standards.
 | [0325](0325-golf.md) | Golf is played on the map's courses, from the tee to the flag |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
+| [0460](0460-gamepad-buttons-and-sticks.md) | A player chooses what each gamepad button and stick does, and a touch screen can be left-handed |
+| [0461](0461-a-world-of-ones-own-goes-slower.md) | A world of a player's own can go at half to all of the usual speed; what times a person uses real seconds |
+| [0462](0462-easy-colours-and-calm-lights.md) | Colours that nobody confuses, and lights that do not flash |
+| [0463](0463-languages-read-from-the-right.md) | In a language read from the right the screen is a mirror of the usual; Arabic is the first |
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
 | [0421](0421-windows-of-houses-and-offices-break.md) | Shots and blasts break the windows of houses and offices |
 | [0422](0422-houses-on-steep-ground-open.md) | Houses on steep ground open, with more steps and less deep rooms |
@@ -298,3 +302,8 @@ core crate, and any exception to the engineering standards.
 | [0531](0531-what-the-tide-leaves.md) | The tide leaves kelp, wood and shells in a line |
 | [0532](0532-foam-on-the-sea.md) | The sea has whitecaps in a wind, foam in the shallows, and is clear where it is shallow |
 | [0533](0533-bluffs-of-layered-earth.md) | Steep ground is drawn as layers of rock and earth with gullies |
+| [0470](0470-the-globe-is-held-by-the-pointer.md) | The pointer holds the ground it is put on |
+| [0471](0471-flights-rise-and-come-down.md) | A flight to a place rises, crosses and comes down as one move |
+| [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
+| [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
+| [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |

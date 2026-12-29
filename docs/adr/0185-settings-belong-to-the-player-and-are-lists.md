@@ -33,5 +33,5 @@ captions could only be given on the command line, and keys not at all.
 ## Consequences
 
 - A new setting needs a field, a line in the text and a line in a list.
-- Buttons of a gamepad cannot be moved, and there are no presets to share.
+- Buttons of a gamepad could not be moved (since 0460 they can), and there are no presets to share.
 - Menus are not read aloud, and text does not grow in the names on the map.
