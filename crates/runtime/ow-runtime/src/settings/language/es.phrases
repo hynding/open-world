@@ -1324,3 +1324,7 @@ your downloads = tus descargas
 None of the files in {} can be read = Ninguno de los archivos de {} se puede leer
 Vehicle, size, medals and name = Vehículo, tamaño, medallas y nombre
 How it is played, and what it is called = Cómo se juega y cómo se llama
+
+## Mods, whose own words stay as whoever wrote them
+Mods in this world: {} = Mods de este mundo: {}
+Press {} to {} = Pulsa {} para {}
