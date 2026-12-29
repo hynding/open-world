@@ -479,6 +479,9 @@ impl PlayServer {
         let on_foot = player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()
+            && player.seat.is_none()
+            && player.berth.is_none()
+            && player.surf.is_none()
             && !player.is_carried()
             && !player.composure.is_down();
         on_foot

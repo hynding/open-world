@@ -3,6 +3,7 @@
 //! timid who runs from trouble goes in as well, and stays until it is over.
 
 use super::buskers::{Music, is_in_building, is_on_road, number_of};
+use super::doings::{HIDES, SHOPS};
 use super::treats::Bought;
 use super::{KEEPER_DEPTHS_M, Person, ShopUnit, Stretch, Town, apart, offset};
 use crate::play::GroundTiles;
@@ -314,6 +315,8 @@ impl Town {
                 }));
                 self.daily_watch.went_in += u32::from(!hides);
                 self.daily_watch.hid += u32::from(hides);
+                let what = if hides { HIDES } else { SHOPS };
+                self.begun.push((what, before));
                 break;
             }
         }

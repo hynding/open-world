@@ -454,6 +454,10 @@ pub(super) struct Town {
     /// What people do on the street besides walking along it.
     pub(super) daily: DailyRules,
     daily_watch: DailyWatch,
+    /// What people have begun to do since the last look, and where.
+    begun: Vec<(&'static str, Geodetic)>,
+    /// What the log has been told of.
+    told_of: Vec<&'static str>,
     /// The houses there are, by tile, and how many times it was seen to who comes out of one.
     doors: BTreeMap<TileId, Vec<homes::House>>,
     looks: u64,
@@ -668,6 +672,8 @@ impl Town {
             street_watch: StreetWatch::default(),
             daily,
             daily_watch: DailyWatch::default(),
+            begun: Vec::new(),
+            told_of: Vec::new(),
             doors: BTreeMap::new(),
             looks: 0,
             sights: Vec::new(),

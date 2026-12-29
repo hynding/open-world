@@ -2,6 +2,7 @@
 //! What one of two who talk has seen, and who did it, the other one knows afterwards.
 
 use super::buskers::{Music, is_in_building, is_on_road};
+use super::doings::TALK;
 use super::riders::nearest_path;
 use super::visits::is_clear_way;
 use super::{Person, Stretch, Town, apart, is_by_a_car, offset};
@@ -306,6 +307,7 @@ impl Town {
                 }
             }
             self.daily_watch.chats += 1;
+            self.begun.push((TALK, a_at));
         }
     }
 

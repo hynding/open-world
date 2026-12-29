@@ -33,6 +33,13 @@ const OUT_SALT: u64 = 0x646f_6f72;
 /// The hour from which whoever is on the way between home and work goes home.
 const HOMEWARD_FROM_HOUR: f64 = 13.0;
 
+/// What the log says when somebody first does each of these things.
+pub(super) const SHOPS: &str = "somebody goes into a shop";
+pub(super) const HIDES: &str = "somebody runs into a shop to hide";
+pub(super) const TALK: &str = "two people stop to talk";
+const SETS_OUT: &str = "somebody comes out of their house";
+const COMES_HOME: &str = "somebody comes home";
+
 /// What people do in their days, for checks and tools.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DailyWatch {
@@ -145,6 +152,7 @@ impl Town {
                 person.home = Some(home.in_the_street());
                 person.music = Some(Music::Leaves);
                 self.daily_watch.came_home += 1;
+                self.begun.push((COMES_HOME, home.gate()));
             }
         }
         self.looks += 1;
@@ -178,6 +186,7 @@ impl Town {
         person.music = Some(Music::SetsOut);
         self.people.push(person);
         self.daily_watch.set_out += 1;
+        self.begun.push((SETS_OUT, home.gate()));
     }
 
     /// Counts for checks and tools what people do now.
@@ -203,7 +212,6 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let busy = self.talked_to();
-        let before = self.town.daily_watch;
         let outdoor_share = self.weather.outdoor_share();
         self.town.look_for_homes(
             (dt, hour, outdoor_share),
@@ -217,34 +225,20 @@ impl PlayServer {
         self.town.find_room_beside(&self.ground);
         self.meet_players(&busy, context.clock.simulated_seconds());
         self.town.note_doings();
-        let now = self.town.daily_watch;
-        for (is_first, line) in [
-            (
-                before.went_in == 0 && now.went_in > 0,
-                "somebody goes into a shop",
-            ),
-            (
-                before.hid == 0 && now.hid > 0,
-                "somebody runs into a shop to hide",
-            ),
-            (
-                before.chats == 0 && now.chats > 0,
-                "two people stop to talk",
-            ),
-            (
-                before.set_out == 0 && now.set_out > 0,
-                "somebody comes out of their house",
-            ),
-            (
-                before.came_home == 0 && now.came_home > 0,
-                "somebody comes home",
-            ),
-        ] {
-            if is_first {
-                context.ports.telemetry.log(Severity::Info, "play", line);
+        for (what, at) in std::mem::take(&mut self.town.begun) {
+            // Once for each is enough to say that they do.
+            if self.town.told_of.contains(&what) {
+                continue;
             }
+            self.town.told_of.push(what);
+            let line = format!(
+                "{what}, at {:.5}, {:.5}",
+                at.latitude_deg(),
+                at.longitude_deg()
+            );
+            context.ports.telemetry.log(Severity::Info, "play", &line);
         }
-        context.world.insert_resource(now);
+        context.world.insert_resource(self.town.daily_watch);
     }
 
     /// Whom players talk to.
