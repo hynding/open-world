@@ -19,5 +19,6 @@ It has a stand-in of its own, and a sound of its own for its fan and brushes.
 ## Consequences
 
 - `check_collection` watches one sweep a street, and sees that none comes on another day.
-- Cars parked at the kerb stay there on the day of sweeping, and it goes past them.
+- Nobody parks along a street in the hours it is swept. Cars leave before and come back after,
+  while no player is within 70 m of them, so that nobody sees them vanish.
 - Its brushes do not turn, and the road looks the same behind it.

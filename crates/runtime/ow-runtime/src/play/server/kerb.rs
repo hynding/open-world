@@ -41,6 +41,9 @@ const SOLID_BEYOND_M: f64 = 60.0;
 const ROOM_FROM_CARS_M: f64 = 6.0;
 /// A place this near a player is left empty for the session, in metres.
 const ROOM_FROM_PLAYERS_M: f64 = 3.5;
+/// Cars this far from every player leave a street that is to be swept and come back to it
+/// afterwards, in metres: nobody sees them go.
+const UNSEEN_FROM_M: f64 = 70.0;
 /// The most cars from the kerb that are awake because they were run into.
 /// Past that, one that is run into stands like a wall.
 const MOST_AWAKE: usize = 16;
@@ -129,6 +132,8 @@ pub(super) struct Kerb {
     out: BTreeMap<PlaceKey, Out>,
     /// The places whose cars have gone.
     empty: BTreeSet<PlaceKey>,
+    /// The places whose cars are elsewhere because the street is swept, or just was.
+    swept: BTreeSet<PlaceKey>,
     awake: Vec<Awake>,
     ticks: u64,
     taken: u32,
@@ -191,6 +196,7 @@ impl PlayServer {
         let share = self.traffic.rules.parked_share.clamp(0.0, 1.0);
         let held: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
         self.kerb.kept.retain(|tile, _| held.contains(tile));
+        self.kerb.swept.retain(|(tile, _)| held.contains(tile));
         // One new tile at a time: there are hundreds of places to a tile.
         if let Some((tile, worked)) = self
             .ground
@@ -262,8 +268,12 @@ impl PlayServer {
         let physics = &mut *context.ports.physics;
         let world = &mut *context.world;
         let kept = &self.kerb.kept;
+        let traffic = &self.traffic;
         self.kerb.out.retain(|(tile, number), car| {
-            let stays = nearest(&watchers, car.at) <= IN_BEYOND_M
+            let away = nearest(&watchers, car.at);
+            let leaves = away > UNSEEN_FROM_M && traffic.is_swept_now(*tile, car.at);
+            let stays = away <= IN_BEYOND_M
+                && !leaves
                 && nearest(&trucks, car.at) > CLEAR_OF_CARS_M
                 && kept
                     .get(tile)
@@ -293,6 +303,17 @@ impl PlayServer {
                     && nearest(&trucks, kept.at) > CLEAR_OF_CARS_M
             })
             .collect();
+        let swept = &mut self.kerb.swept;
+        wanted.retain(|(away, key, kept)| {
+            if traffic.is_swept_now(key.0, kept.at) {
+                swept.insert(*key);
+                return false;
+            }
+            if *away > UNSEEN_FROM_M {
+                swept.remove(key);
+            }
+            !swept.contains(key)
+        });
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
         // A place someone is standing in, as after a load, has no car today.
         let stood_in: Vec<PlaceKey> = wanted
