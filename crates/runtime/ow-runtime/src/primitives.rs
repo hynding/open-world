@@ -6,6 +6,7 @@ use crate::body::{
 };
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
@@ -959,6 +960,8 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
+        StandIn::CleaningRopes => push_ropes(&mut mesh, size, floor),
+        StandIn::CleaningPlatform => push_platform(&mut mesh, floor, color),
         StandIn::Sweeper => crate::sweeper_mesh::push_sweeper(&mut mesh, size, floor, color),
         StandIn::GarbageTruck => push_garbage_truck(&mut mesh, size, floor, color, Arm::In),
         StandIn::GarbageTruckReaching => {

@@ -268,3 +268,4 @@ core crate, and any exception to the engineering standards.
 | [0311](0311-boards-in-the-wind-and-ships.md) | Windsurfers and kitesurfers come out with the wind, and ships go far out by day and night |
 | [0312](0312-coin-telescopes.md) | For a dollar a player looks through a telescope on the pier or the bluff |
 | [0313](0313-street-sweepers.md) | Once a week a sweeper goes along the kerb of every street with houses |
+| [0314](0314-window-cleaners.md) | On working days somebody cleans the windows of a quarter of the tall buildings |

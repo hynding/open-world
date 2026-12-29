@@ -100,6 +100,7 @@ mod warmth;
 mod water_mains;
 pub(crate) mod weather;
 mod wildlife;
+mod window_cleaners;
 
 pub use bench::BenchWatch;
 pub use blast::BlastWatch;
@@ -157,6 +158,7 @@ pub use water_mains::BurstMain;
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
 pub use wildlife::WildlifeWatch;
+pub use window_cleaners::WindowCleanerWatch;
 
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
@@ -974,6 +976,7 @@ pub struct PlayServer {
     /// The boats out at sea that are solid.
     hulls: voyages::Hulls,
     telescopes: telescopes::Telescopes,
+    window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
     rescues: rescue::Rescues,
     pets: pet::Pets,
@@ -1340,6 +1343,7 @@ impl PlayServer {
             haulouts: haulout::Haulouts::new(haulout_rules),
             hulls: voyages::Hulls::default(),
             telescopes: telescopes::Telescopes::default(),
+            window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
             rescues: rescue::Rescues::new(rescue_rules),
             trams: trams::Trams::new(tram_rules),
@@ -3656,6 +3660,7 @@ impl ServerModule for PlayServer {
             self.step_rides(&inputs, dt, context);
             self.step_benches(&inputs, dt, context);
             self.step_telescopes(&inputs, dt, context);
+            self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
             self.step_trains(dt, context);

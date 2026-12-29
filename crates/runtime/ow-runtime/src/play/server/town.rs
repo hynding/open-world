@@ -430,7 +430,7 @@ pub(super) struct Town {
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
-    street: StreetRules,
+    pub(super) street: StreetRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
     /// What has happened that people stop to look at.

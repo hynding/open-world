@@ -43,7 +43,7 @@ pub use server::{
     RunWatch, ScooterWatch, Seek, Shake, SlideWatch, Slip, SnakeWatch, SportWatch, Stable,
     StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, TakeIll, TelescopeWatch, ThicketWatch,
     TimeRules, TrafficWatch, TrainWatch, TramWatch, TsunamiWave, VolleyWatch, VoyageWatch,
-    WheelWatch, WildlifeWatch, WorksWatch,
+    WheelWatch, WildlifeWatch, WindowCleanerWatch, WorksWatch,
 };
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

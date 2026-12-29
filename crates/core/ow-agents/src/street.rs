@@ -106,6 +106,23 @@ rule_struct! {
         mail_house_s: 24.0,
         /// How long whoever brings it stands at the door or the letter box, in seconds.
         mail_stands_s: 3.5,
+        /// 1 has the windows of tall buildings cleaned from platforms; 0 has none.
+        window_cleaners: 1.0,
+        /// How many days a week they work: Monday first, and Sunday last.
+        cleaners_days_a_week: 5.0,
+        /// The hour of the day from which they are at work.
+        cleaners_from_hour: 7.5,
+        /// The hour of the day at which they are done.
+        cleaners_until_hour: 16.5,
+        /// They work while at least this share of those who would be out are not kept in by
+        /// the weather, from 0 to 1.
+        cleaners_weather: 0.7,
+        /// The share of the tall buildings that are cleaned on a day, from 0 to 1.
+        cleaners_share: 0.25,
+        /// How long they take over a storey, in seconds.
+        cleaners_storey_s: 28.0,
+        /// How long their platform takes from one storey to the next, in seconds.
+        cleaners_moves_s: 11.0,
         /// 1 has concerts held in the streets that have markets; 0 has none.
         concerts: 1.0,
         /// How many days a week they are held: Thursday first, then Friday,
@@ -184,6 +201,10 @@ const OUT_SALT: u64 = 0x6f75_7421;
 const MARKET_DAYS: [f64; 7] = [4.0, 3.0, 0.0, 2.0, 6.0, 5.0, 1.0];
 /// The same for the days of yard sales.
 const YARD_SALE_DAYS: [f64; 7] = [3.0, 2.0, 0.0, 1.0, 6.0, 5.0, 4.0];
+/// The same for working days.
+const WORKING_DAYS: [f64; 7] = [3.0, 4.0, 5.0, 6.0, 0.0, 1.0, 2.0];
+/// Mixed into the number of a building for how far those are who clean it.
+const BEGUN_SALT: u64 = 0x0062_6567_756e;
 /// The same for the days mail comes.
 const MAIL_DAYS: [f64; 7] = [3.0, 4.0, 5.0, 6.0, 0.0, 1.0, 2.0];
 /// Mixed into the number of a house for the days it has a yard sale.
@@ -284,6 +305,41 @@ impl StreetRules {
         comes.then(|| (passed_s / self.mail_house_s.max(1.0)).max(0.0) as u64)
     }
 
+    /// Whether the windows of tall buildings are cleaned at a moment of local time, given as in
+    /// [`Self::turn`].
+    pub fn windows_are_cleaned(&self, local_hours: f64, outdoor_share: f64) -> bool {
+        self.window_cleaners >= 0.5
+            && is_one_of_the_days(local_hours, &WORKING_DAYS, self.cleaners_days_a_week)
+            && (self.cleaners_from_hour..self.cleaners_until_hour)
+                .contains(&local_hours.rem_euclid(24.0))
+            && outdoor_share >= self.cleaners_weather
+    }
+
+    /// Whether the building of a number has its windows cleaned on a day.
+    pub fn cleans(&self, building: u64, day: u64) -> bool {
+        SeededRng::new(building).fork(day).next_f64() < self.cleaners_share
+    }
+
+    /// Before which of so many storeys those are who clean the building of a number, after so
+    /// many seconds of play, counted from the lowest as 0. Between two storeys it is a part.
+    /// They go down from the highest and up again.
+    pub fn cleaners_storey(&self, seconds: f64, building: u64, storeys: u32) -> f64 {
+        let highest = f64::from(storeys.saturating_sub(1));
+        if highest < 1.0 {
+            return 0.0;
+        }
+        let (stands_s, moves_s) = (
+            self.cleaners_storey_s.max(0.0),
+            self.cleaners_moves_s.max(0.1),
+        );
+        let step_s = stands_s + moves_s;
+        let begun_s = SeededRng::new(building ^ BEGUN_SALT).next_f64() * highest * 2.0 * step_s;
+        let steps = (seconds + begun_s) / step_s;
+        let moved = ((steps.fract() * step_s - stands_s) / moves_s).max(0.0);
+        let gone = (steps.floor() + moved).rem_euclid(highest * 2.0);
+        (gone - highest).abs()
+    }
+
     /// Whether concerts are held at a moment of local time, given as in
     /// [`Self::turn`].
     pub fn concert_is_held(&self, local_hours: f64, outdoor_share: f64) -> bool {
@@ -365,6 +421,29 @@ impl StreetRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_cleaners_go_down_a_building_and_up_again() {
+        let rules = StreetRules::default();
+        // The second day from 1 January 1970 was a Friday, the third a Saturday.
+        assert!(rules.windows_are_cleaned(24.0 + 10.0, 1.0));
+        assert!(!rules.windows_are_cleaned(48.0 + 10.0, 1.0));
+        assert!(!rules.windows_are_cleaned(24.0 + 20.0, 1.0));
+        assert!(!rules.windows_are_cleaned(24.0 + 10.0, 0.2), "in a storm");
+        let step_s = rules.cleaners_storey_s + rules.cleaners_moves_s;
+        let at: Vec<f64> = (0..=2_000)
+            .map(|step| rules.cleaners_storey(f64::from(step) * 0.5, 7, 6))
+            .collect();
+        assert!(at.iter().all(|storey| (0.0..=5.0).contains(storey)));
+        assert!(at.contains(&0.0) && at.contains(&5.0));
+        let most = 0.5 / rules.cleaners_moves_s + 1e-6;
+        assert!(at.windows(2).all(|two| (two[1] - two[0]).abs() <= most));
+        let round_s = step_s * 10.0;
+        let again = rules.cleaners_storey(round_s, 7, 6) - rules.cleaners_storey(0.0, 7, 6);
+        assert!(again.abs() < 1e-6, "{again}");
+        let share = (0..1_000).filter(|day| rules.cleans(3, *day)).count();
+        assert!((200..300).contains(&share), "{share}");
+    }
 
     #[test]
     fn mail_comes_from_monday_to_saturday_in_all_but_the_worst_weather() {

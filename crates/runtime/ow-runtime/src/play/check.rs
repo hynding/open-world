@@ -147,6 +147,8 @@ mod warmth;
 mod water_main;
 mod waves;
 mod wheel;
+#[cfg(test)]
+mod window_cleaners;
 mod works;
 mod yard_sale;
 
@@ -529,6 +531,8 @@ pub(super) struct Coast {
     bus_road: bool,
     /// Whether houses stand along a street north of the start.
     homes: bool,
+    /// How far north of the start the middle of a tall building of offices is, in metres.
+    offices_north_m: Option<f64>,
     /// Whether the ground where the first car stands is paved, and north of it.
     driveway: bool,
     /// Where a bench stands, in metres east and north of the start, if one
@@ -640,6 +644,7 @@ impl Coast {
             grounds: Vec::new(),
             bus_road: false,
             homes: false,
+            offices_north_m: None,
             driveway: false,
             bench_at_m: None,
             drinks_at_m: None,
@@ -1415,6 +1420,16 @@ impl Coast {
                 let homes = collection::HOMES_EAST_M
                     .map(|east_m| self.block(east_m, collection::HOMES_NORTH_M));
                 things.buildings.extend(homes);
+            }
+            if let Some(north_m) = self.offices_north_m
+                && id
+                    == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+            {
+                things.buildings.push(Building {
+                    height_m: TOWER_HIGH_M,
+                    purpose: ow_built::Purpose::Office,
+                    ..self.block(0.0, north_m)
+                });
             }
             if self.town {
                 let shop_at = self.place(SHOP_EAST_M, SHOP_NORTH_M);
