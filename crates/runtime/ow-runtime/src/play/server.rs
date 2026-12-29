@@ -31,6 +31,7 @@ mod blast;
 mod breach;
 mod brigade;
 mod bucket;
+mod challenges;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -92,6 +93,7 @@ mod trams;
 pub(crate) use traffic::{road_marks, round_of_tile};
 mod dig;
 mod gas;
+mod golf;
 mod laps;
 mod sport;
 mod telescopes;
@@ -117,6 +119,7 @@ pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use gas::{GasWatch, LeakGas};
+pub use golf::GolfWatch;
 pub use haul::HaulWatch;
 pub use haulout::HauloutWatch;
 pub use horses::{HorseWatch, Stable};
@@ -492,6 +495,13 @@ struct Player {
     /// Speed over the ground, in metres per second.
     speed_m_s: f32,
     runner: Runner,
+    /// The challenge they began themselves, if the runner's is one.
+    chosen: Option<challenges::Chosen>,
+    /// How far above the ground they are put when they are put somewhere, in metres, where
+    /// what they follow begins in the sky.
+    aloft_m: Option<f64>,
+    /// The second of play from which they may ask about challenges again.
+    asks_from_s: f64,
     use_presses: u32,
     /// Whether anything has come from them: how often they had pressed each key by then is
     /// what is counted on from, as they may have come from another server.
@@ -1028,6 +1038,7 @@ pub struct PlayServer {
     trains: trains::Trains,
     courts: volley::Courts,
     sports: sport::Sports,
+    golf: golf::Courses,
     laps: laps::Laps,
     /// The boats on the berths of harbours.
     berths: berths::Berths,
@@ -1083,6 +1094,8 @@ pub struct PlayServer {
     script: script::ScenarioScript,
     /// What the scenario has put into the world.
     stage: stage::Stage,
+    /// What is kept about the challenges players begin themselves.
+    challenges: challenges::Challenges,
     /// What tells this scenario by these rules from any other.
     course: u32,
     playback: Option<replay::Playback>,
@@ -1225,6 +1238,7 @@ impl PlayServer {
         let mut train_rules = ow_assembly::TrainRules::default();
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
+        let mut golf_rules = ow_games::GolfRules::default();
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
@@ -1307,6 +1321,7 @@ impl PlayServer {
             .and_then(|()| train_rules.apply(&rules))
             .and_then(|()| volley_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
+            .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
@@ -1421,6 +1436,7 @@ impl PlayServer {
             trains,
             courts,
             sports,
+            golf: golf::Courses::new(golf_rules),
             laps,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
@@ -1454,6 +1470,7 @@ impl PlayServer {
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
             stage: stage::Stage::new(&config_at_start.scenario.props),
+            challenges: challenges::Challenges::default(),
             course: stage::course_of(&config_at_start),
             playback: None,
             config_at_start,
@@ -1527,6 +1544,7 @@ impl PlayServer {
             self.courts.rules.rule_set(),
             self.sports.tennis.rule_set(),
             self.sports.basketball.rule_set(),
+            self.golf.rules.rule_set(),
             self.laps.rules.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -1879,6 +1897,9 @@ impl PlayServer {
                 climb_m_s: 0.0,
                 speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
+                chosen: None,
+                aloft_m: self.config.aloft_m,
+                asks_from_s: 0.0,
                 use_presses: 0,
                 is_heard: false,
                 footsteps: 0,
@@ -1948,6 +1969,7 @@ impl PlayServer {
         if let Some(ragdoll) = player.ragdoll.take() {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
+        self.leave_props(peer);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -2653,7 +2675,10 @@ impl PlayServer {
         }
         if !in_a_car
             && !car_in_reach
-            && (self.join_court(peer, context) || self.join_sport(peer, context))
+            && (self.join_court(peer, context)
+                || self.join_sport(peer, context)
+                || self.leave_golf(peer, context)
+                || self.join_golf(peer, context))
         {
             return;
         }
@@ -2887,7 +2912,8 @@ impl PlayServer {
         if player.berth.is_some() {
             return self.train_prompt(player, seconds).unwrap_or_default();
         }
-        if let Some(prompt) = self.game_prompt(peer).or_else(|| self.sport_prompt(peer)) {
+        let in_a_game = self.game_prompt(peer).or_else(|| self.sport_prompt(peer));
+        if let Some(prompt) = in_a_game {
             return prompt;
         }
         let here = player.place.to_ecef();
@@ -2915,6 +2941,8 @@ impl PlayServer {
                 .or_else(|| self.pet_prompt(player.place, Some(peer)))
                 .or_else(|| self.court_prompt(player))
                 .or_else(|| self.sport_offer(player))
+                .or_else(|| self.golf_prompt(player, peer))
+                .or_else(|| self.golf_offer(player))
                 .or_else(|| self.telescope_prompt(player))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -3102,7 +3130,7 @@ impl PlayServer {
                         };
                         // Out at sea that is the water, and not the ground under it.
                         player.place.height_m = top.max(sea_level - rules.swim_depth_m);
-                        if let Some(aloft) = self.config.aloft_m.filter(|aloft| *aloft > 0.0) {
+                        if let Some(aloft) = player.aloft_m.filter(|aloft| *aloft > 0.0) {
                             player.place.height_m = top + aloft;
                             player.character.mode = Mode::Falling;
                             player.character.velocity.y = -(FREEFALL_START_M_S);
@@ -3194,7 +3222,7 @@ impl PlayServer {
                         player.sprinting = false;
                     } else {
                         let report = player.character.step(dt, &intent, &rules, &around);
-                        around.nudge(&mut player.character.position, &nudging, dt);
+                        around.nudge(&mut player.character.position, &nudging, others(), dt);
                         // A hard landing on the ground that is survived
                         // knocks the player down.
                         if let Some(landed_m_s) = report.landed_m_s
@@ -3298,7 +3326,11 @@ impl PlayServer {
                     } else if player.holds.is_some() || player.lifts.is_some() {
                         StandIn::Guarding
                     } else {
-                        player.fighter.figure(&strike)
+                        if self.golf.is_striking(peer) {
+                            StandIn::Striking
+                        } else {
+                            player.fighter.figure(&strike)
+                        }
                     };
                     *color = self.color_of(player, seconds);
                 }
@@ -3572,6 +3604,7 @@ impl ServerModule for PlayServer {
                 self.join(*peer, context);
             }
         }
+        self.step_challenges(context);
         self.step_weather(context);
         self.step_tide(context.clock.simulated_seconds());
         self.step_grunion(context);
@@ -3586,6 +3619,7 @@ impl ServerModule for PlayServer {
         places.extend(self.car_spots());
         places.extend(self.crafts.iter().map(|unit| unit.place));
         places.extend(self.stage.awaited());
+        places.extend(self.golf.awaited());
         // And around the neighbours' players who can see over the edge:
         // what goes about on this side of it is put out for them too.
         places.extend(self.viewers.iter().copied());
@@ -3714,6 +3748,7 @@ impl ServerModule for PlayServer {
                 if free
                     && !self.hit_ball(peer)
                     && !self.play_ball(peer)
+                    && !self.swing_club(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
@@ -3776,6 +3811,7 @@ impl ServerModule for PlayServer {
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
             self.step_sports(&inputs, dt, context);
+            self.step_golf(&inputs, dt, context);
             self.step_laps(dt, context);
             self.step_berths(context);
             self.step_quake(context);

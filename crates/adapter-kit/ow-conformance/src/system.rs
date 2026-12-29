@@ -4,10 +4,64 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must, poll_until};
 use ow_math::DVec3;
 use ow_port_dialogue::{DialoguePort, DialogueRequest};
 use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
-use ow_port_platform::{PlatformPort, Rumble};
+use ow_port_platform::{FileError, FilePort, PlatformPort, Rumble};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptHost, ScriptPort, ScriptValue};
 use ow_port_task::{Errand, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
+
+/// Checks a [`FilePort`], which has no files of its own in it yet.
+pub fn check_files(port: &mut dyn FilePort) -> Report {
+    let mut report = Report::new("files");
+    const ENDING: &str = ".check";
+
+    report.check("a file is given, and the player told where it is", || {
+        for bytes in [&b"one"[..], &b"two"[..]] {
+            let place = port
+                .give("a-1_b.check", bytes)
+                .map_err(|error| error.to_string())?;
+            ensure(!place.is_empty(), || "the place has no words".to_owned())?;
+        }
+        Ok(())
+    });
+
+    report.check("a name that leads elsewhere is refused", || {
+        for name in [
+            "",
+            "..",
+            "../up.check",
+            "a/b.check",
+            "a\\b.check",
+            "c:d.check",
+        ] {
+            let given = port.give(name, b"no");
+            ensure(matches!(given, Err(FileError::BadName(_))), || {
+                format!("{name:?} was given: {given:?}")
+            })?;
+        }
+        Ok(())
+    });
+
+    report.check("only what was asked for comes, and once", || {
+        port.give("other.txt", b"other")
+            .map_err(|error| error.to_string())?;
+        ensure(port.poll().is_empty(), || {
+            "files came that nobody asked for".to_owned()
+        })?;
+        port.ask(ENDING).map_err(|error| error.to_string())?;
+        // Whoever has to choose has not chosen yet; what is there of itself comes at once.
+        for file in port.poll() {
+            ensure(file.name == "a-1_b.check", || {
+                format!("{:?} came", file.name)
+            })?;
+            ensure(file.bytes == b"two", || {
+                "the file is not the one given last".to_owned()
+            })?;
+        }
+        ensure(port.poll().is_empty(), || "a file came twice".to_owned())
+    });
+
+    report
+}
 
 /// Runs the platform checks against a freshly made adapter.
 pub fn check_platform(port: &mut dyn PlatformPort) -> Report {

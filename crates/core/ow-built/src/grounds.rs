@@ -227,7 +227,7 @@ impl Marks {
 
 /// The middle of a ground along the ways its longest side and the way to the left of it run,
 /// and how far it reaches to each side of that, in metres.
-fn reach_of(laid: &Laid<'_>) -> (Plan, Plan) {
+pub(crate) fn reach_of(laid: &Laid<'_>) -> (Plan, Plan) {
     let (low, high) = laid.reach(laid.along);
     let (right, left) = laid.reach(left_of(laid.along));
     let middle = ((low + high) * 0.5, (right + left) * 0.5);
@@ -995,6 +995,10 @@ fn put_up(laid: &Laid<'_>, kit_at: &mut KitAt<'_>) {
             if laid.outline.holds(middle) {
                 kit_at(middle, laid.along, &mut |kit| {
                     kit.post((0.0, 0.0), 2.2, 0.03, PAINTED_WHITE);
+                    // The hole it stands in, which is not cut into the ground.
+                    let over_m = ON_GRASS_M + 0.012;
+                    let hole = [(0.11, 0.0), (0.0, 0.11), (-0.11, 0.0), (0.0, -0.11)];
+                    kit.sheet(hole.map(|(x, y)| (x, y, over_m)), NET);
                     let flag = [
                         (0.0, 0.0, 2.15),
                         (0.0, 0.45, 2.05),

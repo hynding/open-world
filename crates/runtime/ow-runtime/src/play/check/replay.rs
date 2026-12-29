@@ -72,20 +72,11 @@ pub struct ReplayReport {
 
 /// Plays a recording back on a fresh headless server and says what it
 /// found.
-fn replay(
+pub(super) fn replay(
     recording: &Recording,
-    physics: Box<dyn PhysicsPort>,
-    script: Box<dyn ScriptPort>,
-) -> Result<ReplayOutcome, String> {
-    replay_on(recording, physics, script, &Coast::with_town()?)
-}
-
-/// Plays a recording back on a coast.
-pub(super) fn replay_on(
-    recording: &Recording,
-    physics: Box<dyn PhysicsPort>,
-    script: Box<dyn ScriptPort>,
     coast: &Coast,
+    physics: Box<dyn PhysicsPort>,
+    script: Box<dyn ScriptPort>,
 ) -> Result<ReplayOutcome, String> {
     let mut ports = ServerPorts::null();
     ports.physics = physics;
@@ -238,8 +229,9 @@ pub fn check_replay_of(
         "the recording read back differs from the one written".to_owned()
     })?;
 
+    let coast = Coast::with_town()?;
     for run in 1..=2 {
-        let outcome = replay(&read, physics(), script())?;
+        let outcome = replay(&read, &coast, physics(), script())?;
         expect(outcome.matched(), || {
             format!("replay {run} did not match the recording: {outcome:?}")
         })?;
@@ -263,7 +255,7 @@ pub fn check_replay_of(
             }
         }
     }
-    let outcome = replay(&changed, physics(), script())?;
+    let outcome = replay(&changed, &coast, physics(), script())?;
     let Some((change_noticed_after, _, _)) = outcome.first_difference else {
         return Err(format!(
             "a replay with changed controls still matched: {outcome:?}"

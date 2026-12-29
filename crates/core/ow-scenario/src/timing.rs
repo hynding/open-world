@@ -103,7 +103,7 @@ pub struct Outcome {
 }
 
 /// A time as minutes and seconds, such as `1:05`.
-pub(crate) fn minutes(seconds: f64) -> String {
+pub fn minutes(seconds: f64) -> String {
     let whole = seconds.max(0.0).floor() as u64;
     format!("{}:{:02}", whole / 60, whole % 60)
 }

@@ -608,7 +608,7 @@ impl PlayServer {
         let first = self
             .players
             .iter()
-            .find(|(_, player)| player.world_known)
+            .find(|(_, player)| player.world_known && player.chosen.is_none())
             .map(|(peer, _)| *peer);
         let Some(first) = first else {
             return;
@@ -630,7 +630,9 @@ impl PlayServer {
 
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
-            let Some(player) = self.players.get(&peer) else {
+            // Whoever follows a challenge of their own is no part of what the script tells.
+            let player = self.players.get(&peer);
+            let Some(player) = player.filter(|player| player.chosen.is_none()) else {
                 continue;
             };
             let now = player.runner.current_step();

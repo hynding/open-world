@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is and the lightning.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 3] = [1, 8, 9];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 68;
+pub const PLAY_FORMAT_VERSION: u32 = 72;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// The most lines a status's panel carries; more are refused.
@@ -86,6 +86,10 @@ pub enum MessageKind {
     SpeechAcross,
     /// An [`ow_sound::Noises`]: what was heard just now.
     Noises,
+    /// A [`crate::ChallengeAsk`].
+    ChallengeAsk,
+    /// A [`crate::ChallengeNews`].
+    ChallengeNews,
     /// A [`crate::Modded`]: the mods of the server's world.
     Modded,
 }
@@ -111,6 +115,8 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
         magic if magic == crate::SPEECH_ACROSS_MAGIC => Some(MessageKind::SpeechAcross),
         magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
+        magic if magic == crate::CHALLENGE_ASK_MAGIC => Some(MessageKind::ChallengeAsk),
+        magic if magic == crate::CHALLENGE_NEWS_MAGIC => Some(MessageKind::ChallengeNews),
         magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         _ => None,
     }
@@ -1022,6 +1028,7 @@ mod tests {
                 from_m: 1.4,
             }),
             attempt: Some(AttemptStatus {
+                chosen: true,
                 id: "pier-slalom".to_owned(),
                 course: 0xdead_beef,
                 clock_s: 62.5,

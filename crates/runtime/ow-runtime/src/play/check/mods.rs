@@ -8,7 +8,7 @@
 //! while the first goes on. Then the recording is played back and must come
 //! to the same world.
 
-use super::replay::replay_on;
+use super::replay::replay;
 use super::{Coast, Session, expect, lock};
 use crate::ServerPorts;
 use crate::play::{ModWatch, Recording};
@@ -209,7 +209,7 @@ pub fn check_mods(
     let recording = recording.ok_or("the session kept no recording")?;
     let recording =
         Recording::decode(&recording.encode()).map_err(|error| format!("recording: {error}"))?;
-    let outcome = replay_on(&recording, physics(), script(), &Coast::new()?)?;
+    let outcome = replay(&recording, &Coast::new()?, physics(), script())?;
     expect(outcome.matched() && outcome.compared > 0, || {
         format!("a recording with mods did not play back the same: {outcome:?}")
     })?;

@@ -3,10 +3,13 @@
 //! The operating system, the browser, the window and the input devices sit
 //! behind this port. It has two halves: [`PlatformPort`], which the core
 //! queries each frame, and [`HostPort`], which owns the frame loop and calls
-//! the application back once per frame.
+//! the application back once per frame. Beside them, a [`FilePort`] passes files
+//! between a player and the game, where the platform has somewhere to put them.
 
+mod files;
 mod input;
 
+pub use files::{FileError, FilePort, MAX_TAKEN, MAX_TAKEN_BYTES, TakenFile, is_plain_file_name};
 pub use input::{GamepadAxis, GamepadButton, InputEvent, Key, PointerButton, TouchPhase};
 
 use std::fmt;
