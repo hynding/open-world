@@ -167,6 +167,11 @@ impl WorldSound {
             .play(audio, &scene.ear, scene.around, scene.elapsed_s);
     }
 
+    /// Ends everything that is heard, for a player who leaves the world.
+    pub fn end(&mut self, audio: &mut dyn AudioPort) {
+        self.mixer.end(audio);
+    }
+
     /// Turns the dial of the radio in the player's car by so many stations.
     /// It does nothing when they drive none.
     pub fn turn_dial(&mut self, by: i32) {

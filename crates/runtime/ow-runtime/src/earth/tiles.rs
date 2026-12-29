@@ -89,6 +89,12 @@ impl TileInbox {
         Some((found, output))
     }
 
+    /// Takes the answer to one request, if it has come.
+    pub(crate) fn take_tile(&mut self, request: TileRequestId) -> Option<TileResponse> {
+        let at = self.tiles.iter().position(|r| r.id == request)?;
+        Some(self.tiles.swap_remove(at))
+    }
+
     fn take_index(&mut self, request: TileRequestId) -> Option<IndexResponse> {
         let at = self.indexes.iter().position(|r| r.id == request)?;
         Some(self.indexes.swap_remove(at))

@@ -13,7 +13,7 @@ mod rumble;
 mod touch;
 mod words;
 
-use crate::Settings;
+use crate::{DoorStands, Settings};
 use board::Board;
 use ow_built::Escalator;
 use ow_math::DVec3;
@@ -88,6 +88,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
     /// How much larger than usual lists are drawn.
@@ -103,6 +105,8 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// Whether somebody can step into the world or out of it.
+    pub(crate) door: DoorStands,
     /// Who is not to be drawn.
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
@@ -148,6 +152,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                door: DoorStands::Shut,
                 spelling: aside.spelling,
                 text_scale: 1.0,
             };
@@ -161,6 +166,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            door: aside.door,
             spelling: aside.spelling,
             text_scale: 1.0,
         }
@@ -1206,5 +1212,33 @@ mod tests {
             assert!(has(&shown, wanted), "{shown:?}");
         }
         assert!(!has(&shown, "Brake"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_screen_offers_the_way_into_the_world_and_out_of_it() {
+        let labels = |status: Option<&PlayerStatus>, door: DoorStands| -> Vec<String> {
+            let aside = Aside {
+                door,
+                ..Aside::default()
+            };
+            let moment = Moment::of(status, Viewport::default(), &aside);
+            let widgets = Devices::new(true).widgets(&moment).into_iter();
+            widgets
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        let has = |labels: &[String], wanted: &str| labels.iter().any(|label| label == wanted);
+        let outside = labels(None, DoorStands::Outside);
+        assert!(
+            has(&outside, "Go in") && has(&outside, "Find"),
+            "{outside:?}"
+        );
+        assert!(!has(&labels(None, DoorStands::Shut), "Go in"));
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        assert!(has(&labels(Some(&walking), DoorStands::Inside), "Go out"));
+        assert!(!has(&labels(Some(&walking), DoorStands::Shut), "Go out"));
     }
 }

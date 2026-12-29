@@ -294,3 +294,8 @@ core crate, and any exception to the engineering standards.
 | [0450](0450-challenges-laid-out-in-the-game.md) | A player lays a challenge out by going where it leads, and shares it once they have finished it |
 | [0451](0451-a-players-own-challenge-on-the-server.md) | A player begins a challenge alone on the server, which takes only timed courses and keeps a board of shared ones |
 | [0452](0452-files-to-and-from-players.md) | Files that players pass on go through a port of their own |
+| [0470](0470-the-globe-is-held-by-the-pointer.md) | The pointer holds the ground it is put on |
+| [0471](0471-flights-rise-and-come-down.md) | A flight to a place rises, crosses and comes down as one move |
+| [0472](0472-an-atlas-of-the-world.md) | The names and borders of the whole world are one file |
+| [0473](0473-three-kinds-of-map.md) | The ground is drawn as a satellite picture, a street map or a terrain map |
+| [0474](0474-stepping-into-the-world.md) | Whoever looks at the world can step into it and out again |

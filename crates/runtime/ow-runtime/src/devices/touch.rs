@@ -2,6 +2,7 @@
 //! and everywhere else to look around with.
 
 use super::{Moment, Steering, Way};
+use crate::DoorStands;
 use crate::play::{panel_line_at_px, text_width_px};
 use ow_port_platform::{Key, TouchPhase, Viewport};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
@@ -170,7 +171,16 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             .collect()
     };
     let Some(activity) = moment.activity else {
-        return top(&[("Map", Key::M), ("Names", Key::L)]);
+        let mut labels = vec![
+            ("Map", Key::M),
+            ("Names", Key::L),
+            ("Find", Key::T),
+            ("Style", Key::B),
+        ];
+        if moment.door == DoorStands::Outside {
+            labels.push(("Go in", Key::Enter));
+        }
+        return top(&labels);
     };
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
@@ -211,6 +221,9 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         labels.push(("Make", Key::U));
     } else if moment.races {
         labels.push(("Runs", Key::U));
+    }
+    if moment.door == DoorStands::Inside {
+        labels.push(("Go out", Key::Z));
     }
     let mut buttons = top(&labels);
     let mut place = |slot: usize, label: &str, key: Key| {
