@@ -2904,6 +2904,8 @@ impl ClientModule for EarthViewer {
             sun_rad: by_light_rad,
             powered: power,
         };
+        self.landmarks
+            .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
         self.landmarks.update(context.ports, &moment);
         // They are drawn with the next frame, and are to be on their ride then.

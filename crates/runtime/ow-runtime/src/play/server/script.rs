@@ -10,6 +10,7 @@
 //! in [`HOST_FUNCTIONS`]; whatever it does is decided by the clock and
 //! the players' controls alone, so a replay runs it the same way again.
 
+use super::mods::{OF_SCENARIOS, permission_for};
 use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_geo::Geodetic;
@@ -168,12 +169,30 @@ pub(super) struct ScenarioScript {
     ticks: u64,
 }
 
+/// Whose script calls.
+pub(super) enum Caller {
+    /// The scenario's.
+    Scenario,
+    /// A mod's.
+    Mod {
+        /// Its place among the mods.
+        index: usize,
+        /// The number the player it is called for is remembered by.
+        who: u64,
+        /// What that player is called.
+        name: String,
+    },
+}
+
 /// What a script call may reach.
-struct Host<'a> {
-    server: &'a mut PlayServer,
-    peer: Option<PeerId>,
-    seconds: f64,
-    telemetry: &'a mut dyn TelemetryPort,
+pub(super) struct Host<'a> {
+    pub(super) server: &'a mut PlayServer,
+    pub(super) peer: Option<PeerId>,
+    pub(super) seconds: f64,
+    pub(super) telemetry: &'a mut dyn TelemetryPort,
+    pub(super) caller: Caller,
+    /// How many functions a mod may still call before this call is over.
+    pub(super) asks_left: u32,
 }
 
 fn number(arguments: &[ScriptValue], index: usize) -> Result<f64, String> {
@@ -197,6 +216,13 @@ fn text(arguments: &[ScriptValue], index: usize) -> Result<String, String> {
     }
 }
 
+/// The same without line breaks and the like, so that one line of a mod
+/// cannot pass for several.
+fn one_line(arguments: &[ScriptValue]) -> Result<String, String> {
+    let line = text(arguments, 0)?;
+    Ok(line.replace(char::is_control, " "))
+}
+
 impl Host<'_> {
     fn player(&self) -> Result<&Player, String> {
         self.peer
@@ -211,6 +237,142 @@ impl Host<'_> {
     }
 }
 
+/// A value that may be kept, out of a call's second argument.
+fn keepable(arguments: &[ScriptValue]) -> Result<ScriptValue, String> {
+    match arguments.get(1) {
+        Some(value @ (ScriptValue::Bool(_) | ScriptValue::Int(_) | ScriptValue::Float(_))) => {
+            Ok(value.clone())
+        }
+        Some(ScriptValue::Text(_)) => Ok(ScriptValue::Text(text(arguments, 1)?)),
+        other => Err(format!("{other:?} cannot be kept")),
+    }
+}
+
+/// Keeps a value under a name, unless too many are kept there already.
+fn keep_in(
+    kept: &mut std::collections::BTreeMap<String, ScriptValue>,
+    arguments: &[ScriptValue],
+) -> Result<ScriptValue, String> {
+    let name = text(arguments, 0)?;
+    let value = keepable(arguments)?;
+    if kept.len() >= MOST_KEPT && !kept.contains_key(&name) {
+        return Err(format!("a script keeps at most {MOST_KEPT} values"));
+    }
+    kept.insert(name, value);
+    Ok(ScriptValue::Unit)
+}
+
+impl Host<'_> {
+    /// Shows a player a line for a few seconds.
+    fn say(&mut self, peer: Option<PeerId>, line: String) {
+        let until = self.seconds + SAID_FOR_S;
+        for (who, player) in &mut self.server.players {
+            if peer.is_none_or(|peer| peer == *who) {
+                player.said = Some((line.clone(), until));
+            }
+        }
+    }
+
+    /// What a mod's script calls that a scenario's does not, or that is not
+    /// the same for it. `None` for a function that is the same for both.
+    fn call_for_mod(
+        &mut self,
+        function: &str,
+        arguments: &[ScriptValue],
+    ) -> Result<Option<ScriptValue>, String> {
+        use ScriptValue::{Bool, Float, Int, Text, Unit};
+        let Caller::Mod { index, who, name } = &self.caller else {
+            return Ok(None);
+        };
+        let (index, who) = (*index, *who);
+        // What the operations of a script are does not say what the world
+        // does for them.
+        self.asks_left = (self.asks_left.checked_sub(1))
+            .ok_or("the script calls too many functions of the world at once")?;
+        let gone = || "the mod is not here".to_owned();
+        let loaded = self.server.mods.loaded.get_mut(index).ok_or_else(gone)?;
+        if let Some(permission) = permission_for(function)
+            && !loaded.it.may.contains(&permission)
+        {
+            return Err(format!(
+                "the mod has to say \"may {}\" for this",
+                permission.word()
+            ));
+        }
+        if OF_SCENARIOS.contains(&function) {
+            return Err("only the script of a scenario has steps".to_owned());
+        }
+        let title = &loaded.it.title;
+        Ok(Some(match function {
+            "name" => Text(name.clone()),
+            "players" => Int(self.server.players.len() as i64),
+            // Who speaks is always said, so that no mod can pass for the
+            // game itself.
+            "say" => {
+                let line = format!("{title}: {}", one_line(arguments)?);
+                self.player()?;
+                self.say(self.peer, line);
+                Unit
+            }
+            "tell_all" => {
+                let line = format!("{title}: {}", one_line(arguments)?);
+                self.say(None, line);
+                Unit
+            }
+            "log" => {
+                let line = format!("{}: {}", loaded.it.id, one_line(arguments)?);
+                if loaded.may_log() {
+                    self.telemetry.log(Severity::Info, "mods", &line);
+                }
+                Unit
+            }
+            "metres_to" => {
+                let wanted = text(arguments, 0)?;
+                let places = &loaded.it.things.places;
+                let (latitude, longitude) = places
+                    .iter()
+                    .find(|place| place.name == wanted)
+                    .map(|place| place.at_deg)
+                    .ok_or_else(|| format!("the mod has no place called {wanted:?}"))?;
+                let here = self.player()?.place;
+                let there = Geodetic::from_degrees(latitude, longitude, here.height_m);
+                Float(here.to_ecef().distance(there.to_ecef()))
+            }
+            "take" => {
+                let item = text(arguments, 0)?;
+                Bool(self.player_mut()?.inventory.remove(&item, 1).is_ok())
+            }
+            "send_to" => {
+                let (latitude, longitude) = (number(arguments, 0)?, number(arguments, 1)?);
+                if !(-85.0..=85.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+                    return Err("there is no such place".to_owned());
+                }
+                let peer = self.peer;
+                Bool(peer.is_some_and(|peer| self.server.send_player(peer, latitude, longitude)))
+            }
+            "random" => Float(self.server.mods.random.next_f64()),
+            "keep" => {
+                let kept = loaded
+                    .kept_for(who)
+                    .ok_or("the mod remembers too many players already")?;
+                keep_in(kept, arguments)?
+            }
+            "kept" => {
+                let wanted = text(arguments, 0)?;
+                let kept = loaded.kept_for(who);
+                kept.and_then(|kept| kept.get(&wanted).cloned())
+                    .unwrap_or(Unit)
+            }
+            "keep_for_all" => keep_in(&mut loaded.kept_for_all, arguments)?,
+            "kept_for_all" => {
+                let wanted = text(arguments, 0)?;
+                loaded.kept_for_all.get(&wanted).cloned().unwrap_or(Unit)
+            }
+            _ => return Ok(None),
+        }))
+    }
+}
+
 impl ScriptHost for Host<'_> {
     fn call_host(
         &mut self,
@@ -218,6 +380,9 @@ impl ScriptHost for Host<'_> {
         arguments: &[ScriptValue],
     ) -> Result<ScriptValue, String> {
         use ScriptValue::{Bool, Float, Int, Text, Unit};
+        if let Some(answer) = self.call_for_mod(function, arguments)? {
+            return Ok(answer);
+        }
         let weather = self.server.weather;
         Ok(match function {
             "log" => {
@@ -228,8 +393,8 @@ impl ScriptHost for Host<'_> {
             }
             "say" => {
                 let line = text(arguments, 0)?;
-                let until = self.seconds + SAID_FOR_S;
-                self.player_mut()?.said = Some((line, until));
+                self.player()?;
+                self.say(self.peer, line);
                 Unit
             }
             "seconds" => Float(self.seconds),
@@ -335,20 +500,7 @@ impl ScriptHost for Host<'_> {
                         .is_ok(),
                 )
             }
-            "keep" => {
-                let name = text(arguments, 0)?;
-                let value = match arguments.get(1) {
-                    Some(value @ (Bool(_) | Int(_) | Float(_))) => value.clone(),
-                    Some(Text(_)) => Text(text(arguments, 1)?),
-                    other => return Err(format!("{other:?} cannot be kept")),
-                };
-                let kept = &mut self.player_mut()?.kept;
-                if kept.len() >= MOST_KEPT && !kept.contains_key(&name) {
-                    return Err(format!("a script keeps at most {MOST_KEPT} values"));
-                }
-                kept.insert(name, value);
-                Unit
-            }
+            "keep" => keep_in(&mut self.player_mut()?.kept, arguments)?,
             "kept" => {
                 let name = text(arguments, 0)?;
                 self.player()?.kept.get(&name).cloned().unwrap_or(Unit)
@@ -395,6 +547,8 @@ impl PlayServer {
             peer,
             seconds,
             telemetry: &mut *ports.telemetry,
+            caller: Caller::Scenario,
+            asks_left: 0,
         };
         match ports
             .script

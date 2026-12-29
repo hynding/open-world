@@ -75,7 +75,12 @@ pub struct Inventory {
     in_hand: Option<String>,
     /// The items worn, in the order they were put on.
     worn: Vec<String>,
+    /// Things no catalogue here knows, kept for where one does.
+    unlisted: Vec<Stack>,
 }
+
+/// The most kinds of things that no catalogue here knows an inventory keeps.
+const MOST_UNLISTED: usize = 256;
 
 impl Inventory {
     /// An empty inventory with this much money, in cents, and room for
@@ -87,7 +92,43 @@ impl Inventory {
             stacks: Vec::new(),
             in_hand: None,
             worn: Vec::new(),
+            unlisted: Vec::new(),
         }
+    }
+
+    /// Adds what was carried elsewhere, with counts. What the catalogue does
+    /// not know, such as an item of a mod that is not in use here, can be
+    /// neither seen nor used, and is kept so that it is there again where it
+    /// is known. What there is no room for is left behind. Returns how many
+    /// kinds are kept without being known.
+    pub fn bring<'a>(
+        &mut self,
+        things: impl IntoIterator<Item = (&'a str, u32)>,
+        catalogue: &Catalogue,
+    ) -> usize {
+        for (item, count) in things {
+            if matches!(
+                self.add(item, count, catalogue),
+                Err(InventoryError::UnknownItem(_))
+            ) && self.unlisted.len() < MOST_UNLISTED
+            {
+                self.unlisted.push(Stack {
+                    item: item.to_owned(),
+                    count,
+                });
+            }
+        }
+        self.unlisted.len()
+    }
+
+    /// Everything carried and how many of it, with what no catalogue here
+    /// knows at the end: what to keep for [`Inventory::bring`].
+    pub fn everything(&self) -> Vec<(String, u32)> {
+        self.stacks
+            .iter()
+            .chain(&self.unlisted)
+            .map(|stack| (stack.item.clone(), stack.count))
+            .collect()
     }
 
     /// What is carried, in the order each kind was first picked up.
@@ -311,6 +352,17 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_not_known_here_is_kept_out_of_sight() {
+        let catalogue = Catalogue::built_in();
+        let mut bag = Inventory::new(0, 20.0);
+        assert_eq!(bag.bring([("kite", 3), ("water", 2)], &catalogue), 1);
+        assert!(bag.stacks().len() == 1 && bag.count("kite") == 0);
+        assert!(bag.remove("kite", 1).is_err());
+        let kept = [("water".to_owned(), 2), ("kite".to_owned(), 3)];
+        assert_eq!(bag.everything(), kept);
+    }
 
     #[test]
     fn items_are_added_counted_weighed_and_removed() {

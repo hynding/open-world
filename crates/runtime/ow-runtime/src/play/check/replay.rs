@@ -77,10 +77,20 @@ fn replay(
     physics: Box<dyn PhysicsPort>,
     script: Box<dyn ScriptPort>,
 ) -> Result<ReplayOutcome, String> {
+    replay_on(recording, physics, script, &Coast::with_town()?)
+}
+
+/// Plays a recording back on a coast.
+pub(super) fn replay_on(
+    recording: &Recording,
+    physics: Box<dyn PhysicsPort>,
+    script: Box<dyn ScriptPort>,
+    coast: &Coast,
+) -> Result<ReplayOutcome, String> {
     let mut ports = ServerPorts::null();
     ports.physics = physics;
     ports.script = script;
-    ports.geodata = Box::new(Coast::with_town()?.geodata());
+    ports.geodata = Box::new(coast.geodata());
     let mut server = Server::new(ports, recording.tick_rate_hz);
     server.add_module(Box::new(PlayServer::replaying(
         recording,

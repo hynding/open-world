@@ -289,3 +289,5 @@ core crate, and any exception to the engineering standards.
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
 | [0403](0403-pier-piles-break.md) | The piles of piers break under boats, jet skis and blasts, while the deck stays up |
+| [0480](0480-mods-are-text-laid-over-the-world.md) | A mod is one text file of rules, items, models, places and a script that the server lays over the world |
+| [0481](0481-what-a-mod-may-do.md) | A mod does what it says it may, within fixed limits, and players' machines get only models in words |

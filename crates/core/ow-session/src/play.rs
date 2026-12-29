@@ -86,6 +86,8 @@ pub enum MessageKind {
     SpeechAcross,
     /// An [`ow_sound::Noises`]: what was heard just now.
     Noises,
+    /// A [`crate::Modded`]: the mods of the server's world.
+    Modded,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -109,6 +111,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::SPEECH_MAGIC => Some(MessageKind::Speech),
         magic if magic == crate::SPEECH_ACROSS_MAGIC => Some(MessageKind::SpeechAcross),
         magic if magic == ow_sound::NOISES_MAGIC => Some(MessageKind::Noises),
+        magic if magic == crate::MODDED_MAGIC => Some(MessageKind::Modded),
         _ => None,
     }
 }

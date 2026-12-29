@@ -27,6 +27,7 @@ ow-destruction
 ow-sound
 ow-games
 ow-scenario
+ow-mods
 ow-entity
 ow-time
 ow-session
