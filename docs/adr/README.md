@@ -263,3 +263,4 @@ core crate, and any exception to the engineering standards.
 | [0306](0306-wheels-and-flight-sticks-are-learned.md) | A steering wheel or flight stick of any make is shown to the game once in the settings |
 | [0307](0307-yard-sales.md) | On weekend mornings some houses sell second-hand things from a table on the grass |
 | [0308](0308-billboards-on-roofs.md) | Billboards with invented advertisements stand on low roofs by main roads |
+| [0309](0309-house-numbers.md) | Houses have invented numbers that grow along their street, and some a letter box at the kerb |

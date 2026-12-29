@@ -13,7 +13,7 @@ use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{Building, BuiltTile, GeoPoint, Roof};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The least and the most a drive or a path is long, in metres, and the most it rises or
 /// falls to the road for each metre.
@@ -38,7 +38,7 @@ const DRIVES: [[u8; 3]; 4] = [
 /// its roof is over the step and how thick, and how thick its posts are, in metres.
 const WITH_PORCH: f64 = 0.45;
 const PORCH_WIDER_M: f64 = 1.0;
-const PORCH_OUT_M: f64 = 1.5;
+pub(crate) const PORCH_OUT_M: f64 = 1.5;
 const PORCH_HIGH_M: (f64, f64) = (2.35, 0.22);
 const POST_M: f64 = 0.13;
 const WOOD: [u8; 3] = [232, 229, 220];
@@ -93,6 +93,18 @@ pub fn add_porches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u
         }
     });
     mesh.bare_from_here();
+}
+
+/// The houses of a tile with a porch, each with how far over its base the middle of the front
+/// edge of the porch's roof is, in metres.
+pub(crate) fn porches(tile: &BuiltTile) -> BTreeMap<u32, f64> {
+    let mut found = BTreeMap::new();
+    each_house(tile, &mut |index, lot, doors, _| {
+        if let Some(porch) = lot.porch_place(doors) {
+            found.insert(index, porch.roof_m + PORCH_HIGH_M.1 * 0.5);
+        }
+    });
+    found
 }
 
 /// The drives and the paths of the houses of a tile that nobody trades in.
@@ -168,6 +180,15 @@ fn each_house(tile: &BuiltTile, take: &mut TakeHouse<'_>) {
     }
 }
 
+/// Where a porch goes: its wall, from where to where along that, and how high the ground and
+/// the underside of its roof are over the base of the house, all in metres.
+struct Porch<'a> {
+    wall: &'a Wall,
+    sides: Plan,
+    ground_m: f64,
+    roof_m: f64,
+}
+
 /// A house and the ground before it.
 struct Lot<'a> {
     site: Site,
@@ -229,15 +250,11 @@ impl Lot<'_> {
         })
     }
 
-    /// A small roof on two posts over the front door.
-    fn porch(&mut self, mesh: &mut BuiltMesh, doors: &Doors) {
+    /// Where the porch over the front door goes, if the house has one.
+    fn porch_place<'d>(&mut self, doors: &'d Doors) -> Option<Porch<'d>> {
         let has_one = self.rng.chance(WITH_PORCH);
-        let Some((wall, middle_m, size_m)) = doors.front.as_ref().filter(|_| has_one) else {
-            return;
-        };
-        let Some(ground_m) = door_ground_m(self.building, wall, size_m.1) else {
-            return;
-        };
+        let (wall, middle_m, size_m) = doors.front.as_ref().filter(|_| has_one)?;
+        let ground_m = door_ground_m(self.building, wall, size_m.1)?;
         let (high_m, thick_m) = PORCH_HIGH_M;
         let half = (size_m.0 + PORCH_WIDER_M) * 0.5;
         let (left, right) = (middle_m - half, middle_m + half);
@@ -246,8 +263,28 @@ impl Lot<'_> {
             || right > wall.length_m
             || roof_m + thick_m > f64::from(self.building.height_m)
         {
-            return;
+            return None;
         }
+        Some(Porch {
+            wall,
+            sides: (left, right),
+            ground_m,
+            roof_m,
+        })
+    }
+
+    /// A small roof on two posts over the front door.
+    fn porch(&mut self, mesh: &mut BuiltMesh, doors: &Doors) {
+        let Some(porch) = self.porch_place(doors) else {
+            return;
+        };
+        let Porch {
+            wall,
+            sides: (left, right),
+            ground_m,
+            roof_m,
+        } = porch;
+        let thick_m = PORCH_HIGH_M.1;
         let site = &self.site;
         let at = |along: f64, up: f64, out: f64| by_wall(site, wall, along, up, out);
         let roof = linear(self.building.roof_color, 1.0);

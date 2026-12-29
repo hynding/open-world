@@ -17,12 +17,12 @@ use ow_built::{
     DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, KerbBins,
     Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark,
     Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part,
-    add_displays, add_entrances, add_fittings, add_porches, add_shop_names, add_stock,
-    add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as, buildings_mesh_as,
-    cladding_picture, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
-    house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture, paved_areas, paved_ways,
-    shop_awnings, street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers,
+    add_displays, add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names,
+    add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
+    buildings_mesh_as, cladding_picture, door_of, door_steps, escalators, facade_pictures,
+    fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture,
+    paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes, street_signs,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -1145,7 +1145,7 @@ impl MadeLook {
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
     fn build(mut self, tile: BuiltTile, part: usize) -> Step<Self> {
-        if part > BUILDING_PARTS || (part == BUILDING_PARTS && !self.near) {
+        if part > BUILDING_PARTS + 1 || (part >= BUILDING_PARTS && !self.near) {
             return Step::Done(self);
         }
         Step::more(move || {
@@ -1153,6 +1153,8 @@ impl MadeLook {
             let lost = |index| lost_walls_of(breached, index);
             if part < BUILDING_PARTS {
                 add_buildings_part(&mut self.buildings, &tile, part, &lost);
+            } else if part > BUILDING_PARTS {
+                add_house_numbers(&mut self.buildings, &tile, &lost);
             } else {
                 add_entrances(&mut self.buildings, &tile, &lost);
                 add_porches(&mut self.buildings, &tile, &lost);
