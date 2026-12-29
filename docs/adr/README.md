@@ -279,6 +279,7 @@ core crate, and any exception to the engineering standards.
 | [0322](0322-sanderlings-run-after-the-waves.md) | Sanderlings run up and down the beach before the waves, drawn by each client alone |
 | [0323](0323-beaches-are-sand-to-the-water.md) | What is part sea and part sand in the picture of a beach is drawn as sand |
 | [0324](0324-room-beside-a-vehicle.md) | Drivers look beside them, and people are pushed out the way that is free |
+| [0325](0325-golf.md) | Golf is played on the map's courses, from the tee to the flag |
 | [0410](0410-runs-are-kept-by-the-player.md) | The client keeps a player's best and last run of each challenge, as what there was to see |
 | [0411](0411-ghosts-and-watching-a-run.md) | A ghost to race and a run to watch are drawn by the client alone |
 | [0420](0420-houses-have-an-upstairs.md) | Open houses have a room on every storey, stairs, real windows and enough lamps |
