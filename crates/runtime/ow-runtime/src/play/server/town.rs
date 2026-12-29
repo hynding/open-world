@@ -1594,7 +1594,10 @@ impl PlayServer {
                 .town
                 .catalogue
                 .items()
-                .filter(|item| matches!(item.effect, Effect::Gear(_)))
+                .filter(|item| {
+                    // A metal detector is for whoever cares to buy one.
+                    matches!(item.effect, Effect::Gear(gear) if gear != GearKind::Detector)
+                })
                 .map(|item| item.id.clone())
                 .collect();
             for id in gear {

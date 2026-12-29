@@ -15,7 +15,7 @@ in one place rather than another.
 - Sand by the sea holds far more than other soft ground. Roads, floors and the sea bed hold none.
 - A metal detector is gear, sold by sport and hardware shops and yard sales. Whoever carries it on
   foot is told how far and which way the nearest thing is, and it beeps faster the nearer it is, for
-  others to hear too.
+  others to hear too. It is bought: the gear a player starts with leaves it out.
 - A spade brings the thing up once the hole is deep enough, whoever digs and whether they have a
   detector or not.
 
