@@ -149,6 +149,7 @@ mod waves;
 mod wheel;
 #[cfg(test)]
 mod window_cleaners;
+mod windsurfer;
 mod works;
 mod yard_sale;
 
@@ -273,6 +274,7 @@ pub use warmth::{WarmthReport, check_warmth};
 pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
+pub use windsurfer::{WindsurferReport, check_windsurfer};
 pub use works::{WorksReport, check_works};
 pub use yard_sale::{YardSaleReport, check_yard_sale};
 

@@ -480,6 +480,7 @@ impl Pose {
             StandIn::Hosing => Self::hosing(),
             StandIn::Swimming => Self::swimming(0.0, 0.0),
             StandIn::Paddling => Self::paddling(0.0),
+            StandIn::Windsurfing => Self::hanging_on(),
             StandIn::Surfer => {
                 // Crouched across the board with the arms out.
                 let mut pose = stands;

@@ -599,7 +599,8 @@ impl PlayServer {
                     | Craft::Skateboard(_)
                     | Craft::Horse { .. }
                     | Craft::Dinghy(_)
-                    | Craft::Paddleboard(_) => return None,
+                    | Craft::Paddleboard(_)
+                    | Craft::Windsurfer(_) => return None,
                 };
             } else if let Some(seat) = player.bus {
                 carriage.fare_cents = seat.fare_cents;
