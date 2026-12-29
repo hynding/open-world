@@ -8,7 +8,7 @@
 //! machine.
 //!
 //! [`pigeon`] says how the birds of a flock on the pavement walk about and fly up when
-//! somebody comes. As with [`Small`] animals nothing of them is sent.
+//! somebody comes, and [`squirrel`] how one looks for nuts and runs up its tree. As with [`Small`] animals nothing of them is sent.
 //!
 //! A [`Dog`] is a pet: it follows its owner, sits, stays, waits where
 //! it cannot follow and cowers when the ground shakes.
@@ -23,6 +23,7 @@ mod insects;
 mod pigeon;
 mod snake;
 mod species;
+mod squirrel;
 
 pub use dog::{Dog, DogMood, DogRules, DogSees};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
@@ -38,3 +39,4 @@ pub use pigeon::{
 };
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};
+pub use squirrel::{Squirrel, squirrel, squirrel_hides_s, squirrel_shy_m, squirrels_are_out};

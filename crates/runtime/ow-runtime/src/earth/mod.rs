@@ -55,6 +55,7 @@ mod small;
 mod sparks;
 mod spouts;
 mod sprinklers;
+mod squirrels;
 mod standing;
 mod terrain;
 mod tiles;

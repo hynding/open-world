@@ -5,7 +5,7 @@
 use crate::leaves::{SOLID_UV, SPRAYS, bough_uv, frond_uv, leaf_uv, spray_uv};
 use crate::mesh::{
     BuiltMesh, CHARRED_COLOR, FLAME_COLOR, FLAME_GLOW, LEAST_TRUNK_RADIUS_M, Site,
-    TRUNK_RADIUS_SHARE, linear, variation,
+    TRUNK_RADIUS_SHARE, linear, trunk_of, variation,
 };
 use crate::tile::{Tree, TreeKind};
 use ow_math::{DVec3, SeededRng, Vec3};
@@ -17,6 +17,10 @@ const ALIGHT_SHARE: f64 = 0.4;
 const LEAVES_APART: f64 = 977.0;
 /// How many sides a trunk has, and how many pieces one above another.
 const TRUNK_SIDES: usize = 5;
+/// How high the trunk of a broadleaf tree and of a conifer goes into the crown, of the
+/// height of the tree, and how wide it is there, of its width at the foot.
+const BROADLEAF_TRUNK: (f64, f64) = (0.5, 0.6);
+const CONIFER_TRUNK: (f64, f64) = (0.6, 0.6);
 const TRUNK_PIECES: usize = 2;
 /// How far the top of a trunk is from over its foot, of its height, at most.
 const LEAN: f64 = 0.03;
@@ -333,7 +337,7 @@ impl Growing<'_> {
     fn broadleaf(&mut self) {
         let (height, radius) = (self.height, self.radius);
         let color = self.one_of(&LEAVES);
-        let top = self.trunk(height * 0.5, 0.6, BARK);
+        let top = self.trunk(height * BROADLEAF_TRUNK.0, BROADLEAF_TRUNK.1, BARK);
         // The crown is from a third of the way up to the top.
         let crown = (height * 0.32, height);
         let thick = (crown.1 - crown.0) * 0.5;
@@ -364,7 +368,7 @@ impl Growing<'_> {
         let (height, radius) = (self.height, self.radius);
         let color = self.one_of(&NEEDLES);
         let turn = self.rng.range(0.0, TAU);
-        let top = self.trunk(height * 0.6, 0.6, BARK);
+        let top = self.trunk(height * CONIFER_TRUNK.0, CONIFER_TRUNK.1, BARK);
         let low = height * BOUGHS_FROM;
         // The dark inside of the crown, that no light comes through.
         let heart = self.leaf(color, 0.42);
@@ -540,6 +544,18 @@ impl Growing<'_> {
             self.mesh.join(corners);
         }
     }
+}
+
+/// How much narrower the trunk of a tree with a crown gets, as metres of its radius for each
+/// metre up. `None` for a palm, and for a tree with no size.
+pub fn trunk_tapers(tree: &Tree) -> Option<f64> {
+    let (radius_m, _) = trunk_of(tree)?;
+    let (top, taper) = match tree.kind {
+        TreeKind::Broadleaf => BROADLEAF_TRUNK,
+        TreeKind::Conifer => CONIFER_TRUNK,
+        TreeKind::Palm => return None,
+    };
+    Some(radius_m * (1.0 - taper) / (top * f64::from(tree.height_m)))
 }
 
 #[cfg(test)]

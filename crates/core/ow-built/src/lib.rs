@@ -99,4 +99,5 @@ pub use tile::{
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
     PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Standing, Tree, TreeKind,
 };
+pub use tree::trunk_tapers;
 pub use works::begin_sites;

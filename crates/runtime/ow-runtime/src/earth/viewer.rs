@@ -39,6 +39,7 @@ use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
+use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::voyages::VoyageLayer;
@@ -328,6 +329,7 @@ pub struct EarthViewer {
     flames: FlameLayer,
     small: SmallLife,
     pigeons: Pigeons,
+    squirrels: Squirrels,
     kerb_bins: BinLayer,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
@@ -679,6 +681,7 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
+            squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
@@ -1793,10 +1796,25 @@ impl EarthViewer {
             let is_figure = matches!(entity.appearance, Appearance::Figure { .. });
             (is_figure && is_near).then_some((entity.id, entity.transform.translation))
         });
-        self.pigeons
-            .update(context.ports, &day, seconds, figures.collect());
+        let figures: Vec<(NetId, DVec3)> = figures.collect();
+        if self.squirrels.wants_a_look(eye, seconds) {
+            let built = self.built.as_ref();
+            let within_m = squirrels::SEEN_WITHIN_M;
+            let trees =
+                built.map_or_else(Vec::new, |built| built.crowned_trees_near(eye, within_m));
+            let terrain = self.terrain.as_ref();
+            let ground_m = |at: Geodetic| {
+                let ground_m = terrain?.ground_height_m(at.latitude_rad, at.longitude_rad)?;
+                Some(ground_m + built.map_or(0.0, |built| built.laid_at_m(at.to_ecef())))
+            };
+            self.squirrels.look(eye, seconds, trees, &ground_m);
+        }
+        self.squirrels
+            .update(context.ports, &day, seconds, &figures);
+        self.pigeons.update(context.ports, &day, seconds, figures);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         self.show_kerb_bins(context, eye);
     }
 

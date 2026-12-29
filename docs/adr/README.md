@@ -253,3 +253,4 @@ core crate, and any exception to the engineering standards.
 | [0296](0296-pigeons.md) | Pigeons keep to benches and bins, fly up when somebody comes, and are drawn by each client alone |
 | [0297](0297-lighter-walls-far-off.md) | Walls far off keep the windows that are in the ground, which halves what such buildings take |
 | [0298](0298-garbage-trucks.md) | Garbage trucks come once a week to each neighbourhood, stop as buses do, and lift bins that clients draw |
+| [0299](0299-squirrels.md) | Squirrels keep to a tree, hide behind its trunk, and are drawn by each client alone |

@@ -22,7 +22,7 @@ use ow_built::{
     cladding_picture, door_of, door_steps, escalators, facade_pictures, fittings, hedges_mesh,
     house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture, paved_areas, paved_ways,
     shop_awnings, street_lights, street_lights_meshes, street_signs, streets_mesh, trees_look_as,
-    trees_mesh_as,
+    trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
@@ -2014,6 +2014,32 @@ impl BuiltLayer {
                     && look_of(&drawn.felled, index as u32) == TreeLook::Standing
                 {
                     near.push(foot);
+                }
+            }
+        }
+        near
+    }
+
+    /// The trees with a crown that stand within some metres of an eye: the foot of each, and
+    /// the radius of its trunk in metres with how much less that is for each metre up.
+    pub(crate) fn crowned_trees_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+    ) -> Vec<(Geodetic, (f64, f64))> {
+        let mut near = Vec::new();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            for (index, tree) in drawn.trees.iter().enumerate() {
+                let foot = Geodetic::from_degrees(
+                    tree.point.latitude_deg,
+                    tree.point.longitude_deg,
+                    f64::from(tree.base_m),
+                );
+                let stands = foot.to_ecef().distance(eye) < within_m
+                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing;
+                let trunk = trunk_of(tree).zip(trunk_tapers(tree));
+                if let Some(((trunk_m, _), tapers)) = trunk.filter(|_| stands) {
+                    near.push((foot, (trunk_m, tapers)));
                 }
             }
         }
