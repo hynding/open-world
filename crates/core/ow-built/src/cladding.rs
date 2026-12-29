@@ -8,7 +8,7 @@
 use crate::bridge::{Bar, add_bar};
 use crate::mesh::BuiltMesh;
 use crate::paint::{LaidPoint, Plan};
-use ow_math::{DVec3, SeededRng};
+use ow_math::{DVec3, SeededRng, hypot};
 
 /// How many pixels the picture is wide and high.
 const WIDE_PX: u32 = 256;
@@ -183,7 +183,7 @@ pub fn cladding_picture() -> CladdingPicture {
                 let streak = |at: u32| grain.get(at as usize).copied().unwrap_or(0.0);
                 let mut tone = own + streak(x) * (1.0 - wave) + streak(x + 1) * wave;
                 let aside = f64::from(x) - f64::from(BOARD_PX) * 0.5;
-                if aside.hypot((down - knot) * 160.0) < 1.8 {
+                if hypot(aside, (down - knot) * 160.0) < 1.8 {
                     tone -= 60.0;
                 }
                 // The foot is dark with damp.

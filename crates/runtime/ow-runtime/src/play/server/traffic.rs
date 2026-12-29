@@ -44,7 +44,7 @@ use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
@@ -1692,7 +1692,7 @@ impl Traffic {
             let same_road = |at: DVec3| {
                 let local = frame.to_local(at);
                 let ahead = local.x * facing.0 - local.z * facing.1;
-                let room_m = LEVELS_APART_M + local.x.hypot(local.z) * LEVELS_APART_SHARE;
+                let room_m = LEVELS_APART_M + hypot(local.x, local.z) * LEVELS_APART_SHARE;
                 (local.y - ahead * rise).abs() < room_m
             };
             let from_car = |at: DVec3| {
@@ -2447,7 +2447,7 @@ impl Traffic {
         };
         // Over the ground: a car just put out drops onto the road.
         let step = LocalFrame::at(place).to_local(car.place.to_ecef());
-        let step_m = step.x.hypot(step.z);
+        let step_m = hypot(step.x, step.z);
         car.place = place;
         car.slope_rad = pitch_rad;
         car.heading_rad = heading_rad;

@@ -14,20 +14,20 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, BOARD_M, BUILDING_PARTS, Building, BuiltMesh, BuiltTile, Burials, DOOR_HEIGHT_M,
-    DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, KerbBins,
-    Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road, RoadMark,
-    Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part,
+    DOOR_STEP_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind, GeoPoint, Goods, HouseDoor,
+    KerbBins, Label, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, ROOM_HEIGHT_M, Road,
+    RoadMark, Roof, SLAB_M, StreetLight, StreetSign, Tree, TreeLook, WayKind, add_buildings_part,
     add_displays, add_entrances, add_fittings, add_house_numbers, add_porches, add_shop_names,
     add_stock, add_street_signs, barriers_mesh_as, begin_sites, buildings_look_as,
     buildings_mesh_as, cladding_picture, door_of, door_steps, escalators, facade_pictures,
-    fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins, leaf_picture,
+    fittings, hedges_mesh, house_doors, is_a_boat, is_of_a_line, kerb_bins_before, leaf_picture,
     lit_billboards, paved_areas, paved_ways, shop_awnings, street_lights, street_lights_meshes,
     street_signs, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
 };
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
     RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
@@ -512,7 +512,7 @@ fn away_m(id: TileId, from: Geodetic) -> f64 {
     let east_m = past(from.longitude_rad, bounds.west_rad, bounds.east_rad)
         * MEAN_RADIUS_M
         * from.latitude_rad.cos();
-    north_m.hypot(east_m)
+    hypot(north_m, east_m)
 }
 
 /// A room people walk into from the street.
@@ -622,12 +622,12 @@ fn buildings_of(tile: &BuiltTile, breached: &[(u32, u64)], near: bool) -> BuiltM
 }
 
 /// The rooms of a tile's houses whose front doors stand open.
-fn home_rooms(tile: &BuiltTile, breached: &[(u32, u64)]) -> Vec<Room> {
+fn home_rooms(doors: &[HouseDoor], breached: &[(u32, u64)]) -> Vec<Room> {
     let steps = |index| door_steps(lost_walls_of(breached, index));
     if !breached.iter().any(|(index, _)| steps(*index).is_some()) {
         return Vec::new();
     }
-    house_doors(tile)
+    doors
         .iter()
         .filter_map(|door| {
             let lift_m = f64::from(steps(door.building)?) * DOOR_STEP_M;
@@ -1047,7 +1047,7 @@ impl BuiltContent {
             &drawn.standing,
             &drawn.areas,
         );
-        drawn.home_rooms = home_rooms(&tile, &breached);
+        drawn.home_rooms = home_rooms(&house_doors(&tile), &breached);
         let mesh = buildings_of(&tile, &breached, drawn.near);
         self.redraw_part(render, Part::Buildings, mesh, drawn, shown)?;
         drawn.breached = breached;
@@ -1155,25 +1155,40 @@ fn goods_of(kind: u8) -> Goods {
     }
 }
 
+/// What is only drawn on the buildings of a tile from near by, a step each.
+const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5] = [
+    |look, tile| {
+        let lost = |index| lost_walls_of(&look.breached, index);
+        add_entrances(&mut look.buildings, tile, &lost);
+    },
+    |look, tile| {
+        let lost = |index| lost_walls_of(&look.breached, index);
+        add_porches(&mut look.buildings, tile, &lost);
+    },
+    |look, _| add_street_signs(&mut look.buildings, &look.street_names),
+    |look, tile| look.hedges = hedges_mesh(tile),
+    |look, tile| {
+        let lost = |index| lost_walls_of(&look.breached, index);
+        add_house_numbers(&mut look.buildings, tile, &lost);
+    },
+];
+
 impl MadeLook {
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
     fn build(mut self, tile: BuiltTile, part: usize) -> Step<Self> {
-        if part > BUILDING_PARTS + 1 || (part >= BUILDING_PARTS && !self.near) {
+        if part >= BUILDING_PARTS + NEAR_BY.len() || (part >= BUILDING_PARTS && !self.near) {
             return Step::Done(self);
         }
         Step::more(move || {
-            let breached = &self.breached;
-            let lost = |index| lost_walls_of(breached, index);
-            if part < BUILDING_PARTS {
-                add_buildings_part(&mut self.buildings, &tile, part, &lost);
-            } else if part > BUILDING_PARTS {
-                add_house_numbers(&mut self.buildings, &tile, &lost);
+            if let Some(add) = part
+                .checked_sub(BUILDING_PARTS)
+                .and_then(|at| NEAR_BY.get(at))
+            {
+                add(&mut self, &tile);
             } else {
-                add_entrances(&mut self.buildings, &tile, &lost);
-                add_porches(&mut self.buildings, &tile, &lost);
-                add_street_signs(&mut self.buildings, &self.street_names);
-                self.hedges = hedges_mesh(&tile);
+                let lost = |index| lost_walls_of(&self.breached, index);
+                add_buildings_part(&mut self.buildings, &tile, part, &lost);
             }
             self.build(tile, part + 1)
         })
@@ -1235,8 +1250,22 @@ struct Making {
     street_names: Vec<StreetSign>,
     buildings: BuiltMesh,
     meshes: Vec<(Part, BuiltMesh)>,
+    doors: Vec<HouseDoor>,
+    found: Found,
     /// The size of the tile's file, in bytes.
     file_bytes: u64,
+}
+
+/// What there is about the shops and houses of a built tile that is no mesh.
+#[derive(Default)]
+struct Found {
+    signs: Vec<ShopSign>,
+    awnings: Vec<Awning>,
+    rooms: Vec<Room>,
+    home_rooms: Vec<Room>,
+    fronts: Vec<HouseFront>,
+    bins: Vec<KerbBins>,
+    escalators: Vec<Escalator>,
 }
 
 impl Making {
@@ -1251,7 +1280,7 @@ impl Making {
 
 /// What takes time about a built tile, in the order it is done. Each should
 /// take a few milliseconds at most, since a page cannot stop one halfway.
-const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
+const MAKING: [Act<Making>; 9 + BUILDING_PARTS] = [
     |making| {
         making.lights = street_lights(&making.tile);
         making.marks = road_marks(&making.tile);
@@ -1288,7 +1317,61 @@ const MAKING: [Act<Making>; 5 + BUILDING_PARTS] = [
             .meshes
             .push((Part::Boards, lit_billboards(&making.tile)));
     },
+    |making| {
+        let (tile, found) = (&making.tile, &mut making.found);
+        found.signs = signs_of(tile);
+        found.awnings = shop_awnings(tile);
+        let places = tile.places.iter();
+        found.rooms = places
+            .filter_map(|place| Some(Room::behind(&door_of(tile, place)?, place.building)))
+            .collect();
+        found.escalators = escalators(tile);
+    },
+    |making| making.doors = house_doors(&making.tile),
+    |making| {
+        let (tile, doors) = (&making.tile, making.doors.as_slice());
+        making.found.home_rooms = home_rooms(doors, &making.damaged.breached);
+        making.found.fronts = fronts_of(tile, doors);
+    },
+    |making| making.found.bins = kerb_bins_before(&making.tile, &making.doors),
 ];
+
+/// The names over the doors of a tile's shops.
+fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
+    // A shop is called what the server calls it: the name comes from
+    // the same kind and the same number.
+    tile.places
+        .iter()
+        .filter_map(|place| {
+            let kind = ShopKind::from_index(place.kind)?;
+            let door = door_of(tile, place)?;
+            Some(ShopSign {
+                name: shop_name(kind, u64::from(place.seed)),
+                at: Geodetic::from_degrees(
+                    door.point.latitude_deg,
+                    door.point.longitude_deg,
+                    f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
+                ),
+            })
+        })
+        .collect()
+}
+
+/// The fronts of those of a tile's houses that have a yard before their door.
+fn fronts_of(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<HouseFront> {
+    doors
+        .iter()
+        .map(|door| HouseFront {
+            door: Geodetic::from_degrees(
+                door.point.latitude_deg,
+                door.point.longitude_deg,
+                door.step_m,
+            ),
+            faces_rad: door.outward_rad,
+        })
+        .filter(|front| has_a_yard(front, &tile.buildings))
+        .collect()
+}
 
 /// Reads a built tile and says how to make everything of it that takes any
 /// time.
@@ -1315,6 +1398,8 @@ fn make(
         street_names: Vec::new(),
         buildings,
         meshes: Vec::new(),
+        doors: Vec::new(),
+        found: Found::default(),
         file_bytes: bytes.len() as u64,
     };
     Ok(steps::go_through(making, &MAKING, |making| {
@@ -1339,51 +1424,22 @@ fn made_of(making: Making) -> MadeBuilt {
         things,
         buildings,
         meshes: mut others,
+        found,
         file_bytes,
         ..
     } = making;
     let mut meshes = vec![(Part::Buildings, buildings)];
     meshes.append(&mut others);
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
-    // A shop is called what the server calls it: the name comes from
-    // the same kind and the same number.
-    let signs = tile
-        .places
-        .iter()
-        .filter_map(|place| {
-            let kind = ShopKind::from_index(place.kind)?;
-            let door = door_of(&tile, place)?;
-            Some(ShopSign {
-                name: shop_name(kind, u64::from(place.seed)),
-                at: Geodetic::from_degrees(
-                    door.point.latitude_deg,
-                    door.point.longitude_deg,
-                    f64::from(door.floor_m) + DOOR_HEIGHT_M + SIGN_ABOVE_DOOR_M,
-                ),
-            })
-        })
-        .collect();
-    let awnings = shop_awnings(&tile);
-    let rooms = tile
-        .places
-        .iter()
-        .filter_map(|place| Some(Room::behind(&door_of(&tile, place)?, place.building)))
-        .collect();
-    let home_rooms = home_rooms(&tile, &breached);
-    let fronts = house_doors(&tile)
-        .iter()
-        .map(|door| HouseFront {
-            door: Geodetic::from_degrees(
-                door.point.latitude_deg,
-                door.point.longitude_deg,
-                door.step_m,
-            ),
-            faces_rad: door.outward_rad,
-        })
-        .filter(|front| has_a_yard(front, &tile.buildings))
-        .collect();
-    let bins = kerb_bins(&tile);
-    let escalators = escalators(&tile);
+    let Found {
+        signs,
+        awnings,
+        rooms,
+        home_rooms,
+        fronts,
+        bins,
+        escalators,
+    } = found;
     MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),

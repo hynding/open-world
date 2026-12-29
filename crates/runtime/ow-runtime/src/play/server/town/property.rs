@@ -16,6 +16,7 @@ use ow_destruction::{Condition, MOST_DOOR_STEPS, ObjectKey, ObjectKind};
 use ow_economy::PropertyRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Inventory, money_text};
+use ow_math::hypot;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::KeptHome;
@@ -663,7 +664,7 @@ impl PlayServer {
             .iter()
             .map(|home| {
                 let local = frame.to_local(door_of_home(home).to_ecef());
-                (local.x.hypot(local.z), local.x.atan2(-local.z))
+                (hypot(local.x, local.z), local.x.atan2(-local.z))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(far_m, bearing_rad)| {

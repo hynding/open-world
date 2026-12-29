@@ -66,7 +66,7 @@ use crate::{
 use ow_assembly::{BigWheel, WheelRules, WheelState};
 use ow_built::{Building, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
-use ow_math::{DVec3, Quat, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
@@ -1794,7 +1794,7 @@ impl EarthViewer {
         };
         let day = Outdoors {
             air_c: weather.temperature_c,
-            wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+            wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
             rain_mm_h: weather.rain_mm_h,
             sun_rad,
             day_of_year: self.flora.day_of_year(),
@@ -2007,7 +2007,7 @@ impl EarthViewer {
     fn sea(&mut self, context: &ClientContext<'_>) -> SeaDesc {
         self.sea_seconds += context.elapsed_seconds;
         let (east_m_s, north_m_s) = self.wind_m_s();
-        let wind_m_s = east_m_s.hypot(north_m_s);
+        let wind_m_s = hypot(east_m_s, north_m_s);
         let here = LocalFrame::at(Geodetic::from_ecef(self.camera.eye()));
         let told = context
             .status
@@ -2608,7 +2608,7 @@ impl ClientModule for EarthViewer {
                     day: (local_hours / 24.0).floor() as i64,
                     air_c: weather.temperature_c,
                     rain_mm_h: weather.rain_mm_h,
-                    wind_m_s: weather.wind_east_m_s.hypot(weather.wind_north_m_s),
+                    wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
                 };
                 let built = self.built.as_ref();
                 let fine_m = |latitude, longitude| {

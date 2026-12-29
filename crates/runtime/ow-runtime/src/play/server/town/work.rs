@@ -6,6 +6,7 @@ use crate::play::server::{PlayServer, Player};
 use ow_agents::{Deed, Stance, compass_words};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
+use ow_math::hypot;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::KeptErrand;
@@ -59,7 +60,7 @@ impl Errand {
 fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
     let local = LocalFrame::at(from).to_local(to.to_ecef());
     (
-        local.x.hypot(local.z),
+        hypot(local.x, local.z),
         compass_words(local.x.atan2(-local.z)),
     )
 }

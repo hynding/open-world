@@ -9,7 +9,7 @@ use ow_built::{BuiltTile, FittingKind, fittings};
 use ow_character::{Character, Mode};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_traffic::RoadClass;
@@ -303,7 +303,7 @@ impl Lane {
         for pair in self.line.windows(2) {
             let [a, b] = pair else { continue };
             let way = (b.0 - a.0, b.1 - a.1);
-            let length_m = way.0.hypot(way.1);
+            let length_m = hypot(way.0, way.1);
             if length_m <= 0.0 {
                 continue;
             }

@@ -21,7 +21,7 @@ use ow_agents::{Deed, SearchEnd, Standing, Thrown};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
@@ -206,7 +206,7 @@ impl Town {
         let frame = LocalFrame::at(officer.place);
         let to = frame.to_local(target.to_ecef());
         let (east, north) = (to.x, -to.z);
-        let left = east.hypot(north);
+        let left = hypot(east, north);
         if left > 1e-6 {
             let step = (speed_m_s.max(0.0) * dt).min(left);
             let mut place = offset(

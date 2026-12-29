@@ -1,4 +1,5 @@
 //! Crossing a road on foot.
+use ow_math::hypot;
 
 /// How near a moving car's middle may come to someone crossing for them to
 /// set off all the same, in metres: half a car's length and a pace.
@@ -47,7 +48,7 @@ impl Crossing {
 
     /// How far it is across, in metres.
     pub fn length_m(&self) -> f64 {
-        (self.to.0 - self.from.0).hypot(self.to.1 - self.from.1)
+        hypot(self.to.0 - self.from.0, self.to.1 - self.from.1)
     }
 
     /// The way across as a unit vector east and north.
@@ -80,7 +81,7 @@ impl Crossing {
         let speed = speed_m_s.max(0.1);
         let (way, takes_s) = (self.way(), self.length_m() / speed);
         !cars.iter().any(|car| {
-            if car.velocity.0.hypot(car.velocity.1) < STANDING_M_S {
+            if hypot(car.velocity.0, car.velocity.1) < STANDING_M_S {
                 return false;
             }
             // The car as seen by the walker: where it is and how it moves.
@@ -95,7 +96,7 @@ impl Crossing {
             } else {
                 0.0
             };
-            (at.0 + by.0 * nearest_s).hypot(at.1 + by.1 * nearest_s) < CLEAR_M
+            hypot(at.0 + by.0 * nearest_s, at.1 + by.1 * nearest_s) < CLEAR_M
         })
     }
 

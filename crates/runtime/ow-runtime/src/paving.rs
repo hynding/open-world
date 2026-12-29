@@ -3,6 +3,7 @@
 use crate::play::inside_footprint;
 use ow_built::{Building, GeoPoint, Road, RoadKind, laid_over_m};
 use ow_geo::Geodetic;
+use ow_math::hypot;
 use std::f64::consts::PI;
 
 /// How far a pavement reaches from the side of a street, in metres, and how
@@ -21,7 +22,7 @@ fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
     } else {
         0.0
     };
-    (off.0 - way.0 * along).hypot(off.1 - way.1 * along)
+    hypot(off.0 - way.0 * along, off.1 - way.1 * along)
 }
 
 /// Turns places on the map into metres east and north of one of them, near

@@ -73,7 +73,7 @@ use ow_economy::{EconomyRules, HireRules, Shop, ShopKind, TradeError, WorkRules}
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Catalogue, Effect, GearKind, Inventory, InventoryError, money_text};
-use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_port_dialogue::{DialogueRequest, DialogueRequestId};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
@@ -311,7 +311,7 @@ impl Stretch {
     /// How far from its middle the line goes at most, in metres.
     fn reach_m(&self) -> f64 {
         let (least, most) = self.bounds;
-        (most.0 - least.0).hypot(most.1 - least.1) * 0.5
+        hypot(most.0 - least.0, most.1 - least.1) * 0.5
     }
 
     /// Whether a place may be this near the line, in metres. Quick, and
@@ -814,7 +814,7 @@ impl Town {
                 .collect();
             let length: f64 = line
                 .windows(2)
-                .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+                .map(|pair| hypot(pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
                 .sum();
             if length < SHORTEST_WALK_M {
                 continue;
@@ -1411,7 +1411,7 @@ impl Town {
             .filter(|unit| !unit.entities.is_empty())
             .map(|unit| {
                 let local = frame.to_local(unit.door.to_ecef());
-                (unit, local.x.atan2(-local.z), local.x.hypot(local.z))
+                (unit, local.x.atan2(-local.z), hypot(local.x, local.z))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(unit, bearing, distance)| (unit.shop.name.as_str(), bearing, distance))

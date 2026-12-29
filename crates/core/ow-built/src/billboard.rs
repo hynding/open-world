@@ -9,8 +9,8 @@ use crate::mesh::{BuiltMesh, Site, linear, local_corners, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{BuiltTile, GeoPoint, Purpose, RoadKind, Roof};
 use ow_geo::Geodetic;
-use ow_math::SeededRng;
 use ow_math::polygon::holds_point;
+use ow_math::{SeededRng, hypot};
 use std::collections::BTreeSet;
 
 /// How wide and how high the picture on one is, in metres.
@@ -189,7 +189,7 @@ fn main_road(roads: &[(Plan, Plan)], at: Plan) -> Option<(f64, Plan)> {
                 return None;
             }
             let to = (a.0 + way.0 * share - at.0, a.1 + way.1 * share - at.1);
-            let away_m = to.0.hypot(to.1);
+            let away_m = hypot(to.0, to.1);
             (away_m > 0.0).then(|| (away_m, (to.0 / away_m, to.1 / away_m)))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))

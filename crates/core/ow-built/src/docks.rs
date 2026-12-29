@@ -13,7 +13,7 @@ use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3, hypot};
 
 /// How thick a floating dock is, in metres.
 const DOCK_THICK_M: f64 = 0.55;
@@ -282,7 +282,7 @@ fn dock(laid: &Laid<'_>, sea_m: f64, is_seen: bool, kit_at: &mut KitAt<'_>) {
             };
             kit.face([at(a, 0.0), at(b, 0.0), at(b, low), at(a, low)], FLOAT);
             let (a, b) = (left.0.0, right.0.0);
-            let is_narrow = (b.0 - a.0).hypot(b.1 - a.1) < NARROW_M;
+            let is_narrow = hypot(b.0 - a.0, b.1 - a.1) < NARROW_M;
             // A narrow one begins on the deck of the one it leads off.
             if !is_seen || !left.1 || !right.1 || (is_narrow && !is_last) {
                 continue;
@@ -881,7 +881,7 @@ impl Berth {
             (bow.0 - stern.0, bow.1 - stern.1),
             (over.0 - bow.0, over.1 - bow.1),
         );
-        let (long_m, wide_m) = (ahead.0.hypot(ahead.1), aside.0.hypot(aside.1));
+        let (long_m, wide_m) = (hypot(ahead.0, ahead.1), hypot(aside.0, aside.1));
         if long_m < 1.0 || wide_m < 0.5 {
             return None;
         }
