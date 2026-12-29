@@ -31,6 +31,9 @@ pub(crate) const PAVEMENT_DROP_M: f64 = 0.02;
 /// How far below the road's surface the strip to park on is drawn, in
 /// metres, so that a pavement that crosses its end covers it.
 const PARKING_DROP_M: f64 = 0.04;
+/// How far the strip to park on goes on under the road and the pavement beside it, which lie
+/// higher, in metres. Seen from the side, the ground would otherwise show between them.
+const GOES_UNDER_M: f64 = 0.8;
 /// How far below the road's surface the paving at a corner is drawn, in metres: under all else,
 /// so that what it goes on under hides it.
 const CORNER_DROP_M: f64 = 0.065;
@@ -303,7 +306,12 @@ fn strips(kind: RoadKind, half_m: f64, lanes: usize, one_way: bool) -> Vec<Strip
             },
         ];
         if begins_m > 0.0 {
-            beside.push(Strip::slab(half_m, inner_m, PARKING_DROP_M, PARKING_COLOR));
+            beside.push(Strip::slab(
+                half_m - GOES_UNDER_M,
+                inner_m + GOES_UNDER_M,
+                PARKING_DROP_M,
+                PARKING_COLOR,
+            ));
         }
         for strip in beside {
             strips.extend([strip, strip.across()]);
@@ -1364,8 +1372,18 @@ mod tests {
             let beside_m = at.1.abs() - 4.5;
             assert!((PARKING_M..PARKING_M + 1.6).contains(&beside_m), "{at:?}");
         }
-        assert!(!of(PARKING_COLOR, &painted).is_empty());
-        assert!(of(YELLOW, &painted).is_empty());
+        // The strip to park on goes on under both, so that no ground shows beside it. These
+        // are the middles of its triangles: a third of its width from either side.
+        let parking = of(PARKING_COLOR, &painted);
+        let beside = parking.iter().map(|at| at.1.abs() - 4.5);
+        let third_m = (PARKING_M + 2.0 * GOES_UNDER_M) / 3.0;
+        assert!(!parking.is_empty());
+        for beside_m in beside {
+            let inner_m = beside_m + GOES_UNDER_M;
+            let is_whole =
+                (inner_m - third_m).abs() < 0.05 || (inner_m - 2.0 * third_m).abs() < 0.05;
+            assert!(is_whole, "{beside_m}");
+        }
     }
 
     #[test]
